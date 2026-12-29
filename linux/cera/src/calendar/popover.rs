@@ -7,7 +7,8 @@
 //! simple fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
 //! notes, each saved through the core as one leaves it (Return in a line, the focus moving on). An event that
 //! repeats or has invitees asks one question, so its changes are kept until the popover closes and go then as one.
-//! Its menu: Edit… (the form), Duplicate, Delete. One that cannot be changed reads only, saying why.
+//! Its menu: Edit… (the form), Duplicate, Delete, and Edit… at its bottom right. One that cannot be changed reads only,
+//! saying why. It is laid out as the New Event popover is (`fields`): two columns, the icons and one edge.
 //!
 //! While it is open the view waits to be drawn again (`CalendarWindow::set_editing`), so the popover stays on its
 //! event as its changes come back.
@@ -21,37 +22,25 @@ use cera_core::calendar::EventFields;
 use cera_core::invitations::Answer;
 use gtk::{gio, glib};
 
+use super::fields::{self, GAP, ICONS, LINES};
 use super::form::WhenEditor;
 use super::views::{clock, short_day, title_of, when_text};
 use super::answers::{ANSWERS, answer_words};
-use super::{CalendarWindow, Item, answers, edit, style};
+use super::{CalendarWindow, Item, answers, edit};
 
 /// A line of the popover: its icon, said as `spoken`, and its words, which can be selected and copied where
-/// `selectable` (the notes, the place).
+/// `selectable` (the notes, the place), in the popover's two columns (`fields`).
 fn line(icon: &str, text: &str, spoken: &str) -> gtk::Box {
     line_of(icon, text, spoken, false)
 }
 
 fn line_of(icon: &str, text: &str, spoken: &str, selectable: bool) -> gtk::Box {
-    let row = gtk::Box::builder().spacing(10).build();
-    row.append(&icon_of(icon, spoken));
-    let label = gtk::Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .wrap(true)
-        .wrap_mode(gtk::pango::WrapMode::WordChar)
-        .selectable(selectable)
-        .max_width_chars(44)
-        .hexpand(true)
-        .build();
-    row.append(&label);
-    row
+    fields::row(Some(fields::text_icon(icon, spoken)), &words(text, selectable))
 }
 
-fn icon_of(icon: &str, spoken: &str) -> gtk::Image {
-    let image = gtk::Image::builder().icon_name(icon).valign(gtk::Align::Start).margin_top(4).css_classes(["dimmed"]).build();
-    image.update_property(&[gtk::accessible::Property::Label(spoken)]);
-    image
+/// Words that wrap at the popover's width.
+fn words(text: &str, selectable: bool) -> gtk::Label {
+    gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).selectable(selectable).max_width_chars(44).build()
 }
 
 /// When, in the person's zone, and in the event's own where it differs; "Repeats" for one that does.
@@ -84,27 +73,20 @@ fn when_words(item: &Item, zone: &jiff::tz::TimeZone) -> String {
 
 /// The calendar's line: its colour and name, and its account with two or more.
 fn calendar_line(item: &Item) -> gtk::Box {
-    let calendar_line = gtk::Box::builder().spacing(10).build();
-    calendar_line.append(&dot(&item.calendar.color));
-    let calendar_name = match &item.whose {
+    let name = match &item.whose {
         Some(whose) => format!("{} · {whose}", item.calendar.name),
         None => item.calendar.name.clone(),
     };
-    let calendar_label = gtk::Label::builder().label(&calendar_name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-    calendar_label.update_property(&[gtk::accessible::Property::Label(&format!("Calendar: {calendar_name}"))]);
-    calendar_line.append(&calendar_label);
-    calendar_line
+    let line = fields::calendar_line(&name, &item.calendar.color);
+    line.update_property(&[gtk::accessible::Property::Label(&format!("Calendar: {name}"))]);
+    line
 }
 
-fn dot(colour: &str) -> gtk::Box {
-    let dot = gtk::Box::builder().valign(gtk::Align::Center).halign(gtk::Align::Center).margin_start(3).margin_end(3).css_classes(["cera-dot"]).build();
-    dot.add_css_class(&style::class(colour));
-    dot
-}
-
-/// The lines every popover has after the editable ones: Join, the person's answer, the invitees, what waits.
+/// The lines every popover has after its fields: the meeting (Join, Proton Meet's link), the person's answer, the
+/// invitees, what waits; each group under its icon, its actions at the one edge.
 fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, editable: bool) {
     let occurrence = &item.occurrence;
+    let mut camera = Some(fields::icon("camera-video-symbolic", "Meeting"));
     if let Some(link) = &occurrence.link {
         let join = gtk::Button::builder().label("Join Meeting").css_classes(["suggested-action", "pill"]).halign(gtk::Align::Start).build();
         join.set_tooltip_text(Some(link));
@@ -115,7 +97,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
             }
             gtk::UriLauncher::new(&link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {});
         });
-        column.append(&join);
+        column.append(&fields::row(camera.take(), &join));
     }
     // Proton Meet, for an event the person organizes: Add Proton Meet Link where it has no meeting link, Remove Meet
     // Link where its link is its conference (one only written in the notes is the person's to take out).
@@ -126,7 +108,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
             (Some(_), false) => (None, false),
         };
         if let Some(label) = label {
-            let button = gtk::Button::builder().label(label).css_classes(["flat"]).halign(gtk::Align::Start).build();
+            let button = fields::action(label);
             let (window, item) = (window.clone(), item.clone());
             button.connect_clicked(move |button| {
                 close_popover(button);
@@ -136,15 +118,15 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
                     super::meet::remove_from(&window, &item);
                 }
             });
-            column.append(&button);
+            column.append(&fields::row(camera.take(), &button));
         }
     }
     if let Some(invited) = occurrence.invited {
         column.append(&line("mail-unread-symbolic", &format!("Invitation: {}", answer_words(invited.answer)), "Your answer"));
         if !occurrence.cancelled {
-            column.append(&answer_buttons(window, item, invited.answer));
+            column.append(&fields::row(None, &answer_buttons(window, item, invited.answer)));
         }
-        let show = gtk::Button::builder().label("Show Invitation in Mail").css_classes(["flat"]).halign(gtk::Align::Start).build();
+        let show = fields::action("Show Invitation in Mail");
         let (window, item) = (window.clone(), item.clone());
         show.connect_clicked(move |button| {
             close_popover(button);
@@ -153,7 +135,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
                 answers::show_in_mail(open, item.user_id.clone(), item.calendar.id.clone(), item.occurrence.event_id.clone(), organizer);
             }
         });
-        column.append(&show);
+        column.append(&fields::row(None, &show));
     }
     let organizing = editable && occurrence.invited.is_none();
     if !occurrence.attendees.is_empty() {
@@ -162,13 +144,14 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
     // The invitees summary leads to the form, where they are invited and removed.
     if organizing {
         let label = if occurrence.attendees.is_empty() { "Invite Attendees…" } else { "Edit Attendees…" };
-        let button = gtk::Button::builder().label(label).css_classes(["flat"]).halign(gtk::Align::Start).build();
+        let button = fields::action(label);
         let (window, item) = (window.clone(), item.clone());
         button.connect_clicked(move |button| {
             close_popover(button);
             super::form::show(&window, &item);
         });
-        column.append(&button);
+        let users = occurrence.attendees.is_empty().then(|| fields::icon("system-users-symbolic", "Attendees"));
+        column.append(&fields::row(users, &button));
     }
     super::with_mail::popover_lines(window, item, column);
     super::booking::popover_lines(item, column, line);
@@ -184,7 +167,7 @@ const ATTENDEES_LISTED: usize = 6;
 fn attendees_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
     let occurrence = &item.occurrence;
     let host = crate::person_popover::Host::calendar(window);
-    let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+    let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     if occurrence.attendees.len() <= ATTENDEES_LISTED {
         // Each attendee with their answer, as the organiser follows them.
         lines.append(&gtk::Label::builder().label(format!("{} invited", occurrence.attendees.len())).xalign(0.0).build());
@@ -208,10 +191,7 @@ fn attendees_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
     if let Some(by) = organised_by(window, item) {
         lines.append(&by);
     }
-    let row = gtk::Box::builder().spacing(10).build();
-    row.append(&icon_of("system-users-symbolic", "Attendees"));
-    row.append(&lines);
-    column.append(&row);
+    column.append(&fields::row(Some(fields::text_icon("system-users-symbolic", "Attendees")), &lines));
 }
 
 /// "Organised by Anna", the name a flat button opening the organiser's popover; none for an event with no organiser.
@@ -257,9 +237,7 @@ fn close_popover(widget: &impl IsA<gtk::Widget>) {
 
 /// Accept, Maybe and Decline as one toggle group, the answer given chosen: choosing another sends it, and the
 /// popover closes (a declined event leaves the grid unless Show Declined Events is on).
-fn answer_buttons(window: &CalendarWindow, item: &Item, given: Option<Answer>) -> gtk::Box {
-    let row = gtk::Box::builder().spacing(10).build();
-    row.append(&icon_of("object-select-symbolic", "Answer"));
+fn answer_buttons(window: &CalendarWindow, item: &Item, given: Option<Answer>) -> adw::ToggleGroup {
     let group = adw::ToggleGroup::builder().hexpand(true).build();
     group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Your answer")]);
     for (answer, words) in ANSWERS {
@@ -276,8 +254,7 @@ fn answer_buttons(window: &CalendarWindow, item: &Item, given: Option<Answer>) -
         let Some(open) = edit::account(&window, &item.user_id) else { return };
         answers::answer(open, item.calendar.clone(), item.occurrence.event_id.clone(), title_of(&item), chosen, |_| {});
     });
-    row.append(&group);
-    row
+    group
 }
 
 fn name_of(answer: Answer) -> &'static str {
@@ -290,14 +267,15 @@ fn name_of(answer: Answer) -> &'static str {
 
 /// Opens `item`'s popover pointing at `at`.
 pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
+    // The fields' grid and the lines below it, in the same two columns (`fields`).
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(10)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(12)
-        .margin_bottom(12)
-        .width_request(320)
+        .spacing(8)
+        .margin_start(6)
+        .margin_end(6)
+        .margin_top(6)
+        .margin_bottom(6)
+        .width_request(fields::WIDTH)
         .build();
     let pending: Pending = Rc::default();
     let focus = match edit::editable(item) {
@@ -386,14 +364,18 @@ fn edited_line(entry: &gtk::Entry, then: impl Fn(String) + 'static) {
     entry.add_controller(focus);
 }
 
-/// The editable popover's lines; gives the title's field, which takes the focus.
+/// The editable popover's lines, as the New Event popover's (`fields`): the title and the event's menu across both
+/// columns, the times, the calendar, the place and the notes at the one edge, the end's date only where it differs from
+/// the start's; the meeting, the answers and the people below; Edit… at the bottom right. Gives the title's field,
+/// which takes the focus.
 fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &Pending) -> Option<gtk::Entry> {
     let zone = window.zone_of();
     // The title as it now is, for what the toasts say.
     let named = Rc::new(RefCell::new(title_of(item)));
+    let grid = fields::grid();
     // The title, and the menu: Edit…, Duplicate, Delete.
     let head = gtk::Box::builder().spacing(6).build();
-    let title = gtk::Entry::builder().text(item.occurrence.summary.trim()).placeholder_text("Title").hexpand(true).css_classes(["flat", "cera-popover-title"]).build();
+    let title = gtk::Entry::builder().text(item.occurrence.summary.trim()).placeholder_text("Title").hexpand(true).css_classes(["cera-new-title"]).build();
     title.update_property(&[gtk::accessible::Property::Label("Title")]);
     {
         let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named));
@@ -410,7 +392,7 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
     let deleting = gio::Menu::new();
     deleting.append(Some(if item.occurrence.recurring || item.occurrence.changed_occurrence { "Delete…" } else { "Delete" }), Some("event.delete"));
     menu.append_section(None, &deleting);
-    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Start).css_classes(["flat"]).tooltip_text("Event Menu").build();
+    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Event Menu").build();
     head.append(&more);
     let actions = gio::SimpleActionGroup::new();
     for (name, run) in [
@@ -429,26 +411,16 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
         actions.add_action(&action);
     }
     column.insert_action_group("event", Some(&actions));
-    column.append(&head);
+    fields::put(&grid, &head, ICONS, 0, 4, 0);
+    let mut row = 1;
     if item.occurrence.cancelled {
-        column.append(&gtk::Label::builder().label("Cancelled by the organiser").xalign(0.0).css_classes(["dimmed"]).build());
+        fields::put(&grid, &gtk::Label::builder().label("Cancelled by the organiser").xalign(0.0).css_classes(["dimmed"]).build(), LINES, row, 3, 0);
+        row += 1;
     }
 
-    // When: All Day, the start and the end, in the person's zone.
-    let editor = WhenEditor::new(&item.occurrence.occurrence.when, &zone);
-    let times = gtk::Grid::builder().row_spacing(6).column_spacing(6).build();
-    let all_day = gtk::Label::builder().label("All Day").xalign(0.0).hexpand(true).build();
-    times.attach(&icon_of("x-office-calendar-symbolic", "When"), 0, 0, 1, 1);
-    times.attach(&all_day, 1, 0, 2, 1);
-    times.attach(&editor.all_day, 3, 0, 1, 1);
-    let starts = gtk::Label::builder().label("Starts").xalign(0.0).css_classes(["dimmed"]).build();
-    times.attach(&starts, 1, 1, 1, 1);
-    times.attach(&editor.start_date, 2, 1, 1, 1);
-    times.attach(&editor.start_time, 3, 1, 1, 1);
-    let ends = gtk::Label::builder().label("Ends").xalign(0.0).css_classes(["dimmed"]).build();
-    times.attach(&ends, 1, 2, 1, 1);
-    times.attach(&editor.end_date, 2, 2, 1, 1);
-    times.attach(&editor.end_time, 3, 2, 1, 1);
+    // When: All Day, the start and the end, in the person's zone, the end's date only where it differs.
+    let editor = WhenEditor::new(&item.occurrence.occurrence.when, &zone).compact();
+    row = fields::times(&grid, row, &editor);
     {
         let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named));
         editor.on_changed(move |when| {
@@ -457,43 +429,38 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
             save(&window, &item, &pending, said, move |fields| fields.when = when.into());
         });
     }
-    column.append(&times);
     let own_zone = when_words(item, &zone);
     if let Some(extra) = own_zone.split_once('\n').map(|(_, rest)| rest.to_owned()) {
-        column.append(&gtk::Label::builder().label(&extra).xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).margin_start(26).build());
+        fields::put(&grid, &gtk::Label::builder().label(&extra).xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build(), LINES, row, 3, 0);
+        row += 1;
     }
 
-    // The calendar, among the account's that can be written.
-    let calendars: Vec<(String, String, String)> = window
+    // The calendar, among the account's that can be written, each with its colour.
+    fields::put(&grid, &fields::icon("x-office-calendar-symbolic", "Calendar"), ICONS, row, 1, GAP);
+    let calendars: Vec<fields::Choice> = window
         .accounts()
         .into_iter()
         .filter(|calendars| calendars.account.user_id == item.user_id)
         .flat_map(|calendars| calendars.calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name, calendar.color)))
         .collect();
     if calendars.len() > 1 {
-        let row = gtk::Box::builder().spacing(10).build();
-        row.append(&dot(&item.calendar.color));
-        let names: Vec<&str> = calendars.iter().map(|(_, name, _)| name.as_str()).collect();
-        let choose = gtk::DropDown::from_strings(&names);
-        choose.set_hexpand(true);
-        choose.set_selected(calendars.iter().position(|(id, _, _)| *id == item.calendar.id).unwrap_or(0) as u32);
-        choose.update_property(&[gtk::accessible::Property::Label("Calendar")]);
+        let calendars = Rc::new(calendars);
+        let choose = fields::calendar_picker(&calendars, &item.calendar.id);
         let (window, item) = (window.clone(), item.clone());
         choose.connect_selected_notify(move |choose| {
             if let Some((id, name, _)) = calendars.get(choose.selected() as usize).filter(|(id, _, _)| *id != item.calendar.id) {
                 edit::move_to_calendar(&window, &item, id, name);
             }
         });
-        row.append(&choose);
-        column.append(&row);
+        fields::put(&grid, &choose, LINES, row, 3, GAP);
     } else {
-        column.append(&calendar_line(item));
+        fields::put(&grid, &calendar_line(item), LINES, row, 3, GAP);
     }
+    row += 1;
 
     // The place.
-    let place_row = gtk::Box::builder().spacing(10).build();
-    place_row.append(&icon_of("mark-location-symbolic", "Place"));
-    let place = gtk::Entry::builder().text(item.occurrence.location.as_deref().unwrap_or_default()).placeholder_text("Add Place").hexpand(true).css_classes(["flat"]).build();
+    fields::put(&grid, &fields::icon("mark-location-symbolic", "Place"), ICONS, row, 1, 0);
+    let place = gtk::Entry::builder().text(item.occurrence.location.as_deref().unwrap_or_default()).placeholder_text("Add Place").hexpand(true).build();
     place.update_property(&[gtk::accessible::Property::Label("Place")]);
     {
         let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named));
@@ -502,19 +469,12 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
             save(&window, &item, &pending, said, move |fields| fields.location = now);
         });
     }
-    place_row.append(&place);
-    column.append(&place_row);
-
-    people_and_state(window, item, column, true);
+    fields::put(&grid, &place, LINES, row, 3, 0);
+    row += 1;
 
     // The notes, saved as the focus leaves them.
-    let notes_row = gtk::Box::builder().spacing(10).build();
-    notes_row.append(&icon_of("document-edit-symbolic", "Notes"));
-    let notes = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).hexpand(true).top_margin(4).bottom_margin(4).left_margin(4).right_margin(4).accepts_tab(false).build();
-    notes.buffer().set_text(item.occurrence.description.as_deref().unwrap_or_default().trim());
-    notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
-    let frame = gtk::Frame::builder().child(&notes).height_request(64).css_classes(["view"]).build();
-    frame.set_hexpand(true);
+    fields::put(&grid, &fields::notes_icon(), ICONS, row, 1, fields::NOTES_ICON_TOP);
+    let (field, notes) = fields::notes(item.occurrence.description.as_deref().unwrap_or_default().trim());
     {
         let kept = Rc::new(RefCell::new(item.occurrence.description.clone().unwrap_or_default().trim().to_owned()));
         let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named));
@@ -531,12 +491,25 @@ fn editable(window: &CalendarWindow, item: &Item, column: &gtk::Box, pending: &P
         });
         notes.add_controller(focus);
     }
-    notes_row.append(&frame);
-    column.append(&notes_row);
+    fields::put(&grid, &field, LINES, row, 3, 0);
+    column.append(&grid);
+
+    people_and_state(window, item, column, true);
+
+    // Edit… at the bottom right, where GNOME Calendar has it (and New Event its Add Details…): the full form.
+    let edit = gtk::Button::builder().label("Edit…").halign(gtk::Align::End).margin_top(GAP).tooltip_text("Repeat, notifications, attendees and the rest, in the full form").build();
+    {
+        let (window, item) = (window.clone(), item.clone());
+        edit.connect_clicked(move |button| {
+            close_popover(button);
+            super::form::show(&window, &item);
+        });
+    }
+    column.append(&edit);
     Some(title)
 }
 
-/// The popover of an event that cannot be changed: what it says, and why it cannot be changed.
+/// The popover of an event that cannot be changed: what it says, in the same two columns, and why it cannot be changed.
 fn read_only(window: &CalendarWindow, item: &Item, column: &gtk::Box, why: &str) {
     let zone = window.zone_of();
     let occurrence = &item.occurrence;
@@ -553,16 +526,17 @@ fn read_only(window: &CalendarWindow, item: &Item, column: &gtk::Box, why: &str)
     }
     column.append(&title);
     if occurrence.cancelled {
-        column.append(&gtk::Label::builder().label("Cancelled by the organiser").xalign(0.0).css_classes(["dimmed"]).build());
+        column.append(&fields::row(None, &gtk::Label::builder().label("Cancelled by the organiser").xalign(0.0).css_classes(["dimmed"]).build()));
     }
-    column.append(&line("x-office-calendar-symbolic", &when_words(item, &zone), "When"));
-    column.append(&calendar_line(item));
+    column.append(&line("preferences-system-time-symbolic", &when_words(item, &zone), "When"));
+    column.append(&fields::row(Some(fields::icon("x-office-calendar-symbolic", "Calendar")), &calendar_line(item)));
     if let Some(place) = &occurrence.location {
         column.append(&line_of("mark-location-symbolic", place, "Place", true));
     }
-    people_and_state(window, item, column, false);
-    if let Some(notes) = &occurrence.description {
+    if let Some(notes) = occurrence.description.as_deref().filter(|notes| !notes.trim().is_empty()) {
         column.append(&line_of("document-edit-symbolic", notes.trim(), "Notes", true));
     }
-    column.append(&gtk::Label::builder().label(why).xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build());
+    people_and_state(window, item, column, false);
+    let why = gtk::Label::builder().label(why).xalign(0.0).wrap(true).margin_top(GAP).css_classes(["dimmed", "caption"]).build();
+    column.append(&fields::row(None, &why));
 }

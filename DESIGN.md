@@ -1379,7 +1379,7 @@ dragging mail in.
   end's date shows only where it differs from the start's (GNOME Calendar's way), so one day's date is not said twice;
   with no end date shown an end time before the start is the next day's, so an event past midnight is typed as
   people say it ("23:00" to "01:00"), and its end date then shows. An all-day event shows both days, as its days are
-  all it has. Where Cera differs from GNOME Calendar: its new-event popover has a title, a calendar list and an Add
+  all it has. The popover's words are the window's size, not the smaller size of the event (or the ghost) it points at. Where Cera differs from GNOME Calendar: its new-event popover has a title, a calendar list and an Add
   button, while Cera's has no Add (the placeholder is made by being changed and left, above) and keeps the times,
   place and notes in the popover. Not built: dragging or resizing the placeholder itself in the grid; a new
   drag makes a new placeholder. An event that can be changed drags to move it, across days and times, snapped to quarters, its
@@ -1403,7 +1403,16 @@ dragging mail in.
   calendar) and time (typed as people type it: "14:30", "2pm"), the calendar (the account's that can be written), the
   place and the notes, each saved as one leaves it (Return, or the focus moving on); an event that repeats or has
   invitees keeps its changes until the popover closes and asks once. Its menu: Edit…, Duplicate, Delete (Delete… for
-  one that repeats). The view behind waits while a popover or the form is open, so the popover stays on its event.
+  one that repeats), and Edit… again as a button at its bottom right, where GNOME Calendar has it. **It looks as the
+  New Event popover does** (maintainer, 2026-12-29, "Its popover's look" above): the same two columns and one edge,
+  the title a large entry beside the menu, the times under a clock with the switch at its own size and the end's
+  date only where it differs (the event's own zone and Repeats in small words under them), the calendar under a
+  calendar icon with each calendar's dot, Add Place and Add Notes as fields of one look; below them, each group under
+  its icon with its lines at the same edge, Join under a camera (with Add Proton Meet Link or Remove Meet Link), the
+  invitation and its answers, the attendees and the organiser, and the actions (Show Invitation in Mail, Invite or Edit
+  Attendees…, Show Message, Email Attendees…) as flat buttons in the accent colour whose words start at the edge, so
+  they read as things to do and not as headings. One that reads only has the same columns: its title as a heading,
+  each line under its icon, why it cannot be changed at the foot. The view behind waits while a popover or the form is open, so the popover stays on its event.
   The form (Edit…, Ctrl+E) is an `AdwDialog`: Title and Place; All Day, Starts and Ends; Time Zone (shown where the
   event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
   there; only the zones Proton keeps), and a zone per end: Start Time Zone and End Time Zone where the event ends in

@@ -57,7 +57,9 @@ pub fn class(colour: &str) -> String {
 pub const STYLE: &str = "
 popover.menu button.external-item { font-weight: normal; min-height: 30px; padding: 0 12px; border-radius: 6px; }
 .cera-event { border-radius: 6px; padding: 1px 4px; min-height: 0; min-width: 0; font-weight: normal; }
-.cera-event label { font-size: 0.9em; }
+.cera-event-title { font-size: 0.9em; }
+/* A popover hangs off its event (or the placeholder's ghost) and takes its styles: its text is the window's size. */
+.cera-event > popover { font-size: initial; }
 .cera-event .cera-event-time { font-size: 0.8em; opacity: 0.8; }
 .cera-event.cancelled label.cera-event-title { text-decoration: line-through; }
 .cera-event.declined { opacity: 0.5; }
@@ -99,4 +101,5 @@ entry.cera-new-title { min-height: 40px; font-size: 1.2em; font-weight: 600; }
 .cera-notes:focus-within { outline: 2px solid alpha(@accent_color, 0.5); outline-offset: -2px; }
 .cera-notes textview, .cera-notes textview text { background: none; }
 .cera-hint { opacity: 0.5; }
+button.cera-action { font-weight: normal; color: @accent_color; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
 ";

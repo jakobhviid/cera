@@ -307,7 +307,7 @@ pub fn popover_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
         if !shown {
             continue;
         }
-        let button = gtk::Button::builder().label(label).css_classes(["flat"]).halign(gtk::Align::Start).build();
+        let button = super::fields::action(label);
         let (window, item) = (window.clone(), item.clone());
         button.connect_clicked(move |button| {
             if let Some(popover) = button.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
@@ -317,7 +317,7 @@ pub fn popover_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
                 run(open, &item);
             }
         });
-        column.append(&button);
+        column.append(&super::fields::row(None, &button));
     }
 }
 

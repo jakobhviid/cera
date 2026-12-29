@@ -13,6 +13,7 @@ mod drag;
 pub(crate) mod drag_out;
 mod edit;
 mod export;
+mod fields;
 mod import;
 mod form;
 pub mod goto;
