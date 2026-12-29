@@ -345,7 +345,9 @@ maintainer says; each with where it is and how it shows):
   as it shows (maintainer, 2026-12-29), since Mark Messages as Read is When Opened by default, as in Proton's apps.
   After 2 Seconds exists (Preferences, Mail, Reading; `cera_core::preferences::MarkRead`, the timer in
   `conversation.rs` `mark_read`, which marks only if the conversation still shows), so the wish is a delay as the
-  default, and perhaps the number of seconds as a choice. To settle with the maintainer: the default and the choices.
+  default. SETTLED (maintainer, 2026-12-29): **After 3 Seconds** is the default, with **When Opened** (at once) and
+  **Manually** kept as choices (After 2 Seconds becomes After 3; a kept choice of When Opened stays). DESIGN.md's
+  Reading table and `MarkRead` change with it.
   To check with it: that a message passed over within the delay stays unread with the arrow keys and with Go To's
   Next, and V3's findings 3 and 4 (a message unfolded later, a reopen after Mark as Unread), which follow the same
   setting.
@@ -354,8 +356,13 @@ maintainer says; each with where it is and how it shows):
   itself (DESIGN.md, "What Go To is for, and its rules": what is in view comes first "within their match's tier,
   never above a better match"): a title beginning with the word typed (Unread Count, Show Unread Only) is a better
   tier than a later word of the action's title (Mark as **Unread**). To confirm on the window, then to settle with the
-  maintainer, since it changes a rule of Go To: the thing in view's rows above every row whose match is no better
-  than a word's start, only a choice learned for the text above them. Enter's meaning stays plain from the screen.
+  maintainer, since it changes a rule of Go To. SETTLED (maintainer, 2026-12-29: "a small bump from the get go"):
+  the thing in view's rows rank **one coarse tier better** than their match (`quickpick::Tier`: a word's start as a
+  title's start, a title's start as an exact name's alias), and first within the tier they land in; never above an
+  exact match of another row, nor above what was learned for the text. So "unread" puts Mark as Unread first, while
+  "unread count" typed in full, or Unread Count once chosen for "unread", still gives the setting. Before anything is
+  typed nothing changes (the five most used of the thing in view first). `one_list::context_first` and DESIGN.md's
+  rule change together, with tests for these cases.
 - **No way to keep Cera light or dark whatever the system says.** Cera follows the desktop's style alone
   (maintainer, 2026-12-29). To build: Preferences, Appearance, **Style**, three choices shown as small previews of a
   window (Follow System, Light, Dark), as GNOME's own Settings and most apps show it; `adw::StyleManager`'s colour
