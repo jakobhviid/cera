@@ -495,8 +495,8 @@ fn at_row(id: SettingId, account: Option<&str>) {
         // The account's own list: the account Go To's row names (else the first), its page with Blocked Senders over it.
         if let Some(host) = HOST.with_borrow(Clone::clone) {
             let opened = host.opened();
-            if let Some((account, _)) = opened.iter().find(|(account, _)| Some(account.user_id.as_str()) == account).or(opened.first()) {
-                account::open_blocked(&host, &account.user_id);
+            if let Some((chosen, _)) = opened.iter().find(|(each, _)| Some(each.user_id.as_str()) == account).or(opened.first()) {
+                account::open_blocked(&host, &chosen.user_id);
             }
         }
         return;
