@@ -226,11 +226,6 @@ maintainer says; each with where it is and how it shows):
   switcher of three, **Standard, Light, Dark**: Standard as Cera judges the body today, Light on a white page, Dark on
   the window; per message, remembered per sender, with Preferences, Mail choosing what Standard is for all.
   SETTLED (maintainer, 2026-12-29).
-- **Opening a draft shows a page with Open Draft, not the draft.** A row in Drafts shows a pencil, the subject and
-  Open Draft in the reading pane (DESIGN.md, the composer: "A row of Drafts shows the draft with Open Draft in the
-  reading pane"; maintainer's screenshot, 2026-12-29). To fix: the reading pane shows the draft in the composer's view
-  built for replies inside a conversation (the card with its fields folded to one line, Pop Out to a window), so a
-  draft is edited where it is selected; Return or a double click still opens it in a window.
 - **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
   1. *Messages:* a choice that shows every message on white in the dark style, plain text and replies with no
      background of their own included (today those always follow the window). It is the Standard choice of the
@@ -254,8 +249,6 @@ maintainer says; each with where it is and how it shows):
   second line saying the card's addresses), then the card's form open with the address added as a new field, saved
   by the person as any edit (one request, Proton's contact update). The web app offers the same ("Add to existing
   contact").
-- **A "(No Recipients)" draft shows "(R" in its avatar** (found by the Drafts package, 2026-12-29). To fix: a row with
-  no person shows the generic person picture, never initials taken from a placeholder.
 - **An invitee cannot take an invitation off their calendar** (found by the Menus build, 2026-12-29). An event the
   person did not organise has no Delete in its menu or popover, since only the organiser changes the event; Proton's
   web app lets an invitee remove it from their own calendar. Decided (the orchestrator, 2026-12-29: as Proton does):
@@ -317,12 +310,9 @@ Each package is gated and merged alone; a beta after each wave.
     Existing Contact… in the person popover, the card and Go To's person level; a contact's picture following its
     name across accounts, and the rows' pictures redrawn on a store change. `person_popover.rs`, `pictures.rs`,
     `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
-- **Wave 3** (2 agents):
+- **Wave 3** (1 agent; Drafts is merged):
   - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
     menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).
-  - *Drafts* (Opus): first a draft that cannot be deleted (severe), then a draft in the reading pane in the reply's
-    composer view, and Discard in every composer; the "(No Recipients)" avatar if in its code.
-    `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
 - **Wave 4** (1 agent): *Viewer V5, files and the rest*.
 - **Next wave:** *Events, a modern overhaul*: the proposal is `docs/design/events-overhaul.md`, for the maintainer's
   approval.
