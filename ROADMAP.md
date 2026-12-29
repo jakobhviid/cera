@@ -277,6 +277,22 @@ maintainer says; each with where it is and how it shows):
   Only is learned as one of them for both. Nothing to build unless it is met in use.
 - **Done (Settings frame) on GNOME: Style,** Follow System, Light or Dark (Preferences, Appearance). Left: the Mac's
   (M3).
+- **An account's label is redrawn only through the Mail window.** Renamed in Preferences while only Calendar or
+  Contacts is open, the account's label is not redrawn there (`preferences/account.rs`, `renamed()` goes through the
+  Mail window; found by the Settings frame build, 2026-12-29). To fix: the rename told to every open window.
+- **Forget What Go To Has Learned does not reach Calendar and Contacts.** Each of those windows keeps its own copy of
+  what Go To learned in memory, so the forgetting shows there only once they are opened again (found by the Settings
+  frame build, 2026-12-29). To fix: one copy for the app, or every copy told.
+- **A subscription's settings show its Owner as the person's own address** (found by the Settings frame build,
+  2026-12-29). To fix: the subscription's source (its address or site) instead, or no Owner row.
+- **The person card in Go To may ask Proton for a sender's picture** through `pictures::show`, where a window must ask
+  nothing (found by the Go To build, 2026-12-29; to confirm). To fix with the person rows' picture: a read of what is
+  kept, with no question.
+- **The SDK's contacts watcher would spin if the store's channel closed** (`ContactsChanged::next`, found by the
+  Pictures build, 2026-12-29). To guard in `cera-core` where Cera meets it, with a test on the fake server, and in
+  ARCHITECTURE.md, "Using the SDK".
+- **The website icons' fill stops at the first account that fails** (found by the Pictures build, 2026-12-29), so one
+  account offline leaves the others' icons unasked. To fix: each account's fill on its own.
 - **Two calendars of one name in one account look alike in Go To.** One's own "Family" and a "Family" shared by
   someone else give the same rows ("Hide Family", "Calendar Settings for Family"), each saying only the account
   (`cera_core::goto::calendar_rows`, `CalendarPlace::whose`). To fix: the owner on the second line where two
@@ -306,6 +322,10 @@ Each package is gated and merged alone; a beta after each wave.
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
 - **Wave 2** (2 agents):
   - *Viewer V2 and V3, memory and read state, with mark read after a delay* (the viewer's agent).
+  - *Loose ends of wave 1* (Sonnet): the account label told to every window, Go To's learning forgotten everywhere,
+    a subscription's Owner row, the sender's picture in Go To's rows and card read with no question, two calendars of
+    one name told apart, the SDK's contacts watcher guarded, each account's icon fill on its own.
+    `pictures.rs`, `goto.rs`, `preferences/account.rs`, `calendar/properties.rs`, `site_icons.rs`, `cera_core::goto`.
   - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
