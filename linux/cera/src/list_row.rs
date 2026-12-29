@@ -336,7 +336,7 @@ fn mark_class(tint: cera_core::account_names::Tint) -> String {
 
 /// The account's tint as a bar at the row's leading edge, or none (one account, or no tint chosen). The account's
 /// name stays in the dim text; a tint never colours text.
-fn show_mark(mark: &gtk::Box, tint: Option<cera_core::account_names::Tint>) {
+pub(crate) fn show_mark(mark: &gtk::Box, tint: Option<cera_core::account_names::Tint>) {
     for each in cera_core::account_names::Tint::ALL {
         mark.remove_css_class(&mark_class(each));
     }
@@ -344,6 +344,18 @@ fn show_mark(mark: &gtk::Box, tint: Option<cera_core::account_names::Tint>) {
         mark.add_css_class(&mark_class(tint));
     }
     mark.set_visible(tint.is_some());
+}
+
+/// An account's mark for a message's head in the conversation (DESIGN.md, "Accounts"): the same bar as a list row's,
+/// at the head's leading edge, in `overlay` over the head; none until [`show_mark`] gives it a tint.
+pub(crate) fn head_mark(overlay: &gtk::Overlay) -> gtk::Box {
+    let mark = gtk::Box::builder().halign(gtk::Align::Start).valign(gtk::Align::Fill).visible(false).can_target(false).build();
+    mark.add_css_class("cera-account-mark");
+    mark.set_margin_top(8);
+    mark.set_margin_bottom(8);
+    overlay.add_overlay(&mark);
+    overlay.set_measure_overlay(&mark, false);
+    mark
 }
 
 /// The style for the marks: a bar 3 pixels wide in each tint.

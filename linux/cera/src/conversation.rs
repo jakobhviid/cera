@@ -830,6 +830,7 @@ fn head(
     // The date's corner: the account's name where several show, the marks (a dot while unread, a star while starred,
     // each changing in place), then the date.
     let corner = gtk::Box::builder().spacing(12).build();
+    let account_label = account_name.clone();
     if let Some(name) = account_name {
         // An account is often named by its address, as long as the sender's: shortened like the sender's when the
         // pane is narrow, so the line never asks for more than the pane has (the date and the window's own buttons
@@ -851,7 +852,12 @@ fn head(
     line.update_property(&[gtk::accessible::Property::Label(&format!("From {name}, {}", when.label()))]);
     // A card too narrow for the answers lets them go: the "…" menu holds the same three.
     let fitted = crate::header_fit::fit_head(&line, &answers.fold);
-    (fitted.upcast(), answers)
+    // Where several accounts show, the account's tint is a bar at the head's leading edge, the list rows' bar, and
+    // never the colour of any text of the head (DESIGN.md, "Accounts").
+    let marked = gtk::Overlay::builder().child(&fitted).build();
+    let mark = crate::list_row::head_mark(&marked);
+    crate::list_row::show_mark(&mark, account_label.as_deref().and_then(crate::account_names::tint_of_label));
+    (marked.upcast(), answers)
 }
 
 /// The head's grid: the avatar beside two lines, the sender with the date's `corner` at its far end, and the
@@ -1637,6 +1643,38 @@ mod tests {
             assert_eq!(message_with_focus(&cards, head_b.upcast_ref()), Some(20));
             assert_eq!(message_with_focus(&cards, &second), Some(20));
             assert_eq!(message_with_focus(&cards, outside.upcast_ref()), None, "an inline reply's field is no message: the newest answers");
+        });
+    }
+
+    /// A head's account tint is the list rows' bar at its leading edge, only where there is a tint, and colours no text.
+    #[test]
+    fn a_heads_tint_is_a_bar_at_its_leading_edge_and_never_text() {
+        crate::gtk_test::run("a_heads_tint_is_a_bar_at_its_leading_edge_and_never_text", || {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(&crate::list_row::mark_style());
+            gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().expect("a display"), &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            let tint = cera_core::account_names::Tint::ALL[0];
+            for (tinted, name) in [(Some(tint), true), (None, false)] {
+                let label = gtk::Label::new(Some("Work"));
+                label.add_css_class("dimmed");
+                let overlay = gtk::Overlay::builder().child(&label).build();
+                let mark = crate::list_row::head_mark(&overlay);
+                crate::list_row::show_mark(&mark, tinted);
+                let window = gtk::Window::builder().default_width(400).default_height(120).child(&overlay).build();
+                window.present();
+                let context = gtk::glib::MainContext::default();
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(150);
+                while std::time::Instant::now() < until {
+                    context.iteration(false);
+                }
+                assert_eq!(mark.is_visible(), name, "the bar shows with a tint only");
+                if name {
+                    let bounds = mark.compute_bounds(&overlay).expect("the bar is laid out");
+                    assert!(bounds.x().abs() < 1.0 && (bounds.width() - 3.0).abs() < 0.5, "a 3 pixel bar at the leading edge: {bounds:?}");
+                }
+                assert!(label.css_classes().iter().all(|class| !class.starts_with("cera-tint-")), "no text takes the tint");
+                window.close();
+            }
         });
     }
 

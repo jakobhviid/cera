@@ -186,6 +186,12 @@ contact list) are views over each account's state, never copies.
   the light and dark styles (tested in `cera_core::account_names`), the bar being a graphic and not text. Go To's
   "new in Work" says the account in plain words, never coloured. Kept in `account-names.json` in the data folder, one entry per
   Proton user ID, and gone with the account when it is signed out.
+- **An account's mark on a message's head (maintainer, 2026-12-29):** the rule is the list rows': a tint never
+  colours text (not the sender, the subject, a label), and where it shows it is a mark that is not a label. On GNOME
+  every message's head in the conversation, open or folded, where several accounts show and the account has a tint,
+  carries the list rows' bar: 3 pixels wide at the head's leading edge, rounded, inset 8 pixels from top and bottom,
+  in the tint (`list_row::head_mark`, the same CSS class and colours as the rows'); the account's name stays in the
+  dim text at the date's corner. One account, or none tinted: no mark. On the Mac, the same bar on the head.
 - **Making something new in a merged view** (a message, event, contact, folder) uses the account of the selected
   place, else the default account, and shows it before saving (the From row, the event's calendar, the card's
   account). Replying uses the address the message came to, never a guess. **Built on GNOME:** a new message from
