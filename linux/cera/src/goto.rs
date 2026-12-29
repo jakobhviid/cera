@@ -615,7 +615,7 @@ impl GoTo {
     }
 }
 
-/// A row's note at its end, the accounts it names each in its tint; hidden when the row has none.
+/// A row's note at its end, in the dim text (an account's tint never colours text); hidden when the row has none.
 fn show_note(label: &gtk::Label, note: Option<&Note>) {
     let Some(note) = note else {
         label.set_visible(false);
@@ -624,22 +624,6 @@ fn show_note(label: &gtk::Label, note: Option<&Note>) {
     label.set_label(&note.words);
     label.set_tooltip_text(Some(&note.words));
     label.set_visible(true);
-    let attributes = gtk::pango::AttrList::new();
-    for account in &note.accounts {
-        let Some(tint) = crate::account_names::tint_of_label(account) else { continue };
-        let Ok(colour) = gdk::RGBA::parse(tint.hex()) else { continue };
-        let channel = |value: f32| (value * 65535.0) as u16;
-        let mut from = 0;
-        while let Some(found) = note.words[from..].find(account.as_str()) {
-            let start = from + found;
-            let mut attribute = gtk::pango::AttrColor::new_foreground(channel(colour.red()), channel(colour.green()), channel(colour.blue()));
-            attribute.set_start_index(start as u32);
-            attribute.set_end_index((start + account.len()) as u32);
-            attributes.insert(attribute);
-            from = start + account.len();
-        }
-    }
-    label.set_attributes(Some(&attributes));
 }
 
 /// A row: the title (with its second line under it), then dimly its kind and its key, and GNOME's go-next arrow where
@@ -655,7 +639,7 @@ fn factory() -> gtk::SignalListItemFactory {
         let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
         texts.append(&title);
         texts.append(&detail);
-        // What else Enter does ("new in Work"), or why it does nothing, the accounts named in their tints; cut in
+        // What else Enter does ("new in Work"), or why it does nothing, the accounts named in the words; cut in
         // the middle, since a long address would otherwise hide the words that matter at its end ("folder limit").
         let note = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(36).build();
         note.add_css_class("dimmed");

@@ -136,6 +136,8 @@ pub struct RowParts {
     /// The two lines and the chips, beside the picture.
     pub column: gtk::Box,
     pub avatar: gtk::Overlay,
+    /// The account's mark at the row's leading edge, where several accounts mix and it has a tint.
+    pub mark: gtk::Box,
     pub from: gtk::Label,
     pub count: gtk::Label,
     pub account: gtk::Label,
@@ -158,6 +160,7 @@ impl RowParts {
         let overlay = child.downcast_ref::<gtk::Overlay>()?;
         let body = overlay.child()?.downcast::<gtk::Box>().ok()?;
         let hover = overlay.last_child()?.downcast::<gtk::Box>().ok()?;
+        let mark = body.next_sibling()?.downcast::<gtk::Box>().ok()?;
         let avatar = body.first_child()?;
         let column = avatar.next_sibling()?;
         let top = column.first_child()?;
@@ -176,6 +179,7 @@ impl RowParts {
             body,
             column: column.clone().downcast().ok()?,
             avatar: avatar.downcast().ok()?,
+            mark,
             from: from.downcast().ok()?,
             count: count.downcast().ok()?,
             account: account.downcast().ok()?,
@@ -243,6 +247,14 @@ pub fn new(density: Density) -> gtk::Overlay {
     let hover = gtk::Box::builder().spacing(4).halign(gtk::Align::End).valign(gtk::Align::Start).visible(false).build();
     hover.add_css_class("cera-hover");
     let overlay = gtk::Overlay::builder().child(&body).build();
+    // The account's mark: a thin bar at the row's leading edge, in the account's tint (DESIGN.md, "Accounts"). Never a
+    // dot (labels are dots) and never text.
+    let mark = gtk::Box::builder().halign(gtk::Align::Start).valign(gtk::Align::Fill).visible(false).can_target(false).build();
+    mark.add_css_class("cera-account-mark");
+    mark.set_margin_top(8);
+    mark.set_margin_bottom(8);
+    overlay.add_overlay(&mark);
+    overlay.set_measure_overlay(&mark, false);
     overlay.add_overlay(&hover);
     overlay.set_measure_overlay(&hover, false);
     overlay.set_clip_overlay(&hover, true);
@@ -317,6 +329,32 @@ fn density_of(row: &gtk::Widget) -> Density {
     Density::ALL.into_iter().find(|density| row.has_css_class(class_of(*density))).unwrap_or(Density::Comfortable)
 }
 
+/// The CSS class of a tint's mark.
+fn mark_class(tint: cera_core::account_names::Tint) -> String {
+    format!("cera-tint-{}", tint.title().to_lowercase())
+}
+
+/// The account's tint as a bar at the row's leading edge, or none (one account, or no tint chosen). The account's
+/// name stays in the dim text; a tint never colours text.
+fn show_mark(mark: &gtk::Box, tint: Option<cera_core::account_names::Tint>) {
+    for each in cera_core::account_names::Tint::ALL {
+        mark.remove_css_class(&mark_class(each));
+    }
+    if let Some(tint) = tint {
+        mark.add_css_class(&mark_class(tint));
+    }
+    mark.set_visible(tint.is_some());
+}
+
+/// The style for the marks: a bar 3 pixels wide in each tint.
+pub fn mark_style() -> String {
+    let mut css = String::from(".cera-account-mark { min-width: 3px; border-radius: 2px; }\n");
+    for tint in cera_core::account_names::Tint::ALL {
+        css.push_str(&format!(".{} {{ background-color: {}; }}\n", mark_class(tint), tint.hex()));
+    }
+    css
+}
+
 /// Fills the row from its feed row: `name` is the account's label where several accounts show (with the account, for
 /// the sender's picture, none for initials only); `recipients` says Sent's and Drafts' rows name who the mail went to.
 pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Option<&Arc<OpenAccount>>, recipients: bool) {
@@ -364,10 +402,13 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
     match name {
         Some(name) => {
             parts.account.set_label(name);
-            crate::account_names::tinted(&parts.account, crate::account_names::tint_of_label(name));
             parts.account.set_visible(true);
+            show_mark(&parts.mark, crate::account_names::tint_of_label(name));
         }
-        None => parts.account.set_visible(false),
+        None => {
+            parts.account.set_visible(false);
+            show_mark(&parts.mark, None);
+        }
     }
     let unread = if row.unread { "Unread. " } else { "" };
     let starred = if row.starred { "Starred. " } else { "" };

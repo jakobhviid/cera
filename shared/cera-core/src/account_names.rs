@@ -49,15 +49,17 @@ impl Tint {
         }
     }
 
-    /// The colour as `#rrggbb`: GNOME's palette (Adwaita's blue 3 and its siblings), which reads on both styles.
+    /// The colour as `#rrggbb`, for the mark that stands for the account (never for text): GNOME's palette (Adwaita's
+    /// blue 3 and its siblings), each moved along its lightness to the value that is at least 3:1 against every
+    /// background of the light and dark styles (white to #ebebeb, #242424 to #303030), WCAG's bar for a graphic.
     pub fn hex(self) -> &'static str {
         match self {
-            Tint::Blue => "#3584e4",
-            Tint::Teal => "#2190a4",
-            Tint::Green => "#3a944a",
-            Tint::Orange => "#e66100",
-            Tint::Red => "#e01b24",
-            Tint::Purple => "#9141ac",
+            Tint::Blue => "#3081e3",
+            Tint::Teal => "#208a9d",
+            Tint::Green => "#388f47",
+            Tint::Orange => "#d65a00",
+            Tint::Red => "#e84048",
+            Tint::Purple => "#ac64c4",
         }
     }
 }
@@ -247,17 +249,38 @@ mod tests {
         assert_eq!(names.tint("a"), None);
     }
 
+    /// The relative luminance of `#rrggbb` (WCAG 2).
+    fn luminance(hex: &str) -> f64 {
+        let channel = |at: usize| {
+            let value = f64::from(u8::from_str_radix(&hex[at..at + 2], 16).expect("hex")) / 255.0;
+            if value <= 0.03928 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+    }
+
+    /// A tint's mark passes 3:1 against the light and the dark style's backgrounds, so it reads in both.
+    #[test]
+    fn every_tint_passes_contrast_on_light_and_dark() {
+        for tint in Tint::ALL {
+            for ground in ["#ffffff", "#fafafa", "#ebebeb", "#242424", "#2d2d2d", "#303030"] {
+                let (a, b) = (luminance(tint.hex()), luminance(ground));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 3.0, "{} on {ground} is {ratio:.2}", tint.title());
+            }
+        }
+    }
+
     #[test]
     fn every_tint_is_kept_and_an_unknown_tint_reads_as_no_names() {
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join(FILE);
         for (tint, title, hex, word) in [
-            (Tint::Blue, "Blue", "#3584e4", "blue"),
-            (Tint::Teal, "Teal", "#2190a4", "teal"),
-            (Tint::Green, "Green", "#3a944a", "green"),
-            (Tint::Orange, "Orange", "#e66100", "orange"),
-            (Tint::Red, "Red", "#e01b24", "red"),
-            (Tint::Purple, "Purple", "#9141ac", "purple"),
+            (Tint::Blue, "Blue", "#3081e3", "blue"),
+            (Tint::Teal, "Teal", "#208a9d", "teal"),
+            (Tint::Green, "Green", "#388f47", "green"),
+            (Tint::Orange, "Orange", "#d65a00", "orange"),
+            (Tint::Red, "Red", "#e84048", "red"),
+            (Tint::Purple, "Purple", "#ac64c4", "purple"),
         ] {
             assert_eq!(tint.title(), title);
             assert_eq!(tint.hex(), hex);

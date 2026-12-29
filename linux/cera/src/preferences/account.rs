@@ -169,7 +169,7 @@ fn name_group(here: &Rc<Page>) -> adw::PreferencesGroup {
     });
     group.add(&name);
 
-    let tint = adw::ActionRow::builder().title("Tint").subtitle("Colours the name. Off unless you choose one").build();
+    let tint = adw::ActionRow::builder().title("Tint").subtitle("Marks its messages with a bar where accounts mix. Off unless you choose one").build();
     tint.add_suffix(&tints(here));
     group.add(&tint);
 
