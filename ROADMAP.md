@@ -289,6 +289,16 @@ maintainer says; each with where it is and how it shows):
   label's, an account's, a calendar's, an event's, a contact's and a group's, an attachment's, a person's token and
   popover, the tray's: frequent first, related actions grouped, destructive last in their own group. DESIGN.md's
   "One list, everywhere" and each window's menu rewritten to it; the table's tests to the new order.
+- **Contact photos still missing in 2.3.0, where Proton's web app shows them** (maintainer's report with
+  screenshots, 2026-12-29: in Proton's contacts the list's small pictures are blank but the open card shows the
+  photo; in Cera's Contacts the card shows initials). Likely cause: the photo is kept in the card as a web address
+  (`PHOTO;VALUE=uri:https://…`, as an import from another service writes it), which Cera reads as
+  `ContactPicture::Remote` and never loads ("a window never loads it itself"), while Proton's web app loads it through
+  its image proxy when the card opens (`useLoadContactImage.ts`: the proxy, under the remote-images setting) and its
+  list draws none. To build: a contact's remote photo fetched through Proton's image proxy alone, in the pictures'
+  paced fill (never when a window draws), under Proton's remote content setting as the web app does, kept like the
+  others; then shown in Contacts, the list, Go To and every person. Reproduce first on a lab contact given a photo by
+  address (plainly a test's, removed after).
 - **The message viewer's person popover may ask Proton for a picture** (`pictures::show` from the popover, found by
   the loose-ends build, 2026-12-29), as the list does; Go To's rows and card now read only what is kept. To decide in
   the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
@@ -341,7 +351,10 @@ Each package is gated and merged alone; a beta after each wave.
   - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
-- *Preferences' order* (Sonnet, once Vivid colours has merged, which works on Appearance): the pages' order, the
+- *Pictures, second round* (Opus, next): contact photos kept as web addresses, through Proton's image proxy; the
+    viewer's person popover reading only what is kept; the icon fill's entry cleared on every way out.
+    `cera_core::contacts`, `pictures.rs`, `senders.rs`, `site_icons.rs`, the popover's picture call.
+  - *Preferences' order* (Sonnet, once Vivid colours has merged, which works on Appearance): the pages' order, the
     Contacts page, Blocked Senders on each account's page. `preferences.rs` and its pages, `cera_core::settings_rows`.
   - *Menus* (Opus, before the viewer's next package, which adds a message's own actions to its "…" menu): the one
     order and every right click by the settled rule. `cera_core::commands`, the menus' builders in each window.
