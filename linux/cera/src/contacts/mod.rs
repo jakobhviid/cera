@@ -2650,6 +2650,7 @@ mod tests {
     #[test]
     fn tab_goes_between_the_groups_and_the_list() {
         crate::gtk_test::run("tab_goes_between_the_groups_and_the_list", || {
+            let _animations = crate::gtk_test::Animations::set(false);
             let window = quiet_window("tab-areas");
             let inner = window.inner();
             inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")].into());
@@ -2679,7 +2680,11 @@ mod tests {
             assert_eq!(at(), Some(0), "Tab: round to the groups, past the card that is not shown");
             // The groups hidden (F9): skipped.
             inner.split.set_show_sidebar(false);
-            spin_a_while();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while inner.groups.is_mapped() && std::time::Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+            assert!(!inner.groups.is_mapped(), "the groups are hidden");
             inner.areas.enter(1);
             tab(true);
             assert_eq!(at(), Some(1), "with the groups hidden and no card, Shift+Tab stays in the list");
