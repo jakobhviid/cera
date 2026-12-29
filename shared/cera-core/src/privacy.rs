@@ -1,0 +1,167 @@
+//! What Proton's protection did to a message: the trackers blocked in its pictures and the links cleaned of tracking,
+//! as the shield in a message's head shows them (DESIGN.md, "The conversation": the shield; Proton's web app's
+//! `PrivacyDropdown`).
+//!
+//! Nothing here asks Proton. The SDK's tracker service writes both to the store as a body opens
+//! (`DecryptedMessageBody::transformed`): the links it cleaned at once, and, while Block Email Trackers is on, which of
+//! the body's pictures are trackers, asked of Proton's image proxy once in three days per message. Cera reads what is
+//! stored, and watches the store for the rest to arrive.
+
+use mail_common::TrackerService;
+use mail_common::datatypes::{LocalMessageId, PrivacyInfo, PrivacyInfoStatus};
+
+use crate::core::OpenAccount;
+use crate::mail::{MailError, sdk};
+
+/// One tracking company whose pictures in the message were blocked, with the addresses of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tracker {
+    pub name: String,
+    pub addresses: Vec<String>,
+}
+
+/// A link cleaned of tracking: as the message had it, and as it opens now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanedLink {
+    pub original: String,
+    pub cleaned: String,
+}
+
+/// What the protection did to one message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Privacy {
+    /// Block Email Trackers is on: pictures come through Proton's proxy, which tells the trackers among them.
+    pub protected: bool,
+    /// Its pictures were checked for trackers (none checked yet, or the protection off: false).
+    pub checked: bool,
+    pub trackers: Vec<Tracker>,
+    pub links: Vec<CleanedLink>,
+}
+
+impl Privacy {
+    /// How many pictures were trackers: each address once.
+    pub fn trackers_blocked(&self) -> usize {
+        self.trackers.iter().map(|tracker| tracker.addresses.len()).sum()
+    }
+
+    /// The trackers blocked and the links cleaned, together: the number beside the shield.
+    pub fn count(&self) -> usize {
+        self.trackers_blocked() + self.links.len()
+    }
+
+    /// The popover's title, in Proton's words.
+    pub fn title(&self) -> String {
+        match (self.protected, self.count()) {
+            (false, _) => "Protect yourself from trackers".to_owned(),
+            (true, 0) => "No trackers found".to_owned(),
+            (true, 1) => "We protected you from 1 tracker".to_owned(),
+            (true, count) => format!("We protected you from {count} trackers"),
+        }
+    }
+
+    /// The words under the title, where Proton has any.
+    pub fn description(&self) -> Option<&'static str> {
+        if !self.protected {
+            Some("Turn on Block Email Trackers to stop advertisers and others from learning your location and when you read their mail.")
+        } else if self.count() == 0 {
+            Some("No known trackers or tracking links were found in this message.")
+        } else {
+            None
+        }
+    }
+
+    /// The trackers' row: "2 trackers blocked", "No trackers found".
+    pub fn trackers_words(&self) -> String {
+        match self.trackers_blocked() {
+            0 => "No trackers found".to_owned(),
+            1 => "1 tracker blocked".to_owned(),
+            count => format!("{count} trackers blocked"),
+        }
+    }
+
+    /// The links' row: "3 links cleaned", "No links cleaned".
+    pub fn links_words(&self) -> String {
+        match self.links.len() {
+            0 => "No links cleaned".to_owned(),
+            1 => "1 link cleaned".to_owned(),
+            count => format!("{count} links cleaned"),
+        }
+    }
+}
+
+impl From<PrivacyInfo> for Privacy {
+    fn from(info: PrivacyInfo) -> Self {
+        let protected = !info.trackers.is_disabled();
+        let (checked, trackers) = match info.trackers {
+            PrivacyInfoStatus::Detected(found) => (
+                true,
+                found
+                    .trackers
+                    .into_iter()
+                    .map(|domain| Tracker { name: domain.name, addresses: domain.urls.into_iter().collect() })
+                    .collect(),
+            ),
+            PrivacyInfoStatus::Pending | PrivacyInfoStatus::Disabled => (false, Vec::new()),
+        };
+        let links = info
+            .utm_links
+            .map(|stripped| {
+                stripped.links.into_iter().map(|link| CleanedLink { original: link.original_url, cleaned: link.cleaned_url }).collect()
+            })
+            .unwrap_or_default();
+        Self { protected, checked, trackers, links }
+    }
+}
+
+/// Rings when what the protection found may have changed ([`OpenAccount::watch_privacy`]): the window reads
+/// [`OpenAccount::privacy`] again, from the store.
+pub struct PrivacyChanged(mail_stash::stash::WatcherHandle);
+
+impl PrivacyChanged {
+    /// Waits for the next change; changes in a burst ring once. None once the store is gone.
+    pub async fn next(&mut self) -> Option<()> {
+        self.0.receiver.recv_async().await.ok()?;
+        while self.0.receiver.try_recv().is_ok() {}
+        Some(())
+    }
+}
+
+impl OpenAccount {
+    /// What the protection did to message `id`, from the store (no request).
+    pub async fn privacy(&self, id: u64) -> Result<Privacy, MailError> {
+        let service = self.context().get_service::<TrackerService>();
+        Ok(service.get_info(LocalMessageId::from(id)).await.map_err(sdk)?.into())
+    }
+
+    /// Watches the store for what the protection finds (the tracker service writes as a body opens).
+    pub async fn watch_privacy(&self, id: u64) -> Result<(Privacy, PrivacyChanged), MailError> {
+        let service = self.context().get_service::<TrackerService>();
+        let watched = service.watch(LocalMessageId::from(id)).await.map_err(sdk)?;
+        Ok((watched.initial.into(), PrivacyChanged(watched.handle)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CleanedLink, Privacy, Tracker};
+
+    #[test]
+    fn the_shield_says_what_was_done_in_protons_words() {
+        let off = Privacy::default();
+        assert_eq!(off.title(), "Protect yourself from trackers");
+        assert!(off.description().is_some());
+        let none = Privacy { protected: true, checked: true, ..Privacy::default() };
+        assert_eq!(none.title(), "No trackers found");
+        assert_eq!((none.trackers_words().as_str(), none.links_words().as_str()), ("No trackers found", "No links cleaned"));
+        let found = Privacy {
+            protected: true,
+            checked: true,
+            trackers: vec![Tracker { name: "Mailchimp".into(), addresses: vec!["https://a.example/p.gif".into(), "https://a.example/q.gif".into()] }],
+            links: vec![CleanedLink { original: "https://b.example/?utm_source=x".into(), cleaned: "https://b.example/".into() }],
+        };
+        assert_eq!(found.count(), 3, "each tracker's picture, and each link");
+        assert_eq!(found.title(), "We protected you from 3 trackers");
+        assert_eq!(found.description(), None);
+        assert_eq!((found.trackers_words().as_str(), found.links_words().as_str()), ("2 trackers blocked", "1 link cleaned"));
+    }
+}

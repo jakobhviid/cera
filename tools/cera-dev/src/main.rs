@@ -874,7 +874,10 @@ async fn open_message(which: &str, id: u64, remote: bool) -> Result<(), String> 
     let opened = account.open(id, showing).await.map_err(|error| error.to_string())?;
     println!("From: {}", opened.from);
     println!("Notices: {:?}", opened.notices);
-    println!("Quote left out: {}; tracking parameters removed: {}", opened.quote_hidden, opened.trackers_removed);
+    // What the protection found is written by the SDK's tracker service after the body opens: a moment later.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let privacy = account.privacy(id).await.map_err(|error| error.to_string())?;
+    println!("Quote left out: {}; {}; {}", opened.quote_hidden, privacy.trackers_words(), privacy.links_words());
     println!();
     println!("{}", opened.html);
     Ok(())

@@ -398,10 +398,12 @@ pub enum BodyAct {
     Accept,
     Maybe,
     Decline,
+    /// The shield's popover: the trackers blocked and the links cleaned (`privacy`).
+    Trackers,
 }
 
 impl BodyAct {
-    const ALL: [BodyAct; 8] = [
+    const ALL: [BodyAct; 9] = [
         BodyAct::LoadRemote,
         BodyAct::ShowPictures,
         BodyAct::ShowQuote,
@@ -410,6 +412,7 @@ impl BodyAct {
         BodyAct::Accept,
         BodyAct::Maybe,
         BodyAct::Decline,
+        BodyAct::Trackers,
     ];
 
     /// Its row's words, each saying what Enter does (rule 1).
@@ -423,6 +426,7 @@ impl BodyAct {
             BodyAct::Accept => "Accept Invitation",
             BodyAct::Maybe => "Answer Maybe to Invitation",
             BodyAct::Decline => "Decline Invitation",
+            BodyAct::Trackers => "Show Trackers and Cleaned Links",
         }
     }
 
@@ -436,6 +440,7 @@ impl BodyAct {
             BodyAct::Accept => "accept",
             BodyAct::Maybe => "maybe",
             BodyAct::Decline => "decline",
+            BodyAct::Trackers => "trackers",
         }
     }
 
@@ -452,6 +457,7 @@ impl BodyAct {
             BodyAct::Accept => &["yes", "going", "attend"],
             BodyAct::Maybe => &["tentative", "perhaps"],
             BodyAct::Decline => &["no", "not going"],
+            BodyAct::Trackers => &["privacy", "shield", "tracking", "tracker protection"],
         }
     }
 }

@@ -1718,6 +1718,11 @@ fn fill(
                 offer(BodyAct::HideQuote, Showing { quote: false, ..showing })
             });
         }
+        // The shield's popover, which the tools follow from the store once the body shows.
+        {
+            let tools = reading.tools.clone();
+            offers.push((BodyAct::Trackers, Rc::new(move || tools.show_shield(id))));
+        }
         reading.tools.offer(id, area, offers);
     }
     let frame = crate::body_view::BodyHolder::new();

@@ -61,6 +61,7 @@ mod sending;
 mod settings;
 mod site_icons;
 mod shortcuts;
+mod shield;
 mod sidebar;
 mod snooze;
 mod sign_in;

@@ -849,7 +849,14 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
     senders, as Proton's web app does. Proton's colours kept so a Proton user recognises them; shape and words
     carry the meaning;
   - **the Proton badge** for verified mail from Proton; **the shield** with trackers removed and links cleaned, its
-    popover listing them.
+    popover listing them. On GNOME (built 2026-12-29) it sits beside the background's switch once the body shows, as
+    Proton's web app shows it: filled with the number of trackers blocked and links cleaned beside it while Block Email
+    Trackers is on, empty while it is off. Its popover has Proton's words ("We protected you from 3 trackers", "No
+    trackers found", "Protect yourself from trackers") and two rows that unfold, "2 trackers blocked" (each company
+    with the addresses of its pictures) and "1 link cleaned" (each link as it opens now, with what it was and Copy);
+    with the protection off, Block Email Trackers… opens that setting in Preferences. Show Trackers and Cleaned Links
+    in the "…" menu and Go To opens it. It is read from the store, which the SDK's tracker service fills as the body
+    opens, and follows it there: the shield asks Proton nothing.
 - **Notices between head and body,** one line each with its button, in this order: Proton's phishing
   or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
   Proton's proxy, each picture once a run: kept in memory, a body shown again asks nothing); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.

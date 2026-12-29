@@ -66,6 +66,8 @@ struct Entry {
     offers: Vec<(BodyAct, Rc<dyn Fn()>)>,
     /// The body's box, which shows while the message is open: only then are its offers offered.
     body: glib::WeakRef<gtk::Box>,
+    /// What the protection did to it, beside the background's switch (`shield`).
+    shield: crate::shield::Shield,
 }
 
 /// The tools of one conversation's messages; cloning shares them.
@@ -144,6 +146,8 @@ impl Tools {
             entry.showing = Some(showing);
             entry.light = light;
             entry.reload = Some(reload);
+            // What the protection did is written as the body opens: read and followed from the first body shown.
+            entry.shield.follow(&self.account, id);
             entry.watchers.clone()
         };
         for watch in watchers {
@@ -192,6 +196,14 @@ impl Tools {
         if let Some(entry) = self.entries.borrow_mut().get_mut(&id) {
             entry.offers = offers;
             entry.body.set(Some(body));
+        }
+    }
+
+    /// Opens message `id`'s shield (Show Trackers and Cleaned Links).
+    pub fn show_shield(&self, id: u64) {
+        let shield = self.entries.borrow().get(&id).map(|entry| entry.shield.clone());
+        if let Some(shield) = shield {
+            shield.popup();
         }
     }
 
@@ -338,6 +350,7 @@ impl Tools {
     /// the sun or moon switch, then the "…" menu. The switch shows only in the dark style, once the body is shown.
     pub fn head_buttons(&self, row: &MessageRow) -> HeadButtons {
         let id = row.id;
+        let shield = crate::shield::Shield::new();
         self.entries.borrow_mut().insert(id, Entry {
                 row: row.clone(),
                 expires: None,
@@ -347,6 +360,7 @@ impl Tools {
                 watchers: Vec::new(),
                 offers: Vec::new(),
                 body: glib::WeakRef::new(),
+                shield: shield.clone(),
             });
         {
             let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
@@ -505,7 +519,7 @@ impl Tools {
                 button.set_menu_model(Some(&model));
             });
         }
-        HeadButtons { answers, widgets: vec![switch.upcast(), menu.upcast()] }
+        HeadButtons { answers, widgets: vec![shield.button.clone().upcast(), switch.upcast(), menu.upcast()] }
     }
 }
 

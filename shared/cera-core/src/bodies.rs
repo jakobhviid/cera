@@ -152,8 +152,6 @@ pub struct Opened {
     /// The body quotes earlier messages, shown or left out: the window offers Show Quoted Text or Hide Quoted Text. A
     /// body asked for with its quote shown ([`Showing::quote`]) is taken to have one, as the window asks only then.
     pub quote: bool,
-    /// How many tracking parameters were taken out of the body's links.
-    pub trackers_removed: usize,
     pub notices: Vec<Notice>,
     /// The body's links that are not to be opened without asking, normalised (`links::normal`), with why.
     pub link_warnings: Vec<(String, crate::links::Warning)>,
@@ -543,7 +541,6 @@ impl OpenAccount {
             quote_hidden: !showing.quote && output.had_blockquote,
             // The transformer finds a quote only when it leaves it out; one asked for shown was offered as there.
             quote: output.had_blockquote || showing.quote,
-            trackers_removed: output.utm_stripped.len(),
             notices,
             link_warnings,
             suspect,

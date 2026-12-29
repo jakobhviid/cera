@@ -5,7 +5,7 @@
 //! written to Cera's cache folder, which the icon theme searches, as Vox Nubis carries its own. Symbolic, so they take
 //! the theme's colours like Adwaita's. In a Flatpak the cache folder is the app's own.
 //!
-//! The copies of Adwaita's (`cera-image`, `-list-bullet`, `-list-ordered`, `-preferences-*`) are GNOME's
+//! The copies of Adwaita's (`cera-image`, `-list-bullet`, `-list-ordered`, `-preferences-*`, `-shield`, `-shield-off`) are GNOME's
 //! adwaita-icon-theme 51.0, LGPL-3.0-only OR CC-BY-SA-3.0, drawn under their own names for Cera's.
 
 use std::cell::RefCell;
@@ -32,6 +32,10 @@ const ICONS: &[(&str, &str)] = &[
     ("cera-preferences-privacy-symbolic", include_str!("../icons/cera-preferences-privacy-symbolic.svg")),
     // Adwaita's `input-keyboard-symbolic` (50.0): its keyboard-shortcuts glyph is only in `legacy`.
     ("cera-preferences-shortcuts-symbolic", include_str!("../icons/cera-preferences-shortcuts-symbolic.svg")),
+    // Adwaita's `security-high-symbolic` and `security-low-symbolic` (50.0): the shield of a message's tracker
+    // protection, on and off (`shield`); Breeze has no shield of that shape.
+    ("cera-shield-symbolic", include_str!("../icons/cera-shield-symbolic.svg")),
+    ("cera-shield-off-symbolic", include_str!("../icons/cera-shield-off-symbolic.svg")),
     // The tray's icon and its three states (`cera_core::tray::Badge`), under the app's icon name in every build: the
     // desktop's top bar looks them up by name, in the theme or in `tray_folder`.
     ("dev.hviid.Cera-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-symbolic.svg")),

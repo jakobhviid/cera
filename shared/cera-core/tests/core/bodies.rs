@@ -358,3 +358,34 @@ async fn a_plain_text_body_has_its_addresses_linked_and_its_text_kept() {
     assert!(opened.html.contains("&lt;img src=") && opened.html.contains("&amp;copy;"), "{}", opened.html);
     assert!(!opened.own_background);
 }
+
+/// The links cleaned of tracking are what the SDK's tracker service wrote to the store as the body opened: read from
+/// there for the shield, with nothing asked of Proton (a body with no pictures has none to check).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_links_cleaned_are_read_for_the_shield() {
+    let html = "<p><a href=\"https://news.example.org/post?utm_source=mail&amp;id=7\">News</a> \
+                <a href=\"https://plain.example.org/\">Plain</a></p>";
+    let fake = inbox_holding(&message_with(html), |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let id = inbox[0].id;
+    let (before, mut changed) = account.watch_privacy(id).await.expect("watched");
+    assert!(before.links.is_empty(), "nothing is known before the body opens: {before:?}");
+    account.open(id, Showing::default()).await.expect("opened");
+    let mut privacy = account.privacy(id).await.expect("read");
+    let until = std::time::Instant::now() + WAIT;
+    while privacy.links.is_empty() && std::time::Instant::now() < until {
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), changed.next()).await;
+        privacy = account.privacy(id).await.expect("read");
+    }
+    assert_eq!(
+        privacy.links,
+        [cera_core::privacy::CleanedLink {
+            original: "https://news.example.org/post?utm_source=mail&id=7".into(),
+            cleaned: "https://news.example.org/post?id=7".into()
+        }],
+        "the one link with a tracker, as it was and as it opens"
+    );
+    assert_eq!(privacy.links_words(), "1 link cleaned");
+    assert!(privacy.trackers.is_empty(), "no pictures, no trackers");
+}

@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 183 | 0 |
+| Built | 184 | 0 |
 | Partly | 41 | 0 |
-| Designed | 18 | 205 |
+| Designed | 18 | 206 |
 | Not built | 4 | 35 |
 | N/A | 9 | 15 |
 
-Of the 255 rows, 198 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 256 rows, 199 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -180,7 +180,8 @@ Of the 255 rows, 198 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Built | Designed | not yet: the Mac (M3); on GNOME the picker on Go To's engine (Ctrl+H, the alarm button, the menu), a typed time read by Calendar's parser, Undo for ten minutes, Unsnooze in Snoozed; Custom… (a dialog) built but not seen on a paid plan, the lab's accounts being free |
 | Forward as Attachment | Built | Designed | not yet: the Mac (M3); on GNOME on the Reply button's arrow, in the conversation's menu and among Go To's commands: a new message with the newest message attached as an `.eml`, nothing quoted; rows dragged from the list onto a composer attach too (their row below) |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |
-| Proton badge; trackers shield with its list | Designed | Designed | |
+| Proton badge | Designed | Designed | |
+| Trackers shield with its list | Built | Designed | not yet: the Mac (M3); on GNOME in the head beside the background's switch once the body shows, the number of trackers blocked and links cleaned, Proton's words, each list unfolding, Block Email Trackers… while the protection is off; read from the SDK's store, which its tracker service fills as the body opens (`cera_core::privacy`), nothing asked; Show Trackers and Cleaned Links in the "…" menu and Go To |
 | Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Partly | Designed | not yet: on GNOME every notice with a button shown and the others up to three lines, Proton's verdict first, remote content and pictures hidden one line with Load and Show, both in the message's "…" menu and Go To too; Not Spam on a verdict or in Spam and Unsubscribe's button (only for a list with a web link) built on GNOME; the verdict and Unsubscribe not yet seen on live mail (the lab's mail has none; Not Spam checked on the VM) |
 | Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content; each picture fetched once a run, kept in the core's memory (`bodies::KeptPictures`), so the Mac's reading will share it; Load Remote Content, Load Embedded Images and Block Email Trackers in Preferences, Privacy and Security on GNOME |
 | Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed; a link whose address cannot be read refused | Built | Designed | not yet: the Mac's in M3; on GNOME the reasons the core's (`links::opening`), and Preferences, Privacy and Security, Ask Before Opening Links (Only When Suspicious, Always); the refusal a toast with Copy Link, and so a link the desktop cannot open; the question's host bolded where it stands; a clicked link matched to its warning by the parsed address; Go To's row "Open Link…" where Return asks |

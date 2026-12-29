@@ -80,6 +80,7 @@ pub mod save_pace;
 pub mod sending;
 pub mod site_icons;
 pub mod preferences;
+pub mod privacy;
 pub mod settings;
 pub mod settings_rows;
 pub mod shortcuts;
