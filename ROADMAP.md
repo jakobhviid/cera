@@ -224,20 +224,18 @@ maintainer says; each with where it is and how it shows):
   every member may change them for themselves, read-only access or not (maintainer's report, 2026-12-29). To check
   in the same fix which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
   shared calendar, a subscription and a holiday calendar change, and match it.
-- **The headers' top-left: one shape for all three windows, to settle with the maintainer.** Today the sidebar's toggle
-  and the search button change places as the sidebar opens and closes (search at the sidebar header's start while it
-  is open, after the toggle once it is closed), the toggle comes before what the window creates (Calendar's +,
-  Contacts' +), and Mail has no toggle at all while its places are in view (only F9 and Go To hide them;
-  `linux/cera/src/mail_window.rs`, `show_places`, visible only when `is_collapsed() || !shows_sidebar()`), while
-  Calendar and Contacts always show theirs (maintainer's reports, 2026-12-29). Precedent found: Apple (Mail, Notes,
-  Contacts, Finder) keeps the sidebar button fixed by the window's controls, never moving as the sidebar collapses,
-  and puts search at the toolbar's trailing end or at the top of the list column; GNOME Files and Calendar keep the
-  toggle at the start of the content's header and search at its end; GNOME Settings has search at the sidebar
-  header's start but no hideable sidebar. The conflict comes from search in the corner together with a sidebar that
-  hides. Candidates: the toggle and search as one fixed pair in the top-left corner, open or closed; or the toggle
-  fixed at the left and search at the trailing end beside the menu, as Apple and GNOME Files do. In either, what the
-  window creates is the first thing of the content's own header, and the three windows are alike. Built once the
-  maintainer settles the shape.
+- **The headers' top-left: one shape for all three windows (settled by the maintainer, 2026-12-29).** Today the
+  sidebar's toggle and the search button change places as the sidebar opens and closes, the toggle comes before what
+  the window creates (Calendar's +, Contacts' +), and Mail has no toggle at all while its places are in view (only F9
+  and Go To hide them; `linux/cera/src/mail_window.rs`, `show_places`, visible only when
+  `is_collapsed() || !shows_sidebar()`), while Calendar and Contacts always show theirs (maintainer's reports). The
+  settled shape on GNOME, alike in Mail, Calendar and Contacts: **search, then the sidebar's toggle, as one pair fixed
+  in the window's top-left corner**, in the sidebar's header while it is open and at the start of the next header
+  while it is closed, in the same place either way (the Mac's fixed sidebar button, with search keeping the corner
+  the maintainer chose); **what the window creates is the first thing of the content's own header** in both states;
+  the ☰ menu as now (the sidebar header's end while open, the window's end while closed). The Mac keeps search at
+  the toolbar's trailing end, as Mac apps do. DESIGN.md's "Search" and "The main menu follows the sidebar" to be
+  rewritten to it.
 - **The reading pane's header bar shows no groups.** Its actions are in three groups by the settled order (DESIGN.md,
   "On GNOME": Reply; Archive, Trash; Move to, Label As, Snooze; the Mac's toolbar has them as three groups), but on
   GNOME all seven sit at one even spacing, so the groups cannot be seen (maintainer's report and agreement,
@@ -258,14 +256,43 @@ maintainer says; each with where it is and how it shows):
   bounds (and the rounded square, which fills its frame, where it sits beside Mac-style icons), and every place that
   shows the icon as a picture uses that; the desktop's own icon keeps GNOME's grid. Also to check in GNOME's dash
   and app grid beside GNOME's own icons that the drawing fills the grid as theirs do.
-- **An account's picture shows its label's initial, not the person's picture.** Preferences, Accounts and an account's
-  own page draw "P" for an account labelled Private where the maintainer expects their own picture (maintainer's
-  report with screenshots, 2026-12-29). Proton accounts keep no profile picture, so the design is the person's own
-  contact's photo (the card at one of the account's addresses), else initials (DESIGN.md, "The person's own
-  picture"). To find which of these it is: no own card with a photo in that account; a photo kept as a web address
-  the contacts' fill has not fetched; the own card holding another of the account's addresses than the one matched;
-  or a photo in a form the reader misses. To fix whichever it is, and to consider, as a fallback when no own card has
-  a photo, the account's own Gravatar or Libravatar picture where the person has turned those pictures on.
+- **An account's picture shows its label's initial (maintainer's report with screenshots; order settled 2026-12-29).**
+  Preferences, Accounts and an account's own page draw "P" for an account labelled Private. Proton accounts keep no
+  profile picture. The settled order, so that accounts look different from each other rather than all showing the
+  person's own face:
+  1. **A picture the person chose for the account in Cera** (the account's page, Choose Picture… and Remove
+     Picture): kept on this computer only, in Cera's own store, never sent to Proton; the common formats read
+     (PNG, JPEG, WebP, GIF's first frame, HEIC where the system's image loader reads it; no SVG), cut to a square
+     and scaled down to a reasonable size (256 by 256) before it is kept.
+  2. **The account's domain's picture**, by the senders' sources and rules: Proton's verified logo, else the
+     domain's website icon (a work domain shows its company's logo, a personal domain its site's icon, a proton.me
+     or pm.me address Proton's logo as data, never as Cera's branding).
+  3. **The person's own picture**: their own contact's photo (the card at one of the account's addresses), else
+     their own Gravatar or Libravatar picture where those pictures are turned on.
+  4. Initials, as now.
+  Also to find why the own contact's photo is not shown today where one exists (no own card with a photo; a photo
+  kept as a web address the fill has not fetched; the card holding another of the account's addresses; or a form
+  the reader misses).
+- **No contact photos at all in the beta.** In the released 2.1.0 the maintainer sees no contact's photo anywhere,
+  for contacts that have one in Proton (maintainer's report, 2026-12-29). The design shows a contact's photo first
+  wherever a person is drawn (DESIGN.md, the sender's picture, 1; The Contacts window, pictures). To find whether
+  the fill never fetches them, the store never holds them, the rows never read them, or the picture is refused by a
+  rule (authenticated or nothing applies to senders' pictures; a contact's own photo in Contacts should not need
+  it), on the lab accounts with a contact given a photo, and fix it.
+- **Website icons missing for senders the person knows.** No picture for deltahub.io (DMARC passed, policy none;
+  a Shopify shop sending through SendGrid), Proshop, Ewii, IKEA, gavekort.dk, proteingiganten.dk, AV-connection and
+  others the maintainer has had mail from many times (maintainer's report with the full headers, 2026-12-29). The
+  website icon is asked at four fixed places only (`shared/cera-core/src/senders.rs`, `site_icon`:
+  `/apple-touch-icon.png` and `/favicon.ico` on the domain and on `www.`), and an answer of none is kept for a month.
+  Likely causes, to prove on these domains: an icon declared only in the page's `<link rel="icon">` (a shop on
+  Shopify serves its icon from `cdn.shopify.com`), an `.ico` the check `picture_like` or GTK refuses, the size cap
+  `LARGEST_ICON`, a "none" kept a month after an early failure, or the rule that the domain must be known reading
+  "it mailed one earlier" too narrowly. To fix: read the home page's declared icons (through Proton's image proxy,
+  as now), prefer the largest square one, and keep "none" for a shorter time; every fetch still only for an
+  authenticated sender of a known domain.
+- **The person card in Go To shows only part of its actions.** Go To's dialog is 440 points tall, so under the card's
+  64-point picture about four and a half of the seven actions show before scrolling (the person-card build,
+  2026-12-29). To fix: a smaller picture in Go To's card (48), or the dialog's height following its content.
 
 ## For the maintainer to check live, with the beta
 
