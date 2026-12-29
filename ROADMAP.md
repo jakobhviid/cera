@@ -96,7 +96,7 @@ Done on `fix/links` (gated, with the VM check of 2026-12-29):
   plain-text pass, which read a line with an address as HTML (ARCHITECTURE.md, "Using the SDK").
 - **The composer links an address** typed (once finished) or pasted, by the same rules; Ctrl+Z straight after takes
   the link off. Proton's typed links (roosterjs's `matchLink`) also take `http:` and `www.` and leave email
-  addresses; Cera follows the reading's rules in both, as briefed: to confirm with the maintainer.
+  addresses; Cera follows the reading's rules in both: https and email, never `http:` (maintainer, 2026-12-29).
 - **A link whose address cannot be read is refused** with a toast and Copy Link (`links::opening`).
 
 Findings, most serious first:
@@ -318,6 +318,7 @@ maintainer says; each with where it is and how it shows):
   dark: on the window, as now), remembered per sender as the switch is. The maintainer's shape (2026-12-29): a
   switcher of three, **Standard, Light, Dark**: Standard as Cera judges the body today, Light on a white page, Dark on
   the window; per message, remembered per sender, with Preferences, Mail choosing what Standard is for all.
+  SETTLED (maintainer, 2026-12-29).
 - **Go To's person rows say too little to tell similar names apart.** A person in Go To's list is a name (and
   address); with many similar names the person cannot see which one it is (maintainer, 2026-12-29). To show, from
   the store with no request: the picture (contact photo, else the sender's picture, else initials), the job title
@@ -326,7 +327,8 @@ maintainer says; each with where it is and how it shows):
   To consider for the other kinds by the same test (does the extra line tell two similar rows apart?): an event
   (its time, calendar colour and place), a message (its sender's picture, date and account), a contact group (how
   many), a calendar (its owner when shared), a folder or label with the same name in two accounts (the account),
-  an attachment (its size and type), a link (its site). Only where two rows can look alike.
+  an attachment (its size and type), a link (its site). Only where two rows can look alike. SETTLED (maintainer,
+  2026-12-29).
 - **Opening a draft shows a page with Open Draft, not the draft.** A row in Drafts shows a pencil, the subject and
   Open Draft in the reading pane (DESIGN.md, the composer: "A row of Drafts shows the draft with Open Draft in the
   reading pane"; maintainer's screenshot, 2026-12-29). To fix: the reading pane shows the draft in the composer's view
@@ -337,7 +339,22 @@ maintainer says; each with where it is and how it shows):
   conversation shows a way to throw the draft away (maintainer, 2026-12-29). Agreed shape: a Discard button (a trash
   icon, tooltip "Discard Draft") in the composer's footer, in the window and in the inline reply, at the far end from
   Send so it is never pressed by mistake; it asks only when Proton has the draft, as Delete Draft does now, and the
-  toast offers Undo. Closing a composer still saves without asking, as now.
+  toast offers Undo. Closing a composer still saves without asking, as now. SETTLED (maintainer, 2026-12-29).
+- **A message is marked read as it is passed over.** Moving down the list with the arrow keys marks each message read
+  as it shows (maintainer, 2026-12-29), since Mark Messages as Read is When Opened by default, as in Proton's apps.
+  After 2 Seconds exists (Preferences, Mail, Reading; `cera_core::preferences::MarkRead`, the timer in
+  `conversation.rs` `mark_read`, which marks only if the conversation still shows), so the wish is a delay as the
+  default, and perhaps the number of seconds as a choice. To settle with the maintainer: the default and the choices.
+  To check with it: that a message passed over within the delay stays unread with the arrow keys and with Go To's
+  Next, and V3's findings 3 and 4 (a message unfolded later, a reopen after Mark as Unread), which follow the same
+  setting.
+- **Go To ranks a setting above the action on the message in view.** In a message, Ctrl+K and "unread" puts a setting
+  above Mark as Unread on the message shown (maintainer, 2026-12-29, the first use). The likely cause is the rule
+  itself (DESIGN.md, "What Go To is for, and its rules": what is in view comes first "within their match's tier,
+  never above a better match"): a title beginning with the word typed (Unread Count, Show Unread Only) is a better
+  tier than a later word of the action's title (Mark as **Unread**). To confirm on the window, then to settle with the
+  maintainer, since it changes a rule of Go To: the thing in view's rows above every row whose match is no better
+  than a word's start, only a choice learned for the text above them. Enter's meaning stays plain from the screen.
 - **The person card in Go To shows only part of its actions.** Go To's dialog is 440 points tall, so under the card's
   64-point picture about four and a half of the seven actions show before scrolling (the person-card build,
   2026-12-29). To fix: a smaller picture in Go To's card (48), or the dialog's height following its content.
