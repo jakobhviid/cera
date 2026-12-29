@@ -22,11 +22,12 @@ const BOTH: &[Platform] = &[Platform::Linux, Platform::Mac];
 pub enum Page {
     Accounts,
     General,
+    Appearance,
+    Notifications,
     Mail,
     Calendar,
-    Notifications,
+    Contacts,
     Privacy,
-    Appearance,
     /// Shortcuts Outside Cera: keys of the desktop's own that start Go To and the rest from anywhere
     /// (`crate::outside_shortcuts`).
     Shortcuts,
@@ -34,28 +35,46 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Accounts,
         Page::General,
+        Page::Appearance,
+        Page::Notifications,
         Page::Mail,
         Page::Calendar,
-        Page::Notifications,
+        Page::Contacts,
         Page::Privacy,
-        Page::Appearance,
         Page::Shortcuts,
         Page::Agents,
     ];
+
+    /// The sidebar's groups, in order, each a run of [`Page::ALL`] with a little space before the next, as GNOME's
+    /// Settings spaces its own: who (Accounts, General), how it looks and speaks (Appearance, Notifications), each
+    /// app in the windows' order, trust, and the advanced.
+    pub const GROUPS: [&'static [Page]; 5] = [
+        &[Page::Accounts, Page::General],
+        &[Page::Appearance, Page::Notifications],
+        &[Page::Mail, Page::Calendar, Page::Contacts],
+        &[Page::Privacy],
+        &[Page::Shortcuts, Page::Agents],
+    ];
+
+    /// Whether the sidebar leaves a space above this page: it is the first of a group other than the first.
+    pub fn starts_group(self) -> bool {
+        Page::GROUPS.iter().skip(1).any(|group| group.first() == Some(&self))
+    }
 
     /// Its stable name: the window's page, and where Go To opens it.
     pub fn key(self) -> &'static str {
         match self {
             Page::Accounts => "accounts",
             Page::General => "general",
+            Page::Appearance => "appearance",
+            Page::Notifications => "notifications",
             Page::Mail => "mail",
             Page::Calendar => "calendar",
-            Page::Notifications => "notifications",
+            Page::Contacts => "contacts",
             Page::Privacy => "privacy",
-            Page::Appearance => "appearance",
             Page::Shortcuts => "shortcuts",
             Page::Agents => "agents",
         }
@@ -66,11 +85,12 @@ impl Page {
         match self {
             Page::Accounts => "Accounts",
             Page::General => "General",
+            Page::Appearance => "Appearance",
+            Page::Notifications => "Notifications",
             Page::Mail => "Mail",
             Page::Calendar => "Calendar",
-            Page::Notifications => "Notifications",
+            Page::Contacts => "Contacts",
             Page::Privacy => "Privacy and Security",
-            Page::Appearance => "Appearance",
             Page::Shortcuts => "Shortcuts Outside Cera",
             Page::Agents => "AI Agents",
         }
@@ -437,13 +457,13 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Copies the contacts of an address book on this computer into a Proton account and keeps them in step",
         keywords: "gnome contacts, carddav, icloud",
         platforms: LINUX,
-        ..row(SettingId::SystemContacts, Page::Accounts, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
+        ..row(SettingId::SystemContacts, Page::Contacts, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
     },
     SettingRow {
         meaning: "Copies the events of a calendar on this computer into a Proton calendar and keeps them in step",
         keywords: "caldav, google calendar, sync events",
         platforms: LINUX,
-        ..row(SettingId::SystemCalendars, Page::Accounts, CALENDARS_FROM_THE_SYSTEM, "Sync Calendars from the System", Owner::Cera)
+        ..row(SettingId::SystemCalendars, Page::Calendar, CALENDARS_FROM_THE_SYSTEM, "Sync Calendars from the System", Owner::Cera)
     },
     SettingRow {
         meaning: "Which new mail shows a notification: the Inbox's, the Inbox's and chosen folders', or none",
@@ -695,6 +715,47 @@ mod tests {
         assert_eq!(row("forget-go-to").and_then(|row| row.detail.as_deref()), Some("Privacy and Security · Go To"));
         assert!(goto_rows(Platform::Mac).iter().any(|row| row.id == "set:get-beta-versions"));
         assert!(ROWS.iter().filter(|row| row.is_on(Platform::Linux) && !row.unsandboxed_only).all(|row| row.page.shown_on_linux_in(true)));
+    }
+
+    /// The pages in the order a person looks for them (maintainer, 2026-12-29): who, the app as a whole, each app in
+    /// the windows' order, trust, the advanced; the groups are runs of that order, spaced apart in the sidebar.
+    #[test]
+    fn the_pages_are_in_the_order_a_person_looks_for_them() {
+        let titles: Vec<&str> = Page::ALL.iter().map(|page| page.title()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Accounts",
+                "General",
+                "Appearance",
+                "Notifications",
+                "Mail",
+                "Calendar",
+                "Contacts",
+                "Privacy and Security",
+                "Shortcuts Outside Cera",
+                "AI Agents"
+            ]
+        );
+        let grouped: Vec<Page> = Page::GROUPS.iter().flat_map(|group| group.iter().copied()).collect();
+        assert_eq!(grouped, Page::ALL, "the groups are the pages in order, none twice");
+        let spaced: Vec<&str> = Page::ALL.iter().filter(|page| page.starts_group()).map(|page| page.title()).collect();
+        assert_eq!(spaced, ["Appearance", "Mail", "Privacy and Security", "Shortcuts Outside Cera"]);
+        let mut keys: Vec<&str> = Page::ALL.iter().map(|page| page.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), Page::ALL.len());
+    }
+
+    /// The system's contacts have a page of their own; its calendars sit with Calendar; Accounts keeps the accounts.
+    #[test]
+    fn contacts_from_the_system_are_on_the_contacts_page() {
+        assert_eq!(SettingRow::of(SettingId::SystemContacts).page, Page::Contacts);
+        assert_eq!(SettingRow::of(SettingId::SystemCalendars).page, Page::Calendar);
+        let rows = goto_rows(Platform::Linux);
+        let contacts = rows.iter().find(|row| row.id == "set:system-contacts").expect("found by name");
+        assert_eq!(contacts.detail.as_deref(), Some("Contacts · Contacts from the System"));
+        assert!(ROWS.iter().filter(|row| row.page == Page::Accounts).all(|row| row.id == SettingId::BlockedSenders), "Accounts holds the accounts alone");
     }
 
     /// Typed as people name them, the settings come first among Go To's rows, the commands beside them.

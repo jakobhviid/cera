@@ -67,12 +67,15 @@ pub(super) fn group(rules: &Rules) -> adw::PreferencesGroup {
     let here = rules.clone();
     row("Folders and Labels", "Names, colours and where each folder sits").connect_activated(move |_| super::folders::page(&here));
     let here = rules.clone();
-    row("Blocked Senders", "Addresses whose mail Proton deletes").connect_activated(move |_| {
-        let page = adw::PreferencesPage::new();
-        page.add(&super::blocked::group_for(&here.mail, &here.open, None));
-        push(&here.dialog, "Blocked Senders", &page, None);
-    });
+    row("Blocked Senders", "Addresses whose mail Proton deletes").connect_activated(move |_| blocked_page(&here));
     group
+}
+
+/// The account's Blocked Senders, pushed over its page (Go To's Blocked Senders opens it too).
+pub(super) fn blocked_page(rules: &Rules) {
+    let page = adw::PreferencesPage::new();
+    page.add(&super::blocked::group_for(&rules.mail, &rules.open, None));
+    push(&rules.dialog, "Blocked Senders", &page, None);
 }
 
 /// Pushes a page titled `title` over the account's, with `end` at the end of its header bar.

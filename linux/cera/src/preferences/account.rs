@@ -63,28 +63,33 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
     });
     group.add(&add);
     page.add(&group);
-    // Each account's blocked senders (`blocked.rs`).
-    for blocked in super::blocked::groups(mail) {
-        page.add(&blocked);
-    }
     page
 }
 
 /// An account's page, over Preferences: for the account `user_id`, open or signed out by Proton.
 pub(super) fn open(mail: &MailWindow, user_id: &str) {
+    open_at(mail, user_id, false);
+}
+
+/// An account's page with its Blocked Senders pushed over it, where Go To's Blocked Senders lands.
+pub(super) fn open_blocked(mail: &MailWindow, user_id: &str) {
+    open_at(mail, user_id, true);
+}
+
+fn open_at(mail: &MailWindow, user_id: &str, blocked: bool) {
     if let Some((account, open)) = mail.opened().into_iter().find(|(account, _)| account.user_id == user_id) {
         // The addresses are read from the store first (no request), so the page shows each signature from the start.
         let (mail, held) = (mail.clone(), Arc::clone(&open));
         // And the plan and storage, from the same store.
         tasks::run(async move { (held.address_signatures().await, held.plan().await.ok()) }, move |(read, plan)| match read {
-            Ok(signatures) => present(&mail, account, Some((open, signatures)), plan),
+            Ok(signatures) => present(&mail, account, Some((open, signatures)), plan, blocked),
             Err(problem) => {
                 mail.toast(&format!("The addresses of {} could not be read: {problem}", label(&account)));
-                present(&mail, account, Some((open, Vec::new())), plan);
+                present(&mail, account, Some((open, Vec::new())), plan, blocked);
             }
         });
     } else if let Some((account, _)) = mail.closed_accounts().into_iter().find(|(account, _)| account.user_id == user_id) {
-        present(mail, account, None, None);
+        present(mail, account, None, None, false);
     }
 }
 
@@ -95,7 +100,7 @@ struct Page {
     account: Account,
 }
 
-fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccount>, Vec<AddressSignature>)>, plan: Option<Plan>) {
+fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccount>, Vec<AddressSignature>)>, plan: Option<Plan>, blocked: bool) {
     let dialog = adw::PreferencesDialog::builder().title(label(&account)).search_enabled(false).build();
     let here = Rc::new(Page { mail: mail.clone(), dialog: dialog.clone(), account: account.clone() });
     let page = adw::PreferencesPage::new();
@@ -118,6 +123,9 @@ fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccou
     }
     dialog.add(&page);
     dialog.present(open_window().as_ref());
+    if blocked && let Some((open, _)) = &signed_in {
+        super::rules::blocked_page(&super::rules::Rules { dialog: dialog.clone(), mail: mail.clone(), open: Arc::clone(open) });
+    }
 }
 
 /// The account's picture at the top, as GNOME's Settings shows a user's (`crate::account_picture`: one chosen here,

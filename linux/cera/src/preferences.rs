@@ -1,12 +1,14 @@
 //! Preferences (DESIGN.md, "Settings and Preferences"): a window with a sidebar of pages beside them, as Vox Nubis's
-//! and Verso's have it: Accounts (the accounts, Add Account…), General, Mail (Reading and Composing), Calendar,
-//! Notifications, Privacy and Security, Appearance (Style and App Icon) and AI Agents. Calendar ends with the System Calendar
-//! (`system`): Show Events in the System Calendar, per account and calendar.
+//! and Verso's have it, in the order a person looks for them, with a little space between the groups
+//! (`cera_core::settings_rows::Page::GROUPS`): Accounts (the accounts and Add Account… alone), General | Appearance
+//! (Style, Colours and App Icon), Notifications | Mail (Reading and Composing), Calendar, Contacts | Privacy and
+//! Security | Shortcuts Outside Cera and AI Agents. Calendar ends with the System Calendar and Calendars from the
+//! System (`system`); Contacts holds Contacts from the System.
 //! A page with nothing to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`); in a
 //! Flatpak, Appearance shows Style alone.
 //! One at a time: asked again, the open one comes to the front. Opened from each window's main menu, Go To and
 //! Ctrl+comma, and from the top bar's menu. It comes up over the window it was asked from and at that window's page
-//! (Mail's from Mail, Calendar's from Calendar, Accounts from Contacts, which has no page of its own yet), never
+//! (Mail's from Mail, Calendar's from Calendar, Contacts' from Contacts), never
 //! raising another window; asked from outside the windows, it is a window of its own at the first page. It is built
 //! on the model's accounts ([`Host`]), so no Mail window needs to show for it.
 //!
@@ -217,6 +219,7 @@ fn icon(page: Page) -> &'static str {
         Page::General => "preferences-system-symbolic",
         Page::Mail => "mail-unread-symbolic",
         Page::Calendar => "x-office-calendar-symbolic",
+        Page::Contacts => "x-office-address-book-symbolic",
         Page::Notifications => "cera-preferences-notifications-symbolic",
         Page::Privacy => "cera-preferences-privacy-symbolic",
         Page::Appearance => "cera-preferences-appearance-symbolic",
@@ -326,21 +329,34 @@ fn show_then(asked: Asked, then: impl FnOnce(&Host) + 'static) {
     });
 }
 
+/// The sidebar's list: a row for each page, in order, with a little space between the groups of pages (a separator
+/// above the first page of each), as GNOME's Settings has.
+fn sidebar_list(pages: &[Page]) -> gtk::ListBox {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Browse).css_classes(["navigation-sidebar"]).build();
+    for page in pages {
+        let content = gtk::Box::builder().spacing(12).build();
+        content.append(&gtk::Image::from_icon_name(icon(*page)));
+        content.append(&gtk::Label::builder().label(page.title()).xalign(0.0).build());
+        list.append(&gtk::ListBoxRow::builder().child(&content).name(page.key()).build());
+    }
+    list.set_header_func(|row, before| {
+        let starts = before.is_some() && Page::ALL.into_iter().find(|page| page.key() == row.widget_name()).is_some_and(Page::starts_group);
+        row.set_header(starts.then(|| gtk::Separator::new(gtk::Orientation::Horizontal)).as_ref());
+    });
+    list
+}
+
 fn build(host: &Host, accounts: Accounts, asked: &Asked) {
     let pages: Vec<(Page, adw::PreferencesPage)> = Page::ALL
         .into_iter()
         .filter(|page| page.shown_on_linux())
         .map(|page| {
             let made = match page {
-                Page::Accounts => {
-                    let page = account::page(host);
-                    page.add(&system::contacts_group(&accounts));
-                    page.add(&system::calendars_group(&accounts));
-                    page
-                }
+                Page::Accounts => account::page(host),
                 Page::General => general_page(host),
                 Page::Mail => mail_page(host, &accounts),
                 Page::Calendar => calendar_page(host, &accounts),
+                Page::Contacts => contacts_page(&accounts),
                 Page::Notifications => notifications_page(host, &accounts),
                 Page::Privacy => privacy_page(host, &accounts),
                 Page::Appearance => appearance::page(),
@@ -351,13 +367,9 @@ fn build(host: &Host, accounts: Accounts, asked: &Asked) {
         })
         .collect();
 
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Browse).css_classes(["navigation-sidebar"]).build();
+    let list = sidebar_list(&pages.iter().map(|(page, _)| *page).collect::<Vec<_>>());
     let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     for (page, made) in &pages {
-        let content = gtk::Box::builder().spacing(12).build();
-        content.append(&gtk::Image::from_icon_name(icon(*page)));
-        content.append(&gtk::Label::builder().label(page.title()).xalign(0.0).build());
-        list.append(&gtk::ListBoxRow::builder().child(&content).name(page.key()).build());
         stack.add_titled(made, Some(page.key()), page.title());
     }
 
@@ -478,6 +490,15 @@ pub fn show_row(id: SettingId) {
 fn at_row(id: SettingId) {
     let page = SettingRow::of(id).page;
     show_page(page);
+    if id == SettingId::BlockedSenders {
+        // The account's own list: the first account's page, with its Blocked Senders over it.
+        if let Some(host) = HOST.with_borrow(Clone::clone)
+            && let Some((account, _)) = host.opened().into_iter().next()
+        {
+            account::open_blocked(&host, &account.user_id);
+        }
+        return;
+    }
     let Some(stack) = STACK.with_borrow(glib::WeakRef::upgrade) else { return };
     let Some(target) = stack.child_by_name(page.key()).and_then(|page| named(&page, id.key())) else { return };
     let Some(preferences) = open_window() else { return };
@@ -835,7 +856,21 @@ fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
         add_proton(&invitations, host, accounts, SettingId::MeetLinksAutomatically, Value::Switch(|now| now.meet_links_automatically.unwrap_or(false), ProtonSetting::MeetLinksAutomatically));
         page.add(&invitations);
         page.add(&system::group(accounts));
+        page.add(&system::calendars_group(accounts));
     }
+    page
+}
+
+/// Contacts (DESIGN.md, "Settings and Preferences"): Contacts from the System, the address books of this computer
+/// synced into a Proton account. Where no account is open there is nothing to sync into, and the page says so.
+fn contacts_page(accounts: &Accounts) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
+    if accounts.is_empty() {
+        let none = adw::PreferencesGroup::new();
+        none.add(&adw::ActionRow::builder().title("Add an account to sync contacts into").css_classes(["dim-label"]).build());
+        page.add(&none);
+    }
+    page.add(&system::contacts_group(accounts));
     page
 }
 
@@ -1419,4 +1454,72 @@ fn forget_group(host: &Host) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title(GO_TO).build();
     group.add(&row);
     group
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(list: &gtk::ListBox) -> Vec<gtk::ListBoxRow> {
+        let mut rows = Vec::new();
+        let mut at = 0;
+        while let Some(row) = list.row_at_index(at) {
+            rows.push(row);
+            at += 1;
+        }
+        rows
+    }
+
+    /// The sidebar lists the pages as a person looks for them, with a space above the first page of each group but the
+    /// first (maintainer, 2026-12-29), and a page of each group's own icon.
+    #[test]
+    fn the_sidebar_lists_the_pages_in_their_order_with_a_space_between_the_groups() {
+        crate::gtk_test::run("the_sidebar_lists_the_pages_in_their_order_with_a_space_between_the_groups", || {
+            let list = sidebar_list(&Page::ALL);
+            let rows = rows(&list);
+            let keys: Vec<String> = rows.iter().map(|row| row.widget_name().to_string()).collect();
+            assert_eq!(
+                keys,
+                ["accounts", "general", "appearance", "notifications", "mail", "calendar", "contacts", "privacy", "shortcuts", "agents"]
+            );
+            // The header function runs as the list is laid out: ask it for each row as the list does.
+            let window = gtk::Window::builder().child(&list).build();
+            window.present();
+            let ctx = glib::MainContext::default();
+            for _ in 0..50 {
+                while ctx.iteration(false) {}
+            }
+            let spaced: Vec<String> = rows.iter().filter(|row| row.header().is_some()).map(|row| row.widget_name().to_string()).collect();
+            assert_eq!(spaced, ["appearance", "mail", "privacy", "shortcuts"]);
+            window.destroy();
+        });
+    }
+
+    /// Contacts has its page: Contacts from the System, and with no account open, a line that says why it is empty.
+    #[test]
+    fn the_contacts_page_holds_contacts_from_the_system() {
+        crate::gtk_test::run("the_contacts_page_holds_contacts_from_the_system", || {
+            let page = contacts_page(&Rc::new(Vec::new()));
+            let mut groups = Vec::new();
+            let mut at = page.first_child();
+            fn collect(widget: &gtk::Widget, groups: &mut Vec<adw::PreferencesGroup>) {
+                if let Some(group) = widget.downcast_ref::<adw::PreferencesGroup>() {
+                    groups.push(group.clone());
+                }
+                let mut child = widget.first_child();
+                while let Some(each) = child {
+                    collect(&each, groups);
+                    child = each.next_sibling();
+                }
+            }
+            while let Some(each) = at {
+                collect(&each, &mut groups);
+                at = each.next_sibling();
+            }
+            assert_eq!(groups.len(), 2, "the line about no account, and the group");
+            assert_eq!(groups[1].title(), "Contacts from the System");
+            assert!(!groups[1].is_visible(), "nothing to sync into without an account");
+            assert_eq!(icon(Page::Contacts), "x-office-address-book-symbolic");
+        });
+    }
 }

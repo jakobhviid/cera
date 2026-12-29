@@ -1,5 +1,5 @@
-//! Preferences, Accounts, Blocked Senders (DESIGN.md, "Settings and Preferences"): the addresses each account has
-//! blocked at Proton, which Proton deletes the mail of before it reaches any mailbox, with Unblock on each. Read from
+//! Preferences, an account's page, Mail Rules, Blocked Senders (DESIGN.md, "Settings and Preferences"): the addresses
+//! the account has blocked at Proton, which Proton deletes the mail of before it reaches any mailbox, with Unblock on each. Read from
 //! the SDK's store (`cera_core::sender_actions`), which Proton's events keep: opening the page asks Proton nothing; each
 //! Unblock is one request. An address is blocked from a message (Block Sender…); a domain blocked at Proton's web app
 //! is listed, and left to the web app to lift.
@@ -11,32 +11,12 @@ use std::sync::Arc;
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
 use cera_core::sender_actions::Blocked;
-use cera_core::settings_rows::SettingId;
 use gtk::glib;
 
 use super::Host;
-use crate::model::label;
 use crate::tasks;
 
-/// One group per open account, its rows filled once the store has been read. The first group is the one Go To's
-/// "Blocked Senders" finds.
-pub fn groups(host: &Host) -> Vec<adw::PreferencesGroup> {
-    let accounts = host.opened();
-    let several = accounts.len() > 1;
-    accounts
-        .into_iter()
-        .enumerate()
-        .map(|(at, (account, open))| {
-            let group = group_for(host, &open, several.then(|| label(&account)).as_deref());
-            if at == 0 {
-                group.set_widget_name(SettingId::BlockedSenders.key());
-            }
-            group
-        })
-        .collect()
-}
-
-/// One account's blocked senders, its label in the description where `named` (with several accounts on one page).
+/// One account's blocked senders, its label in the description where `named`.
 pub fn group_for(host: &Host, open: &Arc<OpenAccount>, named: Option<&str>) -> adw::PreferencesGroup {
     let meaning = "Proton deletes what these addresses send, before it reaches any mailbox";
     let group = adw::PreferencesGroup::builder()

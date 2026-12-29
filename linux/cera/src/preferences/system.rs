@@ -7,14 +7,14 @@
 //! (`cera_core::calendar::mirror`), and the account's mirror (`crate::system_calendar`) follows them at once. A
 //! question the mirror holds back (events that would leave a copy at once) is shown here too, with Remove….
 //!
-//! **Contacts from the System** (Accounts page; DESIGN.md, "Contacts from the system"): each address book of this
+//! **Contacts from the System** (Contacts page; DESIGN.md, "Contacts from the system"): each address book of this
 //! computer's (Evolution Data Server's), off until chosen, synced into one account; with one account a switch, with
 //! several a choice of Off or the account. Choosing one says first what it does. Under each book its last run, what it
 //! holds back (deletions to allow, with Delete…; conflicts, with Use This Computer's and Keep Proton's) and what it
 //! could not copy. The choices are kept in each account's store (`cera_core::contacts::sync`); the runs are
 //! `crate::system_contacts`.
 //!
-//! **Calendars from the System** (Accounts page; DESIGN.md, "Calendars from the system"): each calendar of this
+//! **Calendars from the System** (Calendar page; DESIGN.md, "Calendars from the system"): each calendar of this
 //! computer's (Evolution Data Server's, less Cera's own copies), off until chosen, synced into one calendar of one
 //! account, a choice of Off or "Into" each calendar the person may write to. Choosing one says first what it does. Under
 //! each its last run or its progress, what it holds back (deletions to allow, with Delete…; conflicts, with Use This
@@ -271,7 +271,7 @@ const CONTACTS_ABOUT: &str = "Copies the contacts of an address book on this com
      online accounts) into Proton, and keeps them in step: a contact changed or deleted there is changed or deleted in \
      Proton. Contacts that are only in Proton are never touched.";
 
-/// The group of Contacts from the System, for the Accounts page: filled once the books and each account's choices
+/// The group of Contacts from the System, for the Contacts page: filled once the books and each account's choices
 /// are read (the system's registry and the stores, no request to Proton).
 pub fn contacts_group(accounts: &Accounts) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title(CONTACTS_FROM_THE_SYSTEM).description(CONTACTS_ABOUT).build();
@@ -567,7 +567,7 @@ struct Into {
     named: String,
 }
 
-/// The group of Calendars from the System, for the Accounts page: filled once the system's calendars, each account's
+/// The group of Calendars from the System, for the Calendar page: filled once the system's calendars, each account's
 /// calendars and its choices are read (the system's registry and the stores, no request to Proton).
 pub fn calendars_group(accounts: &Accounts) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title(CALENDARS_FROM_THE_SYSTEM).description(CALENDARS_ABOUT).build();

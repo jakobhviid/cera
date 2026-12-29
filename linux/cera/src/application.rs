@@ -232,7 +232,7 @@ pub fn asked_from() -> crate::preferences::Asked {
     let page = if held.calendar.borrow().as_ref().is_some_and(|calendar| is(calendar.window())) {
         Page::Calendar
     } else if held.contacts.borrow().as_ref().is_some_and(|contacts| is(contacts.window())) {
-        Page::Accounts
+        Page::Contacts
     } else if held.mail.borrow().iter().chain(held.viewers.borrow().iter()).any(|mail| is(mail.window())) {
         Page::Mail
     } else {
