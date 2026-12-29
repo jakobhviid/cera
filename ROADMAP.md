@@ -53,11 +53,10 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    menu, the one "Cera is still running" notice, launching again raising the last window. Open at Login (the offer after the first
    sign-in, the switch, `--background`), Unread Count and Colour Icon are built on GNOME too (2026-12-27), and the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar, Contacts, as command-line options; 2026-12-28). The menu lists the events with no Calendar window open, kept current by the background poll, and says "Not updated since 14:05", dimmed, while that poll is held back (2026-12-28; unseen on the VM). The Flatpak's Background portal is built (2026-12-28):
    the leave to run with no window, the status line in Background Apps and Open at Login through the portal, seen
-   in the Flatpak on the lab VM. Left, in this order: the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
-   the symbolic ones), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
-   KDE Plasma's tray with Cera itself running (its red dot and amber disc were seen there through a stand-in item, as
-   the KDE VM's wallet would not give Cera its key on 2026-12-29: "The length of the key is invalid"; the lab's
-   wallet wants looking at first), and the tray's sign-in and offline lines live.
+   in the Flatpak on the lab VM. Left, in this order: the Colour Icon's look on a light top bar (on KDE Plasma's panel
+   it keeps its colours, seen 2026-12-29), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
+   and the tray's sign-in and offline lines live, with the amber disc from Cera itself (seen on Plasma through a stand-in
+   item only, since a lab account is never signed out for a check).
 4. **The Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle). The Flatpak is built beside the tarball
    (4D).
 

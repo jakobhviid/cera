@@ -16,9 +16,10 @@ if [ "$(state "$P" "$VM")" = STOPPED ]; then
   inc start --project "$P" "$VM" </dev/null
   wait_for "$P" "$VM" "the Incus agent" true
   wait_for "$P" "$VM" "the boot to finish" sh -c 'case $(systemctl is-system-running) in running|degraded) exit 0 ;; *) exit 1 ;; esac'
-  inc file push --project "$P" "$here/in-session" "$VM/usr/local/bin/in-session" --mode 0755 </dev/null
-  for helper in act.py input.py; do inc file push --project "$P" "$here/$helper" "$VM/usr/local/bin/$helper" --mode 0755 </dev/null; done
 fi
+# The helpers as this checkout has them, each start.
+inc file push --project "$P" "$here/in-session" "$VM/usr/local/bin/in-session" --mode 0755 </dev/null
+for helper in act.py input.py; do inc file push --project "$P" "$here/$helper" "$VM/usr/local/bin/$helper" --mode 0755 </dev/null; done
 uid=$(vm id -u "$TESTER")
 wait_for "$P" "$VM" "user@$uid.service" systemctl is-active -q "user@$uid.service"
 wait_for "$P" "$VM" "tester's session bus" test -S "/run/user/$uid/bus"
@@ -43,6 +44,11 @@ is systemd-run --user --unit=plasma-headless --collect "${unit_environment[@]}" 
   kwin_wayland --virtual --width "${size%x*}" --height "${size#*x}" --no-lockscreen --xwayland \
   --exit-with-session plasmashell
 wait_for "$P" "$VM" "the Wayland socket" test -S "/run/user/$uid/wayland-0"
+# One fake input device held for the session: the VM has no mouse, so without it the seat loses its pointer whenever an
+# input.py call ends, and GTK 4 crashes on a scroll event it still holds from the device gone (input.py, "hold").
+is systemctl --user stop lab-input-hold.service 2>/dev/null || true
+is systemctl --user reset-failed lab-input-hold.service 2>/dev/null || true
+is systemd-run --user --unit=lab-input-hold --collect -E WAYLAND_DISPLAY=wayland-0 /usr/local/bin/input.py hold
 wait_for "$P" "$VM" "plasmashell on the session bus" /usr/local/bin/in-session busctl --user status org.kde.plasmashell
 wait_for "$P" "$VM" "the notification server" /usr/local/bin/in-session busctl --user status org.freedesktop.Notifications
 

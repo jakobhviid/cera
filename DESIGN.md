@@ -2063,9 +2063,12 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   `current-color-scheme` stylesheet, so Plasma draws them in the panel's text colour and follows a switch to Breeze
   Dark at once (Vox Nubis, verified in Plasma 6.8; checked for Cera's on 2026-12-28: dark on the light panel, light on
   the dark one); an icon with a fixed fill would stay dark on a dark panel. The new-mail dot and the sign-in disc take
-  the scheme's `NegativeText` and `NeutralText`, red and amber on both panels (seen 2026-12-29 through a stand-in item
-  with Cera's installed icons, as the KDE VM's wallet would not give Cera its key that night). The menu opens on a
-  click, the same rows as GNOME's; a middle click shows Mail; Colour Icon keeps its colours there.
+  the scheme's `NegativeText` and `NeutralText`, red and amber on both panels (the red dot seen with Cera itself on
+  Breeze and Breeze Dark, 2026-12-29; the amber disc through a stand-in item with Cera's installed icons, since a lab
+  account is never signed out for a check). The menu opens on one click, the same flat rows as GNOME's, and a message
+  row opens its message in Mail; a middle click shows Mail; Colour Icon keeps its colours there, the cream envelope
+  with its red seal and the red dot on both panels (all seen with Cera on Plasma 6.8, 2026-12-29:
+  `review/cera/kde-tray-menu-breeze.png`, `kde-tray-menu-breeze-dark.png`, `kde-tray-icons.png`).
 - **On the Mac:** `MenuBarExtra` with the menu style; the sign-in badge a key. The Dock icon stays by default with
   the unread badge (Inbox Only, All Unread, None), as Mail's; "Stay in the Dock without a Window" can turn it off
   (against ARCHITECTURE.md's current text; proposed there). The Dock menu mirrors the tray menu's commands. An

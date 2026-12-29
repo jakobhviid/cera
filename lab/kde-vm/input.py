@@ -4,6 +4,7 @@
 
     input.py click X Y             a left click at X Y (screen pixels), the pointer moved there first
     input.py rclick X Y            a right click
+    input.py mclick X Y            a middle click (Plasma's tray: an item's secondary activation)
     input.py move X Y              the pointer moved to X Y (hovers, tooltips)
     input.py drag X1 Y1 X2 Y2      press at the first place, move in steps, release at the second
     input.py scroll X Y STEPS      the wheel over X Y: STEPS down (negative: up)
@@ -11,6 +12,10 @@
                                    Delete, space, Up, Down, Left, Right, Home, End, F1 to F12, Menu
     input.py combo MOD... KEY      modifiers (Control, Shift, Alt, Super) held around a key: combo Control q
     input.py type TEXT             type ASCII text, with Shift where a character needs it
+    input.py hold                  keep one fake device in the seat until stopped (session.sh starts it as the unit
+                                   lab-input-hold): without it the seat loses its pointer each time a call above ends,
+                                   and GTK 4 can crash on a scroll it still holds from the device gone
+                                   (gdk_seat_get_topmost_grab_surface with no seat, seen 2026-12-29)
 
 Made from the protocol's XML on first use (python3-pywayland, plasma-wayland-protocols-devel and wayland-devel,
 which build-image.sh adds to the image). Adapted from Immich Mount's click.py."""
@@ -29,7 +34,7 @@ sys.path.insert(0, str(BINDINGS))
 from pywayland.client import Display  # noqa: E402
 from fake_input import OrgKdeKwinFakeInput  # noqa: E402
 
-BUTTONS = {"left": 0x110, "right": 0x111}
+BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 # Linux evdev key codes.
 KEYS = {"Escape": 1, "BackSpace": 14, "Tab": 15, "Return": 28, "Control": 29, "Shift": 42, "Alt": 56, "space": 57,
         "Home": 102, "Up": 103, "Left": 105, "Right": 106, "End": 107, "Down": 108, "Delete": 111, "Super": 125,
@@ -122,8 +127,8 @@ def type_text(text):
 
 def main(arguments):
     command = arguments[0] if arguments else "help"
-    if command in ("click", "rclick"):
-        click(arguments[1], arguments[2], "right" if command == "rclick" else "left")
+    if command in ("click", "rclick", "mclick"):
+        click(arguments[1], arguments[2], {"rclick": "right", "mclick": "middle"}.get(command, "left"))
     elif command == "move":
         move(arguments[1], arguments[2])
     elif command == "drag":
@@ -151,6 +156,9 @@ def main(arguments):
         tap(KEYS[last], tuple(KEYS[modifier] for modifier in modifiers))
     elif command == "type":
         type_text(" ".join(arguments[1:]))
+    elif command == "hold":
+        while True:
+            sync(30)
     else:
         print(__doc__)
     display.disconnect()

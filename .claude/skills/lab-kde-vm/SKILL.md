@@ -53,7 +53,12 @@ Add Account….
 **KWallet asks to make a wallet the first time** Cera keeps its key (no login made one): its dialog opens behind the
 app's window, which shows "Opening…" meanwhile. Click the unnamed task in the task manager (about 300,868), pick Blowfish
 (511,421), Next, Finish, type `lab`, Tab, `lab`, and click OK (the "Passwords match" banner moves the button down: look
-first). After each `session.sh` the wallet is locked again and asks for the password `lab`.
+first). **After each `session.sh` the wallet is locked again:** Cera asks KWallet to unlock it as it starts, and the
+"KDE Wallet Service" password dialog opens behind the window, which shows "Opening…" meanwhile: click the dialog's task
+at the task manager's end (about 463,868), click into the field, type `lab`, Return. Cancelled, the window says "The
+Keyring Is Locked" with Try Again. Whether the wallet is locked:
+`run-in-session.sh busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/Default
+org.freedesktop.Secret.Collection Locked`.
 
 ## Driving Plasma
 
@@ -62,7 +67,8 @@ first). After each `session.sh` the wallet is locked again and asks for the pass
 - **`input.py`** (`run-in-session.sh input.py ...`): click, right click, drag, wheel, `key Return`, `combo Control Alt 2`
   (a modifier list, then the key), `type text`. Its docstring lists them. **`act.py`**: the accessibility tree by app
   name (`act.py apps`, `act.py tree cera`).
-- **The tray icon** is at the panel's right end (about 1201,868); a click opens its menu. A state you want to see on a
+- **The tray icon** is at the panel's right end (about 1201,868); a click opens its menu, `input.py mclick` is the
+  middle click (Mail). A state you want to see on a
   dark panel: `run-in-session.sh plasma-apply-colorscheme BreezeDark` (BreezeLight back); the app follows at once.
 - **KRunner:** `run-in-session.sh busctl --user call org.kde.krunner /App org.kde.krunner.App display`, then
   `input.py type jane`, Down, Return. What Cera answers, as KRunner would ask: `run-in-session.sh busctl --user call
@@ -98,7 +104,20 @@ first). After each `session.sh` the wallet is locked again and asks for the pass
   tarball does; a check of the cache folder's icons alone (Dev builds elsewhere) needs the app icon absent.
 - **The first message between the lab accounts goes to Spam** (Proton's filter), where no notification is made.
 - **`run-in-session.sh -d` logs the whole command line:** never a secret in it.
-- **The reading pane's header overflows the window by a few pixels with a message open** at the default 1100 pixels
-  width (the close button is clipped): seen on Plasma, not Plasma's doing (ROADMAP.md).
+- **KWallet gives an empty secret, and no error, for an item in a locked wallet.** A Cera from before 2026-12-29
+  handed it to the SDK and would not start: "The length of the key is invalid" (the SDK's words for a key of the wrong
+  length; the lab's wallet was only locked, nothing was lost). Cera now unlocks first and refuses an empty secret
+  (ARCHITECTURE.md, "Signing in"). To see what the wallet answers without Cera, a Python `dbus` client in the session
+  can `OpenSession("plain")`, `SearchItems({"application": "dev.hviid.Cera.Dev"})` and `GetSecret`, printing the
+  secret's length only.
+- **The seat needs a pointer that stays.** Each `input.py` call brings KWin's fake input device and takes it away when
+  it ends, and the VM has no mouse, so the seat lost its pointer after every call; GTK 4 then crashed Cera (SIGSEGV in
+  `gdk_seat_get_topmost_grab_surface`, a `GDK_SCROLL` from "Wayland Wheel Scrolling" with no seat) on a scroll it still
+  held, often at a later click, and a click after a scroll was lost. `session.sh` starts `input.py hold` as the unit
+  `lab-input-hold`, one device held for the session: if a GTK app crashes so, check that it is active
+  (`run-in-session.sh systemctl --user is-active lab-input-hold`).
+- **A crash's backtrace on the VM:** `coredumpctl list`, `coredumpctl dump PID -o /tmp/core.PID`, then as root
+  `DEBUGINFOD_URLS=https://debuginfod.fedoraproject.org/ gdb -batch -iex "set debuginfod enabled on" -ex bt
+  /var/opt/cera/cera /tmp/core.PID` (GTK's symbols come from Fedora's debuginfod; Cera's build is stripped).
 - **`pkill -f <pattern>`** in a command line that holds the pattern kills its own shell: `pkill -x cera`.
 - **Never Sign Out of a lab account.**
