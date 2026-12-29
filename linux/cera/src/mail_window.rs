@@ -2369,11 +2369,11 @@ impl MailWindow {
             .tooltip_text("Main Menu")
             .build();
         // The search button's two places: the start of this header, the window's top left, and the start of the list's
-        // header while the places are hidden or overlay (DESIGN.md, "Search").
+        // header while the places are hidden or overlay (DESIGN.md, "Search"); the main menu's, the same at the ends.
         let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.pack_start(&slots.sidebar);
-        sidebar_header.pack_end(&menu_button);
+        sidebar_header.pack_end(&slots.sidebar_end);
         sidebar_header.set_show_title(false);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
@@ -2399,6 +2399,7 @@ impl MailWindow {
             .menu_model(&self.filter_menu())
             .tooltip_text(crate::tooltips::mail("filter", "Filter and Sort"))
             .build();
+        content_header.pack_end(&slots.next_end);
         content_header.pack_end(&filter);
         let updating = Updating::new();
         // The search field, shown on demand over the list, its suggestions under it (DESIGN.md, "Search").
@@ -2472,6 +2473,7 @@ impl MailWindow {
         // "Search").
         let search_toggle = SearchToggle::new(&crate::tooltips::mail("search-messages", "Search Mail"), field.widget(), slots);
         field.attach_toggle(search_toggle.clone());
+        search_toggle.follow_menu(&menu_button, true);
         content_header.pack_end(updating.widget());
         content_toolbar.add_top_bar(search_toggle.revealer());
         content_toolbar.add_top_bar(&scope_bar);
@@ -2831,14 +2833,15 @@ mod tests {
             let content = window.content.borrow().clone().expect("the list");
             overlay.set_collapsed(false);
             overlay.set_show_sidebar(true);
-            assert!(content.search.in_sidebar(), "with the places in sight: the start of their header");
+            assert!(content.search.in_sidebar() && content.search.menu_in_sidebar(), "with the places in sight: the start of their header, the menu at its end");
             overlay.set_show_sidebar(false);
             assert!(!content.search.in_sidebar(), "the places hidden (F9): after the places' toggle in the list's header");
+            assert!(!content.search.menu_in_sidebar(), "and the menu at the end of the list's header");
             overlay.set_show_sidebar(true);
             overlay.set_collapsed(true);
-            assert!(!content.search.in_sidebar(), "folded: in the list's header");
+            assert!(!content.search.in_sidebar() && !content.search.menu_in_sidebar(), "folded: both in the list's header");
             overlay.set_collapsed(false);
-            assert!(content.search.in_sidebar());
+            assert!(content.search.in_sidebar() && content.search.menu_in_sidebar());
             assert!(content.search.button().tooltip_text().is_some_and(|tip| tip.starts_with("Search Mail (")));
             let shown = content.search.revealer().reveals_child();
             assert!(!shown, "the field is hidden at the start");

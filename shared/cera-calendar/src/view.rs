@@ -182,6 +182,50 @@ impl Period {
         }
     }
 
+    /// The header's title in steps, the longest first, each a shorter way to say the same, for the header to take the
+    /// longest that fits (never an ellipsis): "Tuesday 29 December", then "Tue 29 Dec"; "Week 53 · 28 Dec to 3 Jan", then
+    /// "28 Dec to 3 Jan", then "Week 53"; "December 2026", then "Dec 2026"; "2026". A year is named where it is not
+    /// `today`'s (the last one across two years); `week_numbers` off leaves no week number.
+    pub fn title_steps(&self, today: Date, week_numbers: bool, names: &DateNames) -> Vec<String> {
+        let month = |date: Date| names.short_months[month_index(date)].as_str();
+        let full = |date: Date| names.months[month_index(date)].as_str();
+        let weekday = |date: Date| names.short_weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())].clone();
+        let year = |date: Date| if date.year() == today.year() { String::new() } else { format!(" {}", date.year()) };
+        let mut steps = Vec::new();
+        match self.view {
+            View::Day => {
+                let day = self.anchor;
+                steps.push(format!("{} {} {}{}", day.strftime("%A"), day.day(), full(day), year(day)));
+                steps.push(format!("{} {} {}{}", weekday(day), day.day(), month(day), year(day)));
+            }
+            View::Week => {
+                let (first, last) = (self.first, self.last());
+                let days = if first.year() != last.year() {
+                    format!("{} {} to {} {} {}", first.day(), month(first), last.day(), month(last), last.year())
+                } else if first.month() != last.month() {
+                    format!("{} {} to {} {}{}", first.day(), month(first), last.day(), month(last), year(last))
+                } else {
+                    format!("{} to {} {}{}", first.day(), last.day(), month(last), year(last))
+                };
+                if week_numbers {
+                    let number = crate::editing::week_number(self.first, self.days);
+                    steps.push(format!("Week {number} · {days}"));
+                    steps.push(days);
+                    steps.push(format!("Week {number}"));
+                } else {
+                    steps.push(days);
+                }
+            }
+            View::Month | View::Agenda => {
+                steps.push(format!("{} {}", full(self.anchor), self.anchor.year()));
+                steps.push(format!("{} {}", month(self.anchor), self.anchor.year()));
+            }
+            View::Year => steps.push(self.anchor.year().to_string()),
+        }
+        steps.dedup();
+        steps
+    }
+
     /// Its title, as the header shows it: "Sunday 27 December 2026", "Week 52, December 2026" (or with
     /// `week_numbers` off "December 2026"), "December 2026", "2026". A week over two months names both; its number is the
     /// web calendar's ([`crate::editing::week_number`]).
@@ -466,6 +510,23 @@ mod tests {
 
     fn whole(first: Date, last: Date) -> Event {
         Event { start: start_of(first), end: start_of(last), all_day: true, all_part_day: false }
+    }
+
+    /// The header's title shortens in steps, never to an ellipsis (maintainer, 2026-12-29).
+    #[test]
+    fn the_title_shortens_in_steps() {
+        let names = DateNames::default();
+        let today = date(2026, 12, 29);
+        let week = Period::new(View::Week, date(2026, 12, 29), Weekday::Monday, 7);
+        assert_eq!(week.title_steps(today, true, &names), ["Week 53 · 28 Dec to 3 Jan 2027", "28 Dec to 3 Jan 2027", "Week 53"]);
+        assert_eq!(week.title_steps(today, false, &names), ["28 Dec to 3 Jan 2027"]);
+        let inside = Period::new(View::Week, date(2026, 12, 8), Weekday::Monday, 7);
+        assert_eq!(inside.title_steps(today, true, &names), ["Week 50 · 7 to 13 Dec", "7 to 13 Dec", "Week 50"]);
+        let day = Period::new(View::Day, today, Weekday::Monday, 7);
+        assert_eq!(day.title_steps(today, true, &names), ["Tuesday 29 December", "Tue 29 Dec"]);
+        let month = Period::new(View::Month, today, Weekday::Monday, 7);
+        assert_eq!(month.title_steps(today, true, &names), ["December 2026", "Dec 2026"]);
+        assert_eq!(Period::new(View::Year, today, Weekday::Monday, 7).title_steps(today, true, &names), ["2026"]);
     }
 
     /// The header's short title: a week as its days and month ("5 to 11 Dec"), across months both, across years its last

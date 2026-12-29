@@ -144,7 +144,7 @@ fn marks(reading: &Reading) -> pango::AttrList {
     list
 }
 
-/// Builds the New Event button and its field, in the header's end; Ctrl+N and the button open it.
+/// Builds the New Event button and its field, at the header's start (what a window creates sits at the start of its header); Ctrl+N and the button open it.
 pub fn attach(window: &CalendarWindow) {
     let button = gtk::MenuButton::builder().icon_name("list-add-symbolic").tooltip_text("New Event (Ctrl+N)").build();
     button.update_property(&[gtk::accessible::Property::Label("New Event")]);
@@ -263,7 +263,7 @@ pub fn attach(window: &CalendarWindow) {
             form::show_new(&window, &read.user_id, &read.calendar, fields, &read.reading.invitees);
         });
     }
-    window.inner().header.pack_end(&button);
+    window.inner().header.pack_start(&button);
     FIELD.with(|field| field.replace(Some(Field { button, refresh })));
 }
 

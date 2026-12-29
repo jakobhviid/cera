@@ -16,6 +16,8 @@ mod export;
 mod fields;
 mod import;
 mod form;
+#[cfg(test)]
+mod header_tests;
 pub mod goto;
 mod invitations;
 pub mod manage;
@@ -29,6 +31,7 @@ mod repeat;
 mod search;
 mod share;
 mod sidebar;
+mod step_title;
 mod style;
 mod views;
 pub mod with_mail;
@@ -147,13 +150,18 @@ pub struct Inner {
     render_waiting: Cell<bool>,
     /// The view shown, replaced as the period or the events change.
     shown_view: RefCell<Option<views::Built>>,
-    period_label: gtk::Label,
-    /// The period's place in the header: always as wide when there is room, so the views' toggle keeps its place,
-    /// giving way to the toggle when there is not.
-    period: gtk::Overlay,
-    title: adw::WindowTitle,
+    /// The header's title: the period in full where there is room, in shorter words in steps where there is not.
+    step_title: step_title::StepTitle,
+    /// The window, not the person, is showing or hiding the sidebar.
+    placing: Cell<bool>,
     header: adw::HeaderBar,
     toggle: adw::ToggleGroup,
+    /// The linked previous, Today and next, in the header, or in the bottom bar's start when the window is tight
+    /// (`place_controls`); `nav_slot` is its place in the header.
+    nav: gtk::Box,
+    nav_slot: gtk::Box,
+    /// At most 500sp wide: too narrow for the header to hold the previous, Today and next as well.
+    tight: Cell<bool>,
     bottom: gtk::CenterBox,
     sidebar: sidebar::Sidebar,
     model: RefCell<Option<Rc<Model>>>,
@@ -255,10 +263,6 @@ const RELIST_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60)
 
 /// How often a ring reads the Invitations row again at most.
 const INVITATIONS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// How many characters wide the header's period is when there is room, counted in the font's average character: "Week
-/// 53, 28 Dec to 3 Jan 2027", the longest in English, and every shorter title show whole (GNOME 50's font, 2026-12-27).
-const PERIOD_CHARS: i32 = 24;
 
 /// The locale's month and weekday names (`LC_TIME`), which the header's title is written in; English where the C
 /// library has none.
@@ -386,13 +390,14 @@ impl CalendarWindow {
             editing_for: RefCell::default(),
             render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
-            // Ellipsized where the header is short of room, whole in its tooltip; its width is its place's (`period`).
-            period_label: gtk::Label::builder().css_classes(["heading"]).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).build(),
-            period: gtk::Overlay::new(),
-            title: adw::WindowTitle::new("", ""),
+            step_title: step_title::StepTitle::new(),
+            placing: Cell::new(false),
             header: adw::HeaderBar::new(),
             toggle: adw::ToggleGroup::new(),
-            bottom: gtk::CenterBox::builder().margin_top(6).margin_bottom(6).build(),
+            nav: gtk::Box::builder().css_classes(["linked"]).build(),
+            nav_slot: gtk::Box::new(gtk::Orientation::Horizontal, 0),
+            tight: Cell::new(false),
+            bottom: gtk::CenterBox::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build(),
             sidebar: sidebar::Sidebar::new(),
             model: RefCell::default(),
             accounts: RefCell::default(),
@@ -532,7 +537,7 @@ impl CalendarWindow {
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_show_title(false);
         sidebar_header.pack_start(&slots.sidebar);
-        sidebar_header.pack_end(&menu_button);
+        sidebar_header.pack_end(&slots.sidebar_end);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(inner.sidebar.widget()));
@@ -554,37 +559,43 @@ impl CalendarWindow {
             .tooltip_text(crate::tooltips::calendar("sidebar", "Show Sidebar"))
             .build();
         inner.split.bind_property("show-sidebar", &show_sidebar, "active").bidirectional().sync_create().build();
+        // The sidebar shown or hidden by the person (the toggle, F9, Go To) is kept for the next start, as Mail's and
+        // Contacts' are (`windows.json`); the window's own placing of it, and the overlay of a folded window, are not.
+        {
+            let this = self.clone();
+            inner.split.connect_show_sidebar_notify(move |split| {
+                if !this.inner().placing.get() && !split.is_collapsed() {
+                    crate::window_state::keep_sidebar(cera_core::windows::Kind::Calendar, split.shows_sidebar());
+                }
+            });
+            let this = self.clone();
+            inner.split.connect_collapsed_notify(move |_| this.place_sidebar_as_kept());
+            self.place_sidebar_as_kept();
+        }
+        // The header, start to end (DESIGN.md, "The Calendar window"): the sidebar's toggle, the search button while the
+        // sidebar is hidden (`slots`), New Event (what the header's window creates sits at its start), the linked
+        // previous, Today and next; the period, in full where there is room and in steps where there is not; the views'
+        // toggle group and the main menu while the sidebar is hidden.
         inner.header.pack_start(&show_sidebar);
         inner.header.pack_start(&slots.next);
+        quick::attach(self);
         let today_button = gtk::Button::builder()
             .label("Today")
             .tooltip_text(crate::tooltips::calendar("today", "Today"))
             .action_name("win.today")
             .build();
-        inner.header.pack_start(&today_button);
-        let arrows = gtk::Box::builder().css_classes(["linked"]).build();
-        arrows.append(&inner.previous);
-        arrows.append(&inner.next);
-        inner.header.pack_start(&arrows);
-        // The place's width comes from a sizer no one sees: as wide as PERIOD_CHARS characters when there is room, as
-        // narrow as "…" when there is not, whatever the title; the title is drawn over it.
-        let sizer = gtk::Label::builder()
-            .label("M".repeat(usize::try_from(PERIOD_CHARS).unwrap_or(24) * 2))
-            .css_classes(["heading"])
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(PERIOD_CHARS)
-            .opacity(0.0)
-            .can_target(false)
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build();
-        inner.period.set_child(Some(&sizer));
-        inner.period.add_overlay(&inner.period_label);
-        inner.header.pack_start(&inner.period);
+        inner.nav.append(&inner.previous);
+        inner.nav.append(&today_button);
+        inner.nav.append(&inner.next);
+        inner.nav_slot.append(&inner.nav);
+        inner.header.pack_start(&inner.nav_slot);
         inner.header.pack_start(&inner.loading);
         inner.header.pack_start(inner.updating.widget());
+        inner.header.set_title_widget(Some(&inner.step_title));
+        inner.header.pack_end(&slots.next_end);
+        inner.header.pack_end(&inner.toggle);
         inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
         self.fill_toggle();
-        inner.header.set_title_widget(Some(&inner.toggle));
         {
             let this = self.clone();
             inner.toggle.connect_active_name_notify(move |toggle| {
@@ -600,7 +611,6 @@ impl CalendarWindow {
                 this.set_view(view);
             });
         }
-        quick::attach(self);
         inner.content.add_top_bar(&inner.header);
         inner.content.add_top_bar(inner.notice.widget());
         {
@@ -609,7 +619,7 @@ impl CalendarWindow {
                 weak.upgrade().map(|inner| inner.accounts.borrow().iter().map(|calendars| Arc::clone(&calendars.open)).collect()).unwrap_or_default()
             });
         }
-        search::attach(self, slots);
+        search::attach(self, slots, &menu_button);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
         inner.host.add_overlay(&inner.ghost_layer);
@@ -644,12 +654,16 @@ impl CalendarWindow {
         inner.content.add_controller(keys);
         inner.window.add_controller(after_focus);
 
-        for (condition, narrow, folded) in [("max-width: 1000sp", false, true), ("max-width: 700sp", true, true)] {
+        // Each breakpoint says the whole of its state (the last that matches is the one applied): folded at 1000sp, narrow
+        // at 700sp, tight at 500sp.
+        for (condition, narrow, folded, tight) in
+            [("max-width: 1000sp", false, true, false), ("max-width: 700sp", true, true, false), ("max-width: 500sp", true, true, true)]
+        {
             let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
-            for (signal, now) in [("apply", (narrow, folded)), ("unapply", (false, false))] {
+            for (signal, now) in [("apply", (narrow, folded, tight)), ("unapply", (false, false, false))] {
                 let this = self.clone();
                 breakpoint.connect_local(signal, false, move |_| {
-                    this.fold(now.0, now.1);
+                    this.fold(now.0, now.1, now.2);
                     None
                 });
             }
@@ -727,27 +741,73 @@ impl CalendarWindow {
         inner.toggle.set_size_request(natural, -1);
     }
 
+    /// Shows or hides the sidebar as the window decides, which is not the person's choice and is not kept.
+    fn place_sidebar(&self, shown: bool) {
+        let inner = self.inner();
+        inner.placing.set(true);
+        inner.split.set_show_sidebar(shown);
+        inner.placing.set(false);
+    }
+
+    /// The sidebar as the person last left it (`windows.json`; shown until hidden); closed where it overlays.
+    fn place_sidebar_as_kept(&self) {
+        let inner = self.inner();
+        self.place_sidebar(!inner.split.is_collapsed() && crate::window_state::get().layout(cera_core::windows::Kind::Calendar).sidebar);
+    }
+
     /// Folds the window as its breakpoints say: narrow, the agenda in Week's and Month's place; folded, the sidebar
-    /// over the grid and the toggle group in a bottom bar, the period the title.
-    fn fold(&self, narrow: bool, folded: bool) {
+    /// over the grid and the toggle group in a bottom bar; tight, the previous, Today and next in it too (`place_controls`).
+    fn fold(&self, narrow: bool, folded: bool, tight: bool) {
         let inner = self.inner();
         inner.split.set_collapsed(folded);
-        if inner.folded.replace(folded) != folded {
-            let toggle: &gtk::Widget = inner.toggle.upcast_ref();
-            if folded {
-                inner.header.set_title_widget(Some(&inner.title));
-                inner.bottom.set_center_widget(Some(toggle));
-                inner.period.set_visible(false);
-            } else {
-                inner.bottom.set_center_widget(None::<&gtk::Widget>);
-                inner.header.set_title_widget(Some(toggle));
-                inner.period.set_visible(true);
-            }
+        let moved = inner.folded.replace(folded) != folded;
+        let tightened = inner.tight.replace(tight) != tight;
+        if moved || tightened {
+            self.place_controls();
+        }
+        if moved {
             inner.content.set_reveal_bottom_bars(folded);
         }
         if inner.narrow.replace(narrow) != narrow {
             self.fill_toggle();
             self.read();
+        }
+    }
+
+    /// Puts the views' toggle group and the linked previous, Today and next where the width says: wide, both in the
+    /// header (the group at its end); folded, the group in the bottom bar's middle; tight, the group at the bottom bar's end
+    /// and the stepping controls at its start, so the header keeps the title with its buttons and nothing clips at 360sp.
+    fn place_controls(&self) {
+        let inner = self.inner();
+        let (toggle, nav): (&gtk::Widget, &gtk::Widget) = (inner.toggle.upcast_ref(), inner.nav.upcast_ref());
+        let held = |parent: Option<gtk::Widget>, by: &gtk::CenterBox| parent.as_ref() == Some(by.upcast_ref::<gtk::Widget>());
+        // Out of wherever they are.
+        if toggle.is_ancestor(&inner.header) {
+            inner.header.remove(toggle);
+        }
+        if held(toggle.parent(), &inner.bottom) {
+            inner.bottom.set_center_widget(None::<&gtk::Widget>);
+            inner.bottom.set_end_widget(None::<&gtk::Widget>);
+        }
+        if held(nav.parent(), &inner.bottom) {
+            inner.bottom.set_start_widget(None::<&gtk::Widget>);
+        }
+        if nav.parent().is_some_and(|parent| parent == *inner.nav_slot.upcast_ref::<gtk::Widget>()) {
+            inner.nav_slot.remove(nav);
+        }
+        let (folded, tight) = (inner.folded.get(), inner.tight.get());
+        if folded && tight {
+            inner.bottom.set_start_widget(Some(nav));
+            inner.bottom.set_end_widget(Some(toggle));
+            inner.nav_slot.set_visible(false);
+        } else {
+            inner.nav_slot.append(nav);
+            inner.nav_slot.set_visible(true);
+            if folded {
+                inner.bottom.set_center_widget(Some(toggle));
+            } else {
+                inner.header.pack_end(toggle);
+            }
         }
     }
 
@@ -1680,17 +1740,14 @@ impl CalendarWindow {
         }
     }
 
-    /// The period's short title ("7 to 13 Dec") in the header, the long one ("Week 50, December 2026") its tooltip and
-    /// what a screen reader says.
+    /// The period's title in the header, in steps where the header is narrow ("Week 50 · 7 to 13 Dec", "7 to 13 Dec",
+    /// "Week 50"), the long one ("Week 50, December 2026") its tooltip and what a screen reader says.
     fn render_header(&self, period: &Period) {
         let inner = self.inner();
         let numbers = inner.week_numbers.get();
-        let title = period.short_title(today(&inner.zone()), numbers, date_names());
+        let steps = period.title_steps(today(&inner.zone()), numbers, date_names());
         let long = period.title(numbers);
-        inner.period_label.set_label(&title);
-        inner.period_label.set_tooltip_text(Some(&long));
-        inner.period_label.update_property(&[gtk::accessible::Property::Label(&long)]);
-        inner.title.set_title(&title);
+        inner.step_title.set(steps, &long);
         let enable = |name: &str, on: bool| {
             if let Some(action) = inner.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
                 action.set_enabled(on);

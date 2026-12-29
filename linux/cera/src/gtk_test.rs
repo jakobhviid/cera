@@ -57,3 +57,27 @@ pub fn accessible_text(accessible: &impl gtk::prelude::IsA<gtk::Accessible>, pro
         Err(said)
     }
 }
+
+/// Turns the system's animations on or off for a test, and back to what they were when the guard goes (a test that left
+/// them off would change how the toasts and revealers of the tests after it behave).
+#[cfg(test)]
+pub struct Animations(bool);
+
+#[cfg(test)]
+impl Animations {
+    pub fn set(on: bool) -> Self {
+        let settings = gtk::Settings::default().expect("the display's settings");
+        let was = settings.is_gtk_enable_animations();
+        settings.set_gtk_enable_animations(on);
+        Self(was)
+    }
+}
+
+#[cfg(test)]
+impl Drop for Animations {
+    fn drop(&mut self) {
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(self.0);
+        }
+    }
+}

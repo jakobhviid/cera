@@ -61,7 +61,7 @@ fn state() -> Option<Rc<State>> {
 
 /// The search button in the header and the field it shows under it (DESIGN.md, "Search"), for `window`. The grid gives
 /// its place to the finds while the field holds words, and back when it is empty.
-pub fn attach(window: &CalendarWindow, slots: Slots) {
+pub fn attach(window: &CalendarWindow, slots: Slots, menu: &gtk::MenuButton) {
     let inner = window.inner();
     let entry = gtk::SearchEntry::builder().placeholder_text("Search events by title, place or notes").hexpand(true).build();
     entry.set_tooltip_text(Some("Search Events (Ctrl+F)"));
@@ -74,6 +74,7 @@ pub fn attach(window: &CalendarWindow, slots: Slots) {
     // down, nothing else moving.
     let toggle = SearchToggle::new(&crate::tooltips::calendar("find-events", "Search Events"), &bar, slots);
     inner.content.add_top_bar(toggle.revealer());
+    toggle.follow_menu(menu, true);
     {
         let sync = {
             let toggle = toggle.clone();
@@ -410,20 +411,23 @@ mod tests {
     #[test]
     fn the_search_button_shows_the_field_and_escape_hides_it() {
         crate::gtk_test::run("the_search_button_shows_the_field_and_escape_hides_it", || {
+            let _animations = crate::gtk_test::Animations::set(false);
             let window = window("toggle");
             let state = state().expect("the search");
             let inner = window.inner();
             assert!(state.toggle.button().is_visible(), "the button is always in sight");
             inner.split.set_show_sidebar(true);
             inner.split.set_collapsed(false);
-            assert!(state.toggle.in_sidebar(), "at the top left, the start of the sidebar's header, while the sidebar shows");
+            assert!(state.toggle.in_sidebar() && state.toggle.menu_in_sidebar(), "at the top left, the start of the sidebar's header, while the sidebar shows, and its menu at the end");
             inner.split.set_show_sidebar(false);
             assert!(!state.toggle.in_sidebar() && state.toggle.button().is_ancestor(&inner.header), "the sidebar hidden (F9): the start of the next header");
+            assert!(!state.toggle.menu_in_sidebar(), "and its menu at the next header's end");
             inner.split.set_show_sidebar(true);
             inner.split.set_collapsed(true);
             assert!(!state.toggle.in_sidebar() && state.toggle.button().is_ancestor(&inner.header), "folded: the start of the next header");
+            assert!(!state.toggle.menu_in_sidebar(), "folded: the menu at the next header's end");
             inner.split.set_collapsed(false);
-            assert!(state.toggle.in_sidebar());
+            assert!(state.toggle.in_sidebar() && state.toggle.menu_in_sidebar());
             assert_eq!(state.toggle.button().tooltip_text().as_deref(), Some("Search Events (Ctrl+F)"));
             assert!(!state.toggle.is_shown() && !state.toggle.button().is_active(), "no field at the start");
             assert!(!in_field(&window, &state), "the window never opens with the focus in the field");

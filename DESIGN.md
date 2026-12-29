@@ -239,7 +239,7 @@ beside the inbox, and each can be its platform's own app.
 - **On GNOME:** `AdwApplicationWindow`s titled "Cera Mail", "Cera Calendar", "Cera Contacts", each an app of its own to the
   desktop (the three launchers' names, the dock's three icons: see "Calendar and Contacts have launchers of their own"),
   so the dock, the overview and Alt+Tab tell them apart; the content headers show the content's title. Each window's sidebar header shows no
-  title, with the main menu at its end; the window switcher was removed (maintainer, 2026-12-28: each window is its own
+  title, with the main menu at its end (it follows the sidebar: under "Search"); the window switcher was removed (maintainer, 2026-12-28: each window is its own
   app in the dock with its own launcher, so the toggles are no longer needed). At a width where the sidebar is hidden,
   the sidebar header goes with it. Each folds to phone width (360sp) through
   libadwaita's adaptive layouts, from the width the window has been given to one pane at a time: Mail's places overlay
@@ -938,6 +938,19 @@ or list.
   "Search Mail" ("Add words" beside chips); the tokens as chips before the words; the suggestions in a popover under
   the field that leaves the focus in it, drawn by Go To's own list; the scope as an `AdwToggleGroup` over the results.
   Go To's message mode (Search Mail from Calendar and Contacts) keeps its field always shown, as a dialog's own.
+- **The main menu follows the sidebar too, and a window's create sits at the start of the header showing what it
+  creates (maintainer, 2026-12-29).** The ☰ main menu is at the end of the sidebar's header while the sidebar is in
+  sight, as Settings has it. While the sidebar is hidden (F9) or the window folds, the header's two buttons move to
+  the next header on the same sides: search to its **start**, just after the sidebar's toggle, the ☰ menu to its
+  **end**, the rightmost control, so that header never loses its menu: Contacts `[toggle] [search] [+] Contacts (443)
+  [☰]`, Mail `[toggle] [search] [compose] Inbox [sort] [☰]`, Calendar `[toggle] [search] [+] [‹ Today ›] period
+  [Day Week Month Year] [☰]`. The buttons **cross-fade** to their new place, out of the sidebar's header as it closes
+  and in at the new place (about 90 ms out, 110 ms in, timed with the sidebar's slide), and the other way when it opens;
+  with the system's animations off (`gtk-enable-animations`) they move at once, and the window's first drawing never
+  animates. **What a window creates** (New Message, New Event, New Contact) is a button at the **start** of the header
+  of the pane it creates in, after the search button, never at the end among the view controls. The sidebar's shown or
+  hidden state is kept per window in `windows.json` (Mail, Calendar and Contacts alike), as the person left it; the
+  window's own hiding of it when folded is not kept.
 - **On the Mac:** Mail's permanent toolbar search field, with its suggestions and tokens under it and Mail's scope
   bar over the results; Calendar.app's and Contacts.app's fields in the same place. The Mac keeps its toolbar field,
   as Apple's three apps show it, unless the Mac's section says otherwise: the maintainer's 2026-12-29 rule is GNOME's.
@@ -1208,10 +1221,23 @@ dragging mail in.
   in the browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on
   GNOME: Show Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own), Import… (for one the
   person may write to), Export… (for one of the person's own or shared with them) and Delete Calendar….
-- **Header:** the sidebar toggle, Today, previous and next; the period as a short title ("7 to 13 Dec", "December
-  2026"); Day, Week, Month, Year in the centre, in the same place whatever the title and never shortened (where the
-  header is short of room, the title gives way, whole in its tooltip; 2026-12-27); Search; New Event; Invitations
-  with a count while any wait.
+- **Header (GNOME, maintainer, 2026-12-29):** at the **start** the sidebar's toggle, the search button while the
+  sidebar is hidden, **New Event** (a "+", tooltip "New Event (Ctrl+N)": what the window creates sits at the start,
+  the rule under "Search"), and ‹ Today › as **one linked control** (previous, Today, next); in the **centre** the
+  period's title, **in full** where there is room ("December 2026", "Week 53 · 28 Dec to 3 Jan 2027", "Tuesday 29
+  December") and never cut by the view switcher; at the **end** Day, Week, Month, Year as a toggle group, then the
+  ☰ main menu while the sidebar is hidden (the window's close button after it, the desktop's). **The title shortens
+  in steps, never to an ellipsis:** "Week 53 · 28 Dec to 3 Jan", then "28 Dec to 3 Jan", then "Week 53"; "Tuesday 29
+  December", then "Tue 29 Dec"; "December 2026", then "Dec 2026" (`Period::title_steps`, `calendar/step_title.rs`: the
+  header takes the longest step that fits, the long title its tooltip). Folded (at most 1000sp) the toggle group
+  moves to a bottom bar's middle; **tight** (at most 500sp, where the header cannot hold both) ‹ Today › moves to the
+  bottom bar's start with the group at its end, so the header keeps its title and buttons and nothing clips at 360sp.
+  Invitations with a count while any wait (the sidebar's row). **Against GNOME Calendar** (its source read, 2026-12-29):
+  it puts the sidebar toggle and a sync indicator at the content header's start, the date as a button in the middle,
+  ☰ and search at its end, the sidebar's header empty, and ‹ › Today and the view switcher with Add Event in a bottom
+  bar. Cera matches the date in the middle and the sidebar toggle at the start; it differs on purpose: search at the
+  sidebar's corner as Settings has it, New Event at the header's start (the create rule), the stepping controls and the
+  views in the header on a desktop-width window, the bottom bar kept for narrow widths.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
@@ -1274,12 +1300,10 @@ dragging mail in.
   (Calendar.app's inbox). The now-line red, as Calendar.app. No narrow layout.
 - **Built on GNOME (2026-12-27), seeing the calendars:** the window opens by Ctrl+Alt+2, "Calendar" in the main menu's first
   section and Go To's "Go to Calendar", one window raised when asked for again ("Mail" and Ctrl+Alt+1 back). Every
-  open account's calendars merged. The header: the sidebar toggle, Today, ‹ ›, the period beside them as a short title
-  in the locale's month and weekday names (`Period::short_title`: "Sun 27 Dec", "21 to 27 Dec", "30 Nov to 6 Dec",
-  "Week 50, 7 to 13 Dec", "4 to 10 Jan 2027" for another year, "December 2026" for a month; maintainer, 2026-12-27),
-  the long title ("Week 50, December 2026") its tooltip and what a screen reader says, in a space of its own width so
-  the toggle group beside it never moves, Day, Week, Month and Year as the toggle group in the centre; at most 1000sp the
-  sidebar overlays and the toggle group moves to a bottom bar with the period as the title; at most 700sp Agenda takes
+  open account's calendars merged. The header (as "Header" above, reworked 2026-12-29): the period's title in the
+  locale's month and weekday names, in steps (`Period::title_steps`), the long title ("Week 50, December 2026") its
+  tooltip and what a screen reader says; at most 1000sp the
+  sidebar overlays and the toggle group moves to a bottom bar; at most 700sp Agenda takes
   Week's, Month's and Year's place (the month's days with events, and today), Day staying. A week has 7
   days from the person's week start (Proton's setting, else the locale's); 5 days come with Days per Week. The mini
   month's day goes to that day in the view shown, as Calendar.app's and GNOME Calendar's do, and its arrows move it
@@ -1498,7 +1522,8 @@ dragging mail in.
   its title, time, calendar and state, as its tooltip does. GTK tests check the
   roles and names (`calendar/views.rs`); the tree was read with AT-SPI on the GNOME and Plasma VMs (2026-12-28).
   Left: heard with Orca, which Principle 8 asks for; the Mac's grid (M3).
-- **New Event's one line, built on GNOME (2026-12-27):** the header's "+" button and Ctrl+N open a popover with one
+- **New Event's one line, built on GNOME (2026-12-27):** the header's "+" button (at the header's start since
+  2026-12-29) and Ctrl+N open a popover with one
   line to type, in English or Danish ("Lunch with Anna Friday 12:30 at Café Noir", "Frokost med Anna fredag kl. 12 på
   Café Noir"). The core reads it as it is typed (`cera_calendar::quick`; ARCHITECTURE.md, "Commands, Go To and typed
   times") and the popover says what Return will make, part by part: the title, when ("Friday 1 January, 12:30 to
@@ -1721,7 +1746,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   of the Groups sidebar's header, as in Mail and Calendar, which shows no title (maintainer, 2026-12-28); the list pane's
   header keeps the sidebar toggle and Add. The list pane's header reads "Contacts (N)", or "Contacts (shown of total)"
   while a search or group narrows the list (maintainer, 2026-12-28). **With no sidebar** (one account and no groups) the
-  list pane's header also holds the main menu at its end. The sidebar (F9) shows with two accounts or more, or when any
+  list pane's header also holds the main menu at its end, as it does whenever the groups are hidden or overlay. The sidebar (F9) shows with two accounts or more, or when any
   has a group: All Contacts, then each account's groups with their
   colour and members, a group listing its contacts; an account on a free plan has the dimmed line "Contact groups
   need a paid Proton plan". The card, read-only: the picture, the name and organisation, New Message, Show Mail and

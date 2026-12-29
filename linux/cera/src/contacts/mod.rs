@@ -184,8 +184,8 @@ pub struct Inner {
     /// The list header's own main menu, which stands in for the sidebar's while there is no sidebar
     /// (one account and no groups).
     list_header: adw::HeaderBar,
-    list_menu: gtk::MenuButton,
-    sidebar_menu: gtk::MenuButton,
+    /// The main menu's button, in the groups' header while they are in sight, else at the end of the list's header.
+    menu: gtk::MenuButton,
     search: gtk::SearchEntry,
     /// The list header's search button and the revealer of the field under it, made with the list's parts (`build`).
     search_toggle: std::cell::OnceCell<SearchToggle>,
@@ -415,8 +415,7 @@ impl ContactsWindow {
                 .visible(false)
                 .build(),
             list_header: adw::HeaderBar::new(),
-            list_menu: Self::main_menu(),
-            sidebar_menu: Self::main_menu(),
+            menu: Self::main_menu(),
             search: gtk::SearchEntry::builder().placeholder_text("Search contacts").hexpand(true).build(),
             search_toggle: std::cell::OnceCell::new(),
             stack: gtk::Stack::new(),
@@ -510,7 +509,7 @@ impl ContactsWindow {
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_show_title(false);
         sidebar_header.pack_start(&slots.sidebar);
-        sidebar_header.pack_end(&inner.sidebar_menu);
+        sidebar_header.pack_end(&slots.sidebar_end);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
         sidebar_toolbar.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&inner.groups).build()));
@@ -544,8 +543,8 @@ impl ContactsWindow {
         list_header.pack_start(&slots.next);
         list_header.pack_start(&inner.buttons.new);
         list_header.set_title_widget(Some(&inner.title));
-        list_header.pack_end(&inner.list_menu);
-        self.place_chrome(false);
+        list_header.pack_end(&slots.next_end);
+        self.place_chrome();
         let list_toolbar = adw::ToolbarView::new();
         list_toolbar.add_top_bar(list_header);
         // The search button at the list header's end, the field sliding in under the header over the list (DESIGN.md,
@@ -573,6 +572,7 @@ impl ContactsWindow {
                 }
             });
         }
+        toggle.follow_menu(&inner.menu, false);
         let _ = inner.search_toggle.set(toggle);
         {
             let this = self.clone();
@@ -820,13 +820,10 @@ impl ContactsWindow {
         self.place_sidebar(crate::window_state::get().layout(cera_core::windows::Kind::Contacts).sidebar);
     }
 
-    /// The main menu is above the sidebar; with none, the list's header holds it. The list header keeps the window
-    /// title (DESIGN.md, "The Contacts window").
-    fn place_chrome(&self, has_sidebar: bool) {
+    /// The list header keeps the window title (DESIGN.md, "The Contacts window"); the main menu is where the groups
+    /// are (`place_search_button`).
+    fn place_chrome(&self) {
         let inner = self.inner();
-        inner.sidebar_menu.set_primary(has_sidebar);
-        inner.list_menu.set_primary(!has_sidebar);
-        inner.list_menu.set_visible(!has_sidebar);
         let title: &gtk::Widget = inner.title.upcast_ref();
         inner.list_header.set_title_widget(Some(title));
     }
@@ -1154,7 +1151,7 @@ impl ContactsWindow {
         }
         let had_sidebar = inner.has_sidebar.replace(has_sidebar);
         inner.toggle.set_visible(has_sidebar);
-        self.place_chrome(has_sidebar);
+        self.place_chrome();
         self.place_search_button();
         if !has_sidebar {
             self.place_sidebar(false);
@@ -2384,20 +2381,23 @@ mod tests {
             window.refresh();
             window.window().present();
             spin_a_while();
+            let _animations = crate::gtk_test::Animations::set(false);
             let toggle = inner.search_toggle.get().expect("the toggle").clone();
             let in_field = || {
                 gtk::prelude::GtkWindowExt::focus(window.window()).is_some_and(|focus| focus == *inner.search.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&inner.search))
             };
             assert!(toggle.button().is_ancestor(&inner.list_header) && !toggle.in_sidebar(), "with no groups it is at the start of the list's header");
+            assert!(inner.menu.is_ancestor(&inner.list_header) && !toggle.menu_in_sidebar(), "and the main menu at its end");
             inner.has_sidebar.set(true);
             inner.split.set_collapsed(false);
             inner.split.set_show_sidebar(true);
-            assert!(toggle.in_sidebar(), "with the groups in sight it is at the start of their header, the window's top left");
+            assert!(toggle.in_sidebar() && toggle.menu_in_sidebar(), "with the groups in sight it is at the start of their header, the window's top left, the menu at its end");
             inner.split.set_show_sidebar(false);
             assert!(!toggle.in_sidebar() && toggle.button().is_ancestor(&inner.list_header), "the groups hidden: the start of the list's header");
+            assert!(!toggle.menu_in_sidebar() && inner.menu.is_ancestor(&inner.list_header), "and the menu at its end");
             inner.split.set_show_sidebar(true);
             inner.split.set_collapsed(true);
-            assert!(!toggle.in_sidebar(), "folded: the start of the list's header");
+            assert!(!toggle.in_sidebar() && !toggle.menu_in_sidebar(), "folded: both in the list's header");
             inner.split.set_collapsed(false);
             inner.has_sidebar.set(false);
             window.place_search_button();

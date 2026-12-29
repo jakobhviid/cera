@@ -744,8 +744,10 @@ mod tests {
         }
     }
 
-    /// A field with a toggle in a window, and what its hooks were told.
-    fn field() -> (SearchField, SearchToggle, gtk::Window, Rc<Cell<(u32, u32)>>) {
+    /// A field with a toggle in a window, and what its hooks were told: how many times a search and a clear were asked.
+    type Fixture = (SearchField, SearchToggle, gtk::Window, Rc<Cell<(u32, u32)>>);
+
+    fn field() -> Fixture {
         let told = Rc::new(Cell::new((0, 0)));
         let (cleared, left) = (told.clone(), told.clone());
         let field = SearchField::new(Hooks {
