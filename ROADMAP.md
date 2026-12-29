@@ -246,21 +246,6 @@ maintainer says; each with where it is and how it shows):
   message's own actions, in the one order, acting on it alone (Move to Trash with Undo, as for a conversation); the
   conversation stays when other messages remain. Built with the viewer's next package (wave 3, with the background
   switch, which adds to the same menu).
-- **Contact photos still missing in 2.3.0, where Proton's web app shows them** (maintainer's report with
-  screenshots, 2026-12-29: in Proton's contacts the list's small pictures are blank but the open card shows the
-  photo; in Cera's Contacts the card shows initials). Likely cause: the photo is kept in the card as a web address
-  (`PHOTO;VALUE=uri:https://…`, as an import from another service writes it), which Cera reads as
-  `ContactPicture::Remote` and never loads ("a window never loads it itself"), while Proton's web app loads it through
-  its image proxy when the card opens (`useLoadContactImage.ts`: the proxy, under the remote-images setting) and its
-  list draws none. To build: a contact's remote photo fetched through Proton's image proxy alone, in the pictures'
-  paced fill (never when a window draws), under Proton's remote content setting as the web app does, kept like the
-  others; then shown in Contacts, the list, Go To and every person. Reproduce first on a lab contact given a photo by
-  address (plainly a test's, removed after).
-- **The message viewer's person popover may ask Proton for a picture** (`pictures::show` from the popover, found by
-  the loose-ends build, 2026-12-29), as the list does; Go To's rows and card now read only what is kept. To decide in
-  the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
-- **A website icons fill that panics stops that account's fills until a restart** (its `FILLING` entry is never
-  cleared; found by the loose-ends build, 2026-12-29). To fix: the entry cleared on every way out (a guard).
 - **A sender cannot be added to an existing contact** (maintainer's report, 2026-12-29). A person in a message (the
   person popover, their card, Go To's person level) who is not a contact offers Add to Contacts… alone, which makes a
   new card (`person_card::add_from_message`); the address cannot join the card of someone already in Contacts (a
@@ -324,13 +309,11 @@ Each package is gated and merged alone; a beta after each wave.
   - *Settings frame* (Opus): a calendar's own settings by kind, Preferences from any window, and the Style
     choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
-- **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order and Menus are
-  merged):
-  - *Pictures, second round* (Opus, built, its gate being fixed): web-app photos read (the escaped comma), pictures on
-    the web asked as written, rows redrawn, the popover reading only what is kept, the icon fill's guard.
+- **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order, Menus and
+  Pictures, second round are merged):
   - *Calendar loose ends* (Sonnet): an invitee's Remove from Calendar…, the event notifications' action, the Day
     view's click checked with real input. `calendar/`, the event menu and popover, `notifications.rs`.
-  - *Add to an existing contact* (Sonnet, after Pictures, second round, which works on the person popover): Add to
+  - *Add to an existing contact* (Sonnet): Add to
     Existing Contact… in the person popover, the card and Go To's person level; a contact's picture following its
     name across accounts, and the rows' pictures redrawn on a store change. `person_popover.rs`, `pictures.rs`,
     `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
@@ -1571,8 +1554,6 @@ Each passes alone and has failed in a gate while other agents built on the machi
   (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
 - `views::a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline`: a timing test that failed once in a
   gate (2026-12-29) and passed on every rerun and alone.
-- `contacts::the_persons_own_picture_is_their_own_contacts` (core): failed once in a gate (2026-12-29) and passed
-  alone.
 - `finding::the_suggestions_find_mail_already_on_this_computer` (core): failed once in a gate under load
   (2026-12-29) and passed on the rerun.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): not looked at.
