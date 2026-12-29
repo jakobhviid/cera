@@ -290,6 +290,29 @@ maintainer says; each with where it is and how it shows):
   "it mailed one earlier" too narrowly. To fix: read the home page's declared icons (through Proton's image proxy,
   as now), prefer the largest square one, and keep "none" for a shorter time; every fetch still only for an
   authenticated sender of a known domain.
+  The maintainer's further report (2026-12-29): balolo.de too; many sites no longer use `www.`. The bare domain is
+  already asked first, so `www.` alone may not be the cause, but the search is to be more liberal (to be fixed): from
+  the sender's full host down, one level at a time, to the organisation's domain (`mailereov.deltahub.io`, then
+  `deltahub.io`), each with and without `www.` and with its home page's declared icons, until one is found. To check
+  too whether mail sent on a shop's behalf (SendGrid, Shopify, Mailchimp) is judged by the right domain: the From
+  domain, which DMARC aligned, not the sending service's. The trust model stays (maintainer, 2026-12-29): only
+  Proton's verified logo gets the check mark, as only it was verified by a system one can trust; a website icon for
+  a domain one knows (a contact there, mail written to it or received from it) is trustworthy enough to be shown as
+  a picture, plainly, but never marked.
+- **A message with no background of its own is drawn on the dark window, though made for white.** An HTML mail that
+  paints no page background but colours its own blocks (a navy banner, grey table cells; Hyundai's Bluelink receipt,
+  the maintainer's screenshot, 2026-12-29) is shown on the window's dark background, where its blocks look wrong. The
+  head's light or dark switch is offered only for a mail with its own background (`message_tools.rs`, `shown`:
+  "the only kind the switch is for"; `bodies.rs`: `light = showing.light && own_background`), so there is no way to
+  show this one on white. To fix: the switch on every HTML message (light: the body on a white page, as it was made;
+  dark: on the window, as now), remembered per sender as the switch is; and to decide with the maintainer whether
+  Preferences, Mail also has "Show Messages on White" for all, beside the existing dark-backgrounds choice, and
+  whether a mail that colours blocks but no page is shown on white by default.
+- **Go To's person rows say too little to tell similar names apart.** A person in Go To's list is a name (and
+  address); with many similar names the person cannot see which one it is (maintainer, 2026-12-29). To show, from
+  the store with no request: the picture (contact photo, else the sender's picture, else initials), the job title
+  and organisation under the name, and the address the row is for; the same facts as the person card, in one or two
+  lines, within Go To's rules.
 - **The person card in Go To shows only part of its actions.** Go To's dialog is 440 points tall, so under the card's
   64-point picture about four and a half of the seven actions show before scrolling (the person-card build,
   2026-12-29). To fix: a smaller picture in Go To's card (48), or the dialog's height following its content.
