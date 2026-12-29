@@ -2179,8 +2179,8 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
      messages of the Inbox**, newest first over every open account, "Anna Berg: Re: Budget for Q1" (the sender's name,
      else the address, and the subject, cut with an ellipsis at 48 characters), with " · " and the account's label
      after it while two or more accounts are open. One click opens that message in the Mail window, as its
-     notification's click does (seen on GNOME 50, 2026-12-29: the message opened and stayed unread, as a list's row
-     opened leaves it until Mail's own rule reads it).
+     notification's click does (Notifications, "A click"): its place shown, its row selected and open, read by Mail's
+     own rule.
   3. **The next meeting and today:** the next timed event of today, "Design review, 14:00 to 15:00, in 8 min" (its
      Open: the Calendar window at the event, its popover open), with "Join Meeting" under it and a camera icon from ten
      minutes before it starts until it ends (the link, in the browser); the rest of today, three at most, timed then
@@ -2327,6 +2327,17 @@ buttons. A click opens the right window at the message, event or account.
   switch per folder and label, None), Calendar Reminders and New Invitations (for every account), and says that GNOME
   Settings can turn Cera's notifications off and chooses what the lock screen shows; Go To finds each. Not yet: a
   sender's picture as the icon, "Anna accepted Design review".
+- **A click** on a notification (maintainer, 2026-12-29: "very prominent"): a new message's brings up the Mail window
+  on the place the message is in now (the Inbox, or a chosen folder), of the message's own account, with its row
+  selected and the message open in the reading pane, read by Mail's own rule (Preferences, Mark as Read), as a click
+  on the row would. A list that shows that place of that account already (the merged Inbox) stays as it is. A message
+  the list has not got (older than its first page) opens in the pane beside it, alone. "5 New Messages" opens the
+  Inbox. A reminder's or an invitation's brings up the Calendar window at the event, its popover open; "Message not
+  sent" opens the draft. A window the click opens acts once it has read its places (or calendars), so its first list
+  never replaces what the click asked for; a message opened from outside a list is read in the place it is in
+  (ARCHITECTURE.md, "Using the SDK"). The tray's message rows and the desktop's search open a message the same way.
+  On GNOME 50 the banner and its entry in the notification list (whose first click on a stack of Cera's unfolds it);
+  on KDE Plasma the popup, and View in its history, where a click on an entry's words does nothing (Plasma's own).
 - **On KDE Plasma:** outside a sandbox GLib sends them to Plasma's own server (`org.freedesktop.Notifications`),
   buttons included, headed by the app's name; a sender's picture goes as a file in the cache folder, as that server
   takes no bytes. In the Flatpak they go through Plasma's notification portal. As Vox Nubis, verified in Plasma 6.8.

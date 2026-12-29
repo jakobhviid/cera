@@ -1812,12 +1812,12 @@ impl CalendarWindow {
         self.zoom_actions_follow();
         // A dropped or nudged change's ghost goes once the event shows where it went.
         drag::landed(self, &period, &inner.items.borrow());
-        // Go To's Open, once the period it asked for is read: the occurrence's popover, or in Month, where it may be
-        // among a day's "3 more", its day.
-        if !inner.fresh.replace(false) {
-            return;
-        }
-        let Some((key, date)) = inner.open_after.take() else { return };
+        // Go To's Open and a notification's click, once the period asked for is read: the occurrence's popover, or in
+        // Month, where it may be among a day's "3 more", its day. It stays asked until the popover shows: the view
+        // drawn again before the button is on screen (a second read's answer as the window opens) makes a new button,
+        // and the popover goes to that one.
+        let fresh = inner.fresh.replace(false);
+        let Some((key, date)) = inner.open_after.borrow().clone() else { return };
         let button = inner.buttons.borrow().get(&key).cloned();
         let item = inner.items.borrow().iter().find(|item| item.key() == key).cloned();
         match (button, item) {
@@ -1829,14 +1829,20 @@ impl CalendarWindow {
                     if !button.is_mapped() || button.width() <= 0 {
                         return glib::ControlFlow::Continue;
                     }
-                    button.grab_focus();
-                    popover::show(&this, &item, button);
+                    let mut waiting = this.inner().open_after.borrow_mut();
+                    if waiting.as_ref().is_some_and(|(waited, _)| *waited == item.key()) {
+                        waiting.take();
+                        drop(waiting);
+                        button.grab_focus();
+                        popover::show(&this, &item, button);
+                    }
                     glib::ControlFlow::Break
                 });
             }
-            (None, Some(_)) if period.view == View::Month => {
-                inner.open_after.replace(Some((key, date)));
-                self.show_day(date);
+            (None, Some(_)) if fresh && period.view == View::Month => self.show_day(date),
+            // Read, and not there (deleted since): nothing to open.
+            _ if fresh => {
+                inner.open_after.take();
             }
             _ => {}
         }
@@ -2040,6 +2046,15 @@ impl CalendarWindow {
     pub fn open_occurrence(&self, key: &str, date: Date) {
         self.present();
         self.inner().open_after.replace(Some((key.to_owned(), date)));
+        // Asked until the popover shows, but not for long: an event that never comes on screen (the person went
+        // elsewhere meanwhile) does not open later.
+        let (this, asked) = (self.clone(), key.to_owned());
+        glib::timeout_add_local_once(std::time::Duration::from_secs(15), move || {
+            let mut waiting = this.inner().open_after.borrow_mut();
+            if waiting.as_ref().is_some_and(|(waited, _)| *waited == asked) {
+                waiting.take();
+            }
+        });
         if !self.period().contains(date) {
             self.inner().anchor.set(date);
             self.inner().mini.set(date);

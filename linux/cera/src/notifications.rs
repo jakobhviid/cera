@@ -431,19 +431,26 @@ pub fn choices_changed(user_id: &str, choices: Choices) {
 
 // What the notifications' buttons and clicks do, from the application's actions (`application.rs`).
 
-/// The message's notification clicked: the message in the Mail window, which is open by now.
+/// The message's notification clicked: the place the message is in now, of its account, in the Mail window (open by
+/// now, its places read), with the message's row selected and open (`MailWindow::show_notified`).
 pub fn open_message(mail: &MailWindow, user_id: String, id: u64) {
     let Some(open) = account(&user_id) else { return };
     let mail = mail.clone();
-    tasks::run(async move { open.message_row(id).await }, move |row| match row {
-        Ok(Some(row)) => {
-            if !mail.show_message(&user_id, row) {
-                mail.toast("The message’s account is not open");
+    tasks::run(
+        async move {
+            let Some(located) = open.locate(id).await? else { return Ok(None) };
+            Ok(open.message_row(id).await?.map(|row| (located, row)))
+        },
+        move |found: Result<_, cera_core::mail::MailError>| match found {
+            Ok(Some((located, row))) => {
+                if !mail.show_notified(&user_id, located, row) {
+                    mail.toast("The message’s account is not open");
+                }
             }
-        }
-        Ok(None) => mail.toast("The message is no longer here"),
-        Err(error) => mail.toast(&format!("The message could not be opened: {error}")),
-    });
+            Ok(None) => mail.toast("The message is no longer here"),
+            Err(error) => mail.toast(&format!("The message could not be opened: {error}")),
+        },
+    );
 }
 
 /// Reply: a reply to the message in a window of its own, as Reply in a New Window makes it.

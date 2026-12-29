@@ -5,11 +5,9 @@
 
 use std::sync::Arc;
 
-use adw::prelude::*;
 use cera_core::calendar::{Answered, CalendarInfo};
 use cera_core::core::OpenAccount;
 use cera_core::invitations::Answer;
-use gtk::gio;
 
 use super::edit;
 use crate::tasks;
@@ -83,15 +81,13 @@ pub fn show_in_mail(open: Arc<OpenAccount>, user_id: String, calendar_id: String
                     toast("The Mail window could not show the invitation");
                 }
             }),
-            Ok(Some(row)) => {
-                if let Some(app) = gio::Application::default() {
-                    app.activate_action("mail", None);
+            // Once the Mail window shows its places, opening it first if need be: shown before, its first list would
+            // replace the message.
+            Ok(Some(row)) => crate::application::in_mail(move |mail| {
+                if !mail.show_message(&user_id, row) {
+                    toast("The Mail window could not show the invitation");
                 }
-                match crate::application::mail() {
-                    Some(mail) if mail.show_message(&user_id, row) => {}
-                    _ => toast("The Mail window could not show the invitation"),
-                }
-            }
+            }),
             Ok(None) => toast("The invitation’s message is not in this account’s mail"),
             Err(problem) => toast(&format!("The invitation’s message could not be found: {problem}")),
         },

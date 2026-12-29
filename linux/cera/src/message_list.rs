@@ -85,6 +85,8 @@ pub struct MessageList {
     /// The row whose conversation the pane keeps through this list being made anew, and what to do if the list's first
     /// answer has no such row.
     keeping: Rc<RefCell<Option<Keeping>>>,
+    /// The list's first answer has come (rows, or none to come).
+    answered: Rc<Cell<bool>>,
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
 }
 
@@ -217,6 +219,7 @@ impl MessageList {
         widget.set_visible_child_name("list");
         let answered = Rc::new(Cell::new(false));
         crate::mail_window::spinner_unless_answered(&widget, &answered);
+        let answered_kept = Rc::clone(&answered);
 
         // A list made anew starts with no hold and no indicator of the one before.
         window.hold(None);
@@ -384,7 +387,7 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keyboard, menus: menus_kept, keeping, _feed: feed }
+        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keyboard, menus: menus_kept, keeping, answered: answered_kept, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -478,6 +481,18 @@ impl MessageList {
     /// list's first answer (the pane is left as it is), and `missing` is called if that answer has no such row.
     pub fn keep_reading(&self, key: RowKey, missing: impl Fn() + 'static) {
         self.keeping.replace(Some(Keeping { key, missing: Box::new(missing) }));
+    }
+
+    /// Selects `key` (a notification's message, `MailWindow::show_notified`): at once if listed, else when the list's first
+    /// answer comes if it has it; `missing` runs when the list has answered without it.
+    pub fn select_or(&self, key: RowKey, missing: impl Fn() + 'static) {
+        if let Some(at) = (0..self.store.n_items()).find(|&at| self.key_at(at) == Some(key)) {
+            select_at(&self.view, &self.keyboard, at);
+        } else if self.answered.get() {
+            missing();
+        } else {
+            self.keeping.replace(Some(Keeping { key, missing: Box::new(missing) }));
+        }
     }
 
     /// Selects `key` once it is listed (again): a row an undo brought back.

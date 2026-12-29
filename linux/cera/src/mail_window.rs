@@ -186,6 +186,10 @@ pub struct MailWindow {
     restoring: Rc<RefCell<Option<cera_core::windows::MailPlace>>>,
     /// The row to select again at the start is not marked read by the opening that selects it: it was left unread.
     restored_row: Rc<Cell<Option<crate::message_list::RowKey>>>,
+    /// The places are read and the first list is put, the place kept at the last quit with it: what was asked of the
+    /// window as it opened (a notification's message, the Inbox) is done only then, or the first list would replace
+    /// it (`application::when_open`).
+    placed: Rc<Cell<bool>>,
     /// What a viewer knows of its message beyond the conversation shown (`viewer.rs`).
     viewed: Rc<RefCell<Option<viewer::Viewed>>>,
 }
@@ -325,6 +329,7 @@ impl MailWindow {
             keeping: Rc::default(),
             restoring: Rc::default(),
             restored_row: Rc::default(),
+            placed: Rc::default(),
             viewed: Rc::default(),
         };
         let add_account = gio::ActionEntry::builder("add-account")
@@ -1378,7 +1383,10 @@ impl MailWindow {
                     && let Some(account) = self.account_index(open)
                 {
                     let opening = Opening { account: Arc::clone(open), place: *place, row: one.row.clone(), account_name: name.clone(), at: None };
-                    if self.searching.borrow().is_some() && !one.row.conversation {
+                    if *place == 0 {
+                        // A search's row, listed in no place: read in the place it is in.
+                        self.open_in_its_place(account, Arc::clone(open), one.row.clone(), name.clone(), false);
+                    } else if self.searching.borrow().is_some() && !one.row.conversation {
                         self.open_at(account, Arc::clone(open), *place, one.row.clone(), name.clone(), false);
                     } else {
                         self.open_conversation(account, opening);
@@ -1901,6 +1909,7 @@ impl MailWindow {
         }
         self.stop_following();
         self.list.replace(None);
+        self.placed.set(false);
         let window = self.clone();
         let menus = window.clone();
         let sidebar = Sidebar::new(move |selected| window.chosen_place(selected), move |action, row| place_menus::run(&menus, action, row));
@@ -1917,7 +1926,6 @@ impl MailWindow {
         self.sidebar.replace(Some(sidebar.clone()));
         self.follow_places(sidebar);
         self.read_people();
-        crate::application::ready(crate::application::Opens::Mail, true);
     }
 
     /// The mail shows, and every account that is open now is open as it was: the window can take the change as it is
@@ -2077,9 +2085,21 @@ impl MailWindow {
         }
     }
 
-    /// Whether the window has shown what the core has, and with an account open (`application::when_open`).
+    /// Whether the window has shown what the core has, and with an account open (`application::when_open`): with one,
+    /// not before its places are read and the first list is put ([`Self::placed`]).
     pub fn shown(&self) -> Option<bool> {
-        self.model.borrow().as_ref().map(|_| !self.opened.borrow().is_empty())
+        self.model.borrow().as_ref()?;
+        if self.opened.borrow().is_empty() {
+            return Some(false);
+        }
+        self.placed.get().then_some(true)
+    }
+
+    /// The first reading of the places is shown (or could not be read): what waited for the window is done now.
+    fn placed_now(&self) {
+        if !self.placed.replace(true) {
+            crate::application::ready(crate::application::Opens::Mail, true);
+        }
     }
 
     /// Ends what followed the mail shown before.
@@ -2142,8 +2162,12 @@ impl MailWindow {
                             window.restore_shown(kept);
                         }
                         window.keep_place();
+                        window.placed_now();
                     }
-                    Err(problem) => window.toast(&format!("The mailboxes could not be read: {problem}")),
+                    Err(problem) => {
+                        window.toast(&format!("The mailboxes could not be read: {problem}"));
+                        window.placed_now();
+                    }
                 }
             }
         });
