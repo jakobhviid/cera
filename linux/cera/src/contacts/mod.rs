@@ -199,6 +199,9 @@ pub struct Inner {
     sorters: [gtk::CustomSorter; 2],
     /// The objects in the store, by `Entry::key`, kept across reads so a row that did not change keeps its object.
     objects: RefCell<HashMap<String, glib::BoxedAnyObject>>,
+    /// The avatar and row each contact's picture was last put in, by `Entry::key`: a row that did not change is not
+    /// bound again, so when the store changes (the contacts' fill kept a picture) its picture is asked again here.
+    bound: RefCell<HashMap<String, Bound>>,
     sidebar: RefCell<Sidebar>,
     selection: gtk::MultiSelection,
     view: gtk::ListView,
@@ -279,6 +282,9 @@ thread_local! {
     /// The colours the groups' dots have a style for, and the one style sheet that holds them.
     static DOTS: RefCell<(Option<gtk::CssProvider>, Vec<String>)> = const { RefCell::new((None, Vec::new())) };
 }
+
+/// The avatar a contact's picture was put in, and its row.
+type Bound = (glib::WeakRef<adw::Avatar>, glib::WeakRef<gtk::Box>);
 
 /// A contact's picture as the store gave it.
 struct Photo {
@@ -443,6 +449,7 @@ impl ContactsWindow {
             store,
             sorters: [by_index, by_section],
             objects: RefCell::default(),
+            bound: RefCell::default(),
             sidebar: RefCell::default(),
             selection,
             view,
@@ -1239,6 +1246,7 @@ impl ContactsWindow {
         self.update_groups();
         self.resolve_pending();
         self.refresh();
+        self.recheck_photos();
         self.restore_place();
         if let Some(name) = vanished {
             self.show_gone(name);
@@ -2211,6 +2219,7 @@ impl ContactsWindow {
             }
             None => avatar.set_custom_image(None::<&gdk::Texture>),
         }
+        self.inner().bound.borrow_mut().insert(key.clone(), (avatar.downgrade(), row.downgrade()));
         let Some(open) = self.open_of(&entry.user_id) else { return };
         let (avatar, row, id) = (avatar.clone(), row.downgrade(), entry.id);
         tasks::run(async move { open.stored_contact_picture(id).await }, move |bytes| {
@@ -2222,6 +2231,24 @@ impl ContactsWindow {
                 }
             }
         });
+    }
+
+    /// Asks the store again for the picture of every row shown that was not bound again by the last read (its
+    /// contact's row did not change), so a picture kept since it was drawn (the contacts' fill, a picture on the web)
+    /// shows in place, and one removed goes. Reads the store only; the rows gone are let go.
+    fn recheck_photos(&self) {
+        let shown: Vec<(String, adw::Avatar, gtk::Box)> = {
+            let mut bound = self.inner().bound.borrow_mut();
+            bound.retain(|key, (avatar, row)| {
+                avatar.upgrade().is_some() && row.upgrade().is_some_and(|row| row.widget_name() == key.as_str())
+            });
+            bound.iter().filter_map(|(key, (avatar, row))| Some((key.clone(), avatar.upgrade()?, row.upgrade()?))).collect()
+        };
+        for (key, avatar, row) in shown {
+            if let Some(entry) = self.entry(&key) {
+                self.show_photo(&avatar, &row, &entry);
+            }
+        }
     }
 
     /// Reads the contacts again whenever an account's contacts change (a poll, a change), a moment after the last
@@ -2286,7 +2313,15 @@ pub fn fill(model: &Model) {
     tasks::runtime().spawn(async move {
         for (_, open) in accounts {
             match open.fill_contact_cards(cera_core::contacts::FILL_GAP).await {
-                Ok(filled) => tracing::info!(asked = filled.asked, kept = filled.kept, left = filled.left, "the contacts' cards filled"),
+                Ok(filled) => tracing::info!(
+                    asked = filled.asked,
+                    kept = filled.kept,
+                    left = filled.left,
+                    pictures_asked = filled.pictures_asked,
+                    pictures_kept = filled.pictures,
+                    pictures_left = filled.pictures_left,
+                    "the contacts' cards filled"
+                ),
                 Err(error) => {
                     tracing::info!(%error, "the contacts' cards could not be filled");
                     return;

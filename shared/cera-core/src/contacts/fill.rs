@@ -37,6 +37,11 @@ pub struct Filled {
     pub left: usize,
     /// Pictures on the web that cards name, fetched through Proton's image proxy and kept (`picture.rs`).
     pub pictures: usize,
+    /// Of the requests, those for pictures on the web.
+    pub pictures_asked: usize,
+    /// Pictures on the web that cards name and the store does not keep: the proxy could not get them, they were not
+    /// pictures, or too large. Asked again after [`super::PICTURE_RETRY`].
+    pub pictures_left: usize,
 }
 
 /// How the cards the store lacks are fetched: whichever asks Proton less.

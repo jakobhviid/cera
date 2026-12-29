@@ -3299,6 +3299,9 @@ async fn pictures_on_the_web_keep_to_their_budget() {
     let (_core, account) = fake.sign_in().await;
     let rows = account.inbox(10, WAIT).await.expect("the inbox");
     assert_eq!(rows.len(), 10);
+    // The list's first sync runs as the account opens: a fill begun before it ends finds fewer contacts, and fetches
+    // fewer pictures, than the test made (the gate of 2026-12-29 saw it under load).
+    crate::contacts::listed(&account, 10).await;
 
     let before = settled_count(&fake).await;
     account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled");

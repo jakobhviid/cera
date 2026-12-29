@@ -61,12 +61,29 @@ pub fn settings_changed(before: &cera_core::preferences::Preferences, after: &ce
     });
 }
 
+/// The fill marked running, unmarked on every way out: its task's continuation is dropped on this thread with this in it
+/// whether the fill ends, fails or panics, so a panic never stops the fills until Cera restarts.
+struct Filling;
+
+impl Filling {
+    /// Marks the fill running; none while one runs.
+    fn take() -> Option<Self> {
+        (!FILLING.replace(true)).then_some(Self)
+    }
+}
+
+impl Drop for Filling {
+    fn drop(&mut self) {
+        FILLING.set(false);
+    }
+}
+
 /// Each open account's fill, one after another, unless off, on a metered connection, or one is running.
 pub fn fill(model: &Model) {
     if !model.core.avatars().on() || FILLING.get() || gio::NetworkMonitor::default().is_network_metered() {
         return;
     }
-    FILLING.set(true);
+    let Some(running) = Filling::take() else { return };
     let accounts = model.open_accounts();
     tasks::run(
         async move {
@@ -79,8 +96,8 @@ pub fn fill(model: &Model) {
             }
             pictures
         },
-        |pictures| {
-            FILLING.set(false);
+        move |pictures| {
+            drop(running);
             if pictures > 0 {
                 crate::pictures::refresh();
             }

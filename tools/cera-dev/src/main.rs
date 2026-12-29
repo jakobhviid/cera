@@ -1716,8 +1716,8 @@ async fn fill_cards(which: &str) -> Result<(), String> {
     println!("{missing} contacts without cards");
     let filled = account.fill_contact_cards(cera_core::contacts::FILL_GAP).await.map_err(|error| error.to_string())?;
     println!(
-        "{} requests, {} contacts given their cards, {} left, {} pictures on the web kept",
-        filled.asked, filled.kept, filled.left, filled.pictures
+        "{} requests, {} contacts given their cards, {} left; pictures on the web: {} asked, {} kept, {} left",
+        filled.asked, filled.kept, filled.left, filled.pictures_asked, filled.pictures, filled.pictures_left
     );
     Ok(())
 }

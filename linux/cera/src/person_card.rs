@@ -28,10 +28,7 @@ pub struct Whom {
 #[derive(Clone, Default)]
 pub struct Facts {
     pub card: PersonCard,
-    /// The message the picture is drawn from, with the account it is in: the one the name sits on where there is one,
-    /// else the newest from the address.
-    pub picture: Option<(Arc<OpenAccount>, MessageRow)>,
-    /// The contact whose photo shows when no message is held, with its account.
+    /// The contact whose photo shows, with its account.
     pub photo: Option<(Arc<OpenAccount>, u64)>,
 }
 
@@ -43,9 +40,8 @@ impl Facts {
 }
 
 /// Reads what the stores of `accounts` say of `address`, the account `user_id` first (where the person was met, as a
-/// name is chosen: `card_names`), then the rest in order. `message` is the one the name sits on, whose sender's picture
-/// is the card's. Asks Proton nothing.
-pub async fn read(accounts: Vec<Arc<OpenAccount>>, user_id: Option<String>, address: String, message: Option<(Arc<OpenAccount>, MessageRow)>) -> Facts {
+/// name is chosen: `card_names`), then the rest in order. Asks Proton nothing.
+pub async fn read(accounts: Vec<Arc<OpenAccount>>, user_id: Option<String>, address: String) -> Facts {
     let mut accounts = accounts;
     if let Some(user_id) = &user_id
         && let Some(at) = accounts.iter().position(|account| &account.user_id == user_id)
@@ -53,15 +49,10 @@ pub async fn read(accounts: Vec<Arc<OpenAccount>>, user_id: Option<String>, addr
         let first = accounts.remove(at);
         accounts.insert(0, first);
     }
-    let mut facts = Facts { picture: message, ..Facts::default() };
+    let mut facts = Facts::default();
     let mut card: Option<PersonCard> = None;
     for account in accounts {
         let Ok(read) = account.person_card(&address).await else { continue };
-        if facts.picture.is_none()
-            && let Some(latest) = &read.latest
-        {
-            facts.picture = Some((Arc::clone(&account), latest.clone()));
-        }
         match &mut card {
             None => {
                 if let Some(id) = read.contact {
@@ -174,19 +165,11 @@ pub fn given_words(given: &str) -> String {
 }
 
 impl Card {
-    /// Puts in what the stores said: the title and organisation, the lock and badge, the picture (which the core may
-    /// ask Proton for, as the list's does).
+    /// Puts in what the stores said: the title and organisation, the lock and badge, and the picture, which asks Proton
+    /// nothing, by the rule that a window asks nothing (Go To's person card and the message viewer's popover alike):
+    /// the contact's photo from the store, else what the lists and heads kept for the address
+    /// ([`crate::pictures::held`]), else initials.
     pub fn fill(&self, facts: &Facts) {
-        self.fill_with(facts, true);
-    }
-
-    /// [`Card::fill`] for a window that must ask nothing (Go To's person card): the picture is the contact's photo
-    /// from the store, else what the lists kept for the address ([`crate::pictures::held`]), else initials.
-    pub fn fill_held(&self, facts: &Facts) {
-        self.fill_with(facts, false);
-    }
-
-    fn fill_with(&self, facts: &Facts, asking: bool) {
         let said = |label: &gtk::Label, text: Option<&str>| {
             label.set_label(text.unwrap_or_default());
             label.set_visible(text.is_some_and(|text| !text.is_empty()));
@@ -195,16 +178,8 @@ impl Card {
         said(&self.organization, facts.card.organization.as_deref());
         self.lock.set_visible(facts.card.encrypted);
         self.badge.set_visible(facts.card.proton);
-        let names = crate::card_names::get();
-        let named = names.name(self.whom.user_id.as_deref(), &self.whom.name, &self.whom.address);
-        let shown = if named.is_empty() { self.whom.address.clone() } else { named };
-        if !asking {
-            crate::pictures::show_held(&self.avatar, &self.whom.address);
-        }
-        if asking && let Some((account, row)) = &facts.picture {
-            // The list's picture for that message, from its cache when the list or the head drew it.
-            crate::pictures::show(&self.avatar, account, row, &shown, |_| {});
-        } else if let Some((account, id)) = &facts.photo {
+        crate::pictures::show_held(&self.avatar, &self.whom.address);
+        if let Some((account, id)) = &facts.photo {
             let (account, id, avatar) = (Arc::clone(account), *id, self.avatar.downgrade());
             crate::tasks::run(async move { account.stored_contact_picture(id).await }, move |bytes| {
                 let Some(avatar) = avatar.upgrade() else { return };

@@ -462,7 +462,7 @@ fn registry(_org: &str, _dark: bool) -> Option<Vec<u8>> {
 }
 
 /// Whether `bytes` look like a picture a window can draw (PNG, JPEG, GIF, ICO, WebP, BMP).
-fn picture_like(bytes: &[u8]) -> bool {
+pub(crate) fn picture_like(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG")
         || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"GIF8")

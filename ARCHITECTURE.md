@@ -402,7 +402,9 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK fetches no contact's cards until it is opened, has no request for many at once, and a Refresh from Proton empties every card kept (`SyncedContacts::store`) | `OpenAccount::fill_contact_cards` asks Proton's export (`contacts/v4/contacts/export`, fifty to a page, as the web app exports) for the cards the store lacks, or each missing contact by itself when that asks less, and the next start fills again after a Refresh (tested; the answer's shape recorded from a lab account, `tests/contract/contacts-export.json`) |
 | The SDK's contact reader (`InspectableContactDetails::from_vcard`) drops NICKNAME, joins ORG's units into one name with commas ("University, Computer Science": the department cannot be told from the name, and an edit through it would write it back as the name), and reads a GENDER whose words have no sex before them (`;Woman`, as the web app writes a new one) as the sex "none", which is what Proton's own apps then show | Cera reads the name's parts, the work fields and the rarer ones itself from the decrypted text (`contacts::fields::read_into`), each as written, the preferred first; an edit keeps a value left as it was byte for byte; a gender typed as one of the sexes' words is written with its letter ("F;Female") so the SDK reads it (tested: `every_field_is_read_as_written`, `a_gender_shows_its_words_else_its_sex`, `a_name_in_parts_and_the_work_fields_are_written_where_the_web_writes_them_and_kept`) |
 | The SDK's vCard reader (`mail_vcard::Photo`) takes a PHOTO only as a URI: vCard 3's inline picture (`PHOTO;ENCODING=b;TYPE=JPEG:<base64>`, as iCloud and older phones write it, kept so by Proton's import) and a PHOTO with `VALUE=URL` are dropped without a word, so the card and every row showed initials | Cera reads a card's picture itself from the decrypted text (`ContactPicture::of_card`): every form a card holds, the preferred (`PREF`) first; an edit keeps such a PHOTO as written while the picture is left alone (tested: `every_form_of_photo_is_read`, `a_photo_is_read_in_every_form_and_nothing_else_passes_for_one`, `a_vcard_3_picture_left_alone_stays_as_written`) |
+| Proton's web app writes a photo it was given as vCard text, its `data:` URI's comma escaped (`PHOTO;PREF=1:data:image/jpeg;base64\,/9j/...`, by ical.js; read 2026-12-29 from a contact made in the web app on lab account B), so a reader that takes the value as a URI as it stands finds no `;base64,` and shows initials for every photo uploaded there (the maintainer's, 2026-12-29) | `ContactPicture::of_property` reads a PHOTO's value with vCard's escapes undone (`vcard::Property::unescaped`) before reading it as a URI or as base64 (tested: `a_photo_the_web_app_wrote_with_its_comma_escaped_is_read`, which failed before) |
 | A card's PHOTO may be a web address (Google's export writes one), which the SDK leaves to the app to load; the web app loads it through its proxy each time the card is shown, and only once the person lets remote content load | The contacts' fill fetches each such picture once through Proton's image proxy, after the cards, and keeps it in Cera's table `cera_contact_pictures` (by address); windows read it from the store (`stored_contact_picture`, `CardRead::picture`) and never fetch it ("Contacts", "Pictures on the web"; tested: `a_picture_on_the_web_is_fetched_once_by_the_fill_and_kept`, `pictures_on_the_web_keep_to_their_budget`) |
+| Proton's image proxy fetches the address it is given as it is, `http` too, as the web app asks it (`getContactImageSource`), and passes the site's content type through, whatever it is (`application/octet-stream` from a bucket); an `http` address asked over `https` instead (as the SDK's loader asks a body's pictures) fails at a site with no `https`, and a type check refuses a picture the web app shows | The contacts' fill asks for a picture on the web as the card writes it, and judges the answer by its bytes (`senders::picture_like`: PNG, JPEG, GIF, ICO, WebP, BMP) and its size (`WEB_PICTURE_MAX`), never by its type; a picture not got under earlier rules is asked once again (`PICTURE_RULES`) (tested: `a_picture_not_got_under_earlier_rules_is_asked_once_again`) |
 | Proton's image proxy (`/core/v4/images?Url=`) answers an HTML page, and any failure, with an empty 200 or an error, never the page, so a site's declared icon cannot be found through it | Website icons read the page's head from the person's computer, from a fixed list of hosts under the domain, and use the proxy only for a picture (DuckDuckGo's icon) ("Mail", "Website icons"; tested: `a_known_domains_declared_icon_is_read_from_its_page_and_kept`, `a_refusing_site_falls_back_to_the_service_through_proton`) |
 | Proton's logo service (`/core/v4/images/logo`) answers BIMI's SVG, and nothing for a person's own address; asked by `Domain` it gives the domain's (Proton's own for proton.me) | The account's picture asks by `Domain`, once per account, kept for the process, and takes any non-empty answer as the window draws an SVG logo (`OpenAccount::domain_logo`; tested: `an_accounts_picture_keeps_to_its_budget`) |
 | The core's copy of the contacts and their photos lives five minutes, and a row drawn before a card or its photo reached the store kept its initials until then, the window's "no picture" ten minutes more | The window follows each account's contacts (`watch_contacts`) and clears the core's copy (`OpenAccount::contacts_changed`) before drawing again (tested: `a_contacts_photo_kept_after_its_row_was_drawn_shows_once_the_contacts_change`) |
@@ -965,6 +967,10 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   `website-icons/`, and rows show no website icon. Budgets (`tests/core/guard.rs`): one domain's search
   (`WEBSITE_ICON_SEARCH`, one request to Proton for the knowing), "none" kept (`WEBSITE_ICON_NONE`), six senders of
   one domain asking its site once (`WEBSITE_ICON_ONE_DOMAIN`), none when the switch is off, none on opening a message.
+  On GNOME an account's fill is marked running by a guard (`site_icons::Filling`) that unmarks it however the fill
+  ends, a panic included (its task's continuation is dropped with it), so a fill that panicked never stops that
+  account's fills until a restart; the core's own locks are read through a panic too. The same holds for the fill of
+  pictures from Gravatar and Libravatar (`avatars::Filling`).
   **Flatpak impact:** none to ask for: the network is held already (`--share=network`), and the files sit in the
   app's own cache folder.
 - **The account's picture** (`cera_core::account_picture`, DESIGN.md, The Contacts window, "The account's picture"):
@@ -1567,20 +1573,28 @@ fetches the contact whole, its cards included. A Refresh from Proton empties the
 the request guard has stopped anything nor on a metered connection, and stops at the first failure, leaving the rest
 for the next start; `cera-dev fill-cards <account>` does the same by hand. The fill's budget is in
 `tests/core/guard.rs` (120 contacts: 3 requests, none again, and no card or picture asks after it). The watch the
-Contacts window follows rings on the cards too (`watch_contacts`), so each row's picture shows as its page arrives.
+Contacts window follows rings on the cards too (`watch_contacts`), so each row's picture shows as its page arrives:
+after each read of the store it asks the store again for the picture of every row shown, a row whose contact did not
+change included (GTK binds such a row only once), so a picture kept after its row was drawn shows in place.
 
 **Pictures on the web** (maintainer, 2026-12-29; DESIGN.md, "The Contacts window"). After the cards, the same fill
 reads each contact's shown picture from its decrypted cards (`ContactPicture::of_card`, every form a card holds) and
 fetches each web address the store does not keep, one request each at the fill's pace, through Proton's image proxy
-(`core/v4/images`, over `https` as the SDK's loader asks) whatever the person's proxy setting: never from the site, so
-it never learns who looks. The answer is kept in Cera's table `cera_contact_pictures` (address, picture or none, when
-asked) in the account's encrypted store: kept by address, so it is fetched again only when a card names another; an
-answer with no picture is asked again after a week (`PICTURE_RETRY`); a failure that says nothing of the picture
+(`core/v4/images`, at the address as the card writes it, `http` or `https`, as the web app asks) whatever the person's
+proxy setting: never from the site, so it never learns who looks. An answer is a picture when its bytes are one a
+window draws (PNG, JPEG, GIF, ICO, WebP, BMP) and it is at most 2 MB (`WEB_PICTURE_MAX`), whatever type the site
+named. The answer is kept in Cera's table `cera_contact_pictures` (address, picture or none, when asked, and the rules
+it was judged by) in the account's encrypted store: kept by address, so it is fetched again only when a card names
+another; an answer with no picture is asked again after a week (`PICTURE_RETRY`), or once at the next fill when the
+rules for taking one changed since (`PICTURE_RULES`: 2.0 to 2.3 asked an `http` address over `https` and refused a
+type that did not say `image/`); a failure that says nothing of the picture
 (offline, Proton busy, the request guard) stops the fill with nothing noted; an address no card names any more is let
 go at the next fill. Every window reads the store only: `stored_contact_picture` and `CardRead::picture` for the
 Contacts list, card and form, `sender_picture` for Mail's rows and message head (its contact photo from the store, read
 again after five minutes so a picture kept meanwhile shows), and `own_picture` for the account itself (its own contact,
-the one at one of its addresses). The watch rings on the table, so a row's picture shows as it is kept. It is a cache
+the one at one of its addresses). The watch rings on the table, so a row's picture shows as it is kept. The log's line for the fill says the
+pictures asked, kept and left (`pictures_asked`, `pictures_kept`, `pictures_left`), and why one was not kept (the
+proxy could not get it, not a picture, too large), never its address. It is a cache
 that can be built again ("What Cera may keep itself"). Budget: `pictures_on_the_web_keep_to_their_budget` (ten
 contacts, five pictures on the web: one page and five, none again, and the list and Mail's rows nothing). Flatpak
 impact: none (the same session's requests, in the store already in the sandbox's data folder).

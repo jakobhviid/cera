@@ -229,6 +229,20 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/contacts/picture.rs"
+source = "webclients"
+how = "follows"
+# A contact's picture on the web asked of Proton's image proxy at the address as the card writes it, `http` too
+# (`getContactImageSource`, `useLoadContactImage`); and a photo uploaded in the web app read as it writes it, a `data:`
+# URI with its comma escaped by ical.js (`ContactImageModal`, `vcard.ts`'s `serialize`), read in `contacts.rs`.
+paths = [
+    "packages/shared/lib/helpers/contacts.ts",
+    "packages/components/hooks/useLoadContactImage.ts",
+    "packages/contacts/modals/ContactImageModal.tsx",
+    "packages/shared/lib/contacts/vcard.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/account_picture.rs"
 source = "webclients"
 how = "follows"

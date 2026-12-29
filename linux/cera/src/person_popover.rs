@@ -146,7 +146,7 @@ fn open_on(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, reading: &Rc<
         return;
     }
     let accounts = host.accounts();
-    let read = crate::person_card::read(accounts, person.whom.user_id.clone(), person.whom.address.clone(), person.message.clone());
+    let read = crate::person_card::read(accounts, person.whom.user_id.clone(), person.whom.address.clone());
     let (anchor, host, person, reading) = (anchor.downgrade(), host.clone(), Rc::clone(person), Rc::clone(reading));
     crate::tasks::run(read, move |facts| {
         reading.set(false);

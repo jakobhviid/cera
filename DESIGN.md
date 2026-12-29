@@ -604,7 +604,8 @@ first of these that the rules below allow:
 
 1. **The contact's photo**, when a contact with that exact address has one: the person's own data at Proton, and the
    way to fix any sender, since it shows in Proton's apps too. It is read from this computer's store, never fetched
-   for a row: a photo in the card in any form a card holds it (vCard 4's `data:` URI, vCard 3's inline base64), and
+   for a row: a photo in the card in any form a card holds it (vCard 4's `data:` URI, as Proton's web app writes it
+   with its comma escaped too, vCard 3's inline base64), and
    one the card gives as a web address once the contacts' fill has fetched it through Proton's proxy (The Contacts
    window, "Pictures on the web", maintainer, 2026-12-29). A row drawn before the card or its photo reached the store
    is drawn again once the contacts change (a contact's event, the contacts' fill, a picture on the web kept), so a
@@ -1965,14 +1966,18 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   local) as a part of the download. the images should be used on both contacts, and the mail overview." A card whose
   PHOTO is a web address (as Google and other clients write it) has its picture fetched once, by the contacts' fill
   after the cards, through Proton's image proxy whatever the person's proxy setting (the site never sees who looks,
-  and nothing is asked of it from the person's computer), and kept in the account's store; the list, the card, the
-  form, Mail's rows and the message head all read it from there and never fetch it. It is fetched again only when the
-  card names another address; one the proxy could not get stays initials and is asked again after a week. So Load
+  and nothing is asked of it from the person's computer), at the address as the card writes it (`http` as `http`, as
+  the web app asks), and kept in the account's store when its bytes are a picture of at most 2 MB, whatever type the
+  site named; the list, the card, the form, Mail's rows and the message head all read it from there and never fetch
+  it, and a row already drawn shows it as it is kept. It is fetched again only when the card names another address;
+  one the proxy could not get stays initials and is asked again after a week, or once at the next start when Cera's
+  rules for taking one changed since. So Load
   Remote Content ("Ask before loading") does not gate a contact's own picture, as it does in Proton's web app
   (`useLoadContactImage`): Proton fetches it, not the person's computer, and only once. A card's picture is read in
-  every form cards hold it: vCard 4's `data:` URI with or without `VALUE=uri`, vCard 3's and 2.1's inline base64
-  (`ENCODING=b;TYPE=JPEG`, which the SDK's reader drops), a web address, folded lines and a group's `item1.PHOTO`;
-  the preferred one (`PREF`) first.
+  every form cards hold it: vCard 4's `data:` URI with or without `VALUE=uri`, its comma escaped or not (Proton's web
+  app writes a photo uploaded there as `data:image/jpeg;base64\,…`; read so, it showed initials, the maintainer's
+  report, 2026-12-29), vCard 3's and 2.1's inline base64 (`ENCODING=b;TYPE=JPEG`, which the SDK's reader drops), a web
+  address, folded lines and a group's `item1.PHOTO`; the preferred one (`PREF`) first.
 - **The account's picture (maintainer, 2026-12-29):** Proton accounts have no profile picture, so wherever Cera
   draws the account itself (Preferences, Accounts, and the top of each account's page) it shows the first of these:
   1. **A picture chosen in Cera**, with Choose Picture… on the account's page (Remove Picture beside it once one is
@@ -2233,7 +2238,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    Space on the focused name opens it, Down and Up move, **Enter acts** (no modifier), Escape closes it with the
    focus back on the name. Whether the person is a contact is read from the open accounts' stores as it opens (with
    the card, so the card and the rows agree), and the recipients from the stored message: opening it asks Proton for
-   nothing. Add to Contacts… opens the New Contact
+   nothing. Its picture too is read only from what is kept, by the rule that a window asks nothing: the contact's
+   photo from the store, else what the list or the message head drew for the address, else initials, as Go To's
+   person card reads it. Add to Contacts… opens the New Contact
    form with the name and address filled, in the account the message came to.
    **In the Calendar window (GNOME, 2026-12-28)** each attendee listed in an event's popover ("Anna: going",
    the answer also its accessible description; past six they are counted) and the organiser ("Organised by", in the

@@ -269,12 +269,11 @@ pub fn person_level_met(known: Known, met: Option<(Arc<OpenAccount>, cera_core::
     // The person popover's card, for a person with an address (a card without one keeps the two lines).
     let person_card: Option<Rc<dyn Fn() -> gtk::Widget>> = known.address.clone().map(|address| {
         let whom = crate::person_card::Whom { name: known.name.clone(), address, user_id: known.user_id.clone(), account_name: known.whose.clone() };
-        let met = met.clone();
         Rc::new(move || {
             let card = crate::person_card::card(&whom);
             let accounts = ACCOUNTS.with(|kept| kept.borrow().clone());
             let (user_id, address, filling) = (whom.user_id.clone(), whom.address.clone(), card.clone());
-            crate::tasks::run(crate::person_card::read(accounts, user_id, address, met.clone()), move |facts| filling.fill_held(&facts));
+            crate::tasks::run(crate::person_card::read(accounts, user_id, address), move |facts| filling.fill(&facts));
             card.widget.upcast()
         }) as Rc<dyn Fn() -> gtk::Widget>
     });

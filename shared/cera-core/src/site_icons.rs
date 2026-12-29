@@ -245,7 +245,7 @@ impl SiteIcons {
     /// Turns them on or off, as Preferences says. Off stops all asking (a fill under way asks nothing more) and removes
     /// every icon kept.
     pub fn set_on(&self, on: bool) {
-        let _keeping = self.keeping.lock().expect("the icons' lock");
+        let _keeping = self.keeping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.on.store(on, Ordering::SeqCst);
         if !on
             && self.folder.exists()
@@ -258,7 +258,7 @@ impl SiteIcons {
     /// Asks a web of the tests' own in place of the real one.
     #[doc(hidden)]
     pub fn set_web(&self, address: &str) {
-        *self.web.lock().expect("the icons' web") = Some(address.trim_end_matches('/').to_owned());
+        *self.web.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(address.trim_end_matches('/').to_owned());
     }
 
     fn path(&self, org: &str) -> PathBuf {
@@ -285,7 +285,7 @@ impl SiteIcons {
 
     /// Keeps `icon` (or a search that found none) for `org`, unless the setting went off meanwhile.
     fn keep(&self, org: &str, icon: Option<&[u8]>) {
-        let _keeping = self.keeping.lock().expect("the icons' lock");
+        let _keeping = self.keeping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.on() {
             return;
         }
@@ -297,7 +297,7 @@ impl SiteIcons {
 
     /// The client: no cookies, no referrer, Cera's own name, a short timeout, a few redirects.
     fn client(&self) -> Option<reqwest::Client> {
-        let mut client = self.client.lock().expect("the icons' client");
+        let mut client = self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(made) = &*client {
             return Some(made.clone());
         }
@@ -315,7 +315,7 @@ impl SiteIcons {
 
     /// Where `url` is asked: itself, or in the tests' web.
     fn asked_at(&self, url: &url::Url) -> String {
-        match &*self.web.lock().expect("the icons' web") {
+        match &*self.web.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             Some(web) => format!("{web}/{}{}", url.host_str().unwrap_or_default(), &url[url::Position::BeforePath..]),
             None => url.to_string(),
         }
@@ -323,7 +323,7 @@ impl SiteIcons {
 
     /// The address a response came from, as the page names it: itself, or out of the tests' web.
     fn answered_from(&self, asked: &url::Url, answered: &url::Url) -> url::Url {
-        let web = self.web.lock().expect("the icons' web").clone();
+        let web = self.web.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let Some(web) = web else { return answered.clone() };
         let text = answered.as_str();
         let Some(rest) = text.strip_prefix(&format!("{web}/")) else { return asked.clone() };

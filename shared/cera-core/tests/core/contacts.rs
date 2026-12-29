@@ -244,6 +244,35 @@ async fn card_lines(account: &cera_core::core::OpenAccount, id: u64) -> Vec<(&'s
     lines
 }
 
+/// A photo uploaded in Proton's web app (the maintainer's, 2026-12-29: a new contact with a JPEG, shown as initials):
+/// the web app writes it in the encrypted and signed card as vCard text, its `data:` URI's comma escaped
+/// (`PHOTO;PREF=1:data:image/jpeg;base64\,/9j/...`, as ical.js writes it; read on lab account B from a contact made
+/// in the web app). The card's picture, the list's and the senders' are read from it, with nothing asked of Proton.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_the_web_app_wrote_with_its_comma_escaped_is_read() {
+    use cera_core::contacts::{ContactFields, ContactPicture};
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let fields = ContactFields { name: "Web Photo".to_owned(), emails: vec!["web@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact_with(&fields, "PHOTO;PREF=1:data:image/jpeg;base64\\,/9j/4AEA\r\n").await.expect("made");
+    let lines = card_lines(&account, id).await;
+    assert!(
+        lines.contains(&("encrypted and signed", "PHOTO;PREF=1:data:image/jpeg;base64\\,/9j/4AEA".to_owned())),
+        "the photo as the web app keeps it: {lines:?}"
+    );
+    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00];
+    let images = fake.requests("GET", "/core/v4/images").await.len();
+    assert_eq!(account.stored_contact_picture(id).await, Some(jpeg.clone()), "the list's picture");
+    let read = account.read_contact(id).await.expect("read");
+    assert_eq!(read.card.picture, Some(ContactPicture::Data { mime: "image/jpeg".to_owned(), data: jpeg.clone() }));
+    assert_eq!(read.picture, Some(jpeg), "the card's picture");
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), images, "a picture in the card asks nothing");
+}
+
 /// A contact with its name in parts and its work fields, and every rarer field Proton keeps: the name shown made from
 /// the parts and signed for Proton's server, the parts and the rest in the encrypted card, all read back; a change of
 /// one part writes that alone anew and keeps what it did not change, and a property Cera does not know, as written.
@@ -727,8 +756,9 @@ async fn contact_groups_are_made_filled_and_deleted() {
     assert_eq!(groups(&account).await, [("Friends".to_owned(), 0)]);
 }
 
-/// A card's picture on the web is fetched once by the contacts' fill, through Proton's image proxy over `https`
-/// whatever the person's proxy and remote-content settings (maintainer, 2026-12-29), and kept: the list's picture
+/// A card's picture on the web is fetched once by the contacts' fill, through Proton's image proxy at the address the
+/// card gives, `http` as `http` as the web app asks, whatever the person's proxy and remote-content settings
+/// (maintainer, 2026-12-29), and kept: the list's picture
 /// and the card's then come from the store. One the proxy could not get is remembered, so a second fill asks for
 /// neither; one at an address that is not on the web is never asked for.
 #[tokio::test(flavor = "multi_thread")]
@@ -750,7 +780,7 @@ async fn a_picture_on_the_web_is_fetched_once_by_the_fill_and_kept() {
     let fake = contacts_with_cards_in(params, cards).await;
     Mock::given(method("GET"))
         .and(path("/api/core/v4/images"))
-        .and(wiremock::matchers::query_param("Url", "https://example.com/a.jpg"))
+        .and(wiremock::matchers::query_param("Url", "http://example.com/a.jpg"))
         .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "image/jpeg").set_body_bytes(b"\xff\xd8\xffjpeg".to_vec()))
         .expect(1)
         .mount(fake.server())
@@ -763,11 +793,11 @@ async fn a_picture_on_the_web_is_fetched_once_by_the_fill_and_kept() {
         .mount(fake.server())
         .await;
     let (_core, account) = fake.sign_in().await;
-    let rows = account.contacts().await.expect("the contacts");
+    let rows = listed(&account, 5).await;
     let id = |n: usize| rows.iter().find(|row| row.name == format!("Person {n}")).expect("listed").id;
 
     let filled = account.fill_contact_cards(Duration::ZERO).await.expect("filled");
-    assert_eq!((filled.kept, filled.pictures), (5, 1), "{filled:?}");
+    assert_eq!((filled.kept, filled.pictures, filled.pictures_asked, filled.pictures_left), (5, 1, 2, 1), "{filled:?}");
     assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), 2, "each address once, two contacts sharing one");
     assert_eq!(account.stored_contact_picture(id(0)).await.as_deref(), Some(&b"\xff\xd8\xffjpeg"[..]));
     assert_eq!(account.stored_contact_picture(id(4)).await.as_deref(), Some(&b"\xff\xd8\xffjpeg"[..]), "the same picture");
@@ -779,8 +809,78 @@ async fn a_picture_on_the_web_is_fetched_once_by_the_fill_and_kept() {
     assert_eq!(read.picture.as_deref(), Some(&b"\xff\xd8\xffjpeg"[..]), "the card draws the kept picture");
 
     let before = fake.requests("GET", "/core/v4/images").await.len();
-    assert_eq!(account.fill_contact_cards(Duration::ZERO).await.expect("filled again"), cera_core::contacts::Filled::default());
+    let again = account.fill_contact_cards(Duration::ZERO).await.expect("filled again");
+    assert_eq!(again, cera_core::contacts::Filled { pictures_left: 1, ..Default::default() }, "the one not got is told, not asked");
     assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), before, "nothing asked again");
+}
+
+/// The contacts as the store lists them, once it lists `count`: the first sync of the list runs as the account opens,
+/// and a fill begun before it ends would find fewer contacts than a test made.
+pub(crate) async fn listed(account: &cera_core::core::OpenAccount, count: usize) -> Vec<cera_core::contacts::ContactRow> {
+    let started = tokio::time::Instant::now();
+    loop {
+        let rows = account.contacts().await.expect("the contacts");
+        if rows.len() >= count {
+            return rows;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "the store lists {} contacts of {count}", rows.len());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The maintainer's case (2026-12-29: 438 contacts, every card kept, the fill asking nothing, a photo on the web shown
+/// as initials): cards kept before the fill (opened, or an earlier version's fill) still have their pictures on the
+/// web fetched, since the fill reads every card the store keeps, not only those it fetched; and a picture an earlier
+/// version could not take (asked over `https` at a site with only `http`, or answered with a type that did not say
+/// `image/`) is asked once again under the rules of now, then kept, whatever type the site named.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_not_got_under_earlier_rules_is_asked_once_again() {
+    let card = |n: usize, photo: &str| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\n{photo}\r\nEND:VCARD\r\n");
+    let cards = vec![card(0, "PHOTO:http://example.com/old-site.jpg"), card(1, "PHOTO;VALUE=uri:https://example.com/typed.jpg")];
+    let fake = contacts_with_cards_in(message_body_test_params(), cards).await;
+    let jpeg = b"\xff\xd8\xff\xe0jpeg".to_vec();
+    // The site has only `http`: asked over `https`, the proxy gets nothing.
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .and(wiremock::matchers::query_param("Url", "https://example.com/old-site.jpg"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .and(wiremock::matchers::query_param("Url", "http://example.com/old-site.jpg"))
+        .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "image/jpeg").set_body_bytes(jpeg.clone()))
+        .mount(fake.server())
+        .await;
+    // A site that names no picture type for its picture.
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .and(wiremock::matchers::query_param("Url", "https://example.com/typed.jpg"))
+        .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "application/octet-stream").set_body_bytes(jpeg.clone()))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = listed(&account, 2).await;
+    // Every card kept before the fill, as the card's opening keeps it.
+    for row in &rows {
+        account.read_contact(row.id).await.expect("read");
+    }
+    assert_eq!(account.contacts_without_cards().await.expect("counted"), 0, "every card kept");
+    // What an earlier version kept: both tried lately, neither got.
+    account.web_pictures_not_got_under_earlier_rules(&["https://example.com/typed.jpg", "http://example.com/old-site.jpg"]).await;
+
+    let images = fake.requests("GET", "/core/v4/images").await.len();
+    let filled = account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    assert_eq!((filled.asked, filled.kept, filled.pictures_asked, filled.pictures, filled.pictures_left), (2, 0, 2, 2, 0), "{filled:?}");
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len() - images, 2, "each asked once again");
+    for row in &rows {
+        assert_eq!(account.stored_contact_picture(row.id).await, Some(jpeg.clone()), "{} has its picture", row.name);
+    }
+
+    let images = fake.requests("GET", "/core/v4/images").await.len();
+    let again = account.fill_contact_cards(Duration::ZERO).await.expect("filled again");
+    assert_eq!(again, cera_core::contacts::Filled::default(), "{again:?}");
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), images, "nothing asked again");
 }
 
 /// A contact made at Proton (on the web, say) arrives with Proton's next poll of the contacts' events, which rings the
@@ -1648,6 +1748,8 @@ async fn the_persons_own_picture_is_their_own_contacts() {
     ];
     let fake = contacts_with_cards(cards).await;
     let (_core, account) = fake.sign_in().await;
+    // The fill fills the contacts listed: it waits for the list's first sync, as the app's fill begins 30 s after.
+    listed(&account, 2).await;
     assert_eq!(account.own_picture().await, None, "no card kept yet, and none fetched for it");
     account.fill_contact_cards(Duration::ZERO).await.expect("filled");
     let before = fake.server().received_requests().await.expect("recorded").len();

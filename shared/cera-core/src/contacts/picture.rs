@@ -6,8 +6,9 @@
 //! computer; every window then reads it from the store and never fetches it (ARCHITECTURE.md, "Contacts").
 //!
 //! A picture is kept by its address, so it is fetched again only when a card names another; one the proxy could not
-//! get is remembered as such and asked again after [`PICTURE_RETRY`], or at once should a card name another. An
-//! address no card names any longer is let go at the next fill. All of it is a cache that can be built again.
+//! get is remembered as such and asked again after [`PICTURE_RETRY`], or at once should a card name another, or once
+//! should Cera's rules for taking one change ([`PICTURE_RULES`]). An address no card names any longer is let go at the
+//! next fill. All of it is a cache that can be built again.
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -35,6 +36,12 @@ pub const WEB_PICTURE_MAX: usize = 2 * 1024 * 1024;
 /// week").
 pub const PICTURE_RETRY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Which rules for taking a picture a row of the table was judged by. A picture not got under earlier rules is asked
+/// again once, at the next fill, whatever its week: 2.0 to 2.3 asked the proxy for an `http` address over `https`
+/// and refused an answer whose type did not say `image/`, so a picture the web app shows could be held as "none" for a
+/// week (the maintainer's, 2026-12-29). 1: the address as the card writes it, the bytes judged as a picture.
+pub const PICTURE_RULES: i64 = 1;
+
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
 }
@@ -43,12 +50,19 @@ fn now() -> i64 {
 pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
-            // `image` is null when the proxy could not get the picture; `tried` is when it was last asked for.
+            // `image` is null when the proxy could not get the picture; `tried` is when it was last asked for; `rules`
+            // which [`PICTURE_RULES`] judged it (0 for a row kept before there were any).
             tx.execute(
-                "CREATE TABLE IF NOT EXISTS cera_contact_pictures (url TEXT PRIMARY KEY, image BLOB, tried INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS cera_contact_pictures (url TEXT PRIMARY KEY, image BLOB, tried INTEGER NOT NULL, \
+                 rules INTEGER NOT NULL DEFAULT 0)",
                 vec![],
             )
             .await?;
+            let ruled: u32 =
+                tx.query_value("SELECT COUNT(*) FROM pragma_table_info('cera_contact_pictures') WHERE name = 'rules'", params![]).await?;
+            if ruled == 0 {
+                tx.execute("ALTER TABLE cera_contact_pictures ADD COLUMN rules INTEGER NOT NULL DEFAULT 0", vec![]).await?;
+            }
             Ok(())
         })
         .await
@@ -59,17 +73,32 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
 enum Fetched {
     /// The picture.
     Got(Vec<u8>),
-    /// Proton answered, but has no picture there worth drawing: remembered for a while.
-    Absent,
+    /// Proton answered, but has no picture there worth drawing, for the reason given (for the log; never the
+    /// address): remembered for a while.
+    Absent(&'static str),
 }
 
-/// `url` as the proxy is asked for it: over `https`, as the SDK's own loader asks (`ImageLoader`'s safe policy).
+/// `url` as the proxy is asked for it: as the card writes it, `http` or `https`, as Proton's web app asks
+/// (`getContactImageSource`). The proxy fetches it, so the site sees Proton and never the person, over either; an
+/// `http` address asked over `https` instead fails at a site that has no `https`, and the picture the web app shows
+/// would stay initials here.
 fn for_proxy(url: &str) -> Option<url::Url> {
-    let mut url = url::Url::parse(url).ok()?;
-    match url.scheme() {
-        "https" => Some(url),
-        "http" => url.set_scheme("https").ok().map(|()| url),
-        _ => None,
+    let url = url::Url::parse(url).ok()?;
+    matches!(url.scheme(), "https" | "http").then_some(url)
+}
+
+/// What the proxy's answer is as a contact's picture: its bytes when they are a picture a window draws (judged by
+/// the bytes, since a site may name any type, or none) and no larger than [`WEB_PICTURE_MAX`]; else why not.
+fn judged(image: Vec<u8>) -> Fetched {
+    if image.is_empty() {
+        // The proxy answers an empty body when it could not get the picture (`ImageLoader::fetch_proxied`).
+        Fetched::Absent("the proxy could not get it")
+    } else if image.len() > WEB_PICTURE_MAX {
+        Fetched::Absent("larger than a contact's picture may be")
+    } else if !crate::senders::picture_like(&image) {
+        Fetched::Absent("not a picture Cera can draw")
+    } else {
+        Fetched::Got(image)
     }
 }
 
@@ -144,12 +173,14 @@ impl OpenAccount {
         let mut tether = self.context().user_stash().connection();
         tables(&mut tether).await?;
         let shown = self.web_pictures_shown().await?;
-        let kept: Vec<(String, bool, i64)> = tether
-            .do_query("SELECT url, image IS NOT NULL, tried FROM cera_contact_pictures", vec![], |mut rows| {
+        let kept: Vec<(String, bool, i64, i64)> = tether
+            .do_query("SELECT url, image IS NOT NULL, tried, rules FROM cera_contact_pictures", vec![], |mut rows| {
                 let mut kept = Vec::new();
                 while let Ok(Some(row)) = rows.next() {
-                    if let (Ok(url), Ok(got), Ok(tried)) = (row.get::<_, String>(0), row.get::<_, bool>(1), row.get::<_, i64>(2)) {
-                        kept.push((url, got, tried));
+                    if let (Ok(url), Ok(got), Ok(tried), Ok(rules)) =
+                        (row.get::<_, String>(0), row.get::<_, bool>(1), row.get::<_, i64>(2), row.get::<_, i64>(3))
+                    {
+                        kept.push((url, got, tried, rules));
                     }
                 }
                 kept
@@ -169,9 +200,16 @@ impl OpenAccount {
                 .map_err(sdk)?;
         }
         let retry = i64::try_from(PICTURE_RETRY.as_secs()).unwrap_or(i64::MAX);
-        let fresh = |url: &String| kept.iter().any(|(kept, got, tried)| kept == url && (*got || now().saturating_sub(*tried) < retry));
+        // Kept, or not got lately under the rules of now: not asked. One not got under earlier rules is asked again.
+        let fresh = |url: &String| {
+            kept.iter().any(|(kept, got, tried, rules)| {
+                kept == url && (*got || (*rules >= PICTURE_RULES && now().saturating_sub(*tried) < retry))
+            })
+        };
+        let got = |url: &String| kept.iter().any(|(kept, got, ..)| kept == url && *got);
         let mut wanted: Vec<&String> = shown.iter().filter(|url| !fresh(url)).collect();
         wanted.sort();
+        filled.pictures_left = shown.iter().filter(|url| !got(url)).count();
         for (n, url) in wanted.into_iter().enumerate() {
             if n > 0 || filled.asked > 0 {
                 tokio::time::sleep(gap).await;
@@ -180,15 +218,22 @@ impl OpenAccount {
             let image = match fetched {
                 Fetched::Got(image) => {
                     filled.pictures += 1;
+                    filled.pictures_left = filled.pictures_left.saturating_sub(1);
                     Some(image)
                 }
-                Fetched::Absent => None,
+                Fetched::Absent(why) => {
+                    tracing::info!(why, "a contact's picture on the web was not kept");
+                    None
+                }
             };
             let url = url.clone();
             tether
                 .write_tx(async |tx| -> Result<(), StashError> {
-                    tx.execute("INSERT OR REPLACE INTO cera_contact_pictures (url, image, tried) VALUES (?, ?, ?)", params![url, image, now()])
-                        .await?;
+                    tx.execute(
+                        "INSERT OR REPLACE INTO cera_contact_pictures (url, image, tried, rules) VALUES (?, ?, ?, ?)",
+                        params![url, image, now(), PICTURE_RULES],
+                    )
+                    .await?;
                     Ok(())
                 })
                 .await
@@ -197,20 +242,35 @@ impl OpenAccount {
         Ok(())
     }
 
+    /// Keeps each of `urls` as an earlier version did when the proxy could not get it: not got, tried now, judged by no
+    /// rules. For the tests, to show such a picture is asked once again.
+    #[doc(hidden)]
+    pub async fn web_pictures_not_got_under_earlier_rules(&self, urls: &[&str]) {
+        let mut tether = self.context().user_stash().connection();
+        tables(&mut tether).await.expect("the pictures' table");
+        let urls: Vec<String> = urls.iter().map(|url| (*url).to_owned()).collect();
+        tether
+            .write_tx(async |tx| -> Result<(), StashError> {
+                for url in urls {
+                    tx.execute("INSERT OR REPLACE INTO cera_contact_pictures (url, image, tried, rules) VALUES (?, NULL, ?, 0)", params![url, now()])
+                        .await?;
+                }
+                Ok(())
+            })
+            .await
+            .expect("kept");
+    }
+
     /// One request to Proton's image proxy for the picture at `url`.
     async fn through_proxy_once(&self, url: &str, filled: &mut Filled) -> Result<Fetched, MailError> {
-        let Some(proxied) = for_proxy(url) else { return Ok(Fetched::Absent) };
+        let Some(proxied) = for_proxy(url) else { return Ok(Fetched::Absent("not a web address")) };
         filled.asked += 1;
+        filled.pictures_asked += 1;
         match self.context().session().proxy_img(&proxied, false).await {
-            Ok(response) => {
-                let typed = response.content_type.as_deref().is_none_or(|kind| kind.starts_with("image/"));
-                let fits = !response.image.is_empty() && response.image.len() <= WEB_PICTURE_MAX;
-                // The proxy answers an empty body when it could not get the picture (`ImageLoader::fetch_proxied`).
-                Ok(if typed && fits { Fetched::Got(response.image) } else { Fetched::Absent })
-            }
+            Ok(response) => Ok(judged(response.image)),
             Err(error) => match Problem::of(&error) {
                 // Proton refused this picture (the site gone, not a picture): it says nothing of the next.
-                Some(Problem::Refused { .. }) | None => Ok(Fetched::Absent),
+                Some(Problem::Refused { .. }) | None => Ok(Fetched::Absent("Proton refused it")),
                 Some(problem) => Err(MailError::Proton(problem)),
             },
         }
@@ -221,22 +281,39 @@ impl OpenAccount {
 mod tests {
     use super::*;
 
-    /// The proxy accepts only web URLs, upgrades HTTP, and preserves ports, userinfo, paths and queries.
+    /// The proxy is asked for web addresses only, as the card writes them (an `http` one stays `http`, as the web app
+    /// asks), with their ports, user, paths and queries.
     #[test]
-    fn proxy_addresses_are_https_and_keep_url_parts() {
+    fn proxy_addresses_are_asked_as_written() {
         let text = |url: &str| for_proxy(url).map(|url| url.to_string());
-        assert_eq!(text("http://example.com/picture.jpg"), Some("https://example.com/picture.jpg".to_owned()));
+        assert_eq!(text("http://example.com/picture.jpg"), Some("http://example.com/picture.jpg".to_owned()));
         assert_eq!(text("https://example.com/picture.jpg"), Some("https://example.com/picture.jpg".to_owned()));
         assert_eq!(
             text("HTTP://EXAMPLE.COM:8080/picture.jpg?size=small"),
-            Some("https://example.com:8080/picture.jpg?size=small".to_owned())
+            Some("http://example.com:8080/picture.jpg?size=small".to_owned())
         );
         assert_eq!(
-            text("http://jane:pw@example.org:8080/picture.jpg?size=small"),
+            text("https://jane:pw@example.org:8080/picture.jpg?size=small"),
             Some("https://jane:pw@example.org:8080/picture.jpg?size=small".to_owned())
         );
         for url in ["ftp://example.com/picture.jpg", "data:image/gif;base64,R0lGODlh", "file:///tmp/picture.jpg", "garbage"] {
             assert_eq!(text(url), None, "{url}");
         }
+    }
+
+    /// An answer is kept when its bytes are a picture of a size a contact's may be, whatever type the site named.
+    #[test]
+    fn an_answer_is_judged_by_its_bytes() {
+        let kept = |bytes: &[u8]| matches!(judged(bytes.to_vec()), Fetched::Got(_));
+        assert!(kept(b"\xff\xd8\xff\xe0jpeg"), "a JPEG");
+        assert!(kept(b"\x89PNG\r\n\x1a\n"), "a PNG");
+        assert!(kept(b"RIFF\0\0\0\0WEBPVP8 "), "a WebP");
+        assert!(!kept(b""), "the proxy could not get it");
+        assert!(!kept(b"<html>Not found</html>"), "a page, not a picture");
+        let mut huge = b"\xff\xd8\xff".to_vec();
+        huge.resize(WEB_PICTURE_MAX + 1, 0);
+        assert!(!kept(&huge), "too large");
+        huge.truncate(WEB_PICTURE_MAX);
+        assert!(kept(&huge), "at the cap");
     }
 }

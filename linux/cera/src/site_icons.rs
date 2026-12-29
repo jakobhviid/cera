@@ -62,6 +62,24 @@ pub fn settings_changed(before: &cera_core::preferences::Preferences, after: &ce
     });
 }
 
+/// An account's fill marked running in [`FILLING`], unmarked on every way out: when the fill ends, fails, panics or is
+/// cancelled, its task's continuation is dropped on this thread with this in it, so a fill that panicked never holds
+/// back that account's fills until Cera restarts.
+struct Filling(String);
+
+impl Filling {
+    /// Marks `user_id`'s fill running; none while one runs.
+    fn take(user_id: &str) -> Option<Self> {
+        FILLING.with_borrow_mut(|filling| filling.insert(user_id.to_owned())).then(|| Self(user_id.to_owned()))
+    }
+}
+
+impl Drop for Filling {
+    fn drop(&mut self) {
+        FILLING.with_borrow_mut(|filling| filling.remove(&self.0));
+    }
+}
+
 /// Each open account's fill, its own task: one that fails or is slow (an account offline, a site that hangs) holds
 /// back no other's, and the core's one lock keeps their requests one at a time. Nothing when off, offline or on a
 /// metered connection; an account's next fill waits for its running one.
@@ -71,10 +89,7 @@ pub fn fill(model: &Model) {
         return;
     }
     for (account, open) in model.open_accounts() {
-        let user_id = account.user_id;
-        if !FILLING.with_borrow_mut(|filling| filling.insert(user_id.clone())) {
-            continue;
-        }
+        let Some(running) = Filling::take(&account.user_id) else { continue };
         tasks::run(
             async move {
                 match open.fill_website_icons(cera_core::site_icons::GAP).await {
@@ -89,11 +104,33 @@ pub fn fill(model: &Model) {
                 }
             },
             move |icons| {
-                FILLING.with_borrow_mut(|filling| filling.remove(&user_id));
+                drop(running);
                 if icons > 0 {
                     crate::pictures::refresh();
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An account's fill is marked running while its mark lives, one at a time, and unmarked however the mark goes
+    /// (the fill's end, or its continuation dropped unrun when the fill panicked).
+    #[test]
+    fn a_fill_is_unmarked_on_every_way_out() {
+        let running = Filling::take("a").expect("none ran");
+        assert!(Filling::take("a").is_none(), "one at a time");
+        let other = Filling::take("b").expect("another account's own");
+        drop(running);
+        assert!(Filling::take("a").is_some(), "unmarked when its mark went");
+        // A continuation that never runs (its task panicked) drops what it held: the mark with it.
+        let held = Filling::take("c").expect("none ran");
+        let then = move |_: usize| drop(held);
+        drop(then);
+        assert!(Filling::take("c").is_some(), "unmarked with the continuation unrun");
+        drop(other);
     }
 }

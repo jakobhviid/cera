@@ -123,10 +123,14 @@ impl ContactPicture {
     /// The picture a card's PHOTO property holds, in any form it is met in: a `data:` URI or a web address (vCard 4,
     /// `VALUE=uri` or not, as Proton's web app and Google write them), or the picture itself in base64 with its type
     /// beside it (vCard 3's `ENCODING=b;TYPE=JPEG`, vCard 2.1's `ENCODING=BASE64`, as iCloud and older phones export),
-    /// which the SDK's reader drops without a word. A web address is taken only over `http` or `https`.
+    /// which the SDK's reader drops without a word. A web address is taken only over `http` or `https`. The value is
+    /// read as vCard text, its escapes undone: Proton's web app writes a photo it was given as
+    /// `PHOTO;PREF=1:data:image/jpeg;base64\,/9j/...` (ical.js escapes the comma), and a reader that took the value as
+    /// it stands found no `;base64,` in it and showed initials (the maintainer's, 2026-12-29).
     pub(crate) fn of_property(property: &vcard::Property) -> Option<Self> {
         use base64::Engine as _;
-        let value = property.value.trim();
+        let value = property.unescaped();
+        let value = value.trim();
         let param = |name: &str| {
             property.params.iter().find_map(|param| {
                 let (key, value) = param.split_once('=')?;
@@ -511,6 +515,12 @@ mod tests {
         assert_eq!(photo("PHOTO:not a picture"), None);
         assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:"), None, "nothing in it");
         assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:***"), None, "not base64");
+        assert_eq!(photo_v4("PHOTO;PREF=1:data:image/gif;base64\\,R0lGODlh"), data("image/gif", &gif), "the web app's escaped comma");
+        assert_eq!(
+            photo_v4("PHOTO;VALUE=uri:https://example.com/a\\,b.jpg"),
+            Some(ContactPicture::Remote("https://example.com/a,b.jpg".to_owned())),
+            "an escaped comma in an address"
+        );
         assert_eq!(photo("LOGO:https://example.com/logo.png"), None, "a logo is not the contact's picture");
     }
 
