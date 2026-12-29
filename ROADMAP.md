@@ -206,9 +206,14 @@ maintainer says; each with where it is and how it shows):
   (`site/build.py`) and the shared link's card use it (DESIGN.md, "The icon"); the desktop's icon is unchanged. In
   GNOME's dash and app grid the drawing is as large as GNOME's own (Calendar's page 48 by 51 and Contacts' card 44 by
   51 pixels in the dash, Files 44 by 56, Settings 60 by 61, the Tour's balloon 48 by 62), a little shorter than the
-  tallest of them; not redrawn. Left, outside this repository, for the maintainer: the software page's
-  `software/icons/cera.svg` is to be replaced by `picture/dev.hviid.Cera-rounded.svg` (the Software page's other
-  icons are rounded tiles that fill their squares; its card shows it at 40 pixels); the tap's README shows no icons, so nothing there.
+  tallest of them; not redrawn. The software page's icon is the cut, rounded copy (the website's repository, 2026-12-29).
+- **EWII shows no picture in 2.3.0 (build 202612292159)** (maintainer's report, 2026-12-29). Its site is not the
+  cause: ewii.dk answers Cera's own client (301 to www.ewii.dk/privat/, then 200) and declares its icons in the head
+  ( and apple-touch-icons). So one of: the sender's domain is not ewii.dk (a mailing
+  service's), the rules (known sender, DMARC) hold it back, the fill has not reached it, or an earlier failure is
+  kept as "none" for a week. To find on a lab account given mail from a domain like it, and fix: a "none" kept under
+  an earlier version's rules asked once more, as contact pictures now are; and a way to see why a sender has no
+  picture ( and the log, never the address).
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
