@@ -2317,8 +2317,9 @@ buttons. A click opens the right window at the message, event or account.
 - **Built on GNOME (2026-12-27):** new mail (the sender; the subject, after the account's label with two or more;
   Archive, Mark as Read, Reply, the last opening a reply in a window of its own; a click opens the message in Mail),
   each account's Inbox only by default, nothing for mail the person sent, read elsewhere, or is reading in the Mail
-  window in front of them, nor for mail that came before Cera first watched; a reminder at its time ("In 10 minutes ·
-  Room 4", Join from ten minutes before the event as the tray offers it, Snooze for five minutes; a click opens the
+  window in front of them, nor for mail that came before Cera first watched; a reminder at its time, or as soon as
+  Cera learns of it if that is later and its event has not begun (an event made elsewhere a moment before, 2026-12-29)
+  ("In 10 minutes · Room 4", Join from ten minutes before the event as the tray offers it, Snooze for five minutes; a click opens the
   event's popover in Calendar); an invitation the person's calendar holds ("Anna invited you to Design review", its
   day and time; Accept, Maybe, Decline; a click opens it in Calendar, its home); an account that must sign in again,
   once, with Sign In…. Each is withdrawn when handled elsewhere: mail read, moved or deleted; a reminder's event over,

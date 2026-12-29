@@ -2,8 +2,10 @@
 //!
 //! A reminder is posted at its time from Proton's alarms as the store keeps them (`OpenAccount::kept_reminders`),
 //! once, or again after a Snooze; one missed by more than a minute (asleep, not running) is not posted late, as the
-//! web calendar drops it. It is withdrawn when its event ends, or when its alarm goes from the store (the event moved,
-//! deleted or cancelled elsewhere, the reminder taken off).
+//! web calendar drops it. One the store gets only after its time while Cera looked (an event made elsewhere a moment
+//! before its reminder, the change log asked every five minutes with no window in use) is posted when it comes, as
+//! long as its event has not begun. It is withdrawn when its event ends, or when its alarm goes from the store (the
+//! event moved, deleted or cancelled elsewhere, the reminder taken off).
 //!
 //! An invitation is posted when the person's own calendar holds an event they are invited to and have not answered,
 //! which Proton put there after Cera began watching (so a first run, or a calendar read for the first time, brings
@@ -38,6 +40,10 @@ const AHEAD: SignedDuration = SignedDuration::from_hours(2);
 /// and the invitations follow the store no later than this.
 pub const LOOK_EVERY: Duration = Duration::from_secs(60);
 
+/// A gap between two looks longer than this is Cera not looking (asleep, or a look held up): a reminder whose time
+/// fell in it was missed, not kept late.
+const LOOKING_GAP: SignedDuration = SignedDuration::from_mins(5);
+
 /// The ID of a reminder's notification: its account, calendar and Proton's ID of the alarm.
 pub fn reminder_id(account: &str, calendar_id: &str, alarm_id: &str) -> String {
     format!("reminder/{account}/{calendar_id}/{alarm_id}")
@@ -70,12 +76,20 @@ pub struct Reminders {
     decided: BTreeSet<Key>,
     /// Put off until then.
     snoozed: BTreeMap<Key, Timestamp>,
+    /// Since when the store has been looked at with no gap longer than [`LOOKING_GAP`], and the last look.
+    looking_since: Option<Timestamp>,
+    looked: Option<Timestamp>,
 }
 
 impl Reminders {
     /// The changes at `now` for the reminders the store keeps (`kept`, any order, read from a day back to a while
     /// ahead). One missing from `kept` is gone.
     pub fn update(&mut self, kept: &[DueReminder], now: Timestamp) -> Vec<ReminderChange> {
+        if self.looked.is_none_or(|looked| now.duration_since(looked) > LOOKING_GAP) {
+            self.looking_since = Some(now);
+        }
+        self.looked = Some(now);
+        let looking_since = self.looking_since.unwrap_or(now);
         let by_key: BTreeMap<Key, &DueReminder> = kept.iter().map(|reminder| (key_of(reminder), reminder)).collect();
         let mut changes = Vec::new();
         let over: Vec<Key> = self
@@ -103,8 +117,10 @@ impl Reminders {
         for reminder in due {
             let key = key_of(reminder);
             self.decided.insert(key.clone());
-            // Missed by more than a minute, or for an event over: not posted late.
-            if reminder.fires_at < earliest || reminder.ends_at <= now {
+            // Missed by more than a minute, or for an event over: not posted late. One that fired while the store was
+            // looked at and is first seen now was kept late, not missed: posted while its event has not begun.
+            let kept_late = reminder.fires_at >= looking_since && reminder.starts_at >= earliest;
+            if (reminder.fires_at < earliest && !kept_late) || reminder.ends_at <= now {
                 continue;
             }
             self.shown.insert(key, reminder.ends_at);
@@ -345,7 +361,11 @@ pub struct CalendarNotifier {
 impl CalendarNotifier {
     /// Looks at the store now: what to post and withdraw. Reads only.
     pub async fn look(&mut self) -> Result<CalendarChanges, MailError> {
-        let now = Timestamp::now();
+        self.look_at(Timestamp::now()).await
+    }
+
+    /// Looks at the store as at `now` ([`Self::look`]), so a test can play looks over minutes in a moment.
+    pub async fn look_at(&mut self, now: Timestamp) -> Result<CalendarChanges, MailError> {
         let zone = TimeZone::system();
         let mut changes = CalendarChanges::default();
         let calendars: Vec<String> = self.account.kept_calendars().await.into_iter().map(|calendar| calendar.id).collect();
@@ -524,6 +544,26 @@ mod tests {
         let mut reminders = Reminders::default();
         assert!(reminders.update(&[reminder("a", 10, 20)], at(12)).is_empty());
         assert!(reminders.update(&[reminder("a", 10, 20)], at(13)).is_empty(), "nor later");
+    }
+
+    #[test]
+    fn one_kept_after_its_time_while_looking_is_posted_when_it_comes() {
+        let mut reminders = Reminders::default();
+        for minute in 0..5 {
+            assert!(reminders.update(&[], at(minute)).is_empty());
+        }
+        let kept = [reminder("late", 2, 8), reminder("begun", 1, 3)];
+        assert_eq!(posted(&reminders.update(&kept, at(5))), ["late"], "its event not begun; the other's has");
+        assert!(reminders.update(&kept, at(6)).is_empty(), "once");
+    }
+
+    #[test]
+    fn one_whose_time_fell_in_a_gap_between_looks_was_missed() {
+        let mut reminders = Reminders::default();
+        assert!(reminders.update(&[], at(0)).is_empty());
+        assert!(reminders.update(&[reminder("asleep", 10, 30)], at(20)).is_empty(), "asleep from 0 to 20");
+        let kept = [reminder("asleep", 10, 30), reminder("since", 22, 30)];
+        assert_eq!(posted(&reminders.update(&kept, at(24))), ["since"], "looking again since 20");
     }
 
     #[test]

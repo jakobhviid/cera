@@ -1139,8 +1139,9 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   it on its first visit. Deleting one is a password-scoped action at Proton, which Cera cannot take yet.
 - **Reminders** come from Proton's server, which works out when each fires (`calendar/v1/{id}/alarms` and the alarm
   changes in a calendar's events), as the web calendar uses them. The core keeps them for every account, works out
-  the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute, and the
-  running app posts them. Keeping them (`keep_reminders`, which fetches) and reading them (`kept_reminders`, which
+  the start of the occurrence each is for (`cera_calendar::alarms`), drops one missed by more than a minute (asleep,
+  not running; one the store got only after its time while Cera looked is posted when it comes, its event not begun),
+  and the running app posts them. Keeping them (`keep_reminders`, which fetches) and reading them (`kept_reminders`, which
   never does) are apart; a fetch keeps the alarms of the day before, so a reminder shown is not taken away by it.
   Turning reminders on offers Open at Login, since a closed app posts nothing. On the Mac, reminders for the next 24
   hours are also handed to `UNUserNotificationCenter` ahead of time, so they fire if Cera has quit; the short horizon
@@ -1877,7 +1878,9 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   thread, not while that thread is open in front of them, and not a backlog (a first run takes up from now, a later
   one after the newest it decided on); more than three at once from one account make one summary. A reminder at its
   time from Proton's alarms as the store keeps them, once, again after Snooze (five minutes), never more than a minute
-  late, withdrawn when its event ends or its alarm leaves the store (moved, deleted or cancelled elsewhere). An
+  late but for one the store got only after its time while the notifier looked (no gap of more than five minutes
+  between its looks, so not asleep): that one is posted when it comes, as long as its event has not begun
+  (`one_kept_after_its_time_while_looking_is_posted_when_it_comes`), withdrawn when its event ends or its alarm leaves the store (moved, deleted or cancelled elsewhere). An
   invitation when the person's own calendar holds an event they are invited to and have not answered, which Proton
   put there (its `CreateTime`) after watching began; withdrawn once answered here or elsewhere, cancelled or over.
   Reminders and invitations are one setting each for every account (Cera's own, `cera_core::preferences`). Each
@@ -1895,7 +1898,11 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   `reminders_come_from_protons_alarms`). Only calendars already listed are asked. What the calendar store holds is
   kept current by the Calendar window's follower while the window exists, and by the calendar's background poll while
   it does not (every five minutes, "Calendar"), so a reminder for an event made elsewhere and an invitation sent to the
-  person notify within a poll of their being made (seen missing on the lab VM, 2026-12-28, before the poll).
+  person notify within a poll of their being made (seen missing on the lab VM, 2026-12-28, before the poll). A
+  reminder due sooner than that poll (an event made elsewhere a few minutes before it starts) comes late, and is
+  posted when it comes rather than dropped (seen missing on the lab VM, 2026-12-29; tested:
+  `a_reminder_brought_after_its_time_while_cera_looks_is_posted_when_it_comes`); one whose event has begun by then is
+  not, as asking the log sooner would be more requests than the person's own use.
 - **On GNOME** (`linux/cera/src/notifications.rs`): `gio::Notification` through the application, which reaches GNOME
   Shell's `org.gtk.Notifications` outside a sandbox and the Notification portal inside one; one task per open account
   on the runtime follows its two notifiers. A click opens the message in Mail or the event's popover in Calendar

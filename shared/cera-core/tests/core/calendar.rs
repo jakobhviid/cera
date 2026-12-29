@@ -1996,6 +1996,20 @@ async fn offline_a_period_shows_what_the_store_holds() {
 /// read the store alone, post the reminder and the invitation at their next look. Nothing else is asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_background_round_brings_a_new_events_reminder_and_an_invitation_within_one_poll() {
+    background_round_with_a_reminder_fired(20).await;
+}
+
+/// A reminder the change log brings after its time while Cera was looking (an event made elsewhere a moment before
+/// its reminder, and the log asked every five minutes with no window): posted when it comes, its event not begun,
+/// with no request more than the round's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reminder_brought_after_its_time_while_cera_looks_is_posted_when_it_comes() {
+    background_round_with_a_reminder_fired(3 * 60).await;
+}
+
+/// The background round of the two tests above, its reminder's alarm fired `fired_ago` seconds before the round,
+/// the notifications looking since before that.
+async fn background_round_with_a_reminder_fired(fired_ago: i64) {
     use cera_core::calendar::{HeldBack, Invitee, Rounds, Wants, shown::Shown};
     use cera_core::notify::calendar::{InvitationChange, ReminderChange};
     use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
@@ -2062,13 +2076,17 @@ async fn a_background_round_brings_a_new_events_reminder_and_an_invitation_withi
     account.keep_reminders(&ids, jiff::Timestamp::now()).await.expect("the alarms' span kept, empty");
     let account = Arc::new(account);
     let mut notifier = account.calendar_notifier(true, true).await.expect("a notifier");
-    assert!(notifier.look().await.expect("a look").is_empty(), "nothing yet");
+    // Looking every minute or two since before the alarm's time, as the platform's task does.
+    let ago = |seconds: i64| jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_secs(seconds)).expect("a time");
+    for looked in [fired_ago + 60, fired_ago / 2 + 10] {
+        assert!(notifier.look_at(ago(looked)).await.expect("a look").is_empty(), "nothing yet");
+    }
 
     // Made elsewhere: the change log names both events and the reminder's alarm.
     let metadata = |event: &Value| json!({ "ID": event["ID"], "CalendarID": CALENDAR, "StartTime": event["StartTime"], "EndTime": event["EndTime"],
         "ModifyTime": event["ModifyTime"], "RRule": null, "UID": event["UID"], "RecurrenceID": null, "CreateTime": event["CreateTime"] });
     let alarm = json!({ "ID": "a-r", "CalendarID": CALENDAR, "EventID": "evR", "MemberID": "member1", "Action": 1,
-        "Occurrence": jiff::Timestamp::now().as_second() - 20, "EventOccurrence": reminder["StartTime"], "Trigger": "-PT15M" });
+        "Occurrence": jiff::Timestamp::now().as_second() - fired_ago, "EventOccurrence": reminder["StartTime"], "Trigger": "-PT15M" });
     log("m2", json!({ "Code": 1000, "CalendarModelEventID": "m3", "More": 0, "Refresh": 0,
         "CalendarEvents": [{ "ID": "evR", "Action": 1, "Event": metadata(&reminder) }, { "ID": "evI", "Action": 1, "Event": metadata(&invitation) }],
         "CalendarAlarms": [{ "ID": "a-r", "Action": 1, "Alarm": alarm }] }))
