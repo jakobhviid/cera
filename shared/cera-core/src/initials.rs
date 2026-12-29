@@ -38,14 +38,22 @@ pub fn avatar_name(name: &str) -> String {
     if words.len() > 1 && is_one_of(words[0], &TITLES) {
         words.remove(0);
     }
+    // A title alone is no name: "Dr. PhD" is kept as it is.
+    if let [only] = words.as_slice()
+        && is_one_of(only, &TITLES)
+    {
+        words.clear();
+    }
     let kept = words.join(" ");
     if kept.is_empty() { name.trim().to_owned() } else { kept }
 }
 
 /// The initials an avatar shows for `name`: the first letter of [`avatar_name`]'s first word and of its last, in
-/// capitals ("JH" for "Jakob Hviid, PhD"); one letter for one word, none for no name.
+/// capitals ("JH" for "Jakob Hviid, PhD"); one letter for one word, none for no name. The name is composed first
+/// (NFC), so a letter written with a combining accent keeps it ("E\u{301}mile" gives "É", as "Émile" does).
 pub fn initials(name: &str) -> String {
-    let name = avatar_name(name).to_uppercase();
+    use unicode_normalization::UnicodeNormalization;
+    let name = avatar_name(name).nfc().collect::<String>().to_uppercase();
     let mut letters = String::new();
     letters.extend(name.chars().next());
     if let Some((_, last)) = name.rsplit_once(' ') {
@@ -117,5 +125,27 @@ mod tests {
         assert_eq!(avatar_name("PhD"), "PhD");
         assert_eq!(avatar_name("Dr."), "Dr.");
         assert_eq!(avatar_name("(Work)"), "(Work)");
+    }
+
+    /// Initials handle empty and single names, Unicode, addresses, quotes, brackets and long names.
+    #[test]
+    fn initials_handle_empty_single_unicode_and_long_names() {
+        assert_eq!(avatar_name(""), "");
+        assert_eq!(avatar_name(" \t "), "");
+        assert_eq!(initials(" \t "), "");
+        assert_eq!(avatar_name("j"), "j");
+        assert_eq!(initials("j"), "J");
+        assert_eq!(avatar_name("😀"), "😀");
+        assert_eq!(initials("Émile Example"), "ÉE");
+        assert_eq!(avatar_name("E\u{301}mile Example"), "E\u{301}mile Example");
+        assert_eq!(initials("李 例"), "李例");
+        assert_eq!(avatar_name("jane@example.org"), "jane@example.org");
+        assert_eq!(initials("jane@example.org"), "J");
+        assert_eq!(avatar_name("'Jane Doe'"), "Jane Doe");
+        assert_eq!(initials("Jane {Work} Doe"), "JD");
+        assert_eq!(initials("Jane Mary Anne Elizabeth Catherine Doe"), "JD");
+        assert_eq!(initials("E\u{301}mile Example"), "ÉE", "a combining accent kept, as the composed letter's");
+        assert_eq!(avatar_name("Dr. PhD"), "Dr. PhD", "nothing but a title and a degree is kept as it is");
+        assert_eq!(avatar_name("Dr. Jane Doe, PhD"), "Jane Doe");
     }
 }

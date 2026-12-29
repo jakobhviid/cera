@@ -216,3 +216,27 @@ impl OpenAccount {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The proxy accepts only web URLs, upgrades HTTP, and preserves ports, userinfo, paths and queries.
+    #[test]
+    fn proxy_addresses_are_https_and_keep_url_parts() {
+        let text = |url: &str| for_proxy(url).map(|url| url.to_string());
+        assert_eq!(text("http://example.com/picture.jpg"), Some("https://example.com/picture.jpg".to_owned()));
+        assert_eq!(text("https://example.com/picture.jpg"), Some("https://example.com/picture.jpg".to_owned()));
+        assert_eq!(
+            text("HTTP://EXAMPLE.COM:8080/picture.jpg?size=small"),
+            Some("https://example.com:8080/picture.jpg?size=small".to_owned())
+        );
+        assert_eq!(
+            text("http://jane:pw@example.org:8080/picture.jpg?size=small"),
+            Some("https://jane:pw@example.org:8080/picture.jpg?size=small".to_owned())
+        );
+        for url in ["ftp://example.com/picture.jpg", "data:image/gif;base64,R0lGODlh", "file:///tmp/picture.jpg", "garbage"] {
+            assert_eq!(text(url), None, "{url}");
+        }
+    }
+}

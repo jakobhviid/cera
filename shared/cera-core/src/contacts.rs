@@ -461,6 +461,10 @@ mod tests {
         ContactPicture::of_card(&format!("BEGIN:VCARD\r\nVERSION:3.0\r\n{line}\r\nEND:VCARD\r\n"))
     }
 
+    fn photo_v4(line: &str) -> Option<ContactPicture> {
+        ContactPicture::of_card(&format!("BEGIN:VCARD\r\nVERSION:4.0\r\n{line}\r\nEND:VCARD\r\n"))
+    }
+
     /// A PHOTO is taken in each form it is met in, its type read from what names it or else from its bytes; one at
     /// an address that is not on the web, or that is not a picture at all, is not.
     #[test]
@@ -479,6 +483,34 @@ mod tests {
         assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:"), None, "nothing in it");
         assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:***"), None, "not base64");
         assert_eq!(photo("LOGO:https://example.com/logo.png"), None, "a logo is not the contact's picture");
+    }
+
+    /// PHOTO edges cover folding, case, vCard 4 data URIs, preference, groups and malformed values.
+    #[test]
+    fn photo_edges_cover_folding_case_versions_preferences_and_bad_values() {
+        let gif = *b"GIF89a";
+        let data = |mime: &str| Some(ContactPicture::Data { mime: mime.to_owned(), data: gif.to_vec() });
+        let remote = |url: &str| Some(ContactPicture::Remote(url.to_owned()));
+
+        assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:R0lG\r\n ODlh"), data("image/jpeg"), "a folded line");
+        assert_eq!(photo("photo:https://example.com/lower.jpg"), remote("https://example.com/lower.jpg"));
+        assert_eq!(photo_v4("PHOTO:data:image/gif;base64,R0lGODlh"), data("image/gif"));
+        assert_eq!(photo("PHOTO;encoding=BASE64;type=JpG;X-EXTRA=yes:R0lGODlh"), data("image/jpeg"));
+        assert_eq!(photo("PHOTO:"), None);
+        assert_eq!(photo("PHOTO:data:image/gif;base64,***"), None);
+        assert_eq!(photo("item1.PHOTO:https://example.com/grouped.jpg"), remote("https://example.com/grouped.jpg"));
+        assert_eq!(
+            photo("PHOTO:https://example.com/first.jpg\r\nPHOTO;PREF=1:https://example.com/preferred.jpg"),
+            remote("https://example.com/preferred.jpg")
+        );
+        assert_eq!(
+            photo("PHOTO:https://example.com/first.jpg\r\nPHOTO:https://example.com/second.jpg"),
+            remote("https://example.com/first.jpg")
+        );
+        assert_eq!(
+            photo("PHOTO;PREF=1:not a picture\r\nPHOTO:https://example.com/readable.jpg"),
+            remote("https://example.com/readable.jpg")
+        );
     }
 
     #[test]
