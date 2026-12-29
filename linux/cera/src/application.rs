@@ -732,6 +732,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                         crate::tray::refresh(&model);
                         crate::notifications::start(&model);
                         crate::system_calendar::start(&model);
+                        crate::local_dav::start(&model);
                         crate::calendar::keep_current(&model);
                         crate::search_provider::start(&model);
                         crate::mcp::start(&model);
@@ -742,6 +743,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                     crate::tray::start(&model);
                     crate::notifications::start(&model);
                     crate::system_calendar::start(&model);
+                    crate::local_dav::start(&model);
                     crate::calendar::keep_current(&model);
                     crate::search_provider::start(&model);
                     crate::mcp::start(&model);

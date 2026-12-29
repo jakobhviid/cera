@@ -202,6 +202,8 @@ impl Model {
                     crate::mcp::forget_account(&account.user_id);
                     // Its copies in the system's calendar go with its mail (DESIGN.md).
                     crate::system_calendar::signed_out(&account.user_id);
+                    // And its serving to other apps, with its credentials (DESIGN.md, "Calendars and contacts for other apps").
+                    crate::local_dav::signed_out(&account.user_id);
                     model.know();
                     done(None);
                 }

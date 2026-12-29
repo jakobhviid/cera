@@ -1,6 +1,7 @@
 //! Preferences, Accounts (DESIGN.md, "Settings and Preferences"; "Sign-in and accounts"): each account kept, and Add
 //! Account…; an account opens to its own page: its name and tint (kept on this computer), its addresses with each
-//! one's signature (Proton's, edited here as plain lines), Mail Rules (`rules.rs`), Security (Proton's own pages, which Cera only opens: the
+//! one's signature (Proton's, edited here as plain lines), Mail Rules (`rules.rs`), Calendars and Contacts for Other
+//! Apps (`crate::local_dav`), Security (Proton's own pages, which Cera only opens: the
 //! password and every second factor stay with Proton) and Sign Out…, which asks first with no default button.
 //!
 //! An account Proton has signed out says so, and offers Sign In Again… and removing it from this computer.
@@ -102,6 +103,7 @@ fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccou
         page.add(&signatures_group(&here, open, signatures));
         let rules = super::rules::Rules { dialog: dialog.clone(), mail: mail.clone(), open: Arc::clone(open) };
         page.add(&super::rules::group(&rules));
+        page.add(&crate::local_dav::group(&dialog, open, &account));
         page.add(&security_group(&here));
         page.add(&sign_out_group(&here));
     } else {

@@ -26,6 +26,7 @@ mod krunner;
 mod mail_window;
 mod mcp;
 mod list_row;
+mod local_dav;
 mod login;
 mod message_list;
 mod message_tools;
