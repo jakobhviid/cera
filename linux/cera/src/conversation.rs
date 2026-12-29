@@ -813,7 +813,10 @@ fn head(
     line.append(&avatar);
     line.append(&who);
     if let Some(name) = account_name {
-        let account = gtk::Label::new(Some(&name));
+        // An account is often named by its address, as long as the sender's: shortened like the sender's when the
+        // pane is narrow, so the line never asks for more than the pane has (the date and the window's own buttons
+        // pushed out of sight on KDE Plasma at the default width, 2026-12-29).
+        let account = gtk::Label::builder().label(name.as_str()).ellipsize(gtk::pango::EllipsizeMode::Middle).tooltip_text(name.as_str()).build();
         account.add_css_class("dimmed");
         account.add_css_class("caption");
         line.append(&account);

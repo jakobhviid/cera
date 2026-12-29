@@ -19,6 +19,7 @@ mod finding;
 mod goto;
 #[cfg(test)]
 mod gtk_test;
+mod header_fit;
 mod icons;
 mod invitation_card;
 mod keys;

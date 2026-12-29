@@ -782,7 +782,11 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   to a window of its own with everything kept. Sending or deleting it takes it out of the conversation.
 - **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
   Label As, Snooze, the menu, and Next and Previous Message arrows at the end); Next and Previous Unread Message
-  are in the menu. At most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover in a tooltip.
+  are in the menu. Move to, Label As and Snooze, which the menu has too, leave the bar while the pane is narrower than
+  the whole bar, measured in the window since the desktop's window buttons differ (one on GNOME, three on KDE Plasma,
+  where the full bar overflowed the pane at the default width and cut off the close button; fixed 2026-12-29,
+  `header_fit.rs`, `review/cera/kde-reading-header-fits.png`); the head's account name is shortened in its middle
+  like the sender's, never pushing the date out. At most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover in a tooltip.
 - **On the Mac:** the toolbar's three groups (Archive, Trash, Spam; Reply, Reply All, Forward; Snooze, Move To,
   Label As, Star), customizable; every command also in the Message menu with its key. Quick Look for attachments;
   links' hover in Safari's status bubble.

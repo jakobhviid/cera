@@ -2506,18 +2506,24 @@ impl MailWindow {
         show_default_reply(&reply, crate::settings::get().default_reply);
         reading_header.pack_start(&reply);
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
-        // menu, as are Move to… and Label As…; Reply before them. Snooze comes with Snooze.
-        for (icon, command, title, action) in [
-            ("cera-archive-symbolic", "archive", "Archive", "win.archive"),
-            ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
-            ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
-            ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as"),
-            ("alarm-symbolic", "snooze", "Snooze…", "win.snooze"),
+        // menu, as are Move to… and Label As…; Reply before them. Move to…, Label As… and Snooze… are buttons too while
+        // the pane has room for them (`header_fit`), since the menu has them as well.
+        let optional = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        for (icon, command, title, action, optional) in [
+            ("cera-archive-symbolic", "archive", "Archive", "win.archive", None),
+            ("user-trash-symbolic", "trash", "Move to Trash", "win.trash", None),
+            ("folder-symbolic", "move-to", "Move to…", "win.move-to", Some(&optional)),
+            ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as", Some(&optional)),
+            ("alarm-symbolic", "snooze", "Snooze…", "win.snooze", Some(&optional)),
         ] {
             let tip = crate::tooltips::mail(command, title);
             let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();
-            reading_header.pack_start(&button);
+            match optional {
+                Some(optional) => optional.append(&button),
+                None => reading_header.pack_start(&button),
+            }
         }
+        reading_header.pack_start(&optional);
         let reading_menu = gio::Menu::new();
         self.fill_triage_menu(&reading_menu, &[], false);
         // A popover menu keeps a custom child only until its model is next refilled, and the conversation's menu is
@@ -2553,7 +2559,8 @@ impl MailWindow {
         }
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
-        let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&reading_toolbar).build();
+        let fitted = crate::header_fit::fit(&reading_header, &optional, &reading_toolbar);
+        let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&fitted).build();
         self.reading.replace(Some(Reading {
             toolbar: reading_toolbar,
             title: reading_title,
