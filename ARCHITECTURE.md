@@ -2392,7 +2392,12 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   toast is never seen to go), so Undo opens the draft again as it was with no request: Proton deletes a draft for
   good, and the SDK's queue runs an action at once, so a queued discard could not be taken back. What was written
   since the last save goes into the SDK's copy first (`OpenDraft::write_fields_unsaved`), so Undo loses none of it.
-  Cera quitting while the toast shows leaves the draft in Drafts, never gone unasked. The recipient fields are token fields (`composer/recipients.rs`): an
+  Cera quitting while the toast shows leaves the draft in Drafts, never gone unasked. The same view is the inline
+  reply's card in a conversation and the reading pane's for a draft selected in Drafts (`Composer::in_pane`): opening
+  a draft fetches it and looks its recipients up again (`Draft::open`, below), so the pane opens one only once the
+  selection has rested on it for 350 ms, and leaving it saves only a change (`OpenDraft::save` asks nothing for a
+  draft that says what it said); Return moves that same composer to a window, so one draft never has two (tested:
+  `DRAFT_SHOWN_IN_THE_PANE`). The recipient fields are token fields (`composer/recipients.rs`): an
   `AdwWrapBox` of tokens and an entry, the suggestions in a popover that never takes the focus, ranked by
   `quickpick`. The draft's work goes through one queue per window, in order: tokens put on the draft
   (`OpenDraft::set_recipients`), then each save of them, so a save never races the tokens it follows; the SDK's

@@ -162,9 +162,11 @@ pub struct MailWindow {
     people: Rc<RefCell<Vec<(String, String)>>>,
     /// The senders of the mail on this computer who are no contact, as Go To finds them as people too.
     senders: Rc<RefCell<Vec<(String, String)>>>,
-    /// The draft selected in Drafts, which Open Draft (Return, a double click, the pane's button) opens in the
-    /// composer: its account's place among the open accounts, the account, and its row.
+    /// The draft selected in Drafts, which Return or a double click opens in a window: its account's place among the
+    /// open accounts, the account, and its row.
     draft: Rc<RefCell<Option<DraftRow>>>,
+    /// The composer showing that draft in the reading pane, with its account and the draft's ID.
+    pane_draft: Rc<RefCell<Option<PaneDraft>>>,
     /// The inline replies being written, one per conversation, kept while another conversation shows so the reply
     /// is there again when its conversation is opened.
     replies: Rc<RefCell<Replies>>,
@@ -197,6 +199,23 @@ pub struct MailWindow {
     /// The list has been given the focus once, as the window opens (`put_list`).
     started: Rc<Cell<bool>>,
 }
+
+/// The reading pane for a draft selected in Drafts that another composer is writing already (`writing`: a window of
+/// its own, or an inline reply), or that popped out of the pane (none): where it is, and the way to its window.
+fn draft_elsewhere(subject: &str, writing: Option<&Composer>) -> gtk::Widget {
+    let in_reply = writing.is_some_and(|composer| !composer.in_window());
+    let words = if in_reply { "Being written as a reply in its conversation" } else { "Being written in a window of its own" };
+    let page = crate::states::page("document-edit-symbolic", subject, Some(words));
+    if !in_reply {
+        let button = gtk::Button::builder().label("Show Window").action_name("win.open-draft").halign(gtk::Align::Center).build();
+        button.add_css_class("pill");
+        page.set_child(Some(&button));
+    }
+    page.upcast()
+}
+
+/// The draft selected in Drafts as the reading pane shows it: its account, its ID and its composer.
+type PaneDraft = (Arc<OpenAccount>, u64, Rc<Composer>);
 
 /// The inline replies being written, each with its conversation.
 type Replies = Vec<(ReplyKey, Rc<Composer>)>;
@@ -335,6 +354,7 @@ impl MailWindow {
             senders: Rc::default(),
             draft: Rc::default(),
             replies: Rc::default(),
+            pane_draft: Rc::default(),
             typing: Rc::default(),
             skip_read_on_open: Rc::default(),
             found: Rc::default(),
@@ -1729,6 +1749,7 @@ impl MailWindow {
     /// The pane for several rows selected (DESIGN.md, "The list"): how many, the header bar's commands for all.
     fn show_several(&self, rows: &[FeedRow]) {
         let Some(reading) = self.reading.borrow().clone() else { return };
+        self.leave_pane_draft();
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);
@@ -1740,10 +1761,21 @@ impl MailWindow {
         reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", &title, None)));
     }
 
-    /// A draft selected in Drafts: the pane offers to open it in the composer, where it is written (DESIGN.md, "The
-    /// composer"), rather than reading it here.
+    /// A draft selected in Drafts: the reading pane shows it in the inline reply's card, its fields folded to one line
+    /// with Pop Out, where it is written as in a window (DESIGN.md, "The composer"). A draft being written elsewhere
+    /// already (a window of its own, an inline reply) is not opened twice: the pane says where it is.
     fn show_draft(&self, account: usize, open: Arc<OpenAccount>, row: cera_core::mail::MessageRow) {
         let Some(reading) = self.reading.borrow().clone() else { return };
+        self.draft.replace(Some((account, Arc::clone(&open), row.clone())));
+        self.enable("open-draft", true);
+        if let Some(split) = &*self.split.borrow() {
+            split.set_show_content(true);
+        }
+        let same = self.pane_draft.borrow().as_ref().is_some_and(|(held, id, _)| Arc::ptr_eq(held, &open) && *id == row.id);
+        if same {
+            return;
+        }
+        self.leave_pane_draft();
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);
@@ -1751,24 +1783,80 @@ impl MailWindow {
         let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
         reading.title.set_title(&subject);
         reading.page.set_title(&subject);
-        let button = gtk::Button::builder().label("Open Draft").action_name("win.open-draft").halign(gtk::Align::Center).build();
-        button.add_css_class("pill");
-        button.add_css_class("suggested-action");
-        let to = if row.to.is_empty() { "No recipients yet".to_owned() } else { format!("To {}", row.to) };
-        let page = crate::states::page("document-edit-symbolic", &subject, Some(&to));
-        page.set_child(Some(&button));
-        reading.toolbar.set_content(Some(&page));
-        self.draft.replace(Some((account, open, row)));
-        self.enable("open-draft", true);
-        if let Some(split) = &*self.split.borrow() {
-            split.set_show_content(true);
+        // Drafts lists single messages (`Settings::lists_conversations`), so a row is the draft itself; a row that
+        // is a conversation all the same opens in a window, where its draft is found first.
+        if row.conversation {
+            let page = crate::states::page("document-edit-symbolic", &subject, None);
+            let button = gtk::Button::builder().label("Open in Window").action_name("win.open-draft").halign(gtk::Align::Center).build();
+            button.add_css_class("pill");
+            page.set_child(Some(&button));
+            reading.toolbar.set_content(Some(&page));
+            return;
+        }
+        if let Some(writing) = Composer::writing(&open.user_id, row.id) {
+            reading.toolbar.set_content(Some(&draft_elsewhere(&subject, Some(&writing))));
+            return;
+        }
+        let Some(composer) = Composer::in_pane(self, account, row.id) else { return };
+        let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(12).margin_end(12).margin_top(12).margin_bottom(12).build();
+        // Tab is the composer's own: its fields and format bar (`areas`).
+        composer.widget().add_css_class(crate::areas::KEEPS_TAB);
+        holder.append(composer.widget());
+        reading.toolbar.set_content(Some(&holder));
+        self.pane_draft.replace(Some((open, row.id, composer)));
+    }
+
+    /// The draft in the reading pane is left (another row chosen, the pane emptied): saved if it changed, quietly.
+    fn leave_pane_draft(&self) {
+        let left = self.pane_draft.borrow_mut().take();
+        if let Some((_, _, composer)) = left {
+            composer.leave_pane();
         }
     }
 
-    /// Opens the draft selected in Drafts in the composer: in Proton's conversation mode the row is the draft's
-    /// conversation, which may hold the messages it answers too, so the draft itself is found in it first.
+    /// The draft in the reading pane closed itself (sent, scheduled, discarded): the pane empties.
+    pub fn pane_draft_gone(&self, composer: &Composer) {
+        let ours = self.pane_draft.borrow().as_ref().is_some_and(|(_, _, held)| std::ptr::eq(held.as_ref(), composer));
+        if ours {
+            self.pane_draft.replace(None);
+            self.clear_reading();
+        }
+    }
+
+    /// The draft in the reading pane popped out to a window of its own: the pane says so, with the way to it.
+    pub fn pane_draft_popped_out(&self, composer: &Composer) {
+        let ours = self.pane_draft.borrow().as_ref().is_some_and(|(_, _, held)| std::ptr::eq(held.as_ref(), composer));
+        if !ours {
+            return;
+        }
+        self.pane_draft.replace(None);
+        if let Some(reading) = self.reading.borrow().as_ref() {
+            reading.toolbar.set_content(Some(&draft_elsewhere(&reading.page.title(), None)));
+        }
+    }
+
+    /// A composer closed and Proton has its draft `id` of the account `user_id`: if that draft is the one selected in
+    /// Drafts, and the pane says it is written elsewhere, the pane shows it again.
+    pub fn draft_closed(&self, user_id: &str, id: u64) {
+        if self.pane_draft.borrow().is_some() || self.kind() != Some(Kind::Drafts) {
+            return;
+        }
+        let Some((account, open, row)) = self.draft.borrow().clone() else { return };
+        if open.user_id == user_id && row.id == id && !row.conversation {
+            self.show_draft(account, open, row);
+        }
+    }
+
+    /// Opens the draft selected in Drafts in a window (Return, a double click): the one the reading pane shows moves
+    /// there, everything in it kept; in Proton's conversation mode the row is the draft's conversation, which may hold
+    /// the messages it answers too, so the draft itself is found in it first.
     fn open_draft(&self) {
         let Some((account, open, row)) = self.draft.borrow().clone() else { return };
+        let shown = self.pane_draft.borrow().as_ref().filter(|(held, id, _)| Arc::ptr_eq(held, &open) && *id == row.id).map(|(_, _, composer)| Rc::clone(composer));
+        if let Some(composer) = shown {
+            composer.pop_out_of_pane();
+            return;
+        }
         if !row.conversation {
             Composer::open_draft(self, account, row.id);
             return;
@@ -2153,6 +2241,7 @@ impl MailWindow {
         self.places.replace(Vec::new());
         self.people.replace(Vec::new());
         self.draft.replace(None);
+        self.leave_pane_draft();
         self.undos.replace(Vec::new());
         self.replies.replace(Vec::new());
         if let Some(toast) = self.undo_toast.take() {
@@ -2356,6 +2445,7 @@ impl MailWindow {
             return;
         }
         let Some(reading) = self.reading.borrow().clone() else { return };
+        self.leave_pane_draft();
         self.showing.replace(Some(key));
         let subject = if opening.row.subject.is_empty() { "(No Subject)".to_owned() } else { opening.row.subject.clone() };
         reading.title.set_title(&subject);
@@ -2378,6 +2468,7 @@ impl MailWindow {
     /// The conversation's pane with nothing in it.
     fn clear_reading(&self) {
         self.found_let_go();
+        self.leave_pane_draft();
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);
@@ -2454,6 +2545,7 @@ impl MailWindow {
         }
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(page));
+        self.leave_pane_draft();
         self.stop_following();
         self.content.replace(None);
         self.reading.replace(None);

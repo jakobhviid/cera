@@ -1,5 +1,6 @@
 //! The composer (DESIGN.md, "The composer"): a new message or a draft in a window of its own (`AdwWindow`), several
-//! at once, or a reply inline at the top of its conversation (`Composer::reply`), which pops out to a window.
+//! at once, a reply inline at the top of its conversation (`Composer::reply`), or a draft selected in Drafts, in the
+//! reading pane in the same card (`Composer::in_pane`); inline, it pops out to a window.
 //! From (every address of every open account), To, Cc and Bcc, Subject, the body in a text view with its format bar
 //! behind "Aa"; the draft saved as one types, a second and a half after typing stops and on closing, its state in the
 //! footer beside Send. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with
@@ -62,6 +63,9 @@ const ROW: i32 = 36;
 /// An inline reply's height, its fields folded, and open.
 const INLINE: i32 = 380;
 const INLINE_OPEN: i32 = 560;
+/// How long a draft selected in Drafts waits before it opens in the reading pane: opening one asks Proton for it, so
+/// rows passed through with the arrow keys open nothing.
+const PANE_SETTLE: Duration = Duration::from_millis(350);
 /// Below this width the footer folds Password and Expiration into its menu.
 const NARROW: &str = "max-width: 540sp";
 /// How often the files' uploads are looked at while one is on its way.
@@ -136,6 +140,9 @@ pub struct Composer {
     root: adw::BreakpointBin,
     /// The conversation it answers, while it is inline.
     reply_key: Cell<Option<ReplyKey>>,
+    /// It shows the draft selected in Drafts, in the reading pane: it takes no focus as it opens, and leaving the row
+    /// saves the draft only if it changed, with no toast.
+    in_pane: Cell<bool>,
     /// Inline, the fields folded to one line ("To Anna Berg") over the body, with Pop Out.
     summary_row: gtk::Box,
     summary: gtk::Button,
@@ -421,7 +428,7 @@ impl Composer {
     pub fn open_draft(mail: &MailWindow, account: usize, id: u64) {
         let Some((kept, _)) = mail.opened().get(account).cloned() else { return };
         if let Some(open) = Self::find(&kept.user_id, id) {
-            open.present();
+            open.bring_up();
             return;
         }
         let Some(this) = Self::build(mail, false) else { return };
@@ -444,8 +451,84 @@ impl Composer {
         );
     }
 
+    /// The draft `id` of `account`, selected in Drafts, in the reading pane in the inline reply's card (its fields
+    /// folded to one line, Pop Out beside them), where it is written as in a window (DESIGN.md, "The composer"). It
+    /// opens once the selection has rested on it for a moment ([`PANE_SETTLE`]), and takes no focus from the list.
+    pub fn in_pane(mail: &MailWindow, account: usize, id: u64) -> Option<Rc<Self>> {
+        let this = Self::build(mail, true)?;
+        let (_, open) = this.accounts.get(account).cloned()?;
+        this.in_pane.set(true);
+        this.draft_id.set(Some(id));
+        this.root.set_vexpand(true);
+        this.set_state("Opening…", false);
+        let weak = Rc::downgrade(&this);
+        glib::timeout_add_local_once(PANE_SETTLE, move || {
+            let Some(this) = weak.upgrade() else { return };
+            if this.closing.get() {
+                return;
+            }
+            let weak = Rc::downgrade(&this);
+            tasks::run(
+                async move {
+                    let draft = open.open_draft(id).await.map_err(|error| error.to_string())?;
+                    Ok::<_, String>((open, draft))
+                },
+                move |opened| {
+                    let Some(this) = weak.upgrade() else { return };
+                    if this.closing.get() {
+                        return;
+                    }
+                    match opened {
+                        Ok((open, draft)) => this.take(Held { account, open, draft: Arc::new(draft), began_here: false }, false),
+                        Err(problem) => this.cannot_open(&problem),
+                    }
+                },
+            );
+        });
+        Some(this)
+    }
+
+    /// Brings it up for writing: the reading pane's moves to a window of its own, any other is shown.
+    fn bring_up(self: &Rc<Self>) {
+        if self.in_pane.get() {
+            self.pop_out();
+        } else {
+            self.present();
+        }
+    }
+
+    /// Whether it is in a window of its own.
+    pub fn in_window(&self) -> bool {
+        self.window.borrow().is_some()
+    }
+
+    /// Another row was chosen, or the pane emptied: the draft in the reading pane is saved if it changed (the core
+    /// asks Proton nothing for one that says what it said), with no toast, since it is still in Drafts.
+    pub fn leave_pane(&self) {
+        if !self.in_pane.replace(false) {
+            return;
+        }
+        self.closed_quietly();
+        detach(self.root.upcast_ref());
+        self.mail.set_typing(false);
+    }
+
+    /// Return or a double click on the row whose draft the reading pane shows: it moves to a window of its own,
+    /// everything in it kept.
+    pub fn pop_out_of_pane(self: &Rc<Self>) {
+        self.pop_out();
+    }
+
     /// A draft closed moments ago, open again as it was (the "Draft saved" toast's Open).
     pub fn reopen(mail: &MailWindow, account: usize, open: Arc<OpenAccount>, draft: Arc<OpenDraft>, began_here: bool, id: Option<u64>) {
+        // The reading pane may show it again meanwhile: that composer comes to the front, never a second one.
+        if let Some(id) = id
+            && let Some((kept, _)) = mail.opened().get(account)
+            && let Some(writing) = Self::find(&kept.user_id, id)
+        {
+            writing.bring_up();
+            return;
+        }
         let Some(this) = Self::build(mail, false) else { return };
         this.draft_id.set(id);
         this.take(Held { account, open, draft, began_here }, false);
@@ -497,6 +580,12 @@ impl Composer {
         if self.reply_key.get().is_some() {
             self.reply_key.set(Some(key));
         }
+    }
+
+    /// The composer writing the draft `id` of the account `user_id`, if one is open (a window, an inline reply, the
+    /// reading pane's).
+    pub fn writing(user_id: &str, id: u64) -> Option<Rc<Composer>> {
+        Self::find(user_id, id)
     }
 
     fn find(user_id: &str, id: u64) -> Option<Rc<Composer>> {
@@ -653,6 +742,7 @@ impl Composer {
             window: RefCell::new(None),
             root,
             reply_key: Cell::new(None),
+            in_pane: Cell::new(false),
             summary_row,
             summary,
             summary_label,
@@ -799,6 +889,9 @@ impl Composer {
         }
         detach(self.root.upcast_ref());
         self.mail.set_typing(false);
+        if self.in_pane.replace(false) {
+            self.mail.pane_draft_gone(self);
+        }
     }
 
     /// While an inline reply has the focus, the Mail window's keys that are the text's (Delete, BackSpace, Ctrl+B,
@@ -866,6 +959,10 @@ impl Composer {
             self.mail.forget_reply(key);
         }
         self.mail.set_typing(false);
+        if self.in_pane.replace(false) {
+            self.root.set_vexpand(false);
+            self.mail.pane_draft_popped_out(self);
+        }
         self.summary_row.set_visible(false);
         self.fields_box.set_visible(true);
         self.root.remove_css_class("card");
@@ -1052,6 +1149,11 @@ impl Composer {
         self.loading.set(false);
         self.show_send();
         self.show_title();
+        self.show_summary();
+        // In the reading pane the focus stays on the list, the fields folded, until the person goes to the draft.
+        if self.in_pane.get() {
+            return;
+        }
         // A new message to someone (a person's New Message in Go To) starts at its subject.
         if new && !fields.to.is_empty() && fields.subject.is_empty() {
             self.subject.grab_focus();
@@ -1060,7 +1162,6 @@ impl Composer {
         } else {
             self.body.view().grab_focus();
         }
-        self.show_summary();
         // A forward inline starts with its fields open, at To.
         if fields.to.is_empty() {
             self.unfold(true);
@@ -1257,6 +1358,17 @@ impl Composer {
     /// The window closed: the draft saved and kept, with "Draft saved" and Open in the Mail window (closing was not
     /// destructive, so there is nothing to undo); or, with nothing written in a new message, thrown away.
     fn closed(&self) {
+        self.close_draft(false);
+    }
+
+    /// The draft in the reading pane is left: saved as closing saves it, only if it changed, and with no toast.
+    fn closed_quietly(&self) {
+        self.close_draft(true);
+    }
+
+    /// Closing's work: the draft saved and kept, "Draft saved" offered unless `quiet`; or, with nothing written in a
+    /// new message, thrown away.
+    fn close_draft(&self, quiet: bool) {
         // An address typed and not yet a token is one now, so it is saved.
         if !self.closing.get() && !self.loading.get() {
             for field in self.recipient_fields() {
@@ -1295,6 +1407,9 @@ impl Composer {
             return;
         }
         let saving = Arc::clone(&draft);
+        let who = user_id.clone();
+        // Told once Proton has the save, so the reading pane may show the draft again (`MailWindow::draft_closed`).
+        let (settled, on_settled) = async_channel::bounded::<()>(1);
         self.job(self.recipients_job(&draft, async move {
             // Pictures deleted from the text leave the draft only now, so an undo could put one back until then.
             if let Err(error) = saving.detach_pictures_not_in(&fields.body).await {
@@ -1306,12 +1421,25 @@ impl Composer {
                     report.done(saving.id().await.ok().map(|id| DraftRef { user_id, id }));
                 }
                 tasks::runtime().spawn(async move {
-                    let _ = pending.done(Duration::from_secs(60)).await;
+                    if pending.done(Duration::from_secs(60)).await.is_ok() {
+                        let _ = settled.send(()).await;
+                    }
                 });
             }
         }));
+        if quiet {
+            return;
+        }
         let mail = self.mail.clone();
         let id = self.draft_id.get();
+        if let Some(id) = id {
+            let mail = mail.clone();
+            glib::spawn_future_local(async move {
+                if on_settled.recv().await.is_ok() {
+                    mail.draft_closed(&who, id);
+                }
+            });
+        }
         let again = RefCell::new(Some(held));
         self.mail.toast_with("Draft saved", "Open", move || {
             if let Some(held) = again.borrow_mut().take() {

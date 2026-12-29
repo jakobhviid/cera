@@ -1386,8 +1386,16 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   subject, else "New Message", with ", <account>" in the window's title when two or more are open. Choosing another
   account's address in From moves the draft there: a new draft with what is written, the old one thrown away.
   "Nothing written" is nothing, or only what the message began with (the signature, Proton's "Sent from Proton
-  Mail"); such a message is never saved and goes on closing. A row of Drafts shows the draft with Open Draft in the
-  reading pane; Open Draft, Return or a double click opens it in the composer. In the body: Shift+Return breaks a line within a paragraph; Tab and Shift+Tab (and Indent and Outdent) nest
+  Mail"); such a message is never saved and goes on closing. A row of Drafts shows the draft in the reading pane, open
+  for writing in the inline reply's card: its fields folded to one line ("To Anna Berg") with Pop Out beside them, the
+  body below and the footer with Discard and Send, so a draft is edited where it is selected (maintainer, 2026-12-29).
+  It opens once the selection rests on the row, the focus staying on the list, so rows passed with the arrow keys open
+  nothing; another row chosen saves it if it changed, with no toast, since it is still in Drafts. Return or a double
+  click moves it to a window of its own, everything in it kept, and the pane says "Being written in a window of its
+  own" with Show Window, and shows the draft again once that window has closed and saved it; the "Draft saved"
+  toast's Open, or any other way to the draft, brings up the composer that has it, never a second. A draft written as
+  an inline reply in its conversation says so instead. A row with no recipient shows the generic person picture in
+  one steady colour, never initials. In the body: Shift+Return breaks a line within a paragraph; Tab and Shift+Tab (and Indent and Outdent) nest
   a list item and take it out; Ctrl+Shift+7 and Ctrl+Shift+8 make a numbered and a bulleted list, and Ctrl+Shift+Y
   removes formatting (`docs/shortcuts.md`); Return on an empty item ends the list; BackSpace at the start of an item
   or a quoted line takes it out a step; a link takes `http`, `https` or `mailto` (an address with "@" becomes

@@ -6915,6 +6915,37 @@ async fn a_draft_deleted_forever_from_drafts_asks_proton_once() {
     assert_eq!(account.existing(false, &[local]).await.expect("the store"), Vec::<u64>::new(), "gone here too");
 }
 
+/// A draft selected in Drafts shows in the reading pane, open for writing (the composer's inline card), at the cost of
+/// opening it in a window: the draft fetched (`Draft::open`), and its one recipient looked up twice (`keys/all`, the
+/// SDK's check of the address and of its lock, ARCHITECTURE.md, "Using the SDK"), as Proton's composer opens a draft.
+/// Left unchanged it saves nothing. Selected again, it is opened again; the pane waits for the selection to rest, so
+/// rows passed with the arrow keys open nothing (`composer::PANE_SETTLE`).
+const DRAFT_SHOWN_IN_THE_PANE: Budget = Budget { first: 3, again: 3 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_shown_in_the_reading_pane_and_left_unchanged_saves_nothing() {
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    fake.proton.mock_get_message_with_expected(&draft.metadata.id, draft.clone(), 2).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+    let local = open.id().await.expect("its ID");
+    drop(open);
+
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let shown = account.open_draft(local).await.expect("opened");
+        let fields = shown.fields().await.expect("its fields");
+        shown.save(&fields).await.expect("queued").done(WAIT).await.expect("nothing to save");
+        drop(shown);
+        counts.push(settled_count(&fake).await - before);
+    }
+    within("a draft shown in the reading pane", &DRAFT_SHOWN_IN_THE_PANE, counts[0], counts[1]);
+    assert_eq!(crate::drafts::saves(&fake, &draft).await, (1, 0), "left unchanged, never saved");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_read_as_opened_ask_once_and_only_for_the_unread() {
     let messages: Vec<_> = [("m-2", true), ("m-1", false), ("m-0", true)]
