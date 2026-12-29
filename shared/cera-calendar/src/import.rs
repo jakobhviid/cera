@@ -1085,24 +1085,17 @@ fn supported_until(
     }
 }
 
-/// The exceptions as EXDATE lines: dates together, times together in the start's zone.
+/// The exceptions as EXDATE lines, one value to a line as the web calendar writes them (`vcalParse.ts` forces an
+/// `EXDATE` list into one property per value): Proton refuses a line of several date-times ("Invalid event data
+/// (Date-time must be localized)", seen on 2026-12-29), though RFC 5545 allows it.
 fn exdates(exceptions: &[DateOrDt]) -> Vec<ExDate> {
-    let dates: Vec<Date> = exceptions.iter().filter_map(|value| if let DateOrDt::Date(date) = value { Some(*date) } else { None }).collect();
-    let mut out = Vec::new();
-    if !dates.is_empty() {
-        out.push(ExDate::Dates(dates));
-    }
-    let mut forms: Vec<(AnyForm, Vec<(Date, Time)>)> = Vec::new();
-    for value in exceptions {
-        if let DateOrDt::DateTime(at) = value {
-            match forms.iter_mut().find(|(form, _)| *form == at.form) {
-                Some((_, times)) => times.push((at.date, at.time)),
-                None => forms.push((at.form.clone(), vec![(at.date, at.time)])),
-            }
-        }
-    }
-    out.extend(forms.into_iter().map(|(form, times)| ExDate::DateTimes(form, times)));
-    out
+    exceptions
+        .iter()
+        .map(|value| match value {
+            DateOrDt::Date(date) => ExDate::Dates(vec![*date]),
+            DateOrDt::DateTime(at) => ExDate::DateTimes(at.form.clone(), vec![(at.date, at.time)]),
+        })
+        .collect()
 }
 
 /// `getHasOccurrences`: whether a repeating event has an occurrence its exceptions leave.
@@ -1341,6 +1334,19 @@ mod tests {
     fn a_rule_with_no_occurrence_is_counted_not_sent() {
         let prepared = read("BEGIN:VEVENT\r\nUID:a\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261229T100000Z\r\nRRULE:FREQ=DAILY;COUNT=1\r\nEXDATE:20261229T100000Z\r\nEND:VEVENT\r\n");
         assert_eq!((prepared.events.len(), prepared.hidden, prepared.to_import()), (0, 1, 1));
+    }
+
+    #[test]
+    fn each_exception_is_a_line_of_its_own_as_the_web_calendar_writes_it() {
+        let prepared = read(
+            "BEGIN:VEVENT\r\nUID:a\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20270111T080000Z\r\nRRULE:FREQ=WEEKLY;COUNT=8\r\n\
+             EXDATE:20270125T080000Z,20270201T080000Z\r\nEXDATE:20270208T080000Z\r\nEND:VEVENT\r\n",
+        );
+        assert_eq!(prepared.events[0].event.exdates.len(), 3);
+        assert!(prepared.events[0].event.exdates.iter().all(|exdate| match exdate {
+            ExDate::Dates(dates) => dates.len() == 1,
+            ExDate::DateTimes(_, times) => times.len() == 1,
+        }));
     }
 
     #[test]
