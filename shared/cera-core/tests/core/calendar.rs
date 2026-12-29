@@ -1046,7 +1046,7 @@ async fn a_range_on_its_way_while_an_event_is_changed_keeps_the_change() {
 }
 
 /// A window's watch on the store rings when a poll brings a change, so it reads its range again; a poll that finds
-/// nothing new leaves it quiet. A follower's plan goes by the account's last ask of the log (the first fetch's start, a
+/// nothing new leaves it quiet. The calendar timer's plan goes by the account's last ask of the log (the first fetch's start, a
 /// poll), so it asks only when due.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watch_rings_when_the_store_changes() {
@@ -1070,7 +1070,7 @@ async fn a_watch_rings_when_the_store_changes() {
     log("m1", json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0, "Refresh": 0,
         "CalendarEvents": [{ "ID": "ev1", "Action": 0 }] })).mount(fake.server()).await;
     let mut plan = cera_core::calendar::PollPlan::default();
-    plan.show([CALENDAR.to_owned()], true);
+    plan.windows(cera_core::calendar::Windows::InUse);
     assert!(!account.poll_due(&mut plan, &[CALENDAR.to_owned()]).await.expect("not due"), "the log's start asked a moment ago");
     assert!(account.poll_calendar(CALENDAR).await.expect("polled"));
     tokio::time::timeout(std::time::Duration::from_secs(5), watch.next()).await.expect("rang").expect("a ring");

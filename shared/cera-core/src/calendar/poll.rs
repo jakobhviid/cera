@@ -1,9 +1,9 @@
 //! Keeping the calendar's store current (ARCHITECTURE.md, "Calendar"; PRINCIPLES.md, 12 and 13): each calendar's
-//! change log asked at the mail loop's pace while a window in use shows the calendar, every five minutes otherwise,
-//! all on one timer; and a watch on the store that rings after each change to the events kept, so a window reads its
-//! range again. A calendar no view has read yet is never asked.
+//! change log asked at Proton's own interval while one of Cera's windows is open, as Proton's web calendar asks each
+//! calendar's while its tab is open, and every five minutes with none open; and a watch on the store that rings after
+//! each change to the events kept, so a window reads its range again. A calendar no view has read yet is never asked.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use mail_stash::stash::WatcherHandle;
@@ -14,42 +14,57 @@ use crate::core::{EVENT_INTERVAL, OpenAccount};
 use crate::mail::{MailError, sdk};
 use crate::pace::Pace;
 
-/// How often a calendar no window in use shows is asked for its changes: kept current for its reminders, more slowly.
+/// How often a calendar is asked for its changes with no window open (Cera in the background, its tray or Run in
+/// Background): kept current for its reminders, more slowly. Proton's web calendar, its tab closed, asks nothing.
 pub const KEPT_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// Which of Cera's windows are open, as the platform sees them, which sets the calendars' pace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Windows {
+    /// None open: Cera runs in the background.
+    #[default]
+    Closed,
+    /// One or more open, none on screen (each minimized or covered): the web app's hidden tab, its background
+    /// interval.
+    Behind,
+    /// One on screen: the web app's tab in view, its foreground interval.
+    InUse,
+}
 
 /// When each calendar's change log is asked next.
 #[derive(Debug, Default)]
 pub struct PollPlan {
-    shown: HashSet<String>,
-    in_use: bool,
+    windows: Windows,
     asked: HashMap<String, Instant>,
     /// Proton's pace for its web app's event loops, the calendar's too (`cera_core::pace`).
     pace: Option<Pace>,
 }
 
 impl PollPlan {
-    /// The calendars a window shows, and whether a window is in use (on screen and not left behind).
-    pub fn show(&mut self, calendars: impl IntoIterator<Item = String>, in_use: bool) {
-        self.shown = calendars.into_iter().collect();
-        self.in_use = in_use;
+    /// Which of Cera's windows are open now: with one open each calendar is asked at Proton's interval, with none
+    /// every five minutes.
+    pub fn windows(&mut self, windows: Windows) {
+        self.windows = windows;
     }
 
-    /// Follows the pace Proton asks for (`Core::proton_pace`, `OpenAccount::proton_pace`): a shown calendar is asked
-    /// no sooner than its foreground interval. The others' five minutes is past the longest it can set.
+    /// Follows the pace Proton asks for (`Core::proton_pace`, `OpenAccount::proton_pace`), the one its web calendar
+    /// asks each calendar's log at: never sooner than its foreground interval with a window in use, its background
+    /// one with the windows behind. The five minutes with none open is the longest it can set.
     pub fn follow(&mut self, pace: Option<Pace>) {
         self.pace = pace;
     }
 
-    fn interval(&self, calendar: &str) -> Duration {
-        if self.in_use && self.shown.contains(calendar) {
-            self.pace.map_or(EVENT_INTERVAL, |pace| pace.foreground.max(EVENT_INTERVAL))
-        } else {
-            KEPT_INTERVAL
+    fn interval(&self) -> Duration {
+        let paced = |of: fn(Pace) -> Duration| self.pace.map_or(EVENT_INTERVAL, |pace| of(pace).max(EVENT_INTERVAL));
+        match self.windows {
+            Windows::InUse => paced(|pace| pace.foreground),
+            Windows::Behind => paced(|pace| pace.background),
+            Windows::Closed => KEPT_INTERVAL,
         }
     }
 
     fn due_in(&self, calendar: &str, now: Instant) -> Duration {
-        self.asked.get(calendar).map_or(Duration::ZERO, |asked| (*asked + self.interval(calendar)).saturating_duration_since(now))
+        self.asked.get(calendar).map_or(Duration::ZERO, |asked| (*asked + self.interval()).saturating_duration_since(now))
     }
 
     /// The calendars due at `now`: never asked, or asked their interval ago.
@@ -68,8 +83,8 @@ impl PollPlan {
         self.asked.insert(calendar.to_owned(), at);
     }
 
-    /// Takes the times the account's change logs were asked by others (a warm-up, another follower, a first fetch):
-    /// a calendar asked a moment ago is not asked again because this plan is new.
+    /// Takes the times the account's change logs were asked by others (a warm-up, a Refresh, a first fetch): a
+    /// calendar asked a moment ago is not asked again because this plan is new.
     pub fn learn(&mut self, asked: &HashMap<String, Instant>) {
         for (calendar, at) in asked {
             let kept = self.asked.entry(calendar.clone()).or_insert(*at);
@@ -174,21 +189,20 @@ mod tests {
     }
 
     #[test]
-    fn shown_calendars_are_asked_at_the_mail_loops_pace_and_the_rest_more_slowly() {
+    fn with_a_window_open_every_calendar_is_asked_at_protons_interval() {
         let calendars = names(&["work", "home"]);
         let mut plan = PollPlan::default();
-        plan.show(names(&["work"]), true);
+        plan.windows(Windows::InUse);
         let start = Instant::now();
         assert_eq!(plan.due(&calendars, start), calendars, "never asked");
         for calendar in &calendars {
             plan.asked(calendar, start);
         }
         assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL);
-        let later = start + EVENT_INTERVAL;
-        assert_eq!(plan.due(&calendars, later), names(&["work"]));
-        plan.asked("work", later);
-        assert_eq!(plan.wait(&calendars, later), EVENT_INTERVAL);
-        assert_eq!(plan.due(&calendars, start + KEPT_INTERVAL), calendars, "the other on its own pace");
+        assert!(plan.due(&calendars, start + EVENT_INTERVAL - Duration::from_secs(1)).is_empty());
+        assert_eq!(plan.due(&calendars, start + EVENT_INTERVAL), calendars, "both on the web app's 30 s");
+        plan.windows(Windows::Behind);
+        assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL, "behind, the web app's hidden tab: also 30 s");
     }
 
     #[test]
@@ -203,28 +217,32 @@ mod tests {
     }
 
     #[test]
-    fn with_no_window_in_use_every_calendar_is_asked_slowly() {
+    fn with_no_window_open_every_calendar_is_asked_slowly() {
         let calendars = names(&["work"]);
         let mut plan = PollPlan::default();
-        plan.show(names(&["work"]), false);
         let start = Instant::now();
         plan.asked("work", start);
         assert!(plan.due(&calendars, start + EVENT_INTERVAL).is_empty());
         assert_eq!(plan.wait(&calendars, start), KEPT_INTERVAL);
-        plan.show(names(&["work"]), true);
-        assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL, "back in use, back to the mail loop's pace");
+        plan.windows(Windows::InUse);
+        assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL, "a window opened, back to Proton's interval");
+        assert_eq!(plan.due(&calendars, start + Duration::from_secs(4 * 60)), calendars, "asked at once when long due");
     }
 
     #[test]
-    fn a_shown_calendar_is_asked_no_sooner_than_proton_asks() {
+    fn a_calendar_is_asked_no_sooner_than_proton_asks() {
         let calendars = names(&["work"]);
         let mut plan = PollPlan::default();
-        plan.show(names(&["work"]), true);
         let minute = Duration::from_secs(60);
         plan.follow(Some(Pace { foreground: minute, background: 2 * minute }));
         let start = Instant::now();
         plan.asked("work", start);
+        plan.windows(Windows::InUse);
         assert!(plan.due(&calendars, start + EVENT_INTERVAL).is_empty());
-        assert_eq!(plan.wait(&calendars, start), minute);
+        assert_eq!(plan.wait(&calendars, start), minute, "the foreground interval");
+        plan.windows(Windows::Behind);
+        assert_eq!(plan.wait(&calendars, start), 2 * minute, "the background interval");
+        plan.windows(Windows::Closed);
+        assert_eq!(plan.wait(&calendars, start), KEPT_INTERVAL);
     }
 }

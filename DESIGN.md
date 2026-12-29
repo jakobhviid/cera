@@ -1387,8 +1387,10 @@ dragging mail in.
   tooltip and popover saying Proton's reason with Dismiss (which takes the mark off and asks Proton nothing; a later
   change Proton takes does too), the refusal said once in a toast as the window hears of it ("Proton refused a
   change made offline, so the event is as it was: …"; an event made offline and refused is only told, being gone).
-  A change at Proton shows within a poll (the calendars shown asked at the mail loop's pace while the window
-  is on screen). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
+  A change at Proton (an event made, moved or deleted on another device or the web) shows within about 30 s while
+  any of Cera's windows is open, Mail, Contacts or a message as well as Calendar: every calendar's change log is
+  asked at Proton's own interval, as the web calendar asks each while its tab is open, and every five minutes with no
+  window open, for the reminders and the tray (maintainer, 2026-12-29). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
   Calendar), "Calendar Settings for Work" (kind Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
 - **Year, built on GNOME (2026-12-27):** the year's twelve months as mini months in a flow of two to four columns (a
@@ -2274,8 +2276,9 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     Inbox has still says the right number; the Inbox's three newest unread messages the store holds, one read of the
     SDK's store each (`OpenAccount::tray_reading`; the whole menu, two accounts, asks Proton nothing, and a message
     opened from its row costs what opening it in Mail costs: `tests/core/guard.rs`); the events and the invitations come from the weeks the Calendar window
-    has read, and are shown whether that window is open or not, since the background poll keeps each shown calendar
-    current every five minutes with no window (maintainer, 2026-12-28: "drop the limit"). One safeguard stays: while the poll is held back (Proton out of reach, a metered
+    has read, and are shown whether that window is open or not, since each account's calendar timer keeps each shown
+    calendar current every five minutes with no window open, and every 30 s with one (maintainer, 2026-12-28: "drop
+    the limit"; 2026-12-29). One safeguard stays: while the poll is held back (Proton out of reach, a metered
     connection, the request guard having stopped anything) and no change log has answered for five minutes, the menu
     keeps the events and says so under them on a dimmed line, "Not updated since 14:05", the time of the last good
     poll ("since yesterday, 22:15", "since 26 December" when older; "Not updated" when none has answered since Cera

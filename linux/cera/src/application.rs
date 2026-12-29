@@ -420,6 +420,8 @@ pub fn run() -> glib::ExitCode {
         crate::attachments::clear_staging();
         // Every window's keys for the keyboard's layout, bound again when it changes (`keys`).
         crate::keys::follow_layout(app);
+        // The calendars' timers keep Proton's interval while one of Cera's windows is open, five minutes with none.
+        crate::calendar::follow_windows(app);
         style();
         icons_from_checkout();
         crate::icons::install();
@@ -904,14 +906,12 @@ fn present_calendar(app: &adw::Application, held: &Rc<Held>) {
     }
     let window = CalendarWindow::new(app);
     held.calendar.replace(Some(window.clone()));
-    crate::calendar::window_exists(true);
     let (closing, application) = (Rc::downgrade(held), app.clone());
     window.window().connect_close_request(move |_| {
         if let Some(held) = closing.upgrade() {
             held.calendar.replace(None);
         }
         forget(Opens::Calendar);
-        crate::calendar::window_exists(false);
         crate::window_state::opened(Kind::Calendar, false);
         crate::tray::window_closed(&application);
         glib::Propagation::Proceed

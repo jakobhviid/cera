@@ -113,7 +113,7 @@ const WINDOW_FIRST_READ: Budget = Budget { first: 12, again: 0 };
 /// The store's weeks around today filled at start-up, before the window opens, two calendars: the list and the
 /// calendar settings, the window's first read (each calendar's bootstrap, change log's start and four kinds of event
 /// for the mini month's six weeks) and the invitations' half year. Never more than the person's own first look, which
-/// it makes early: the window opened after it, its follower and a second fill ask Proton nothing.
+/// it makes early: the window opened after it, the calendar timer looking then and a second fill ask Proton nothing.
 const CALENDAR_WARMED: Budget = Budget { first: 38, again: 0 };
 /// The wider fill after the warm-up (docs/design/caching.md, step 3), two calendars: three months back and twelve
 /// ahead, four kinds of event per 62-day part the store lacks (the mini month's weeks and the invitations' half year are
@@ -1314,12 +1314,12 @@ async fn the_windows_first_look(account: &cera_core::core::OpenAccount, zone: &j
 
 /// The Calendar's warm-up at start-up asks Proton no more than the person's own first look at the window would, which
 /// it makes earlier: the same requests, counted against a fake with no warm-up. After it, the window's first look
-/// (inside the list's few minutes), its follower started then, and a second warm-up ask Proton nothing. Opened again
-/// later on the same store, the warm-up asks each calendar's change log once, as the window's follower would on
-/// opening, and nothing else of the events.
+/// (inside the list's few minutes), the account's calendar timer looking then, and a second warm-up ask Proton nothing.
+/// Opened again later on the same store, the warm-up asks each calendar's change log once, as the timer would with a
+/// window opening, and nothing else of the events.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early() {
-    use cera_core::calendar::PollPlan;
+    use cera_core::calendar::{PollPlan, Windows};
     use cera_core::calendar::shown::Shown;
     let zone = jiff::tz::TimeZone::system();
     let own = {
@@ -1327,11 +1327,11 @@ async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early()
         two_calendars_listed(&fake).await;
         let (_core, account) = fake.sign_in().await;
         let before = settled_count(&fake).await;
-        // The follower starts as the list comes, before the read: a calendar never read has no log to ask.
+        // The account's timer looks as the list comes, before the read: a calendar never read has no log to ask.
         let ids = vec!["cal1".to_owned(), "cal2".to_owned()];
         let mut plan = PollPlan::default();
-        plan.show(ids.clone(), true);
-        account.poll_due(&mut plan, &ids).await.expect("the follower's first poll");
+        plan.windows(Windows::InUse);
+        account.poll_due(&mut plan, &ids).await.expect("the timer's first look");
         the_windows_first_look(&account, &zone).await;
         settled_count(&fake).await - before
     };
@@ -1344,8 +1344,8 @@ async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early()
     let warmed = settled_count(&fake).await;
     let ids = the_windows_first_look(&account, &zone).await;
     let mut plan = PollPlan::default();
-    plan.show(ids.clone(), true);
-    account.poll_due(&mut plan, &ids).await.expect("the follower's first poll");
+    plan.windows(Windows::InUse);
+    account.poll_due(&mut plan, &ids).await.expect("the timer's first look");
     account.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed again");
     let after = settled_count(&fake).await - warmed;
     let first = warmed - before;
@@ -1361,18 +1361,18 @@ async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early()
     let later = settled_count(&fake).await - before;
     let polls = fake.requests("GET", "/modelevents/m1").await.len();
     assert_eq!(polls, 2, "each calendar's change log asked once");
-    // The list, the settings and the two logs: what the window's own first look asks on a later start, its follower
+    // The list, the settings and the two logs: what the window's own first look asks on a later start, the timer
     // asking each log as it opens.
     assert_eq!(later, 2 + polls, "a later start's warm-up asked Proton {later} times");
 }
 
 /// Refresh (`cera_core::refresh`), the person's own ask, two calendars shown and read: one press asks Proton once
 /// for each of the account's loops, the event loop's poll (as many requests as one of the loop's own polls) and each
-/// calendar's change log, and nothing else; a log the follower asked a moment ago is not asked again; a second press
+/// calendar's change log, and nothing else; a log the account's timer asked a moment ago is not asked again; a second press
 /// while one is on its way asks nothing more.
 #[tokio::test(flavor = "multi_thread")]
 async fn refresh_asks_once_for_each_loop_and_a_second_press_nothing_more() {
-    use cera_core::calendar::PollPlan;
+    use cera_core::calendar::{PollPlan, Windows};
     use cera_core::calendar::shown::Shown;
     use cera_core::refresh::{JUST_ASKED, Refreshed};
     let zone = jiff::tz::TimeZone::system();
@@ -1390,10 +1390,10 @@ async fn refresh_asks_once_for_each_loop_and_a_second_press_nothing_more() {
     let one_poll = polls().await - before;
     assert!(one_poll > 0, "a poll asks Proton");
 
-    // The follower has just asked both logs: a press now asks the poll alone.
+    // The account's timer has just asked both logs: a press now asks the poll alone.
     let mut plan = PollPlan::default();
-    plan.show(ids.clone(), true);
-    account.poll_due(&mut plan, &ids).await.expect("the follower's poll");
+    plan.windows(Windows::InUse);
+    account.poll_due(&mut plan, &ids).await.expect("the timer's look");
     let (count, asked, logged) = (settled_count(&fake).await, polls().await, logs().await);
     assert_eq!(account.refresh(&Shown::default(), false, WAIT).await.expect("refreshed"), Refreshed::Asked);
     assert_eq!(polls().await - asked, one_poll, "one poll of the event loop");
@@ -1465,11 +1465,16 @@ async fn the_wider_calendar_fill_asks_only_what_the_range_lacks() {
     assert_eq!(later, 2 + 2, "a later start asked {later}: the list, the settings and each calendar's log");
 }
 
-/// The calendars kept current with no Calendar window open (ARCHITECTURE.md, "Kept current with no window"): over an
-/// hour of rounds, each shown calendar's change log is asked at most every five minutes, twelve times in the hour, one
-/// calendar at a time, and nothing else is asked of Proton while nothing changes. Held back (a metered connection, the
-/// request guard having stopped anything) it asks nothing, and goes on when it is lifted.
+/// The calendars kept current with none of Cera's windows open (ARCHITECTURE.md, "Kept current"): over an hour of
+/// rounds, each shown calendar's change log is asked at most every five minutes, twelve times in the hour, one calendar
+/// at a time, and nothing else is asked of Proton while nothing changes. Held back (a metered connection, the request
+/// guard having stopped anything) it asks nothing, and goes on when it is lifted.
 const BACKGROUND_POLLS_AN_HOUR: usize = 12;
+
+/// The calendars kept current while one of Cera's windows is open (ARCHITECTURE.md, "Kept current"; the maintainer,
+/// 2026-12-29): each calendar's change log at Proton's own interval, as its web calendar asks each calendar's while its
+/// tab is open, 30 s, so twice a minute at most.
+const WINDOW_POLLS_A_MINUTE: usize = 2;
 
 /// Two calendars shown, each read once, the account's list kept; the plan of the background's rounds on them.
 async fn the_calendar_with_no_window(
@@ -1560,44 +1565,123 @@ async fn the_trays_reading_says_when_the_background_is_held_back_and_since_when(
     assert_eq!(settled_count(&fake).await, before, "the tray's readings asked Proton for something");
 }
 
-/// With a Calendar window about, its follower asks and the background asks nothing, not even to look; it takes up when
-/// the window closes, asking the logs the window did not ask a moment ago and no more.
+/// How often `calendar`'s change log was asked.
+async fn log_asks(fake: &FakeProton, calendar: &str) -> usize {
+    fake.requests("GET", &format!("/{calendar}/modelevents/m1")).await.len()
+}
+
+/// Two calendars read once, the second hidden, and the account's rounds on them with `windows` open.
+async fn the_calendar_with_windows(windows: cera_core::calendar::Windows) -> (FakeProton, cera_core::calendar::Rounds) {
+    use cera_core::calendar::{HeldBack, Rounds, Wants, shown::Shown};
+    use std::sync::Arc;
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    the_windows_first_look(&account, &jiff::tz::TimeZone::system()).await;
+    settled_count(&fake).await;
+    let wants: Wants = Arc::new(|| {
+        let mut shown = Shown::default();
+        shown.set(TEST_USER_ID, "cal2", false);
+        (shown, false)
+    });
+    let held_back: HeldBack = Arc::new(|| false);
+    let mut rounds = Rounds::new(Arc::new(account), wants, held_back).with_gap(Duration::ZERO);
+    rounds.windows(windows);
+    (fake, rounds)
+}
+
+/// With one of Cera's windows open, over ten minutes of rounds, every calendar's change log is asked twice a minute at
+/// most, a hidden one too (the web calendar follows each), and nothing else is asked while nothing changes; the
+/// windows behind (each minimized or covered, the web app's hidden tab) the same. With every window closed, back to the
+/// shown calendars every five minutes, the hidden one not asked at all. (Ten minutes, each on its own fake: the rounds
+/// are played faster than the clock, and the request guard counts by the clock.)
 #[tokio::test(flavor = "multi_thread")]
-async fn the_background_leaves_the_calendars_to_the_window_and_takes_up_when_it_closes() {
-    use cera_core::calendar::{Background, HeldBack, Wants, shown::Shown};
-    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+async fn with_a_window_open_each_log_is_asked_twice_a_minute_and_no_more() {
+    use cera_core::calendar::Windows;
+    use std::time::Instant;
+    let (calendars, minutes) = (2, 10);
+    for windows in [Windows::InUse, Windows::Behind] {
+        let (fake, mut rounds) = the_calendar_with_windows(windows).await;
+        let (start, before) = (Instant::now(), settled_count(&fake).await);
+        // A round every ten seconds (more often than it needs), as the windows' changes wake it.
+        for n in 1..=6 * minutes {
+            rounds.round(start + Duration::from_secs(10 * n)).await;
+        }
+        let (cal1, cal2) = (log_asks(&fake, "cal1").await, log_asks(&fake, "cal2").await);
+        let (asked, polls) = (settled_count(&fake).await - before, cal1 + cal2);
+        eprintln!("The calendar with a window {windows:?}: {polls} polls and {asked} requests in {minutes} minutes for {calendars} calendars");
+        let most = WINDOW_POLLS_A_MINUTE * usize::try_from(minutes).expect("minutes");
+        for (calendar, polls) in [("cal1", cal1), ("cal2, hidden", cal2)] {
+            assert!(polls <= most, "{calendar}: {polls} polls in {minutes} minutes, over {WINDOW_POLLS_A_MINUTE} a minute");
+            assert!(polls >= most - 1, "{calendar}: {polls} polls, not kept at Proton's interval");
+        }
+        assert_eq!(asked, polls, "something besides the change logs was asked");
+    }
+
+    // Every window closed: the shown calendar every five minutes, the hidden one not at all.
+    let (fake, mut rounds) = the_calendar_with_windows(Windows::Closed).await;
+    let (start, before) = (Instant::now(), settled_count(&fake).await);
+    for n in 1..=60 {
+        rounds.round(start + Duration::from_secs(60 * n)).await;
+    }
+    let polls = log_asks(&fake, "cal1").await;
+    assert!(polls <= BACKGROUND_POLLS_AN_HOUR, "{polls} polls of the shown calendar in an hour with no window");
+    assert!(polls >= BACKGROUND_POLLS_AN_HOUR - 2, "{polls} polls: the shown calendar is not kept current");
+    assert_eq!(log_asks(&fake, "cal2").await, 0, "the hidden calendar asked with no window open");
+    assert_eq!(settled_count(&fake).await - before, polls, "something besides the change log was asked");
+}
+
+/// One timer per account whatever the windows (ARCHITECTURE.md, "Kept current"): two windows open, the person moving
+/// between them, minimizing one and closing the other, ask each log no more than one window would, once an interval.
+/// The timer running, each change of the windows wakes it, and the logs the window's first look asked a moment ago are
+/// not asked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_windows_open_ask_no_more_than_one() {
+    use cera_core::calendar::{Background, HeldBack, Wants, Windows, shown::Shown};
+    use std::sync::{Arc, atomic::AtomicBool};
+    use std::time::Instant;
     let fake = FakeProton::new().await;
     two_calendars_listed(&fake).await;
     let (_core, account) = fake.sign_in().await;
     let held = Arc::new(AtomicBool::new(false));
-    let (_rounds, account) = the_calendar_with_no_window(&fake, account, &held).await;
-    let looks = Arc::new(AtomicUsize::new(0));
-    let wants: Wants = Arc::new(|| (Shown::default(), false));
-    let held_back: HeldBack = {
-        let looks = Arc::clone(&looks);
-        Arc::new(move || {
-            looks.fetch_add(1, Ordering::SeqCst);
-            false
-        })
-    };
-    let before = settled_count(&fake).await;
-    let background = Background::start(account, wants, held_back, true, &tokio::runtime::Handle::current());
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    assert_eq!(looks.load(Ordering::SeqCst), 0, "looked while a window exists");
-    background.window_open(false);
-    tokio::time::timeout(WAIT, async {
-        while looks.load(Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+    let (mut rounds, account) = the_calendar_with_no_window(&fake, account, &held).await;
+    let logs = || async { fake.requests("GET", "/modelevents/m1").await.len() };
+    let start = Instant::now();
+    let at = |seconds: u64| start + Duration::from_secs(seconds);
+
+    // The rounds as the windows' changes wake them: Mail open, then Calendar, focus moving between them, Mail
+    // minimized, Calendar closed. Every log is due once at 30 s, and once more at 60 s.
+    let (before, logs_before) = (settled_count(&fake).await, logs().await);
+    let changes = [Windows::InUse, Windows::InUse, Windows::Behind, Windows::InUse, Windows::Behind, Windows::InUse];
+    for second in [30, 31, 35, 44, 52, 59] {
+        for windows in changes {
+            rounds.windows(windows);
+            rounds.round(at(second)).await;
         }
-    })
-    .await
-    .expect("never took up");
-    background.window_open(true);
+    }
+    assert_eq!(logs().await - logs_before, 2, "each log asked once in its first interval, however many windows");
+    rounds.windows(Windows::InUse);
+    rounds.round(at(60)).await;
+    assert_eq!(logs().await - logs_before, 4, "and once in its second");
+    assert_eq!(settled_count(&fake).await - before, 4, "something besides the change logs was asked");
+
+    // The timer itself, on the clock: woken by each change, it asks nothing the first look asked a moment ago.
+    let fake_later = FakeProton::new().await;
+    two_calendars_listed(&fake_later).await;
+    let (_core, later) = fake_later.sign_in().await;
+    let (_rounds, later) = the_calendar_with_no_window(&fake_later, later, &held).await;
+    let wants: Wants = Arc::new(|| (Shown::default(), false));
+    let held_back: HeldBack = Arc::new(|| false);
+    let before = settled_count(&fake_later).await;
+    let background = Background::start(later, wants, held_back, Windows::InUse, &tokio::runtime::Handle::current());
+    for windows in changes.into_iter().chain([Windows::Closed, Windows::InUse, Windows::Behind]) {
+        background.windows(windows);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let looked = looks.load(Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    assert_eq!(looks.load(Ordering::SeqCst), looked, "looked again with a window about");
-    assert_eq!(settled_count(&fake).await, before, "the logs the window asked a moment ago were asked again");
+    assert_eq!(settled_count(&fake_later).await, before, "the logs the window asked a moment ago were asked again");
+    drop(background);
+    drop(account);
 }
 
 /// Offline, the background asks nothing and marks no log as asked, so when the account is back both logs are asked

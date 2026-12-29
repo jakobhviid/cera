@@ -11,8 +11,8 @@
 //! which Proton put there after Cera began watching (so a first run, or a calendar read for the first time, brings
 //! up no backlog); it is withdrawn once answered here or elsewhere, cancelled, over or gone.
 //!
-//! **Nothing here asks Proton.** The store is kept current by the calendar's own steps (the Calendar window's
-//! follower and its first look, `keep_reminders` for the alarms); these only read it.
+//! **Nothing here asks Proton.** The store is kept current by the calendar's own steps (each account's timer,
+//! `calendar::Background`, a window's first look, `keep_reminders` for the alarms); these only read it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

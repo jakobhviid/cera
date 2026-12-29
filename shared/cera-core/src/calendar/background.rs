@@ -1,24 +1,29 @@
-//! Keeping the calendar's store current with no Calendar window open (ARCHITECTURE.md, "Calendar", "Kept current with
-//! no window"; docs/design/caching.md; PRINCIPLES.md, 12 and 13): while Cera runs (the tray, the Mail window, Run in
-//! Background) each shown calendar's change log is asked every five minutes, one calendar at a time, so a reminder
-//! for an event made elsewhere and an invitation sent to the person are in the store, and notify
-//! ([`crate::notify::calendar`], which only reads it), within a poll of their being made.
+//! Keeping the calendar's store current, one timer per account (ARCHITECTURE.md, "Calendar", "Kept current";
+//! docs/design/caching.md; PRINCIPLES.md, 12 and 13). While one of Cera's windows is open (Mail, Calendar, Contacts,
+//! a message), every calendar of the account is asked for its changes at Proton's own interval, 30 s unless Proton
+//! sets more, as Proton's web calendar asks each calendar's change log while its tab is open: an event made elsewhere
+//! shows in no other signal. With none open (the tray, Run in Background) each shown calendar's change log is asked
+//! every five minutes, one calendar at a time, so a reminder for an event made elsewhere and an invitation sent to the
+//! person are in the store, and notify ([`crate::notify::calendar`], which only reads it), within a poll of their being
+//! made.
 //!
-//! The Calendar window's own timer ([`super::Follower`]) goes on as it was while the window exists; this one is paused
-//! then, and takes up when the window closes, going by the account's last ask of each log ([`PollPlan::learn`]), so a
-//! log the window asked a moment ago is not asked again. It asks no new kind of request: the change log, and, for an
-//! event the log brings that starts inside what the store holds and has not ended, the event itself
-//! (`GET calendar/v1/{id}/events/{event}`), which the window's read would ask for as it opened, a few at a time with a
-//! gap. Held back while the account is known offline, and while the platform says so (a metered connection, the
-//! request guard having stopped anything): it asks nothing, and looks again half a minute later.
+//! One timer whatever the windows, so two windows ask no more than one: the platform says which are open
+//! ([`Windows`]), and a change wakes the timer, which asks only what is due. It goes by the account's last ask of each
+//! log ([`PollPlan::learn`]): a log a window's first read, a warm-up or Refresh asked a moment ago is not asked again.
+//! It asks no new kind of request: the change log, and, for an event the log brings that starts inside what the store
+//! holds and has not ended, the event itself (`GET calendar/v1/{id}/events/{event}`), which the window's read would ask
+//! for as it opened, a few at a time with a gap. Held back while the account is known offline, and with no window open
+//! while the platform says so (a metered connection, the request guard having stopped anything): it asks nothing, and
+//! looks again half a minute later.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 
 use super::shown::Shown;
-use super::{INVITATIONS_AHEAD_DAYS, PollPlan, store};
+use super::{INVITATIONS_AHEAD_DAYS, PollPlan, Windows, store};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
@@ -40,22 +45,29 @@ pub type Wants = Arc<dyn Fn() -> (Shown, bool) + Send + Sync>;
 /// Whether the platform holds the background back (a metered connection, the request guard having stopped anything).
 pub type HeldBack = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// One account's background rounds: what each look at the calendars asks, decided from a plan and the time given, so
-/// a test can play an hour in a moment ([`Background`] gives it the clock).
+/// One account's rounds: what each look at the calendars asks, decided from a plan and the time given, so a test can
+/// play an hour in a moment ([`Background`] gives it the clock).
 pub struct Rounds {
     account: Arc<OpenAccount>,
     plan: PollPlan,
     wants: Wants,
     held_back: HeldBack,
+    /// Whether one of Cera's windows is open: then only offline holds the rounds back.
+    open: Arc<AtomicBool>,
     gap: Duration,
 }
 
 impl Rounds {
-    /// The rounds of `account`, held back while `held_back` says so, which the account keeps for the tray to say
-    /// its events are not being updated ([`OpenAccount::calendar_held`]).
+    /// The rounds of `account`, held back with no window open while `held_back` says so, which the account keeps for
+    /// the tray to say its events are not being updated ([`OpenAccount::calendar_held`]).
     pub fn new(account: Arc<OpenAccount>, wants: Wants, held_back: HeldBack) -> Self {
+        let open = Arc::new(AtomicBool::new(false));
+        let held_back: HeldBack = {
+            let open = Arc::clone(&open);
+            Arc::new(move || !open.load(Ordering::SeqCst) && held_back())
+        };
         account.hold_calendar_with(Arc::clone(&held_back));
-        Self { account, plan: PollPlan::default(), wants, held_back, gap: BRING_IN_GAP }
+        Self { account, plan: PollPlan::default(), wants, held_back, open, gap: BRING_IN_GAP }
     }
 
     /// The pause after each event brought in, for a test to shorten.
@@ -65,30 +77,37 @@ impl Rounds {
         self
     }
 
+    /// Which of Cera's windows are open now (the platform's [`Windows`]); the next round goes by it.
+    pub fn windows(&mut self, windows: Windows) {
+        self.open.store(windows != Windows::Closed, Ordering::SeqCst);
+        self.plan.windows(windows);
+    }
+
     fn held(&self) -> bool {
         self.account.calendar_held()
     }
 
-    /// One look at `now`: asks the change log of each shown calendar that is due, one at a time (never one nobody has
-    /// read, which has no log to follow), brings in the events a change names, and says how long to wait for the
-    /// next look. Held back, it asks nothing.
+    /// One look at `now`: asks the change log of each calendar that is due, one at a time (never one nobody has read,
+    /// which has no log to follow), brings in the events a change names, and says how long to wait for the next look.
+    /// With a window open every calendar of the account is followed, shown or hidden, as the web calendar follows
+    /// each; with none, the shown ones. Held back, it asks nothing.
     pub async fn round(&mut self, now: Instant) -> Duration {
         if self.held() {
             return LOOK_AGAIN;
         }
-        let (shown, everywhere) = (self.wants)();
         // The list as last fetched, however old: this asks Proton nothing, as the tray's reading does.
-        let calendars: Vec<String> = self
-            .account
-            .kept_calendars()
-            .await
-            .into_iter()
-            .filter(|calendar| shown.shows(&self.account.user_id, calendar, everywhere))
-            .map(|calendar| calendar.id)
-            .collect();
+        let kept = self.account.kept_calendars().await;
+        let calendars: Vec<String> = if self.open.load(Ordering::SeqCst) {
+            kept.into_iter().map(|calendar| calendar.id).collect()
+        } else {
+            let (shown, everywhere) = (self.wants)();
+            kept.into_iter().filter(|calendar| shown.shows(&self.account.user_id, calendar, everywhere)).map(|calendar| calendar.id).collect()
+        };
         if calendars.is_empty() {
             return LOOK_AGAIN;
         }
+        // The flags the SDK keeps: no request.
+        self.plan.follow(self.account.proton_pace().await);
         self.plan.learn(&self.account.polled());
         for calendar in self.plan.due(&calendars, now) {
             if self.held() {
@@ -105,7 +124,7 @@ impl Rounds {
                 Ok(false) => {}
                 Err(error) => {
                     // Offline, or Proton refusing: it waits its turn, and the rest are tried a little later.
-                    tracing::info!(%error, "a calendar's changes could not be asked for in the background");
+                    tracing::info!(%error, "a calendar's changes could not be asked for");
                     break;
                 }
             }
@@ -118,29 +137,21 @@ impl Rounds {
     }
 }
 
-/// One account's background poll: a task on the core's runtime, paused while a Calendar window exists. Dropping it
+/// One account's calendar timer: a task on the core's runtime, paced by which of Cera's windows are open. Dropping it
 /// stops it.
 pub struct Background {
-    window: tokio::sync::watch::Sender<bool>,
+    windows: tokio::sync::watch::Sender<Windows>,
     task: tokio::task::AbortHandle,
 }
 
 impl Background {
-    /// Starts following `account`'s shown calendars on `runtime`. `window_open` says whether a Calendar window exists
-    /// now.
-    pub fn start(account: Arc<OpenAccount>, wants: Wants, held_back: HeldBack, window_open: bool, runtime: &tokio::runtime::Handle) -> Self {
-        let (window, mut told) = tokio::sync::watch::channel(window_open);
+    /// Starts following `account`'s calendars on `runtime`. `windows` says which of Cera's windows are open now.
+    pub fn start(account: Arc<OpenAccount>, wants: Wants, held_back: HeldBack, windows: Windows, runtime: &tokio::runtime::Handle) -> Self {
+        let (sender, mut told) = tokio::sync::watch::channel(windows);
         let task = runtime.spawn(async move {
             let mut rounds = Rounds::new(account, wants, held_back);
             loop {
-                let open = *told.borrow_and_update();
-                if open {
-                    // The window's follower asks; wake when it closes.
-                    if told.changed().await.is_err() {
-                        return;
-                    }
-                    continue;
-                }
+                rounds.windows(*told.borrow_and_update());
                 let wait = rounds.round(Instant::now()).await;
                 tokio::select! {
                     () = tokio::time::sleep(wait) => {}
@@ -148,12 +159,13 @@ impl Background {
                 }
             }
         });
-        Self { window, task: task.abort_handle() }
+        Self { windows: sender, task: task.abort_handle() }
     }
 
-    /// Whether a Calendar window exists now: open, the task leaves the calendars to its follower; closed, it takes up.
-    pub fn window_open(&self, open: bool) {
-        self.window.send_replace(open);
+    /// Which of Cera's windows are open now. A change wakes the timer, which asks what is due on the new pace (a
+    /// window opened after a while: every log at once) and nothing else.
+    pub fn windows(&self, windows: Windows) {
+        self.windows.send_if_modified(|kept| std::mem::replace(kept, windows) != windows);
     }
 }
 
@@ -221,7 +233,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::Background;
-    use crate::calendar::{KEPT_INTERVAL, PollPlan};
+    use crate::calendar::{KEPT_INTERVAL, PollPlan, Windows};
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -322,16 +334,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn window_changes_are_sent_and_drop_stops_the_task() {
-        let (window, mut told) = tokio::sync::watch::channel(true);
+    async fn window_changes_are_sent_once_and_drop_stops_the_task() {
+        let (windows, mut told) = tokio::sync::watch::channel(Windows::InUse);
         let task = tokio::spawn(std::future::pending::<()>());
-        let background = Background { window, task: task.abort_handle() };
+        let background = Background { windows, task: task.abort_handle() };
 
-        assert!(*told.borrow_and_update());
-        background.window_open(false);
-        assert!(!*told.borrow_and_update());
-        background.window_open(true);
-        assert!(*told.borrow_and_update());
+        assert_eq!(*told.borrow_and_update(), Windows::InUse);
+        background.windows(Windows::InUse);
+        assert!(!told.has_changed().expect("open"), "the same windows wake nothing");
+        background.windows(Windows::Closed);
+        assert_eq!(*told.borrow_and_update(), Windows::Closed);
+        background.windows(Windows::Behind);
+        assert_eq!(*told.borrow_and_update(), Windows::Behind);
 
         drop(background);
         let stopped = task.await.expect_err("dropping Background stops its task");

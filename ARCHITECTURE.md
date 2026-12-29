@@ -601,8 +601,8 @@ The person's Refresh (DESIGN.md, "Refresh"; `cera_core::refresh`, `linux/cera/sr
 account, once, what its loops would ask next: the event loop's next poll (two rows of "Using the SDK" say how) and the
 change log of each calendar the person shows (the same choice the background poll makes, `Shown::shows`), leaving out
 one the account's record (`OpenAccount::polled`, which every `PollPlan` learns from) says was asked in the last five
-seconds (`JUST_ASKED`); a log that names changes brings its events in as the background poll does. The follower and the
-background poll learn the asks from the same record, so each calendar's next ask is an interval after the Refresh. A
+seconds (`JUST_ASKED`); a log that names changes brings its events in as the calendar's timer does. The timer learns
+the asks from the same record, so each calendar's next ask is an interval after the Refresh. A
 lock per account (`OpenAccount::refreshing`) makes a second press while one runs ask nothing; known offline it asks
 nothing and fails. Its budget is `REFRESHED` in `tests/core/guard.rs`. Flatpak: none (no file, port or permission).
 
@@ -1255,36 +1255,49 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   like the message text size). The app draws each hour as a 24th of the grid's allocated height, so the day always
   ends at the grid's foot; a zoom or a resized window only sets the grid's height (`views::fit`) and asks Proton
   nothing. Flatpak: no impact (a field in the settings file, no portal).
-  `calendar::Follower`, one per account, is the window's timer: the calendars shown asked at the mail loop's pace
-  while the window is on screen, the rest every five minutes; each poll that brings a change rings the store's watch,
-  and the window reads its period again from the store. The account keeps when each change log was last asked (a
-  poll, or its starting point as a range was first fetched), and every follower goes by it (`PollPlan::learn`), so a
-  window opened just after a warm-up or another window's poll does not ask the same logs again.
-- **Kept current with no window** (`calendar::Background`, one task per account, `calendar/background.rs`): the
-  Calendar window's follower stops with the window, and an event or an invitation made elsewhere would reach the store,
-  and so the reminders and invitation notifications that only read it, at the next open of the window. So while Cera
-  runs (the tray, the Mail window, Run in Background) and no Calendar window exists, each shown calendar's change log is
-  asked every five minutes (`KEPT_INTERVAL`, the longest pace Proton lets its web app's event loops have), one calendar
-  at a time, by the same `PollPlan` and `poll_calendar` the follower uses, so a log asked a moment ago by the window or
-  the warm-up is not asked again (`PollPlan::learn`), and a calendar no view has read, which has no log to follow, is
-  never asked. The window's follower asks while a window exists and this task waits, so there is one asker. A poll that
-  brings a change also brings in the events it names that the store has only by their times, when they start inside
-  what the store holds of the calendar, up to the invitations' half year ahead, and are not over (`bring_in_changed`):
-  one `GET calendar/v1/{id}/events/{event}` each, the request the window's read would make when it opened, at most 20 a
+- **Kept current** (`calendar::Background`, one task per account, `calendar/background.rs`; maintainer, 2026-12-29):
+  Proton's core event loop carries no calendar events (`calendar/v6/events` carries only calendars, members and
+  calendar settings), so an event made elsewhere shows in no signal but the calendar's own change log
+  (`GET calendar/v1/{id}/modelevents/{event id}`). Proton's web calendar asks the log of every calendar of the account
+  (its own, shared with it, subscribed and holiday calendars, shown or hidden: `MainContainerSetup`'s `allCalendarIDs`,
+  one event manager each, `createCalendarModelEventManager`) on the timer all its event loops share: 30 s
+  (`INTERVAL_EVENT_TIMER`), its foreground interval with the tab in view and its background one with the tab hidden,
+  both 30 s unless Proton's `EventLoopInterval` flag sets more (up to 300 s). Its Mail tab asks none, and a closed tab
+  nothing. Cera does the same while one of its windows is open (Mail, Calendar, Contacts, a message, Preferences):
+  every calendar of the account with a log, at the flag's foreground interval while a window is on screen and its
+  background one while each is minimized or covered (`Windows::InUse`, `Windows::Behind`), never sooner than 30 s; the
+  flag is read from what the SDK keeps (`OpenAccount::proton_pace`, no request), as for the mail loop
+  (`cera_core::pace`). With no window open (the tray, Run in Background) each shown calendar's log is asked every five
+  minutes (`KEPT_INTERVAL`, the longest the flag can set), so the reminders and invitation notifications, which only
+  read the store, are within five minutes of a change made elsewhere. One timer per account whatever the windows: the
+  platform says which are open (`Background::windows`; GNOME follows each window's `visible` and `suspended`,
+  `calendar::follow_windows`), a change wakes it, and it asks only what is due on the new pace, so two windows ask no
+  more than one, and a window opened after a while asks each log at once. The account keeps when each log was last
+  asked (a poll, Refresh, or its starting point as a range was first fetched, `OpenAccount::polled`) and the timer goes
+  by it (`PollPlan::learn`), so a log a window's first read or the warm-up asked a moment ago is not asked again, and
+  a calendar no view has read, which has no log to follow, is never asked. Each poll that brings a change rings the
+  store's watch, and a window reads its period again from the store. A poll that brings a change also brings in the
+  events it names that the store has only by their times, when they start inside what the store holds of the
+  calendar, up to the invitations' half year ahead, and are not over (`bring_in_changed`): one
+  `GET calendar/v1/{id}/events/{event}` each, the request the window's read would make when it opened, at most 20 a
   poll and 2 seconds apart; without it an invitation (which has no alarm to fetch it by) would wait for the window, and
-  a reminder's event is kept already when `keep_reminders` looks. No other kind of request is made. It asks nothing,
-  and looks again half a minute later (a look is no request), while the account is known offline, on a metered
-  connection (GIO's) and while the request guard has stopped anything, and a try that fails marks the log asked, so a
-  failing Proton is asked once in five minutes; the list of calendars is the one last fetched (`kept_calendars`, no
-  request), so the poll starts once the start-up warm-up has listed them. Cost: at most 12 polls an hour for each
-  shown calendar read at least once, plus what changes bring (a request-budget test with the window closed,
+  a reminder's event is kept already when `keep_reminders` looks. No other kind of request is made. Known offline it
+  asks nothing and looks again half a minute later (a look is no request); with no window open it is held back the
+  same way on a metered connection (GIO's) and while the request guard has stopped anything, and with one open it goes
+  on, as the mail loop does, since it is the person's use. A try that fails marks the log asked, so a failing Proton is
+  asked once an interval; the list of calendars is the one last fetched (`kept_calendars`, no request), so the poll
+  starts once the start-up warm-up or a window has listed them. Cost: with a window open at most two polls a minute
+  for each calendar read at least once, as the mail loop's poll and the web calendar's; with none at most 12 an hour
+  for each shown one; plus what changes bring (request-budget tests, `tests/core/guard.rs`:
+  `with_a_window_open_each_log_is_asked_twice_a_minute_and_no_more`, 20 a calendar in ten minutes, a hidden one too,
+  and none of the hidden one with no window; `two_windows_open_ask_no_more_than_one`;
   `the_calendar_with_no_window_asks_each_log_at_most_every_five_minutes`, 24 requests an hour for two calendars; none
-  offline, none held back, none while a window exists; a new event's reminder and an invitation post within one poll,
+  offline, none held back; a new event's reminder and an invitation post within one poll,
   `a_background_round_brings_a_new_events_reminder_and_an_invitation_within_one_poll`). The notifications' keeping of
   alarms (`keep_reminders`) runs at the store's ring unless the last try failed or left something to fetch, so a
-  reminder for an event the poll brought in is kept at once, not five minutes later. **Flatpak impact:** none (the
-  metered state is GIO's, read through the network portal in a sandbox; the background poll runs while the app does,
-  which in a sandbox is while the Background portal lets it).
+  reminder for an event the poll brought in is kept at once, not a poll later. **Flatpak impact:** none (the windows'
+  state is GTK's; the metered state is GIO's, read through the network portal in a sandbox; the timer runs while the
+  app does, which in a sandbox is while the Background portal lets it).
 - **The window's read first, and at once:** the GNOME window's first read of its period goes before its other reads
   (the Invitations row and Go To's list follow once it is shown). `OpenAccount::period` reads the calendars shown at
   once, four at a time, each account apart, and a range's four kinds of event are asked of Proton at once, as the web
@@ -1316,7 +1329,7 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   after each part, which is 30 requests a minute. It stops, keeping what was written, when the account is known
   offline, when the request guard has stopped anything, on a metered connection (`GNetworkMonitor`), and at the first
   failure; the next start goes on from there. The change log keeps all of it fresh, the account noting each log's last
-  ask so no follower asks it again and no range is read twice. A calendar's fill is at most 32 requests, then none
+  ask so the timer does not ask it again and no range is read twice. A calendar's fill is at most 32 requests, then none
   again. It asks no more than the person's own first look and its wider reading would, only earlier, and the window
   then asks nothing (`tests/core/guard.rs`); Flatpak impact: none (the metered state is GIO's, read through the
   network portal in a sandbox).
@@ -1342,9 +1355,8 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   exceptions, which the range listing and the ID listing both give. A calendar shown later runs its own fill when the
   window says so (`calendar::fill`), the whole ones asking nothing. Held back as the year is. An event the change log
   names is kept by its times, and for a whole calendar fetched whole at once, whenever it falls (one request an
-  event, as the web calendar's search fetches each changed event; at most 20 a round, 2 s apart): by the window's
-  follower while a Calendar window exists, by the background poll (`bring_in_changed`) while it does not, so a search
-  finds it. Tested, with the web calendar's count for the same events (`tests/core/guard.rs`, `CALENDAR_WHOLE`,
+  event, as the web calendar's search fetches each changed event; at most 20 a round, 2 s apart), by the account's
+  calendar timer (`bring_in_changed`), so a search finds it. Tested, with the web calendar's count for the same events (`tests/core/guard.rs`, `CALENDAR_WHOLE`,
   `WEB_SEARCH_900`). Flatpak impact: none.
 - **Unlocked and opened once** (`calendar::Unlocked`, per account): a calendar's keys once unlocked are kept while its
   bootstrap is the same (a change of keys in its change log fetches the bootstrap again, which unlocks them anew), and
@@ -1939,8 +1951,8 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   when the store lacks it whole: an event made elsewhere comes from the change log with its alarms but only its times,
   so `reminders_kept_until` says the step is due at once rather than when the span runs out (tested:
   `reminders_come_from_protons_alarms`). Only calendars already listed are asked. What the calendar store holds is
-  kept current by the Calendar window's follower while the window exists, and by the calendar's background poll while
-  it does not (every five minutes, "Calendar"), so a reminder for an event made elsewhere and an invitation sent to the
+  kept current by each account's calendar timer (every 30 s with a window open, every five minutes with none,
+  "Calendar", "Kept current"), so a reminder for an event made elsewhere and an invitation sent to the
   person notify within a poll of their being made (seen missing on the lab VM, 2026-12-28, before the poll). A
   reminder due sooner than that poll (an event made elsewhere a few minutes before it starts) comes late, and is
   posted when it comes rather than dropped (seen missing on the lab VM, 2026-12-29; tested:
@@ -1991,7 +2003,7 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   again after five minutes). A change to the places' counts (`watch_places`) reads it again a moment later, and a
   minute's tick makes the countdown anew; neither fetches, and `the_trays_reading_asks_nothing` (`tests/core/guard.rs`)
   holds a reading, before and after a window read a week, to no request at all. The calendar's events are kept current
-  with the window closed by the background poll ("Calendar"), so the menu shows them whether the window is open or not
+  with the window closed by the account's calendar timer ("Calendar", "Kept current"), so the menu shows them whether the window is open or not
   (maintainer, 2026-12-28). While that poll is held back the reading says so: `OpenAccount::calendar_held` (the SDK's
   network monitor, and the platform's `HeldBack`, which `Rounds::new` leaves with the account) and
   `calendar_updated` (the wall clock's time a change log last answered, a poll by the window or the background, kept

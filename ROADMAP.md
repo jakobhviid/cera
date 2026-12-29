@@ -296,7 +296,7 @@ attachments are cleared when the core opens and closes.
   `Notifier::mute`, in two Cera tables in the account's own store. The interval behind the same day: 60 s, never
   sooner than Proton's `EventLoopInterval` flag asks (`cera_core::pace`, `cera-dev pace`; none set for lab account A).
   Posting on GNOME built 2026-12-27 (`linux/cera/src/notifications.rs`; ARCHITECTURE.md, "Notifications and running
-  in the background"): new mail, reminders (Proton's alarms, kept by their own fetching step, read from the store; with the Calendar window closed the store is kept current by the calendar's background poll, built 2026-12-28, "Calendar", "Kept current with no window": to check on the lab VM) and
+  in the background"): new mail, reminders (Proton's alarms, kept by their own fetching step, read from the store; the store kept current by each account's calendar timer, every 30 s with a window open and every five minutes with none, "Calendar", "Kept current") and
   invitations from the calendar store, with their buttons, withdrawn by IDs of the account and Proton's IDs; an
   account to sign in again once; Preferences' Notifications page (New Mail per account, Calendar Reminders, New
   Invitations), found by Go To. Left: a sender's picture as the icon; the Mail window's focus told to the notifier
@@ -364,10 +364,11 @@ attachments are cleared when the core opens and closes.
   notice for it (M2, M3). Cera's own IDs go with their event (deleted at Proton, refused, or made and deleted while
   waiting), and one gone is answered without asking Proton (tested).
   The poll's cadence and a watch on the store the same day
-  (`PollPlan`, `poll_due`, `watch_calendar_store`: a calendar shown in a window in use asked every 30 s as the mail
-  loop is, the rest and all of them with no window in use every five minutes, on one timer, a failed ask waiting its
-  turn; a calendar no view read never asked; the watch rings after each change to the kept events): unit-tested, and
-  the watch tested against the fake; the platforms' timer comes with the windows (M2, M3). Reminders the same day
+  (`PollPlan`, `poll_due`, `watch_calendar_store`: every calendar asked at Proton's interval, 30 s, while any of
+  Cera's windows is open, as the web calendar asks each while its tab is open, and the shown ones every five minutes
+  with none (maintainer, 2026-12-29), on one timer per account, a failed ask waiting its turn; a calendar no view read
+  never asked; the watch rings after each change to the kept events): tested against the fake (`guard.rs`); the Mac's
+  windows tell the same timer (M3). Reminders the same day
   (`reminders`, `DueReminder`, as the web calendar's alarms: Proton's own, the next two days of every calendar kept
   and fetched again two minutes before that runs out, kept current from the change log's `CalendarAlarms`, each with
   its event's words and its occurrence's start; one missed by more than a minute left out, one whose event is gone
@@ -1338,7 +1339,7 @@ Each passes alone and has failed in a gate while other agents built on the machi
   event's line naming its message, quick entry in English and Danish first, the Mac's Dock icon staying, "Groups".
 - **Calendars filled whole, what is left** (built 2026-12-28; ARCHITECTURE.md, "Filled whole"): checked on the GNOME VM
   with the lab accounts only at their small size (the IDs listed once a calendar and nothing asked on a restart; an
-  event made elsewhere seven months back found by the search after the follower brought it in; the foot's note), so
+  event made elsewhere seven months back found by the search after the calendar's timer brought it in; the foot's note), so
   the paced walk over years of events and the "n of N" note are seen only against the fake Proton (`CALENDAR_WHOLE`);
   to see on a large calendar at the beta. The Mac's note and fill (M3; `Filled::says` is the core's). A calendar
   shown while a fill runs waits for that pass to end, since one calendar is filled at a time.

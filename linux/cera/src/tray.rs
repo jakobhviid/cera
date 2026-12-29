@@ -6,8 +6,8 @@
 //! count and its newest unread messages, and the calendar events the store has for the weeks a window read), on a change of the places' counts and
 //! once a minute; a read of the store never fetches, and the request-budget test says so
 //! (`tests/core/guard.rs`, `the_trays_reading_asks_nothing`). The calendar's events are shown whether or not the
-//! Calendar window is open: its timer keeps them current while it is, the background poll every five minutes while it
-//! is not (`calendar::keep_current`). While that poll is held back the events stay, and the menu says, dimmed, since
+//! Calendar window is open: each account's calendar timer keeps them current, every 30 s while any window is open and
+//! every five minutes while none is (`calendar::keep_current`). While that poll is held back the events stay, and the menu says, dimmed, since
 //! when they are not updated (`cera_core::tray::Summary::not_updated`).
 //!
 //! The pattern, and `focus_next_with`, are Vox Nubis's (`linux/vox-nubis/src/tray.rs`, `util.rs`, revision 76c9a3d),

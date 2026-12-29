@@ -30,7 +30,6 @@ mod day;
 mod draft;
 mod edit;
 mod exporting;
-mod follow;
 pub mod from_system;
 mod importing;
 mod meet;
@@ -51,13 +50,12 @@ pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, 
 pub use draft::{Draft, UNNAMED};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
 pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_AGAIN, Rounds, Wants};
-pub use follow::Follower;
 pub use cera_calendar::conference::Conference;
 pub use exporting::{EXPORT_CANCELLED, ExportProgress, Exported};
 pub use importing::{IMPORT_ABOUT, ImportFile, ImportFileError, ImportProgress, Imported};
 pub use sharing::{Access, LABEL_LONGEST, LinkAccess, MOST_LINKS, MOST_PEOPLE, SharedLink, SharedWith, Sharing, Standing, UPGRADE_TO_SHARE};
 pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
-pub use poll::{KEPT_INTERVAL, PollPlan};
+pub use poll::{KEPT_INTERVAL, PollPlan, Windows};
 pub use warm::{FILL_MONTHS_AHEAD, FILL_MONTHS_BACK, FILL_PART_GAP};
 pub use whole::Filled;
 pub use reminders::{DueReminder, LOOK_AHEAD};
@@ -130,7 +128,7 @@ pub(crate) struct KeptList {
     /// calendar names it (`sharing`).
     passphrase_ids: std::sync::Mutex<HashMap<String, String>>,
     /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),
-    /// for every follower and warm-up of the account to go by (`poll`, `warm`).
+    /// for the account's timer, Refresh and warm-up to go by (`poll`, `background`, `warm`).
     polled: std::sync::Mutex<HashMap<String, Instant>>,
     /// When a change log last answered, by the wall clock: what the tray says its events are as of, while the
     /// background is held back (`poll`, `cera_core::tray`).
