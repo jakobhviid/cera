@@ -265,8 +265,50 @@ fn name_of(answer: Answer) -> &'static str {
     }
 }
 
-/// Opens `item`'s popover pointing at `at`.
+/// Opens `item`'s popover pointing at `at`, at the person's click or key in the window.
 pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
+    open(window, item, at, true);
+}
+
+/// Opens `item`'s popover with no click or key of the person's in Cera to open it from: a notification's click, the
+/// tray's menu, Go To. A popover that closes at a click outside asks the compositor for a grab, which on Wayland needs
+/// the app's own last input, and after a click on GNOME Shell's banner Cera has none: the Shell closes such a popover
+/// at once. So this one asks for no grab, and closes itself at Escape or at a click elsewhere in the window.
+pub fn show_unasked(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
+    let popover = open(window, item, at, false);
+    let keys = gtk::EventControllerKey::new();
+    {
+        let popover = popover.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key != gtk::gdk::Key::Escape {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+            glib::Propagation::Stop
+        });
+    }
+    popover.add_controller(keys);
+    let outside = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).button(0).build();
+    {
+        let popover = popover.downgrade();
+        outside.connect_pressed(move |gesture, _, _, _| {
+            let Some(popover) = popover.upgrade() else { return };
+            // A press in the popover's own surface is the popover's.
+            let surface = gesture.current_event().and_then(|event| event.surface());
+            if surface.is_some() && surface == popover.native().and_then(|native| native.surface()) {
+                return;
+            }
+            popover.popdown();
+        });
+    }
+    let root = window.window().clone();
+    root.add_controller(outside.clone());
+    popover.connect_closed(move |_| root.remove_controller(&outside));
+}
+
+fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) -> gtk::Popover {
     // The fields' grid and the lines below it, in the same two columns (`fields`).
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -291,7 +333,7 @@ pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
         .max_content_height(560)
         .child(&column)
         .build();
-    let popover = gtk::Popover::builder().child(&scrolled).position(gtk::PositionType::Right).build();
+    let popover = gtk::Popover::builder().child(&scrolled).position(gtk::PositionType::Right).autohide(autohide).build();
     popover.set_parent(at);
     window.set_editing(true);
     {
@@ -324,6 +366,7 @@ pub fn show(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
     if let Some(focus) = focus {
         focus.grab_focus();
     }
+    popover
 }
 
 /// A change to an event's fields, waiting for the popover to close.

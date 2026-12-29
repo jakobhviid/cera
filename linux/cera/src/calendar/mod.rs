@@ -1834,7 +1834,7 @@ impl CalendarWindow {
                         waiting.take();
                         drop(waiting);
                         button.grab_focus();
-                        popover::show(&this, &item, button);
+                        popover::show_unasked(&this, &item, button);
                     }
                     glib::ControlFlow::Break
                 });

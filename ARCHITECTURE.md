@@ -1906,7 +1906,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
 - **On GNOME** (`linux/cera/src/notifications.rs`): `gio::Notification` through the application, which reaches GNOME
   Shell's `org.gtk.Notifications` outside a sandbox and the Notification portal inside one; one task per open account
   on the runtime follows its two notifiers. A click opens the message in Mail or the event's popover in Calendar
-  (the invitation's too, as its home is the calendar); Reply opens a reply in a window of its own; Archive, Mark as
+  (the invitation's too, as its home is the calendar). That popover, as one Go To or the tray opens, asks the
+  compositor for no grab (`popover::show_unasked`) and closes itself at Escape or a click elsewhere in the window: a
+  popover that closes at a click outside needs a grab, which on Wayland needs the app's own last input, and after a
+  click on the Shell's banner Cera has none, so the Shell closed it at once (seen on the lab VM, 2026-12-29). Reply opens a reply in a window of its own; Archive, Mark as
   Read, Snooze and the answers work with no window. Reminders go at high priority, not the portal's alarm-clock
   category; Join is offered as the tray offers it, from ten minutes before the event until its end. An account that
   must sign in again says so once, with Sign In…. The lock screen: GNOME Shell shows a notification's words there only
