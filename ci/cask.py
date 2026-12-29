@@ -55,13 +55,10 @@ cask "{token}" do
     artifact "cera/60-cera.conf",
              target: "#{{Dir.home}}/.config/environment.d/60-cera.conf"
 
-    # Why the prefix's path: the Caskroom's folder is one version's, and goes at the next upgrade. The launcher's
-    # actions (`Exec=cera --calendar`) take it too, each keeping its option, and the entry's own keeps its `%U` (the
-    # links and files the desktop opens with Cera).
+    # Why the prefix's path: the Caskroom's folder is one version's, and goes at the next upgrade. Every `Exec`
+    # begins `cera --` and keeps its option: the entry's own (`cera --mail %U`, with the links and files the desktop
+    # opens with Cera) and the launcher's actions (`cera --calendar`).
     preflight_steps do
-      inreplace "cera/share/applications/dev.hviid.Cera.desktop",
-                /^Exec=cera %U$/,
-                "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera %U"
       inreplace "cera/share/applications/dev.hviid.Cera.desktop",
                 /^Exec=cera --/,
                 "Exec={{{{HOMEBREW_PREFIX}}}}/bin/cera --"

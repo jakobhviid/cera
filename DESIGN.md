@@ -2335,7 +2335,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    the dock's three icons make the windows visible. The Mac has three Dock icons too, one per app
    (`docs/design/mac-process-model.md`), and decides its switcher with the Mac windows. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
    New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
-   `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the categories (Network, Email, Calendar,
+   `--mail`, `--calendar`, `--contacts`; Mail's launcher runs `cera --mail %U` and so opens Mail whatever else shows, and a
+   file or link handed to it opens where it belongs, an `.ics` in Calendar alone), and the categories (Network, Email, Calendar,
    ContactManagement) say it is more than a mail app. **The main entry is "Cera Mail"** (maintainer, 2026-12-28; generic
    name "Mail", comment "Proton Mail (unofficial)"), the name of the window it shows and in line with "Cera Calendar" and
    "Cera Contacts"; "Cera" stays findable by the keywords (`cera`, `proton`, on all three entries), and the AppStream
@@ -2444,7 +2445,10 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   - **Built on GNOME:** the StatusNotifierItem and its menu (`cera_linux::tray`, `cera_core::tray`), Run in Background
     (on by default: the application holds itself, so closing the last window leaves Cera running; off, closing it
     quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in
-    General; Quit Cera in each window's main menu (Ctrl+Q); launching Cera again raises the window last used; where no
+    General; Quit Cera in each window's main menu (Ctrl+Q); launching Cera again (Mail's launcher, or `cera` alone) raises
+    the last used of Mail's windows (Mail's, a message's own, a composer), and opens Mail where only Calendar or Contacts
+    shows (maintainer's report, 2026-12-29: Mail's launcher only raised Calendar); Calendar's and Contacts' launchers raise
+    theirs; where no
     tray shows the icon, the first close that leaves Cera running posts "Cera is still running" once, ever, with
     Quit Cera, and the desktop's own way back is the app grid. The desktop file's actions are built (2026-12-28): New Message, New Event, New
     Contact, Mail, Calendar and Contacts, in that order.
@@ -2825,8 +2829,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Top Bar (Cera's own; the Tray rows), Open at Login, Unread Count and Colour Icon; Notifications holds what
   "Notifications" above says (built 2026-12-27), with **Window at Launch** (Launch, first on the page: Mail, the
   default, Calendar or Contacts, the window a plain start opens when no window was open at quit; the windows open at
-  quit open again first ("The three windows"); a start at login opens none, and starting Cera again raises the
-  window last used; Cera's own); **Appearance** holds **Style** and App Icon ("The icon", built 2026-12-28; App
+  quit open again first ("The three windows"); a start at login opens none, and starting Cera again raises Mail's
+  window last used, or opens Mail where only Calendar or Contacts shows; Cera's own); **Appearance** holds **Style** and App Icon ("The icon", built 2026-12-28; App
   Icon is left out of a Flatpak, which shows Style alone). **Style** (built 2026-12-29, maintainer, 2026-12-29) is
   Follow System, Light or Dark, three small pictures of a window side by side with their names under them, as GNOME's
   Settings and apps (Text Editor's style switcher) offer it: Follow System is a light window with its lower right half

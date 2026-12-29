@@ -40,7 +40,7 @@ Linux app's process owns (maintainer, 2026-12-29; [docs/design/mac-process-model
   Services) over a socket in their App Group's container, holding no session (docs/design/mac-process-model.md). On
   GNOME each of the three is an app of its own to
   the desktop: `Cera Mail`
-  (`dev.hviid.Cera.desktop`), `Cera Calendar` and `Cera Contacts` (`dev.hviid.Cera.Calendar.desktop` and
+  (`dev.hviid.Cera.desktop`, `Exec` `cera --mail %U`), `Cera Calendar` and `Cera Contacts` (`dev.hviid.Cera.Calendar.desktop` and
   `.Contacts.desktop`, `Exec` `cera --calendar` and `--contacts`, no `StartupWMClass`), each with its own dock icon,
   running dot and pin, and its own entry in Alt+Tab. Still one process: a second is never started, the first one's
   `HANDLES_COMMAND_LINE` takes the argument, and each Calendar or Contacts window tells the desktop it is its launcher's
@@ -2299,21 +2299,32 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   are command-line options of the one program (`cera --mail`, `--calendar`, `--contacts`, `--new-message`, `--new-event`,
   `--new-contact`, each the action of that name, and `--go-to`, Go To from anywhere, for a shortcut of one's own): the application has `HANDLES_COMMAND_LINE`, so a second
   `cera --calendar` is forwarded to the running one, with the launch's activation token, and ends; a cold start does
-  it itself. `DBusActivatable` stays false (no D-Bus service file to install in a tarball); the `Exec` lines do it all. An action that opens a window and then acts in it, the
+  it itself. **Each launcher names its window,** Mail's too (`cera --mail %U`): a command line that names none comes to
+  the running Cera as a bare activation, which raises the window GTK last saw focused, and with Calendar's window in
+  front Mail's launcher only raised Calendar again (the maintainer's report on 2.3.0, 2026-12-29; reproduced on the
+  GNOME VM by the Shell's own launch: Mail's app was not running in the Shell's eyes, since Calendar's window is its
+  own app, so the Shell ran Mail's `Exec`, and Cera raised Calendar). What a command line asks is one pure function,
+  `application::steps`, tested: each option its action; `--mail` beside links or files left out, so an `.ics` opened
+  through Mail's entry shows Calendar's Import… alone; nothing asked, the activation. A bare activation
+  (`application::bare`, tested; `cera` alone, or an entry from before) belongs to Mail's app as the desktop draws it:
+  it raises the last used of Mail's windows that shows (Mail's, a message's own, a composer, Preferences), opens
+  Mail where only Calendar's or Contacts' shows, and with no window at all starts as a first start does.
+  `DBusActivatable` stays false (no D-Bus service file to install in a tarball); the `Exec` lines do it all. An action that opens a window and then acts in it, the
   tray's items and these options alike, goes through one function, `application::when_open`: at once when the window
   has shown what the core has, else when it says so (`application::ready`, called as its accounts are open and its
   calendars or contacts listed, so no timer polls), and dropped when it shows no account and the action needs one
   or when the window closes first. Asked for
   first, Calendar opens Mail's window too, which opens the core, as Contacts does. The Homebrew cask rewrites every
   `Exec=` line to the prefix's path, an action's keeping its option and the entry's its `%U` (`ci/cask.py`; the
-  tarball's script checks both shapes). **Flatpak impact:** none: Flatpak rewrites each `Exec` of the file, actions
-  included, to `flatpak run` with the option or the `%U`, and the one instance is the app's own bus name; the file's
+  tarball's script checks the shape, `cera --OPTION` with Mail's `%U`). **Flatpak impact:** none: Flatpak rewrites each `Exec` of the file, actions
+  included, to `flatpak run` with the option and the `%U` (`--mail %U` becomes `flatpak run … dev.hviid.Cera --mail
+  @@u %U @@`, the option kept before the files), and the one instance is the app's own bus name; the file's
   `MimeType=` is exported with it, so the sandbox needs no permission for being the default app, and the links and files
   it is handed come as paths in the portal's document folder or `file:` URIs it can read, which Import… and Contacts'
   import already read through GIO. `DBusActivatable=true` would need the exported D-Bus service file and gives
   nothing here.
 - **Opening from outside** (built on GNOME, 2026-12-28; the shape is shared, `cera_core::outside`). The desktop file
-  says `Exec=cera %U` and `MimeType=` `x-scheme-handler/mailto`, `webcal`, `webcals`, `text/calendar`, `text/vcard`
+  says `Exec=cera --mail %U` and `MimeType=` `x-scheme-handler/mailto`, `webcal`, `webcals`, `text/calendar`, `text/vcard`
   and `text/x-vcard`, and the AppStream file `provides` the same: so Cera is among the choices of the desktop's
   Default Apps, which is the whole of "offering to be the default" (Cera never sets itself, nor asks). Whatever
   arrives (a link or a path or `file:` URI as an argument of the command line, from a click in a browser, Files, a drop

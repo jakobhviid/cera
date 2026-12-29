@@ -341,6 +341,79 @@ const OPTIONS: [(&str, &str); 6] = [
     ("new-contact", "Make a new contact"),
 ];
 
+/// One thing a command line asks, in the order it is done (`steps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// `--background`, a start at login: nothing else is done.
+    Background,
+    /// `--go-to`.
+    GoTo,
+    /// One of `OPTIONS`, the application's action of that name.
+    Action(&'static str),
+    /// The links and files handed to Cera to open (`open_from_outside`).
+    Outside,
+    /// Nothing asked: the application's activation (`bare`).
+    Bare,
+}
+
+/// What a command line asks, given which options it has and whether it hands Cera anything to open. Mail's launcher
+/// runs `cera --mail %U`: what it hands Cera opens in the window it belongs to (an `.ics` in Calendar, a `mailto:` link
+/// in a composer of Mail's), so `--mail` beside it is not a window of its own; alone, it opens or raises Mail.
+fn steps(has: impl Fn(&str) -> bool, outside: bool) -> Vec<Step> {
+    if has("background") {
+        return vec![Step::Background];
+    }
+    let mut steps = Vec::new();
+    if has("go-to") {
+        steps.push(Step::GoTo);
+    }
+    for (name, _) in OPTIONS {
+        if has(name) && !(name == "mail" && outside) {
+            steps.push(Step::Action(name));
+        }
+    }
+    if outside {
+        steps.push(Step::Outside);
+    }
+    if steps.is_empty() {
+        steps.push(Step::Bare);
+    }
+    steps
+}
+
+/// What a start with nothing asked does in a running Cera.
+#[derive(Debug, PartialEq, Eq)]
+enum Bare {
+    /// The window at this place in the application's list is raised.
+    Raise(usize),
+    /// The Mail window opens (or shows, made hidden).
+    OpenMail,
+    /// As a first start: the windows open at quit, else Window at Launch.
+    AtStart,
+}
+
+/// What `cera` alone does, given the application's windows most recently used first (GTK's order), each as whether it
+/// shows and whether it is Mail's app (not the Calendar or Contacts window, each an app of its own: `dock`): the
+/// last used window of Mail's app that shows is raised; with only Calendar's or Contacts' showing, Mail opens; with no
+/// window at all, Cera starts as a first start does. A Mail window made hidden (a start at login, or the one that opens
+/// the core behind Calendar) does not show: opening Mail shows it.
+fn bare(windows: &[(bool, bool)]) -> Bare {
+    if windows.is_empty() {
+        return Bare::AtStart;
+    }
+    match windows.iter().position(|(shows, mails)| *shows && *mails) {
+        Some(at) => Bare::Raise(at),
+        None => Bare::OpenMail,
+    }
+}
+
+/// The Calendar or Contacts window: each its own app for the desktop (`dock`), with its own launcher.
+fn is_own_app(held: &Held, window: &gtk::Window) -> bool {
+    let calendar = held.calendar.borrow().as_ref().is_some_and(|calendar| calendar.window().upcast_ref::<gtk::Window>() == window);
+    let contacts = held.contacts.borrow().as_ref().is_some_and(|contacts| contacts.window().upcast_ref::<gtk::Window>() == window);
+    calendar || contacts
+}
+
 /// Ended by a signal (the session's end, `kill`, Ctrl+C), Cera quits as from its menu, so its shutdown runs. GLib's
 /// `g_unix_signal_add` calls back on the main loop; glib 0.22 left its wrapper to a crate of its own, so it is declared
 /// here.
@@ -390,40 +463,34 @@ pub fn run() -> glib::ExitCode {
         let held = Rc::clone(&held);
         move |app, line| {
         let options = line.options_dict();
-        if options.contains("background") {
-            // At a login: the Mail window is made and kept hidden, which opens the core and starts the icon; with Run in
-            // Background off nothing would keep Cera running with no window, so it opens as ever. Cera already
-            // running has nothing to do.
-            if app.windows().is_empty() {
-                crate::window_state::none_open();
-                if crate::settings::get().run_in_background {
-                    present_mail_with(app, &held, false);
-                } else {
-                    app.activate();
-                }
-            }
-            return glib::ExitCode::SUCCESS;
-        }
-        let mut asked = false;
-        if options.contains("go-to") {
-            go_to_anywhere();
-            asked = true;
-        }
-        for (name, _) in OPTIONS {
-            if options.contains(name) {
-                gio::prelude::ActionGroupExt::activate_action(app, name, None);
-                asked = true;
-            }
-        }
-        // What the desktop hands Cera to open (`Exec=cera %U`): a `mailto:` or `webcal:` link, an `.ics` or a `.vcf`.
+        // What the desktop hands Cera to open (`Exec=cera --mail %U`): a `mailto:` or `webcal:` link, an `.ics` or a `.vcf`.
         let arguments: Vec<String> = line.arguments().iter().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
         let launch = cera_core::outside::launch(arguments.iter().map(String::as_str));
-        if !launch.is_none() {
-            open_from_outside(app, &held, line, launch);
-            asked = true;
-        }
-        if !asked {
-            app.activate();
+        let mut launch = Some(launch).filter(|launch| !launch.is_none());
+        for step in steps(|name| options.contains(name), launch.is_some()) {
+            match step {
+                Step::Background => {
+                    // At a login: the Mail window is made and kept hidden, which opens the core and starts the icon;
+                    // with Run in Background off nothing would keep Cera running with no window, so it opens as
+                    // ever. Cera already running has nothing to do.
+                    if app.windows().is_empty() {
+                        crate::window_state::none_open();
+                        if crate::settings::get().run_in_background {
+                            present_mail_with(app, &held, false);
+                        } else {
+                            app.activate();
+                        }
+                    }
+                }
+                Step::GoTo => go_to_anywhere(),
+                Step::Action(name) => gio::prelude::ActionGroupExt::activate_action(app, name, None),
+                Step::Outside => {
+                    if let Some(launch) = launch.take() {
+                        open_from_outside(app, &held, line, launch);
+                    }
+                }
+                Step::Bare => app.activate(),
+            }
         }
         glib::ExitCode::SUCCESS
         }
@@ -511,17 +578,22 @@ pub fn run() -> glib::ExitCode {
     add_tray_actions(&app, &held);
     add_notification_actions(&app, &held);
     app.connect_activate(move |app| {
-        // Launching Cera again raises the window last used (DESIGN.md, "The tray and the menu bar item"); with none open,
-        // the Mail window.
-        match app.active_window().or_else(|| app.windows().last().cloned()) {
-            Some(window) => {
-                window.present();
+        // Cera started with nothing asked (`cera` alone; Mail's launcher names Mail): Mail's app, as the desktop draws
+        // it (`dock`), raises its window last used, and opens the Mail window where none of its windows shows, so a
+        // start beside a Calendar or Contacts window shows Mail and never only raises that other window (DESIGN.md,
+        // "The three windows").
+        let windows: Vec<gtk::Window> = app.windows();
+        let seen: Vec<(bool, bool)> = windows.iter().map(|window| (window.is_visible(), !is_own_app(&held, window))).collect();
+        match bare(&seen) {
+            Bare::Raise(at) => {
+                windows[at].present();
                 // The Mail window made hidden by a start at login, shown now, is open.
                 note_open(&held);
             }
+            Bare::OpenMail => present_mail(app, &held),
             // The windows open when Cera quit are open again; with none (a first run, or every window closed),
             // Window at Launch (Preferences, General): Mail unless the person chose another (`cera_core::windows`).
-            None => {
+            Bare::AtStart => {
                 for kind in crate::window_state::get().at_start(crate::settings::get().launch_window) {
                     match kind {
                         Kind::Mail => present_mail(app, &held),
@@ -1119,5 +1191,36 @@ mod tests {
         assert_eq!(front([false, false, false], [false, true, true]), Some(Opens::Calendar), "Mail closed");
         assert_eq!(front([false, false, false], [false, false, true]), Some(Opens::Contacts), "only Contacts is open");
         assert_eq!(front([false, false, false], [false, false, false]), None, "no window to say it in");
+    }
+
+    /// A command line's routing: Mail's launcher (`cera --mail %U`) opens Mail, or only what it hands Cera where it
+    /// hands any; each other option its own window; nothing asked, the activation.
+    #[test]
+    fn a_command_line_asks_for_its_window() {
+        let with = |options: &'static [&'static str]| move |name: &str| options.contains(&name);
+        assert_eq!(steps(with(&["mail"]), false), [Step::Action("mail")], "Mail's launcher, clicked");
+        assert_eq!(steps(with(&["mail"]), true), [Step::Outside], "a file or link through Mail's launcher opens where it belongs");
+        assert_eq!(steps(with(&["calendar"]), false), [Step::Action("calendar")]);
+        assert_eq!(steps(with(&["contacts"]), false), [Step::Action("contacts")]);
+        assert_eq!(steps(with(&["new-event"]), false), [Step::Action("new-event")]);
+        assert_eq!(steps(with(&["calendar", "mail"]), false), [Step::Action("mail"), Step::Action("calendar")], "both asked, both open");
+        assert_eq!(steps(with(&["calendar"]), true), [Step::Action("calendar"), Step::Outside]);
+        assert_eq!(steps(with(&[]), true), [Step::Outside], "`cera %U` of an older entry, with a link");
+        assert_eq!(steps(with(&[]), false), [Step::Bare], "`cera` alone");
+        assert_eq!(steps(with(&["go-to"]), false), [Step::GoTo]);
+        assert_eq!(steps(with(&["background", "mail"]), true), [Step::Background], "a login's start does nothing else");
+    }
+
+    /// `cera` alone in a running Cera: Mail's app raises its window last used, and Mail opens where only Calendar's or
+    /// Contacts' window shows (the report of 2026-12-29: Calendar, then Mail's launcher, raised Calendar again).
+    #[test]
+    fn cera_alone_shows_mail() {
+        // (shows, Mail's app), most recently used first.
+        assert_eq!(bare(&[(true, false), (false, true)]), Bare::OpenMail, "Calendar in use, Mail made hidden behind it");
+        assert_eq!(bare(&[(true, false), (true, false)]), Bare::OpenMail, "Calendar and Contacts only");
+        assert_eq!(bare(&[(true, false), (true, true)]), Bare::Raise(1), "Mail shows behind Calendar: Mail comes forward");
+        assert_eq!(bare(&[(true, true), (true, true)]), Bare::Raise(0), "a composer last used, before Mail");
+        assert_eq!(bare(&[(false, true)]), Bare::OpenMail, "Mail made hidden at login, shown now");
+        assert_eq!(bare(&[]), Bare::AtStart, "no window: as a first start");
     }
 }
