@@ -275,12 +275,20 @@ maintainer says; each with where it is and how it shows):
   message's own actions, in the one order, acting on it alone (Move to Trash with Undo, as for a conversation); the
   conversation stays when other messages remain. Built with the viewer's next package (wave 3, with the background
   switch, which adds to the same menu).
-- **The right click's order, to settle with the maintainer** (asked 2026-12-29, with a screenshot). The one order
-  (DESIGN.md, "One list, everywhere") puts Mark and Star, then Snooze alone, then Move to and Label As, then Archive,
-  Trash and Spam, while the reading header's groups are Reply | Archive, Trash | Move to, Label As, Snooze. Proposed:
-  Open in New Window | Reply, Reply All, Forward, Forward as Attachment | Mark as Unread, Star | Archive, Move to
-  Trash, Move to Spam | Move to…, Label As…, Snooze… | New Event from Message… | Block Sender…, Report Phishing…,
-  Unsubscribe; so the menu, Go To and the header share one order, triage before filing. Waits for the maintainer.
+- **Menus ordered for a menu: the frequent first, the destructive last (SETTLED, maintainer, 2026-12-29).** A
+  context menu opens at the pointer, so its top costs least and its bottom most: what is done most goes first, and
+  what destroys goes last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird
+  do. Two exits that answer one question ("done with this") sit together at the end. A message's right click (and the
+  one order of `cera_core::commands`, which the conversation's "…" menu and Go To's ties follow):
+  Open in New Window | Reply, Reply All, Forward, Forward as Attachment | Mark as Unread, Star | Move to…, Label As…,
+  Snooze… | New Event from Message… | Move to Spam, Block Sender…, Report Phishing…, Unsubscribe | Archive, Move to
+  Trash (Delete Forever… last of all, in Trash and Spam). Move to Spam goes with the sender's actions ("I do not want
+  this sender"), not between Archive and Trash. The reading header keeps its order (Reply | Archive, Trash | Move to,
+  Label As, Snooze): a toolbar is read left to right, the most used first; the groups are the same.
+  **Every other right click in Cera by the same logic** (maintainer, 2026-12-29): the list's rows, a folder's and a
+  label's, an account's, a calendar's, an event's, a contact's and a group's, an attachment's, a person's token and
+  popover, the tray's: frequent first, related actions grouped, destructive last in their own group. DESIGN.md's
+  "One list, everywhere" and each window's menu rewritten to it; the table's tests to the new order.
 - **A message is marked read as it is passed over.** Done (Settings frame): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays). To check with the viewer's timer (`conversation.rs` `mark_read`): that a message passed over within the
@@ -319,6 +327,8 @@ Each package is gated and merged alone; a beta after each wave.
   - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
+- *Menus* (Opus, before the viewer's next package, which adds a message's own actions to its "…" menu): the one
+    order and every right click by the settled rule. `cera_core::commands`, the menus' builders in each window.
 - **Wave 3** (2 agents):
   - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
     menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).
