@@ -2708,7 +2708,11 @@ modifier, and Go To finds each by name.
 ### Moving between the areas (maintainer, 2026-12-29)
 
 **Tab and Shift+Tab move between a window's areas, the arrows pick inside one, and Return acts.** No F-keys: on
-laptops and Macs they are media keys. The same on GNOME and the Mac (the Mac's focus sections), in all three windows.
+laptops and Macs they are media keys. **Tab stops only at the areas,** never at the header's buttons (New Message, the
+search button, the toolbar's actions): those are reached by their keys and Go To, so Tab from the sidebar goes
+straight to the list and from the list straight to the message. **A window opens with the focus in its list** (Mail's
+messages, Contacts' contacts, Calendar's grid), so Tab goes on to the content and Shift+Tab back to the sidebar
+(maintainer, 2026-12-29). The same on GNOME and the Mac (the Mac's focus sections), in all three windows.
 
 - **Mail:** sidebar, list, the message, round again (Shift+Tab the other way); an area hidden or folded away is
   skipped, and each keeps its place (the list its selected row). In the **sidebar** Up and Down move between the

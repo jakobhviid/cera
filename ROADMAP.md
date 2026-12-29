@@ -503,6 +503,11 @@ Decided with the maintainer on 2026-12-29: with Vox Nubis installed, Go To has a
 Vox Nubis's Go To one for Cera; the app that owns a list delivers it and the other draws it. DESIGN.md, "The family's
 apps in Go To", and docs/design/goto-apps.md have the design. Direct integration, no standard. Nothing is built, and
 no package is cut: the orchestrator plans it with Vox Nubis's side (its ROADMAP.md, "Go To across the family's apps").
+**Who builds it (maintainer, 2026-12-29):** Cera's orchestrator, given one Vox Nubis workspace through Paseo for
+this work alone, so the two sides' packages, merges and fixes are planned and run together, each in its own repository
+and by its own rules. Linux first; the Mac once Cera is mature there.
+**It is 3.0** (maintainer, 2026-12-29: a scope addition; 2.x is expected to be short lived): its first commit on
+develop is marked breaking (`feat!:`), so `ci/version.sh` gives 3.0.0, and nothing of it ships in a 2.x release.
 
 - **To build, in order:**
   1. The messages crate and its file of example messages, in Vox Nubis beside `quickpick` (MIT), copied into Cera
