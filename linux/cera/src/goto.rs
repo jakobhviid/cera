@@ -266,11 +266,31 @@ impl RowList {
         self.view.connect_activate(move |_, at| activated(at));
     }
 
+    /// Whether `key` is one of rule 1's keys that move the highlight, with no modifier.
+    pub fn is_step(key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+        modifiers.is_empty()
+            && matches!(
+                key,
+                gdk::Key::Down
+                    | gdk::Key::KP_Down
+                    | gdk::Key::Up
+                    | gdk::Key::KP_Up
+                    | gdk::Key::Page_Down
+                    | gdk::Key::KP_Page_Down
+                    | gdk::Key::Page_Up
+                    | gdk::Key::KP_Page_Up
+                    | gdk::Key::Home
+                    | gdk::Key::KP_Home
+                    | gdk::Key::End
+                    | gdk::Key::KP_End
+            )
+    }
+
     /// Moves the highlight for one of rule 1's keys (↑, ↓, Page Up, Page Down, Home, End, with no modifier); false
     /// for any other key, which the field keeps.
     pub fn step(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
         let count = self.selection.n_items();
-        if count == 0 || !modifiers.is_empty() {
+        if count == 0 || !Self::is_step(key, modifiers) {
             return false;
         }
         let at = self.selection.selected().min(count - 1);
@@ -530,11 +550,31 @@ impl GoTo {
         // window losing the focus as it closed, and the wait below, each closed it again, and Preferences went).
         let closed = Rc::new(std::cell::Cell::new(false));
         let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(levels.into_iter().map(Open::new).collect()));
+        // The text the rows were filled for. GTK says the field changed (`search-changed`) only once typing has rested
+        // 150 ms, while Return acts at once: a Return in between would act on the rows of what was typed before (at
+        // first the empty field's top row). So every key that acts on the highlight first brings the rows up to the
+        // field's text ([`catch_up`]), and the late `search-changed` for text already shown leaves the rows, and the
+        // highlight, where they are (rule 7).
+        let filled_for: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let fill = {
-            let (levels, list) = (Rc::clone(&levels), list.clone());
-            move |text: &str| list.set(levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default())
+            let (levels, list, filled_for) = (Rc::clone(&levels), list.clone(), Rc::clone(&filled_for));
+            move |text: &str| {
+                filled_for.replace(text.to_owned());
+                list.set(levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default())
+            }
         };
         let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
+        // The rows brought up to the field's text where they are behind it: what the screen shows the next key acting on.
+        let catch_up = {
+            let (entry, filled_for, fill) = (entry.clone(), Rc::clone(&filled_for), Rc::clone(&fill));
+            move || {
+                let text = entry.text();
+                if *filled_for.borrow() != text.as_str() {
+                    fill(&text);
+                }
+            }
+        };
+        let catch_up: Rc<dyn Fn()> = Rc::new(catch_up);
         // Shows the top level: its words, its header, and the back button below the first.
         let dress = {
             let (levels, entry, shell, back, header, name, address, slot, scrolled) = (
@@ -669,12 +709,15 @@ impl GoTo {
             }
         };
         {
-            let fill = Rc::clone(&fill);
-            entry.connect_search_changed(move |entry| fill(&entry.text()));
+            let catch_up = Rc::clone(&catch_up);
+            entry.connect_search_changed(move |_| catch_up());
         }
         {
-            let (choose, list) = (choose.clone(), list.clone());
-            entry.connect_activate(move |_| choose(list.highlighted()));
+            let (choose, list, catch_up) = (choose.clone(), list.clone(), Rc::clone(&catch_up));
+            entry.connect_activate(move |_| {
+                catch_up();
+                choose(list.highlighted());
+            });
         }
         {
             list.connect_activate(choose.clone());
@@ -691,7 +734,8 @@ impl GoTo {
         // The keys that move the highlight while the focus stays in the field, and Backspace in the empty field.
         let keys = gtk::EventControllerKey::new();
         {
-            let (list, levels, entry, go_back, shell) = (list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back), shell.clone());
+            let (list, levels, entry, go_back, shell, catch_up) =
+                (list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back), shell.clone(), Rc::clone(&catch_up));
             keys.connect_key_pressed(move |_, key, _, modifiers| {
                 // The keys that open, switch or close the list do not act on a row and stay (rule 1): Ctrl+K closes,
                 // Ctrl+Shift+K hands the text to the window's search field. The window's own shortcuts do not reach
@@ -717,6 +761,10 @@ impl GoTo {
                 {
                     go_back();
                     return glib::Propagation::Stop;
+                }
+                // The highlight moves in the rows of what the field shows, never in those of the text before.
+                if RowList::is_step(key, modifiers) {
+                    catch_up();
                 }
                 if list.step(key, modifiers) { glib::Propagation::Stop } else { glib::Propagation::Proceed }
             });
@@ -1025,6 +1073,61 @@ mod tests {
         // Without anything in view, the list is as it always was.
         let plain = Open::new(level(vec![Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"), Row::new("cmd:reply", RowKind::Command, "Reply")], crate::one_list::BEFORE));
         assert_eq!(ids(&plain.rows("")), ["place:inbox", "cmd:reply"]);
+    }
+
+    fn spin(for_ms: u64) {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(for_ms);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Return pressed at once after typing acts on the typed text's top row, never on the rows of the text before
+    /// (the field says it changed only once typing rests): on the VM "next message" and a quick Return moved the open
+    /// conversation to Trash, the empty field's top row. Waited for, the late word of the change moves nothing.
+    #[test]
+    fn return_at_once_acts_on_what_was_typed() {
+        crate::gtk_test::run("return_at_once_acts_on_what_was_typed", || {
+            let window = gtk::Window::new();
+            window.present();
+            let acted: Rc<RefCell<Vec<String>>> = Rc::default();
+            let level = || {
+                let acted = Rc::clone(&acted);
+                let mut level = level(
+                    vec![
+                        Row::new("cmd:trash", RowKind::Command, "Move to Trash").in_view(),
+                        Row::new("cmd:next", RowKind::Command, "Next Message"),
+                        Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"),
+                    ],
+                    crate::one_list::BEFORE,
+                );
+                level.act = Rc::new(move |row, _| {
+                    acted.borrow_mut().push(row.id.clone());
+                    None
+                });
+                level
+            };
+            let goto = GoTo::new();
+            let entry = || goto.showing.borrow().as_ref().map(|showing| showing.entry.clone()).expect("Go To shows");
+
+            goto.open(&window, level(), "");
+            spin(50);
+            entry().set_text("next message");
+            entry().emit_by_name::<()>("activate", &[]);
+            spin(300);
+            assert_eq!(*acted.borrow(), ["cmd:next"], "the typed text's top row, not the empty field's");
+
+            // Typed and left to rest, the rows are the text's already, and Return does the same.
+            goto.open(&window, level(), "");
+            spin(50);
+            entry().set_text("inbox");
+            spin(300);
+            entry().emit_by_name::<()>("activate", &[]);
+            spin(100);
+            assert_eq!(acted.borrow().last().map(String::as_str), Some("place:inbox"));
+            window.destroy();
+        });
     }
 
     /// A level with a person's card asks for room for all its rows: each at least Adwaita's 36 high and 2 apart, a

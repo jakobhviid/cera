@@ -3147,7 +3147,10 @@ what Enter will do, without remembering anything done earlier in the list?**
    form with a token field, completed by the same engine.
 7. **Rows hold still.** What is searched is gathered as the list opens and ordered only by what is typed and what is
    learned; nothing that arrives later moves a row under the highlight. The first row is highlighted from the start,
-   also before anything is typed, where the most used show.
+   also before anything is typed, where the most used show. Enter and the keys that move the highlight act on the
+   rows of the text in the field: typed faster than the list follows (GNOME's field says it changed only once typing
+   rests), the rows are brought up to the text first, so a quick Return never acts on the rows of what was typed
+   before.
 8. **A typed value shows what it was read as before Enter:** "friday 9" gives "Snooze Until Friday 1 January, 09:00";
    text that cannot be read gives no row. Nothing acts on a guess the person cannot see.
 9. **A creation row** ("New Folder “Recipts”", "New Label “…”") shows only when nothing matches the text exactly,

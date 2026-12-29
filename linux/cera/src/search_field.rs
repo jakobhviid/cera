@@ -284,6 +284,8 @@ impl SearchField {
 
     fn connect(&self) {
         let inner = &self.inner;
+        // The rows follow every change at once (`changed`, not the field's late `search-changed`), so Return always
+        // acts on the rows of the text in the field (DESIGN.md, "What Go To is for, and its rules", 7).
         {
             let field = self.clone();
             inner.entry.connect_changed(move |_| field.changed());
