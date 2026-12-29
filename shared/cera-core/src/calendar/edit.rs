@@ -156,6 +156,18 @@ const ENCRYPTED_AND_SIGNED: u8 = 3;
 /// The web calendar's `DEFAULT_ATTENDEE_PERMISSIONS` (see the event).
 const PERMISSIONS: u8 = 1;
 
+/// `exdates` one value to a line, as the web calendar writes them (`vcalParse.ts`) and the import does
+/// (`cera_calendar::import`): Proton refuses a line of several date-times ("Date-time must be localized").
+fn one_to_a_line(exdates: &[ical::ExDate]) -> Vec<ical::ExDate> {
+    exdates
+        .iter()
+        .flat_map(|exdate| match exdate {
+            ical::ExDate::Dates(dates) => dates.iter().map(|date| ical::ExDate::Dates(vec![*date])).collect::<Vec<_>>(),
+            ical::ExDate::DateTimes(form, times) => times.iter().map(|time| ical::ExDate::DateTimes(form.clone(), vec![*time])).collect(),
+        })
+        .collect()
+}
+
 impl OpenAccount {
     /// Creates an event in the calendar `calendar_id`, with the calendar's default notifications, and gives its ID.
     pub async fn create_event(&self, calendar_id: &str, fields: &EventFields) -> Result<String, MailError> {
@@ -180,7 +192,7 @@ impl OpenAccount {
             event.sequence = Some(ical::Sequence::from(0));
             written(&mut event, fields)?;
             if fields.repeat.is_some() {
-                event.exdates = exdates.to_vec();
+                event.exdates = one_to_a_line(exdates);
             }
             if !fields.attendees.is_empty() {
                 return self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields).await;

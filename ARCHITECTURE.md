@@ -1727,7 +1727,11 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   retrying one costs nothing). For an event the check and the write are made under the account's edit lock
   (`OpenAccount::editing`), which the window's own edits take too (`update_event`, `delete_event`, `move_event`, the
   occurrence edits, an answer, a reply applied), so the window's edit and a client's cannot come between each other's
-  read and write. A change made on another device and not yet in the store can be overwritten, as it can from the
+  read and write. The sync of calendars from the system does not take it: it writes through the import's sender and
+  the edit path's `sync_answer`, not these edits, only to events with its own mark, and its run of up to thousands of
+  events, paced over minutes, would hold every edit of the window's that long; it plans from the store's
+  `ModifyTime`s, so an edit to one of its copies made during a run, in the window or by a client, can be put back by
+  that run as the system's. A change made on another device and not yet in the store can be overwritten, as it can from the
   window, which edits what the store shows; the event loop keeps the store fresh, so the time in which it can happen is short. Reading the
   event fresh first would cost a request more than the window's edit, which a DAV client's edit, the person's own made
   in another app, may not. A card is checked against the store first too, then again after Contacts' own fresh read,

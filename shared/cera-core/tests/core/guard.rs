@@ -6052,7 +6052,15 @@ async fn a_dav_client_looping_writes_is_paced() {
     writes += 1;
     assert_eq!(settled_count(&fake).await - start, 1, "a new series with three dates out of it is made in one ask");
     let sent = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.last().expect("sent").body_json::<serde_json::Value>().expect("JSON");
-    assert!(sent.to_string().contains("EXDATE"), "the dates out of it are in the event made: {sent}");
+    let lines: Vec<String> = sent["Events"][0]["Event"]["SharedEventContent"]
+        .as_array()
+        .expect("parts")
+        .iter()
+        .filter_map(|part| part["Data"].as_str())
+        .flat_map(|data| data.lines().filter(|line| line.starts_with("EXDATE")).map(str::to_owned).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(lines.len(), 3, "the dates out of it are in the event made, one to a line as Proton takes them: {lines:?}");
+    assert!(lines.iter().all(|line| !line.contains(',')), "{lines:?}");
     assert!(events.kept.lock().expect("kept").values().any(|event| event["UID"] == "loop-series"));
 
     // A client writing the same item again and again, as one re-sending what it read back.
