@@ -301,6 +301,23 @@ maintainer says; each with where it is and how it shows):
   the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
 - **A website icons fill that panics stops that account's fills until a restart** (its `FILLING` entry is never
   cleared; found by the loose-ends build, 2026-12-29). To fix: the entry cleared on every way out (a guard).
+- **A calendar event has no right click** (maintainer's report, 2026-12-29). An event in the day, week, month and
+  agenda views opens its popover on a click, but the right click (and the Menu key, Shift+F10 on a focused event)
+  shows nothing, where its actions belong (Open, Edit, Duplicate, Copy, Show in Mail for an invitation, the answers
+  for an invitation, Email Attendees…, Delete… last). To build with the Menus package, by the settled rule (frequent
+  first, destructive last in its own group).
+- **The event popover's Add Proton Meet Link closes the popover** instead of waiting for the link and showing it
+  there (maintainer's report, 2026-12-29; DESIGN.md: "Add Proton Meet Link, in the form under title and place and in
+  the popover of an event the person organizes"). To fix: the popover stays, shows "Adding a Proton Meet link…", then
+  the link with Join and Remove Meet Link, as the form's group does (`calendar/meet.rs`).
+- **The event popover's Invite opens the form at its top**, not at the invitees (maintainer's report, 2026-12-29). To
+  fix: Invite opens the full form with the invitees' field in view and focused.
+- **Making and managing events, a modern overhaul (the maintainer, 2026-12-29: "for a bit later, not this wave, but
+  the next").** The whole experience of creating, editing and managing events (the popover, the quick form, the full
+  form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
+  and interaction (Fantastical, Apple Calendar, Google Calendar, Notion Calendar, GNOME Calendar, Proton's own), then
+  a design proposal in `docs/design/` for the maintainer's approval before anything is built. Planned for the wave
+  after this one.
 - **Preferences' pages in the order a person looks for them (SETTLED, maintainer, 2026-12-29).** Who, then the
   app as a whole, then each app in the windows' order, then trust, then the advanced: **Accounts, General,
   Appearance, Notifications, Mail, Calendar, Contacts, Privacy and Security, Shortcuts Outside Cera, AI Agents**,
@@ -348,7 +365,9 @@ Each package is gated and merged alone; a beta after each wave.
   - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
-- *Pictures, second round* (Opus, next): contact photos kept as web addresses, through Proton's image proxy; the
+- *Event popover fixes* (Sonnet): Add Proton Meet Link stays in the popover; Invite opens the form at the
+    invitees. `calendar/meet.rs`, the event popover. (The event's right click goes with Menus.)
+  - *Pictures, second round* (Opus, next): contact photos kept as web addresses, through Proton's image proxy; the
     viewer's person popover reading only what is kept; the icon fill's entry cleared on every way out.
     `cera_core::contacts`, `pictures.rs`, `senders.rs`, `site_icons.rs`, the popover's picture call.
   - *Preferences' order* (Sonnet, once Vivid colours has merged, which works on Appearance): the pages' order, the
@@ -362,6 +381,7 @@ Each package is gated and merged alone; a beta after each wave.
     composer view, and Discard in every composer.
     `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
 - **Wave 4** (1 agent): *Viewer V5, files and the rest*.
+- **Next wave:** *Events, a modern overhaul*: research and a design proposal first, for the maintainer's approval.
 
 ## For the maintainer to check live, with the beta
 
