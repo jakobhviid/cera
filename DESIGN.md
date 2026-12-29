@@ -130,6 +130,18 @@ maintainer.
   panel at once). The icon follows the desktop's style: the look of the style now is the one named, and it is named
   again when the style turns, while Cera runs (also with its window hidden). Go To finds each row. A look kept from
   the earlier icon (a tablet or an envelope) is no ground any more, and Ivory shows; the wax chosen is kept.
+- **Where it is a picture, not the desktop's icon: the copy cut to its bounds** (maintainer, 2026-12-29). The icons above
+  are drawn on GNOME's 128 grid and keep its empty margin, as the desktop's frame does, so in a launcher they stand
+  as GNOME's own icons stand. Shown as a picture (the website's page and the shared link's card, the release page,
+  a listing, the maintainer's software page) that margin makes the icon sit small in its square beside the family's
+  icons, which fill theirs. So `draw.py` also writes `linux/packaging/icons/picture/`: Ivory, its dot red, for each
+  launcher, cut to the drawing's own bounds (GNOME's object with its lower edge) and made square about their centre,
+  so the width of Mail's letter or the height of Calendar's page fills the picture (`dev.hviid.Cera.svg`,
+  `dev.hviid.Cera.Calendar.svg`, `dev.hviid.Cera.Contacts.svg`); and `-rounded` beside them, the Mac's rounded
+  square cut to its own edge, for a place that sits beside Mac-style icons. The soft shadow outside the bounds is
+  left out. Every picture of the icon in this repository is one of these (`site/build.py`, `site/social-preview.html`),
+  and a page that wants a shadow draws its own. They are never installed as icons: the tarball and the Flatpak carry
+  `dev.hviid.Cera.svg` on GNOME's grid, and the Mac's assets are made from the rounded drawings.
 - **The Dev build's icon:** a build run from the checkout (`dev.hviid.Cera.Dev`) draws every look with a blue dot
   (`#1c74c4`, lighter at its upper left), Red's too, whichever wax is chosen, so it is never taken for the release
   beside it and nothing is added to the drawing; Seal Wax is dimmed there and says so. Six drawings for each launcher,

@@ -26,6 +26,10 @@ writes:
                                        and Contacts' card, in every look
     dev.hviid.Cera.Dev[.Calendar|.Contacts][-<ground>][-rounded].svg   the Dev build's: the same drawings with a blue
                                        dot, which marks a build run from the checkout
+    picture/dev.hviid.Cera[.Calendar|.Contacts][-rounded].svg   the pictures: Ivory, its dot red, cut to the drawing's
+                                       own bounds and made square, for where the icon is shown as a picture and not
+                                       in the desktop's grid (the website, the release page, a listing); -rounded is
+                                       the Mac's frame, cut the same. Never installed as an icon
     dev.hviid.Cera-symbolic.svg        the letter, solid, its flap one cut line, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a red dot at the upper right, the letter
                                        cut away round it; an amber disc with an exclamation mark (both in the
@@ -97,6 +101,28 @@ DEFAULT = ("ivory", "red", "gnome")  # the maintainer's choice, 2026-12-29, on L
 # The three launchers (DESIGN.md, "Calendar and Contacts have launchers of their own"): what each holds, and its icon's
 # name, every look's file named from it.
 APPS = {"mail": "dev.hviid.Cera", "calendar": "dev.hviid.Cera.Calendar", "contacts": "dev.hviid.Cera.Contacts"}
+
+
+def picture_box(glyph, frame):
+    """The square of the 128 grid that a picture of a launcher is cut to: the drawing's own bounds (GNOME's object with
+    its lower edge, or the rounded square), made square about their centre, so the drawing fills the picture as the
+    family's other icons fill theirs. The soft shadow beyond the bounds is left out."""
+    if frame == "mac":
+        cx, cy, half = APPLE
+        return cx - half, cy - half, 2 * half
+    x, y, w, h = OBJECTS[glyph]
+    h += EDGE_DEPTH
+    side = max(w, h)
+    return x + w / 2 - side / 2, y + h / 2 - side / 2, side
+
+
+def picture(glyph, frame="gnome"):
+    """Ivory's launcher, its dot red, cut to the drawing's own bounds (`picture_box`): the same drawing as the icon,
+    with its viewBox the square it fills. The desktop's icon keeps GNOME's grid and its empty margin; a picture shown
+    outside the desktop does not."""
+    x, y, side = picture_box(glyph, frame)
+    box = f"{x:g} {y:g} {side:g} {side:g}"
+    return icon(glyph, "ivory", "red", frame).replace('viewBox="0 0 128 128"', f'viewBox="{box}"', 1)
 
 
 def squircle(cx, cy, half, n=5.0, steps=128):
@@ -434,6 +460,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for ground, wax, frame, what in FILES + DEV_FILES:
         (out / file_name(ground, wax, frame, what)).write_text(icon(what, ground, wax, frame))
+    pictures = out / "picture"
+    pictures.mkdir(exist_ok=True)
+    for what in APPS:
+        for frame in FRAMES:
+            name = file_name("ivory", "red", frame, what).replace("-ivory", "")  # Cera.svg, Cera-rounded.svg
+            (pictures / name).write_text(picture(what, frame))
     (out / "dev.hviid.Cera-symbolic.svg").write_text(symbolic_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-{badge}-symbolic.svg").write_text(symbolic_icon(badge))

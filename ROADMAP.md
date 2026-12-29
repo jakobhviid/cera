@@ -202,14 +202,16 @@ maintainer says; each with where it is and how it shows):
   are.
 - **Done (Settings frame): Preferences comes up over the window it was asked from,** at its page, built on the core's
   accounts (DESIGN.md, "Settings and Preferences").
-- **The icon looks small where it is shown outside the desktop.** The shipped icon is drawn on GNOME's 128 grid with
-  the empty margin GNOME's frame keeps, so where it is shown as a picture (the website, jakob.hviid.phd/software, the
-  release page, the tap's listing) it sits small inside its square beside the family's other icons, which fill
-  theirs as the Mac's icons do (maintainer's report, 2026-12-29). To fix, on the principle the tap applies to other
-  apps' icons (not its implementation): `linux/packaging/icons/draw.py` also writes a copy cut to the drawing's own
-  bounds (and the rounded square, which fills its frame, where it sits beside Mac-style icons), and every place that
-  shows the icon as a picture uses that; the desktop's own icon keeps GNOME's grid. Also to check in GNOME's dash
-  and app grid beside GNOME's own icons that the drawing fills the grid as theirs do.
+- **Done (fix/icon-bounds): the icon looks small where it is shown outside the desktop.** The shipped icon is drawn on
+  GNOME's 128 grid with the empty margin GNOME's frame keeps, so shown as a picture it sat small inside its square
+  beside the family's icons (maintainer's report, 2026-12-29). `draw.py` now also writes `linux/packaging/icons/picture/`
+  (Ivory cut to its bounds and made square, and `-rounded`), and the page `ci/release.sh` builds
+  (`site/build.py`) and the shared link's card use it (DESIGN.md, "The icon"); the desktop's icon is unchanged. In
+  GNOME's dash and app grid the drawing is as large as GNOME's own (Calendar's page 48 by 51 and Contacts' card 44 by
+  51 pixels in the dash, Files 44 by 56, Settings 60 by 61, the Tour's balloon 48 by 62), a little shorter than the
+  tallest of them; not redrawn. Left, outside this repository, for the maintainer: the software page's
+  `software/icons/cera.svg` is to be replaced by `picture/dev.hviid.Cera-rounded.svg` (the Software page's other
+  icons are rounded tiles that fill their squares; its card shows it at 40 pixels); the tap's README shows no icons, so nothing there.
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's

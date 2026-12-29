@@ -96,4 +96,5 @@ publish (`gh run list -R jakobhviid/homebrew-tap --limit 3`).
   fetched in `~/.cache/cera-flatpak/state/downloads`, so a retry or a copy of Vox Nubis's
   (`~/.cache/vox-nubis-flatpak/state/downloads`) gets past it.
 - **The icons** are drawn by `linux/packaging/icons/draw.py`; the tarball installs `dev.hviid.Cera.svg` and
-  `dev.hviid.Cera-symbolic.svg` alone (the other looks are for the App Icon setting, not built).
+  `dev.hviid.Cera-symbolic.svg` alone (the other looks are for the App Icon setting, not built). `picture/` (the icon cut to its bounds) is for pictures
+  of it, the website's and the card's, never installed.
