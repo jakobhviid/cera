@@ -14,7 +14,7 @@ const LEAST: i32 = 360;
 /// `child`, whose top bar is `header`, in a bin that hides `optional` (buttons packed in `header`, each also reachable
 /// another way, as from the pane's menu) while the bin is narrower than the whole bar.
 pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>) -> adw::BreakpointBin {
-    fit_by(header, optional, child, LEAST, 0)
+    fit_by(header, optional, child, LEAST, 0, false)
 }
 
 /// The least width of a message's card in the reading pane.
@@ -26,12 +26,13 @@ const NAME_ROOM: i32 = 150;
 /// A message's `head` in a bin that hides `optional` (its answer buttons, also in the head's menu) while the head
 /// is narrower than it is with them, and a name's room beside them: measured as the pane's header is.
 pub fn fit_head(head: &impl IsA<gtk::Widget>, optional: &gtk::Box) -> adw::BreakpointBin {
-    fit_by(head, optional, head, LEAST_CARD, NAME_ROOM)
+    fit_by(head, optional, head, LEAST_CARD, NAME_ROOM, true)
 }
 
 /// `child` in a bin that hides `optional` while the bin is narrower than `measured`'s least width with `optional`
-/// shown, and `room` pixels more.
-fn fit_by(measured: &impl IsA<gtk::Widget>, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, least_pane: i32, room: i32) -> adw::BreakpointBin {
+/// shown, and `room` pixels more; `tall` makes the bin as high as `measured` is (a head, among other things in a
+/// column), not the one pixel its request starts with (a pane that fills its window needs no more).
+fn fit_by(measured: &impl IsA<gtk::Widget>, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, least_pane: i32, room: i32, tall: bool) -> adw::BreakpointBin {
     let bin = adw::BreakpointBin::builder().width_request(least_pane).height_request(1).child(child).build();
     // Never applied until measured, in its window.
     let narrow = adw::Breakpoint::new(condition(0));
@@ -44,6 +45,15 @@ fn fit_by(measured: &impl IsA<gtk::Widget>, optional: &gtk::Box, child: &impl Is
         let (measured, optional, fitted) = (measured.upcast_ref::<gtk::Widget>().downgrade(), optional.clone(), bin.downgrade());
         Rc::new(move || {
             let Some(measured) = measured.upgrade() else { return };
+            // The bin is as tall as what it holds at the least width, never the one pixel its request had to be made
+            // with: a column in a scrolled window gives each child its least height once the column is taller than the
+            // view, and a head of one pixel is no head (a long message, a newsletter).
+            if tall && let Some(bin) = fitted.upgrade() {
+                let least_height = measured.measure(gtk::Orientation::Vertical, least_pane).0;
+                if bin.height_request() != least_height.max(1) {
+                    bin.set_height_request(least_height.max(1));
+                }
+            }
             if optional.is_visible() && optional.parent().is_none_or(|holder| holder.is_visible()) {
                 let (least, _, _, _) = measured.measure(gtk::Orientation::Horizontal, -1);
                 narrow.set_condition(Some(&condition(least + room)));
@@ -119,6 +129,30 @@ mod tests {
             let (least, _, _, _) = header.measure(gtk::Orientation::Horizontal, -1);
             assert!(least <= narrow.width(), "the bar fits its pane: {least} in {}", narrow.width());
             narrow.close();
+        });
+    }
+
+    /// A head in a column taller than its view keeps its height: the scrolled window gives each child its least height
+    /// then, and a head that asked for one pixel (a bin must have a request) was one pixel high, above a long message.
+    #[test]
+    fn a_head_in_a_column_taller_than_its_view_keeps_its_height() {
+        crate::gtk_test::run("a_head_in_a_column_taller_than_its_view_keeps_its_height", || {
+            let head = gtk::Box::builder().height_request(94).build();
+            head.append(&gtk::Label::new(Some("Proton")));
+            let optional = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            optional.append(&gtk::Button::with_label("Reply"));
+            head.append(&optional);
+            let bin = fit_head(&head, &optional);
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            column.append(&bin);
+            column.append(&gtk::Box::builder().height_request(900).build());
+            let viewport = gtk::Viewport::builder().child(&column).scroll_to_focus(false).build();
+            let scrolled = gtk::ScrolledWindow::builder().child(&viewport).build();
+            let window = gtk::Window::builder().default_width(600).default_height(300).child(&scrolled).build();
+            window.present();
+            spin(Duration::from_millis(400));
+            assert!(bin.height() >= 94, "the head keeps its height above a body taller than the view: {}", bin.height());
+            window.close();
         });
     }
 }
