@@ -374,8 +374,9 @@ Each package is gated and merged alone; a beta after each wave.
   - *Settings frame* (Opus): a calendar's own settings by kind, and Preferences from any window.
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
 - **Wave 2** (3 agents):
-  - *Viewer V2 and V3, memory and read state* (the viewer's agent).
-  - *Go To's rows* (Opus): richer person rows, the other kinds where rows look alike, the card's height.
+  - *Viewer V2 and V3, memory and read state, with mark read after a delay* (the viewer's agent).
+  - *Go To's rows* (Opus): richer person rows, the other kinds where rows look alike, the card's height, and what
+    is in view ranked first once its rule is settled.
     `one_list.rs`, `goto.rs`, `go_to_window.rs`, `cera_core::one_list`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
 - **Wave 3** (2 agents):
