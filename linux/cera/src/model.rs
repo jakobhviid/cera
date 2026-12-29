@@ -60,7 +60,7 @@ impl Model {
         tasks::run(
             async {
                 let paths = cera_linux::paths::paths().ok_or("Cera cannot find the home folder")?;
-                let keyring = Arc::new(cera_linux::keyring::SecretService);
+                let keyring = cera_linux::keyring::keyring();
                 let core = Core::open(&paths, keyring, Server::Proton).await.map_err(|error| error.to_string())?;
                 let core = Arc::new(core);
                 // Listening before the accounts open, so no sign-out between is missed.

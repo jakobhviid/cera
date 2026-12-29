@@ -24,14 +24,14 @@ impl LabFile {
 
     fn path(&self, name: &str) -> Result<PathBuf, KeyringError> {
         if name.is_empty() || !name.chars().all(|character| character.is_ascii_alphanumeric() || character == '-') {
-            return Err(KeyringError(format!("{name:?} is not a keyring name")));
+            return Err(KeyringError::failed(format!("{name:?} is not a keyring name")));
         }
         Ok(self.folder.join(name))
     }
 }
 
 fn error(error: std::io::Error) -> KeyringError {
-    KeyringError(error.to_string())
+    KeyringError::failed(error)
 }
 
 impl Keyring for LabFile {

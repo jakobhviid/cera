@@ -206,17 +206,46 @@ core takes an empty secret for a locked keyring (`cera_core::keyring::kept`, whi
 for a key nor for "nothing kept": handed to the SDK, the empty key failed every start with the SDK's "The length of
 the key is invalid"; taken for no key, it would make a new key over the kept one, and every store, unreadable under
 it, would be removed, signing every account out (and new DAV credentials over the kept ones would lock other apps
-out). The Mail window then says "The Keyring Is Locked" with Try Again, which opens the core again and so asks again
-(`tests/core/sign_in.rs`, `a_locked_keyring_stops_the_start_and_loses_nothing`; seen on KDE Plasma 6.8, 2026-12-29).
+out). The Mail window then says "The Keyring Is Locked" with Unlock and Try Again, which open the core again and so ask
+again (`tests/core/sign_in.rs`, `a_locked_keyring_stops_the_start_and_loses_nothing`; seen on KDE Plasma 6.8,
+2026-12-29).
+
+**No keyring call waits for ever** (2026-12-29). The core wraps the platform's keyring in `keyring::Timed` (`Core::open`
+does it for any keyring not wrapped already; Linux hands it one, `cera_linux::keyring::keyring`): each call runs on a
+thread of its own and the caller waits for it no longer than `keyring::LIMITS`, 25 s for an answer (the reply timeout
+every D-Bus client takes by default, libdbus's and GDBus's; a keyring answers in milliseconds, in a second or two when
+the bus starts it) and five minutes while the keyring's own prompt is open (`Keyring::prompt_open_since`), so a person
+typing the password is never cut off and a prompt left open (or one that never showed) still ends. Past it the call is
+an error of its own kind, `Trouble::NoAnswer` ("the keyring did not answer"), and the keyring lets go of what it waited
+on (`Keyring::let_go`: Linux drops its bus connection and ends every call under way). Every keyring error has its kind
+(`keyring::Trouble`: locked, no answer, the key missing, the key unreadable, failed), and its words begin the same way
+for each, so a window tells them apart from a message that came through the SDK as text (`Trouble::in_text`). The
+SDK's key chain holds what it loaded in memory (`ForSdk`), so after the start no request of the SDK's waits on the
+keyring ("Using the SDK"). Tested with keyrings that never answer and prompts that stay open (`keyring.rs`, and
+`a_keyring_that_never_answers_stops_the_start_in_time_and_loses_nothing` in `tests/core/sign_in.rs`).
+
+**A key missing or unreadable is never replaced over kept stores, and the way out is the person's** (2026-12-29). With
+a store kept (`sessions/` or `accounts/` holds a `.db`), a keyring that answers with no session key, or with one that
+is not a key, stops the start as `Trouble::Missing` or `Trouble::Unreadable`, and nothing is removed: a keyring that
+answers wrongly once loses nothing. With nothing kept, the start makes a key and keeps it, over an unreadable one too.
+When the keyring keeps failing (from the second try in a row, or at once for a key missing or unreadable), the Mail
+window also offers Remove Account: `core::remove_kept_accounts` removes the sessions' store, every account's store and
+their caches with the core closed, asking no keyring and nothing of Proton, and the start opens on the sign-in. One key
+encrypts every account's store, so without it no account opens and every one is removed (the button and its
+confirmation say "Accounts" when there are several, counted by their stores, `core::accounts_kept`). The key itself
+stays in the keyring, which may not answer: the next start uses it if it reads, and makes a new one in its place if not.
+At Proton nothing changes; the sessions there end on their own or from Proton's security settings
+(`removing_the_accounts_needs_no_keyring_and_asks_proton_nothing`). A keyring that does not work at all still stops the
+start with nothing kept, since an account cannot be kept without it.
 
 **Mail on disk is encrypted** (decided 2026-12-25): every store the SDK keeps (`sessions/account.db`, and each
 account's `accounts/<user>.db` with its mail, drafts and queued actions) is SQLCipher, with a raw 256-bit key derived
 from the session key, so the keyring still holds one item, and the stores are unreadable wherever the keyring is
 locked: a machine off or logged out, a backup, a disk read elsewhere. On the Mac the Keychain also keeps the key from
 other apps; on Linux any unsandboxed program of the person's can ask the Secret Service for it, as for every secret
-there. Losing the key loses only what Proton has again: the stores it opened no longer do, so `Core::open` removes
-them and the accounts sign in again (`cera_core::stores`, which also encrypts a plain store from an older build in
-place). Linux builds SQLCipher on an OpenSSL built from source into the binary ("Linux", "SQLCipher's OpenSSL"); the
+there. Losing the key loses only what Proton has again: the stores it opened no longer open, so the start says the key
+is missing and offers Remove Account, after which the accounts sign in again (above; `cera_core::stores` removes a
+store that does not open with the key it is given, and also encrypts a plain store from an older build in place). Linux builds SQLCipher on an OpenSSL built from source into the binary ("Linux", "SQLCipher's OpenSSL"); the
 Mac on CommonCrypto.
 Attachments are kept as Proton sent them, still encrypted to the account's key, in each account's own folder of the
 SDK's cache (`kept-attachments`, patch 0017; checked by a SHA-256 when read back), and decrypted on each read: an
@@ -321,6 +350,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | Trap | Guard |
 | --- | --- |
 | The SDK reads its session key from the keyring and rejects a key of the wrong length with "The length of the key is invalid", which hides the cause when the keyring gave an empty secret (KWallet's answer for a locked wallet); an absent key it would have replaced | `ForSdk::load_entry` passes every load through `keyring::kept`: an empty secret is a locked keyring, said so, never a key and never "none kept" (tested: `a_locked_keyring_stops_the_start_and_loses_nothing`, `an_empty_secret_is_a_locked_keyring_never_a_key`) |
+| The SDK reads its session key from the key chain on every use: each token it reads (`AuthStore::encryption_key`), each store it opens, a draft's password. Through the platform's keyring that was a bus connection per request, and a keyring locked or hung while Cera runs stopped the request with it | `ForSdk` holds the key in memory once loaded or stored (the process holds it for SQLCipher either way), so only the start reads it from the keyring (tested: `the_sdks_key_is_read_from_the_keyring_once`) |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
 | `ContextualConversation::open_conversation_and_messages` syncs the conversation from Proton when the SDK has not all its messages, and says "not found" as `None`, which Cera once turned into "no thread 123"; a pane that read it again on every ring would also fetch on every store change | `OpenAccount::thread` is the person's own opening and says `MailError::Gone` (in words, never an ID) for a conversation Proton does not have or one with no message; `OpenAccount::stored_thread` is the follower's read: the conversation row and its messages from the store, no request, `Stored::Gone` when the store marks it deleted or has none (tested: `tests/core/threads.rs`, and `a_ring_with_a_conversation_open_asks_nothing`, `a_ring_never_fetches_a_conversation_the_store_lacks` in `tests/core/guard.rs`) |
@@ -359,7 +389,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK's list of a draft's files leaves out a picture's content ID, and gives a failed upload's reason only as an enum | `OpenDraft::files` reads the content ID from the file's own record, and words the reason (`drafts::upload_failure`) |
 | The SDK keeps a draft's password only beside the draft in its store, and opening a draft Proton has wipes it as Proton's copy comes in (`Draft::open`): closed and opened again, a draft would be sent without its password, and say nothing | `OpenAccount::open_draft` reads the password and hint as the store keeps them (encrypted) before the SDK opens the draft, and writes them back after, nothing decrypted (tested: kept across the opening; the test fails without the guard) |
 | The SDK works a recipient's lock out once, when the address is put on the draft, and not again when a password is set or taken off, so a token would keep the state it had before | `recipients::with_password` makes the tokens of every recipient the password reaches password protected while the draft has a password, and back (unit-tested; tested against the fake). The SDK's send takes the password copy first for any recipient that is not an internal contact with end-to-end encryption on (`crypto-inbox/src/keys/encryption.rs` 212 to 253, built in `mail-package-builder/src/packages.rs` 82 to 84 and 358), so a signed-only or PGP-keyed outside address and a Proton address that turned end-to-end encryption off get it; its composer lock for the last ignores the password (`lock_icon.rs` 405) and says zero-access, and Cera says password protected as the package is. Proton's web composer sends the last `SEND_PM` instead (WebClients `packages/shared/lib/mail/send/sendPreferences.ts` 17, `packages/mail-composer/src/helpers/send/sendSubPackages.ts` 136 to 152, `getSendPreferences.ts` 27 to 34): a difference to watch |
-| Reading a draft's password back (`Draft::get_password`) decrypts it with the session's key, which the SDK loads from the platform's keyring on every call: on the VM, an opening that read it this way never finished | The composer needs only whether there is a password and its hint: `OpenDraft::password` answers from what was read as the draft opened and set since, asking no keyring (seen on the VM, 2026-12-27). The SDK still loads the key to set a password and to send one, as Proton's apps do |
+| Reading a draft's password back (`Draft::get_password`) decrypts it with the session's key, which the SDK loads from the key chain on every call: on the VM, an opening that read it this way never finished | The composer needs only whether there is a password and its hint: `OpenDraft::password` answers from what was read as the draft opened and set since (seen on the VM, 2026-12-27). The SDK still loads the key to set a password and to send one, as Proton's apps do, now from `ForSdk`'s memory (above) |
 | An expiry reaches only Proton's own addresses, and outside recipients only while the message has a password; to the rest Proton sends the message all the same and it stays, with no word | `OpenDraft::expiry_reach` names them from the SDK's report; `send_now` and `schedule` refuse a send that would miss someone the person has not accepted (`SendFailure::ExpiryUnreached`, `accept_unexpiring`), and the composer asks first (tested: refused, then sent with its expiry once accepted) |
 | With a password set, the SDK's report of who an expiry reaches leaves outside recipients out altogether (`fill_expiration_support_report_as_supported` adds only Proton's), neither reached nor not | `expiry_reach` takes them as reached, by Proton's page (tested) |
 | The SDK checks a custom expiry against 28 days from the time chosen, not from now (`calculate_next(expiration_time, 28)`), so it refuses nothing, and its check for a time in the past compares the time with itself | `OpenDraft::set_expiry` refuses a time less than 15 minutes or more than 28 days away, in words (`ExtraRefusal`, tested) |
@@ -2173,16 +2203,26 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
   and the secret's name, unlocked with the Secret Service's prompt before each use ("Signing in"). Where there is no
   Secret Service, Cera keeps nothing and says so; the lab's file keyring stays in `cera-dev`, out of every app's reach.
-  The core asks for its key synchronously while it opens, on a worker of the runtime, so the keyring's call waits
-  there (`block_in_place`, then the runtime's `block_on`), and `oo7`'s bus connection connects its socket with a
-  `spawn_blocking`. tokio 1.52.0's blocking pool could leave that task queued with no thread to run it: a thread just
+  Every call runs on the keyring's own runtime (one thread, `cera-keyring`) over one bus connection that the calls
+  share: made on the first call, and again after a call that failed or gave no answer, since a connection gone bad
+  fails every call after it. One connection rather than one per call: fewer connections made (each a socket, `Hello`
+  and an encrypted session, which were where the hang below sat), and the connection's tasks live on a runtime that
+  outlives every caller. The caller waits on a channel under the core's deadline ("Signing in", "No keyring call
+  waits for ever"); past it the connection is dropped and every call under way is aborted, so none is left waiting.
+  One unlock is asked at a time, so several calls show one prompt, and a prompt open is marked for the deadline and
+  for the start's page, which says "Waiting for the Keyring" while it is. Inside the Flatpak connecting asks the
+  Secret portal for the file keyring's key, which may show the host keyring's prompt, so connecting there is marked
+  as a prompt too; the portal needs no `talk-name`, and the deadline and the page are the same. Before, the core's
+  call waited on a worker of the app's runtime (`block_in_place`, then the runtime's `block_on`), and `oo7`'s bus
+  connection connects its socket with a `spawn_blocking`. tokio 1.52.0's blocking pool could leave that task queued with no thread to run it: a thread just
   woken to take `block_in_place`'s replacement worker (which never ends) still counted as idle, so the pool notified
   it rather than starting a thread. Nothing else asked the pool after, and the start stopped at "Opening…" with every
   thread idle, about one cold start in ten on the lab's GNOME 50 and Plasma 6.8 (2026-12-29: the backtrace parked in
   `SecretService::load`, no bus connection from `oo7`). Hence tokio 1.55.1 at least, whose pool is again one locked queue by default
   (the sharded one only with `TOKIO_UNSTABLE_SHARDED_BLOCKING_QUEUE`, which Cera never sets), the spawner taking an
   idle thread off the count under the lock as it notifies it; and
-  `the_keyrings_wait_finishes_beside_an_idle_blocking_thread` in `cera-linux`, which fails on 1.52.0.
+  `the_keyrings_wait_finishes_beside_an_idle_blocking_thread` in `cera-linux`, which failed on 1.52.0 with the old
+  wait and now runs the keyring's own.
 - The window follows the core's accounts: an account Proton signs out while Cera runs closes at once
   (`Model::listen` over `Core::signed_out`), and the Mail window shows it again with a banner naming it, or the
   sign-in page when it was the last. Accounts are named by Proton's display name, the address when there is none.

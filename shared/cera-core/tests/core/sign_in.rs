@@ -396,3 +396,96 @@ async fn a_locked_keyring_stops_the_start_and_loses_nothing() {
         .expect("the core opens");
     assert_eq!(core.accounts().await.expect("the accounts").len(), 1, "the account and its stores kept");
 }
+
+/// A keyring whose every call waits for ever, as a hung Secret Service did.
+struct Silent;
+
+impl cera_core::keyring::Keyring for Silent {
+    fn load(&self, _name: &str) -> Result<Option<cera_core::keyring::Secret>, cera_core::keyring::KeyringError> {
+        loop {
+            std::thread::park();
+        }
+    }
+    fn store(&self, _name: &str, _secret: cera_core::keyring::Secret) -> Result<(), cera_core::keyring::KeyringError> {
+        loop {
+            std::thread::park();
+        }
+    }
+    fn delete(&self, _name: &str) -> Result<(), cera_core::keyring::KeyringError> {
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+fn silent() -> Arc<dyn cera_core::keyring::Keyring> {
+    let limits = cera_core::keyring::Limits { answer: Duration::from_millis(300), prompt: Duration::from_secs(5) };
+    Arc::new(cera_core::keyring::Timed::new(Arc::new(Silent), limits))
+}
+
+/// A keyring that never answers stops the start in its deadline, said as its own kind of error, never a start left at
+/// "Opening…"; the account and its stores are kept for when it answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keyring_that_never_answers_stops_the_start_in_time_and_loses_nothing() {
+    use cera_core::keyring::Trouble;
+    let fake = common::FakeProton::new().await;
+    let (core, _account) = fake.sign_in().await;
+    drop(_account);
+    drop(core);
+    let server = Server::Custom(format!("{}/api", fake.server().uri()));
+    let started = std::time::Instant::now();
+    let refused = Core::open(&fake.paths(), silent(), server.clone()).await.err().expect("the start stops");
+    assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
+    assert_eq!(Trouble::in_text(&refused.to_string()), Some(Trouble::NoAnswer), "{refused}");
+    assert_eq!(cera_core::core::accounts_kept(&fake.paths()), 1);
+    let core = Core::open(&fake.paths(), fake.keyring().clone(), server).await.expect("the keyring answers again");
+    assert_eq!(core.accounts().await.expect("the accounts").len(), 1, "the account and its stores kept");
+}
+
+/// The way out of a keyring that will not give the key: Remove Accounts takes every account kept here off this
+/// computer with the keyring never answering, and asks Proton nothing. A key missing from a keyring that answers is
+/// said so, and nothing is removed until the person says to; after, the start makes a new key in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_the_accounts_needs_no_keyring_and_asks_proton_nothing() {
+    use cera_core::keyring::{Keyring as _, Secret, Trouble};
+    let fake = common::FakeProton::new().await;
+    let (core, _account) = fake.sign_in().await;
+    drop(_account);
+    drop(core);
+    let server = Server::Custom(format!("{}/api", fake.server().uri()));
+
+    // The key gone from a keyring that answers: said so, the stores kept.
+    fake.keyring().delete("session-key").expect("gone");
+    let refused = Core::open(&fake.paths(), fake.keyring().clone(), server.clone()).await.err().expect("stops");
+    assert_eq!(Trouble::in_text(&refused.to_string()), Some(Trouble::Missing), "{refused}");
+    assert!(fake.keyring().load("session-key").expect("read").is_none(), "no key made over the stores kept");
+    assert_eq!(cera_core::core::accounts_kept(&fake.paths()), 1);
+    // Something that is not a key: said so too.
+    fake.keyring().store("session-key", Secret::from("not a key".to_owned())).expect("kept");
+    let refused = Core::open(&fake.paths(), fake.keyring().clone(), server.clone()).await.err().expect("stops");
+    assert_eq!(Trouble::in_text(&refused.to_string()), Some(Trouble::Unreadable), "{refused}");
+
+    // Removed with the keyring silent: nothing of it is asked.
+    let asked = fake.server().received_requests().await.expect("recorded").len();
+    let started = std::time::Instant::now();
+    cera_core::core::remove_kept_accounts(&fake.paths()).expect("removed");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(cera_core::core::accounts_kept(&fake.paths()), 0);
+    // The silent keyring still stops the start, with nothing left to remove.
+    let refused = Core::open(&fake.paths(), silent(), server.clone()).await.err().expect("stops");
+    assert_eq!(Trouble::in_text(&refused.to_string()), Some(Trouble::NoAnswer));
+
+    // The keyring answering again, with the unreadable entry: the start makes a new key over it and opens empty.
+    let core = Core::open(&fake.paths(), fake.keyring().clone(), server).await.expect("opens");
+    assert!(core.accounts().await.expect("the accounts").is_empty(), "every account removed, to sign in again");
+    let key = fake.keyring().load("session-key").expect("read").expect("kept");
+    assert_ne!(cera_core::keyring::ExposeSecret::expose_secret(&key), "not a key", "a new key in place of the old");
+    drop(core);
+    let requests = fake.server().received_requests().await.expect("recorded");
+    let asked: Vec<String> = requests[asked..].iter().map(|request| format!("{} {}", request.method, request.url.path())).collect();
+    // The start's own, which every start asks before any account opens, and the first run's event loop winding down
+    // after it closed; nothing else.
+    let start = ["POST /api/auth/v4/sessions", "GET /api/feature/v2/frontend"];
+    let asked: Vec<&String> = asked.iter().filter(|request| !request.ends_with("/events/0")).collect();
+    assert!(asked.iter().all(|request| start.contains(&request.as_str())), "asked of Proton: {asked:?}");
+}

@@ -397,7 +397,7 @@ impl MailWindow {
             }
             this.window.add_breakpoint(breakpoint);
         }
-        this.set_page(&waiting("Opening…"), None);
+        this.start_page();
         this.account_actions();
         // The content filter compiles while the list loads, not when the first body opens.
         crate::body_view::prepare();
@@ -2387,30 +2387,26 @@ impl MailWindow {
         Some(banner)
     }
 
-    /// The core would not open: the window says why, and that nothing was changed.
-    /// Says why Cera could not start. A locked keyring is the person's to unlock (its prompt dismissed, or none shown
-    /// where the keyring offers none): said so, with Try Again, which opens the core again and so asks again.
+    /// Says why Cera could not start. The keyring's trouble (locked, no answer, the key missing or unreadable) is the
+    /// person's to see through: said in plain words with Unlock, Try Again (which opens the core again) and, when it
+    /// keeps failing, Remove Account (`keyring_page`).
     pub fn cannot_open(&self, problem: &str, again: impl Fn() + 'static) {
-        if problem.contains(cera_core::keyring::LOCKED) {
-            let page = crate::states::page(
-                "dialog-password-symbolic",
-                "The Keyring Is Locked",
-                Some("Cera keeps the key to your accounts in the keyring (KWallet on KDE Plasma, the login keyring on GNOME). Unlock it to open your mail."),
-            );
-            let button = gtk::Button::builder().label("Try Again").halign(gtk::Align::Center).build();
-            button.add_css_class("pill");
-            button.add_css_class("suggested-action");
-            let window = self.clone();
-            button.connect_clicked(move |_| {
-                window.set_page(&waiting("Opening…"), None);
-                again();
-            });
-            page.set_child(Some(&button));
-            self.set_page(&page, None);
+        if let Some(trouble) = cera_core::keyring::Trouble::in_text(problem) {
+            crate::keyring_page::show(self, trouble, problem, Rc::new(again));
             return;
         }
         let page = crate::states::page("dialog-warning-symbolic", "Cera Could Not Start", Some(problem));
         self.set_page(&page, None);
+    }
+
+    /// The start's page, while the core opens.
+    pub fn start_page(&self) {
+        self.set_page(&crate::keyring_page::opening(), None);
+    }
+
+    /// A page of the start's own (the keyring's trouble), filling the window.
+    pub fn show_start_page(&self, page: &impl IsA<gtk::Widget>) {
+        self.set_page(page, None);
     }
 
     /// One page filling the window, under a header bar of its own; with a back button to the mail when `back` is

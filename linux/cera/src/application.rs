@@ -796,6 +796,7 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
 fn open_into_mail(window: MailWindow, held: Rc<Held>) {
     Model::open(move |opened| match opened {
         Ok(model) => {
+            crate::keyring_page::opened();
             // An account signed out while Cera runs shows at once in the Mail window, if open.
             let (showing, weak) = (Rc::downgrade(&held), Rc::downgrade(&model));
             model.on_change(move |mail_too| {

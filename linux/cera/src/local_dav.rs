@@ -53,9 +53,9 @@ fn principal(account: &Account) -> Principal {
 
 /// Serves `open` with its credentials, made and kept the first time. On the runtime: the keyring waits there.
 async fn serve(open: Arc<OpenAccount>, account: Account) -> Result<(), String> {
-    let keyring = cera_linux::keyring::SecretService;
+    let keyring = cera_linux::keyring::keyring();
     let user_id = account.user_id.clone();
-    let credentials = tokio::task::spawn_blocking(move || Credentials::load_or_make(&keyring, &user_id))
+    let credentials = tokio::task::spawn_blocking(move || Credentials::load_or_make(&*keyring, &user_id))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
@@ -163,8 +163,8 @@ pub fn signed_out(user_id: &str) {
     let user_id = user_id.to_owned();
     tasks::run(
         async move {
-            let keyring = cera_linux::keyring::SecretService;
-            tokio::task::spawn_blocking(move || Credentials::forget(&keyring, &user_id)).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
+            let keyring = cera_linux::keyring::keyring();
+            tokio::task::spawn_blocking(move || Credentials::forget(&*keyring, &user_id)).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
         },
         |forgotten| {
             if let Err(problem) = forgotten {
@@ -242,11 +242,11 @@ impl Section {
         let weak = Rc::downgrade(this);
         tasks::run(
             async move {
-                let keyring = cera_linux::keyring::SecretService;
+                let keyring = cera_linux::keyring::keyring();
                 tokio::task::spawn_blocking(move || {
                     let made = match renew {
-                        None => Credentials::load_or_make(&keyring, &user_id),
-                        Some((open, account)) => Credentials::regenerate(&keyring, &user_id).inspect(|credentials| {
+                        None => Credentials::load_or_make(&*keyring, &user_id),
+                        Some((open, account)) => Credentials::regenerate(&*keyring, &user_id).inspect(|credentials| {
                             if registry().serves(&user_id) {
                                 registry().serve(&user_id, credentials, Arc::new(AccountDav::new(open, principal(&account))));
                             }

@@ -3197,10 +3197,32 @@ Show what is there, say what is awaited, never block.
   Again, Undo Change).
 - **Signed out:** as "Sign-in and accounts". **No keyring:** Cera keeps nothing and signs in each time, and says so.
   On KDE Plasma the keyring is KWallet's, which may ask to make a wallet the first time.
-- **Keyring locked** (2026-12-29): the keyring's own prompt asks to unlock it as Cera starts (KWallet's password
-  dialog, the login keyring's); dismissed, the Mail window says "The Keyring Is Locked", "Cera keeps the key to your
-  accounts in the keyring (KWallet on KDE Plasma, the login keyring on GNOME). Unlock it to open your mail.", with
-  Try Again, which asks again (`review/cera/kde-keyring-locked.png`). Nothing kept is lost or made anew.
+- **Keyring trouble at the start** (2026-12-29): the keyring's own prompt asks to unlock it as Cera starts (KWallet's
+  password dialog, the login keyring's); while it is open the start's page says "Waiting for the Keyring", "Unlock the
+  keyring in its window to open your mail." in place of "Opening…". The start never stays on "Opening…": a keyring that
+  does not answer is said so within 25 s (five minutes while its prompt is open). The Mail window then shows an
+  `AdwStatusPage` with the keyring's icon, saying in plain words what is wrong; each begins "Cera keeps the key to your
+  accounts in the keyring (the login keyring on GNOME, KWallet on KDE Plasma)." where the keyring is the trouble:
+  - **"The Keyring Is Locked"** (locked, or its prompt dismissed): "… Unlock it to open your mail."
+  - **"The Keyring Did Not Answer"**: "… It did not answer in time. Unlock it, or try again in a moment."
+  - **"The Keyring Could Not Be Used"** (any other error): "… It said: " and the keyring's words.
+  - **"The Key to Your Accounts Is Missing"** / **"The Key to Your Accounts Cannot Be Read"** (the keyring answered,
+    with no key or with something that is not one): "The keyring answered, but the key Cera keeps there for your
+    accounts is gone (what it holds for Cera is not the key to your accounts), so they cannot be opened on this
+    computer. Remove them from Cera, then sign in again to add each back."
+
+  The buttons, stacked and centred as pills: **Unlock** (suggested; asks the keyring to unlock, which shows its
+  prompt, then opens), **Try Again** (opens again; suggested when there is no Unlock), and **Remove Account…**
+  (destructive; "Remove Accounts…" with several), offered at once for a key missing or unreadable and from the second
+  failed try in a row for the others, then with " If it keeps failing, remove the account from Cera and sign in
+  again." after the description; never with no account kept. Unlock is not offered where the keyring answered. Remove
+  asks first, an `AdwAlertDialog`: "Remove the Account From This Computer?", "Cera forgets the account and its mail,
+  calendars and contacts kept on this computer. Nothing at Proton is deleted: sign in again to add it back.", Cancel
+  (the default) and Remove Account (destructive); with several, "Remove the Accounts From This Computer?", "Cera
+  forgets every account kept on this computer and their mail, calendars and contacts kept here: one key in the
+  keyring opens them all. Nothing at Proton is deleted: sign in again to add each back." Removing needs no keyring and
+  opens on the sign-in. Nothing kept is lost or made anew without the person's Remove (`review/cera/kde-keyring-locked.png`,
+  `review/cera/gnome-keyring-*.png`). Flatpak: the same page; the Secret portal's prompt is the host keyring's.
 - **On GNOME:** window-level state in one `AdwBanner` (the most pressing); one item's result in a toast with Undo or
   Retry; empty panes as `AdwStatusPage`.
 - **On the Mac:** notices as rows in the list's first section and lines at the sidebar's foot, no banners or toasts

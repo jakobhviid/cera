@@ -13,10 +13,9 @@ use mail_core_common::app_events::UserSessionDeletedEvent;
 use mail_core_common::{Context, Origin};
 use mail_event_service::EventStream;
 use mail_core_common::datatypes::ApiConfig;
-use mail_core_common::db::account::SessionEncryptionKey;
 use mail_core_common::event_loop::EventPollMode;
 use mail_core_api::services::proton::UserId;
-use mail_core_common::os::{KeyChain, KeyChainExt};
+use mail_core_common::os::KeyChain;
 use mail_core_common::services::EventPollConfigService;
 use mail_issue_reporter_service::NoopIssueReporter;
 use mail_log_service::{Config as LogConfig, LogService};
@@ -56,7 +55,7 @@ pub enum CoreError {
     #[error("the folder {0} could not be made: {1}")]
     Folder(PathBuf, std::io::Error),
     #[error("the keyring could not be used: {0}")]
-    KeyRing(String),
+    KeyRing(crate::keyring::KeyringError),
     #[error("Proton's SDK could not start: {0}")]
     Sdk(String),
     #[error("the account {0} has no session: it is signed out")]
@@ -304,11 +303,63 @@ fn clear_attachments(cache: &Path) {
     }
 }
 
+/// The stores kept under `data`, by the folders `Core::open` keeps them in: the sessions' and each account's.
+fn stores_in(data: &Path) -> Vec<PathBuf> {
+    ["sessions", "accounts"]
+        .into_iter()
+        .flat_map(|folder| std::fs::read_dir(data.join(folder)).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "db"))
+        .collect()
+}
+
+/// Whether anything is kept under the session key: then a key missing or unreadable is never replaced by a new one,
+/// which would make every store unreadable.
+fn stores_kept(paths: &Paths) -> bool {
+    !stores_in(&paths.data).is_empty()
+}
+
+/// How many accounts are kept on this computer, by their stores, read with no key: for a window that cannot open
+/// the core to say "Remove Account" or "Remove Accounts".
+#[must_use]
+pub fn accounts_kept(paths: &Paths) -> usize {
+    std::fs::read_dir(paths.data.join("accounts"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "db"))
+        .count()
+}
+
+/// The way out of a keyring that will not give the key (DESIGN.md, "Keyring trouble at the start"): forgets every
+/// account kept on this computer, with the core closed and asking no keyring and nothing of Proton. The sessions'
+/// store, each account's store and their caches are removed; the logs stay. The key itself is left in the keyring,
+/// which may not answer: with nothing kept under it, the next start uses it if it can be read and makes a new one in
+/// its place if not. One key encrypts every account's store, so without it no account opens, and every one is removed:
+/// each signs in again. At Proton nothing changes; their sessions stay until they end there.
+pub fn remove_kept_accounts(paths: &Paths) -> Result<(), CoreError> {
+    for folder in [paths.data.join("sessions"), paths.data.join("accounts"), paths.cache.join("core"), paths.cache.join("mail")] {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(CoreError::Folder(folder, error)),
+        };
+        for entry in entries {
+            let path = entry.map_err(|error| CoreError::Folder(folder.clone(), error))?.path();
+            let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            removed.map_err(|error| CoreError::Folder(path.clone(), error))?;
+        }
+    }
+    tracing::warn!("every account kept on this computer was removed: the keyring would not give their key");
+    Ok(())
+}
+
 impl Core {
     /// Opens the core on the folders given, with the platform's keyring, on the tokio runtime it runs on.
     pub async fn open(paths: &Paths, keyring: Arc<dyn Keyring>, server: Server) -> Result<Self, CoreError> {
         crate::stores::ready();
-        let key_chain: Arc<dyn KeyChain> = Arc::new(ForSdk(keyring));
+        // Every call with its deadline: a keyring that does not answer is said so, never waited on for ever.
+        let key_chain = Arc::new(ForSdk::new(crate::keyring::timed(keyring)));
         let folders = [
             paths.data.join("sessions"),
             paths.data.join("accounts"),
@@ -331,15 +382,8 @@ impl Core {
         install_log(&LogService::new(logs()));
         // The one app-wide key the SDK encrypts every account's tokens and key passphrase with; the only item Cera
         // keeps in the keyring (ARCHITECTURE.md, "Signing in").
-        let session_key = match key_chain.load::<SessionEncryptionKey>() {
-            Ok(Some(key)) => key,
-            Ok(None) => {
-                let key = SessionEncryptionKey::random();
-                key_chain.store(key.clone()).map_err(|error| CoreError::KeyRing(error.to_string()))?;
-                key
-            }
-            Err(error) => return Err(CoreError::KeyRing(error.to_string())),
-        };
+        let session_key = key_chain.session_key(stores_kept(paths)).map_err(CoreError::KeyRing)?;
+        let key_chain: Arc<dyn KeyChain> = key_chain;
         // Every store is encrypted with a key derived from it (`third_party/patches/0008`); the SDK opens them so.
         let stash_key = session_key.stash_key();
         for folder in &folders[..2] {
