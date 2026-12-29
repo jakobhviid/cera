@@ -145,7 +145,7 @@ fn card(message: &Rc<Message>, file: &MessageFile) -> gtk::Widget {
     outer.insert_action_group("file", Some(&group));
     let menu = gio::Menu::new();
     menu.append(Some("Preview"), Some("file.preview"));
-    menu.append(Some("Open"), Some("file.open"));
+    menu.append(Some(open_words(&file.name)), Some("file.open"));
     menu.append(Some("Save…"), Some("file.save"));
     let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).margin_end(6).build();
     more.add_css_class("flat");
@@ -178,11 +178,17 @@ fn card(message: &Rc<Message>, file: &MessageFile) -> gtk::Widget {
     outer.upcast()
 }
 
-/// A MIME type's content type, or the file's name's when the type says nothing.
+/// The content type a card shows a file as: the one its name gives, as the desktop opens it by its name
+/// (`report.pdf.exe` is a program, whatever the sender declared), else the declared MIME type's where the name says
+/// nothing.
 fn content_type(mime: &str, name: &str) -> glib::GString {
+    let named = gio::content_type_guess(Some(name), None).0;
+    if !gio::content_type_is_unknown(&named) {
+        return named;
+    }
     match gio::content_type_from_mime_type(mime) {
         Some(known) if mime != "application/octet-stream" => known,
-        _ => gio::content_type_guess(Some(name), None).0,
+        _ => named,
     }
 }
 
@@ -203,25 +209,56 @@ pub fn words(error: &FileError) -> String {
 }
 
 /// Opens the file with the default app (through the portal in a Flatpak): the SDK decrypts it into the private folder.
+/// A file that runs when opened (a program, a script, a launcher, a Java archive, a web page: `cera_core::files::risk`,
+/// from its name and its first bytes) is not handed over at once: the window asks, Save… the default.
 fn open(message: &Rc<Message>, file: &MessageFile) {
     let (window, account, id) = (message.window.clone(), Arc::clone(&message.account), file.id);
     let name = file.name.clone();
     window.toast(&format!("Opening {name}…"));
-    tasks::run(async move { account.message_file(id).await }, move |opened| match opened {
-        Ok(path) => {
-            let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
-            let toasts = window.clone();
-            launcher.launch(Some(window.window()), gio::Cancellable::NONE, move |launched| {
-                if let Err(error) = launched
-                    && !error.matches(gtk::DialogError::Dismissed)
-                    && !error.matches(gtk::DialogError::Cancelled)
-                {
-                    toasts.toast(&format!("{name} could not be opened: {}", error.message()));
-                }
-            });
-        }
+    let (message, file) = (Rc::clone(message), file.clone());
+    tasks::run(async move { account.message_file_to_open(id, &file.name).await.map(|opened| (opened, file)) }, move |opened| match opened {
+        Ok(((path, None), _)) => launch(&window, &name, &path),
+        Ok(((path, Some(risk)), file)) => ask_before_opening(&message, &file, &path, risk),
         Err(error) => window.toast(&format!("{name} could not be opened: {}", crate::sending::words(&error))),
     });
+}
+
+/// Hands the decrypted file at `path` to the default app; one that does not open says so.
+fn launch(window: &MailWindow, name: &str, path: &Path) {
+    let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(path)));
+    let (toasts, name) = (window.clone(), name.to_owned());
+    launcher.launch(Some(window.window()), gio::Cancellable::NONE, move |launched| {
+        if let Err(error) = launched
+            && !error.matches(gtk::DialogError::Dismissed)
+            && !error.matches(gtk::DialogError::Cancelled)
+        {
+            toasts.toast(&format!("{name} could not be opened: {}", error.message()));
+        }
+    });
+}
+
+/// The question before a file that runs when opened: what it is and why that matters; Save… is the default and the
+/// suggested choice, Open Anyway the destructive one, Cancel closes it.
+fn ask_before_opening(message: &Rc<Message>, file: &MessageFile, path: &Path, risk: cera_core::files::Risk) {
+    let dialog = adw::AlertDialog::builder().heading("Open This File?").body(risk.words(&file.name)).build();
+    dialog.add_responses(&[("cancel", "Cancel"), ("open", "Open Anyway"), ("save", "Save…")]);
+    dialog.set_default_response(Some("save"));
+    dialog.set_close_response("cancel");
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    let (asking, file, path) = (Rc::clone(message), file.clone(), path.to_owned());
+    dialog.connect_response(None, move |_, response| match response {
+        "open" => launch(&asking.window, &file.name, &path),
+        "save" => save(&asking, &file),
+        _ => {}
+    });
+    dialog.present(Some(message.window.window()));
+}
+
+/// What Open is called for `name`: "Open…" where it will ask first (the name says the file runs when opened), as Go
+/// To's row says it (`cera_core::one_list::thing_rows`).
+fn open_words(name: &str) -> &'static str {
+    if cera_core::files::named_risk(name).is_some() { "Open…" } else { "Open" }
 }
 
 /// Save…: the file chooser (the portal in a Flatpak) names where, and the file is decrypted into memory and written there.
@@ -286,7 +323,7 @@ const PREVIEW_TEXT: usize = 200 * 1024;
 fn preview(message: &Rc<Message>, file: &MessageFile) {
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
-    let open_button = gtk::Button::with_label("Open");
+    let open_button = gtk::Button::with_label(open_words(&file.name));
     let save_button = gtk::Button::with_label("Save…");
     header.pack_start(&open_button);
     header.pack_start(&save_button);
@@ -510,5 +547,19 @@ impl Staged {
         let provider: Staged = glib::Object::new();
         provider.imp().make.replace(Some(Rc::new(make)));
         provider
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_words;
+
+    /// Open says it will ask for a file whose name says it runs when opened, as Go To's row does.
+    #[test]
+    fn open_says_it_will_ask_before_a_program() {
+        assert_eq!(open_words("Setup.exe"), "Open…");
+        assert_eq!(open_words("report.pdf.exe"), "Open…");
+        assert_eq!(open_words("page.html"), "Open…");
+        assert_eq!(open_words("report.pdf"), "Open");
     }
 }

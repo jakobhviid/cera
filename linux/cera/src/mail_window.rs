@@ -1824,14 +1824,21 @@ impl MailWindow {
     /// A new message from a `mailto:` link opened from outside Cera, from the account New Message uses; the link's
     /// addresses left out (not addresses) are said once.
     pub fn new_message_from_link(&self, link: cera_core::outside::Mailto) {
+        self.new_message_from_link_as(None, link);
+    }
+
+    /// A new message from a `mailto:` link, from the account `user_id` where Mail has it open (a link clicked in that
+    /// account's message), else from the account New Message uses.
+    pub fn new_message_from_link_as(&self, user_id: Option<&str>, link: cera_core::outside::Mailto) {
         if self.opened.borrow().is_empty() {
             self.toast("Sign in to write this message");
             return;
         }
-        let account = self.selected.borrow().as_ref().and_then(|selected| match selected.places.as_slice() {
+        let own = self.opened.borrow().iter().position(|(account, _)| Some(account.user_id.as_str()) == user_id);
+        let account = own.or_else(|| self.selected.borrow().as_ref().and_then(|selected| match selected.places.as_slice() {
             [(account, _)] => Some(*account),
             _ => None,
-        });
+        }));
         if link.left_out > 0 {
             let words = if link.left_out == 1 { "An address in the link is not an address and was left out".to_owned() } else { format!("{} addresses in the link are not addresses and were left out", link.left_out) };
             self.toast(&words);

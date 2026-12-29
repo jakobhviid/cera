@@ -238,11 +238,13 @@ fn after_crash(on_gpu: bool, crashes_on_the_cpu: u8) -> Step {
     if on_gpu { Step::OnTheCpu } else { Step::Say { repeated: crashes_on_the_cpu > 0 } }
 }
 
-/// What the core said of a body's links: those not to open without asking, and whether the message is suspect.
+/// What the core said of a body's links: those not to open without asking, and whether the message is suspect; and
+/// the account whose message it is, which a `mailto:` link writes from.
 #[derive(Default)]
 struct Links {
-    warnings: HashMap<String, Warning>,
+    warnings: Vec<(String, Warning)>,
     suspect: bool,
+    user_id: String,
 }
 
 impl BodyView {
@@ -259,7 +261,7 @@ impl BodyView {
         let name = format!("cera-body-{}", shared.next.get());
         shared.next.set(shared.next.get() + 1);
         view.set_widget_name(&name);
-        shared.showing.borrow_mut().insert(name.clone(), (account, message));
+        shared.showing.borrow_mut().insert(name.clone(), (Arc::clone(&account), message));
         {
             let (weak, person) = (view.downgrade(), Rc::clone(&person));
             let measure_again: Box<dyn Fn()> = Box::new(move || {
@@ -327,6 +329,7 @@ impl BodyView {
             }
             true
         });
+        links.borrow_mut().user_id = account.user_id.clone();
         // The body shown, to show again on the CPU if its web process crashes on the GPU.
         let html: Rc<RefCell<Option<String>>> = Rc::default();
         // Measured when the body has loaded, and again each time the page says its size changed ([`observe`]): a
@@ -394,7 +397,9 @@ impl BodyView {
 
     /// What the core said of the body's links ([`cera_core::bodies::Opened`]), before it is shown.
     pub fn set_links(&self, warnings: Vec<(String, Warning)>, suspect: bool) {
-        self.links.replace(Links { warnings: warnings.into_iter().collect(), suspect });
+        let mut links = self.links.borrow_mut();
+        links.warnings = warnings;
+        links.suspect = suspect;
     }
 
     /// Puts the body in, once the filter that blocks every other load is in place; `failed` is told if it never is.
@@ -674,50 +679,74 @@ fn fitting_zoom_with_person(zoom: f64, content: f64, inner: f64, person: f64) ->
     fit * person
 }
 
-/// Opens `uri`, a link of a message, as a click on it would (Go To's "Open link"): `warnings` and `suspect` are what the
-/// core said of that message's links.
-pub fn open_link_from(owner: &gtk::Widget, uri: &str, warnings: &[(String, Warning)], suspect: bool) {
-    open_link(owner, uri, &Links { warnings: warnings.iter().cloned().collect(), suspect });
+/// Opens `uri`, a link of a message of `account`, as a click on it would (Go To's "Open Link"): `warnings` and
+/// `suspect` are what the core said of that message's links.
+pub fn open_link_from(owner: &gtk::Widget, account: &OpenAccount, uri: &str, warnings: &[(String, Warning)], suspect: bool) {
+    open_link(owner, uri, &Links { warnings: warnings.to_vec(), suspect, user_id: account.user_id.clone() });
 }
 
 /// Opens a clicked link in the person's browser, or asks first when there is a reason (DESIGN.md, "Links"): the
 /// core's warning for it, an address that hides where it goes, or a suspect message; or, where Preferences' Ask
-/// Before Opening Links says Always, every web link. A link whose address cannot be read is not opened at all.
+/// Before Opening Links says Always, every web link (`cera_core::links::found`, the same that Go To's row reads). A link
+/// whose address cannot be read is not opened at all; one the desktop cannot open says so.
 fn open_link(owner: &gtk::Widget, uri: &str, links: &Links) {
     // A `mailto:` link is Cera's own composer (DESIGN.md, "Links"), whatever the desktop's default mail app is: read as a
-    // link from outside is, so its subject and text come too, and a link that is not one is said and not opened.
-    if uri.trim().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
-        && let Some(mail) = crate::application::mail()
+    // link from outside is, so its subject and text come too, and a link that is not one is said and not opened. It
+    // writes from the account whose message it was clicked in, in the Mail window it was clicked in.
+    if cera_core::links::is_mailto(uri)
+        && let Some(mail) = mail_window_of(owner)
     {
         match cera_core::outside::mailto(uri) {
-            Ok(link) => mail.new_message_from_link(link),
+            Ok(link) => mail.new_message_from_link_as(Some(&links.user_id), link),
             Err(refused) => mail.toast(refused.words()),
         }
         return;
     }
-    let found = links
-        .warnings
-        .get(&cera_core::links::normal(uri))
-        .cloned()
-        .or_else(|| cera_core::links::judge(uri, None, std::iter::empty::<&str>()))
-        .or_else(|| links.suspect.then_some(Warning::SuspectMessage));
-    let parent = owner.root().and_downcast::<gtk::Window>();
+    let found = cera_core::links::found(uri, &links.warnings, links.suspect);
     match cera_core::links::opening(uri, found, crate::settings::get().ask_links) {
-        Opening::Open => gtk::UriLauncher::new(uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),
+        Opening::Open => launch(owner, uri),
         Opening::Ask(warning) => ask_link(owner, uri, &warning),
         Opening::Refuse => refuse_link(owner, uri),
     }
 }
 
+/// The Mail window `owner` is in, else the app's: where a link's toasts and its new message go.
+fn mail_window_of(owner: &gtk::Widget) -> Option<crate::mail_window::MailWindow> {
+    let root = owner.root().and_downcast::<gtk::Window>();
+    crate::application::mail_windows()
+        .into_iter()
+        .find(|mail| root.as_ref().is_some_and(|root| mail.window().upcast_ref::<gtk::Window>() == root))
+        .or_else(crate::application::mail)
+}
+
+/// Hands `uri` to the person's browser (or the app for its scheme), through the portal in a Flatpak; one that does
+/// not open says so in a toast, with Copy Link. Closing the desktop's own app chooser says nothing.
+fn launch(owner: &gtk::Widget, uri: &str) {
+    let parent = owner.root().and_downcast::<gtk::Window>();
+    let (owner, uri) = (owner.downgrade(), uri.to_owned());
+    gtk::UriLauncher::new(&uri).launch(parent.as_ref(), gio::Cancellable::NONE, move |launched| {
+        let Err(error) = launched else { return };
+        if error.matches(gtk::DialogError::Dismissed) || error.matches(gtk::DialogError::Cancelled) || error.matches(gio::IOErrorEnum::Cancelled) {
+            return;
+        }
+        tracing::warn!("a link could not be opened: {error}");
+        let Some(owner) = owner.upgrade() else { return };
+        let Some(window) = mail_window_of(&owner) else { return };
+        let clipboard = owner.clipboard();
+        window.toast_with(&not_opened_words(error.message()), "Copy Link", move || clipboard.set_text(&uri));
+    });
+}
+
+/// What a link the desktop could not open says.
+fn not_opened_words(why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    if why.is_empty() { "The link could not be opened".to_owned() } else { format!("The link could not be opened: {why}") }
+}
+
 /// What a link whose address Cera cannot read says, in the Mail window it was clicked in: it is not opened, as where
 /// it goes cannot be said or checked; Copy Link gives the address as it is written.
 fn refuse_link(owner: &gtk::Widget, uri: &str) {
-    let root = owner.root().and_downcast::<gtk::Window>();
-    let window = crate::application::mail_windows()
-        .into_iter()
-        .find(|mail| root.as_ref().is_some_and(|root| mail.window().upcast_ref::<gtk::Window>() == root))
-        .or_else(crate::application::mail);
-    let Some(window) = window else { return };
+    let Some(window) = mail_window_of(owner) else { return };
     let (uri, clipboard) = (uri.to_owned(), owner.clipboard());
     window.toast_with(REFUSED, "Copy Link", move || clipboard.set_text(&uri));
 }
@@ -725,28 +754,38 @@ fn refuse_link(owner: &gtk::Widget, uri: &str) {
 /// The words for a link whose address cannot be read ([`refuse_link`]).
 const REFUSED: &str = "This link was not opened: its address cannot be read";
 
+/// The address as the question shows it, as markup: the address as Cera reads it with its host in bold where the host
+/// stands (`cera_core::links::address_parts`), never where the host's name first appears; an address with no host
+/// as it is written.
+fn address_markup(uri: &str) -> String {
+    match cera_core::links::address_parts(uri) {
+        Some((before, host, after)) => format!(
+            "{}<b>{}</b>{}",
+            glib::markup_escape_text(&before),
+            glib::markup_escape_text(&host),
+            glib::markup_escape_text(&after)
+        ),
+        None => glib::markup_escape_text(uri).to_string(),
+    }
+}
+
 /// The question for a link with a reason not to trust it: the reason, then the whole address with its site in
 /// bold; Cancel is the default, opening it the destructive choice.
 fn ask_link(owner: &gtk::Widget, uri: &str, warning: &Warning) {
-    let host = glib::Uri::parse(uri, glib::UriFlags::NONE).ok().and_then(|parsed| parsed.host()).map(|host| host.to_string());
-    let escaped = glib::markup_escape_text(uri).to_string();
-    let address = match host.filter(|host| !host.is_empty()) {
-        Some(host) => {
-            let host = glib::markup_escape_text(&host).to_string();
-            escaped.replacen(&host, &format!("<b>{host}</b>"), 1)
-        }
-        None => escaped,
-    };
-    let body = format!("{}\n\n{address}", glib::markup_escape_text(&warning.words()));
+    let body = format!("{}\n\n{}", glib::markup_escape_text(&warning.words()), address_markup(uri));
     let dialog = adw::AlertDialog::builder().heading("Open This Link?").body(body).body_use_markup(true).build();
     dialog.add_responses(&[("cancel", "Cancel"), ("copy", "Copy Link"), ("open", "Open Anyway")]);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
     let (uri, clipboard) = (uri.to_owned(), owner.clipboard());
-    let parent = owner.root().and_downcast::<gtk::Window>();
+    let weak = owner.downgrade();
     dialog.connect_response(None, move |_, response| match response {
-        "open" => gtk::UriLauncher::new(&uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),
+        "open" => {
+            if let Some(owner) = weak.upgrade() {
+                launch(&owner, &uri);
+            }
+        }
         "copy" => clipboard.set_text(&uri),
         _ => {}
     });
@@ -829,6 +868,21 @@ mod tests {
         assert_eq!(reserved_height("u", 1, 5000, 700), Some(1234));
         assert_ne!(guess, 1234);
         assert_eq!(reserved_height("u", 2, 5000, 700), Some(guess));
+    }
+
+    /// The question bolds the host where it stands: in an address with a name before an `@`, the last one.
+    #[test]
+    fn the_question_bolds_the_host_where_it_stands() {
+        assert_eq!(address_markup("https://evil.net.example@evil.net/a"), "https://evil.net.example@<b>evil.net</b>/a");
+        assert_eq!(address_markup("https://shop.dk/a?b=<c>"), "https://<b>shop.dk</b>/a?b=%3Cc%3E");
+        assert_eq!(address_markup("tel:+45 <1>"), "tel:+45 &lt;1&gt;");
+    }
+
+    /// A link the desktop could not open says so, with its reason when there is one.
+    #[test]
+    fn a_failed_launch_says_so() {
+        assert_eq!(not_opened_words("No application is registered."), "The link could not be opened: No application is registered");
+        assert_eq!(not_opened_words(" "), "The link could not be opened");
     }
 
     #[test]

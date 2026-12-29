@@ -103,6 +103,106 @@ pub struct Picture {
     pub mime: String,
 }
 
+/// Whether a body's picture at `url` comes from the web (through Proton's proxy), not from inside the message.
+fn from_the_web(url: &str) -> bool {
+    let scheme = url.trim().split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+    matches!(scheme.as_deref(), Some("http" | "https" | "proton-http" | "proton-https"))
+}
+
+/// How many bytes of remote pictures an account keeps for the run; past it, the oldest go first.
+const PICTURES_KEPT_BYTES: usize = 64 * 1024 * 1024;
+
+/// How long a remote picture that could not be fetched is not asked for again: a reload does not ask the proxy for
+/// it once more, and a picture that failed for a moment comes on a later opening.
+const FAILED_KEPT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// The remote pictures of an account's bodies, kept in memory for the run by their address (the same picture in
+/// two messages is one), at most [`PICTURES_KEPT_BYTES`]: never on the disk, gone when Cera stops. Each is fetched
+/// once at a time, so two asks at once share one request.
+#[derive(Default)]
+pub(crate) struct KeptPictures {
+    inner: std::sync::Mutex<KeptInner>,
+}
+
+#[derive(Default)]
+struct KeptInner {
+    by_url: std::collections::HashMap<String, std::sync::Arc<tokio::sync::OnceCell<KeptPicture>>>,
+    /// The addresses in the order they were kept, oldest first, for letting go past the cap.
+    order: std::collections::VecDeque<String>,
+    bytes: usize,
+}
+
+#[derive(Clone)]
+enum KeptPicture {
+    Got(Picture),
+    Failed { why: String, at: std::time::Instant },
+}
+
+impl KeptPictures {
+    /// The picture at `url`, kept, or fetched by `load` and kept.
+    async fn get_or_fetch(
+        &self,
+        url: &str,
+        load: impl std::future::Future<Output = Result<Picture, MailError>>,
+    ) -> Result<Picture, MailError> {
+        let cell = {
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let stale = inner.by_url.get(url).and_then(|cell| cell.get()).is_some_and(
+                |kept| matches!(kept, KeptPicture::Failed { at, .. } if at.elapsed() >= FAILED_KEPT),
+            );
+            if stale {
+                inner.by_url.remove(url);
+                inner.order.retain(|kept| kept != url);
+            }
+            if !inner.by_url.contains_key(url) {
+                inner.order.push_back(url.to_owned());
+            }
+            std::sync::Arc::clone(inner.by_url.entry(url.to_owned()).or_default())
+        };
+        let fetched = std::sync::atomic::AtomicBool::new(false);
+        let fetching = &fetched;
+        let kept = cell
+            .get_or_init(|| async move {
+                fetching.store(true, std::sync::atomic::Ordering::Relaxed);
+                match load.await {
+                    Ok(picture) => KeptPicture::Got(picture),
+                    Err(error) => KeptPicture::Failed { why: error.to_string(), at: std::time::Instant::now() },
+                }
+            })
+            .await
+            .clone();
+        if fetched.load(std::sync::atomic::Ordering::Relaxed) && let KeptPicture::Got(picture) = &kept {
+            self.counted(url, picture.data.len());
+        }
+        match kept {
+            KeptPicture::Got(picture) => Ok(picture),
+            KeptPicture::Failed { why, .. } => Err(MailError::Sdk(why)),
+        }
+    }
+
+    /// Counts a picture just kept, and lets the oldest go while the kept ones are past the cap (never the one just
+    /// kept).
+    fn counted(&self, url: &str, bytes: usize) {
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.bytes += bytes;
+        while inner.bytes > PICTURES_KEPT_BYTES {
+            let Some(oldest) = inner.order.pop_front() else { break };
+            if oldest == url {
+                inner.order.push_back(oldest);
+                if inner.order.len() == 1 {
+                    break;
+                }
+                continue;
+            }
+            if let Some(gone) = inner.by_url.remove(&oldest)
+                && let Some(KeptPicture::Got(picture)) = gone.get()
+            {
+                inner.bytes = inner.bytes.saturating_sub(picture.data.len());
+            }
+        }
+    }
+}
+
 /// A file a message carries, as its attachment cards show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageFile {
@@ -138,21 +238,37 @@ impl OpenAccount {
     /// private folder that is cleared at each start and stop: where it is. Proton is asked for it once; it is kept
     /// encrypted across runs (`third_party/patches/0017`).
     pub async fn message_file(&self, file: u64) -> Result<std::path::PathBuf, MailError> {
-        let context = self.context();
-        let mut tether = context.user_stash().connection();
-        let found = Attachment::get_attachment(context, file.into(), &mut tether).await.map_err(sdk)?;
-        Ok(found.data_path)
+        // One fetch per file at a time, shared with the preview's, Save's and a drag's (`files::FileLocks`).
+        self.file_locks()
+            .one_at_a_time(file, async {
+                let context = self.context();
+                let mut tether = context.user_stash().connection();
+                let found = Attachment::get_attachment(context, file.into(), &mut tether).await.map_err(sdk)?;
+                Ok(found.data_path)
+            })
+            .await
     }
 
     /// A picture the opened body of message `id` asks for at `url`: one sent inside the message (`cid:`), or one
     /// from the web, through Proton's image proxy when the person has it on (and over `https`), as the web app
     /// loads it. A window asks only for what [`Opened::html`] shows, so remote pictures come only once the person
     /// let them ([`Showing::remote_content`]). An empty `url` (a picture hidden) gives no bytes.
+    ///
+    /// A picture from the web is kept for the run ([`KeptPictures`]): a body shown again (Load, Show Quoted Text, the
+    /// light or dark switch, the conversation opened again) asks the proxy nothing, and one asked for twice at once is
+    /// fetched once. The SDK keeps none (its image loader asks every time) and the web views' session is ephemeral.
+    /// One sent inside the message is kept by the SDK, encrypted, as an attachment.
     pub async fn picture(&self, id: u64, url: &str) -> Result<Picture, MailError> {
-        let context = self.context();
-        let (_, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
-        let loaded = body.load_image(context, url, ImagePolicy::Safe).await.map_err(sdk)?;
-        Ok(Picture { data: loaded.data, mime: loaded.mime })
+        let load = async {
+            let context = self.context();
+            let (_, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
+            let loaded = body.load_image(context, url, ImagePolicy::Safe).await.map_err(sdk)?;
+            Ok(Picture { data: loaded.data, mime: loaded.mime })
+        };
+        if !from_the_web(url) {
+            return load.await;
+        }
+        self.kept_pictures().get_or_fetch(url, load).await
     }
 
     /// A message's body, cleaned, with its notices; fetched from Proton when the SDK has not got it yet.

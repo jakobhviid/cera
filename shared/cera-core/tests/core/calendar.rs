@@ -1379,13 +1379,12 @@ thread_local! {
     static ICS_DATA: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// An outside attendee's answer by mail to an event the person organizes is put into the event, as the web mail
-/// app does when the organizer opens it: the attendee's answer at Proton, with the time of the answer; read again,
-/// it changes nothing, since the event holds it already.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_outside_attendees_answer_by_mail_goes_into_the_event() {
-    use cera_core::calendar::{Invitee, ReplyState};
-    use cera_core::invitations::Answer;
+/// An event the person organizes with a Proton attendee and an outside one (`someone@example.com`), made, and in the
+/// inbox the outside attendee's acceptance by mail. Proton gives the event without the answer the first time it is
+/// looked up by its UID, then with it, and takes the answer into the event (`PUT` of the attendee). Gives the account,
+/// the answer's message, the event as Proton keeps it, and the outside attendee's ID.
+pub(crate) async fn an_answer_in_the_inbox() -> (FakeProton, cera_core::core::Core, cera_core::core::OpenAccount, u64, Value, String) {
+    use cera_core::calendar::Invitee;
     use mail_common::datatypes::SystemLabelId as _;
     use mail_core_api::services::proton::LabelId;
     use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
@@ -1407,7 +1406,7 @@ async fn an_outside_attendees_answer_by_mail_goes_into_the_event() {
     fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
     fake.proton.mock_get_attachment_data(ICS_ATTACHMENT.into(), ICS_DATA.with(|data| data.borrow().clone()), 1).await;
     let packet = invitations(&fake).await;
-    let (_core, account) = fake.sign_in().await;
+    let (core, account) = fake.sign_in().await;
 
     let invited = EventFields {
         attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new(OUTSIDE)],
@@ -1420,6 +1419,16 @@ async fn an_outside_attendees_answer_by_mail_goes_into_the_event() {
         .and(path("/api/calendar/v1/events"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [stored] })))
         .up_to_n_times(1)
+        .with_priority(2)
+        .mount(fake.server())
+        .await;
+    let mut answered = stored.clone();
+    answered["Attendees"][1]["Status"] = json!(3);
+    answered["Attendees"][1]["UpdateTime"] = json!(1_798_362_000);
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/events"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [answered] })))
+        .with_priority(3)
         .mount(fake.server())
         .await;
     Mock::given(method("PUT"))
@@ -1427,28 +1436,28 @@ async fn an_outside_attendees_answer_by_mail_goes_into_the_event() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
         .mount(fake.server())
         .await;
-
     let inbox = account.inbox(10, WAIT).await.expect("the inbox");
-    let reply = account.apply_reply(inbox[0].id).await.expect("read").expect("an answer");
+    (fake, core, account, inbox[0].id, stored, outside)
+}
+
+/// An outside attendee's answer by mail to an event the person organizes is put into the event, as the web mail
+/// app does when the organizer opens it: the attendee's answer at Proton, with the time of the answer; read again,
+/// it changes nothing, since the event holds it already.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outside_attendees_answer_by_mail_goes_into_the_event() {
+    use cera_core::calendar::ReplyState;
+    use cera_core::invitations::Answer;
+    let (fake, _core, account, id, _, outside) = an_answer_in_the_inbox().await;
+    let reply = account.apply_reply(id).await.expect("read").expect("an answer");
     assert_eq!(reply.state, ReplyState::Applied);
-    assert_eq!((reply.title.as_str(), reply.from.email.as_str(), reply.answer), ("Planning", OUTSIDE, Some(Answer::Yes)));
+    assert_eq!((reply.title.as_str(), reply.from.email.as_str(), reply.answer), ("Planning", "someone@example.com", Some(Answer::Yes)));
     let put = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/ev1/attendees/{outside}")).await;
     assert_eq!(put.len(), 1);
     let body: Value = put[0].body_json().expect("JSON");
     assert_eq!((body["Status"].clone(), body["UpdateTime"].clone()), (json!(3), json!(1_798_362_000)));
 
     // Opened again, Proton holding the answer: nothing to do.
-    let mut answered = stored.clone();
-    answered["Attendees"][1]["Status"] = json!(3);
-    answered["Attendees"][1]["UpdateTime"] = json!(1_798_362_000);
-    Mock::given(method("GET"))
-        .and(path("/api/calendar/v1/events"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [answered] })))
-        .up_to_n_times(1)
-        .with_priority(1)
-        .mount(fake.server())
-        .await;
-    let again = account.apply_reply(inbox[0].id).await.expect("read").expect("an answer");
+    let again = account.apply_reply(id).await.expect("read").expect("an answer");
     assert_eq!(again.state, ReplyState::Known);
     assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/ev1/attendees/{outside}")).await.len(), 1);
 }

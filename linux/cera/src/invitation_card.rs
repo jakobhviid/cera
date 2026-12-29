@@ -8,8 +8,9 @@
 //! the person's, the time there too. A cancellation still in the calendar offers Remove from Calendar, which mails no
 //! one.
 //!
-//! What it shows is the core's (`OpenAccount::invitation`, read through the SDK's RSVP support, which asks nothing of
-//! Proton for a message that is no invitation; `apply_reply`).
+//! What it shows is the core's (`OpenAccount::in_message`: the invitation read through the SDK's RSVP support, which
+//! asks nothing of Proton for a message that is no invitation, else `apply_reply`), read once per opening of the
+//! conversation and kept for the body shown again.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,48 +19,31 @@ use adw::prelude::*;
 use cera_calendar::recurrence::When as Times;
 use cera_core::calendar::ReplyState;
 use cera_core::core::OpenAccount;
-use cera_core::invitations::{Answer, Invitation, InvitationState, Progress, Unanswerable, When};
+use cera_core::invitations::{Answer, InMessage, Invitation, InvitationState, Progress, Unanswerable, When};
 use gtk::{gio, glib};
 
 use crate::calendar::answers::{ANSWERS, answer_words, toast};
 use crate::tasks;
 
-/// Reads message `id` as an invitation (or an answer to one) and, if it is, puts its card at the top of `area`.
-pub fn add(account: &Arc<OpenAccount>, id: u64, area: &gtk::Box) {
+/// Reads message `id` as an invitation (or an answer to one) and, if it is, puts its card at the top of `area`: read
+/// `afresh` the first time the conversation shows the message, and from what was read then when its body is shown
+/// again (Load, Show Quoted Text, the light or dark switch, Not Spam), asking Proton nothing (`OpenAccount::in_message`).
+pub fn add(account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, afresh: bool) {
     let reading = Arc::clone(account);
     let (account, area) = (Arc::clone(account), area.clone());
-    tasks::run(
-        async move {
-            match reading.invitation(id).await {
-                Ok(Some(invitation)) => Ok(Read::Invitation(Box::new(invitation))),
-                Ok(None) => match reading.apply_reply(id).await {
-                    Ok(Some(reply)) => Ok(Read::Reply(reply)),
-                    Ok(None) => Ok(Read::Nothing),
-                    Err(error) => Err(error.to_string()),
-                },
-                Err(error) => Err(error.to_string()),
+    tasks::run(async move { reading.in_message(id, afresh).await.map_err(|error| error.to_string()) }, move |read| match read {
+        Ok(InMessage::Invitation(invitation)) => {
+            let card = card(&account, *invitation);
+            area.prepend(&card);
+        }
+        Ok(InMessage::Reply(reply)) => {
+            if let Some(line) = reply_line(&reply) {
+                area.prepend(&line);
             }
-        },
-        move |read| match read {
-            Ok(Read::Invitation(invitation)) => {
-                let card = card(&account, *invitation);
-                area.prepend(&card);
-            }
-            Ok(Read::Reply(reply)) => {
-                if let Some(line) = reply_line(&reply) {
-                    area.prepend(&line);
-                }
-            }
-            Ok(Read::Nothing) => {}
-            Err(why) => glib::g_warning!("cera", "The message's invitation could not be read: {why}"),
-        },
-    );
-}
-
-enum Read {
-    Invitation(Box<Invitation>),
-    Reply(cera_core::calendar::Reply),
-    Nothing,
+        }
+        Ok(InMessage::Nothing) => {}
+        Err(why) => glib::g_warning!("cera", "The message's invitation could not be read: {why}"),
+    });
 }
 
 /// "Anna accepted" for an answer the event holds now.

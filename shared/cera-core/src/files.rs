@@ -6,6 +6,7 @@
 //! only where it is asked for; opening is the SDK's own step, a decrypted file in the account's private folder that is
 //! cleared at each start and stop ([`OpenAccount::message_file`]). Nothing here writes a decrypted file anywhere else.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use mail_common::datatypes::LocalMessageId;
@@ -68,6 +69,126 @@ pub fn free_name(folder: &Path, name: &str) -> PathBuf {
         .expect("a free name")
 }
 
+/// Why a file is not handed to the default app without asking: what it is, told from its name and its first bytes as
+/// the desktop tells a file's type (GIO goes by the name, and by the bytes where the name says nothing), never from the
+/// type the sender declared. Opened, such a file runs: a Windows program under Wine where it is installed, a Java
+/// archive under Java, a script or a launcher as a program, a web page in the browser from the disk with its scripts
+/// and whatever it loads from the web. Proton's web app only downloads such files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Risk {
+    /// A program: Windows, Linux or the Mac's, or a package that installs one.
+    Program,
+    /// A script, which runs as a program.
+    Script,
+    /// A launcher (a desktop entry, a shortcut) that starts a program.
+    Launcher,
+    /// A Java archive.
+    Java,
+    /// A web page, opened in the browser from the disk.
+    WebPage,
+}
+
+impl Risk {
+    /// The question's words for the file `name`.
+    pub fn words(self, name: &str) -> String {
+        let what = match self {
+            Self::Program => "is a program",
+            Self::Script => "is a script, a program in text",
+            Self::Launcher => "is a launcher that starts a program",
+            Self::Java => "is a Java program",
+            Self::WebPage => "is a web page: opened, it runs in your browser with its scripts, and may load from the web",
+        };
+        format!("{name} {what}. Opening it could change your computer or your files. Save it instead, unless you trust who sent it and expected it.")
+    }
+}
+
+/// The last extension of a file's name, in lower case, the trailing dots and spaces some systems drop left out first.
+fn extension(name: &str) -> Option<String> {
+    let name = name.trim_end_matches(|character: char| character == '.' || character.is_whitespace());
+    let (stem, extension) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
+}
+
+/// What a file's name says it is, of the [`Risk`]s: by its last extension, as the desktop's types go by it, so
+/// `report.pdf.exe` is a program.
+pub fn named_risk(name: &str) -> Option<Risk> {
+    let risk = match extension(name)?.as_str() {
+        "exe" | "msi" | "msp" | "msix" | "msixbundle" | "appx" | "appxbundle" | "com" | "scr" | "pif" | "cpl" | "hta"
+        | "reg" | "msc" | "gadget" | "application" | "appref-ms" | "appimage" | "run" | "deb" | "rpm" | "apk" | "xapk"
+        | "flatpak" | "flatpakref" | "flatpakrepo" | "snap" | "dmg" | "pkg" | "mpkg" | "app" | "elf" => Risk::Program,
+        "sh" | "bash" | "zsh" | "csh" | "ksh" | "fish" | "command" | "tool" | "py" | "pyw" | "pyz" | "pl" | "rb"
+        | "php" | "lua" | "tcl" | "js" | "jse" | "mjs" | "cjs" | "vbs" | "vbe" | "wsf" | "wsh" | "ps1" | "psm1" | "psd1"
+        | "bat" | "cmd" | "applescript" | "scpt" | "workflow" => Risk::Script,
+        "desktop" | "lnk" | "url" | "webloc" | "inetloc" | "scf" | "inf" => Risk::Launcher,
+        "jar" | "jnlp" | "class" | "war" | "ear" => Risk::Java,
+        "html" | "htm" | "xhtml" | "xht" | "shtml" | "mht" | "mhtml" => Risk::WebPage,
+        _ => return None,
+    };
+    Some(risk)
+}
+
+/// What a file's first bytes say it is, of the [`Risk`]s: a program's header (Windows', Linux's, the Mac's), a
+/// script's `#!`, a desktop entry, a Java archive's manifest; and a web page where the name has no extension, the one
+/// case in which the desktop goes by the bytes for it.
+fn risk_in_bytes(head: &[u8], extension_given: bool) -> Option<Risk> {
+    const PROGRAMS: [&[u8]; 6] =
+        [b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"];
+    if PROGRAMS.iter().any(|magic| head.starts_with(magic)) || head.starts_with(b"\xca\xfe\xba\xbe") {
+        return Some(Risk::Program);
+    }
+    let text = String::from_utf8_lossy(head);
+    let text = text.trim_start_matches('\u{feff}');
+    if text.starts_with("#!") {
+        return Some(Risk::Script);
+    }
+    if text.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with('#')) == Some("[Desktop Entry]") {
+        return Some(Risk::Launcher);
+    }
+    if head.starts_with(b"PK\x03\x04") && head.windows(20).any(|window| window == b"META-INF/MANIFEST.MF") {
+        return Some(Risk::Java);
+    }
+    let start: String = text.trim_start().chars().take(15).collect::<String>().to_ascii_lowercase();
+    let page = start.starts_with("<!doctype html") || start.starts_with("<html") || start.starts_with("<script");
+    (!extension_given && page).then_some(Risk::WebPage)
+}
+
+/// What a file is, of the [`Risk`]s, from its name and its first bytes (`head`, a few kilobytes): the name first,
+/// then the bytes, so a program called `invoice.pdf` asks too.
+pub fn risk(name: &str, head: &[u8]) -> Option<Risk> {
+    named_risk(name).or_else(|| risk_in_bytes(head, extension(name).is_some()))
+}
+
+/// How much of a file [`risk`] reads.
+const HEAD: usize = 4096;
+
+/// Each attachment's lock, held while it is fetched (or read from the kept copy), so one asked for twice at once (a
+/// preview still loading and then Open, a double click, a drag whose receiver asks twice) is fetched once: the second
+/// waits, then finds it kept. The SDK sees such a race only after both downloads (`attachment_cache.rs`).
+#[derive(Default)]
+pub(crate) struct FileLocks {
+    locks: std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl FileLocks {
+    /// Runs `work` for the attachment `file`, one at a time per attachment.
+    pub(crate) async fn one_at_a_time<T>(&self, file: u64, work: impl Future<Output = T>) -> T {
+        let lock = {
+            let mut locks = self.locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::sync::Arc::clone(locks.entry(file).or_default())
+        };
+        let done = {
+            let _held = lock.lock().await;
+            work.await
+        };
+        let mut locks = self.locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The map's and this one: no one else waits, so the lock goes.
+        if std::sync::Arc::strong_count(&lock) == 2 {
+            locks.remove(&file);
+        }
+        done
+    }
+}
+
 /// Whether a message keeps its files as cards: the ones that are not pictures of its body.
 pub fn cards(files: &[MessageFile]) -> Vec<&MessageFile> {
     files.iter().filter(|file| !file.inline).collect()
@@ -113,10 +234,31 @@ impl OpenAccount {
     /// The bytes of the file `file` ([`MessageFile::id`]), decrypted into memory, never to a file. Proton is asked for
     /// it once; it is kept encrypted across runs.
     pub async fn message_file_data(&self, file: u64) -> Result<Vec<u8>, MailError> {
-        let context = self.context();
-        let mut tether = context.user_stash().connection();
-        let found = Attachment::sync(context, file.into(), &mut tether).await.map_err(sdk)?;
-        found.content_data(context, &mut tether).await.map_err(sdk)
+        self.file_locks()
+            .one_at_a_time(file, async {
+                let context = self.context();
+                let mut tether = context.user_stash().connection();
+                let found = Attachment::sync(context, file.into(), &mut tether).await.map_err(sdk)?;
+                found.content_data(context, &mut tether).await.map_err(sdk)
+            })
+            .await
+    }
+
+    /// The file `file` decrypted for opening, as [`OpenAccount::message_file`] gives it, with what it is of the
+    /// [`Risk`]s by its `name` and its first bytes: a window asks before it hands such a file to the default app.
+    pub async fn message_file_to_open(&self, file: u64, name: &str) -> Result<(PathBuf, Option<Risk>), MailError> {
+        let path = self.message_file(file).await?;
+        let head = {
+            use std::io::Read as _;
+            let mut head = Vec::with_capacity(HEAD);
+            match std::fs::File::open(&path) {
+                Ok(opened) => opened.take(HEAD as u64).read_to_end(&mut head).map(|_| head),
+                Err(error) => Err(error),
+            }
+        };
+        // A file that cannot be read back is not opened as if it were harmless.
+        let head = head.map_err(|error| MailError::Sdk(format!("the file could not be read: {error}")))?;
+        Ok((path, risk(name, &head)))
     }
 
     /// Saves the file `file` as `path`, the place the person chose (a file chooser has asked about writing over what
@@ -221,8 +363,43 @@ impl OpenAccount {
 
 #[cfg(test)]
 mod tests {
-    use super::{cards, clear_staging, free_name, safe_name};
+    use super::{Risk, cards, clear_staging, free_name, named_risk, risk, safe_name};
     use crate::bodies::MessageFile;
+
+    /// A file's name says what it is by its last extension, so a program dressed as a PDF is a program; documents,
+    /// pictures and archives are not risks.
+    #[test]
+    fn a_name_tells_a_program_by_its_last_extension() {
+        assert_eq!(named_risk("report.pdf.exe"), Some(Risk::Program));
+        assert_eq!(named_risk("Setup.EXE"), Some(Risk::Program));
+        assert_eq!(named_risk("setup.exe. "), Some(Risk::Program), "a trailing dot or space some systems drop");
+        assert_eq!(named_risk("install.sh"), Some(Risk::Script));
+        assert_eq!(named_risk("Invoice.desktop"), Some(Risk::Launcher));
+        assert_eq!(named_risk("tool.jar"), Some(Risk::Java));
+        assert_eq!(named_risk("page.html"), Some(Risk::WebPage));
+        for harmless in ["report.pdf", "photo.jpg", "notes.txt", "archive.zip", "sheet.xlsx", "README", ".exe", "exe"] {
+            assert_eq!(named_risk(harmless), None, "{harmless}");
+        }
+    }
+
+    /// The first bytes tell a program or a launcher whatever the name; a web page only where the name has no
+    /// extension, as the desktop goes by the bytes only then.
+    #[test]
+    fn the_bytes_tell_a_program_whatever_the_name() {
+        assert_eq!(risk("invoice.pdf", b"MZ\x90\x00"), Some(Risk::Program));
+        assert_eq!(risk("invoice", b"\x7fELF\x02\x01"), Some(Risk::Program));
+        assert_eq!(risk("invoice", b"\xcf\xfa\xed\xfe"), Some(Risk::Program));
+        assert_eq!(risk("notes.txt", b"#!/bin/sh\nrm -rf ~\n"), Some(Risk::Script));
+        assert_eq!(risk("notes.txt", b"# made by hand\n[Desktop Entry]\nExec=x\n"), Some(Risk::Launcher));
+        assert_eq!(risk("data.zip", b"PK\x03\x04....META-INF/MANIFEST.MF...."), Some(Risk::Java));
+        assert_eq!(risk("page", b"  <!DOCTYPE html><p>hi"), Some(Risk::WebPage));
+        assert_eq!(risk("page", b"<html>"), Some(Risk::WebPage));
+        assert_eq!(risk("page.txt", b"<html>"), None, "the name decides for a text file");
+        assert_eq!(risk("report.pdf", b"%PDF-1.7"), None);
+        assert_eq!(risk("archive.zip", b"PK\x03\x04word/document.xml"), None);
+        assert_eq!(risk("empty", b""), None);
+        assert!(Risk::Program.words("Setup.exe").starts_with("Setup.exe is a program."));
+    }
 
     #[test]
     fn a_name_cannot_leave_its_folder_or_hide() {

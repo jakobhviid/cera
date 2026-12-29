@@ -126,35 +126,24 @@ Findings, most serious first:
    check and Auto-deleted leave remote content blocked with no button anywhere, and can drop Expires. Certain. Fix:
    never drop a notice with an action (one line for remote content and pictures with both buttons), and the actions in
    the message's menu and Go To too.
-6. **Open hands any attachment to the default app** (`attachments.rs:206-225`, and Go To's row): a Windows program runs
-   under Wine where it is installed, a `.jar` under Java, an `.html` opens in the browser from `file://` with its script
-   and remote content; the card's icon follows the type the sender declared while GIO goes by the name and bytes
-   ("report.pdf.exe"). Proton's web app only downloads such files and previews none. Likely (it hangs on the handlers
-   installed). Fix: tell the type from name and bytes; a program, script, desktop entry, Java archive or HTML asks
-   first ("This file is a program…") with Save… as the default.
-7. **The invitation is asked of Proton again on every reload of a body** (`conversation.rs:1277`,
-   `invitation_card.rs:28-56`): Show Images, Load, Show Quoted Text, the light or dark switch and Not Spam each run the
-   RSVP lookup again (`find_calendar_events`, `get_calendar_event`), and a reply's `apply_reply` once more; no guard
-   test covers it, and `invitations.rs:237` promises once per opening. Certain for the path, likely for the requests.
-   Fix: keep the invitation read per message in the pane, put back on reload; a guard test (open, reload twice, one
-   lookup).
+6. **Done (V1): a file that runs when opened asks first** (`cera_core::files::risk`, `attachments.rs`): a program,
+   script, launcher, Java archive or web page, told from its name's last extension and its first bytes, asks "Open
+   This File?" with Save… the default; Open, the preview's Open and Go To's row say "Open…" where the name tells it;
+   the card's icon follows the name.
+7. **Done (V1): the invitation is read once per opening** (`invitations::in_message`): afresh when the conversation
+   opens, kept for a body shown again and updated by an answer from the card (guard: `CALENDAR_CARD_READ`).
 8. **A reload while another is under way can double the cards or lose Load** (`conversation.rs:1256-1283`, `1461`;
    `attachments.rs:73-80`, `invitation_card.rs:43-47`): each reload clears the area while the earlier load's tasks
    still add to it. Possible. Fix: a generation per card; a late result of an older one adds nothing.
-9. **One attachment can be downloaded twice at once** (`files.rs:116-121`, `bodies.rs:140-145`; the SDK sees the race
-   only after both, `attachment_cache.rs:231`): Preview still loading and then Open, a double click, a drag whose
-   receiver asks twice. Likely for large files. Fix: one download per attachment in flight per account, shared; a
-   guard test.
-10. **Remote pictures are asked of Proton's proxy again on every reload** (`body_view.rs:124-148`, each request to
-    `OpenAccount::picture`; the session is ephemeral, so nothing is cached). Possible (the SDK's `load_image` not
-    checked for a cache). Fix: keep a message's pictures for the run in the core.
+9. **Done (V1): one download per attachment at a time** (`files::FileLocks`, guard: `FILE_ASKED_FOR_AT_ONCE`).
+10. **Done (V1): remote pictures are kept for the run** (`bodies::KeptPictures`, in memory, 64 MB an account; guard:
+    `REMOTE_PICTURES_SHOWN`). The SDK's `load_image` keeps none (checked).
 11. **The tracker count is always 0, and the shield is not built** (`bodies.rs`, `trackers_removed`; the SDK's
     `transformed` takes `utm_stripped` out of its output first, ARCHITECTURE.md, "Using the SDK", open): DESIGN.md's
     shield ("trackers removed and links cleaned") has nothing true to show. Certain. Fix: count from the SDK's tracker
     service or from the links before and after, then build the shield.
-12. **A `mailto:` link in a message writes from the first account**, not the one that received it
-    (`body_view.rs` `open_link`, `mail_window.rs:1816-1829`: the selected place's account, else 0; seen on the VM in the
-    merged Inbox). Certain. Fix: the body view knows its account; pass it.
+12. **Done (V1): a `mailto:` link writes from the account whose message it is**, in the Mail window it was clicked
+    in (`MailWindow::new_message_from_link_as`).
 13. **A file sent inline that is not a picture of the body gets no card** (`files.rs:72-74` drops every inline one):
     a PDF sent inline without a Content-ID (Apple Mail, phones) cannot be reached at all. Proton hides only inline
     files with a Content-ID (`getPureAttachments`). Likely. Fix: a picture of the body is inline with a Content-ID.
@@ -172,17 +161,11 @@ Findings, most serious first:
 17. **Long or odd file names fail** (`files.rs:50` cuts at 200 characters, not bytes, so 86 CJK characters pass 255
     bytes; the SDK's `sanitize_filename` replaces only `/`, so `..`, `.` and long names break Open). Certain. Fix: cut
     to 255 bytes on a character boundary keeping the extension; Cera's rule in the SDK through a patch.
-18. **The link question bolds the first place the site's name appears** (`body_view.rs` `ask_link`, `replacen`), which
-    in `https://evil.net.example@evil.net/` is inside the deceptive part. Certain, low. Fix: bold the host by its
-    position from the parsed address.
-19. **A clicked link's warning is found by WebKit's form of the address** against the core's (`body_view.rs`
-    `open_link`, `links::normal`); where the two write an address differently the text-names-another-site check is
-    lost and the link opens at once. Possible. Fix: judge the clicked address against the warnings by the parsed
-    address on both sides, or carry the anchor's own `href` with the click.
-20. **Go To's link rows say "Open link" where Enter will ask** (`one_list.rs:299`), and a launch that fails says nothing
-    (`UriLauncher` with `|_| {}` in `body_view.rs`). Certain; whether a confirmation counts as "asks for more" (rule 2)
-    is the maintainer's to say. Fix: "…" on a row that will ask; a toast on a failed launch. DECIDED: the "…" on a
-    row that will ask (the orchestrator's call, the maintainer leaving it to them, 2026-12-29).
+18. **Done (V1): the link question bolds the host where it stands** (`links::address_parts`).
+19. **Done (V1): a clicked link finds its warning by the parsed address** (`links::warning_for`: exactly, decoded,
+    then by host for a warning of the site or the text).
+20. **Done (V1): Go To's link rows say "Open Link…" where Enter will ask** (`links::asks`, the click's own judgement)
+    and "Open Link" elsewhere; a link the desktop cannot open says so in a toast with Copy Link.
 21. **A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
     `979-991`): the focused widget has no label, role or expanded state. Possible (not tried with Orca). Fix: the label
     and the Button role on the focused widget, `State::Expanded` kept in `toggle`.
@@ -198,17 +181,13 @@ Findings, most serious first:
   always present"), in "Left of step 2" below.
 
 The plan, in order (each a package of its own, gated and merged alone):
-- **V1, safety and requests** (findings 6, 7, 9, 10, 12, 18, 19, 20's toast): attachments that are programs ask first;
-  the invitation kept per message; one download per attachment; pictures kept for the run; `mailto:` from the receiving
-  account; the question's bold and the warning's lookup by the parsed address. Touches `attachments.rs`,
-  `invitation_card.rs`, `conversation.rs` (reload), `body_view.rs`, `cera_core` `files.rs`, `bodies.rs`,
-  `invitations.rs`, and `tests/core/guard.rs` (budgets for the invitation and the downloads).
+- **V1, safety and requests** (findings 6, 7, 9, 10, 12, 18, 19, 20): built on `fix/viewer-v1`, 20's titles with it.
 - **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): weak holds, a generation per card, Print's page let
   go and printed from the store. Touches `conversation.rs`, `message_tools.rs`, `body_view.rs`, `mail_window/viewer.rs`;
   a GTK test that web views are finalized.
 - **V3, read state** (3, 4): read per card as it loads, from the store's state, none on a reopen. Touches
   `conversation.rs`, `mail_window.rs`, `viewer.rs`; a guard test of the reads sent.
-- **V4, keyboard and screen readers** (2, 5, 20's titles, 21, Show Quoted Text both ways): Space and Return to the
+- **V4, keyboard and screen readers** (2, 5, 21, Show Quoted Text both ways): Space and Return to the
   focused control, notices never dropped with their actions, Go To rows for the message in view under Go To's rules.
   Touches `conversation.rs`, `areas.rs`, `attachments.rs`, `one_list.rs` and `cera_core::commands`; the people's
   popovers once their rebuild is merged.
@@ -218,8 +197,7 @@ The plan, in order (each a package of its own, gated and merged alone):
 
 **Triage of Package V (the orchestrator, 2026-12-29).** All of V1 to V4 is worth building: V1 is safety and the
 request rule, V2 a leak that grows with use, V3 wrong read state at Proton, V4 a promise DESIGN.md makes (nothing in
-a message needs the pointer); finding 20's "…" on a row that will ask is the maintainer's to say under Go To's rules
-and waits for them. Of V5: findings 13 (an inline PDF unreachable), 14 (a photo freezes the window) and 17 (long
+a message needs the pointer); finding 20's "…" on a row that will ask was decided and is built with V1. Of V5: findings 13 (an inline PDF unreachable), 14 (a photo freezes the window) and 17 (long
 names break Open) are kept; 11 keeps the count's fix and leaves the shield, a new feature, for later; 15's dark print
 is checked, not built, unless seen; of 22, the cheap ones are kept and "each body parsed four times" is left unless a
 measurement shows it matters.

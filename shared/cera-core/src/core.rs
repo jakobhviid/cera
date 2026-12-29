@@ -109,6 +109,13 @@ pub struct OpenAccount {
     auto_reply: crate::settings::KeptAutoReply,
     /// Held while the person's Refresh asks Proton (`refresh`): a second press meanwhile asks nothing more.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
+    /// One lock per attachment while it is fetched, so one asked for twice at once is fetched once (`files`).
+    file_locks: crate::files::FileLocks,
+    /// The bodies' pictures from the web, kept for the run (`bodies`).
+    kept_pictures: crate::bodies::KeptPictures,
+    /// What each message opened was read as for the calendar (an invitation, an answer, nothing), kept for the run
+    /// and read afresh when a conversation is opened (`invitations`).
+    read_for_calendar: crate::invitations::Kept,
 }
 
 impl OpenAccount {
@@ -126,6 +133,18 @@ impl OpenAccount {
 
     pub(crate) fn paths(&self) -> &Paths {
         &self.paths
+    }
+
+    pub(crate) fn file_locks(&self) -> &crate::files::FileLocks {
+        &self.file_locks
+    }
+
+    pub(crate) fn kept_pictures(&self) -> &crate::bodies::KeptPictures {
+        &self.kept_pictures
+    }
+
+    pub(crate) fn messages_read_for_calendar(&self) -> &crate::invitations::Kept {
+        &self.read_for_calendar
     }
 
     pub(crate) fn senders(&self) -> &crate::senders::Senders {
@@ -569,6 +588,9 @@ impl Core {
             filters: Default::default(),
             auto_reply: Default::default(),
             refreshing: Default::default(),
+            file_locks: Default::default(),
+            kept_pictures: Default::default(),
+            read_for_calendar: Default::default(),
         };
         // Content search is on for every account by default, given once (`content_search`); the store alone.
         if let Err(error) = account.content_search_by_default().await {

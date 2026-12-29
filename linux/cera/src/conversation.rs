@@ -71,6 +71,8 @@ struct Thing {
     links: Vec<String>,
     warnings: Vec<(String, cera_core::links::Warning)>,
     suspect: bool,
+    /// The message was read for the calendar in this pane: a body shown again shows what was read then.
+    calendar_read: bool,
 }
 
 /// Each message's [`Thing`], by the message's ID.
@@ -450,7 +452,11 @@ impl ConversationView {
         let things = self.things.borrow();
         let Some(thing) = things.get(&id) else { return Vec::new() };
         let files: Vec<(u64, String)> = thing.files.iter().map(|file| (file.id, file.name.clone())).collect();
-        cera_core::one_list::thing_rows(id, &files, &thing.links)
+        // A row says "…" where its Enter will ask first, as the link opens (`body_view::open_link`).
+        let asking = crate::settings::get().ask_links;
+        cera_core::one_list::thing_rows(id, &files, &thing.links, |href| {
+            cera_core::links::asks(href, &thing.warnings, thing.suspect, asking)
+        })
     }
 
     /// Does what Go To's row `kind` (`file-open`, `file-save`, `link`) with `rest` (the message's ID, a colon, the
@@ -464,7 +470,7 @@ impl ConversationView {
         let things = self.things.borrow();
         let Some(thing) = things.get(&message) else { return };
         if kind == cera_core::one_list::LINK_ROW {
-            crate::body_view::open_link_from(window.window().upcast_ref(), what, &thing.warnings, thing.suspect);
+            crate::body_view::open_link_from(window.window().upcast_ref(), &account, what, &thing.warnings, thing.suspect);
             return;
         }
         let Some(file) = what.parse::<u64>().ok().and_then(|file| thing.files.iter().find(|candidate| candidate.id == file)) else { return };
@@ -1273,8 +1279,10 @@ fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showi
                     move || edit_scheduled(&window, &account, id)
                 };
                 fill(&reading, &area, &slot, id, opened, showing, reload, edit);
-                // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2).
-                crate::invitation_card::add(&reading.account, id, &area);
+                // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2): read afresh the
+                // first time this pane shows the message, kept when its body is shown again.
+                let afresh = !std::mem::replace(&mut reading.things.borrow_mut().entry(id).or_default().calendar_read, true);
+                crate::invitation_card::add(&reading.account, id, &area, afresh);
                 // Its files, as cards under the body (`attachments`).
                 let things = Rc::clone(&reading.things);
                 crate::attachments::add(&reading.window, &reading.account, id, &area, move |files| {

@@ -796,8 +796,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
     popover listing them.
 - **Notices between head and body,** one line each with its button, at most three, in this order: Proton's phishing
   or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
-  Proton's proxy); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.
-- **An invitation** shows a calendar card above the body ("Moving between the windows", 2).
+  Proton's proxy, each picture once a run: kept in memory, a body shown again asks nothing); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.
+- **An invitation** shows a calendar card above the body ("Moving between the windows", 2), read when the
+  conversation opens; a body shown again (Load, Show Quoted Text, the light or dark switch) shows the card as it was
+  read, with any answer given from it, asking Proton nothing.
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
   folded. **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,
   80%, 90%, 100%, 110%, 120%, 133%, 150%, 170%, 200%, 240% and 300%. Ctrl+plus or Ctrl+equal, and ⌘+, zoom in;
@@ -842,8 +844,12 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   wholly in Cyrillic letters that pass for Latin ones under a suffix that is not Cyrillic; 2026-12-27, maintainer
   asked for a robust check); it opens another app (`tel:`); or the message is suspect (Proton's phishing or spam verdict, a failed
   domain check, a lookalike sender). The question: Cancel the default, Copy Link, Open Anyway; the address in
-  full, its site in bold; no "do not ask again", as each is about one link. A sender with no domain check at all
-  is not suspect by that alone. `mailto:` opens Cera's composer. Privacy's "Ask Before Opening Links": Only When
+  full as Cera reads it, its host in bold where the host stands (in `https://bank.example@evil.example/` the last
+  name, never the first place a name appears), in its own letters unless they deceive; no "do not ask again", as
+  each is about one link. A clicked link is matched to its warning by the parsed address, so the web view writing an
+  address in another form (its encoding, a fragment, a host in `xn--`) never loses the warning (2026-12-29). A link
+  the desktop cannot open says so in a toast, "The link could not be opened", with Copy Link. A sender with no domain check at all
+  is not suspect by that alone. `mailto:` opens Cera's composer, from the account whose message it is (2026-12-29). Privacy's "Ask Before Opening Links": Only When
   Suspicious (the default) or Always, which asks before every web link with "You chose to be asked before any link
   opens." Proton's own confirmation setting is not followed, being on for everyone who never chose it
   (`docs/parity.md`). A link whose address Cera cannot read is not opened at all, since nothing can be said of where
@@ -865,7 +871,14 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   (`gtk::FileLauncher`); **Save…** asks where with the file chooser (the portal in a Flatpak), the name proposed, and
   writes the file there from memory, so no other decrypted copy is made; **Save All…** asks for a folder and writes each
   card under its own name, a taken name getting " 2" before its extension (nothing is written over), and says how many
-  went where and the first that failed and why. A file is fetched from Proton once, when one of these is done, and is
+  went where and the first that failed and why. **A file that runs when opened asks first** (2026-12-29): a program
+  (Windows', Linux's, the Mac's, an installer), a script, a launcher (a desktop entry, a shortcut), a Java archive or
+  a web page, told from its name's last extension and its first bytes as the desktop tells it, never from the type the
+  sender declared (`report.pdf.exe` is a program; a program named `invoice.pdf` is one too). Open, the preview's Open
+  and Go To's row then say "Open…" where the name tells it, and the question "Open This File?" says what the file is
+  and that it could change the computer, with Save… the default, Open Anyway and Cancel. Proton's web app only
+  downloads such files. The card's icon follows the name too. Two asks for one file at once (a preview still loading
+  and then Open, a double click) fetch it once. A file is fetched from Proton once, when one of these is done, and is
   kept encrypted as Proton sent it; showing the cards fetches nothing. Dragging a card out gives the file to Files, an
   email or an editor: the file is written only when the receiving app asks for it (a waiting content provider), into
   the runtime folder's `dev.hviid.Cera/drag` (memory, `0700`, the sandbox's own in a Flatpak), cleared at each start and
@@ -2880,7 +2893,7 @@ messages, Contacts' contacts, Calendar's grid), so Tab goes on to the content an
   scrolled past a head, the next message is current. A folded message scrolled onto is current, and Return unfolds it
   (Return on an open head folds it). The message's keys (Reply, Reply All, Forward, Archive, Trash, Move to, Label
   As) act on the current message, and **Go To** (Ctrl+K) in the message lists its actions first, the ⋮ menu's
-  included, and **its attachments (Open, Save) and its links ("Open link example.com")**, so nothing in a message needs
+  included, and **its attachments (Open, Save) and its links ("Open Link example.com")**, so nothing in a message needs
   the pointer.
 - **Calendar:** sidebar and grid; in the grid the arrows move between days and events, Return opens an event's
   popover. Each event is a button the arrows reach, no longer a stop for Tab.
@@ -2900,8 +2913,10 @@ in Calendar; it shows whenever the keyboard moved the focus.
   The current message is the one whose head has the focus, or whose body does; reading moves it only when the view
   really scrolled. Escape, or Shift+Tab, goes back to the list on the same row.
 - **Go To in the message** adds, after its actions and before the sender, a row per attachment ("Open invite.ics",
-  "Save invite.ics…") and per distinct web link of the message ("Open link example.com", its address as the second line;
-  the path too when several links share a site; at most ten). Each row says what Return does, and none needs a key,
+  "Save invite.ics…") and per distinct web link of the message ("Open Link example.com", its address as the second line;
+  the path too when several links share a site; at most ten). A row whose Return asks first says so with "…"
+  (2026-12-29): "Open Link… example.com" where the link has a warning, the message is suspect or Ask Before Opening
+  Links is Always (the same judgement the click makes), "Open Setup.exe…" for a file that asks before it opens. Each row says what Return does, and none needs a key,
   a check or a modifier (the test below).
 - **In a time grid** (Day and Week) an arrow that brings the chosen time over an event stops on the event, which
   Return opens; from an event Down goes to the time at its end, Up to half an hour before it, Left and Right to the same

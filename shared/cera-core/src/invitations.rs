@@ -36,6 +36,45 @@ pub struct Invitation {
     pub calendar: Option<InvitationCalendar>,
     pub state: InvitationState,
     event: Option<RsvpEvent>,
+    /// The message it was read from, when read through [`OpenAccount::in_message`]: an answer keeps it there too.
+    message: Option<u64>,
+}
+
+/// What a message holds for the calendar, as the card above its body shows it: an invitation or a reminder, an
+/// attendee's answer to an event the person organizes, or nothing.
+#[derive(Clone, Debug)]
+pub enum InMessage {
+    Invitation(Box<Invitation>),
+    Reply(crate::calendar::Reply),
+    Nothing,
+}
+
+/// What each message was read as ([`InMessage`]), kept for the account's run, and a lock per message held while it is
+/// read, so two reads at once ask Proton once.
+#[derive(Default)]
+pub(crate) struct Kept {
+    by_message: std::sync::Mutex<std::collections::HashMap<u64, InMessage>>,
+    locks: crate::files::FileLocks,
+}
+
+impl Kept {
+    fn get(&self, message: u64) -> Option<InMessage> {
+        self.by_message.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&message).cloned()
+    }
+
+    fn put(&self, message: u64, read: InMessage) {
+        self.by_message.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(message, read);
+    }
+
+    /// Forgets the invitations to the event `event_id` in `calendar_id` (taken out of the calendar), so the next
+    /// reading of their messages says where it stands now.
+    pub(crate) fn forget_event(&self, calendar_id: &str, event_id: &str) {
+        let wanted = Some((calendar_id.to_owned(), event_id.to_owned()));
+        self.by_message
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, read| !matches!(read, InMessage::Invitation(invitation) if invitation.calendar_event() == wanted));
+    }
 }
 
 /// When an invited event happens.
@@ -217,6 +256,7 @@ impl Invitation {
             }),
             state: state(event, can_send),
             event: None,
+            message: None,
         }
     }
 
@@ -234,8 +274,37 @@ impl Invitation {
 }
 
 impl OpenAccount {
+    /// What message `id` holds for the calendar ([`InMessage`]): its invitation ([`OpenAccount::invitation`]), else an
+    /// attendee's answer put into the person's event ([`OpenAccount::apply_reply`]), else nothing. Read `afresh`
+    /// when a conversation is opened (the event may have changed since, at Proton or in the Calendar window); else, as
+    /// when a body is shown again (Load, Show Quoted Text, the light or dark switch, Not Spam), what this run read of
+    /// it last, asking Proton nothing. An answer given from the card is kept with it.
+    pub async fn in_message(&self, id: u64, afresh: bool) -> Result<InMessage, MailError> {
+        let kept = self.messages_read_for_calendar();
+        kept.locks
+            .one_at_a_time(id, async {
+                if !afresh && let Some(read) = kept.get(id) {
+                    return Ok(read);
+                }
+                let read = match self.invitation(id).await? {
+                    Some(mut invitation) => {
+                        invitation.message = Some(id);
+                        InMessage::Invitation(Box::new(invitation))
+                    }
+                    None => match self.apply_reply(id).await? {
+                        Some(reply) => InMessage::Reply(reply),
+                        None => InMessage::Nothing,
+                    },
+                };
+                kept.put(id, read.clone());
+                Ok(read)
+            })
+            .await
+    }
+
     /// The invitation or reminder in message `id`, if it holds one. This reads the message's headers, or fetches its
-    /// `invite.ics` and then the event from Proton, so a window asks for it once, when the message is opened.
+    /// `invite.ics` and then the event from Proton, so a window asks for it once, when the message is opened, through
+    /// [`OpenAccount::in_message`].
     pub async fn invitation(&self, id: u64) -> Result<Option<Invitation>, MailError> {
         let context = self.context();
         let (_, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
@@ -307,7 +376,12 @@ impl OpenAccount {
             return Err(MailError::Sdk("the invitation was not read from a message".to_owned()));
         };
         event.answer(context, &mut tether, &keys, answer.into()).await.map_err(sdk)?;
+        let message = invitation.message;
         *invitation = Invitation::from(event);
+        invitation.message = message;
+        if let Some(message) = message {
+            self.messages_read_for_calendar().put(message, InMessage::Invitation(Box::new(invitation.clone())));
+        }
         if let Some((calendar_id, event_id)) = invitation.calendar_event() {
             // The store follows Proton within a poll anyway; a window open on the calendar sees it at once.
             if let Err(error) = self.read_again(&calendar_id, &event_id).await {

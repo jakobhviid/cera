@@ -140,6 +140,86 @@ pub fn opening(href: &str, found: Option<Warning>, asking: crate::preferences::A
     if asking == crate::preferences::AskLinks::Always && web { Opening::Ask(Warning::Asked) } else { Opening::Open }
 }
 
+/// The warning for a link clicked at `clicked`, as the web view gives its address, among a body's `warnings` (keyed
+/// by [`normal`] from the anchors' own `href`s). The web view writes an address in its own form, which may differ
+/// from the parsed anchor's (percent-encoding, a fragment, a host in Unicode or `xn--`), so the two are matched by the
+/// parsed address on both sides: exactly, then by the same address decoded, and last, for the warnings that hang on
+/// the site alone or on the link's text (another site named, a lookalike), by its host. A link not found is judged on
+/// its own address by the caller.
+pub fn warning_for(clicked: &str, warnings: &[(String, Warning)]) -> Option<Warning> {
+    let exact = normal(clicked);
+    if let Some((_, warning)) = warnings.iter().find(|(href, _)| *href == exact) {
+        return Some(warning.clone());
+    }
+    let key = decoded(clicked)?;
+    if let Some((_, warning)) = warnings.iter().find(|(href, _)| decoded(href).as_deref() == Some(key.as_str())) {
+        return Some(warning.clone());
+    }
+    let host = host_of(clicked)?;
+    warnings
+        .iter()
+        .find(|(href, warning)| {
+            matches!(warning, Warning::TextNamesOther { .. } | Warning::Lookalike { .. })
+                && host_of(href).as_deref() == Some(host.as_str())
+        })
+        .map(|(_, warning)| warning.clone())
+}
+
+/// An address parsed, with no fragment and every percent-encoding decoded, as two forms of one address compare.
+fn decoded(href: &str) -> Option<String> {
+    let mut url = url::Url::parse(href.trim()).ok()?;
+    url.set_fragment(None);
+    Some(percent_encoding::percent_decode_str(url.as_str()).decode_utf8_lossy().into_owned())
+}
+
+/// An address's host in ASCII, lower case, with no trailing dot.
+fn host_of(href: &str) -> Option<String> {
+    let url = url::Url::parse(href.trim()).ok()?;
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+/// What a link at `href` in a message warns of, as a click on it is judged: the body's warning for it
+/// ([`warning_for`]), else what its address says alone ([`judge`] with no text), else the message being suspect.
+pub fn found(href: &str, warnings: &[(String, Warning)], suspect: bool) -> Option<Warning> {
+    warning_for(href, warnings)
+        .or_else(|| judge(href, None, std::iter::empty::<&str>()))
+        .or_else(|| suspect.then_some(Warning::SuspectMessage))
+}
+
+/// Whether opening the link at `href` asks first ([`opening`] of what is [`found`]): what Go To's row says before
+/// Enter is pressed, so it reads "Open Link…" exactly where Enter will ask. A `mailto:` link never asks: it writes a
+/// message in Cera's own composer.
+pub fn asks(href: &str, warnings: &[(String, Warning)], suspect: bool, asking: crate::preferences::AskLinks) -> bool {
+    if is_mailto(href) {
+        return false;
+    }
+    matches!(opening(href, found(href, warnings, suspect), asking), Opening::Ask(_))
+}
+
+/// Whether `href` is a `mailto:` link, which Cera's composer opens.
+pub fn is_mailto(href: &str) -> bool {
+    href.trim().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+}
+
+/// The address as the link's question shows it, split around its host so the host is bolded where it stands and
+/// nowhere else (in `https://evil.net.example@evil.net/` the host is the last `evil.net`, not the first): the address
+/// as Cera reads it, parsed and written again, before the host, the host, and after it. The host is in its own
+/// letters where they are honest, in `xn--` where they mix scripts or pass for Latin ones. None for an address with
+/// no host (`tel:`) or that cannot be read.
+pub fn address_parts(href: &str) -> Option<(String, String, String)> {
+    let url = url::Url::parse(href.trim()).ok()?;
+    let ascii = url.host_str().filter(|host| !host.is_empty())?;
+    let start = url[..url::Position::BeforeHost].len();
+    let end = url[..url::Position::AfterHost].len();
+    let shown = match url.host() {
+        Some(url::Host::Domain(domain)) if !mixes_scripts(domain) && !whole_script_lookalike(domain) => unicode(domain),
+        _ => ascii.to_owned(),
+    };
+    let written = url.as_str();
+    Some((written[..start].to_owned(), shown, written[end..].to_owned()))
+}
+
 /// A domain as people read it: `xn--` labels in their own letters.
 fn unicode(domain: &str) -> String {
     idna::domain_to_unicode(domain).0
@@ -354,6 +434,60 @@ mod tests {
             judged(&format!("HTTPS://{cyrillic}/"), None),
             Some(Warning::Deceptive { actual: "p\u{430}ypal.com".into() })
         );
+    }
+
+    /// The web view's form of a clicked address finds the anchor's warning: percent-encoding, a fragment, the case of
+    /// the host and a host in Unicode are one address; a link to the same site found by its host only for a warning
+    /// that hangs on the site or the text, never one of another site.
+    #[test]
+    fn a_clicked_address_finds_its_warning_in_another_form() {
+        let other = Warning::TextNamesOther { shown: "paypal.com".into(), actual: "paypa1-login.net".into() };
+        let warnings = [(normal("https://paypa1-login.net/a~b?x=1"), other.clone())];
+        assert_eq!(warning_for("https://paypa1-login.net/a~b?x=1", &warnings), Some(other.clone()));
+        assert_eq!(warning_for("https://PAYPA1-LOGIN.net/a%7Eb?x=1#top", &warnings), Some(other.clone()));
+        assert_eq!(warning_for("https://paypa1-login.net/elsewhere", &warnings), Some(other.clone()), "the same site");
+        assert_eq!(warning_for("https://shop.dk/a~b?x=1", &warnings), None);
+        let idn = idna::domain_to_ascii("bücher.de").expect("a domain");
+        let named = Warning::TextNamesOther { shown: "shop.dk".into(), actual: "bücher.de".into() };
+        let warnings = [(normal(&format!("https://{idn}/k")), named.clone())];
+        assert_eq!(warning_for("https://bücher.de/k", &warnings), Some(named));
+        let deceptive = [(normal("https://bank.com@evil.example/"), Warning::Deceptive { actual: "evil.example".into() })];
+        assert_eq!(warning_for("https://evil.example/other", &deceptive), None, "judged on its own address instead");
+    }
+
+    /// What Go To's row says matches what Enter does: it asks for a warning found, a suspect message, or Always.
+    #[test]
+    fn a_link_asks_exactly_where_opening_it_would() {
+        use crate::preferences::AskLinks::{Always, OnlyWhenSuspicious};
+        let other = Warning::TextNamesOther { shown: "paypal.com".into(), actual: "paypa1-login.net".into() };
+        let warnings = [(normal("https://paypa1-login.net/x"), other)];
+        assert!(asks("https://paypa1-login.net/x", &warnings, false, OnlyWhenSuspicious));
+        assert!(!asks("https://shop.dk/", &warnings, false, OnlyWhenSuspicious));
+        assert!(asks("https://shop.dk/", &warnings, false, Always));
+        assert!(asks("https://shop.dk/", &[], true, OnlyWhenSuspicious));
+        assert!(asks("https://paypal.com@example.net/", &[], false, OnlyWhenSuspicious));
+        assert!(!asks("mailto:ann@shop.dk", &[], true, Always), "a mail link writes, never asks");
+        assert_eq!(found("https://shop.dk/", &[], true), Some(Warning::SuspectMessage));
+    }
+
+    /// The host is split out where it stands, not where its name first appears; honest letters shown as they are,
+    /// deceptive ones in `xn--`.
+    #[test]
+    fn the_question_bolds_the_host_where_it_stands() {
+        assert_eq!(
+            address_parts("https://evil.net.example@evil.net/login"),
+            Some(("https://evil.net.example@".into(), "evil.net".into(), "/login".into()))
+        );
+        assert_eq!(
+            address_parts("HTTPS://Shop.DK:8443/a?b=c"),
+            Some(("https://".into(), "shop.dk".into(), ":8443/a?b=c".into()))
+        );
+        let idn = idna::domain_to_ascii("bücher.de").expect("a domain");
+        assert_eq!(address_parts(&format!("https://{idn}/")), Some(("https://".into(), "bücher.de".into(), "/".into())));
+        let cyrillic = idna::domain_to_ascii("p\u{430}ypal.com").expect("a domain");
+        assert_eq!(address_parts(&format!("https://{cyrillic}/")).map(|parts| parts.1), Some(cyrillic));
+        assert_eq!(address_parts("tel:+4512345678"), None);
+        assert_eq!(address_parts("not a link"), None);
     }
 
     #[test]

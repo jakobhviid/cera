@@ -17,6 +17,8 @@ impl OpenAccount {
     /// changed occurrences (by its UID). Refused for an event the person organises, which Delete cancels for its
     /// attendees instead.
     pub async fn remove_cancelled(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        // The invitation's card read again says the event is gone (`invitations::Kept`).
+        self.messages_read_for_calendar().forget_event(calendar_id, event_id);
         self.editing(async move {
             let bootstrap = self.bootstrap(calendar_id).await?;
             let kept = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await?;

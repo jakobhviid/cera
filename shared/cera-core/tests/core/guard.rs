@@ -6492,3 +6492,120 @@ async fn go_to_from_anywhere_reads_the_store_only() {
     let again = settled_count(&fake).await - before - first;
     within("Go To from anywhere", &GO_TO_FROM_ANYWHERE, first, again);
 }
+
+/// One attachment asked for three times at once (a preview still loading, then Open, then a drag whose receiving app
+/// asks): one request, shared, as one ask makes; asked again after, nothing (`files::FileLocks`).
+const FILE_ASKED_FOR_AT_ONCE: Budget = Budget { first: 1, again: 0 };
+/// A body's two remote pictures, the first asked for twice at once, through Proton's image proxy: one request each.
+/// Shown again (Load, Show Quoted Text, the light or dark switch, the conversation opened again), nothing: they are
+/// kept for the run (`bodies::KeptPictures`). The SDK's image loader keeps none, and the web views' session is
+/// ephemeral, so each reload asked the proxy again.
+const REMOTE_PICTURES_SHOWN: Budget = Budget { first: 2, again: 0 };
+/// What a message holds for the calendar, read when its conversation is opened: here an outside attendee's answer to
+/// the person's event, its `.ics` fetched, the event looked up by its UID and given the answer, three, as Proton's web
+/// mail does when the organizer opens it. Shown again twice (Load, Show Quoted Text, the light or dark switch, Not
+/// Spam), nothing: what was read is kept (`invitations::in_message`); each asked Proton again before. Opened again,
+/// it is read afresh, once.
+const CALENDAR_CARD_READ: Budget = Budget { first: 3, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_asked_for_at_once_is_fetched_once() {
+    use mail_common::test_utils::attachment::testdata_attachment_data;
+    let fake = crate::files::inbox_with_files(None).await;
+    // Proton slow to answer, so the three asks overlap.
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/mail/v4/attachments/file-[a-z]+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(testdata_attachment_data()).set_delay(Duration::from_millis(600)))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
+    account.open(id, Showing::default()).await.expect("opened");
+    let files = account.message_files(id).await.expect("the files");
+    let file = files.iter().find(|file| !file.inline).expect("a card").id;
+    let folder = tempfile::tempdir().expect("a folder");
+    let before = settled_count(&fake).await;
+    let files_before = crate::files::file_requests(&fake).await;
+    let (previewed, opened, staged) = tokio::join!(
+        account.message_file_data(file),
+        account.message_file(file),
+        account.stage_message_file(file, "report.pdf", folder.path()),
+    );
+    assert_eq!(previewed.expect("previewed"), b"attachment");
+    opened.expect("opened");
+    staged.expect("staged");
+    let first = settled_count(&fake).await - before;
+    let kept = settled_count(&fake).await;
+    account.message_file_data(file).await.expect("previewed again");
+    let again = settled_count(&fake).await - kept;
+    within("one file asked for three times at once", &FILE_ASKED_FOR_AT_ONCE, first, again);
+    assert_eq!(crate::files::file_requests(&fake).await - files_before, 1, "the file's bytes, once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bodys_remote_pictures_are_fetched_once_a_run() {
+    const PICTURES: [&str; 2] = ["https://news.example.org/a.png", "https://news.example.org/b.png"];
+    let message = crate::bodies::message_with(&format!("<p>News</p><img src=\"{}\"><img src=\"{}\">", PICTURES[0], PICTURES[1]));
+    // Proton's flag for the proxy being on is 2.
+    let fake = crate::bodies::inbox_holding(&message, |settings| settings.image_proxy = 2).await;
+    for picture in PICTURES {
+        fake.proton.mock_proxy_img(picture, vec![1, 2, 3], "image/png").await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
+    let showing = Showing { remote_content: Some(true), ..Showing::default() };
+    account.open(id, showing).await.expect("opened");
+    let before = settled_count(&fake).await;
+    // As the web view asks, with Cera's scheme for a picture from the web.
+    let asked = |at: usize| format!("proton-{}", PICTURES[at]);
+    let (a, b) = (asked(0), asked(1));
+    let (one, twice, two) = tokio::join!(account.picture(id, &a), account.picture(id, &a), account.picture(id, &b));
+    for shown in [one, twice, two] {
+        assert_eq!(shown.expect("the picture").data, vec![1, 2, 3]);
+    }
+    let first = settled_count(&fake).await - before;
+    let shown = settled_count(&fake).await;
+    for _ in 0..2 {
+        account.open(id, Showing { quote: true, ..showing }).await.expect("shown again");
+        for at in 0..2 {
+            assert_eq!(account.picture(id, &asked(at)).await.expect("the picture again").data, vec![1, 2, 3]);
+        }
+    }
+    let again = settled_count(&fake).await - shown;
+    within("a body's remote pictures shown", &REMOTE_PICTURES_SHOWN, first, again);
+    let fetched = fake.requests("GET", "/core/v4/images").await;
+    let fetched = fetched.iter().filter(|request| !request.url.query().unwrap_or_default().contains("DryRun=1")).count();
+    assert_eq!(fetched, 2, "each picture once, besides the transformer's look for trackers as the body opens");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_messages_calendar_card_is_read_once_per_opening() {
+    use cera_core::calendar::ReplyState;
+    use cera_core::invitations::InMessage;
+    let (fake, _core, account, id, _, outside) = crate::calendar::an_answer_in_the_inbox().await;
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
+    let answered = format!("/calendar/v1/{}/events/ev1/attendees/{outside}", crate::calendar::CALENDAR);
+    let state = |read: InMessage| match read {
+        InMessage::Reply(reply) => reply.state,
+        other => panic!("not an answer: {other:?}"),
+    };
+    let before = settled_count(&fake).await;
+    assert_eq!(state(account.in_message(id, true).await.expect("read")), ReplyState::Applied);
+    let first = settled_count(&fake).await - before;
+    let read = settled_count(&fake).await;
+    for _ in 0..2 {
+        assert_eq!(state(account.in_message(id, false).await.expect("shown again")), ReplyState::Applied);
+    }
+    let again = settled_count(&fake).await - read;
+    within("a message's calendar card read and shown again twice", &CALENDAR_CARD_READ, first, again);
+    assert_eq!(fake.requests("GET", "/calendar/v1/events").await.len(), 1, "the event looked up once");
+    assert_eq!(fake.requests("PUT", &answered).await.len(), 1, "the answer put in once");
+
+    // The conversation opened again: read afresh, once; Proton holds the answer, so nothing is put in.
+    assert_eq!(state(account.in_message(id, true).await.expect("opened again")), ReplyState::Known);
+    assert_eq!(fake.requests("GET", "/calendar/v1/events").await.len(), 2);
+    assert_eq!(fake.requests("PUT", &answered).await.len(), 1);
+}

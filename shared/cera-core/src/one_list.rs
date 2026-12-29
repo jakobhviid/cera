@@ -263,13 +263,17 @@ fn link_site(href: &str) -> Option<(String, String)> {
 }
 
 /// The rows for what a message holds besides its text, in Go To after the message's actions: for each attachment
-/// "Open Report.pdf" and "Save Report.pdf…" (a file chooser asks where), for each link "Open link example.com", each
-/// with a plain Enter and nothing hidden (rule 1). `files` are the attachments' ids and names, `links` the addresses
-/// in the body in order, `message` the message they are of; a link twice, or to a site that has no page address, is listed once or not at all.
-pub fn thing_rows(message: u64, files: &[(u64, String)], links: &[String]) -> Vec<Row> {
+/// "Open Report.pdf" and "Save Report.pdf…" (a file chooser asks where), for each link "Open Link example.com", each
+/// with a plain Enter and nothing hidden (rule 1). A row whose Enter asks first says so with "…": "Open Setup.exe…"
+/// for a file whose name says it is a program or a web page (`files::named_risk`), "Open Link… example.com" for a link
+/// that `asks` says will ask (`links::asks`: a warning, a suspect message, or Ask Before Opening Links on Always).
+/// `files` are the attachments' ids and names, `links` the addresses in the body in order, `message` the message they
+/// are of; a link twice, or to a site that has no page address, is listed once or not at all.
+pub fn thing_rows(message: u64, files: &[(u64, String)], links: &[String], asks: impl Fn(&str) -> bool) -> Vec<Row> {
     let mut rows = Vec::new();
     for (id, name) in files {
-        rows.push(Row::new(format!("{FILE_OPEN_ROW}:{message}:{id}"), RowKind::Command, format!("Open {name}")).aliases(["attachment", "file"]));
+        let open = if crate::files::named_risk(name).is_some() { format!("Open {name}…") } else { format!("Open {name}") };
+        rows.push(Row::new(format!("{FILE_OPEN_ROW}:{message}:{id}"), RowKind::Command, open).aliases(["attachment", "file"]));
         rows.push(Row::new(format!("{FILE_SAVE_ROW}:{message}:{id}"), RowKind::Command, format!("Save {name}…")).aliases(["attachment", "file", "download"]));
     }
     let mut seen: Vec<&str> = Vec::new();
@@ -290,7 +294,8 @@ pub fn thing_rows(message: u64, files: &[(u64, String)], links: &[String]) -> Ve
             break;
         }
         let several = sites.iter().filter(|(_, other, _)| other == host).count() > 1;
-        let title = if several { format!("Open link {host}{path}") } else { format!("Open link {host}") };
+        let verb = if asks(href) { "Open Link…" } else { "Open Link" };
+        let title = if several { format!("{verb} {host}{path}") } else { format!("{verb} {host}") };
         // The same words twice would be two rows with one answer (the same page with another query): the first stays.
         if titles.contains(&title) {
             continue;
@@ -801,7 +806,7 @@ mod tests {
 
     #[test]
     fn a_messages_files_and_links_are_rows_that_say_what_enter_does() {
-        let files = [(7, "Report.pdf".to_owned())];
+        let files = [(7, "Report.pdf".to_owned()), (8, "Report.pdf.exe".to_owned())];
         let links = [
             "https://www.example.com/".to_owned(),
             "https://example.com/".to_owned(),
@@ -810,25 +815,40 @@ mod tests {
             "mailto:anna@example.org".to_owned(),
             "https://news.example.org/unsubscribe".to_owned(),
         ];
-        let rows = thing_rows(3, &files, &links);
+        let never = |_: &str| false;
+        let rows = thing_rows(3, &files, &links, never);
         let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
         assert_eq!(
             titles,
             [
                 "Open Report.pdf",
                 "Save Report.pdf…",
-                "Open link example.com",
-                "Open link news.example.org/a/b",
-                "Open link news.example.org/unsubscribe",
+                "Open Report.pdf.exe…",
+                "Save Report.pdf.exe…",
+                "Open Link example.com",
+                "Open Link news.example.org/a/b",
+                "Open Link news.example.org/unsubscribe",
             ],
-            "the same site and page twice is one row; a site with several links names the page; mailto is not a page"
+            "the same site and page twice is one row; a site with several links names the page; mailto is not a page; \
+             a program asks before it opens"
         );
         assert_eq!(rows[0].id, "file-open:3:7");
         assert_eq!(rows[1].id, "file-save:3:7");
-        assert_eq!(rows[2].id, "link:3:https://www.example.com/");
+        assert_eq!(rows[4].id, "link:3:https://www.example.com/");
         assert!(rows.iter().all(|row| !row.opens && !row.verb), "a plain Enter on each");
-        assert!(thing_rows(3, &[], &[]).is_empty());
+        assert!(thing_rows(3, &[], &[], never).is_empty());
         let many: Vec<String> = (0..30).map(|at| format!("https://site{at}.example.com/")).collect();
-        assert_eq!(thing_rows(3, &[], &many).len(), LINKS_LISTED);
+        assert_eq!(thing_rows(3, &[], &many, never).len(), LINKS_LISTED);
+    }
+
+    /// A link row whose Enter will ask says "Open Link…"; the others "Open Link", so the row tells what Enter does.
+    #[test]
+    fn a_link_row_that_will_ask_says_so() {
+        let links = ["https://paypa1-login.net/x".to_owned(), "https://example.com/".to_owned()];
+        let rows = thing_rows(3, &[], &links, |href| href.contains("paypa1"));
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Open Link… paypa1-login.net", "Open Link example.com"]);
+        let rows = thing_rows(3, &[], &links, |_| true);
+        assert!(rows.iter().all(|row| row.title.starts_with("Open Link… ")), "Always asks before every link");
     }
 }
