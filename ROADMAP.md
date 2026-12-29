@@ -383,20 +383,20 @@ Everything above, in waves of packages that touch different files, so the agents
 the viewer's packages share `conversation.rs` and are one track, built by one agent one package after another.
 Each package is gated and merged alone; a beta after each wave.
 
-- **Wave 1** (4 agents):
+- **Wave 1** (5 packages, three agents at a time; Go To moved up, its files apart from the others, 2026-12-29):
   - *Viewer V1, safety and requests* (Opus): findings 6, 7, 9, 10, 12, 18, 19 and 20's toast.
   - *Pictures* (Opus): no contact photos, the website icons' search, the account's picture and its upload.
     `senders.rs`, `pictures.rs`, `preferences/account.rs`, `avatars.rs`.
+  - *Go To's rows and ranking* (Opus): what is in view ranked one tier up (after a look at how VS Code, Raycast and
+    others rank), richer person rows, the other kinds where rows look alike, the card's height.
+    `one_list.rs`, `goto.rs`, `go_to_window.rs`, `cera_core::one_list`, `shared/quickpick`.
   - *Headers* (Sonnet): the top-left pair in all three windows and the reading header's groups.
     `mail_window.rs` (headers), `calendar/mod.rs`, `contacts/mod.rs`, `search_toggle.rs`, `header_fit.rs`.
   - *Settings frame* (Opus): a calendar's own settings by kind, Preferences from any window, and the Style
     choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
-- **Wave 2** (3 agents):
+- **Wave 2** (2 agents):
   - *Viewer V2 and V3, memory and read state, with mark read after a delay* (the viewer's agent).
-  - *Go To's rows* (Opus): richer person rows, the other kinds where rows look alike, the card's height, and what
-    is in view ranked first once its rule is settled.
-    `one_list.rs`, `goto.rs`, `go_to_window.rs`, `cera_core::one_list`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
 - **Wave 3** (2 agents):
   - *Viewer: Standard, Light, Dark, then V4 keyboard and screen readers* (the viewer's agent).
