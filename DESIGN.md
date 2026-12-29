@@ -45,7 +45,8 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
    nothing is told by colour alone, and nothing is green by default.
 7. **Honest and calm.** What is pending looks pending, what failed says so with Retry, nothing waits on the network
    to draw (PRINCIPLES.md, 2 and 3). No spinners for work nobody asked for, no badges that shout, no
-   pull-to-refresh: the core keeps lists current and sets the pace (PRINCIPLES.md, 12 and 13).
+   pull-to-refresh: the core keeps lists current and sets the pace (PRINCIPLES.md, 12 and 13). **Refresh** asks now
+   what the core would ask next, for the person who wants it this moment ("Refresh").
 8. **Accessible because native.** Every row, event and card is one accessible element with its actions; the week
    and month grids, being custom, are made accessible on purpose and work from the keyboard alone. Checked with the
    screen reader heard, not only the tree read.
@@ -62,7 +63,7 @@ integration changes there (tray icons, icons Breeze lacks, notifications, KRunne
   ("Move To…"): each platform's title case.
 - The same word for the same thing on both: **Move to Spam**, **Star**, **Snooze**, **Schedule Send**, **Label
   As…**, **Archive**, **Accept, Maybe, Decline**, **Show Invitation in Mail**, **Show in Calendar**, **Show in
-  Contacts**, **Add to Contacts…**, **Email Attendees…**, **Add Proton Meet Link**, **Groups**, **Get New Mail**.
+  Contacts**, **Add to Contacts…**, **Email Attendees…**, **Add Proton Meet Link**, **Groups**, **Refresh**.
 - Where Apple's app names a thing differently from Proton, Proton's word wins for Proton's features (Snooze, not
   Remind Me; Star, not Flag; Schedule Send, not Send Later; Groups, not Contacts.app's Lists), and Apple's word wins
   for the Mac's own frame (Settings, Get Info, Quick Look, Invitees in the event form as Calendar.app says it).
@@ -293,6 +294,22 @@ Preferences, Quit; new mail is a red dot on the icon. Details under "The tray an
 - Every link is one command with a parameter (show message, show event, show contact, compose to, new event with),
   keyed by account and Proton's IDs. Notifications, the tray, Go To, the desktop's search and the dock all call the
   same commands, so each place behaves the same. Details under "Moving between the windows".
+
+### Refresh (maintainer, 2026-12-29)
+
+One command, the same in Mail, Calendar and Contacts: **Ctrl+Alt+R** on GNOME, **⌥⌘R** on the Mac (never Ctrl+R,
+which is Reply, nor Ctrl+Shift+R, Reply All), the **Refresh** item of each window's main menu, and Go To's Refresh
+row, which "fetch", "sync", "reload" and "check for new mail" find too (`cera_core::refresh`, `linux/cera/src/refresh.rs`).
+- **What it asks:** for each open account, once, now, what its loops would ask next and nothing else: the event loop's
+  next poll (mail, contacts and the account's settings come through it) and the change log of each calendar the person
+  shows, one asked in the last five seconds left out, since its answer is the one the store has. The loops go on from
+  it: the event loops' next poll comes one interval later, and each calendar's next ask one interval after its log was
+  asked. A second press while it runs asks nothing more. It is the person's own act, so it counts as their use
+  (PRINCIPLES.md, 13).
+- **What it shows:** every window's "Updating…" indicator ("States") at once, while any account is being asked;
+  nothing when it is done. An account whose ask failed is said in a toast in the window the press came from ("Anna
+  could not be refreshed: …", with the reason); offline it asks nothing and says so.
+- **Built on GNOME** (2026-12-29); the Mac with the Mac app (M3).
 
 ## The Mail window
 
@@ -3174,6 +3191,7 @@ Show what is there, say what is awaited, never block.
 - **"Updating…" (GNOME, 2026-12-28):** a small spinner in a pane's header, "Updating…" as its tooltip, only while
   what the pane shows from the store is being asked of Proton afresh by the person's own look (a list's first page,
   a calendar period the store already holds) and the answer takes more than a second; gone when the store rings.
+  The person's Refresh shows it in every window at once, while it asks ("Refresh"); Contacts' is in its list's header.
   Never for a background fill, never a full-pane spinner. An empty list of contacts offers New Contact….
 - **One item failed:** undone in place, with its reason and Retry (a message: Retry, Edit, Delete; an event: Try
   Again, Undo Change).

@@ -106,6 +106,8 @@ pub struct OpenAccount {
     filters: crate::filters::Kept,
     /// The account's auto-reply at Proton, as last read or written (`settings`).
     auto_reply: crate::settings::KeptAutoReply,
+    /// Held while the person's Refresh asks Proton (`refresh`): a second press meanwhile asks nothing more.
+    pub(crate) refreshing: tokio::sync::Mutex<()>,
 }
 
 impl OpenAccount {
@@ -510,6 +512,7 @@ impl Core {
             standing: Default::default(),
             filters: Default::default(),
             auto_reply: Default::default(),
+            refreshing: Default::default(),
         };
         // Content search is on for every account by default, given once (`content_search`); the store alone.
         if let Err(error) = account.content_search_by_default().await {

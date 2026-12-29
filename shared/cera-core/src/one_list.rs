@@ -322,6 +322,7 @@ pub const APP_COMMANDS: &[(&str, &str, &[&str])] = &[
     ("mail-window", "Go to Mail", &["mail", "inbox", "switch"]),
     ("calendar-window", "Go to Calendar", &["calendar", "agenda", "switch"]),
     ("contacts-window", "Go to Contacts", &["contacts", "address book", "people", "switch"]),
+    ("refresh", "Refresh", &["reload", "sync", "fetch or check for new mail"]),
     ("preferences", "Preferences…", &["settings", "options"]),
 ];
 
@@ -558,8 +559,8 @@ mod tests {
         assert_eq!(firsts, ["place:inbox", "person:peter@example.org", "contact:u/7", "event:u/c/e"]);
         assert_eq!(lists[0].last().map(|row| row.id.as_str()), Some("set:theme"), "the settings last");
         let app = |here: Here| titles(&app_rows(here, Platform::Linux)).into_iter().map(str::to_owned).collect::<Vec<_>>();
-        assert_eq!(app(Here::Mail), ["New Message", "New Event", "New Contact", "Go to Calendar", "Go to Contacts", "Preferences…"]);
-        assert_eq!(app(Here::Calendar), ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Contacts", "Preferences…"]);
+        assert_eq!(app(Here::Mail), ["New Message", "New Event", "New Contact", "Go to Calendar", "Go to Contacts", "Refresh", "Preferences…"]);
+        assert_eq!(app(Here::Calendar), ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Contacts", "Refresh", "Preferences…"]);
     }
 
     /// Go To from outside a window: no thing in view, every app command, no window's key.
@@ -567,7 +568,7 @@ mod tests {
     fn go_to_from_anywhere_offers_every_app_command_and_no_window_s_key() {
         let rows = list(Here::Outside, Platform::Linux, shared());
         let app: Vec<&str> = rows.iter().filter(|row| row.id.starts_with("cmd:")).map(|row| row.title.as_str()).collect();
-        assert_eq!(app, ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Calendar", "Go to Contacts", "Preferences…"]);
+        assert_eq!(app, ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Calendar", "Go to Contacts", "Refresh", "Preferences…"]);
         assert!(rows.iter().all(|row| row.key.is_none() && !row.in_view), "no key works outside a window, nothing is in view");
         assert_eq!(key_in(Here::Outside, "search-messages", Platform::Linux), None);
     }
@@ -778,6 +779,24 @@ mod tests {
         let ranked = ranker.rank(&Query::parse("go to arch"), &candidates);
         let ordered: Vec<String> = context_first(ranked, near).iter().map(|hit| hit.id().to_owned()).collect();
         assert_eq!(ordered.first().map(String::as_str), Some("place:archive"), "{ordered:?}");
+    }
+
+    /// Refresh is found by the words people use for it, in every window, with the window's key.
+    #[test]
+    fn refresh_is_found_by_the_words_for_it() {
+        for here in [Here::Mail, Here::Calendar, Here::Contacts] {
+            let rows = list(here, Platform::Linux, shared());
+            let candidates: Vec<Candidate> = rows.iter().map(|row| Candidate::new(row.entry())).collect();
+            let store = Store::new();
+            let ranker = Ranker::new(&store, std::time::SystemTime::now());
+            for typed in ["refresh", "fetch", "sync", "reload", "check for new mail", "new mail"] {
+                let ranked = ranker.rank(&Query::parse(typed), &candidates);
+                assert_eq!(ranked.first().map(Hit::id), Some("cmd:refresh"), "{here:?}: \"{typed}\" finds Refresh first");
+            }
+            let refresh = rows.iter().find(|row| row.id == "cmd:refresh").expect("a Refresh row");
+            assert_eq!(refresh.key.as_deref(), Some("<Control><Alt>r"), "{here:?}");
+            assert_eq!(key_in(here, "refresh", Platform::Mac).as_deref(), Some("⌥⌘R"), "{here:?}");
+        }
     }
 
     #[test]

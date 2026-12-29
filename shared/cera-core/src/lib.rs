@@ -66,6 +66,7 @@ pub mod plan;
 pub mod problem;
 pub mod product;
 pub mod recipients;
+pub mod refresh;
 pub mod sender_actions;
 pub mod picture_contrast;
 pub mod senders;

@@ -2489,6 +2489,7 @@ impl MailWindow {
         accounts.append(Some("Add Account…"), Some("win.add-account"));
         menu.append_section(None, &accounts);
         let about = gio::Menu::new();
+        about.append(Some("Refresh"), Some("app.refresh"));
         about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
@@ -2607,6 +2608,7 @@ impl MailWindow {
         field.attach_toggle(search_toggle.clone());
         search_toggle.follow_menu(&menu_button, true);
         content_header.pack_end(updating.widget());
+        crate::refresh::show_in(&updating);
         content_toolbar.add_top_bar(search_toggle.revealer());
         content_toolbar.add_top_bar(&scope_bar);
         if let Some(banner) = &banner {
@@ -2770,6 +2772,7 @@ fn action_of(name: &str) -> &str {
         "calendar-window" => "app.calendar",
         "contacts-window" => "app.contacts",
         "preferences" => "app.preferences",
+        "refresh" => "app.refresh",
         "not-spam" => "spam",
         "mark-read" | "mark-unread" => "read",
         "unstar" => "star",

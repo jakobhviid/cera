@@ -89,6 +89,13 @@ pub const APP_COMMANDS: &[AppCommand] = &[
         places: &[HeaderBar, Key],
     },
     AppCommand {
+        name: "refresh",
+        title: "Refresh",
+        action: "app.refresh",
+        linux: &["<Control><Alt>r"],
+        places: &[Key],
+    },
+    AppCommand {
         name: "preferences",
         title: "Preferences…",
         action: "app.preferences",

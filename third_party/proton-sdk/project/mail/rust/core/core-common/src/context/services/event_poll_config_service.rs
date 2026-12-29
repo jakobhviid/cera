@@ -60,6 +60,18 @@ impl EventPollConfigService {
         }
     }
 
+    /// Restarts every running event loop's timer at the interval it has: each polls next one interval from now, as
+    /// after a poll asked of all of them outside their timers. Returns false, doing nothing, in manual mode.
+    pub fn restart_automatic_interval(&self) -> bool {
+        match &self.interval {
+            Some(interval) => {
+                interval.send_modify(|_| {});
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Follows the automatic interval; `None` in manual mode.
     #[must_use]
     pub fn watch_automatic_interval(&self) -> Option<watch::Receiver<Duration>> {
@@ -91,12 +103,18 @@ mod tests {
         // Setting the same interval again wakes nobody.
         assert!(config.set_automatic_interval(Duration::from_secs(300)));
         assert!(!watched.has_changed().unwrap());
+
+        // A restart wakes every loop with the interval it has.
+        assert!(config.restart_automatic_interval());
+        watched.changed().await.unwrap();
+        assert_eq!(*watched.borrow_and_update(), Duration::from_secs(300));
     }
 
     #[test]
     fn manual_mode_has_no_interval_to_change() {
         let config = EventPollConfigService::new(EventPollMode::Manual);
         assert!(!config.set_automatic_interval(Duration::from_secs(30)));
+        assert!(!config.restart_automatic_interval());
         assert!(config.watch_automatic_interval().is_none());
         assert_eq!(config.mode(), EventPollMode::Manual);
     }

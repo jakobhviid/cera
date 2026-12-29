@@ -326,8 +326,10 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | `ContextualConversation::open_conversation_and_messages` syncs the conversation from Proton when the SDK has not all its messages, and says "not found" as `None`, which Cera once turned into "no thread 123"; a pane that read it again on every ring would also fetch on every store change | `OpenAccount::thread` is the person's own opening and says `MailError::Gone` (in words, never an ID) for a conversation Proton does not have or one with no message; `OpenAccount::stored_thread` is the follower's read: the conversation row and its messages from the store, no request, `Stored::Gone` when the store marks it deleted or has none (tested: `tests/core/threads.rs`, and `a_ring_with_a_conversation_open_asks_nothing`, `a_ring_never_fetches_a_conversation_the_store_lacks` in `tests/core/guard.rs`) |
 | A refused client identity surfaced as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason was only logged | Patch 0006 passes Proton's answer on; `SignInError::ClientRefused { code }` (5002, 5003, 2064) or `Offline` (tested) |
 | The SDK writes its log only where a `tracing` subscriber is installed, which `mail-uniffi` does and Cera, under it, did not: the log folder stayed empty | `Core::open` installs the SDK's log file under the cache's `logs` (owner-only; `CERA_LOG` sets the filter), unless the process has a subscriber already |
-| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first (tested: an event's new message is listed after it). Only short runs and the person's own refresh call it, so it is not skipped when the loop polled moments ago: the SDK does not say when that was, and the person's own use is not limited (ROADMAP.md, M1) |
+| Lists come from the SDK's cache; a short run ends before the event loop's first poll | `OpenAccount::catch_up` polls once first (tested: an event's new message is listed after it). Only short runs (`cera-dev`) call it; the person's Refresh asks the loop's own poll instead (two rows below) |
 | `force_event_loop_poll_and_wait` drops the poll's outcome, so a poll Proton refused returns `Ok`, and it waits 1.5 s at least | `catch_up` queues the forced poll itself and waits for that action's end, answering its error (tested) |
+| `force_event_loop_poll` also publishes `OnForceEventPollEvent`, on which every open list's `MailScroller` asks Proton for its newest page: a Refresh made of it would ask once more for each list open | Refresh (`OpenAccount::refresh`) queues the SDK's normal poll (`poll_event_loop`), which replaces one waiting and returns one running, so it is never asked twice, and waits for that action's end by the ID the event loop service keeps (tested: `refresh_asks_once_for_each_loop_and_a_second_press_nothing_more`) |
+| A poll asked outside the event loop's timer leaves the timer as it was: the loop's own next poll came seconds after it | Patch 0004's `restart_automatic_interval`: Refresh restarts every loop's timer before its poll, so the next comes one interval after it |
 | `Draft::send` returns once the send is queued; Proton's outcome comes later, as a `DraftSendResult` | `mail::send` watches the results from before it sends, so the outcome cannot be missed, under a deadline (tested: sent, refused, no answer in time) |
 | A send waiting for the network gives no word at all: the SDK records no `DraftSendResult` for a failed connection (`DraftSendFailure::NoConnection` is "skippable") and the queue keeps the send, so a window waiting for the outcome would say "Sending…" for ever | `sending::Sending::outcome` gives none while the send waits, and `Sending::online` lets the window say it goes once Cera is back online (tested: no outcome while the line is cut, sent once it is back) |
 | The SDK's undo refuses a send still in the queue (the message is in the outbox, not yet sent: `MessageCanNotBeUndoSent`), and the queued send then goes all the same | `OpenAccount::take_back_send` cancels the send in the queue (the queue puts the store back: the message a draft again, as it was), with no request; one being sent is waited for, then taken back as one Proton holds (tested: no send and no undo reach Proton) |
@@ -562,6 +564,17 @@ auto-reply read (1, none again while kept) and set (1 each time), and a folder m
 colour setting changed (1, none again).
 
 Flatpak impact: none (in-process counts, no permission).
+
+### Refresh
+
+The person's Refresh (DESIGN.md, "Refresh"; `cera_core::refresh`, `linux/cera/src/refresh.rs`) asks, for each open
+account, once, what its loops would ask next: the event loop's next poll (two rows of "Using the SDK" say how) and the
+change log of each calendar the person shows (the same choice the background poll makes, `Shown::shows`), leaving out
+one the account's record (`OpenAccount::polled`, which every `PollPlan` learns from) says was asked in the last five
+seconds (`JUST_ASKED`); a log that names changes brings its events in as the background poll does. The follower and the
+background poll learn the asks from the same record, so each calendar's next ask is an interval after the Refresh. A
+lock per account (`OpenAccount::refreshing`) makes a second press while one runs ask nothing; known offline it asks
+nothing and fails. Its budget is `REFRESHED` in `tests/core/guard.rs`. Flatpak: none (no file, port or permission).
 
 ### What Cera adds in Rust
 

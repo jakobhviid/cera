@@ -460,6 +460,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |_| plain("Go to Mail"),
     },
     Definition {
+        name: "refresh",
+        aliases: &["reload", "sync", "fetch or check for new mail"],
+        linux: &["<Control><Alt>r"],
+        mac: Some("⌥⌘R"),
+        title: |_| plain("Refresh"),
+    },
+    Definition {
         name: "contacts-window",
         aliases: &["people", "address book"],
         linux: &["<Control><Alt>3"],

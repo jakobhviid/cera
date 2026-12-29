@@ -120,6 +120,10 @@ const CALENDAR_WARMED: Budget = Budget { first: 38, again: 0 };
 /// kept already), 32 a calendar at most. Filled again, after a window has read the weeks, and on a later start, it asks
 /// Proton nothing.
 const CALENDAR_FILLED: Budget = Budget { first: 64, again: 0 };
+/// Refresh, one account with two calendars shown and read: the event loop's poll (its core, mail, contacts and
+/// calendar events, as one of the loop's own polls asks them) and each calendar's change log, once each. A second press
+/// while it is on its way: nothing.
+const REFRESHED: Budget = Budget { first: 5, again: 0 };
 /// The whole fill after the year's (docs/design/caching.md, step 3), two calendars: cal1 holds 900 events over eight
 /// years, found by reading its ranges outwards (four requests a 62-day range, the listing of its IDs one request), cal2
 /// twenty events far apart, fetched by ID. The web calendar's search counts the events, lists their IDs a hundred at a
@@ -1360,6 +1364,55 @@ async fn the_calendars_warm_up_asks_no_more_than_the_first_look_it_makes_early()
     // The list, the settings and the two logs: what the window's own first look asks on a later start, its follower
     // asking each log as it opens.
     assert_eq!(later, 2 + polls, "a later start's warm-up asked Proton {later} times");
+}
+
+/// Refresh (`cera_core::refresh`), the person's own ask, two calendars shown and read: one press asks Proton once
+/// for each of the account's loops, the event loop's poll (as many requests as one of the loop's own polls) and each
+/// calendar's change log, and nothing else; a log the follower asked a moment ago is not asked again; a second press
+/// while one is on its way asks nothing more.
+#[tokio::test(flavor = "multi_thread")]
+async fn refresh_asks_once_for_each_loop_and_a_second_press_nothing_more() {
+    use cera_core::calendar::PollPlan;
+    use cera_core::calendar::shown::Shown;
+    use cera_core::refresh::{JUST_ASKED, Refreshed};
+    let zone = jiff::tz::TimeZone::system();
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let ids = the_windows_first_look(&account, &zone).await;
+    let polls = || async { fake.server().received_requests().await.expect("recorded").into_iter().filter(|request| request.url.path().contains("/v6/events/")).count() };
+    let logs = || async { fake.requests("GET", "/modelevents/m1").await.len() };
+    // One poll of the event loop's own, for what it asks.
+    settled_count(&fake).await;
+    let before = polls().await;
+    account.catch_up(WAIT).await.expect("the loop's poll");
+    settled_count(&fake).await;
+    let one_poll = polls().await - before;
+    assert!(one_poll > 0, "a poll asks Proton");
+
+    // The follower has just asked both logs: a press now asks the poll alone.
+    let mut plan = PollPlan::default();
+    plan.show(ids.clone(), true);
+    account.poll_due(&mut plan, &ids).await.expect("the follower's poll");
+    let (count, asked, logged) = (settled_count(&fake).await, polls().await, logs().await);
+    assert_eq!(account.refresh(&Shown::default(), false, WAIT).await.expect("refreshed"), Refreshed::Asked);
+    assert_eq!(polls().await - asked, one_poll, "one poll of the event loop");
+    assert_eq!(logs().await - logged, 0, "no log asked a moment ago is asked again");
+    assert_eq!(settled_count(&fake).await - count, one_poll, "nothing else");
+
+    // Later: one press, and a second while it is on its way.
+    tokio::time::sleep(JUST_ASKED + Duration::from_secs(1)).await;
+    let (count, asked, logged) = (settled_count(&fake).await, polls().await, logs().await);
+    let shown = Shown::default();
+    let (first, second) = tokio::join!(account.refresh(&shown, false, WAIT), account.refresh(&shown, false, WAIT));
+    let mut pressed = [first.expect("refreshed"), second.expect("refreshed")];
+    pressed.sort_by_key(|refreshed| *refreshed == Refreshed::Running);
+    assert_eq!(pressed, [Refreshed::Asked, Refreshed::Running], "the second press asks nothing more");
+    assert_eq!(polls().await - asked, one_poll, "one poll of the event loop");
+    assert_eq!(logs().await - logged, ids.len(), "each calendar's log once");
+    let pressed = settled_count(&fake).await - count;
+    within("a Refresh", &REFRESHED, pressed, 0);
+    assert_eq!(pressed, one_poll + ids.len(), "nothing else");
 }
 
 /// The wider fill asks only the parts the store lacks of three months back and twelve ahead, one calendar and part

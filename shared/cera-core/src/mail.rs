@@ -276,9 +276,21 @@ impl OpenAccount {
         let user = self.context().user_context();
         // Listening before the poll is queued, so its end cannot be missed; nor the session's, after which the SDK
         // cancels the poll without a word.
-        let mut finished = crate::actions::Finished::new(self.context());
-        let mut signed_out = crate::core::SignedOut::of(self.context().core_context());
+        let finished = crate::actions::Finished::new(self.context());
+        let signed_out = crate::core::SignedOut::of(self.context().core_context());
         let poll = user.force_event_loop_poll().await.map_err(sdk)?;
+        self.poll_ended(finished, signed_out, poll, wait).await
+    }
+
+    /// The end of the event poll `poll`, listened for by `finished` and `signed_out` since before it was queued: an
+    /// error when it failed or was cancelled, [`Problem::SignedOut`] when Proton ended the session meanwhile.
+    pub(crate) async fn poll_ended(
+        &self,
+        mut finished: crate::actions::Finished,
+        mut signed_out: crate::core::SignedOut,
+        poll: mail_action_queue::action::ActionId,
+        wait: Duration,
+    ) -> Result<(), MailError> {
         let outcome = tokio::select! {
             outcome = tokio::time::timeout(wait, finished.wait(poll)) => outcome.map_err(|_| MailError::Timeout(wait))?,
             () = signed_out.until(&self.user_id) => return Err(MailError::Proton(Problem::SignedOut)),

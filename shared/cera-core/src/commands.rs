@@ -631,6 +631,13 @@ pub const COMMANDS: &[Definition] = &[
         ..command("contacts-window", "Go to Contacts", always)
     },
     Definition {
+        aliases: "reload, sync, fetch or check for new mail",
+        linux: &["<Control><Alt>r"],
+        mac: Some("⌥⌘R"),
+        places: &[Menu, Key],
+        ..command("refresh", "Refresh", always)
+    },
+    Definition {
         aliases: "sign in, login",
         places: &[Menu],
         ..command("add-account", "Add Account…", always)

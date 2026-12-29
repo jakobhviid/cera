@@ -509,6 +509,7 @@ impl CalendarWindow {
         let hours_section = gio::Menu::new();
         menu.append_section(None, &hours_section);
         let about = gio::Menu::new();
+        about.append(Some("Refresh"), Some("app.refresh"));
         about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
@@ -594,6 +595,7 @@ impl CalendarWindow {
         inner.header.pack_start(&inner.nav_slot);
         inner.header.pack_start(&inner.loading);
         inner.header.pack_start(inner.updating.widget());
+        crate::refresh::show_in(&inner.updating);
         inner.header.set_title_widget(Some(&inner.step_title));
         inner.header.pack_end(&slots.next_end);
         inner.header.pack_end(&inner.toggle);
@@ -2378,10 +2380,7 @@ pub fn keep_current(model: &Model) {
     let guard = model.core.guard().clone();
     let held_back: HeldBack = Arc::new(move || !guard.stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered());
     // The checks are the person's, read from where they are kept, so a choice made meanwhile counts at the next look.
-    let wants: Wants = Arc::new(|| {
-        let shown = shown_path().map(|path| Shown::load(&path)).unwrap_or_default();
-        (shown, crate::settings::on_disk().calendars_on_every_device)
-    });
+    let wants: Wants = Arc::new(shown_now);
     let open = model.open_accounts();
     BACKGROUND.with(|background| {
         let mut background = background.borrow_mut();
@@ -2405,6 +2404,13 @@ pub fn everywhere() -> bool {
     crate::settings::get().calendars_on_every_device
 }
 
+/// The calendars the person shows, as kept on disk, and whether the checks follow Proton's: what the background poll
+/// and Refresh ask the change logs of.
+pub fn shown_now() -> (Shown, bool) {
+    let shown = shown_path().map(|path| Shown::load(&path)).unwrap_or_default();
+    (shown, crate::settings::on_disk().calendars_on_every_device)
+}
+
 fn shown_path() -> Option<std::path::PathBuf> {
     cera_linux::paths::paths().map(|paths| paths.data.join(SHOWN_FILE))
 }
@@ -2419,6 +2425,7 @@ pub fn bind_keys(app: &adw::Application) {
         let action = match definition.name {
             "mail-window" => "app.mail".to_owned(),
             "contacts-window" => "app.contacts".to_owned(),
+            "refresh" => "app.refresh".to_owned(),
             name => format!("win.{name}"),
         };
         app.set_accels_for_action(&action, definition.linux_keys());

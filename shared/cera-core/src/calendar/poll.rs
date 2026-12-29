@@ -57,6 +57,12 @@ impl PollPlan {
         calendars.iter().filter(|calendar| self.due_in(calendar, now).is_zero()).cloned().collect()
     }
 
+    /// The calendars not asked since `since` (never asked, or asked before it): what Refresh asks, a log asked a
+    /// moment ago being as fresh as its answer would be (`crate::refresh`).
+    pub fn not_asked_since(&self, calendars: &[String], since: Instant) -> Vec<String> {
+        calendars.iter().filter(|calendar| self.asked.get(*calendar).is_none_or(|asked| *asked < since)).cloned().collect()
+    }
+
     /// Notes that `calendar` was asked at `at`, whether or not Proton answered, so a failing ask waits its turn.
     pub fn asked(&mut self, calendar: &str, at: Instant) {
         self.asked.insert(calendar.to_owned(), at);

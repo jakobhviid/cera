@@ -263,6 +263,27 @@ pub fn viewers_follow(before: &cera_core::preferences::Preferences, after: &cera
     }
 }
 
+/// What says a failure in the window that is active (Calendar, Contacts or a Mail window), else in the Mail window,
+/// else only in the log.
+fn said_in_active(app: &adw::Application, held: &Rc<Held>) -> Rc<dyn Fn(&str)> {
+    let active = app.active_window();
+    let is_active = |window: &adw::ApplicationWindow| active.as_ref().is_some_and(|active| active == window.upcast_ref::<gtk::Window>());
+    if let Some(calendar) = held.calendar.borrow().as_ref().filter(|calendar| is_active(calendar.window())) {
+        let calendar = calendar.clone();
+        return Rc::new(move |text| calendar.toast(text));
+    }
+    if let Some(contacts) = held.contacts.borrow().as_ref().filter(|contacts| is_active(contacts.window())) {
+        let contacts = contacts.clone();
+        return Rc::new(move |text| contacts.toast(text));
+    }
+    let viewer = held.viewers.borrow().iter().find(|viewer| is_active(viewer.window())).cloned();
+    let mail = viewer.or_else(|| held.mail.borrow().clone());
+    match mail {
+        Some(mail) => Rc::new(move |text| mail.toast(text)),
+        None => Rc::new(|_| {}),
+    }
+}
+
 /// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name;
 /// `--go-to` beside them (`go_to_anywhere`), for a shortcut of the person's own (Preferences, Shortcuts Outside Cera).
 const OPTIONS: [(&str, &str); 6] = [
@@ -583,6 +604,15 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
                     let _ = WidgetExt::activate_action(contacts.window(), "win.new-contact", None);
                 }
             });
+        }
+    });
+    // Refresh (`crate::refresh`), from any window and from Go To outside them; a failure is said in the window the press
+    // came from, else in the Mail window.
+    plain(app, "refresh", {
+        let held = Rc::clone(held);
+        move |app| {
+            let Some(model) = held.model.borrow().clone() else { return };
+            crate::refresh::run(&model, said_in_active(app, &held));
         }
     });
     // Preferences alone, the Mail window left as it was; with no account open it still opens, for Add Account….

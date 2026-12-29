@@ -45,6 +45,7 @@ mod person_popover;
 mod pictures;
 mod place_menus;
 mod preferences;
+mod refresh;
 mod restart;
 mod search_field;
 mod search_toggle;

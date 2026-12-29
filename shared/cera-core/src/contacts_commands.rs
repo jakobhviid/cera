@@ -324,6 +324,14 @@ pub const COMMANDS: &[Definition] = &[
         title: |_| plain("Go to Calendar"),
         places: &[Menu, Key],
     },
+    Definition {
+        name: "refresh",
+        aliases: &["reload", "sync", "fetch or check for new mail"],
+        linux: &["<Control><Alt>r"],
+        mac: Some("⌥⌘R"),
+        title: |_| plain("Refresh"),
+        places: &[Menu, Key],
+    },
     Definition { name: "about", aliases: &[], linux: &[], mac: None, title: |_| plain("About Cera"), places: &[Menu] },
 ];
 

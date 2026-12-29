@@ -238,6 +238,8 @@ pub struct Inner {
     was_offline: Cell<bool>,
     /// The header bar's buttons of the card, which editing turns around.
     buttons: edit::Buttons,
+    /// "Updating…" in the list's header, while a Refresh asks Proton (`crate::refresh`).
+    updating: crate::states::Updating,
     pending: RefCell<Option<Pending>>,
     /// Where the window was at the last quit, to be put back once the contacts are first read; none after, and then the
     /// window keeps its place for the next start (`keep_place`).
@@ -460,6 +462,7 @@ impl ContactsWindow {
             line_check: RefCell::default(),
             was_offline: Cell::new(false),
             buttons: edit::Buttons::new(),
+            updating: crate::states::Updating::new(),
             pending: RefCell::default(),
             restoring: RefCell::new(restored),
             edit_next: Cell::new(false),
@@ -552,6 +555,8 @@ impl ContactsWindow {
         list_header.pack_start(&inner.buttons.new);
         list_header.set_title_widget(Some(&inner.title));
         list_header.pack_end(&slots.next_end);
+        list_header.pack_end(inner.updating.widget());
+        crate::refresh::show_in(&inner.updating);
         self.place_chrome();
         let list_toolbar = adw::ToolbarView::new();
         list_toolbar.add_top_bar(list_header);
@@ -920,6 +925,7 @@ impl ContactsWindow {
         }
         menu.append_section(None, &style);
         let about = gio::Menu::new();
+        about.append(Some("Refresh"), Some("app.refresh"));
         about.append(Some("Preferences…"), Some("app.preferences"));
         about.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         about.append(Some("About Cera"), Some("win.about"));
@@ -2283,6 +2289,7 @@ pub fn bind_keys(app: &adw::Application) {
         let action = match definition.name {
             "mail-window" => "app.mail".to_owned(),
             "calendar-window" => "app.calendar".to_owned(),
+            "refresh" => "app.refresh".to_owned(),
             name => format!("win.{name}"),
         };
         app.set_accels_for_action(&action, definition.linux_keys());
