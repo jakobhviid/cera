@@ -40,6 +40,20 @@ cat "$lock/owner"                      # who holds it
 - Vox Nubis's `lab/pool.sh` (`mac_lock`, lease and return) and `lab/mac-vm/vm.sh` (`MAC_VM=1|2`), and Verso's commit
   c3224649, take the same locks; follow the convention, a script of Cera's own may come with the Mac app (M3).
 
+## Cera leaves nothing running
+
+Cera on the Mac is three apps and a core process with no Dock icon, which runs on after the apps quit (Keep Running in
+the Background is on by default; `docs/design/mac-process-model.md`, 5). On a VM that core holds the lab accounts'
+sessions and goes on asking Proton after the agent has left, where nobody watches its request count.
+
+- **End every check with Quit Cera** (the menu bar item's last row, or each app's app menu), never by quitting the
+  apps alone, and look that nothing of Cera's is left (`pgrep -fl 'Cera'`) before the lock is released.
+- **Watch the core's log** for its per-minute request count while Cera runs, and quit it at once if the count climbs
+  with no reason (AGENTS.md).
+- A Dev build is `dev.hviid.Cera.Dev` and its siblings, with containers, an App Group and Keychain items of its own,
+  so it never opens a release's stores.
+- Open at Login registered for a check is switched off again before the lock is released.
+
 ## Dev builds
 
 Both VMs are registered with the Apple team. If a signed Dev build fails to start with launch error 163, Xcode reused

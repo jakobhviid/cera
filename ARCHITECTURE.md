@@ -36,8 +36,9 @@ Linux app's process owns (maintainer, 2026-12-29; [docs/design/mac-process-model
 
 **What it costs, and how each platform takes it:**
 - **Three icons in the dock on both.** The Mac gives one Dock icon to a process, so Cera Mail, Cera Calendar and Cera
-  Contacts are three app bundles there, clients of one core process (a launchd agent registered with `SMAppService`)
-  over XPC, holding no session (docs/design/mac-process-model.md). On GNOME each of the three is an app of its own to
+  Contacts are three app bundles there, clients of one core process (an app with no Dock icon, started through Launch
+  Services) over a socket in their App Group's container, holding no session (docs/design/mac-process-model.md). On
+  GNOME each of the three is an app of its own to
   the desktop: `Cera Mail`
   (`dev.hviid.Cera.desktop`), `Cera Calendar` and `Cera Contacts` (`dev.hviid.Cera.Calendar.desktop` and
   `.Contacts.desktop`, `Exec` `cera --calendar` and `--contacts`, no `StartupWMClass`), each with its own dock icon,
@@ -569,7 +570,9 @@ Anything that is not specific to one platform lives in the core, once (PRINCIPLE
 | `cera-core` | every platform | lib | The app's model over the SDK: accounts and the browser sign-in, the client identity, the merged views across accounts, mail's lists and threads as rows, the composer's document model, what deserves a notification, settings, the product's names and notice. The only crate that calls the SDK, so the rest of Cera never depends on its shape |
 | `cera-calendar` | every platform | lib | Calendar, which the public SDK lacks: listing calendars, events by range, creating and editing, recurrence and time zones, reminders, invitations sent and answered, its own store and event loop, the week's and month's layout ("Calendar") |
 | `cera-contacts` | every platform | lib | Creating and editing contact cards, which the SDK lacks: vCard's signed and encrypted parts ("Contacts") |
-| `cera-bridge` | the Mac | lib | The bridge the Mac's Swift calls through UniFFI: the core's views and actions as plain records ("The Mac") |
+| `cera-bridge` | the Mac | lib | Not built (M3). The bridge the Mac's core process calls through UniFFI: the core opened with the Mac's parts (the Keychain, the folders, notifications) as foreign traits ("The Mac") |
+| `cera-wire` | every platform | lib | Not built (M3). What crosses between the Mac's core process and its three apps, defined once: the views' records, the one command message, Go To, routing; serde's and UniFFI's types at once, with no dependency on the SDK. Served by `cera_core::remote` and tested in the gate on Linux |
+| `cera-client` | the Mac | lib | Not built (M3). The three apps' end of the wire, through UniFFI: views with their changes, reads, commands. It links no SDK and holds no state of its own |
 | `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background portal |
 | `cera` | Linux (GNOME) | bin | The GTK 4 and libadwaita app over `cera-core` |
 | `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions (`$CERA_DEV_HOME`, or `~/.local/share/cera-dev` and `~/.cache/cera-dev`), never the app's, so the two never rotate one refresh token |
@@ -594,9 +597,13 @@ Cera's bridge exposes `cera-core`, so the Mac draws what Linux draws.
 - The core builds for the Mac on the Mac, with the Mac's build. A check for `aarch64-apple-darwin` from Linux, as Vox
   Nubis has, needs a C cross toolchain here (the SDK's bundled SQLite and `aws-lc-sys` compile C even for `cargo
   check`); whether that is worth setting up is for M0.
-- **Words are the platforms'.** The core hands out data and typed errors, never sentences: each platform words them
-  in the person's language with its own tools (gettext on Linux, String Catalogs on the Mac). Names (Cera, Proton) and
-  the non-affiliation notice are the core's, untranslated.
+- **The names of things are the core's, once.** A command's title, a setting's title and meaning, Go To's rows, a
+  notice's words and the tray's lines are in the core's tables in English, a second form only where the platforms'
+  spelling or title case differ (`commands::Platform`), so GNOME and the Mac cannot name a thing differently
+  (docs/design/mac.md, "What is the Mac's, what is Proton's, and what is the same on both"). Errors are typed, and
+  each platform words those and its own widgets. Nothing is translated yet; a translation keys on the core's words
+  with each platform's own tools (gettext on Linux, String Catalogs on the Mac). Names (Cera, Proton) and the
+  non-affiliation notice are the core's, untranslated.
 
 **Threading:** the SDK runs one multi-threaded tokio runtime for the process, and `cera-core` runs on it. Every
 callback to a platform arrives on a runtime thread, and the platform takes it to its own main thread (GLib's main
@@ -1484,8 +1491,9 @@ Cera's data stays in Cera's encrypted stores. Three ways out, each the person's 
 - **The system's calendar, opt-in.** A setting, off by default, that mirrors chosen calendars into
   the system's calendar store so the desktop shows them: Evolution Data Server on Linux (GNOME's top bar clock reads
   it; built, below), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin; not
-  built), and EventKit on the Mac (not built). The setting says plainly that it copies decrypted events out of Cera's
-  encrypted store.
+  built), and EventKit on the Mac (not built), only into calendars Cera makes in the Mac's local source, never one
+  that may be iCloud's, which would send the copies to Apple (docs/design/mac-process-model.md, 6). The setting says
+  plainly that it copies decrypted events out of Cera's encrypted store.
 - **Syncing contacts and calendars with the system's own.** Contacts and calendars in from an address book or a
   calendar that is the person's source of truth are built on GNOME ("Contacts in from the system" and "Calendars in
   from the system", below); the rest is later: the same for the Mac's Contacts framework and EventKit (iCloud's) and
@@ -2002,8 +2010,10 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
 - **The Interface group:** `get_state` answers Cera's version, build and platform, the accounts seen (each online or
   not) and how many others are open, and every window shown with its size, which is in front, and what it shows
   (Mail's place and its message where its account is seen, whether it searches; the Calendar's view, days and day).
-  `screenshot` is GTK's own drawing of one window into a PNG at its size in points (the Mac's will be
-  ScreenCaptureKit's of the app's own windows, as Verso's); nothing else on the screen is in it. Moving about in the
+  `screenshot` is GTK's own drawing of one window into a PNG at its size in points (on the Mac the app whose window
+  it is draws it when the core process asks, since the server is the core's and the windows are the apps'; whether by
+  AppKit's own drawing or by ScreenCaptureKit in that app, as Verso's, is to check); nothing else on the screen is in
+  it. Moving about in the
   windows (going to a place, opening a message) waits on ROADMAP.md: it would start the window's own fetches.
 - **Flatpak impact:** none beyond the socket's place, the app's own runtime folder, which `flatpak run
   dev.hviid.Cera --mcp` reaches from its own sandbox; no permission is added, as nothing listens on the network.
@@ -2266,26 +2276,43 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 ## The Mac
 
 - **Three apps and one core process** (maintainer, 2026-12-29; docs/design/mac-process-model.md, with the options
-  not chosen): Cera Mail (`dev.hviid.Cera`), Cera Calendar and Cera Contacts, each its own Dock icon, menus and
-  Settings, and the core process "Cera" (`dev.hviid.Cera.Core`, no Dock icon), a per-user launchd agent registered
-  with `SMAppService.agent`, started on demand by the first app's XPC connection to its Mach service, which owns every
-  session, the Keychain item, the stores, the event loop and all fetching, the notifications, the menu bar item and
-  Sparkle. The apps hold no session, no key and no network entitlement. Calendar, Contacts and the core are nested in
-  Cera Mail.app, so one Sparkle update replaces all four as one build. Go To is served by the core and an act of
-  another app is routed to it.
-- SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing if SwiftUI's is
-  too slow). A `WindowGroup` for Mail (more than one Mail window, and composers in windows of their own) in Cera Mail,
-  and a single `Window` each for Calendar and Contacts in their apps; the `MenuBarExtra` in the core process. With
-  every app quit the core runs on (Keep Running in the Background, on by default), and each app stays in the Dock
-  with its last window closed, as Apple's do; Cera Mail's tile carries the unread badge.
-- `cera-bridge` through UniFFI for the core process, `cera-client` through UniFFI for the apps, and between them XPC
-  carrying `cera-wire`'s messages, served by `cera_core::remote` and tested end to end on the fake Proton; built by
-  `mac/build-rust.sh`, XcodeGen for the project, as Verso and Vox Nubis.
+  not chosen and what is still to prove on the VM): Cera Mail (`dev.hviid.Cera`), Cera Calendar and Cera Contacts,
+  each its own Dock icon, menus and Settings, and the core process "Cera" (`dev.hviid.Cera.Core`), an app with no
+  Dock icon that whatever needs it starts through Launch Services, one instance by Launch Services and a lock of its
+  own. It owns every session, the Keychain item, the stores, the event loop and all fetching, the notifications, the
+  menu bar item and Sparkle. The apps hold no session, no key and no store. Calendar and Contacts
+  (`Contents/Applications`) and the core (`Contents/Helpers`) are nested in Cera Mail.app, so one Sparkle update
+  replaces all four as one build. Go To is served by the core and an act of another app is routed to it. Not a launchd
+  agent: a bundle that is both a launchd job and an app that posts notifications meets Launch Services from two sides,
+  and a job the system restarts could loop against Proton unseen.
+- **What crosses between them is Rust at both ends:** `cera-wire`'s messages over a Unix socket in the App Group's
+  container, served by `cera_core::remote` and spoken by `cera-client`, tested end to end on the fake Proton in the
+  gate. Swift carries no message. The same build at both ends, checked at hello; a view is a subscription whose feed
+  reads the store only; a command is one message naming the core's own command; nothing unanswered is sent again. The
+  wire grows with each window, never ahead of it.
+- **Nothing in Swift decides,** and nothing Cera keeps lives outside the core's folders: a command's name, a
+  setting's title, the order of the main actions, what reopens and where, are the core's, the same as GNOME's
+  (docs/design/mac.md, "What is the Mac's, what is Proton's, and what is the same on both").
+- SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing, the mail list
+  if SwiftUI's proves too slow for thousands of rows). A `WindowGroup` for Mail (more than one Mail window, and
+  composers in windows of their own) in Cera Mail, and a single `Window` each for Calendar and Contacts in their apps;
+  the `MenuBarExtra` in the core process. With every app quit the core runs on (Keep Running in the Background, on by
+  default), and each app stays in the Dock with its last window closed, as Apple's do; Cera Mail's tile carries the
+  unread badge.
+- `cera-bridge` through UniFFI for the core process and `cera-client` through UniFFI for the apps, built by
+  `mac/build-rust.sh`, XcodeGen for the project, the generated Swift in modules of their own, as Verso and Vox Nubis.
+  Rust's work runs on Rust's runtimes and every callback is taken to Swift's main actor, where one observable model
+  per view applies the core's changes.
 - Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
-- The Keychain for the one session key, the core process's alone; notifications through `UNUserNotificationCenter`,
-  posted by the core process; Spotlight later, opt-in
+  Cera Mail very likely carries the network client entitlement for the web view alone; the rule list, not the
+  sandbox, is then what keeps a body from the network, as on Linux.
+- The Keychain for the one session key, the core process's alone, in an access group named after the core and never
+  after the App Group, which every process holds; notifications through `UNUserNotificationCenter`, posted by the core
+  process; Spotlight later, opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
-- Signed and notarized, updated with Sparkle, as Vox Nubis.
+- Signed and notarized, updated with Sparkle, as Vox Nubis. The identifiers a person's Mac keeps (the four bundle
+  identifiers, the App Group, the Keychain's group, Sparkle's feed and key) are fixed before the first beta
+  (docs/design/mac-process-model.md, 7).
 - The app icon (DESIGN.md, "The icon"): Square Tablet with its red seal, an Icon Composer document for macOS 26 and
   later (its day and night drawings the light and dark appearances, the seal a glass layer) and an asset catalogue
   for macOS 15, made from `linux/packaging/icons/draw.py`'s drawings by a `mac/make-icons.py`, as Verso's and Vox

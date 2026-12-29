@@ -807,8 +807,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   where the full bar overflowed the pane at the default width and cut off the close button; fixed 2026-12-29,
   `header_fit.rs`, `review/cera/kde-reading-header-fits.png`); the head's account name is shortened in its middle
   like the sender's, never pushing the date out. At most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover in a tooltip.
-- **On the Mac:** the toolbar's three groups (Archive, Trash, Spam; Reply, Reply All, Forward; Snooze, Move To,
-  Label As, Star), customizable; every command also in the Message menu with its key. Quick Look for attachments;
+- **On the Mac:** the toolbar's three groups in the header bar's own order (Reply, Reply All, Forward; Archive,
+  Trash; Move To, Label As, Snooze), so the main actions come alike on both for a person who uses both (the
+  maintainer, 2026-12-29; `docs/design/mac-process-model.md`, decision 7, until confirmed), customizable, with Move to
+  Spam and Star to add; every command also in the Message menu with its key. Quick Look for attachments;
   links' hover in Safari's status bubble.
 
 ### The person pane
@@ -2375,9 +2377,11 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **On GNOME:** a window with a sidebar of pages (Vox Nubis, Verso): Accounts, General, Mail, Calendar,
   Notifications, Privacy and Security, Appearance (app icon), AI Agents; Ctrl+,. An account's
   signature and a filter edit in `AdwPreferencesDialog`s.
-- **On the Mac:** the `Settings` scene with Mail's tabs (General, Accounts, Notifications, Reading, Composing,
-  Filters, Calendar, Privacy, AI Agents); ⌘,; Default Email App (Mail's), the attachments' Downloads folder and App
-  Icon in General; Filters as Mail's Rules pane.
+- **On the Mac:** the `Settings` scene, in each of the three apps over the same settings, each setting's title and
+  group the core's catalog as on GNOME; ⌘,; Default Email App (Mail's), the attachments' Downloads folder and App Icon
+  in General. Which pages its tabs are waits for the maintainer (`docs/design/mac-process-model.md`, decision 6): Mail's
+  tabs as first drawn (General, Accounts, Notifications, Reading, Composing, Filters, Calendar, Privacy, AI Agents,
+  Filters as Mail's Rules pane), or, recommended, GNOME's pages by name.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
   so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name and its

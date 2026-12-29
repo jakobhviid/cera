@@ -57,9 +57,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    it keeps its colours, seen 2026-12-29), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
    and the tray's sign-in and offline lines live, with the amber disc from Cera itself (seen on Plasma through a stand-in
    item only, since a lab account is never signed out for a check).
-4. **The Mac** (M3: three apps over one core process, `docs/design/mac-process-model.md`; the waves under M3, from the
-   bundle tree proved on the VM and the wire, to the signed disk image and Sparkle). The Flatpak is built beside the tarball
-   (4D).
+4. **The Mac** (M3: three apps over one core process, `docs/design/mac-process-model.md`; the waves under M3, from
+   what is assumed proved on a Mac, the wire's frame and one slice, to the windows, Sparkle and the cask). The Flatpak
+   is built beside the tarball (4D).
 
 **Found on the VM (2026-12-28), left:** a sent message moved to Trash stays listed in Sent (the web app and the SDK both take label 7, Sent, off
 on a move to Trash and keep 2, All Sent; Sent lists 2 when the account keeps moved messages in Sent, "Show Moved",
@@ -152,9 +152,10 @@ this order:
 - **GNOME:** built (2026-12-28; DESIGN.md, "The icon"; ARCHITECTURE.md, "Linux"): Preferences, Appearance, App Icon,
   through the launcher entry's `Icon` as Vox Nubis's `app_icon`, hidden in the Flatpak. Left: the dash and the app grid
   in the Flatpak and on KDE Plasma's panel, which only a VM with each can show.
-- **The Mac, with M3:** `mac/make-icons.py` as Verso's and Vox Nubis's: Square Tablet as the Icon Composer document
-  and an asset catalogue for macOS 15; every look on Apple's rounded square for Settings, General, App Icon; the menu
-  bar item's template images from the symbolic icon and its states.
+- **The Mac, with M3** (8D): `mac/make-icons.py` as Verso's and Vox Nubis's, from the drawings the maintainer approved
+  on 2026-12-29 (`linux/packaging/icons/drafts/REBRAND.md`: the Mac's rounded square, Ivory the default in light and
+  dark), as Icon Composer documents and asset catalogues for the three apps; the menu bar item's template images from
+  the symbolic icon and its states.
 - **The Dev build's icon** (`dev.hviid.Cera.Dev`): drawn on GNOME as the seal in a third wax, blue, which marks the
   Dev build without adding anything to the drawing (Verso's has a blue corner, Vox Nubis's an orange tag); on the Mac
   (`AppIconDev.icon`) with the Mac app.
@@ -211,7 +212,7 @@ attachments are cleared when the core opens and closes.
    over (settings, incoming defaults and each kind of label once more, each once; the lists from Proton on their
    next scroll), so the inbox shows what no event named. Nothing else is left here.
 3. **The Mac check from Linux:** whether a C cross toolchain for `aarch64-apple-darwin` is worth having in the gate,
-   or the Mac's own build is the check.
+   or the Mac's own build is the check. The core has not been built or tested on a Mac yet; M3's 7A does it first.
 
 ## M1: the core
 
@@ -484,9 +485,10 @@ DESIGN.md the page. Left:
 - **Read, what is left:** a search the store cannot answer asked of Proton (one click a page, through the gate); a
   whole conversation in one call; each tool's cost in clicks calibrated in the lab against the web app's requests for
   the same step, and the budget's own numbers (`Budget::default()`, a first choice) with them.
-- **The Mac:** Settings' AI Agents tab with the same rows; the core's server started through the bridge, its socket in
-  the App Group container (0600, `getpeereid`); the Interface group's windows (`AgentTools`, as Verso's) and
-  ScreenCaptureKit's picture of the app's own windows.
+- **The Mac** (M3, 8C, early, since agents check the Mac's windows through it): Settings' AI Agents page with the
+  same rows; the core's server started by the core process, its socket in the App Group container (0600,
+  `getpeereid`) and Cera's own tool in the bundle for an agent to start; the Interface group's windows said by each
+  app over the wire, and a window's picture drawn by the app it belongs to.
 - **To check on the VM:** `cera --mcp` starting Cera with no window; the page's rows and Copy clicked through; the
   Flatpak's socket shared between its sandboxes. (Seen on the GNOME VM, 2026-12-28: an MCP client over `cera --mcp`
   against the running app with both lab accounts seen read every account's inbox subjects, a message from the store,
@@ -1039,94 +1041,118 @@ In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2
 
 Three apps, Cera Mail, Cera Calendar and Cera Contacts, each its own Dock icon, over one core process that owns the
 accounts, the store, all fetching, notifications, the menu bar item and Sparkle (maintainer, 2026-12-29:
-`docs/design/mac-process-model.md`, approved before any Mac code is written); their windows as `docs/design/mac.md`
-and the Mac column of `docs/parity.md` say; signed, notarised, updated with Sparkle and installed by the cask. From
-here a feature reaches both apps in the same piece of work (PRINCIPLES.md, 11).
+`docs/design/mac-process-model.md`, approved before any Mac code is written; reviewed and corrected the same day);
+their windows as `docs/design/mac.md` and the Mac column of `docs/parity.md` say; signed, notarised, updated with
+Sparkle and installed by the cask. From here a feature reaches both apps in the same piece of work (PRINCIPLES.md,
+11).
+
+**How the waves are cut** (the review, 2026-12-29):
+- **What is assumed is proved first.** Wave 7 builds nothing a person sees: it runs the core on a Mac for the first
+  time, measures every point of the process model marked "to prove" on the VM with empty apps, lays the wire's frame
+  with one slice through it, and moves what GNOME's windows still decide into the core. A finding goes back into the
+  design before wave 8.
+- **The wire is not a package of its own after its frame.** Each window's package adds its own messages
+  (`cera-wire`), their handling (`cera_core::remote`), their calls (`cera-client`) and its Swift together, with the
+  wire's part tested in the gate on Linux. No message is designed before the view that draws it.
+- **Release signing comes early.** A Developer ID build of the empty tree is notarised and run on the VM in wave 7,
+  and again at the end of wave 8, since a release-signed sandbox has been reported to refuse what a development build
+  is given.
+- **Agents must be able to look.** With no `osascript` over SSH, the windows are checked through the core's MCP
+  server, so its Mac part is in wave 8, before the windows.
 
 **Rules that hold for every package** (beside GNOME's, above):
 - The Mac's code is `mac/`: `mac/Core/` (the core process), `mac/Mail/`, `mac/Calendar/`, `mac/Contacts/` (the three
-  apps), `mac/Shared/` (what the three apps share: the client model, Settings' shared tabs, Go To's card, the person
-  popover, the states), `mac/Config/` and `mac/project.yml`. A new view is a new file; the shared files get only the
-  lines that register it.
-- **Nothing in Swift decides.** What a row says, what notifies, what Go To ranks, which request is made: the core's,
-  through `cera-wire`. A Swift rule found in review moves to the core.
+  apps), `mac/Shared/` (what the three apps share: the client model, Settings, Go To's card, the person popover, the
+  states), `mac/Config/` and `mac/project.yml`. A new view is a new file; the shared files get only the lines that
+  register it.
+- **Nothing in Swift decides.** What a row says, what notifies, what Go To ranks, which request is made, a command's
+  name, a setting's title, the order of the main actions: the core's, through `cera-wire`. A Swift rule found in
+  review moves to the core. `docs/design/mac.md`, "What is the Mac's, what is Proton's, and what is the same on both",
+  is the test a Mac view is reviewed against.
 - **No new request from the Mac.** The apps ask the core process, which reads the store; a package that makes the core
   fetch something new adds its request-budget test (`tests/core/guard.rs`) like any other.
 - **The VM:** the two macOS test VMs are shared with Vox Nubis and Verso, one agent per VM across all three projects,
   the lock first (the `mac-test-vm` skill). Building is on the build Mac and needs no lock (Verso's and Vox Nubis's
   `mac-dev` rules). The lab accounts' kept sessions only, signed in once on each VM; the log's per-minute request count
-  watched (AGENTS.md).
+  watched (AGENTS.md); **Quit Cera before the lock is released,** since the core runs on with no app open.
 - **Go To:** any package touching Go To, a picker or the search field's suggestions quotes DESIGN.md, "What Go To is
   for, and its rules", and its test in its brief.
 
-### Wave 7: the bundle tree proved, and the wire (2 packages, at once)
+### Wave 7: what is assumed, proved (4 packages, at once)
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 7A | **The bundle tree, proved** | none yet (the process model's "to prove" points) | `mac/project.yml`, `mac/Config/` (the five Info.plists and entitlements, `Base.xcconfig`, Dev identities `dev.hviid.Cera.Dev.*`), `mac/Core/main.swift`, `mac/Mail/`, `mac/Calendar/`, `mac/Contacts/` (empty apps that connect and ping), `mac/dev-app.sh`, `mac/check.py` | none | yes: every point of mac-process-model.md marked "to prove" (the Mach service under the App Group prefix from three sandboxed apps; one instance; restart after a crash, not after a quit; the messenger launch; a notification posted by the core and its click routed with the activation yielded; the menu bar item in the core; the login item; the nested apps in Spotlight, the Dock and the Apps view; translocation; `WKWebView` without `network.client`; Sparkle replacing the tree with four processes running), written back into the design | Opus |
-| 7B | **`cera-wire`: the messages** | none (the frame every Mac row stands on) | new `shared/cera-wire/` (hello and the build, views and their diffs, reads, commands, Go To, sign-in, what an app shows, routed commands; serde, no SDK), an in-memory transport for tests | none | no (Linux, the gate) | Opus |
+| 7A | **The core on a Mac** | none (M0, item 3: the core has never been built there) | `mac/build-rust.sh` (from Vox Nubis's: arm64, the version), whatever `cfg` the core and the SDK need for SQLCipher on CommonCrypto and the SDK's C code; the whole of `cargo test --workspace` run on the build Mac against the fake Proton, the request budgets among them; `cera-dev` built there and run once on a lab account's kept session | none | build Mac | Opus |
+| 7B | **The process frame, proved** | none yet (mac-process-model.md, section 11, in its order) | `mac/project.yml`, `mac/Config/` (the four Info.plists and entitlements, `Base.xcconfig`, Dev identities `dev.hviid.Cera.Dev.*`), `mac/Core/`, `mac/Mail/`, `mac/Calendar/`, `mac/Contacts/` (empty apps that connect and say hello), `mac/dev-app.sh`, `mac/check.py`, a first `mac/release.sh` that signs with Developer ID and notarises the empty tree | none | yes: each row of section 11 (the socket in the group's container from three sandboxed apps; one core from Launch Services and the lock; the peer check; the Keychain item refused to an app; a notification's click and buttons with the core running and not, and the app brought forward; Open at Login through `SMAppService.mainApp`; the nested apps in Spotlight, the Apps view and the Dock; `WKWebView` with and without `network.client`; Sparkle replacing the tree; the same on a release-signed build; translocation; the MCP tool from a terminal), written back into the design; the launchd agent measured only if row 1 fails | Opus |
+| 7C | **The wire's frame, and one slice** | none (the frame every Mac row stands on) | new `shared/cera-wire/` (frames with a JSON head and a tail of bytes, hello and the build, a view's subscription with snapshot, changes and the snapshot again when behind, the one command message, routing to an app), new `shared/cera-core/src/remote.rs` and `remote/` (the service on a Unix socket, as `mcp::server`), new `shared/cera-client/` (no UniFFI yet), `cera-dev` speaking the wire; one slice end to end: the accounts and their standing, the sidebar's places with counts, Mark as Read; `tests/core/remote.rs`, `tests/core/guard.rs` (three clients ask what one window does; a reconnect asks nothing; a feed reads the store only; a held start asks nothing) | none | no (Linux, the gate) | Opus |
+| 7D | **What GNOME's windows decide, into the core** | none new (the rows stay Built on GNOME; checked again on the GNOME VM) | an inventory of every rule and kept state in `linux/cera/src` that is not drawing (a window's Undo and its ten minutes in `triage.rs`, the selection after a move, a message's flight in `sending.rs`, the mailbox's filter and order kept by `finding.rs`, `composer.json`, what `one_list.rs` gathers), each moved into `cera-core` with its test or named as drawing in the package's report; no behaviour changes | none | no (the GNOME VM, to see nothing changed) | Opus |
 
-Why first: 7A is the maintainer's decision made real before a window rests on it, and the only package that may change
-the design (a finding goes back into mac-process-model.md before wave 8). 7B fixes what crosses between processes, so
-waves 8 to 10 build on one definition. They share no file.
+Why first, and together: each settles something everything later rests on, and they share no file. 7A and 7B are the
+only packages that may change the design. 7D is sized by its inventory, which comes first in it: if it finds more
+than a package holds, the rest is cut into wave 8 beside the window that needs it.
 
-### Wave 8: the core process and the two libraries (5 packages; 8A first, then 8B and 8C at once, then 8E; 8D any time)
-
-| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
-|---|---|---|---|---|---|---|
-| 8A | **The core's service** | none (the request budgets) | new `shared/cera-core/src/remote.rs` and `remote/` (views per connection over the core's feeds, reads, commands, Go To with `one_list::Context`, routing to an app, what an app shows feeding the pace and the notifier), `tests/core/remote.rs`, `tests/core/guard.rs` (three apps ask what one window does; a reconnect asks nothing; every feed store-only) | none | no (Linux, the gate) | Opus |
-| 8B | **`cera-bridge`: the core on the Mac** | Sign in through Proton's page (the core's side); A locked keyring at the start (the Keychain's side) | new `shared/cera-bridge/` (UniFFI over `cera-core` and `remote`: the Keychain, opening a URL, notifications and the menu bar's drawing as foreign traits), `mac/build-rust.sh` (from Vox Nubis's: arm64, the xcframework, the version), `mac/CoreBridge/` (the generated Swift's module) | none | build Mac | Opus |
-| 8C | **`cera-client` and the apps' model** | none (the frame) | new `shared/cera-client/` (UniFFI over `cera-wire`: views as `AsyncStream`s, reads, commands, Go To, routed commands), `mac/Shared/Client/` (one connection per app, hello, reconnect, the build refused and the restart) | none | build Mac | Opus |
-| 8D | **The icons** | App icon choice (the Mac's part); The Dev build's own icon | new `mac/make-icons.py` (from `linux/packaging/icons/draw.py`: Square Tablet for Cera Mail, Calendar's and Contacts' own drawings, the core's mark for notifications; Icon Composer documents and an asset catalogue each; `AppIconDev` with the blue seal), the menu bar item's template images from the symbolic icon and its states | none | build Mac; the VM to look | Sonnet |
-| 8E | **The core process** | Tray or menu bar item, running with no window open (the process); Run in Background / Keep Running in the Background; A locked keyring at the start | `mac/Core/` (the XPC listener with the code-signing requirement, the Keychain as Vox Nubis's in the data-protection Keychain with the locked lessons, the stores in its own container, the messenger launch, `core-status.json`, Keep Running in the Background, Quit Cera), `mac/LoginItem/` (the waker) | none | yes | Opus |
-
-8E closes the wave, after 8A and 8B, since the core process is the bridge's first user. Overlap: 8A is the core's, 8B
-and 8C are separate crates and folders, 8D is `mac/make-icons.py` and the asset folders; 8E touches only `mac/Core/`
-and `mac/LoginItem/`.
-
-### Wave 9: what every app needs (5 packages, at once)
+### Wave 8: the core process and the apps' frame (5 packages; 8A first, then 8B, 8C and 8E at once; 8D any time)
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 9A | **Accounts and sign-in** | Sign in through Proton's page; Sign-in waiting page; An account already in Cera; An account Proton signs out shown at once; Sign an account out; Sign Out asks; Add an account; Account labels; Open at Login offered once; A locked keyring at the start | `mac/Shared/SignIn/`, `mac/Shared/Settings/Accounts/`, `mac/Core/LoginItem.swift` (the switch) | none | yes (the lab accounts' web sessions in the VM's browser) | Opus |
-| 9B | **The menu bar item** | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed) | none | yes | Sonnet |
-| 9C | **Notifications** | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
-| 9D | **Settings and the frame of each app** | Settings, one set of settings; Cera's own settings kept; Keep Running in the Background; Window-level notices; Empty, loading, offline and error states; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the shared tabs), `mac/Shared/States/`, each app's `App.swift` (scenes, menus' frame, Dock menu, badge) | none | yes | Sonnet |
-| 9E | **Go To on the Mac** | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
+| 8A | **`cera-bridge` and the core process** | Sign in through Proton's page (the core's side); A locked keyring at the start (the Keychain's side); Run in Background / Keep Running in the Background | new `shared/cera-bridge/` (UniFFI over `cera-core` and `remote`: the Keychain, the folders, opening a URL, the clock, the peer's check as foreign traits), `mac/CoreBridge/` (the generated Swift's module, Swift 5's checking), `mac/Core/` (the lock and the one instance, the socket, the Keychain in the core's own group with the locked lessons, the stores in its own container, the start held after three unclean ends, Keep Running in the Background, Quit Cera, Open at Login's switch) | none | yes | Opus |
+| 8B | **`cera-client` for Swift, and the apps' model** | Sign-in waiting page; An account already in Cera; Add an account; An account Proton signs out shown at once; Window-level notices; Empty, loading, offline and error states | `shared/cera-client/` gains UniFFI (views with a listener each, reads, commands, Go To, routed commands), `mac/ClientBridge/`, `mac/Shared/Client/` (the connection, starting the core, hello, "Starting Cera…", "Reconnecting…", the build refused and the restart, another copy named), `mac/Shared/States/`, `mac/Shared/SignIn/`, each app's `App.swift` (scenes, the menus' frame read from the core's command tables, the Dock menu); a first window in each app showing its accounts | none | yes (the lab accounts' web sessions in the VM's browser) | Opus |
+| 8C | **Agents can look: the MCP server on the Mac** | Cera for AI agents on the Mac; AI agents look at Cera itself | the core's `mcp::server` started by the core process on `mcp.sock` in the group's container, the stdio tool in the bundle, `mcp::server::Host` over the wire (each app says its windows and draws one when asked) | none | yes | Sonnet |
+| 8D | **The icons** | App icon choice (the Mac's part); The Dev build's own icon | new `mac/make-icons.py` (the approved drawings in the Mac's rounded square, `linux/packaging/icons/drafts/REBRAND.md`: Ivory the default in light and dark, for Cera Mail, Cera Calendar and Cera Contacts, and the core's mark for notifications; Icon Composer documents and an asset catalogue each; the Dev build's blue seal), the menu bar item's template images from the symbolic icon and its states | none | build Mac; the VM to look | Sonnet |
+| 8E | **A release-signed frame** | none (the release) | `mac/release.sh`, `mac/release-profile.py` (Developer ID profiles for the core's Keychain group and notification entitlements), the disk image, `ci/release.sh build` calling the Mac's part on the build Mac; the notarised build of wave 8's frame installed from the disk image on the VM and signed in | none | build Mac; the VM to install | Sonnet |
 
-Why together: each is in its own folder, and each later window needs all five. 9D's `App.swift` files are the only
-shared ones; the others add a line there.
+8A opens the wave, since the core process is the bridge's first user and everything else connects to it. Overlap: 8A
+is `shared/cera-bridge` and `mac/Core/`; 8B `shared/cera-client` and `mac/Shared/`; 8C the core's `mcp` and a folder
+of `mac/Core/`; 8D `mac/make-icons.py` and the asset folders; 8E `mac/release.sh` and `ci/`.
 
-### Wave 10: the three apps' windows (5 packages; 10A and 10B share Cera Mail, so 10A lands the viewer's frame first)
+### Wave 9: what every app needs (4 packages, at once)
 
-| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
-|---|---|---|---|---|---|---|
-| 10A | **The Mail viewer** | The Mail rows of docs/parity.md for the sidebar, the list, reading, triage, search and the viewer windows (mac.md 3.1) | `mac/Mail/Viewer/` (sidebar, list, conversation, `WKWebView` and its scheme, the person inspector, Mailbox and Message menus, swipes and hover) | none | yes | Opus |
-| 10B | **The composer** | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model, tokens, From, Send with Undo Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
-| 10C | **The Calendar app** | The Calendar rows (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, popover, inspector, Quick Event, invitations, the sheets, the Event menu) | none | yes | Opus |
-| 10D | **The Contacts app** | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
-| 10E | **Between the apps** | One person popover; an invitation is a calendar card; Mail and events both ways; Insert Free Times; Drag and drop's rows (docs/design/drag-and-drop.md) | `mac/Shared/Person/`, `mac/Shared/Drag/` (the pasteboard type with the key), a line in each app | none | yes | Opus |
-
-10E comes last in the wave, once 10A, 10C and 10D have the views it links. The Mac's window switcher in each sidebar
-(the review `docs/design/review-finding-the-windows.md`, change 5) waits on mac-process-model.md's open question 10.
-
-### Wave 11: the release (4 packages; 11A first)
+Each brings its own messages through the wire with its Swift.
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 11A | **Signing and notarisation** | none (the release) | `mac/release.sh`, `mac/release-profile.py` (Developer ID profiles for the core's Keychain group and notification entitlements), `ci/release.sh build` calling the Mac's part on the build Mac, the disk image in the build's manifest | none | build Mac; the VM to install from the disk image | Sonnet |
-| 11B | **Sparkle and the restart** | Get Beta Versions; A running Cera restarts as the new version after an update | `mac/Core/Updates/` (Sparkle in the core, the outer bundle as host, `update_restart` across the apps), `site/` (the appcast), `ci/release.sh publish` (Sparkle's signature) | none | yes (a Dev build updated from a feed given on its command line, as Vox Nubis's) | Opus |
-| 11C | **The cask** | none (the release) | `ci/cask.py` (the Mac's part of `cera` and `cera@beta`: `app`, `auto_updates`, `uninstall quit:`, `zap`) | none | yes (install, upgrade, uninstall) | Sonnet |
-| 11D | **The Mac's own integration** | Default app for `mailto:`, `.ics`, `.vcf`; Shortcuts and Focus filters; Desktop search (Spotlight, opt-in); Cera for AI agents on the Mac; Keys follow the keyboard's layout (Danish) | `mac/Core/Spotlight/`, `mac/Core/MCP/`, App Intents in each app | none | yes | Sonnet |
+| 9A | **Settings and accounts** | Settings, one set of settings; Cera's own settings kept; Proton's settings read from and written to Proton; Sign an account out; Sign Out asks; Account labels; Open at Login offered once; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the pages from the core's catalog, `settings_rows`, as the maintainer settles decision 6), `mac/Shared/Settings/Accounts/` | none | yes | Sonnet |
+| 9B | **The menu bar item** | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed, the app opened by the core) | none | yes | Sonnet |
+| 9C | **Notifications** | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed, an answer with the core not running) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
+| 9D | **Go To on the Mac** | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned; Keyboard shortcuts list | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded), `mac/Shared/Shortcuts/` (Help ▸ Keyboard Shortcuts, read from the menus as Vox Nubis's) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
+
+Why together: each is in its own folder, and each later window needs all four.
+
+### Wave 10: the three apps' windows (7 packages; 10A first in Cera Mail, then 10B and 10C; 10D then 10E in Cera Calendar; 10F any time; 10G last)
+
+Each window's package carries its share of the wire, which is why Mail and Calendar are two packages each where the
+first plan had one.
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 10A | **Mail: the sidebar, the list and triage** | The Mail rows of docs/parity.md for the sidebar, the list, triage, search and the viewer windows (mac.md 3.1) | `mac/Mail/Viewer/` (sidebar, list, the Mailbox menu, swipes and hover, the search field with Go To's list under it); first of all the list's own check: 5,000 rows taking changes in SwiftUI's `List`, else `NSTableView` (mac-process-model.md, 3) | none | yes | Opus, brief quotes Go To's rules for the search field |
+| 10B | **Mail: the conversation** | The reading rows (mac.md 3.1): the conversation, the body, the lock and shield, attachments and Quick Look, the person inspector, a conversation in its own window | `mac/Mail/Conversation/` (`WKWebView` and its scheme served through the wire, the rule list, the Message menu, the toolbar's order) | none | yes | Opus |
+| 10C | **The composer** | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
+| 10D | **Calendar: seeing** | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
+| 10E | **Calendar: making, changing and invitations** | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
+| 10F | **The Contacts app** | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
+| 10G | **Between the apps** | One person popover; an invitation is a calendar card; Mail and events both ways; Insert Free Times; Drag and drop's rows (docs/design/drag-and-drop.md) | `mac/Shared/Person/`, `mac/Shared/Drag/` (the pasteboard type with the key), a line in each app | none | yes | Opus |
+
+10G comes last in the wave, once the windows have the views it links. The Mac's window switcher in each sidebar
+(the review `docs/design/review-finding-the-windows.md`, change 5) waits on mac-process-model.md's decision 12.
+
+### Wave 11: the release (3 packages, at once)
+
+| ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
+|---|---|---|---|---|---|---|
+| 11A | **Sparkle and the restart** | Get Beta Versions; A running Cera restarts as the new version after an update | `mac/Core/Updates/` (Sparkle in the core, the outer bundle as host, the update said as a notice and a menu bar row, `update_restart` across the apps), `site/` (the appcast), `ci/release.sh publish` (Sparkle's signature) | none | yes (a Dev build updated from a feed given on its command line, as Vox Nubis's) | Opus |
+| 11B | **The cask** | none (the release) | `ci/cask.py` (the Mac's part of `cera` and `cera@beta`: `app`, `auto_updates`, `uninstall quit:`, `zap`) | none | yes (install, upgrade, uninstall) | Sonnet |
+| 11C | **The Mac's own integration** | Default app for `mailto:`, `.ics`, `.vcf`; Shortcuts and Focus filters; Desktop search (Spotlight, opt-in); Keys follow the keyboard's layout (Danish) | `mac/Core/Spotlight/`, App Intents in each app, the Info.plists' types | none | yes | Sonnet |
 
 Later, after the first beta of the Mac: the system's calendars and contacts (EventKit and the Contacts framework, in
-the core process), the local CalDAV and CardDAV server on the Mac, booking pages, Cera Calendar's Dock icon with
-today's date.
+the core process, the mirror into the Mac's local source alone: mac-process-model.md, 6), the local CalDAV and CardDAV
+server on the Mac, booking pages, Cera in other apps' Share menu and Services, Cera Calendar's Dock icon with today's
+date.
 
 ### Order in one line
 
-7A and 7B; then 8A, 8B and 8C (8D beside them), then 8E; then 9A to 9E; then 10A, 10B, 10C, 10D, then 10E; then 11A,
-then 11B to 11D.
+7A, 7B, 7C and 7D; then 8A, then 8B, 8C and 8E (8D beside them); then 9A to 9D; then 10A, then 10B and 10C, 10D then
+10E, 10F, and 10G last; then 11A to 11C.
 
 ## Releases: build once, publish the same files (approved)
 
@@ -1251,11 +1277,15 @@ Each passes alone and has failed in a gate while other agents built on the machi
   automatic), after which a search finds events in weeks nobody has opened. Not built: it asks Proton more than the
   person's own looking would, so it needs the maintainer's word.
 - Whether Cera locks itself (drops keys) when the screen locks.
-- **The Mac's process model** (`docs/design/mac-process-model.md`, written 2026-12-29 on the maintainer's decision of
-  three apps): its approval before any Mac code, and its open questions (section 10: outside the App Store, macOS 26
-  at least, Apple silicon only, Calendar and Contacts inside Cera Mail.app, the core posting notifications, each app's
-  Settings, ⌘Q per app, Keep Running in the Background on, the sidebar switcher left out, Calendar's dated Dock icon
-  later, four processes' memory), each with its recommendation.
+- **The Mac plan (M3), to approve before any Mac code:** `docs/design/mac-process-model.md`, written 2026-12-29 on the
+  maintainer's decision of three apps and reviewed the same day: one core process (an app with no Dock icon, started
+  through Launch Services) owning every session, store and request, three apps as its clients each with its own Dock
+  icon. Its section 10 holds the fourteen decisions that are the maintainer's, most expensive first, each with a
+  recommendation: outside the App Store; Calendar and Contacts inside Cera Mail.app; the names fixed for good; macOS
+  26; Apple silicon only; Settings as the same pages in every app, named as GNOME's; the main actions in one order on
+  both platforms; the core posting notifications; ⌘Q per app; Keep Running in the Background on; the Dock; the sidebar
+  switcher left out; Calendar's dated Dock icon later; four processes' memory. Asked one at a time. Four smaller ones
+  of taste are in `docs/design/mac.md`, section 7.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
 - The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`
   apart, a third reconciles them into DESIGN.md and `docs/parity.md`, and the questions of taste come to the
@@ -1286,10 +1316,6 @@ Each passes alone and has failed in a gate while other agents built on the machi
 - Whether and how to tell Proton about Cera, before 0.1.0 goes out as stable or Cera is announced anywhere, whichever
   comes first (recommended: tell them, now that each build names its own version to their API).
 
-- **The Mac plan (M3), to approve before any Mac code:** `docs/design/mac-process-model.md`: one core process (a
-  per-user launchd agent) owning every session, store and request, three apps as its clients each with its own Dock
-  icon, and twelve questions in its section 10, each with a recommendation (outside the App Store, macOS 26, Apple
-  silicon only, Calendar and Contacts inside Cera Mail.app, and so on). Asked one at a time.
 - **The rules for calendars synced in from the system** (`docs/design/system-calendars.md`, twelve rules for recurring
   events): the orchestrator's choice of 2026-12-29, to confirm.
 - **AI agents and screenshots:** the MCP server's screenshot tool works only while every open account is visible to

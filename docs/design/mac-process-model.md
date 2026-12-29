@@ -2,8 +2,10 @@
 
 How Cera Mail, Cera Calendar and Cera Contacts are three apps on the Mac, each with its own Dock icon, over one process
 that owns the accounts. The design the Mac app (ROADMAP.md, M3) is built on; nothing of it is built. Written
-2026-12-29 for the maintainer's approval before any Mac code. `docs/design/mac.md` says how each window looks and
-behaves; this says which process each part runs in, and why.
+2026-12-29 for the maintainer's approval before any Mac code, and reviewed the same day against Apple's
+documentation, the developer forums and the family's own measurements (the review's corrections are in the text;
+what it could not settle from a desk is section 11). `docs/design/mac.md` says how each window looks and behaves;
+this says which process each part runs in, and why.
 
 **The maintainer's decision** (2026-12-29, settled): three separate apps on the Mac, each its own Dock icon, as on
 Linux, where one process shows three launchers with their own icons and running dots (ARCHITECTURE.md, "The app ID of
@@ -11,18 +13,19 @@ each window"). "I cannot leave the idea behind that it should be 3 separate icon
 and multiple icons we should consider before we write our code". The Mac gives one Dock icon to one process, so the
 three icons need a process model. This is it.
 
-Claims marked **to prove** are what the first package (ROADMAP.md, M3, 7A) checks on the macOS test VM before
-anything rests on them.
+**Nothing here is measured yet.** Every claim about macOS marked **to prove** is checked on the macOS test VM by the
+first packages (ROADMAP.md, M3, wave 7) before anything rests on it (PRINCIPLES.md, 8); section 11 lists them in the
+order they are checked, each with what happens if it fails.
 
 ## 1. The shape
 
 ```
  Cera Mail ──┐        Cera Calendar ──┐        Cera Contacts ──┐      (three apps: windows, menus, Dock icons;
- (SwiftUI)   │        (SwiftUI)       │        (SwiftUI)       │       no session, no key, no network)
+ (SwiftUI)   │        (SwiftUI)       │        (SwiftUI)       │       no session, no key, no store)
  cera-client │        cera-client     │        cera-client     │
-             └──────────── XPC ───────┴──────────── XPC ───────┘
-                                      │  Cera's own messages (cera-wire), the build checked at hello
-                        Cera (the core process: a launchd agent, no Dock icon)
+             └──────── a socket ──────┴──────── a socket ──────┘
+                                      │  Cera's own messages (cera-wire), Rust at both ends, the build checked at hello
+                        Cera (the core process: an app with no Dock icon)
                         the menu bar item · notifications · Sparkle · the Keychain
                                       │ uniffi
                         cera-bridge ─▶ cera-core ─▶ Proton's SDK ─▶ Proton
@@ -43,52 +46,79 @@ person's own use, is kept by construction only if one process fetches: three eve
 for the same change. With one owner, three apps open cost Proton exactly what one window on Linux costs, and the
 request guard (ARCHITECTURE.md, "The request guard") sees every request Cera makes.
 
+**What the three icons cost, said plainly.** On Linux a window calls the core in its own process. On the Mac every
+row, picture and command crosses between two processes, so the Mac needs what Linux does not: a second way into the
+core (section 3), which every later feature must also pass through. That is the standing price of the decision. The
+design keeps it as small as it can be (one definition of what crosses, tested where the gate runs, grown one window
+at a time), but it does not go away, and section 12 sizes it.
+
 ## 2. What the core process is, and why
 
-**A per-user launchd agent, registered with `SMAppService.agent(plistName:)`, with an on-demand Mach service.** Its
-property list is in the core's own bundle (`Contents/Library/LaunchAgents/dev.hviid.Cera.Core.plist`, its program the
-bundle's executable through `BundleProgram`), naming one Mach service under the shared App Group,
-`<team>.dev.hviid.Cera.core`, so that the sandboxed apps may look it up (an App Group prefix lets a sandboxed client
-reach a service with no temporary exception; **to prove**, since the forums report the format matters). It has
-`KeepAlive` set to restart it only after a crash (`SuccessfulExit` false) and a `ThrottleInterval` of 60 seconds, and
-no `RunAtLoad`.
+**An app with no Dock icon (`LSUIElement`), started through Launch Services by whatever needs it, and reached over a
+Unix socket in the App Group's container.** It is an ordinary Mac app in every way but the Dock: the kind of process
+every menu bar app is (Vox Nubis itself, while it has no window). There is no launchd job and no `SMAppService`
+agent.
 
 Why this kind:
-- **launchd guarantees one instance.** A job has at most one process, so two apps opened at once cannot start two
-  cores; no lock file, no election.
-- **Started on demand.** The first app to connect starts it; nothing has to be launched first or kept running in
-  case. A notification's click, the login item and the menu bar's own life all meet the same one process.
-- **Restarted after a crash,** never after a clean quit, so Quit Cera stays quit. A crash loop is held to one start a
-  minute by `ThrottleInterval`, and each start asks Proton only what is missing or stale (the store is a cache, and a
-  start's budget is in `tests/core/guard.rs`), so a crashing core cannot become the loop of 2026-12-27.
-- **A bundle of its own,** an app bundle with no Dock icon (`LSUIElement`), so it can post notifications under a name
-  and icon (`UNUserNotificationCenter` wants a bundle), own a menu bar item, show Sparkle's window and hold the Keychain
-  item under its own entitlements.
-- **macOS lists it** under System Settings, General, Login Items & Extensions, "Allow in the Background", as "Cera",
-  and says so once when it is registered ("Background Items Added"). That is honest: Cera does run in the background,
-  as Linux's Background Apps lists it.
+- **One kind of launch, so one kind of process.** The first app to need it, a notification clicked while it is not
+  running, the login start and Sparkle's relaunch all open the same bundle through Launch Services, and what starts is
+  the core, whole. Nothing has to tell a "real" core from a stand-in.
+- **One instance, twice over.** Launch Services does not start a second copy of a running app, and the core takes an
+  exclusive lock (`flock` on `core.lock` in its own container) before it opens a store or listens: a process that
+  cannot take the lock ends having done nothing (section 5).
+- **Started on demand, by the app that needs it.** An app that cannot connect asks Launch Services to open the core
+  from its own bundle tree, without bringing it forward, and connects again (section 5). Nothing is kept running in
+  case.
+- **Never restarted by the system.** A core that ends, by Quit Cera or by a crash, stays ended until a person's act
+  starts it. A crash can therefore not become a loop against Proton by itself (AGENTS.md: the loop of 2026-12-27), and
+  the one path that does restart it, an app reconnecting, is held by the rule of section 5 ("A core that keeps
+  stopping holds back").
+- **Nothing for the person to switch off by mistake.** The core is not a background item of the system's: it does
+  not appear under System Settings, General, Login Items & Extensions, "Allow in the Background", so that switch cannot
+  stop Cera from opening. Open at Login, when the person turns it on, is the one registration, listed there as theirs
+  to remove (section 5).
+- **A bundle of its own,** so it posts notifications under a name and icon (`UNUserNotificationCenter` wants a bundle),
+  owns the menu bar item, shows Sparkle's window and holds the Keychain item under its own entitlements.
+- **Measured in the family.** Vox Nubis opens its app from a sandboxed helper through Launch Services at login
+  (measured on the test VM), and Verso serves a Unix socket from the App Group's container to a process outside the
+  app (its MCP server). Cera's core is the two together.
 
-**The cost, and how it is met:** the person can turn "Allow in the Background" off, and then launchd will not start
-the core, so no app can open. The apps then show, in place of their content, one page: "Cera cannot start its
-background part. It is turned off in System Settings, Login Items." with Open Login Items
-(`SMAppService.openSystemSettingsLoginItems()`). How the app learns it: the connection fails, the app opens the core's
-bundle through Launch Services (below, "Every other launch is a messenger"), which reads its own `SMAppService` status,
-writes it to `core-status.json` in the App Group container and quits; the app reads the file (Verso's way for an
-extension's status: a file outlives the process and needs no connection).
+**What it costs, and how it is met:**
+- **A crash with no app open is not mended until an app is opened.** Mail's notifications stop; reminders for the next
+  24 hours still fire, being scheduled with the system ahead (mac.md 3.8); the menu bar item is gone, which shows it.
+  The next app opened starts the core, which says once that it had stopped ("Cera stopped unexpectedly at 02:10 and is
+  running again", a notice, `cera_core::states`). Honest state over a silent restart (PRINCIPLES.md, 2).
+- **The peer check is Cera's own code,** where XPC has it built in: section 3, "Who may connect".
+- **An app waits for the core's start** at its first launch after a login: it draws its window at once with "Starting
+  Cera…" in the list's place (never an empty list: `ListState`), and connects when the socket is there (PRINCIPLES.md,
+  3).
 
 **Not chosen:**
+- **A per-user launchd agent registered with `SMAppService.agent`, with a Mach service for XPC.** It is Apple's
+  recommended shape for a faceless service, and it was this design's first choice: launchd keeps one instance, starts
+  it on demand and restarts it after a crash, and `NSXPCConnection.setCodeSigningRequirement` checks the peer in one
+  line. It lost because Cera's core is not faceless (it posts notifications, owns a menu bar item, shows Sparkle's
+  window), and a bundle that is both a launchd job and an app meets Launch Services from two sides:
+  - a notification's click, Sparkle's relaunch and a login item open the bundle through Launch Services, which starts
+    a process that is not the launchd job. Each such launch would have to notice, hand over what it was started for
+    and quit ("every other launch is a messenger" in this document's first draft). Apple's forums hold the open
+    reports: an `LSUIElement` app registered as its own agent runs as two instances (thread 745712), where a
+    notification's click lands with two instances is not defined (thread 840582), and `UNUserNotificationCenter` from a
+    launch agent has failed outright, the answer there being a small menu bar app (thread 679326);
+  - the person can turn "Allow in the Background" off, after which launchd does not start the job and no Cera app
+    opens until they find the switch again;
+  - launchd's `KeepAlive` restarts a crashing core for ever, once a minute at best, each start a refresh and a poll
+    per account with nobody watching;
+  - a sandboxed Developer ID build has been reported refused the Mach name a development build was given (thread
+    808940), which only a release-signed build on the VM would show;
+  - on the shared test VMs a registered job outlives the agent that tested it, with the lab accounts' sessions.
+  It stays the alternative: section 11 says which findings would bring it back, and nothing above the transport
+  changes with it, since the messages are the same (section 3).
 - **An XPC service** (`Contents/XPCServices`). It is private to the app that embeds it: three apps would start three
   services, three sessions. And it ends with its app, so no reminder fires once the apps quit.
-- **The login item as the owner** (`SMAppService.loginItem`, a helper in `Contents/Library/LoginItems`). It runs at
-  every login while registered and the system keeps it alive, so the owner would have to be on at login, against
-  Open at Login being offered once and off by default (ARCHITECTURE.md, "Notifications and running in the background").
-  The login item stays, but only as the waker below.
-- **A helper started by Launch Services, reached by a Unix socket in the App Group container.** It works sandboxed
-  and needs no launchd entry, but one instance needs a lock file, nothing restarts it after a crash, nothing starts it
-  on demand, and the peer check is hand-made (`LOCAL_PEERTOKEN`, then a code check). It is the fallback should 7A find
-  the Mach service blocked; nothing else in the design changes with it, since the messages are the same.
-- **One of the three apps as the owner, the others its clients,** with the owner moving when it quits. A handover in
-  the middle of a send or a fill, and reminders that stop when the owner's app quits; rejected.
+- **One of the three apps as the owner, the others its clients,** with the owner fixed (Cera Mail) or moving when it
+  quits. Fixed, opening Cera Calendar would put Cera Mail in the Dock unasked and quitting Mail would end Calendar;
+  moving, a handover falls in the middle of a send or a fill. Rejected.
 - **Three full apps, each with its own core:** three sessions signing each other out, three event loops, three times
   the requests. Rejected by AGENTS.md alone.
 - **One process with three Dock icons:** a process has one Dock tile; `NSWindow.dockTile` is a minimised window's,
@@ -97,83 +127,133 @@ extension's status: a file outlives the process and needs no connection).
   them for their Dock identity. It would keep one process for the logic, but it is Chromium's own machinery (RemoteCocoa
   bridging every view across processes), which SwiftUI has no counterpart of.
 
-### Every other launch is a messenger
-
-The core's bundle can also be started by Launch Services: a notification clicked while the core is not running
-(reminders scheduled ahead with the system fire with no core, mac.md 3.8), the first app finding no registration, or
-the login item. Such a process is not the launchd job (it holds no Mach service), so it never opens a store. It
-registers the agent if it is not registered (`SMAppService.agent(...).register()`, which only the core's own bundle
-can do for its own property list), connects to the Mach service (which starts the job), hands over what it was started
-for (the notification's answer, "the person asked for Mail", "a login"), and quits within a second. One rule, so no
-path can make a second owner. **To prove:** that a launch by Launch Services and the launchd job of the same bundle
-meet as this says, and that the system's notification answer reaches the messenger.
-
 ## 3. How the apps talk to it
 
-**XPC to the core's Mach service, carrying Cera's own messages.** Each app opens one `NSXPCConnection` to
-`<team>.dev.hviid.Cera.core` at launch and keeps it. The connection is two-way, through one small protocol on each
-side (`deliver(_ message: Data)`), and XPC delivers in order on a connection. The core accepts a connection only from
-Cera's own signed code (`NSXPCConnection.setCodeSigningRequirement`, macOS 13: Cera's team and one of the four bundle
-IDs; a Dev build's own IDs for a Dev build), so no other process on the Mac can read mail through it.
+**A Unix socket in the App Group's container, carrying Cera's own messages, with Rust at both ends.** The core
+listens on `core.sock` (0600) in the group's container; each app connects once at launch and keeps the connection.
+The socket's two ends are `cera_core::remote` (the service, over the real core) and `shared/cera-client` (the apps'
+library); Swift never touches a message. The core's MCP server already serves a socket this way on the core's runtime
+(`cera_core::mcp::server`), so the listener, the stale socket taken over and the peer's user checked are code that
+exists.
 
 **The messages are Rust's, not Swift's.** What crosses is defined once, in a new crate `shared/cera-wire` (serde
-types, no dependency on Proton's SDK), and both ends are Rust: the core's side is `cera_core::remote` (the service,
-over the real core), the apps' side `shared/cera-client` (through UniFFI, as small as serde and the diffs need). Swift
-only carries the bytes between XPC and the two libraries. Why:
-- **One definition,** tested on Linux in the gate: the service and the client joined by an in-memory pipe, over the
-  real core and the fake Proton (`tests/core/remote.rs`), as the MCP server's whole conversation is tested end to end
-  (ARCHITECTURE.md, "Cera for AI agents"). A Swift protocol per question would be a second API to keep in step,
-  untested where the gate runs.
+types, no dependency on Proton's SDK). Why:
+- **One definition,** tested on Linux in the gate over the real socket, the real core and the fake Proton
+  (`tests/core/remote.rs`), as the MCP server's whole conversation is tested end to end (ARCHITECTURE.md, "Cera for AI
+  agents"). `cera-dev` can speak it too, so an agent drives the core through the wire with no Mac. A Swift protocol per
+  question would be a second API to keep in step, untested where the gate runs.
+- **The records the windows draw are the wire's.** `cera-wire`'s types are both serde's and UniFFI's records, so the
+  bridge Swift needs in any design (the core's views as plain records, ARCHITECTURE.md, "What Cera adds in Rust") and
+  the wire are one piece of work, not two.
 - **The apps never link Proton's SDK.** A window process holds no key, no store and none of the SDK's code: a body's
-  HTML cannot reach a key from where it is drawn, and each app stays small (the SDK's debug build is about 400 MB of
-  test binary; three copies of it in a disk image would not be).
+  HTML cannot reach a key from where it is drawn, and each app stays small.
 - **The service lives in `cera-core`,** not in the bridge, so its tests are in the core's one test binary
-  (ARCHITECTURE.md, "Testing": each test binary links the whole SDK). Linux does not use it; the crate it adds is
+  (ARCHITECTURE.md, "Testing": each test binary links the whole SDK). Linux's app does not use it; the crate it adds is
   small and has no platform code.
-- **The encoding** is serde's JSON for a start (already a dependency, readable in a log when debugging), the same build
-  at both ends; a binary encoding only if measured to matter.
 
-**Not chosen:** a Swift `NSXPCConnection` protocol with a method per call (above); Apple Events between the apps, which
-need the person's consent to automate another app and are slow; Distributed Objects, deprecated; the apps reading the
-stores themselves, against one owner (and SQLCipher's stores are opened by one process at a time, as the SDK keeps
-them).
+**The rules of the wire** (each a test in `tests/core/remote.rs` or `tests/core/guard.rs`):
+1. **A frame is a JSON head and an optional tail of raw bytes.** The head is serde's JSON (readable in a log when
+   debugging, already a dependency); a picture, a body or a file's bytes ride as the tail, never as base64 in the
+   head. A binary head only if measured to matter.
+2. **The same build at both ends,** checked at hello, so the wire has no versions to keep compatible, ever.
+3. **A view is a subscription** (ARCHITECTURE.md, "How state reaches the windows"): a snapshot, then changes by
+   stable key. **A feed that falls behind is replaced by a fresh snapshot,** never queued without bound: a slow or
+   stopped app costs the core one snapshot of memory, not a backlog.
+4. **Every feed reads the store only.** Opening, closing or reopening a view asks Proton nothing; what fetches is a
+   person's act (opening a place, scrolling to the end of what is held, a refresh), sent as its own message, as on
+   Linux.
+5. **Two windows on the same thing share its view in the core,** whichever apps they are in: two Mail viewers on the
+   Inbox are one scroller and one page from Proton, not two.
+6. **A command is data from the core's own tables** (`cera_core::commands` and its siblings): its ID, its account and
+   Proton's IDs, its parameters. The wire has one message for commands, not one per command, so a command added to the
+   core reaches the Mac's Go To, menus and keys with no wire change. Its answer is the core's (done, undo token, or
+   refused with its words).
+7. **A command is never sent twice.** After a lost connection the app reads its views again and shows what the store
+   says; it does not replay what was unanswered (PRINCIPLES.md, 2: an outcome that cannot be confirmed is checked,
+   never replayed blindly). What must survive (a send, a draft's save, a queued action) is on disk in the SDK's queue
+   the moment the core has it, as on Linux.
+8. **Typing never waits on the wire.** A text view holds the live text; the composer's document crosses at the
+   core's save pace (`cera_core::save_pace`), Go To's and the quick-entry field's text per keystroke, answered in well
+   under a frame (a round trip on a local socket is tens of microseconds; **to prove** with the core's real ranking).
+9. **It grows one window at a time.** The frame (hello, views, commands, routing) is built first with one thin slice
+   through it; each window's package then adds its own messages together with its Swift (ROADMAP.md, M3). No message
+   is designed before the view that draws it.
+
+**Who may connect.** The group's container is kept from other developers' processes by macOS itself (since macOS 15
+the person is asked before a process outside the group reads it; section 6). Beyond that the core checks each peer
+when it connects:
+the socket's audit token (`LOCAL_PEERTOKEN`, public and supported since macOS 13 as Apple's engineers answer in forum
+thread 850777), from it the peer's code (`SecCodeCopyGuestWithAttributes`), held to Cera's team and one of the three
+apps' identifiers (a Dev build's own for a Dev build); the apps check the core the same way. A peer that fails is
+closed unanswered. **To prove:** that Security accepts the token of a sandboxed peer.
+
+**Not chosen:** XPC to a Mach service (it needs the launchd job of section 2; with it Swift would carry each message
+between `NSXPCConnection` and the two libraries, two more crossings per message and no back-pressure of its own); a
+Swift `NSXPCConnection` protocol with a method per call (above); Apple Events between the apps, which need the
+person's consent to automate another app and are slow; Distributed Objects, deprecated; a port on the loopback, which
+every local process reaches and which needs the network entitlements; the apps reading the stores themselves, against
+one owner (and SQLCipher's stores are opened by one process at a time, as the SDK keeps them).
 
 ### What crosses
 
 | Kind | From | What |
 |---|---|---|
-| **Hello** | app | Its kind (Mail, Calendar, Contacts), version and build. A different build is refused with "Cera was updated; this app restarts" and the app restarts as the bundle on disk is now, so an app and a core of different builds never talk |
-| **Views** | app opens, core feeds | ARCHITECTURE.md's views as subscriptions: a place's rows, a thread, a week, the calendars, a contact list, a card, the sidebar's places and counts, the accounts and their standing, the window's notices (`cera_core::states`), the tray's `Summary`, the settings. A snapshot, then changes by stable key; closing the view, or the connection, drops it. Every feed reads the store only |
+| **Hello** | app | Its kind (Mail, Calendar, Contacts), version, build and the bundle tree it runs from. A different build of the same tree is refused with "Cera was updated; this app restarts" and the app restarts once as the bundle on disk is now; a core of another tree (a second copy of Cera Mail on the Mac) is named with its place, "Another copy of Cera is running from Downloads. Quit Cera there first.", and nothing restarts. An app and a core of different builds never talk |
+| **Views** | app opens, core feeds | ARCHITECTURE.md's views as subscriptions: a place's rows, a thread, a week, the calendars, a contact list, a card, the sidebar's places and counts, the accounts and their standing, the window's notices (`cera_core::states`), the tray's `Summary`, the settings. A snapshot, then changes by stable key; closing the view, or the connection, drops it |
 | **Reads** | app asks | A message's body (HTML, for the app's `WKWebView` and its scheme handler), an inline picture's bytes, a sender's picture, an attachment opened or dragged out (decrypted into the App Group's `attachments` folder, section 6), a contact's photo |
-| **Commands** | app asks | The core's commands with their parameters, keyed by account and Proton's IDs (`cera_core::commands`, `calendar_commands`, `contacts_commands`, `composer_commands`): archive, move, label, send, save a draft, save an event, answer an invitation, edit a card, the settings' changes. The answer is the core's (done, undo token, or refused with its words) |
+| **Commands** | app asks | The core's commands, as rule 6 says: archive, move, label, send, save a draft, save an event, answer an invitation, edit a card, the settings' changes, Undo |
 | **Go To** | app asks | The text typed and the app's context (`cera_core::one_list::Context`: the window, what is in view and selected); the core's rows back, ranked; a row picked; a level opened ("›") and closed (section 4) |
 | **Sign-in** | app asks, core feeds | Begin (the page's address and the code to show; the app opens the browser from the front), the wait and its end, Cancel |
-| **What the app shows** | app tells | Which windows are open and shown, whether the app is in front, the conversation in the key window (the notifier's "not while that thread is open in front of them"), whether an editor or composer is open (`update_restart`), for the event loop's pace (30 s while a window is in use, 60 s behind) and the MCP server's `get_state` |
+| **What the app shows** | app tells | Which windows are open and shown, whether the app is in front, the conversation in the key window (the notifier's "not while that thread is open in front of them"), whether an editor or composer is open (`update_restart`), for the event loop's pace (30 s while a window is in use, 60 s behind) and the MCP server's `get_state`; and, when the core asks, a picture of one of its windows (the MCP server's `screenshot`) |
 | **Routed to an app** | core tells | "Show message", "show event", "show contact", "compose to", "open draft", "new event with", "present your window", "prepare to restart", "quit": the links of DESIGN.md, "How the windows link", delivered to the app whose window it is (section 4) |
-| **Changes** | core feeds | Accounts added and signed out (`Core::signed_out` at once), the request guard's word (a loop stopped, said once), the build changing |
+| **Changes** | core feeds | Accounts added and signed out (`Core::signed_out` at once), the request guard's word (a loop stopped, said once), the build changing, an update ready (section 7) |
 
 **What the bridge must expose** (`shared/cera-bridge`, UniFFI, used by the core process alone): the core opened with
-the platform's parts as foreign traits (the Keychain as `Keyring`; opening a URL; posting, withdrawing and scheduling
-a notification; the menu bar item's drawing; the login item's switch; EventKit and the Contacts framework later), the
-notifiers' decisions, the tray's `Summary`, Sparkle's restart rules (`update_restart`), and the service's entry point,
-handed each XPC connection's bytes. `cera-client` (the apps) exposes the views as Swift objects with `AsyncStream`s of
-changes, the reads and commands as async calls, Go To, and the routed commands as one stream the app's model follows.
-The record types the windows draw are `cera-wire`'s, so Swift sees the same types in both libraries.
+the platform's parts as foreign traits (the Keychain as `Keyring`; the folders; opening a URL; the clock and zone;
+posting, withdrawing and scheduling a notification; the menu bar item's drawing; Open at Login's switch; the check of
+a peer's code; EventKit and the Contacts framework later), the notifiers' decisions, the tray's `Summary`, Sparkle's
+restart rules (`update_restart`), and the service's start with the socket's path. `cera-client` (the apps) exposes
+the views as objects with a listener each, the reads and commands as async calls, Go To, and the routed commands as
+one listener the app's model follows.
+
+### Threads, and how a view reaches SwiftUI
+
+As Vox Nubis's bridge, measured there, with what two libraries add:
+- **Rust's work runs on Rust's runtime.** In the core process, the SDK's one tokio runtime (ARCHITECTURE.md,
+  "Threading"); in an app, `cera-client`'s own small runtime for the socket. Swift's executor only awaits a result;
+  nothing blocks the main thread on either side (`block_on` is never called from Swift's main actor).
+- **Every callback arrives on a runtime thread, and Swift takes it to the main actor.** A view's listener hands its
+  snapshot or change to an `@Observable` model that lives on the main actor and applies it there; the views draw the
+  model. No model keeps a derived copy of its own (no unread count worked out in Swift).
+- **UniFFI gives callbacks and async calls, not streams.** Where Swift wants an `AsyncStream`, it is made in Swift
+  around a listener.
+- **A Swift task's cancellation does not reach a Rust future** (UniFFI's Swift, as Vox Nubis found): a call that
+  must stop early (the sign-in's wait, a search) takes a cancel of its own.
+- **The generated bindings live in a module of their own, in Swift 5's checking,** the apps in Swift 6, as Vox
+  Nubis's `VoxCore`, so UniFFI's generated code never meets the apps' strict concurrency.
+- **Cera's own UniFFI version.** The SDK's UniFFI crates (0.29, pinned by Proton) are behind features Cera does not
+  build (`cera-core` stands on `mail-common`; ARCHITECTURE.md, "Proton's SDK"), so the bridge's version is Cera's to
+  choose, Vox Nubis's.
+- **The lists are the risk.** A mailbox of thousands of rows taking changes by key is where SwiftUI's `List` is
+  weakest on the Mac. **To prove** in the Mail list's package, before the list is built on it: 5,000 rows, changes
+  arriving, selection and scrolling at the display's rate; else the list is an `NSTableView` in a representable, the
+  model unchanged.
 
 ## 4. Go To, one list across the three apps
 
 Go To stays one list in every window of every app (DESIGN.md, "What Go To is for, and its rules", "One list,
 everywhere"; `cera_core::one_list`), **served by the core process:** each keystroke sends the text and the app's
 context, and the core answers with the rows, ranked and learned as on Linux (`quickpick`), so Cera Mail's, Cera
-Calendar's and Cera Contacts' lists are the same list, and the same as GNOME's. An XPC round trip is well under a
-millisecond; ranking every contact of every account is the core's work on Linux already.
+Calendar's and Cera Contacts' lists are the same list, and the same as GNOME's. What Go To has learned is kept by the
+core, once, so a pick in one app is known in the others.
 
 **An action that belongs to another app is routed to it.** Picking "Show in Calendar" on an event in Cera Mail's Go To,
-or a person's New Event With…, makes the core deliver the command to Cera Calendar, starting it if it is not running
-(`NSWorkspace.openApplication`, with the command waiting in the core for the app's hello). The asking app, which is in
-front, gives up the activation to the other (`NSApplication.yieldActivation(toApplicationWithBundleIdentifier:)`,
-macOS 14's cooperative activation), so Calendar comes forward with its window at the event, as the click asked. The
-row's words do not change: a row says what Enter does, wherever it is met.
+or a person's New Event With…, makes the core deliver the command to Cera Calendar, the command waiting in the core
+for that app's hello if it is not running. **The app in front does the activating, the core only carries the
+command:** the asking app, which the person is using, opens Cera Calendar (`NSWorkspace.openApplication`) and gives
+up the activation to it (`NSApplication.yieldActivation(toApplicationWithBundleIdentifier:)`, macOS 14's cooperative
+activation), so Calendar comes forward with its window at the event, as the click asked. The row's words do not
+change: a row says what Enter does, wherever it is met.
 
 The test every list must pass, quoted from DESIGN.md:
 
@@ -187,25 +267,45 @@ app that opened it; only an act that shows another app's window leaves it.
 The same routing serves every link between the windows (DESIGN.md, "How the windows link": the person popover's
 actions, an invitation's Show in Calendar, Show Invitation in Mail, Email Attendees…, a contact's Show Mail) and every
 route in from outside: the menu bar item, a notification, the Dock menus, the Window menu's ⌥⌘1 to ⌥⌘3, `mailto:` and
-`.ics` opened from Finder. **Drag and drop between the apps** goes through the pasteboard, as between any two Mac apps:
-the source writes its item's key (account and Proton's ID, a type of Cera's own) beside the public type (`.eml`,
-`.ics`, `.vcf`, "Name <address>"), and the target asks the core for the rest (docs/design/drag-and-drop.md).
-
-**To prove:** that the system lets the yield and the activation through from Go To, from a menu bar item's click and
-from a notification's click (the core process, not in front, cannot activate an app it did not yield to).
+`.ics` opened from Finder. From the menu bar item and from a notification the core itself opens the app: the person
+has just clicked something of the core's, which is what lets it (**to prove**). **Drag and drop between the apps**
+goes through the pasteboard, as between any two Mac apps: the source writes its item's key (account and Proton's ID, a
+type of Cera's own) beside the public type (`.eml`, `.ics`, `.vcf`, "Name <address>"), and the target asks the core
+for the rest (docs/design/drag-and-drop.md).
 
 ## 5. The life of the processes
 
-**What starts the core:** the first app opened (its connection); the login item at login, when Open at Login is on; a
-notification clicked while it is not running (its messenger, section 2). Nothing else starts it, and an update does not
-start one that was not running.
+**What starts the core:** an app that needs it; the login start, when Open at Login is on; a notification clicked or
+answered while it is not running; Sparkle's relaunch after an update of a core that ran. Each is Launch Services
+opening the core's bundle, and each starts the same core. Nothing else starts it, and an update does not start one
+that was not running.
 
-**At login,** with Open at Login on: the login item (`SMAppService.loginItem`, a helper in the core's bundle,
-`Contents/Library/LoginItems`, as Vox Nubis's `mac/LoginItem/main.swift`, measured there on the VM) connects to the core
-and quits. The core starts with no app and no window, as Linux's `cera --background` does: the menu bar item,
-notifications and reminders. Why a helper rather than `RunAtLoad`: the agent must be registered for on-demand starts
-whether or not Open at Login is on, and its property list cannot change; Vox Nubis measured the login item path
-sandboxed, and it shows in Login Items as the person expects.
+**An app's start:** it draws its window, connects to `core.sock`, and where nothing answers asks Launch Services to
+open the core from its own bundle tree (never by bundle identifier, so a second copy of Cera Mail on the Mac never
+starts the other copy's core), not brought forward, and tries again for ten seconds. Then it says so in the window's
+place: "Cera's background part did not start." with Try Again and Copy Troubleshooting Information.
+
+**One core.** Launch Services gives a running app's second launch to the first; and the core takes `core.lock` before
+anything else. A core that finds the lock held ends at once, having opened nothing. A socket file left by a core that
+ended is taken over; one a live core serves is not (the MCP server's rule).
+
+**A core that ends unexpectedly.** Each app sees its connection close, keeps drawing what it last had with
+"Reconnecting…" as its notice, opens the core again and subscribes again; no command is replayed (section 3, rule 7).
+**A core that keeps stopping holds back:** the core notes each start that did not end cleanly, and after three within
+ten minutes it starts held: it opens no session and asks Proton nothing, and serves one page to the apps, "Cera
+stopped three times in ten minutes and is holding back." with Try Again and Copy Troubleshooting Information. The rule
+is the core's and is tested against the fake Proton (`tests/core/guard.rs`: a held start asks nothing), since each
+start otherwise costs a refresh and a poll per account, and an app reconnecting must never drive that as a loop
+(AGENTS.md).
+
+**At login,** with Open at Login on, the core itself is the login item (`SMAppService.mainApp`, registered by the core
+for its own bundle): macOS opens it at login, and it starts with no app and no window, as Linux's `cera --background`
+does: the menu bar item, notifications and reminders. Vox Nubis could not use `mainApp` because an app so started
+cannot tell a login from a click and opens its window; the core has no window to open, so the simpler way fits, and
+it is listed under Open at Login in System Settings as "Cera", where the person expects it. **To prove** for a bundle
+nested in another; else Vox Nubis's helper (`SMAppService.loginItem`, `mac/LoginItem/main.swift`), measured there.
+Apps running at logout are reopened by macOS itself where the person keeps that setting, and each starts the core as
+any app's start does.
 
 **When one app quits** (⌘Q, Quit Cera Mail): its connection closes, so its views close and its subscriptions go; what
 the store holds is unchanged and the other apps go on. The core slows the event loop to its background pace once no
@@ -214,30 +314,37 @@ app has a window in use.
 **When every app has quit:** the core runs on, as Linux's Run in Background does (on by default): the menu bar item,
 notifications, reminders and the background poll of the calendars. Settings, General, **Keep Running in the
 Background** (Linux's Run in Background, the same core setting) turned off makes the core quit once the last app has,
-after a message on its way has gone (`sending::in_flight`, the rule of "Restarting for an update").
+after a message on its way has gone (`sending::in_flight`, the rule of "Restarting for an update"); a notification
+answered then starts it for the answer and it quits again.
 
 **Quit Cera** (the menu bar item's last row; each app's app menu, below its own Quit, with no key; the Dock menus):
-asks each app to quit (a composer saves its draft as closing does), waits for a message on its way, then quits the core.
-launchd does not start it again: it exited cleanly.
+asks each app to quit (a composer saves its draft as closing does), waits for a message on its way, then quits the
+core. Nothing starts it again but the person.
 
 **⌘Q quits the app it is pressed in,** as on every Mac: Quit Cera Mail. That is the Mac's meaning of ⌘Q, and the
-person with three Dock icons expects each to quit alone (open question 7).
+person with three Dock icons expects each to quit alone (decision 9).
 
 **An app with its last window closed** stays running in the Dock, as Mail, Calendar and Contacts do; Cera Mail keeps
 its unread badge there. Since the core does the background work, no app has to stay for notifications, so
-"Stay in the Dock without a Window" is not needed on the Mac (open question 9).
+"Stay in the Dock without a Window" is not needed on the Mac (decision 11).
+
+**The core naps like any app with no window.** It holds an activity (`ProcessInfo.beginActivity`) only while a
+message is on its way; otherwise macOS may slow its timers, which the event loop's background pace and the reminders
+scheduled ahead both bear (PRINCIPLES.md, 12).
+
+**On the test VMs** the core runs on after the apps quit, with the lab accounts' sessions, so an agent ends its check
+with Quit Cera and looks that no Cera process is left before it releases the VM's lock (the `mac-test-vm` skill).
 
 ## 6. The parts each process holds
 
 ### The menu bar item
 
 In the core process, since it must be there with no app open (DESIGN.md, "The tray and the menu bar item", package 6I's
-design: one flat menu, the same rows as Linux's tray, the core's `Summary`). A `MenuBarExtra` with the menu style, or
-an `NSStatusItem` if a scene in an app without windows proves awkward (**to prove**). Each row routes as Go To does:
-"Inbox: 12 Unread" and a message row open Cera Mail at the place or message, an event row and "Invitations (2)…" open
-Cera Calendar, New Message, New Event and New Contact the right app's new item, "Mail", "Calendar" and "Contacts" the
-apps. Settings… opens Settings in the app last in front, else Cera Mail's. Show in Menu Bar off hides it; the core
-runs on.
+design: one flat menu, the same rows as Linux's tray, the core's `Summary`). A `MenuBarExtra` with the menu style, as
+Vox Nubis's and Verso's. Each row routes as Go To does: "Inbox: 12 Unread" and a message row open Cera Mail at the
+place or message, an event row and "Invitations (2)…" open Cera Calendar, New Message, New Event and New Contact the
+right app's new item, "Mail", "Calendar" and "Contacts" the apps. Settings… opens Settings in the app last in front,
+else Cera Mail's. Show in Menu Bar off hides it; the core runs on.
 
 ### Notifications
 
@@ -249,12 +356,11 @@ reminder or an invitation to Cera Calendar, "Sign in again" to the app last in f
 first sign-in (mac.md 3.7), one entry in System Settings, Notifications, and Cera's own Settings, Notifications for the
 kinds. The communication notification for mail (`INSendMessageIntent`) and the time-sensitive reminder are the core
 bundle's entitlements. Reminders for the next 24 hours are scheduled with the system ahead (mac.md 3.8), so they fire
-if the core has quit; their click starts the core's messenger.
+if the core has quit; a click or an answer then opens the core's bundle, which is the core.
 
 **Not chosen:** each app posting its own kind under its own name. An app would have to be running to post, so the core
 would start Cera Mail for each new message, putting it in the Dock unasked, and the person would be asked three
-times for permission. Chrome's installed web apps faced the same and started their app shims to post under their names
-(**unverified** how far that went); Cera prefers one quiet poster.
+times for permission.
 
 ### The Dock
 
@@ -268,11 +374,19 @@ New Card, and in each the other two apps.
 ### The Keychain
 
 **Only the core process uses the Keychain.** The one session key (ARCHITECTURE.md, "What is kept, and where") is a
-generic password in the data-protection Keychain (`kSecUseDataProtectionKeychain`), in the access group
-`<team>.dev.hviid.Cera` that the core's entitlements alone name, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
-as Vox Nubis keeps its app password ("The Keychain", measured on the VM): readable at a login start, never carried to
-another Mac. The apps have no Keychain entitlement: they hold no secret, so a window process with a message's HTML in
-it cannot ask for one. One access group, held by the one process that needs it.
+generic password in the data-protection Keychain (`kSecUseDataProtectionKeychain`),
+`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, as Vox Nubis keeps its app password ("The Keychain", measured on
+the VM): readable at a login start, never carried to another Mac.
+
+**Its access group is the core's own, `<team>.dev.hviid.Cera.Core`, and never the App Group's name.** On the Mac an
+app's Keychain groups are its `keychain-access-groups`, its application identifier and, where a provisioning profile
+vouches for its entitlements, its App Groups too (Apple's "Sharing access to keychain items among a collection of
+apps"; the developer forums on app groups as Keychain groups). A Keychain group named `<team>.dev.hviid.Cera` would
+be the App Group all four processes hold and Cera Mail's own application identifier at once, so a window process could
+come to read the session key the day it gained a profile, which a Dev build signed by Xcode always has. Named after
+the core alone, no other process holds it by any of the three routes. The apps have no Keychain entitlement: they
+hold no secret, so a window process with a message's HTML in it cannot ask for one. **To prove:** an app asking for
+the item by that group is refused, in a Dev build and in a release-signed one.
 
 **The locked-keyring lessons apply** (ARCHITECTURE.md, "A locked keyring stops the start, and loses nothing"): an
 answer that is not the key (`errSecInteractionNotAllowed`, an empty item) is a locked Keychain, never "nothing kept",
@@ -283,22 +397,51 @@ Keychain asks the person nothing in normal use, so this is rare (mac.md 3.9).
 ### The sandbox and the App Group
 
 **All four are sandboxed,** with the hardened runtime, as Vox Nubis is from the start. The App Group
-`<team>.dev.hviid.Cera` (team-prefixed, which needs no provisioning entry, as Verso found) is shared by the four and
-holds only what must cross as a file:
+`<team>.dev.hviid.Cera` (team-prefixed, which needs no provisioning entry, as Verso found, and which macOS 15 and
+later open to the team's own code without asking) is shared by the four and holds only what must cross between
+processes:
+- `core.sock`, the core's socket (section 3);
 - `attachments/`, the decrypted files an app opens with Quick Look, saves or drags to Finder, the person's alone
   (`0700`), cleared when the core opens and closes, as on Linux;
-- `core-status.json`, the core's registration and state for an app that cannot connect (section 2);
-- `mcp.sock`, the MCP server's socket (ARCHITECTURE.md, "Cera for AI agents"; docs/parity.md's row), served by the core.
+- `mcp.sock`, the MCP server's socket (ARCHITECTURE.md, "Cera for AI agents"; docs/parity.md's row), served by the
+  core, reached by the stdio tool an agent starts, which is Cera's own signed binary inside the bundle, as Verso's.
+
+**A socket's path is short on the Mac:** `sockaddr_un` holds 104 bytes, and a group container's path with a long
+account name or a home on a network volume can pass it. The group's name is short for that reason and stays so; the
+core measures the path and, past the limit, binds with the longer address macOS itself takes (to 253 bytes, as
+Apple's engineers describe in forum thread 817602). **To prove,** with a 31-character account name.
 
 **The stores are in the core's own container,** never the group's: no app process can open them, and the group holds
-nothing that outlives a run but the status file. The Mach service's name sits under the group's prefix (section 2).
+nothing that outlives a run. Every store is SQLCipher under a key from the Keychain's session key, which the core
+alone can read (above), so nothing readable is in reach of a window process.
 
 Entitlements, by process:
 
 | Process | Entitlements |
 |---|---|
-| Core | `app-sandbox`; `network.client` (Proton); `network.server` (the local CalDAV and CardDAV server on loopback, when it comes); `application-groups`; `keychain-access-groups` (a Developer ID provisioning profile, as Vox Nubis's); the notifications' communication and time-sensitive entitlements; Sparkle's `-spks` and `-spki` mach-lookup exceptions; later the calendars and contacts of the system (EventKit, Contacts) |
-| Each app | `app-sandbox`; `application-groups`; `files.user-selected.read-write` (attach, save, import); `files.downloads.read-write`. **No network:** the apps never reach Proton or anything else; remote content comes through the core and Proton's proxy. **To prove:** that `WKWebView` draws a body from Cera's scheme without `network.client`; if it needs it, the content rule list still blocks every load (ARCHITECTURE.md, "The Mac") |
+| Core | `app-sandbox`; `network.client` (Proton, Sparkle's feed); `network.server` (the local CalDAV and CardDAV server on loopback, when it comes); `application-groups`; `keychain-access-groups` (the core's own group; a Developer ID provisioning profile, as Vox Nubis's); the notifications' communication and time-sensitive entitlements; Sparkle's `-spks` and `-spki` mach-lookup exceptions; later the calendars and contacts of the system (EventKit, Contacts) |
+| Each app | `app-sandbox`; `application-groups`; `files.user-selected.read-write` (attach, save, import); `files.downloads.read-write`; `print` (Print…). **No code of Cera's in an app opens a connection:** remote content comes through the core and Proton's proxy |
+| Cera Mail, besides | Very likely `network.client`, for `WKWebView` alone: Apple's engineers answer that it needs the entitlement even for content the app hands it, since the page is drawn in a process of WebKit's own (forum thread 116359). The body's guard is then what it is on Linux, not the sandbox: JavaScript off and a content rule list that blocks every load but Cera's scheme (ARCHITECTURE.md, "The Mac"), tested by a body that asks for a remote picture and gets none. **To prove** both ways; Cera Calendar and Cera Contacts draw no web view and carry no network entitlement |
+
+**Whether a socket in the group's container needs the network entitlements** in the apps or the core is not said
+anywhere this review found: the forums' answers are that a sandboxed app may make and use such sockets (threads 788364
+and 756756).
+**To prove,** first of all (section 11).
+
+### The system's calendars and contacts
+
+In the core process, later (ROADMAP.md, M3, "Later"), behind the same core code Linux uses. The person is asked by
+macOS under the name "Cera".
+- **In from the system** (contacts and calendars synced one way into Proton): EventKit and the Contacts framework,
+  read only, over every account the Mac has, iCloud's among them (`contacts::sync`, `calendar::from_system`).
+- **Out to the system** (Proton's events shown in Calendar.app and the menu bar's clock): calendars Cera makes in the
+  Mac's local source ("On My Mac") through EventKit, and nowhere else. A calendar made in the default source may be
+  iCloud's, which would copy decrypted events to Apple's servers (PRINCIPLES.md, 5), so the mirror names the local
+  source itself and is not offered where the Mac has none. **To prove** that the local source is there with iCloud's
+  calendars on.
+- **For other apps** (ARCHITECTURE.md, "The local CalDAV and CardDAV server"): the core's server on loopback, added by
+  the person as an account in System Settings, Internet Accounts, where the data stays on this Mac. It is also the way
+  out for contacts, which the Contacts framework cannot keep in a store of Cera's own.
 
 ## 7. One bundle tree, installed and updated as one
 
@@ -309,47 +452,71 @@ own app with its own Dock icon, updated with Xcode:
 /Applications/Cera Mail.app                      dev.hviid.Cera            the Mail app
   Contents/Applications/Cera Calendar.app        dev.hviid.Cera.Calendar   the Calendar app
   Contents/Applications/Cera Contacts.app        dev.hviid.Cera.Contacts   the Contacts app
-  Contents/Library/Helpers/Cera.app              dev.hviid.Cera.Core       the core process ("Cera")
-    Contents/Library/LaunchAgents/dev.hviid.Cera.Core.plist
-    Contents/Library/LoginItems/Cera Login Item.app                        the waker (Open at Login)
+  Contents/Helpers/Cera.app                      dev.hviid.Cera.Core       the core process ("Cera")
 ```
 
 Why: one signature tree to notarise, one disk image, one thing in Applications to drag and to delete, and one
 Sparkle update that replaces all four at once, so the core and the apps are always the same build. "Cera Mail" at the
-top matches Linux's main launcher (DESIGN.md, the maintainer's 2026-12-28 naming). The nested apps are found by
-Spotlight and kept in the Dock as any app is (**to prove**, and whether macOS 26's Apps view lists them); Cera Mail's
-Window menu, Dock menu and Go To open them, and the first run says where they are.
+top matches Linux's main launcher (DESIGN.md, the maintainer's 2026-12-28 naming). **Where each sits decides where
+macOS shows it:** on macOS 26 Spotlight's Apps view lists the apps in a bundle's `Contents/Applications`, which
+Apple's engineers say is where apps meant to be opened by the person go, as Xcode's are; a reply in the same thread
+has those in `Contents/Helpers` left out (forum thread 806244). So Cera Calendar and Cera Contacts should be found and
+opened like any app, and the core, a helper, not offered. Finder's Applications folder shows Cera Mail alone; Cera Mail's Window menu, Dock
+menu and Go To open the other two, and the first run says where they are. **To prove:** the Apps view and Spotlight
+on the VM, and an app kept in the Dock staying there across an update.
 
 **Not chosen:** three apps side by side in Applications. Each would need its own Sparkle update, run one after another
 and not atomically, so an app and the core could be different builds between two of them; the disk image would ask for
 three drags. A **`.pkg` installer** (Office's way): it asks for an administrator's password, and Sparkle's package
 updates do too.
 
-**Cera Mail.app run from the disk image or Downloads** is translocated by Gatekeeper to a path that goes away; the core
-is not registered from there, and the window says "Move Cera Mail to Applications" with Move (as many Mac apps do).
+**Cera Mail.app run from the disk image or Downloads** is translocated by Gatekeeper to a path that goes away; the
+core is not started from there, and the window says "Move Cera Mail to Applications" with Move (as many Mac apps do).
 
 **The disk image:** `Cera-<version>-<build>.dmg`, one signed and notarised image holding Cera Mail.app and a link to
 Applications, as Vox Nubis's. Signed inside out, each bundle with its own entitlements and profile (Xcode's archive
 does the order), notarised once, stapled.
 
 **Sparkle,** in the core process, since it runs longest and checks in the background (Vox Nubis's settings: Cera's own
-Ed25519 key and feed, Get Beta Versions in Settings, General, the sandboxed installer service). Its host bundle is the
-outer Cera Mail.app, which it replaces whole; the bundle it relaunches is the core's, whose launch is a messenger
-(section 2), so the new core starts as the launchd job. Check for Updates… in each app's app menu asks the core, which
-shows Sparkle's window (the app yielding the activation). **To prove:** Sparkle with these two bundles, and the
-installer waiting for four processes of the old tree.
+Ed25519 key and feed, Get Beta Versions in Settings, General, the sandboxed installer service). Sparkle tells the
+bundle it updates from the one it quits and opens again (`SPUUpdater`'s host bundle and application bundle, a
+pairing Sparkle's documentation on bundles describes): the host is the outer Cera Mail.app, replaced whole, and the
+application is the core's, which Sparkle opens again as any launch opens it. Two things follow from the core having
+no Dock icon:
+- **An update found in the background is said, not sprung.** Sparkle's own guidance for an app with no Dock icon is
+  its gentle reminders, since a window from such an app may open behind everything: the core tells the apps an update
+  is ready (a notice in the window in front, and a row in the menu bar item's menu, "Update Cera…"), and Sparkle's
+  window opens when the person asks.
+- **Check for Updates…** in each app's app menu asks the core, which shows Sparkle's window, the app yielding the
+  activation.
+**To prove:** Sparkle in the sandboxed core replacing the bundle that encloses it (whose identifier the installer's
+`-spks` and `-spki` names take), with the three apps quit first.
 
 **Restarting what was open** (ARCHITECTURE.md, "Restarting for an update", the core's `update_restart`, as on
 Linux): the core asks each app to prepare; a message on its way and an editor open hold the restart as on Linux; each
 composer saves and says its draft (`restart.json`, in the core's container); the apps quit; the core quits; Sparkle
-installs; the new core starts and opens again each app that had a window shown (with `activates` off), each window as
-the system's restoration and the core's kept place have it, each composer on its draft. An app that was not open is not
-started; a core that ran alone comes back alone.
+installs; the new core starts and opens again each app that had a window shown (with `activates` off), each window in
+the place the core kept, each composer on its draft. An app that was not open is not started; a core that ran alone
+comes back alone.
 
 **The Homebrew cask:** the Mac's part of `jakobhviid/tap/cera` and `cera@beta` (`ci/cask.py`): `app "Cera Mail.app"`,
-`auto_updates true` (Sparkle updates it), `uninstall quit:` the four bundle IDs and the login item's (a quit asks the
-core to finish first, as Quit Cera does), and `zap` the containers and the group container. macOS drops the agent's
-registration with its bundle.
+`auto_updates true` (Sparkle updates it), `uninstall quit:` the four bundle IDs (a quit asks the core to finish
+first, as Quit Cera does), and `zap` the containers and the group container. Open at Login's registration goes with
+the bundle.
+
+### Names fixed for good
+
+Each of these is written into a person's Mac the first time Cera runs. Changing one later signs every account out,
+loses settings or strands an update, so they are settled before the first beta and never after (decision 3):
+
+| Name | Value | What changing it would cost |
+|---|---|---|
+| The four bundle identifiers | `dev.hviid.Cera`, `dev.hviid.Cera.Calendar`, `dev.hviid.Cera.Contacts`, `dev.hviid.Cera.Core` (a Dev build's begin `dev.hviid.Cera.Dev`) | A new container: the stores, the settings and the notification permission start over; the Dock's kept icons break |
+| The App Group | `<team>.dev.hviid.Cera` | The socket's and the attachments' place; short on purpose (section 6) |
+| The Keychain's access group | `<team>.dev.hviid.Cera.Core` | The session key is unreachable: every account signs in again |
+| Sparkle's feed address and Ed25519 key | Cera's own (section 7) | No installed copy finds or trusts an update |
+| The URL schemes and the pasteboard and file types of Cera's own | set with the features that need them | Links, drags and Spotlight's items made by an older build stop opening |
+| The notifications' identifiers and categories | the core's (`mail/{account}/{message}` and its siblings) | A posted notification can no longer be withdrawn or answered |
 
 ## 8. Precedents
 
@@ -364,72 +531,147 @@ registration with its bundle.
   leaves the package installer.
 - **Xcode:** apps of their own inside the app (`Contents/Applications`), each with its own Dock icon, shipped and
   updated as one. Cera's bundle tree.
-- **Verso** (`../verso`, ARCHITECTURE.md, "Verso Drive on the Mac"): two processes, the gallery and the File Provider
-  extension, sharing a team-prefixed App Group (no provisioning entry needed) and a Keychain group; only the extension
-  opens the store, and status goes through a file in the group. Cera takes the team-prefixed group, one opener of the
-  store, and the status file; it differs in sharing no session, since Proton's refresh rotates and Immich's does not.
+- **Verso** (`../verso`, ARCHITECTURE.md, "Verso Drive on the Mac", "Verso for AI agents"): two processes, the gallery
+  and the File Provider extension, sharing a team-prefixed App Group (no provisioning entry needed) and a Keychain
+  group; only the extension opens the store; and a Unix socket in the group's container served to a process outside
+  the app. Cera takes the team-prefixed group, one opener of the store and the socket; it differs in sharing no
+  session and no Keychain group, since Proton's refresh rotates and Immich's does not.
 - **Vox Nubis** (`../vox-nubis`, ARCHITECTURE.md, "The Mac's build" to "Running in the background on the Mac"): the
   bridge to Swift (UniFFI, `mac/build-rust.sh`, the generated bindings in a module of their own, XcodeGen's
   `project.yml`), the sandbox from the start, the data-protection Keychain with its access group, Sparkle inside the
-  sandbox, Open at Login through a login item helper (measured on the VM), and `UpdateRestart`. One app and one
-  process there; Cera adds the split.
+  sandbox, a sandboxed helper opening the app through Launch Services at login (measured on the VM), and
+  `UpdateRestart`. One app and one process there; Cera adds the split.
 
 ## 9. What changes elsewhere, and what does not
 
-- **Linux:** nothing. It stays one process with three launchers; `cera_core::remote`, `cera-wire` and `cera-client`
-  are not used by the GNOME app. **Flatpak impact:** none (nothing in the Flatpak changes, and nothing here assumes
-  more than one process on Linux).
+- **Linux:** nothing in what the person meets. It stays one process with three launchers, and its windows call the
+  core directly; `cera_core::remote`, `cera-wire` and `cera-client` are not used by the GNOME app. **Flatpak impact:**
+  none (nothing in the Flatpak changes, and nothing here assumes more than one process on Linux).
+- **What GNOME's windows decide moves into the core first.** "Nothing in Swift decides" (ROADMAP.md, M3) holds only
+  if nothing in GTK decides either: where `linux/cera` keeps a rule or a state that is not drawing (the Undo of a
+  window and its ten minutes, the selection after a move, a message's flight and its words, the files it keeps
+  itself), the Mac would have to write it again in Swift or go without. An inventory of those, each moved into the
+  core with its test or named as drawing, comes before the wire is cut around them (ROADMAP.md, M3, 7D).
 - **The core:** gains the service (`cera_core::remote`) and the request-budget tests for it (`tests/core/guard.rs`):
   three apps opening the same views and the same Go To ask Proton what one window does; an app's crash and its
-  reconnect ask nothing; a client's views read the store only. A guard tripping in these tests is a bug.
+  reconnect ask nothing; a client's views read the store only; a held start asks nothing. A guard tripping in these
+  tests is a bug.
+- **The core has never been built for the Mac.** Its SQLCipher on CommonCrypto, the SDK's C code and the whole test
+  suite on the fake Proton are assumed to work there (ROADMAP.md, M0, item 3). That is the first thing checked, on
+  the build Mac, before any bundle (ROADMAP.md, M3, 7A).
 - **The design** (`docs/design/mac.md`): each app has its own menu bar, so the one menu bar whose View followed the
   window becomes three apps' menus, each Apple's own app's (mac.md, "The menu bar"); the Dock section and Settings
-  follow this document.
+  follow this document; and mac.md, "What is the Mac's, what is Proton's, and what is the same on both", holds the
+  rules for a person who uses both platforms.
 
-## 10. Open questions for the maintainer
+## 10. Decisions for the maintainer
 
-Each with the recommendation first.
+Each is the maintainer's (taste, cost or distribution), most expensive to get wrong first, the recommendation and its
+reason in one line. Everything else in this document is the design's own and is changed by what the VM shows.
 
-1. **Outside the App Store or in it?** Developer ID, signed and notarised, outside the App Store, as Vox Nubis and
-   Verso: Sparkle's sandbox exceptions and the background agent are not the App Store's, and releases stay Cera's own.
-2. **The oldest macOS:** macOS 26, as Vox Nubis: the design is Liquid Glass's (mac.md), one look to check, and the VMs
-   run 27; macOS 15 (Verso's) would add a second look to test with no VM for it.
-3. **Apple silicon only:** yes, as Vox Nubis: one architecture halves the bridge's build and the disk image.
-4. **Calendar and Contacts inside Cera Mail.app, or three apps in Applications?** Inside (Xcode's way): one update,
-   always one build; the cost is that only Cera Mail shows in Applications.
-5. **Who posts notifications:** the core process, as "Cera", with one permission; each app posting its own would start
-   apps unasked.
-6. **Settings:** each app its own Settings window (⌘,), holding the shared tabs (General, Accounts, Notifications,
-   Privacy, AI Agents) and its own (Mail: Reading, Composing, Filters; Calendar: Calendar; Contacts: Contacts), as
-   Apple's apps each have their own; the alternative is the same nine tabs in all three.
-7. **⌘Q:** quits only the app it is pressed in (the Mac's meaning), with Quit Cera, for all four, in the menu bar item,
-   the app menus (no key) and the Dock menus.
-8. **Keep Running in the Background,** on by default, as Linux's Run in Background: notifications and reminders go on
-   with every app quit.
-9. **An app with no window stays in the Dock until ⌘Q,** as Apple's three do; "Stay in the Dock without a Window"
-   leaves the design.
-10. **The window switcher in each sidebar** (ROADMAP.md, M3, the review's change 5): leave it out, as GNOME did once the
-    dock showed three icons (maintainer, 2026-12-28); ⌥⌘1 to ⌥⌘3, the Window and Dock menus stay.
-11. **Cera Calendar's Dock icon showing today's date** (a Dock tile plug-in, as Calendar.app's and Fantastical's): yes,
-    after the first cut.
-12. **The cost in memory:** four processes (about three small SwiftUI apps and the core with the SDK) where Linux has
-    one; accept it, as Office's and Chrome's apps do.
+1. **Outside the App Store.** Recommended: Developer ID, signed and notarised, updated by Sparkle and the cask, as
+   Vox Nubis and Verso; the App Store would need another updater and its review of a helper and three apps in one.
+2. **Calendar and Contacts inside Cera Mail.app.** Recommended: inside (Xcode's way), one update and always one
+   build; the cost is that Finder's Applications folder shows Cera Mail alone, while Spotlight and its Apps view list
+   all three.
+3. **The names fixed for good** (section 7's table). Recommended: as listed; changing one after the first beta signs
+   people out or loses their settings.
+4. **The oldest macOS: 26.** Recommended, as Vox Nubis: one look to design and check, and the VMs run 27; macOS 15
+   would add a second look with no VM for it.
+5. **Apple silicon only.** Recommended, as Vox Nubis: one architecture halves the bridge's build and the disk image.
+6. **Settings: the same pages in every app, named as GNOME's.** Recommended: General, Accounts, Mail, Calendar,
+   Notifications, Privacy and Security, AI Agents, drawn as the Mac's tabs in all three apps, since a person on both
+   finds a setting under one name and Go To's setting rows open in place in any app; the alternative is Apple Mail's
+   tabs (Reading, Composing, Filters), which GNOME does not have (mac.md 3.6).
+7. **The main actions in one order on both platforms.** Recommended: GNOME's built order in the Mac's toolbar too
+   (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), as the maintainer asked of people who use
+   both; the alternative is Apple Mail's order, Archive first. The toolbar stays the person's to rearrange.
+8. **Who posts notifications.** Recommended: the core process, as "Cera", with one permission; each app posting its
+   own would start apps unasked and ask three times.
+9. **⌘Q.** Recommended: it quits only the app it is pressed in (the Mac's meaning), with Quit Cera, for all four, in
+   the menu bar item, the app menus (no key) and the Dock menus.
+10. **Keep Running in the Background,** on by default. Recommended, as Linux's Run in Background: notifications and
+    reminders go on with every app quit.
+11. **An app with no window stays in the Dock until ⌘Q.** Recommended, as Apple's three do; "Stay in the Dock without
+    a Window" leaves the design.
+12. **The window switcher in each sidebar.** Recommended: leave it out, as GNOME did once the dock showed three icons
+    (maintainer, 2026-12-28); ⌥⌘1 to ⌥⌘3, the Window and Dock menus stay.
+13. **Cera Calendar's Dock icon showing today's date.** Recommended: after the first cut; it needs a Dock tile
+    plug-in, code that runs inside the Dock's own helper, to check with care.
+14. **The cost in memory.** Recommended: accept four processes (three small SwiftUI apps and the core with the SDK)
+    where Linux has one, as Office's and Chrome's apps do.
+
+## 11. To prove, in the order it is checked
+
+On the macOS test VM, with empty apps in the real bundle tree, Dev identities and then a release-signed build
+(ROADMAP.md, M3, 7B). Each finding is written back into this document before anything is built on it.
+
+| # | To prove | If it fails |
+|---|---|---|
+| 1 | Three sandboxed apps and the sandboxed core talk over a socket in the group's container, with no network entitlement in the apps; a 31-character account name still binds | With the entitlement: the apps take `network.client` and the core `network.server`, said in section 6. Not at all: the launchd agent and its Mach service (section 2, "Not chosen") are measured next, with every point the forums report |
+| 2 | Launch Services starts one core from three apps opened at once; the lock holds a second; a stale socket is taken over | The lock alone decides, and the apps wait for the socket rather than the launch |
+| 3 | The peer check: `LOCAL_PEERTOKEN` and Security's code check on a sandboxed peer, both directions | The container's own protection and the socket's mode stand alone, said in section 3 |
+| 4 | The Keychain item in the core's own group: kept, read at a login start, and refused to an app process, in a Dev build and a release-signed one | The item's group and the profiles are reworked before any account is kept |
+| 5 | A notification posted by the core; its click and its buttons with the core running and not; the app opened and brought forward from Go To, the menu bar item and a notification | The asking surface is changed (the app posts the click's follow-up itself), never the rule that the core decides |
+| 6 | Open at Login through `SMAppService.mainApp` from the nested core: registered, listed as "Cera", a real login starting it with no window | Vox Nubis's helper |
+| 7 | Cera Calendar and Cera Contacts in Spotlight and the Apps view, kept in the Dock across a replaced bundle; the core not listed | The first run's words and the Window menu carry more; decision 2 is asked again with what was seen |
+| 8 | `WKWebView` in Cera Mail with and without `network.client`: a body from Cera's scheme drawn, a remote picture refused by the rule list | Section 6 already takes the entitlement as likely |
+| 9 | Sparkle in the core replacing the outer bundle with four processes of the old tree handled; the gentle reminder; the relaunch | Sparkle moves to Cera Mail, which then updates only while it runs, said to the maintainer |
+| 10 | A release-signed, notarised build of the same empty tree passes 1 to 6 as the Dev build did | Whatever differs is fixed while the tree is still empty |
+| 11 | Translocation: Cera Mail run from the disk image says Move and starts no core | The words and the check are corrected |
+| 12 | The MCP tool, Cera's own signed binary run from a terminal, reaches `mcp.sock` in the group's container without macOS asking the person | The socket moves to a place of the person's own that the sandboxed core is let into, decided then |
+
+## 12. Building, testing, and the size of the work
+
+- **The gate tests the wire where it runs.** `cera-wire`, `cera_core::remote` and `cera-client` build and are tested
+  on Linux, over a real socket and the fake Proton, with the request budgets; `cera-dev` drives a core through it. A
+  Mac is needed only for what is the Mac's: the bundles, the entitlements, AppKit and SwiftUI.
+- **The Mac's checks** are Vox Nubis's: `mac/check.py` compiling each check with the sources it checks, on the build
+  Mac, and the bridge's own tests in the gate.
+- **The windows are checked on the shared test VMs** (the `mac-test-vm` skill): the lock first, the lab accounts'
+  kept sessions signed in once, the log's per-minute request count watched, Quit Cera before the lock is released.
+  With no `osascript` over SSH, an agent looks at and reads the windows through the core's MCP server (its Interface
+  group, ARCHITECTURE.md, "Cera for AI agents"), so that part comes early (ROADMAP.md, M3, 8C).
+- **The size.** GNOME's app is about 56,000 lines of Rust over a core of about 73,000, calling some 300 of the core's
+  types and functions. The Mac draws the same features in Swift, and each of those calls also crosses the wire: a
+  message, its handling in the service and its call in the client, a dozen or so lines each, written with the window
+  that needs it. The wire is therefore not a package of its own after its frame; it is a share of every window's
+  package, and the waves are cut that way (ROADMAP.md, M3).
 
 ## Sources
 
+Read on 2026-12-29. The forum threads were read as search results' summaries; each is read in full again when its
+point is checked on the VM.
+
 - Apple: [`SMAppService`](https://developer.apple.com/documentation/servicemanagement/smappservice),
-  [`NSXPCConnection`](https://developer.apple.com/documentation/foundation/nsxpcconnection),
-  [`setCodeSigningRequirement(_:)`](https://developer.apple.com/documentation/foundation/nsxpcconnection/setcodesigningrequirement(_:)),
   [`yieldActivation(toApplicationWithBundleIdentifier:)`](https://developer.apple.com/documentation/appkit/nsapplication/yieldactivation(toapplicationwithbundleidentifier:)),
-  [`NSDockTilePlugIn`](https://developer.apple.com/documentation/appkit/nsdocktileplugin); the developer forums on
-  SMAppService agents reached from sandboxed apps under an App Group prefix
-  ([thread 745720](https://developer.apple.com/forums/thread/745720),
-  [thread 703702](https://developer.apple.com/forums/thread/703702)).
+  [App Groups entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.application-groups),
+  [Accessing app group containers](https://developer.apple.com/documentation/xcode/accessing-app-group-containers),
+  [Sharing access to keychain items among a collection of apps](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps),
+  [Placing content in a bundle](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle),
+  [`NSDockTilePlugIn`](https://developer.apple.com/documentation/appkit/nsdocktileplugin).
+- Apple's developer forums: a launchd agent's Mach service under an App Group's prefix
+  ([745720](https://developer.apple.com/forums/thread/745720), [703702](https://developer.apple.com/forums/thread/703702),
+  [835003](https://developer.apple.com/forums/thread/835003)) and a Developer ID build refused one
+  ([808940](https://developer.apple.com/forums/thread/808940)); an agent registered for a running app starting a second
+  instance ([745712](https://developer.apple.com/forums/thread/745712)); a notification's click with two instances
+  ([840582](https://developer.apple.com/forums/thread/840582)); `UNUserNotificationCenter` from a launch agent
+  ([679326](https://developer.apple.com/forums/thread/679326)); Unix sockets in a sandbox and their paths
+  ([788364](https://developer.apple.com/forums/thread/788364), [756756](https://developer.apple.com/forums/thread/756756),
+  [817602](https://developer.apple.com/forums/thread/817602));
+  `LOCAL_PEERTOKEN` ([850777](https://developer.apple.com/forums/thread/850777)); `WKWebView` and the network
+  entitlement ([116359](https://developer.apple.com/forums/thread/116359)); group containers on macOS 15
+  ([758358](https://developer.apple.com/forums/thread/758358)); apps in `Contents/Applications` shown by macOS 26's
+  Spotlight ([806244](https://developer.apple.com/forums/thread/806244)).
+- Sparkle: [updating bundles](https://sparkle-project.org/documentation/bundles/),
+  [Gentle update reminders](https://sparkle-project.org/documentation/gentle-reminders/),
+  [Sandboxing](https://sparkle-project.org/documentation/sandboxing/).
 - Chromium: [Mac App Mode](https://www.chromium.org/developers/design-documents/appmode-mac/),
   [`chrome/app_shim`](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/app_shim/),
   [`components/remote_cocoa`](https://chromium.googlesource.com/chromium/src/+/HEAD/components/remote_cocoa/).
 - Microsoft Office's group container `UBF8T346G9.Office`, as Microsoft's and universities' support pages describe it
   (for example [Brown University's](https://ithelp.brown.edu/kb/articles/office-365-on-macos-read-only-issue)).
-- The family: `../verso/ARCHITECTURE.md` ("Verso Drive on the Mac"), `../vox-nubis/ARCHITECTURE.md` ("The Mac's
-  build", "The bridge", "The Keychain", "The sandbox", "Updates with Sparkle", "Open at Login", "Running in the
-  background on the Mac"), `../vox-nubis/mac/project.yml` and `mac/LoginItem/main.swift`.
+- The family: `../verso/ARCHITECTURE.md` ("Verso Drive on the Mac", "Verso for AI agents"),
+  `../vox-nubis/ARCHITECTURE.md` ("The Mac's build", "The bridge", "The Keychain", "The sandbox", "Updates with
+  Sparkle", "Open at Login", "Running in the background on the Mac"), `../vox-nubis/mac/project.yml` and
+  `mac/LoginItem/main.swift`.
