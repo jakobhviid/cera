@@ -74,7 +74,25 @@ fn write(folder: &Path) -> std::io::Result<PathBuf> {
             std::fs::write(&path, svg)?;
         }
     }
+    let kept: Vec<&str> = cera_linux::app_icon::DRAWINGS.iter().chain(ICONS).map(|(name, _)| *name).collect();
+    remove_others(folder, &kept);
     Ok(folder.to_path_buf())
+}
+
+/// Removes the app's own drawings in `folder` this build no longer has (an earlier version's looks of the app icon), so
+/// the folder holds what the build writes and nothing more. Only the app's names (`dev.hviid.Cera...`): the folder is
+/// the app's, but nothing else in it is touched.
+fn remove_others(folder: &Path, kept: &[&str]) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if let Some(name) = file.strip_suffix(".svg")
+            && name.starts_with("dev.hviid.Cera")
+            && !kept.contains(&name)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// What shows the app icon besides the window's default icon (the sign-in page, an open About), told each new name;
@@ -153,4 +171,30 @@ fn show() {
 fn name_in_entry() {
     let preferences = crate::settings::get();
     std::thread::spawn(move || cera_linux::app_icon::apply(&preferences));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_the_icons_removes_an_earlier_versions_looks_and_nothing_else() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("icons");
+        std::fs::create_dir_all(&folder).unwrap();
+        for old in ["dev.hviid.Cera-tablet-night.svg", "dev.hviid.Cera.Dev.Calendar-envelope-blue.svg"] {
+            std::fs::write(folder.join(old), "<svg/>").unwrap();
+        }
+        std::fs::write(folder.join("someone-else.svg"), "<svg/>").unwrap();
+        std::fs::write(folder.join("dev.hviid.Cera.txt"), "a note").unwrap();
+        write(&folder).unwrap();
+        let mut left: Vec<String> =
+            std::fs::read_dir(&folder).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let mut wanted: Vec<String> =
+            cera_linux::app_icon::DRAWINGS.iter().chain(ICONS).map(|(name, _)| format!("{name}.svg")).collect();
+        wanted.extend(["dev.hviid.Cera.txt".to_owned(), "someone-else.svg".to_owned()]);
+        wanted.sort();
+        assert_eq!(left, wanted);
+    }
 }

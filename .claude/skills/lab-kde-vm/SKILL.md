@@ -98,6 +98,9 @@ org.freedesktop.Secret.Collection Locked`.
 - **Fedora 45 has OpenSSL 4:** Cera builds its own OpenSSL into SQLCipher, so no build needs the system's; the VM
   still carries `openssl3-libs` from before, harmless (a binary that says `libcrypto.so.3: cannot open shared object
   file` is a 0.1.0 beta, built before that).
+- **Plasma keeps a tray icon it has drawn in memory:** after `deploy.sh` puts new drawings under an icon's same name
+  (a redrawn icon), the panel goes on showing the old one, even from a newly started Cera. `session.sh` restarts
+  plasmashell, and then the panel draws the new files (unlock the wallet again, as above).
 - **Plasma's tray looks an icon name up with its last dash-parts cut** (`dev.hviid.Cera-unread-symbolic`, then
   `dev.hviid.Cera-unread`, then `dev.hviid.Cera`) in the theme before it reads the item's `IconThemePath`: with only
   the app icon installed, the tray shows the app icon. `deploy.sh` installs the symbolic icons into the theme as the

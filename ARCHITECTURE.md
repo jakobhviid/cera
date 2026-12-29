@@ -2313,7 +2313,8 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   for Mail, Calendar and Contacts (`cera_core::app_icon::Launcher`), by their icon names)
   and the window writes this build's into the cache folder the icon theme searches (`crate::icons::install`), so the
   window, About, the sign-in page and Preferences' choice find any look by name, in a tarball, a checkout or a
-  Flatpak alike; a test holds the table to the drawings `draw.py` makes. App Icon is applied as Vox Nubis's is (its
+  Flatpak alike, and removes from it the drawings of its own name the build no longer has (an earlier version's looks);
+  a test holds the table to the drawings `draw.py` makes. App Icon is applied as Vox Nubis's is (its
   ARCHITECTURE.md, "The app icon's choice", where the alternatives were weighed): GNOME Shell shows an app's icon from
   its launcher entry and knows the window by its app ID, and a desktop entry has one `Icon` and none per style, so the
   choice writes the `Icon` line of the three launcher entries, Mail's (`<app id>.desktop`), Calendar's and Contacts'
