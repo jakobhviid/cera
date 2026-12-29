@@ -136,6 +136,14 @@ maintainer says; each with where it is and how it shows):
   bounds (and the rounded square, which fills its frame, where it sits beside Mac-style icons), and every place that
   shows the icon as a picture uses that; the desktop's own icon keeps GNOME's grid. Also to check in GNOME's dash
   and app grid beside GNOME's own icons that the drawing fills the grid as theirs do.
+- **An account's picture shows its label's initial, not the person's picture.** Preferences, Accounts and an account's
+  own page draw "P" for an account labelled Private where the maintainer expects their own picture (maintainer's
+  report with screenshots, 2026-12-29). Proton accounts keep no profile picture, so the design is the person's own
+  contact's photo (the card at one of the account's addresses), else initials (DESIGN.md, "The person's own
+  picture"). To find which of these it is: no own card with a photo in that account; a photo kept as a web address
+  the contacts' fill has not fetched; the own card holding another of the account's addresses than the one matched;
+  or a photo in a form the reader misses. To fix whichever it is, and to consider, as a fallback when no own card has
+  a photo, the account's own Gravatar or Libravatar picture where the person has turned those pictures on.
 
 ## For the maintainer to check live, with the beta
 
