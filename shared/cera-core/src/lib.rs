@@ -47,6 +47,7 @@ pub mod invitations;
 pub mod keymap;
 pub mod keyring;
 pub mod links;
+pub mod locating;
 pub mod login;
 #[cfg(test)]
 mod lookalike_corpus;

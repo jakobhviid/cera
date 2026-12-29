@@ -308,6 +308,15 @@ impl OpenAccount {
     /// a thread reads what of it that place shows): returns once the store has the change, with what waits for
     /// Proton's answer.
     pub async fn act_on_threads(&self, act: Act, shown_in: u64, ids: &[u64]) -> Result<Pending, MailError> {
+        // A thread shown in no place (0: a search's row, a message opened from outside a list) is read or unread in
+        // All Mail: the SDK queues a read in place 0, then refuses it and puts it back, with no error until then
+        // (ARCHITECTURE.md, "Using the SDK").
+        let shown_in = if shown_in == 0 && matches!(act, Act::Read | Act::Unread) {
+            tracing::warn!("a thread read or unread in no place: read in All Mail");
+            self.all_mail().await?
+        } else {
+            shown_in
+        };
         let queue = self.context().action_queue();
         let finished = Finished::new(self.context());
         let raw_ids = ids.to_vec();

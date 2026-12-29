@@ -16,6 +16,7 @@ mod dav;
 mod drafts;
 mod exporting;
 mod importing;
+mod locating;
 mod extras;
 mod files;
 mod filters;
