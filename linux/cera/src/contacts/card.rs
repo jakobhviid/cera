@@ -1,6 +1,7 @@
-//! The card (DESIGN.md, "The Contacts window"): the picture, the name and organisation, the actions, then the
-//! fields, each row with Copy and its own action (an address: New Message), the groups the contact is in with the
-//! control to join one or leave one, and the form that Edit and New Contact turn it into (`form.rs`). It is drawn from
+//! The card (DESIGN.md, "The Contacts window"): the picture, the name with its job title and organisation, the
+//! actions, then the fields (Email, Phone, Address, Work, Birthday, Other), each row with Copy and its own action (an
+//! address: New Message; a website: Open), the groups the contact is in with the control to join one or leave one, and
+//! the form that Edit and New Contact turn it into (`form.rs`). It is drawn from
 //! what the core read of the card (`cera_core::contacts::ContactCard`), and is drawn again, block by block, only where it changed.
 
 use std::cell::RefCell;
@@ -8,7 +9,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::contacts::{AddressEncryption, Birthday, ContactCard, ContactEncryption, ContactGroupRow, EncryptionChange, Entry, PostalAddress, Scheme};
+use cera_core::contacts::{AddressEncryption, Birthday, ContactCard, ContactEncryption, ContactGroupRow, ContactPicture, EncryptionChange, Entry, PostalAddress, Scheme};
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -201,7 +202,16 @@ impl Card {
             });
         }
 
-        let organization = card.and_then(|card| card.organizations.first());
+        // Under the name: the job title and the organisation ("Associate Professor, University of Southern Denmark").
+        let work = card.map(|card| {
+            [card.titles.first().map(String::as_str), card.organizations.first().map(|organization| organization.name.as_str())]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        let organization = work.filter(|work| !work.is_empty());
         block("head", format!("{name}\n{organization:?}\n{:?}\n{}", entry.whose, picture_sig(picture)), &|| {
             let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
             let avatar = adw::Avatar::builder().size(96).text(cera_core::initials::avatar_name(&name)).show_initials(true).halign(gtk::Align::Center).build();
@@ -211,7 +221,7 @@ impl Card {
             head.append(&avatar);
             let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
             titles.append(&gtk::Label::builder().label(&name).css_classes(["title-1"]).wrap(true).justify(gtk::Justification::Center).selectable(true).build());
-            if let Some(organization) = organization {
+            if let Some(organization) = &organization {
                 titles.append(&gtk::Label::builder().label(organization).css_classes(["dimmed"]).wrap(true).justify(gtk::Justification::Center).build());
             }
             if let Some(whose) = &entry.whose {
@@ -245,7 +255,13 @@ impl Card {
             block("Phone", format!("{:?}", card.phones), &|| group("Phone", card.phones.iter().map(|number| copy_row(number, "Phone", actions)).collect()));
             let postal: Vec<&PostalAddress> = card.addresses.iter().filter(|address| !address.is_empty()).collect();
             block("Address", format!("{postal:?}"), &|| group("Address", postal.iter().map(|address| copy_row(&address.line(), "Address", actions)).collect()));
+            block("Work", format!("{:?}{:?}{:?}", card.titles, card.roles, card.organizations), &|| group("Work", work_rows(card, actions)));
             block("Birthday", format!("{:?}", card.birthday), &|| card.birthday.as_ref().and_then(|birthday| group("Birthday", vec![plain_row(&birthday_text(birthday), "Birthday")])));
+            let other = format!(
+                "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+                card.nicknames, card.websites, card.anniversary, card.gender, card.languages, card.time_zones, card.logos, card.members
+            );
+            block("Other", other, &|| group("Other", other_rows(card, actions)));
             if !card.emails.is_empty() {
                 block("Groups", format!("{groups:?}"), &|| groups_section(groups, actions));
             }
@@ -487,6 +503,76 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
     row
 }
 
+/// The Work section's rows: each job title, role, and organisation with its department, in GNOME Contacts' words.
+fn work_rows(card: &ContactCard, actions: &Actions) -> Vec<adw::ActionRow> {
+    let mut rows: Vec<adw::ActionRow> = Vec::new();
+    rows.extend(card.titles.iter().map(|title| copy_row(title, "Job Title", actions)));
+    rows.extend(card.roles.iter().map(|role| copy_row(role, "Role", actions)));
+    for organization in &card.organizations {
+        if !organization.name.is_empty() {
+            rows.push(copy_row(&organization.name, "Organisation", actions));
+        }
+        if !organization.department.is_empty() {
+            rows.push(copy_row(&organization.department, "Department", actions));
+        }
+    }
+    rows
+}
+
+/// The Other section's rows, in the form's order (Nickname, Website, Anniversary, Gender, Language, Time Zone), then
+/// what is shown and never edited: a logo (one on the web by its address alone, never loaded) and a group's members.
+fn other_rows(card: &ContactCard, actions: &Actions) -> Vec<adw::ActionRow> {
+    let mut rows: Vec<adw::ActionRow> = Vec::new();
+    rows.extend(card.nicknames.iter().map(|nickname| copy_row(nickname, "Nickname", actions)));
+    rows.extend(card.websites.iter().map(|website| website_row(website, actions)));
+    rows.extend(card.anniversary.iter().map(|anniversary| plain_row(&birthday_text(anniversary), "Anniversary")));
+    rows.extend(card.gender.iter().map(|gender| plain_row(gender, "Gender")));
+    rows.extend(card.languages.iter().map(|language| copy_row(language, "Language", actions)));
+    rows.extend(card.time_zones.iter().map(|zone| copy_row(zone, "Time Zone", actions)));
+    for logo in &card.logos {
+        rows.push(match logo {
+            ContactPicture::Data { data, .. } => {
+                let row = adw::ActionRow::builder().title("Logo").css_classes(["property"]).build();
+                if let Some(texture) = crate::pictures::texture_of(data) {
+                    let picture = gtk::Picture::builder().paintable(&texture).content_fit(gtk::ContentFit::Contain).height_request(48).width_request(96).build();
+                    picture.update_property(&[gtk::accessible::Property::Label("Logo")]);
+                    row.add_suffix(&picture);
+                }
+                row
+            }
+            ContactPicture::Remote(url) => copy_row(url, "Logo", actions),
+        });
+    }
+    rows.extend(card.members.iter().map(|member| copy_row(member, "Member", actions)));
+    rows
+}
+
+/// A website: Copy, and Open in the browser for one on the web (`www.example.com` too, as Proton's web app opens it).
+fn website_row(website: &str, actions: &Actions) -> adw::ActionRow {
+    let row = copy_row(website, "Website", actions);
+    if let Some(link) = web_link(website) {
+        let open = gtk::Button::builder().icon_name("adw-external-link-symbolic").tooltip_text("Open Website").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        open.update_property(&[gtk::accessible::Property::Label("Open Website")]);
+        open.connect_clicked(move |button| {
+            let window = button.root().and_downcast::<gtk::Window>();
+            gtk::UriLauncher::new(&link).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+        });
+        row.add_suffix(&open);
+    }
+    row
+}
+
+/// The link a website opens: one with `http` or `https`, or one starting `www.` given `https`; none for anything else
+/// (a `file:` or `javascript:` address is never opened from a card).
+fn web_link(website: &str) -> Option<String> {
+    let website = website.trim();
+    let lower = website.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Some(website.to_owned());
+    }
+    (lower.starts_with("www.") && !website.contains(char::is_whitespace)).then(|| format!("https://{website}"))
+}
+
 fn heading(title: &str) -> gtk::Label {
     gtk::Label::builder().label(title).xalign(0.0).css_classes(["heading"]).build()
 }
@@ -593,7 +679,7 @@ mod tests {
                 name: "Anna".to_owned(),
                 emails: vec!["anna@example.com".to_owned()],
                 phones: vec!["+45 1234".to_owned()],
-                organizations: vec!["Analytical Engines".to_owned()],
+                organizations: vec![cera_core::contacts::Organization::named("Analytical Engines")],
             notes: vec!["Met at the lab".to_owned()],
                 ..ContactCard::default()
             };
@@ -603,7 +689,7 @@ mod tests {
             let placeholder = children(&card);
             card.show(&entry(1), Some(&read), None, None, &groups, &actions());
             let drawn = children(&card);
-            assert_eq!(drawn.len(), 6, "head, actions, email, phone, groups, notes");
+            assert_eq!(drawn.len(), 7, "head, actions, email, phone, work, groups, notes");
             assert!(drawn[1] == placeholder[1] && drawn[2] == placeholder[2], "the actions and the addresses were kept");
             assert!(drawn[0] != placeholder[0], "the head is drawn again for the full card");
 
@@ -614,8 +700,8 @@ mod tests {
             let again = ContactCard { phones: vec!["+45 9999".to_owned()], ..read.clone() };
             card.show(&entry(1), Some(&again), None, None, &groups, &actions());
             let changed = children(&card);
-            assert_eq!(changed.len(), 6);
-            assert!(changed[0] == drawn[0] && changed[1] == drawn[1] && changed[2] == drawn[2] && changed[4] == drawn[4] && changed[5] == drawn[5], "the rest stays");
+            assert_eq!(changed.len(), 7);
+            assert!(changed[0] == drawn[0] && changed[1] == drawn[1] && changed[2] == drawn[2] && changed[4..] == drawn[4..], "the rest stays");
             assert!(changed[3] != drawn[3], "the phone changed");
             assert_eq!(adjustment.value(), 80.0, "the view stays");
 

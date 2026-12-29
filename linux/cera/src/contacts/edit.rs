@@ -217,8 +217,10 @@ impl ContactsWindow {
         let user_id = held[first].account.user_id.clone();
         drop(held);
         let (name, address) = prefill.unwrap_or_default();
+        // The name a message gave ("Prof. Jane Doe, PhD") in its parts, which a new contact is saved with.
         let fields = ContactFields {
             name: name.to_owned(),
+            name_parts: cera_core::contacts::NameParts::split(name),
             emails: if address.is_empty() { Vec::new() } else { vec![address.to_owned()] },
             ..ContactFields::default()
         };

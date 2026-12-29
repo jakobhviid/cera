@@ -1746,8 +1746,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   asking the count first. Flatpak impact: none.
 - **List:** avatar, name, the account label when merged; letter headings; sort by first name or surname, name
   order First Last or Last, First. Several selected: Add to Group…, Export…, Merge…, Delete….
-- **Card:** picture, name, organisation; actions New Message, New Event (with this person invited), Copy Address;
-  then the fields (each row with Copy and its own action: New Message, Open Map, Open Link); Notes; Groups; then
+- **Card:** picture, name (with its prefix and suffix, as the card has it), job title and organisation; actions New
+  Message, New Event (with this person invited), Copy Address; then the fields (each row with Copy and its own action:
+  New Message, Open Map, Open Website): Email, Phone, Address, Work, Birthday, Other; Notes; Groups; then
   Cera's sections:
   - **Encryption,** per address: Proton's keys ("Uses Proton's keys") or the pinned key's fingerprint, Encrypt and
     Sign by default, PGP/MIME or Inline for keys outside Proton, Import Key… (also by dropping an `.asc`), Remove.
@@ -1756,7 +1757,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
     Mail** runs one server search on that click.
   - "Signed" at the foot for a verified card; a failed signature is a line at the top in Proton's words, nothing
     hidden.
-- **Edit** turns the card into a form in place, Add Field…; Done saves against Proton's fresh copy
+- **Edit** turns the card into a form in place: the name in its parts and the work fields always, Add Field for the
+  rarer fields; Done saves against Proton's fresh copy
   (ARCHITECTURE.md, "Contacts").
 - **New Contact** has a field that takes pasted text ("Anna Berg anna@example.com +45 1234 5678 Acme") and fills the
   fields, shown before saving; parsing is the core's.
@@ -1802,9 +1804,12 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   list pane's header also holds the main menu at its end, as it does whenever the groups are hidden or overlay. The sidebar (F9) shows with two accounts or more, or when any
   has a group: All Contacts, then each account's groups with their
   colour and members, a group listing its contacts; an account on a free plan has the dimmed line "Contact groups
-  need a paid Proton plan". The card, read-only: the picture, the name and organisation, New Message, Show Mail and
-  Copy Address (each also in the card's menu and the row's context menu), then Email (each with Copy and New
-  Message), Phone, Address, Birthday, the groups the addresses are in and Notes. Narrow, the groups overlay at most
+  need a paid Proton plan". The card, read-only: the picture, the name and under it the job title and organisation
+  ("Associate Professor, University of Southern Denmark"), New Message, Show Mail and Copy Address (each also in the
+  card's menu and the row's context menu), then Email (each with Copy and New Message), Phone, Address, Work (Job
+  Title, Role, Organisation, Department), Birthday, Other (Nickname, Website with Open Website, Anniversary, Gender,
+  Language, Time Zone, Logo, Member), the groups the addresses are in and Notes; a section with nothing in it is not
+  shown. Narrow, the groups overlay at most
   860sp and the list and the card become pages at most 560sp. **Following Proton:** the window lists the store
   again whenever an account's contacts change (a poll that brings a contact, Cera's own change), a moment after the
   last ring, and reads the card shown again; looking asks Proton nothing. Go To in this window: every contact as a
@@ -1824,9 +1829,10 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   the contact's addresses as the list holds them, with nothing selected, read or fetched, and the card shown stays.
 - **Built on GNOME (2026-12-27), editing the contacts:** **Edit** (the card's header button, Ctrl+L, the card's and
   the row's menus, and Edit Contact in a contact's "›" list in the Contacts window and a person's in Mail's Go To) turns
-  the card into a form in place: Name, Email, Phone and Organisation as rows each with Remove and an Add row, the
-  postal addresses as five parts each, Birthday written 1815-12-10 (or 12-10 without the year; words are kept as
-  words, a date that is no day is refused, the core's `Birthday::parse`), and Notes. The list is out of reach while it
+  the card into a form in place: the name in its parts (below), the work fields, Email and Phone as rows each with
+  Remove and an Add row, the postal addresses as five parts each, Birthday written 1815-12-10 (or 12-10 without the
+  year; words are kept as words, a date that is no day is refused, the core's `Birthday::parse`), the rarer fields
+  Add Field brought, and Notes. The list is out of reach while it
   is open, as in GNOME Contacts; **Save** (Ctrl+S or Ctrl+Return) is for fields that are right and changed, Cancel
   (Escape) leaves, and what is wrong is said above the form as it is typed in the core's words
   (`ContactFields::problem`). Save writes through `update_contact` against Proton's fresh copy, keeping what the form
@@ -1843,6 +1849,33 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's parts and each address's and number's type, Add
   Field…, Recent Mail and Upcoming Events, and groups as Go To rows. Photos, import and export, drags and New Contact
   from pasted text are built (the next point); groups, merging and the Encryption section after it.
+- **The name in parts and every field Proton keeps (GNOME, maintainer 2026-12-29).** The people Cera is made for use
+  prefixes and degrees, and every work field, all the time. **The form, in order:** **Name**: Prefix, First Name,
+  Middle Name, Last Name, Suffix and Display Name, always shown, written to the card's N and FN, with the line "The
+  display name is made from the parts until you type one of your own". The display name follows the parts while it
+  reads as they make it ("Prof. Jane Doe, PhD": the prefix, the names, then the suffix after a comma; Proton's web app
+  makes a new contact's name of the first and last names alone, as its form has no other parts), and once the person
+  types one of their own it is kept (`NameParts::follow`). A card with only its display name shows it split into the
+  parts by `cera_core::initials`' titles and degrees ("Prof. Dr.", "PhD, MD"; "Doe, Jane" the last name first,
+  `NameParts::split`), and a save that leaves the parts as shown writes no N the card did not have. **Work**: Job
+  Title, Role, Organisation and Department, always shown (the first of each; a second organisation has its own
+  Organisation and Department rows with Remove Organisation, and Add Organisation is under them; a second job title
+  or role another client wrote is kept as it is and shown on the card). The department is ORG's units, as Proton's web
+  app keeps them and shows them after the name; several units are joined with "; ", and a semicolon typed parts them
+  again. Then Email, Phone, Address and Birthday as before; **Other**, shown when it has a row: Nickname, Website,
+  Anniversary (written as the birthday is), Gender (its words; the sex the card gave before them is kept), Language
+  and Time Zone, each with Remove; Notes; and **Add Field** at the form's end, a menu of those six (Anniversary and
+  Gender only while the form has none). A field with a value is always shown. **Logo and Member** are shown on the
+  card and kept by a save, never edited (a logo on the web shows its address and is never loaded, as a picture on the
+  web is not). Words follow GNOME Contacts and Proton's web app ("Job Title" for the web's "Title", "Website" for
+  "URL"). **The name shown** is the display name as the card has it, prefix and suffix and all, in the Contacts list,
+  the card and Go To's people; Mail's senders and Calendar's attendees show the name the message or invitation gives
+  (the card's there is to decide, ROADMAP.md). Initials come from `cera_core::initials`, which leaves out every title
+  before the name and the degrees after it, and the list sorts and turns the name by its parts ("Doe, Prof. Jane, PhD"
+  in Last, First order, sorted under D). **Proton's cards:** the
+  parts, the work fields and the rest go in the encrypted card, as the web app writes them (only FN, UID, the
+  addresses and their keys are signed in the clear, `SIGNED_FIELDS`); each value left as it was keeps its property as
+  written, with its type and group. **Flatpak impact:** none.
 - **Photos, files and pasted text (GNOME, 2026-12-28).** **A photo** is set in the form: its top has the avatar as it
   will be, **Choose Photo…** and **Remove Photo**. Choose Photo… is the file chooser (the portal's in a Flatpak) for any
   picture GdkPixbuf reads, at most 40 MB (more is said, not read), then a crop: the picture with a square to move (drag,
@@ -1880,7 +1913,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   the first address, number or label are the name, "Berg, Anna" turned round, "Anna Berg <anna@example.com>" ending
   at the angle; addresses; numbers of six to fifteen digits, a postal code or a date is not one; a birthday after
   "born", "bday" or "birthday"; a line of a postal code and a town with the line before it the street and the line
-  after it the country; the first line of words that is nothing else the organisation; the rest notes). Text dropped
+  after it the country; a signature's line between the name and the organisation the job title; a line that is a web
+  address the website; the first line of words that is nothing else the organisation; the rest notes; titles and
+  degrees around the name stay in it, "Prof. Jane Doe, PhD", and fill the name's parts). Text dropped
   on the list and **New Contact from Clipboard** (the main menu, Go To) open the form with the field filled. **Flatpak
   impact:** the file chooser, the save dialog and dropped files go through the portals (`gtk::FileDialog`, the file
   transfer portal), with no `--filesystem`; a drag out is written in the app's own runtime folder, as an event's.
