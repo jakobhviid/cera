@@ -57,13 +57,18 @@ redesign.
 7. **Seen on the VMs:** the dash, the app grid, About, the sign-in page and Preferences on GNOME, and the panel on
    KDE Plasma, with screenshots for the maintainer in `review/cera/`.
 
+8. **The top bar icon** (approved by the maintainer, 2026-12-29: "yours was better than what exists now, so
+   approved"): candidate 1 of the round 3 sheet, `sym("flap", ...)` in `rebrand.py`, a solid letter with the flap cut
+   as one line, and the desktop's red dot at its upper right for new mail (the letter cut away round the dot).
+   `dev.hviid.Cera-symbolic.svg` and its states are redrawn from it in `draw.py`: unread as above; sign in again and
+   offline keep today's marks (the amber disc with the exclamation mark; the whole icon faded) on the new letter. The
+   Mac's menu bar template images follow from it with the Mac app. DESIGN.md, "The icon" and "The tray and the menu
+   bar item", say so. Seen in the real top bar on the GNOME VM and on Plasma's panel, light and dark, with and without
+   the dot, screenshots in `review/cera/`. The colour tray icons are as item 3 says.
+
 Flatpak impact: none beyond the files' names; App Icon stays hidden in the Flatpak, which shows Ivory.
 
 ## Open, for the maintainer (one at a time)
 
-- **The top bar icon.** The maintainer finds today's useless and is "very unsure" about the six candidates on the
-  round 3 sheet (`sym()` in `rebrand.py`). The designer's recommendation is candidate 1, a solid letter with the flap
-  cut as one line. Do not change the symbolic icon in this package: show candidate 1 and today's in the real top bar
-  on the GNOME VM and on Plasma's panel, light and dark, with and without the unread dot, and ask.
 - **Whether the Mac keeps a day and a night drawing.** Suggested: Ivory in the light appearance and Ink in the dark,
   the seal red in both.
