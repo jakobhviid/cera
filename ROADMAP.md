@@ -129,16 +129,16 @@ Findings, most serious first:
 9. **Done (V1): one download per attachment at a time** (`files::FileLocks`, guard: `FILE_ASKED_FOR_AT_ONCE`).
 10. **Done (V1): remote pictures are kept for the run** (`bodies::KeptPictures`, in memory, 64 MB an account; guard:
     `REMOTE_PICTURES_SHOWN`). The SDK's `load_image` keeps none (checked).
-11. **The tracker count is always 0, and the shield is not built** (`bodies.rs`, `trackers_removed`; the SDK's
+11. **Done (V5): The tracker count is always 0, and the shield is not built** (`bodies.rs`, `trackers_removed`; the SDK's
     `transformed` takes `utm_stripped` out of its output first, ARCHITECTURE.md, "Using the SDK", open): DESIGN.md's
     shield ("trackers removed and links cleaned") has nothing true to show. Certain. Fix: count from the SDK's tracker
     service or from the links before and after, then build the shield.
 12. **Done (V1): a `mailto:` link writes from the account whose message it is**, in the Mail window it was clicked
     in (`MailWindow::new_message_from_link_as`).
-13. **A file sent inline that is not a picture of the body gets no card** (`files.rs:72-74` drops every inline one):
+13. **Done (V5): A file sent inline that is not a picture of the body gets no card** (`files.rs:72-74` drops every inline one):
     a PDF sent inline without a Content-ID (Apple Mail, phones) cannot be reached at all. Proton hides only inline
     files with a Content-ID (`getPureAttachments`). Likely. Fix: a picture of the body is inline with a Content-ID.
-14. **The picture preview decodes on the main thread, any `image/*`, with no size cap** (`attachments.rs:327`,
+14. **Done (V5): The picture preview decodes on the main thread, any `image/*`, with no size cap** (`attachments.rs:327`,
     `377-382`): a big photo freezes the window; a small file declaring huge dimensions can take gigabytes; rare formats
     run gdk-pixbuf's decoders in the app. Likely for the freeze, possible for the rest. Fix: decode off the main
     thread (or through glycin), read the size first, accept png, jpeg, gif and webp.
@@ -147,7 +147,7 @@ Findings, most serious first:
     printed in the dark style (the transformer's `prefers-color-scheme` colours may come on paper as light text).
 16. **Done (V2): the wait for a body to come near ends** when the pane closes or the card goes (`when_near`; the
     frame held weakly). It goes on while the pane is folded away to the list, which shows it again as it was.
-17. **Long or odd file names fail** (`files.rs:50` cuts at 200 characters, not bytes, so 86 CJK characters pass 255
+17. **Done (V5): Long or odd file names fail** (`files.rs:50` cuts at 200 characters, not bytes, so 86 CJK characters pass 255
     bytes; the SDK's `sanitize_filename` replaces only `/`, so `..`, `.` and long names break Open). Certain. Fix: cut
     to 255 bytes on a character boundary keeping the extension; Cera's rule in the SDK through a patch.
 18. **Done (V1): the link question bolds the host where it stands** (`links::address_parts`).
@@ -158,13 +158,8 @@ Findings, most serious first:
 21. **Done (V4): A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
     `979-991`): the focused widget has no label, role or expanded state. Possible (not tried with Orca). Fix: the label
     and the Button role on the focused widget, `State::Expanded` kept in `toggle`.
-22. Smaller, all low (done in V2: the first reading of a view already left shows and marks nothing; in V4: Show Quoted Text hides it again): Remove from Calendar leaves "Show in
-    Calendar" (`invitation_card.rs:393-397`); an answer from the card skips the calendar's edit queue
-    (`invitation_card.rs:196-198`); an attachment with no local ID acts as ID 0 (`bodies.rs:128`); `message_mode::open`
-    does nothing with no Mail window (`message_mode.rs:13-16`); the light or dark key on a body not loaded says it has
-    no background (`message_tools.rs:181`); `in_head` takes the first `</head>` in the text (`backgrounds.rs`), so one
-    inside a comment would lose the window's style; each body is parsed four times as it opens (`paints_background`,
-    `without_page_backgrounds`, `linkify`, the SDK).
+22. Smaller, all low: done in V2, V4 and V5, but one, left on purpose unless it shows: each body is parsed four
+    times as it opens (`paints_background`, `without_page_backgrounds`, `linkify`, the SDK).
 - Known already, not in this package: the lock line on each message (encryption and signature, DESIGN.md "the lock,
   always present"), in "Left of step 2" below.
 
@@ -173,14 +168,12 @@ The plan, in order (each a package of its own, gated and merged alone):
 - **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): built on `fix/viewer-v2-v3`.
 - **V3, read state** (3, 4): built on `fix/viewer-v2-v3`.
 - **V4, keyboard and screen readers** (2, 5, 21, Show Quoted Text both ways): built on `fix/viewer-next`.
-- **V5, files and the rest** (11, 13, 14, 17, and 22's remainder): the tracker count and the shield, inline files
-  with no Content-ID, the preview off the main thread, file names by bytes (an SDK patch). Touches `files.rs`,
-  `attachments.rs`, `invitation_card.rs`, `message_mode.rs`, `message_tools.rs`, `backgrounds.rs`, `third_party/patches`.
+- **V5, files and the rest** (11, 13, 14, 17, and 22's remainder): built on `fix/viewer-v5`, the shield with it.
 
 **Triage of Package V (the orchestrator, 2026-12-29).** All of V1 to V4 is worth building: V1 is safety and the
 request rule, V2 a leak that grows with use, V3 wrong read state at Proton, V4 a promise DESIGN.md makes (nothing in
 a message needs the pointer); finding 20's "…" on a row that will ask was decided and is built with V1. Of V5: findings 13 (an inline PDF unreachable), 14 (a photo freezes the window) and 17 (long
-names break Open) are kept; 11 keeps the count's fix and leaves the shield, a new feature, for later; 15's dark print
+names break Open) are kept; 11 keeps the count's fix, and the shield was built with it in V5; 15's dark print
 is checked, not built, unless seen; of 22, the cheap ones are kept and "each body parsed four times" is left unless a
 measurement shows it matters.
 
@@ -221,25 +214,14 @@ maintainer says; each with where it is and how it shows):
 - **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
   2. *Colours:* **done on GNOME** (package Vivid colours): Preferences, Appearance, Colours, Soft or Vivid, in
      DESIGN.md, "The calendar's colours". Left: the Mac's (M3).
-- **A sender cannot be added to an existing contact** (maintainer's report, 2026-12-29). A person in a message (the
-  person popover, their card, Go To's person level) who is not a contact offers Add to Contacts… alone, which makes a
-  new card (`person_card::add_from_message`); the address cannot join the card of someone already in Contacts (a
-  second address of theirs, a new work address). To build: Add to Existing Contact… beside it, a list of the
-  account's contacts on Go To's engine (DESIGN.md, "What Go To is for, and its rules": Enter adds to the row lit, its
-  second line saying the card's addresses), then the card's form open with the address added as a new field, saved
-  by the person as any edit (one request, Proton's contact update). The web app offers the same ("Add to existing
-  contact").
-- **A contact's name crosses accounts in the merged Inbox, its picture does not** (found by Pictures, second round,
-  2026-12-29): a contact in John's account renames the sender on Jane's copies of the same mail, while Jane's rows keep
-  Proton's logo. Decided (the orchestrator, 2026-12-29, reversible): the picture follows the name, from the same
-  contact, so one person looks the same on every row; a store read alone, no request.
-- **A row's picture cached on bind may miss a store change** (found by Pictures, second round, 2026-12-29): the
-  Contacts list is fixed (rows redrawn as pictures are kept); the mail list, Go To and the people's lists to check.
-- **The Try Again after a WebKit crash has no Go To row** (found by the viewer's package, 2026-12-29); the Try
-  Again after a failed load has one. To build with V5: the same row for both.
-- **Trashing the last Inbox message of a conversation whose others are elsewhere** (Sent, say) takes the
-  conversation out of the list by a store change rather than by the person's own act (found by the viewer's package,
-  2026-12-29), so it leaves without the act's own animation and Undo placement. To look at with V5.
+- **A message's own menu opened low in the pane opens above its button** and scrolls to reach Archive and Move to
+  Trash, though there is room below (found by V5, 2026-12-29; pre-existing, low).
+- **An HTML draft saved through `Document::from_html` reaches its recipient with its utm parameters gone** (found by
+  V5, 2026-12-29, with `cera-dev save-draft`). To check whether Cera's composer strips them, and whether it should
+  (Proton's web app keeps what the person wrote).
+- **Add to Existing Contact… lists every open account's contacts**, each row naming its account where there are
+  several, not only the account that met the sender (built 2026-12-30; the orchestrator kept it: the row says where
+  the address goes). To narrow to the met account if the maintainer prefers.
 - **Making and managing events, a modern overhaul (the maintainer, 2026-12-29: "for a bit later, not this wave, but
   the next").** The whole experience of creating, editing and managing events (the popover, the quick form, the full
   form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
@@ -278,13 +260,12 @@ Each package is gated and merged alone; a beta after each wave.
     choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
 - **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order, Menus,
-  Pictures, second round and Calendar loose ends are merged):
-  - *Add to an existing contact* (Sonnet): Add to
-    Existing Contact… in the person popover, the card and Go To's person level; a contact's picture following its
-    name across accounts, and the rows' pictures redrawn on a store change. `person_popover.rs`, `pictures.rs`,
-    `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
+  Pictures, second round, Calendar loose ends and Add to an existing contact are merged):
+  - *Pictures, third round* (Opus): EWII without a picture found and fixed, a "none" kept under an earlier
+    version's rules asked once more, and a way to see why a sender has no picture. `site_icons.rs`, `pictures.rs`,
+    `senders.rs`, `cera-dev`.
 - **Wave 3**: merged (Drafts, and the viewer: Standard, Light, Dark, a message's own actions, V4).
-- **Wave 4** (1 agent): *Viewer V5, files and the rest*.
+- **Wave 4**: merged (Viewer V5, files and the rest; the message viewer's review is done).
 - **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
   `docs/design/events-overhaul.md` with `docs/design/events-overhaul-review.md`, whose "Changes to the package plan"
   rules. In order: *E1* (Sonnet, building); *E2* the event line and the read-first popover, the visual style
