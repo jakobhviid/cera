@@ -254,7 +254,7 @@ pub const COMMANDS: &[Definition] = &[
     },
     Definition {
         name: "find-contacts",
-        aliases: &["search", "filter"],
+        aliases: &["search contacts", "filter"],
         linux: &["<Control>f"],
         mac: Some("⌘F"),
         title: |_| plain("Find Contacts"),
@@ -262,7 +262,7 @@ pub const COMMANDS: &[Definition] = &[
     },
     Definition {
         name: "search-messages",
-        aliases: &["search mail", "find mail", "messages", "email"],
+        aliases: &["search mail", "find mail", "messages"],
         linux: &["<Control><Shift>k"],
         mac: Some("⇧⌘K"),
         title: |_| plain("Search Mail"),

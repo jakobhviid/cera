@@ -2951,8 +2951,16 @@ Phishing…, Unsubscribe; the message tools; Delete Forever…), which Go To, th
 menu follow, as the hover buttons' order does. **What is in view comes first**: the open or selected message's actions
 and its sender, the selected event's actions and the people on it, the selected contact's actions (all but Show
 Contact, which is shown); before anything is typed its five used most lately (else its first five) head the list,
-then what is used most lately of everything; typed, its rows come first within their match's tier, never above a
-better match or above what was learned for the text. A row about the thing in view keeps the title it has in the
+then what is used most lately of everything. Typed, a row learned for the text comes first; then the rows by how
+well they match, in coarse tiers (the whole title or an alias; the title's start or initials, or an alias's; a
+word's start; inside a word; scattered letters), the thing in view's rows counting one tier better but never rising
+into the exact tier, and first within the tier they land in; the rest keep their order (maintainer, 2026-12-29). So
+"unread" in a message gives Mark as Unread above the Unread Count setting, while "unread count" typed whole, or
+Unread Count picked twice for "unread", gives the setting. Why: a boost that is bounded can be read off the screen,
+where weights cannot: context may lift a row one tier, never above an exact match of another row, never above what
+was learned. An alias is never the first words of another row's title in the same list, since its exact match would
+outrank that title's start ("new" is not Mark as Unread's); it may go ahead only of a setting or of a destructive
+row ("delete" is Move to Trash before Delete Forever…). A row about the thing in view keeps the title it has in the
 thing's own list, its second line naming the thing ("Duplicate", "Lunch"), and a window's command that does the same
 (`Duplicate “Lunch”`, `Edit “Anna”`) gives way to it, its key going with it. **Things lead to each other through Go
 To's levels**: a message's sender, an event's organiser and attendees (five at most; Email Attendees… writes to all)

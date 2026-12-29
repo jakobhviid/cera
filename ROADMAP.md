@@ -342,22 +342,9 @@ maintainer says; each with where it is and how it shows):
   To check with it: that a message passed over within the delay stays unread with the arrow keys and with Go To's
   Next, and V3's findings 3 and 4 (a message unfolded later, a reopen after Mark as Unread), which follow the same
   setting.
-- **Go To ranks a setting above the action on the message in view.** In a message, Ctrl+K and "unread" puts a setting
-  above Mark as Unread on the message shown (maintainer, 2026-12-29, the first use). The likely cause is the rule
-  itself (DESIGN.md, "What Go To is for, and its rules": what is in view comes first "within their match's tier,
-  never above a better match"): a title beginning with the word typed (Unread Count, Show Unread Only) is a better
-  tier than a later word of the action's title (Mark as **Unread**). To confirm on the window, then to settle with the
-  maintainer, since it changes a rule of Go To. SETTLED (maintainer, 2026-12-29: "a small bump from the get go"):
-  the thing in view's rows rank **one coarse tier better** than their match (`quickpick::Tier`: a word's start as a
-  title's start, a title's start as an exact name's alias), and first within the tier they land in; never above an
-  exact match of another row, nor above what was learned for the text. So "unread" puts Mark as Unread first, while
-  "unread count" typed in full, or Unread Count once chosen for "unread", still gives the setting. Before anything is
-  typed nothing changes (the five most used of the thing in view first). `one_list::context_first` and DESIGN.md's
-  rule change together, with tests for these cases. Learning (`quickpick::Store::learned`: an entry picked at least twice for
-  the same text, and more than any other, goes first) stays above the bump and stays keyed by the text alone: a
-  learned action that does not apply where Go To is opened is simply not in the list, and ranking falls back to the
-  tiers. To watch, not build: one text wanted for two things in the same view (a message selected in the Inbox,
-  "unread" meaning Mark as Unread or Show Unread Only), where context-free learning picks one for both.
+- **To watch: one text wanted for two things in one view.** Go To's learning is keyed by the text alone (DESIGN.md,
+  "One list, everywhere"), so with a message selected in the Inbox, "unread" meaning Mark as Unread or Show Unread
+  Only is learned as one of them for both. Nothing to build unless it is met in use.
 - **No way to keep Cera light or dark whatever the system says.** Cera follows the desktop's style alone
   (maintainer, 2026-12-29). To build: Preferences, Appearance, **Style**, three choices shown as small previews of a
   window (Follow System, Light, Dark), as GNOME's own Settings and most apps show it; `adw::StyleManager`'s colour

@@ -182,14 +182,14 @@ pub const COMMANDS: &[Definition] = &[
     },
     Definition {
         name: "find-events",
-        aliases: &["search", "look for", "find event"],
+        aliases: &["look for", "find event"],
         linux: &["<Control>f"],
         mac: Some("⌘F"),
         title: |_| plain("Search Events"),
     },
     Definition {
         name: "search-messages",
-        aliases: &["search mail", "find mail", "messages", "email"],
+        aliases: &["search mail", "find mail", "messages"],
         linux: &["<Control><Shift>k"],
         mac: Some("⇧⌘K"),
         title: |_| plain("Search Mail"),

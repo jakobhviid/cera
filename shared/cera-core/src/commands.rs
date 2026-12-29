@@ -259,7 +259,7 @@ pub const COMMANDS: &[Definition] = &[
         ..command("archive", "Archive", |context| some(context) && !in_place(context, &[PlaceKind::Archive]))
     },
     Definition {
-        aliases: "delete, bin, remove",
+        aliases: "delete, bin",
         linux: &["Delete", "BackSpace"],
         mac: Some("⌫"),
         places: &[HeaderBar, ContextMenu, Key],
@@ -334,7 +334,7 @@ pub const COMMANDS: &[Definition] = &[
         ..command("mark-read", "Mark as Read", |context| some(context) && context.unread > 0)
     },
     Definition {
-        aliases: "new",
+        aliases: "unseen",
         linux: &["<Control>u"],
         mac: Some("⇧⌘U"),
         pair: pair(Way::Remove, Context::reads, |count| format!("marks {count} unread")),

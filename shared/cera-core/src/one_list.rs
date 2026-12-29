@@ -88,8 +88,8 @@ pub struct PersonFacts {
 pub fn person_actions(facts: PersonFacts) -> Vec<Row> {
     let mut rows = Vec::new();
     if facts.has_address {
-        rows.push(Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "search", "conversations"]));
-        rows.push(Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write", "compose", "email"]));
+        rows.push(Row::new("act:show-mail", RowKind::Command, "Show Mail").aliases(["messages", "conversations", "their mail"]));
+        rows.push(Row::new("act:new-message", RowKind::Command, "New Message").aliases(["write to", "compose", "email to"]));
     }
     if facts.in_contacts {
         rows.push(Row::new("act:show-contact", RowKind::Command, "Show Contact").aliases(["card", "details", "address book"]));
@@ -141,7 +141,7 @@ pub struct EventFacts {
 /// calendar takes a copy. The people on it follow ([`event_people`]). Their IDs are `act:` and the action's name.
 pub fn event_actions(facts: EventFacts) -> Vec<Row> {
     use crate::invitations::Answer;
-    let mut rows = vec![Row::new("act:open-event", RowKind::Command, "Open").aliases(["show", "view", "details"])];
+    let mut rows = vec![Row::new("act:open-event", RowKind::Command, "Open").aliases(["view", "details", "see"])];
     if facts.link {
         rows.push(Row::new("act:join", RowKind::Command, "Join Meeting").aliases(["call", "video", "meet", "zoom"]));
     }
@@ -157,10 +157,10 @@ pub fn event_actions(facts: EventFacts) -> Vec<Row> {
                 }
             }
         }
-        rows.push(Row::new("act:show-invitation", RowKind::Command, "Show Invitation in Mail").aliases(["message", "mail", "email"]));
+        rows.push(Row::new("act:show-invitation", RowKind::Command, "Show Invitation in Mail").aliases(["message", "mail", "invite"]));
     }
     if facts.from_message {
-        rows.push(Row::new("act:show-message", RowKind::Command, "Show Message").aliases(["mail", "email", "source"]));
+        rows.push(Row::new("act:show-message", RowKind::Command, "Show Message").aliases(["mail", "source", "original mail"]));
     }
     if facts.attendees {
         rows.push(Row::new("act:email-attendees", RowKind::Command, "Email Attendees…").aliases(["write", "mail", "invitees"]));
@@ -321,7 +321,7 @@ pub fn sender_row(name: &str, address: &str) -> Option<Row> {
 /// The commands that are the app's, not one window's: offered the same in every window, in this order, with these
 /// titles; each acts through the application (the window it needs comes forward).
 pub const APP_COMMANDS: &[(&str, &str, &[&str])] = &[
-    ("new-message", "New Message", &["write", "compose", "email"]),
+    ("new-message", "New Message", &["write to", "compose", "email to"]),
     ("new-event", "New Event", &["add event", "create event", "meeting", "appointment"]),
     ("new-contact", "New Contact", &["add contact", "create contact", "add person"]),
     ("mail-window", "Go to Mail", &["mail", "inbox", "switch"]),
@@ -506,25 +506,40 @@ pub fn list(here: Here, platform: Platform, parts: Parts) -> Vec<Row> {
 /// How many of the thing in view's rows show before anything is typed, ahead of what shows there otherwise.
 pub const IN_VIEW_FIRST: usize = 5;
 
-/// `hits`, ranked as Go To ranks them, with the rows about the thing in view (`in_view` says which IDs) moved ahead
-/// of the others **within the same tier** (and the same learned or not): slightly first, never above a better match
-/// or above what was learned for the text. The rest keep their order.
+/// A hit's coarse tier (`quickpick::Tier`, two steps of [`quickpick::Tier::rank`] each): 0 an exact match of the title or
+/// an alias, 1 the start of the title (or its initials) or of an alias, 2 the start of a word, 3 inside a word, 4
+/// scattered letters; an entry ranked lower ([`quickpick::Entry::rank_offset`]) a coarse tier lower each.
+fn coarse_tier(hit: &Hit) -> u16 {
+    let rank = hit.matched.as_ref().map_or(0, |matched| u16::from(matched.tier.rank())) + 2 * u16::from(hit.entry.rank_offset);
+    rank / 2
+}
+
+/// `hits`, ranked as Go To ranks them, with the rows about the thing in view (`in_view` says which IDs) lifted **one
+/// coarse tier** (DESIGN.md, "What Go To is for, and its rules", "What is in view comes first"; maintainer,
+/// 2026-12-29), so "unread" in a message gives Mark as Unread above the Unread Count setting:
+///
+/// 1. A row learned for the text ([`Hit::learned`]) stays first.
+/// 2. Then by coarse tier ([`coarse_tier`]); a row about the thing in view counts one coarse tier better, but never
+///    rises into the exact tier, so it is never above an exact match of another row.
+/// 3. Within a coarse tier the thing in view's rows come first; among them, and among the rest, the ranker's order
+///    holds (the title before an alias, then frecency, the finer score, the kind, the title). In the exact tier the
+///    title's exact match stays above an alias's: there only an equal match puts the thing in view first.
+///
+/// A stable re-sort of the ranker's order, so `quickpick` stays as copied.
 pub fn context_first(hits: Vec<Hit>, in_view: impl Fn(&str) -> bool) -> Vec<Hit> {
-    let mut keyed: Vec<(usize, bool, Hit)> = Vec::with_capacity(hits.len());
-    let mut run = 0;
-    let mut last: Option<(bool, u16)> = None;
-    for hit in hits {
-        let tier = hit.matched.as_ref().map_or(0, |matched| u16::from(matched.tier.rank())) + 2 * u16::from(hit.entry.rank_offset);
-        let here = (hit.learned, tier);
-        if last.is_some_and(|last| last != here) {
-            run += 1;
-        }
-        last = Some(here);
-        let near = in_view(hit.id());
-        keyed.push((run, !near, hit));
-    }
-    keyed.sort_by_key(|(run, far, _)| (*run, *far));
-    keyed.into_iter().map(|(_, _, hit)| hit).collect()
+    let mut keyed: Vec<((bool, u16, u16, bool), Hit)> = hits
+        .into_iter()
+        .map(|hit| {
+            let near = in_view(hit.id());
+            let coarse = coarse_tier(&hit);
+            let lifted = if near && coarse >= 2 { coarse - 1 } else { coarse };
+            // In the exact tier the finer tier (the title's or an alias's) still comes before the thing in view.
+            let finer = if lifted == 0 { hit.matched.as_ref().map_or(0, |matched| u16::from(matched.tier.rank())) } else { 0 };
+            ((!hit.learned, lifted, finer, !near), hit)
+        })
+        .collect();
+    keyed.sort_by_key(|(key, _)| *key);
+    keyed.into_iter().map(|(_, hit)| hit).collect()
 }
 
 #[cfg(test)]
@@ -763,27 +778,179 @@ mod tests {
         assert!(message_actions(Platform::Linux, &commands::Context::default()).is_empty());
     }
 
+    /// Go To in the Mail window with one message selected and shown (read or not), from Anna Berg, a label on it (Travel)
+    /// and Trash a place with a verb of its name, as the Mail window gathers it.
+    fn a_message_in_mail(unread: bool) -> Vec<Row> {
+        let context = commands::Context {
+            selected: 1,
+            unread: usize::from(unread),
+            place: Some(crate::places::Kind::Inbox),
+            conversation: true,
+            threads: true,
+            ..commands::Context::default()
+        };
+        let mut near = message_actions(Platform::Linux, &context);
+        near.extend(sender_row("Anna Berg", "anna@example.org"));
+        let travel = crate::pickers::LabelTarget {
+            key: "label:travel".to_owned(),
+            name: "Travel".to_owned(),
+            color: None,
+            have: 1,
+            each: vec![(0, 1)],
+            make: Vec::new(),
+            blocked: Vec::new(),
+        };
+        let parts = Parts {
+            in_view: in_view(near, None),
+            places: vec![
+                place_row("inbox", "Inbox", Some(crate::places::Kind::Inbox), None),
+                place_row("trash", "Trash", Some(crate::places::Kind::Trash), None).rank_offset(1),
+                place_row("folder:bergen", "Bergen", Some(crate::places::Kind::Folder), None),
+            ],
+            verbs: crate::goto::label_rows(&[travel], 1, &[]),
+            people: vec![person_row("Anna Andersen", Some("andersen@example.org"), Some("u/1"), None)],
+            commands: commands::rows(Platform::Linux, &context),
+            settings: crate::settings_rows::goto_rows(Platform::Linux),
+            ..Parts::default()
+        };
+        list(Here::Mail, Platform::Linux, parts)
+    }
+
+    /// The IDs Go To shows for `typed` over `rows`, as `goto.rs` ranks them: the ranker, then [`context_first`].
+    fn ranked(rows: &[Row], store: &Store, typed: &str) -> Vec<String> {
+        let candidates: Vec<Candidate> = rows.iter().map(|row| Candidate::new(row.entry())).collect();
+        let near = |id: &str| rows.iter().any(|row| row.id == id && row.in_view);
+        let hits = Ranker::new(store, std::time::SystemTime::now()).rank(&Query::parse(typed), &candidates);
+        context_first(hits, near).iter().map(|hit| hit.id().to_owned()).collect()
+    }
+
+    fn first(rows: &[Row], store: &Store, typed: &str) -> String {
+        ranked(rows, store, typed).into_iter().next().unwrap_or_default()
+    }
+
+    /// The thing in view's rows count one coarse tier better than their match (maintainer, 2026-12-29): "unread" in a
+    /// message gives Mark as Unread above the Unread Count setting, whose title begins with the word.
     #[test]
-    fn the_thing_in_view_comes_first_within_its_tier() {
-        let candidates: Vec<Candidate> = [
-            Row::new("place:archive", RowKind::Mailbox, "Go to Archive"),
-            Row::new("cmd:archive", RowKind::Command, "Archive").in_view(),
-            Row::new("person:arch@example.org", RowKind::Person, "Archibald"),
-            Row::new("cmd:reply", RowKind::Command, "Reply").in_view(),
-        ]
-        .iter()
-        .map(|row| Candidate::new(row.entry()))
-        .collect();
+    fn the_thing_in_view_ranks_one_tier_better() {
+        let read = a_message_in_mail(false);
         let store = Store::new();
-        let ranker = Ranker::new(&store, std::time::SystemTime::now());
-        let near = |id: &str| id == "cmd:archive" || id == "cmd:reply";
-        let ranked = ranker.rank(&Query::parse("arch"), &candidates);
-        let ordered: Vec<String> = context_first(ranked, near).iter().map(|hit| hit.id().to_owned()).collect();
-        assert_eq!(ordered.first().map(String::as_str), Some("cmd:archive"), "{ordered:?}");
-        // Never above a better match: "go to" matches the place's title from its start, not Archive's.
-        let ranked = ranker.rank(&Query::parse("go to arch"), &candidates);
-        let ordered: Vec<String> = context_first(ranked, near).iter().map(|hit| hit.id().to_owned()).collect();
-        assert_eq!(ordered.first().map(String::as_str), Some("place:archive"), "{ordered:?}");
+        for typed in ["unread", "unr", "mark un"] {
+            assert_eq!(first(&read, &store, typed), "cmd:mark-unread", "{typed}: {:?}", ranked(&read, &store, typed));
+        }
+        let unread = a_message_in_mail(true);
+        assert_eq!(first(&unread, &store, "read"), "cmd:mark-read", "{:?}", ranked(&unread, &store, "read"));
+        // Trash is a place and a verb: the verb on the message comes first (rule 4).
+        assert_eq!(first(&read, &store, "trash"), "cmd:trash", "{:?}", ranked(&read, &store, "trash"));
+        // The sender's surname is a word's start, lifted to a title's start and first there, above the folder Bergen.
+        assert_eq!(first(&read, &store, "berg"), "person:anna@example.org", "{:?}", ranked(&read, &store, "berg"));
+        // The rest keep their order: Show Unread Only (a word's start) after the setting (a title's start).
+        let order = ranked(&read, &store, "unread");
+        let at = |id: &str| order.iter().position(|shown| shown == id).unwrap_or(usize::MAX);
+        assert!(at("set:unread-count") < at("cmd:show-unread"), "{order:?}");
+    }
+
+    /// Never above an exact match of another row, title or alias: the bump never reaches the exact tier.
+    #[test]
+    fn the_thing_in_view_never_rises_above_an_exact_match() {
+        let read = a_message_in_mail(false);
+        let store = Store::new();
+        assert_eq!(first(&read, &store, "unread count"), "set:unread-count", "the setting's whole title");
+        assert_eq!(first(&read, &store, "go to trash"), "place:trash");
+        let rows = vec![
+            Row::new("cmd:later", RowKind::Command, "Later Today").in_view(),
+            Row::new("cmd:snooze", RowKind::Command, "Snooze…").aliases(["later"]),
+            Row::new("place:archive", RowKind::Mailbox, "Archive"),
+            Row::new("cmd:archive-older", RowKind::Command, "Archive Older…").in_view(),
+        ];
+        assert_eq!(ranked(&rows, &store, "later"), ["cmd:snooze", "cmd:later"], "another row's exact alias stays above");
+        assert_eq!(ranked(&rows, &store, "archive"), ["place:archive", "cmd:archive-older"], "another row's exact title stays above");
+    }
+
+    /// What was learned for the text stays above the bump: Unread Count picked twice for "unread" comes first again.
+    #[test]
+    fn what_was_learned_for_the_text_stays_above_the_bump() {
+        let read = a_message_in_mail(false);
+        let mut store = Store::new();
+        let now = std::time::SystemTime::now();
+        let key = Query::parse("unread").key();
+        store.picked("set:unread-count", &key, now);
+        assert_eq!(first(&read, &store, "unread"), "cmd:mark-unread", "once is not learned");
+        store.picked("set:unread-count", &key, now);
+        assert_eq!(first(&read, &store, "unread"), "set:unread-count");
+        assert_eq!(first(&read, &store, "unr"), "cmd:mark-unread", "learned for that text only");
+    }
+
+    /// Scattered letters take the same one step: to the tier of a match inside a word, first there, still below a
+    /// word's start.
+    #[test]
+    fn a_scattered_letters_match_in_view_rises_one_tier() {
+        let rows = vec![
+            Row::new("act:duplicate", RowKind::Command, "Duplicate").in_view(),
+            Row::new("cmd:diploma", RowKind::Command, "Diploma"),
+            Row::new("cmd:sandplay", RowKind::Command, "Sandplay"),
+            Row::new("cmd:new-dpl", RowKind::Command, "New dpl Thing"),
+        ];
+        let store = Store::new();
+        assert_eq!(ranked(&rows, &store, "dpl"), ["cmd:new-dpl", "act:duplicate", "cmd:sandplay", "cmd:diploma"]);
+    }
+
+    /// Words that begin another row's title are not aliases: "new" finds what is new (New Message, New Event from
+    /// Message), "remove" a label's Remove Label, never Mark as Unread or Move to Trash ahead of them by an exact alias.
+    #[test]
+    fn a_title_s_first_words_find_it_not_another_row_s_alias() {
+        let read = a_message_in_mail(false);
+        let store = Store::new();
+        assert!(!ranked(&read, &store, "new").contains(&"cmd:mark-unread".to_owned()), "{:?}", ranked(&read, &store, "new"));
+        assert_eq!(first(&read, &store, "remove"), "remove:label:travel", "{:?}", ranked(&read, &store, "remove"));
+        // The words people use for the two still find them.
+        for (typed, wanted) in [("unread", "cmd:mark-unread"), ("unseen", "cmd:mark-unread"), ("delete", "cmd:trash"), ("bin", "cmd:trash")] {
+            assert_eq!(first(&read, &store, typed), wanted, "{typed}: {:?}", ranked(&read, &store, typed));
+        }
+    }
+
+    /// No alias of a row is the first words of another row's title where both are in one list (a window's top level
+    /// with its thing in view, a person's actions, an event's): typed, the alias's exact match (a tier above a title's
+    /// start) would put the wrong row first. Two kinds of row an alias may go ahead of: a setting, found by its whole
+    /// name and ranked after the commands anyway ("calendar" is Go to Calendar before a setting named Calendar…), and
+    /// a destructive row, which asks first ("delete" is Move to Trash, whose key is Delete, before Delete Forever…).
+    #[test]
+    fn no_alias_is_the_start_of_another_row_s_title() {
+        let person = person_actions(PersonFacts { has_address: true, in_contacts: true, events: 2 });
+        let stranger = person_actions(PersonFacts { has_address: true, in_contacts: false, events: 0 });
+        let event = event_actions(EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, attendees: true, from_message: true });
+        let settings = crate::settings_rows::goto_rows(Platform::Linux);
+        let things = thing_rows(1, &[(2, "notes.pdf".to_owned())], &["https://example.org/a".to_owned()], |_| false);
+        // The verbs on a selection and the places, whose titles go on with a name.
+        let verbs = ["Go to", "Move to", "Label As", "Remove Label"].map(|title| Row::new(format!("verb:{title}"), RowKind::Command, title));
+        let selection = commands::Context { selected: 2, unread: 1, starred: 1, ..commands::Context::default() };
+        let mail: Vec<Row> = commands::COMMANDS.iter().map(|definition| definition.row(Platform::Linux, &selection)).collect();
+        let top = |here: Here, own: Vec<Row>, near: Vec<Row>| -> Vec<Row> { own.into_iter().chain(near).chain(app_rows(here, Platform::Linux)).chain(settings.clone()).collect() };
+        let lists = [
+            ("Mail", top(Here::Mail, mail, things.into_iter().chain(verbs).collect())),
+            ("Calendar", top(Here::Calendar, crate::calendar_commands::rows(Platform::Linux, &crate::calendar_commands::Context::default()), event.clone())),
+            ("Contacts", top(Here::Contacts, crate::contacts_commands::rows(Platform::Linux, &crate::contacts_commands::Context::default()), person.clone())),
+            ("a contact's actions", person),
+            ("a sender's actions", stranger),
+            ("an event's actions", event),
+        ];
+        let words = |text: &str| -> Vec<String> { text.trim_end_matches('…').to_lowercase().split_whitespace().map(str::to_owned).collect() };
+        let mut found = Vec::new();
+        for (list, rows) in &lists {
+            for row in rows {
+                for alias in &row.aliases {
+                    let alias = words(alias);
+                    let others = rows.iter().filter(|other| other.id != row.id && other.title != row.title && !other.destructive && other.kind != RowKind::Setting);
+                    for other in others {
+                        // An alias that is another row's whole title is no harm: the title's exact match is first.
+                        let title = words(&other.title);
+                        if title.starts_with(&alias) && title != alias {
+                            found.push(format!("{list}: {}'s alias {alias:?} begins {}'s title", row.id, other.id));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// Refresh is found by the words people use for it, in every window, with the window's key.

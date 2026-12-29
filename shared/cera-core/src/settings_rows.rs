@@ -294,7 +294,7 @@ pub const ROWS: &[SettingRow] = &[
     },
     SettingRow {
         meaning: "When a message opened is marked read",
-        keywords: "unread, opened",
+        keywords: "opened, read delay, auto read",
         ..row(SettingId::MarkRead, Page::Mail, READING, "Mark Messages as Read", Owner::Cera)
     },
     SettingRow {

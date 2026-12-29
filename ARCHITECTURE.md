@@ -722,8 +722,11 @@ opened, a week never fetched) pretends to work.
   with `message_actions`), the app's commands (`APP_COMMANDS`), and `list`, which puts a window's parts together in
   one order (the thing in view, places, the selection's verbs, people, events, calendars, the window's commands, the
   app's, the settings), a window's command giving way to the thing in view's action that does the same, its key going
-  with it (`keyed`: a key only in the window whose key it is). `context_first` moves the thing in view's rows ahead
-  within their match's tier, so it is first slightly and never above a better match. A person row is one per address
+  with it (`keyed`: a key only in the window whose key it is). `context_first` re-sorts the ranker's order, stably: what
+  was learned for the text first, then the coarse tier (two steps of `quickpick::Tier::rank`), the thing in view's
+  rows one coarse tier better but never into the exact tier, and first within their tier, so `quickpick` stays as
+  copied from Vox Nubis. A test holds the aliases to it: none is the first words of another row's title in the same
+  list, but for a setting's or a destructive row's. A person row is one per address
   (`person:` and the address, so what is learned carries between windows), a card without one `contact:` and its key.
   The windows gather their parts (GNOME: `linux/cera/src/one_list.rs`, everyone known read from the store as Go To
   opens, never from Proton; the events the Calendar read) and the popovers, menus and buttons take their rows and
