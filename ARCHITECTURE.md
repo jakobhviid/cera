@@ -434,6 +434,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK has no request to share a calendar, with people or by link, and its `CalendarBootstrap` drops the passphrase's `ID`, which a full link names; Proton's permissions are bits (`WRITE` 16, `READ` 32, `AVAILABILITY` 64), easy to misread as the web calendar's names suggest another order | `calendar::sharing` does it as the web calendar's settings do: people read (`members/all`, `invitations`) and invited with the passphrase's session key encrypted to each invitee's key and signed by the owner's address in the critical context `calendar.sharing.invite`, an address Proton would refuse (one's own, one already invited, not a Proton account, past 49) refused with nothing sent; links made with a cache key encrypted to the calendar's key and only its salted hash sent, a full link's passphrase sealed with a key only the link holds, and read back from Proton's answer. The passphrase's ID is read with the calendar's settings (`calendar_details`, kept), whose answer is kept as the bootstrap too when none is, so a full link asks for the calendar once. A free plan's Share… is the web calendar's upgrade notice and asks nothing (tested: `tests/core/sharing.rs`, three budgets in `guard.rs`; Flatpak: the clipboard only) |
 | The SDK has no export of a calendar, and the web calendar's asks for every event of it at once (one request each, after listing their IDs a hundred at a time), a burst the request guard would stop for a large calendar | `calendar::exporting` makes the web calendar's file (`METHOD:PUBLISH`, `X-WR-TIMEZONE`, `X-WR-CALNAME`, `X-WR-CALDESC`, Proton's VTIMEZONEs first, each event with its alarms, the calendar's default ones where it keeps none) but reads each event from the store where it is kept and asks Proton only for the others, five a second at most, so an export is steady reading far under the guard's limits; an event that does not decrypt is left out and named, not its whole page as in the web calendar; Cancel stops the asking between two groups (tested: `tests/core/exporting.rs`, a budget in `guard.rs`; Flatpak: the file chooser portal) |
 | The SDK has no import of an `.ics` file, and the web calendar's sends a batch every 300 ms without waiting for the last answer and asks for every changed occurrence's series at once | `cera_calendar::import` reads the file as the web calendar's import does (its checks and words, each event cut down to what Proton keeps, the zone each TZID names, Windows and Outlook names among them, through Proton's own reader `mail_ical` with the repairs it needs; each `EXDATE` written one value to a line as the web calendar writes it, since Proton refuses a line of several date-times with "Date-time must be localized", seen 2026-12-29); `calendar::importing` seals each event and sends ten to a request as the web calendar does, but waits for each answer before its 300 ms pause, slows by half after a 429 as Proton asks, fails a request after five 429s in a row, and asks for a missing series one at a time with the same pause; each event Proton takes is kept in the store from its answer, so the window shows it with no fetch (tested: `cera-calendar` `import.rs`, `tests/core/importing.rs`, a budget in `guard.rs`; Flatpak: the file chooser portal, and a dropped file the FileTransfer portal) |
+| Proton's iCalendar reader (`mail_ical`) takes a parameter on a reminder's `TRIGGER` to mean a date, so `TRIGGER;VALUE=DURATION:-PT15M` (the default, written out: Thunderbird writes every reminder so) is dropped with the reminder | `cera_calendar::import`'s repairs take `VALUE=DURATION` off a trigger before Proton's reader sees it, for an imported file and an event a DAV client writes alike (tested: `import.rs`, `a_trigger_marked_as_a_duration_keeps_its_reminder`; `tests/core/dav.rs`) |
 | The SDK keeps an address's `Signature` (its drafts read it from the store) but has no request to change it, and a change written beside it would leave the store, and the next draft, on the old signature until the event loop told of it | `OpenAccount::set_address_signature` writes the web app's `PUT core/v4/addresses/{id}` with the address's display name and the signature, as `updateAddress` does, keeps the signature and name in the stored address at once, and asks nothing for a signature the address has already; `address_signatures` reads the store with no request (`signatures.rs`, `guard.rs`: `SIGNATURE`). Proton keeps a signature as HTML: Cera edits plain lines only and shows anything richer as it is, to be edited on Proton's page |
 | The SDK keeps the account's `WeekStart` (`UserSettings`) but has no request to change it, and a change written beside it would leave its store stale until the next poll | `set_week_start` writes the web app's `PUT core/v4/settings/weekstart`, keeps Proton's answer in the SDK's store as `set_usage_diagnostics` does, and asks nothing for the day the account has already (tested: one request, then none) |
 | An event made while a change waits (offline, or while the SDK's network monitor says the server cannot be reached) goes by an ID of Cera's own, which Proton's replaces once it is sent: a window holding the first ID lost the event | `event_id_now` gives the ID an event goes by now; the window looks its popover's event up by it (seen on the GNOME VM, 2026-12-27) |
@@ -1659,6 +1660,89 @@ value to a line as the web calendar does (`vcalParse.ts`), which mends 2C's file
 backends write "this and following" (Cera's split is tested on the fake only). **Flatpak impact:**
 `--talk-name=org.gnome.evolution.dataserver.Calendar8` beside the contacts' two names; the backups sit in the sandbox's
 data folder.
+
+## The local CalDAV and CardDAV server
+
+Programs on this computer that cannot speak to Proton (Thunderbird, GNOME Evolution, a DAV client of the person's
+own) read and change an account's calendars and contacts through Cera, as Proton Bridge serves mail (Bridge has no
+CalDAV or CardDAV). Off until the person turns it on, per account (DESIGN.md, "Calendars and contacts for other
+apps"). `cera_core::dav` is Cera's own small DAV layer, written from the RFCs (4918 WebDAV, 4791 CalDAV, 6352
+CardDAV, 6578 sync-collection, 6764 `.well-known`) rather than a framework, with RustiCal's handling of real clients
+as the reference; it has no GTK and nothing of one platform, so the Mac takes the same server through the bridge.
+
+- `dav::xml` reads a request's XML; `dav::write` writes a multistatus and a refusal's body; `dav::handler` answers
+  each method over a `Backend` (one account's collections); `dav::server` is the HTTP (`hyper`, HTTP/1.1 only);
+  `dav::credentials` makes and keeps each account's username and password; `dav::account` is the `Backend` over an
+  open account, with `calendar::dav` and `contacts::dav` its two halves; `dav::state` keeps, in the account's own
+  store, each item's name, UID and last ETag and a count per collection that the sync tokens are made from.
+- **The places.** `/.well-known/caldav` and `/.well-known/carddav` lead to `/dav/`, whose `current-user-principal`
+  is the account signed in as, `/dav/<account>/`; its `calendar-home-set` is `/dav/<account>/calendars/`, each
+  calendar `/dav/<account>/calendars/<calendar>/` with its events as `<uid>.ics`, and its `addressbook-home-set`
+  `/dav/<account>/contacts/`, the one address book `default/` with its cards as `<uid>.vcf`. `<account>` and
+  `<calendar>` are tags of Proton's IDs that name nothing; another account's path is not found. An item a client
+  made keeps the name it gave.
+- **Supported:** `OPTIONS` (`DAV: 1, 3, calendar-access, addressbook`); `PROPFIND` at Depth 0 or 1 (Infinity is
+  refused, `propfind-finite-depth`) with `current-user-principal`, `calendar-home-set`, `addressbook-home-set`,
+  `calendar-user-address-set`, `displayname`, `resourcetype`, `calendar-color`, `calendar-description`, `getctag`,
+  `sync-token`, `getetag`, `getcontenttype`, `supported-calendar-component-set` (VEVENT), `supported-report-set`,
+  `current-user-privilege-set` (read-only for a subscribed or holiday calendar), `max-resource-size` and the items'
+  data; `REPORT` `calendar-query` (by component, UID and time range), `calendar-multiget`, `addressbook-query` (text
+  matches on a property), `addressbook-multiget` and `sync-collection`; `GET` and `HEAD`; `PUT` and `DELETE` with
+  `If-Match` and `If-None-Match: *`. `PROPPATCH` answers each property refused (a calendar's name and colour are
+  changed in Cera, where every device sees them); `MKCALENDAR` and `MKCOL` are refused. A `PUT` answers with no ETag:
+  what Cera keeps is not the client's text byte for byte, so the client reads it back (RFC 4791, 5.3.4).
+- **A series is one item:** a recurring event and its changed occurrences are one object, by UID, and a series
+  matches a time range from its start on (a superset, which RFC 4791 allows). An event is given as Proton keeps it:
+  its reminders as `VALARM`s (none for one with the calendar's defaults), its zones by their IANA names with no
+  `VTIMEZONE`, as the system calendar's copies.
+- **What the store cannot express is refused by name**, never dropped in silence: a to-do or journal entry
+  (`supported-calendar-component`), guests (`ATTENDEE`, `ORGANIZER`: invitations are sent from Cera, which mails
+  them), extra dates (`RDATE`), `CATEGORIES`, `ATTACH`, `URL`, a status other than confirmed, a class other than
+  public, a change of "this and following" (`RANGE`), a reminder Proton would drop (after the start, from the end,
+  repeating, or past ten), a `METHOD`, and words longer than Proton keeps (`valid-calendar-object-resource`). An
+  event with guests, or an invitation, is read-only here. A client's own properties and its stamps (`X-`, `DTSTAMP`,
+  `CREATED`, `LAST-MODIFIED`, `SEQUENCE`, `TRANSP`) are not the person's and are left out. A card's groups
+  (`CATEGORIES`) and pinned keys (`KEY`) are set in Cera, and a card that changes them is refused
+  (`valid-address-data`), as is a group card (`KIND:group`) and a picture kept as a file elsewhere; Proton's own
+  settings on a card (`X-PM-*`) are kept as Proton has them and not shown. A UID that is another item's is refused
+  (`no-uid-conflict`, with the other's href), and an item keeps its UID.
+- **Reads cost Proton nothing.** Every listing, query, sync and read answers from the store (`calendar::store`'s
+  events, filled whole in the background; the SDK's contacts with every card kept) and the keys already unlocked; an
+  event the store knows by its times alone, or a contact whose card has not come yet, keeps its last ETag until it is
+  whole. Each collection's record is written only when something changed, so a client polling makes no write either.
+  Budget: `tests/core/guard.rs`, `a_dav_client_polling_and_syncing_asks_proton_nothing`, at 0.
+- **Writes are the window's own.** An event is made, changed or deleted through `create_event`, `update_event`,
+  `delete_event` and the occurrence edits, a contact through Contacts' own requests (Proton's copy read fresh, the card
+  put in place, then kept), each through the request guard and the pace as the window's; one write at a time per
+  account. Budget: `a_dav_write_costs_what_the_windows_own_edit_costs`, a client's change asking no more than the
+  window's (an event made, changed or deleted 1 each; a contact made 2, changed 3, deleted 1).
+
+**The security model.** Any process on this computer could otherwise read the decrypted calendars and contacts, so:
+
+- **Loopback only.** The server binds `127.0.0.1` and `[::1]` and no other address (IPv4 alone where the computer has
+  no IPv6), and closes a connection from any other peer at once. Its port is `DEFAULT_PORT` (8232), else one of the
+  nine after it, the one last used first so a client's URL keeps working; Preferences shows the URL. Nothing listens
+  while no account is served.
+- **Each account's own credentials.** A username (`cera-` and ten letters) and a password (32 letters, 160 bits, in
+  groups of four) made from a CSPRNG (`rand`'s thread generator through Proton's crypto, as Cera's other random
+  tokens), kept in the keyring through the same `Keyring` the session's key uses (`dav-<user ID>`), found again in
+  Preferences whenever the person looks, made anew there (New Password…), and forgotten at sign-out. HTTP Basic,
+  over loopback only. The server keeps only a SHA-256 of each, compares a request's with every account's in constant
+  time (`subtle`), whichever matches, and serves only the account they belong to.
+- **Failed sign-ins are slowed:** ten wrong in a minute and every request with credentials is answered 429 with
+  `Retry-After` until the minute has passed, the right ones too, so a guess cannot be told right from wrong.
+- **No browser.** DNS rebinding is refused by the `Host`, which must be a loopback name or address on the server's
+  port (421 otherwise), and a page's script by its `Origin` (any) or a `Sec-Fetch-Site` other than `none` (403); no
+  DAV client sends them.
+- **Limits.** A request's head 16 KiB and 10 seconds; its body 4 MiB for an item and 1 MiB of XML, 30 seconds; 32
+  connections at once. The XML is read with no DTD (a `DOCTYPE` is refused), no entity but XML's five and character
+  references, at most 32 deep and 20,000 elements.
+- **Nothing of a request is logged:** not its credentials, path, names, contents or tokens; the log says a method
+  and the status answered, and that a wrong password was refused.
+
+**Flatpak impact:** none to ask for. The sandbox shares the network (`--share=network`, which Proton needs), and with
+it the host's loopback, so a client outside the sandbox or in one of its own reaches the server; the credentials go
+through the Secret portal as the session's key does.
 
 ## How state reaches the windows
 

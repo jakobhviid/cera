@@ -2211,6 +2211,27 @@ buttons. A click opens the right window at the message, event or account.
   test calendar synced into a lab account: made with its reminder and moved occurrence, changed, an occurrence and an
   event deleted with their backup, six deletions held until Delete…, a change in Proton held as a conflict and Use This
   Computer's).
+- **Calendars and contacts for other apps** (opt-in per account, off by default; the maintainer, 2026-12-28): a
+  local CalDAV and CardDAV server, so an app on this computer that cannot speak to Proton (Thunderbird, Evolution, a
+  DAV client of the person's own) reads and changes the account's calendars and contacts through Cera, as Proton
+  Bridge serves mail. Each account's page in Preferences (Accounts, the account) has a group "Calendars and Contacts
+  for Other Apps" after Mail Rules: its description ("Thunderbird, Evolution and other apps on this computer can read
+  and change this account's calendars and contacts through Cera. Only apps on this computer can reach it, with this
+  username and password."), then "Serve to Other Apps", a switch, off. Turned on, the rows below it show: **Server**,
+  the URL to give the app (`http://localhost:8232/dav/`, its port the one last used, else the next free), **Username**
+  and **Password** (hidden as dots in its groups of four until the eye button shows it), each with a copy button that
+  says so in a toast, and **New Password…**, which asks "Make a New Password?" ("Apps signed in with the old password
+  stop reaching this account until they are given the new one.", New Password and Cancel, no default). The username
+  and password are made once, kept in the keyring, and are the same each time the page is opened; signing the account
+  out forgets them. The app is given the URL, or the server's address alone (its `.well-known` names lead on), and
+  finds every calendar of the account, in its Proton name and colour, and the account's contacts as one address book.
+  What it changes reaches Proton as the same change made in Cera would, and what it reads costs Proton nothing.
+  What Proton cannot keep is refused with the reason the app shows (an event with guests: "Guests are invited in Cera,
+  which mails them"; a to-do; a card that changes its groups), never dropped in silence; a subscribed or holiday
+  calendar is read-only there. Only apps on this computer reach it: it listens on the loopback interface alone and a
+  web page cannot use it. **On GNOME:** built (2026-12-29; tested against the fake Proton with requests as Thunderbird,
+  Evolution and DAVx5 send them). **On the Mac:** the same server through the bridge, in Settings, Accounts; not
+  built.
 - **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book, and
   calendars out from Proton into the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
@@ -2223,7 +2244,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Group | Settings |
 |---|---|
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
-| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
+| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Calendars and Contacts for Other Apps (Cera's, off: the server's URL, the username and password, New Password…), Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |

@@ -574,16 +574,12 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 | 5D | **The system's calendar** | Built on GNOME (2026-12-28; checked on the GNOME VM with lab account A, a Dev build: a lab event made, changed and deleted reached the top bar's clock within seconds, Cancel leaves it off, turning off removed the copies and their sources): the core's mirror (`calendar/mirror.rs`, behind the `SystemCalendar` trait), from the store only, with the guards and its budget test at 0; the EDS adapter (`eds.rs`: one read-only ICS file per chosen calendar, a `local` source pointed at it through `Sources5`); Preferences, Calendar, System Calendar (`preferences/system.rs`), the questions as a notification and Remove…. **Left: Plasma.** The seam is `SystemCalendar`: an Akonadi adapter beside `eds.rs` gives each chosen calendar an `akonadi_ical_resource` pointed at the same ICS file, read-only (through Akonadi's D-Bus, `org.freedesktop.Akonadi.AgentManager.createAgentInstance`, then the resource's settings: its path, read-only, its name), removes the instance on `clear`, and finds its own by the instances' names; the Plasma clock's Calendar plugin then needs the PIM events plugin on and the calendar ticked, which Cera cannot do, so the setting would say so. Unverified: whether a resource made over D-Bus shows in the clock with no restart, and the Flatpak names it needs (`org.freedesktop.Akonadi.*` on the session bus). **Left: the Mac** (EventKit, M3); the Flatpak build live (`--talk-name=org.gnome.evolution.dataserver.Sources5`, unchecked in a sandbox). | `linux/cera-linux/src/eds.rs`, `linux/cera/src/preferences/system.rs`, `linux/cera/src/system_calendar.rs`, core `calendar/mirror.rs` | none | yes (GNOME's top bar); Plasma later | Opus (concurrency, the guards of ARCHITECTURE.md "The system's calendars and contacts") |
 | 5E | **Contacts into Proton from the system's** | Built on GNOME and checked on the GNOME VM with lab account A (2026-12-28): Evolution Data Server's address books synced one way into one account each, opt-in in Preferences, Accounts, Contacts from the System (`preferences/system.rs`, its own group), the system's book the truth; the guards of ARCHITECTURE.md, "Contacts in from the system", each tested against the fake Proton (`tests/core/system_contacts.rs`): Cera's mark and `Overwrite` by UID (nothing made twice, nothing of Proton's own touched), an empty or unreadable book stops the run, more than five deletions asked first, every deletion backed up first to `system-contacts/backups`, a change in Proton kept as a conflict with Use This Computer's and Keep Proton's, the record lost only adding; at the web app's counts (`guard.rs`: 120 contacts 12 requests, a change 2, deletions 1, nothing again; live the same). Left: a local book's pictures (EDS keeps them as `file:` URIs, left out now: to inline, shrunk as the web app's 180 pixels, in the GNOME app with GdkPixbuf); following the book's changes as they happen (EDS's book view signals) instead of every 15 minutes; KDE Plasma's Akonadi; the Mac's Contacts framework (iCloud's contacts) through `cera-bridge` with the same core. Calendars from the system are built beside it (the list above, 2) | new `linux/cera-linux/src/eds_contacts.rs`, core `contacts/sync.rs`, `preferences/system.rs`, new `linux/cera/src/system_contacts.rs` | none | yes | Opus |
 
-**Later, beside 5D and 5E:**
-
-- **A local CalDAV and CardDAV server** (the maintainer, 2026-12-28; later, beside 5D and 5E): off until turned on,
-  per account, listening on the loopback interface only (127.0.0.1 and ::1, never another), so programs that cannot
-  speak to Proton use its calendars and contacts through Cera, as Proton Bridge does for mail (Bridge has no CalDAV
-  or CardDAV). A generated username and password per account, copyable and found again in Preferences (the maintainer, 2026-12-28), kept in the keyring, since any local
-  process could otherwise read the decrypted data. Reads from Cera's store alone (a client polling costs Proton
-  nothing, as the desktop search); writes through the same paced and guarded paths as the app's own edits, with
-  request budgets. Needs the store whole (calendars filled whole, every card kept). Flatpak: serving on loopback works
-  in the sandbox. Its own package, Opus, with a security review.
+**Left of the local CalDAV and CardDAV server** (built on GNOME, ARCHITECTURE.md, "The local CalDAV and CardDAV
+server"): a look with Thunderbird, Evolution and DAVx5 themselves on the GNOME VM with a lab account (tested so far
+with their requests against the fake Proton), making and deleting a test event and card; a security review; the Mac
+(the core's server through the bridge, in Settings, Accounts); a Go To row for the setting, which lives on each
+account's own page; a changed occurrence alone, or a series moved with its changed occurrences in one write, is
+refused for now and could be taken apart into the window's edits.
 
 ### Wave 6: the core-heavy batch before the Mac (planned 2026-12-28, the maintainer: build it all before the Mac)
 
@@ -597,7 +593,6 @@ alongside, before any Mac code.
 | 6B | **App Icon for all three launchers**, Rounded Tablet among the looks (the sheet approved 2026-12-28; running) | Opus |
 | 6C | **Sender logos on a plate** when they would vanish on their ground (running) | Sonnet |
 | 6F | **Cera for AI agents (MCP)**: built (2026-12-28: the server, `cera --mcp`, the Read and Interface groups, Preferences, AI Agents); what is left is below, "Cera for AI agents (MCP)" | Opus |
-| 6G | **A local CalDAV and CardDAV server** on loopback: Cera's own small DAV layer from the RFCs (RustiCal as the reference for clients), on the store; a generated username and password per account, copyable and found again in Preferences | Opus, with a security review |
 | 6I | **The tray**, a design review then the build (one click shows what matters; new mail at a glance); lower priority | Opus, then Sonnet |
 
 ### Order in one line

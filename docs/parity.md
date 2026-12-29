@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 165 | 0 |
+| Built | 166 | 0 |
 | Partly | 41 | 0 |
 | Designed | 18 | 190 |
-| Not built | 4 | 31 |
+| Not built | 4 | 32 |
 | N/A | 9 | 16 |
 
-Of the 237 rows, 182 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 238 rows, 183 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -92,6 +92,7 @@ Of the 237 rows, 182 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Events mirrored into the system calendar (opt-in, off, per account and calendar; says it copies decrypted events out) | Built | Designed | on purpose: Evolution Data Server on GNOME (the top bar's calendar; a read-only calendar of Cera's own per chosen calendar), Akonadi on KDE Plasma (its clock; not yet, the same files would serve), EventKit on the Mac; not yet: the Mac |
 | Contacts into Proton from the system's address books (opt-in per address book, into one account, one way, the system's the truth; an empty book never empties Proton, more than five deletions asked first, every deletion backed up first, a change made in Proton kept as a conflict) | Built | Not built | not yet: the Mac (the Contacts framework, iCloud's contacts among them; the core's `contacts::sync` is shared); KDE Plasma's Akonadi. On GNOME Evolution Data Server's address books (GNOME Contacts, Evolution, the online accounts' CardDAV and Google books) in Preferences, Accounts, Contacts from the System, read over D-Bus, nothing written there |
 | Calendars into Proton from the system's calendars (opt-in per calendar, into one Proton calendar of one account, one way, the system's the truth; a repeating event the unit of a conflict, an occurrence deleted made Proton's exception, "this and following" shown as Proton splits a series; an empty calendar never empties Proton, more than five deletions asked first, whatever is replaced or deleted backed up first, a change made in Proton kept as a conflict; the first run's progress shown) | Built | Not built | not yet: the Mac (EventKit, iCloud's calendars among them; the core's `calendar::from_system` is shared); KDE Plasma's Akonadi. On GNOME Evolution Data Server's calendars (GNOME Calendar, Evolution, the online accounts' CalDAV and Google calendars) in Preferences, Accounts, Calendars from the System, read over D-Bus, nothing written there |
+| Calendars and contacts for other apps: a local CalDAV and CardDAV server on loopback (opt-in per account, off; its own username and password, copyable, made anew on asking) | Built (unchecked) | Not built | not yet: the Mac (M3; the server is the core's, `cera_core::dav`, for the bridge). On GNOME on each account's page in Preferences; tested against the fake Proton with requests as Thunderbird, Evolution and DAVx5 send them, not yet with those apps on the VM |
 | Syncing the rest with the system's own: contacts out from Proton, calendars either way, two-way | Not built | Not built | not yet: later; the events mirror out is its own row above; two-way is designed before it is built (ROADMAP.md, "After the basics") |
 | Times in the desktop's clock format | Partly | Designed | not yet: the Mail list follows it on GNOME, rows drawn already when it changes keep theirs until drawn again; on purpose: GNOME's setting; on KDE Plasma its clock's 12 or 24-hour choice (checked on the Plasma VM, 2026-12-28), else the region's; the system's on the Mac |
 | Shortcuts and Focus filters | N/A | Designed | on purpose: App Intents and Focus are the Mac's; GNOME has no equivalent |
