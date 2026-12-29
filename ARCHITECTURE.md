@@ -194,6 +194,16 @@ name), so each platform crate supplies the keyring and the core never names one.
 machine with no Secret Service, keeps the key in a file readable by its owner only (`tools/cera-dev/src/keyring.rs`);
 the app never does.
 
+**A locked keyring stops the start, and loses nothing** (2026-12-29). Cera unlocks the keyring before each use, through
+the Secret Service's own prompt (KWallet's password dialog on KDE Plasma, the login keyring's on GNOME), as every app
+that keeps a secret there asks. KWallet answers an item in a locked wallet with an empty secret and no error, so the
+core takes an empty secret for a locked keyring (`cera_core::keyring::kept`, which every `load` goes through), never
+for a key nor for "nothing kept": handed to the SDK, the empty key failed every start with the SDK's "The length of
+the key is invalid"; taken for no key, it would make a new key over the kept one, and every store, unreadable under
+it, would be removed, signing every account out (and new DAV credentials over the kept ones would lock other apps
+out). The Mail window then says "The Keyring Is Locked" with Try Again, which opens the core again and so asks again
+(`tests/core/sign_in.rs`, `a_locked_keyring_stops_the_start_and_loses_nothing`; seen on KDE Plasma 6.8, 2026-12-29).
+
 **Mail on disk is encrypted** (decided 2026-12-25): every store the SDK keeps (`sessions/account.db`, and each
 account's `accounts/<user>.db` with its mail, drafts and queued actions) is SQLCipher, with a raw 256-bit key derived
 from the session key, so the keyring still holds one item, and the stores are unreadable wherever the keyring is
@@ -305,6 +315,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 
 | Trap | Guard |
 | --- | --- |
+| The SDK reads its session key from the keyring and rejects a key of the wrong length with "The length of the key is invalid", which hides the cause when the keyring gave an empty secret (KWallet's answer for a locked wallet); an absent key it would have replaced | `ForSdk::load_entry` passes every load through `keyring::kept`: an empty secret is a locked keyring, said so, never a key and never "none kept" (tested: `a_locked_keyring_stops_the_start_and_loses_nothing`, `an_empty_secret_is_a_locked_keyring_never_a_key`) |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
 | `ContextualConversation::open_conversation_and_messages` syncs the conversation from Proton when the SDK has not all its messages, and says "not found" as `None`, which Cera once turned into "no thread 123"; a pane that read it again on every ring would also fetch on every store change | `OpenAccount::thread` is the person's own opening and says `MailError::Gone` (in words, never an ID) for a conversation Proton does not have or one with no message; `OpenAccount::stored_thread` is the follower's read: the conversation row and its messages from the store, no request, `Stored::Gone` when the store marks it deleted or has none (tested: `tests/core/threads.rs`, and `a_ring_with_a_conversation_open_asks_nothing`, `a_ring_never_fetches_a_conversation_the_store_lacks` in `tests/core/guard.rs`) |
@@ -2086,8 +2097,8 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   the pasted picture goes to the app's own cache, so no filesystem permission is needed; the
   Flatpak carries libspelling beside the GNOME runtime's GtkSourceView, as Vox Nubis's does.
 - The keyring through `oo7` (Secret Service, or the portal inside a Flatpak), one item per secret with the app's ID
-  and the secret's name. Where there is no Secret Service, Cera keeps nothing and says so; the lab's file keyring
-  stays in `cera-dev`, out of every app's reach.
+  and the secret's name, unlocked with the Secret Service's prompt before each use ("Signing in"). Where there is no
+  Secret Service, Cera keeps nothing and says so; the lab's file keyring stays in `cera-dev`, out of every app's reach.
 - The window follows the core's accounts: an account Proton signs out while Cera runs closes at once
   (`Model::listen` over `Core::signed_out`), and the Mail window shows it again with a banner naming it, or the
   sign-in page when it was the last. Accounts are named by Proton's display name, the address when there is none.

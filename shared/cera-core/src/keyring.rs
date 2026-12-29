@@ -17,6 +17,32 @@ pub use secrecy::{ExposeSecret, SecretString as Secret};
 #[error("{0}")]
 pub struct KeyringError(pub String);
 
+/// How every locked keyring's error begins, for a window to tell it from another failure.
+pub const LOCKED: &str = "the keyring is locked";
+
+impl KeyringError {
+    /// The keyring is locked, or gave an empty secret for `name` (KWallet's Secret Service answers so for an item in
+    /// a locked wallet, with no error): what to tell the person, rather than the SDK's "The length of the key is
+    /// invalid" or a key made anew over the one kept.
+    #[must_use]
+    pub fn locked(name: &str) -> Self {
+        Self(format!(
+            "{LOCKED}, or gave Cera an empty secret for its {name}: unlock the keyring (KWallet on KDE Plasma, the \
+             login keyring on GNOME) and start Cera again"
+        ))
+    }
+}
+
+/// What a platform's keyring loaded, as Cera takes it: an empty secret is never a secret kept, nor "nothing kept", since
+/// either would lose what is kept (a new session key over the old makes every store unreadable, and they are removed;
+/// new DAV credentials over the old lock other apps out). Every `load` of the core goes through this.
+pub fn kept(name: &str, loaded: Option<Secret>) -> Result<Option<Secret>, KeyringError> {
+    match loaded {
+        Some(secret) if secret.expose_secret().trim().is_empty() => Err(KeyringError::locked(name)),
+        loaded => Ok(loaded),
+    }
+}
+
 /// A platform's keyring, holding Cera's secrets by name (`session-key`, ...).
 pub trait Keyring: Send + Sync {
     fn load(&self, name: &str) -> Result<Option<Secret>, KeyringError>;
@@ -73,7 +99,8 @@ impl KeyChain for ForSdk {
     }
 
     fn load_entry(&self, kind: KeyChainEntryKind) -> Result<Option<Secret>, KeyChainError> {
-        self.0.load(name_of(kind)).map_err(sdk_error)
+        let name = name_of(kind);
+        self.0.load(name).and_then(|loaded| kept(name, loaded)).map_err(sdk_error)
     }
 }
 
@@ -94,5 +121,16 @@ mod tests {
         assert!(sdk.load::<SessionEncryptionKey>().unwrap().is_some());
         sdk.delete::<SessionEncryptionKey>().unwrap();
         assert!(keyring.load("session-key").unwrap().is_none());
+    }
+
+    #[test]
+    fn an_empty_secret_is_a_locked_keyring_never_a_key() {
+        let keyring = Arc::new(InMemory::default());
+        keyring.store("session-key", Secret::from(String::new())).unwrap();
+        let error = ForSdk(keyring.clone()).load::<SessionEncryptionKey>().err().expect("refused");
+        assert!(error.to_string().contains("keyring is locked"), "{error}");
+        assert!(kept("session-key", Some(Secret::from(" \n".to_owned()))).is_err());
+        assert!(kept("session-key", None).unwrap().is_none());
+        assert_eq!(kept("session-key", Some(Secret::from("a".to_owned()))).unwrap().unwrap().expose_secret(), "a");
     }
 }

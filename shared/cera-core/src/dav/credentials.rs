@@ -64,7 +64,8 @@ impl Credentials {
 
     /// The account's credentials as kept, if any.
     pub fn load(keyring: &dyn Keyring, user_id: &str) -> Result<Option<Self>, KeyringError> {
-        let Some(kept) = keyring.load(&Self::keyring_name(user_id))? else { return Ok(None) };
+        let name = Self::keyring_name(user_id);
+        let Some(kept) = crate::keyring::kept(&name, keyring.load(&name)?)? else { return Ok(None) };
         let Some((username, password)) = kept.expose_secret().split_once('\n') else { return Ok(None) };
         Ok(Some(Self { username: username.to_owned(), password: Secret::from(password.to_owned()) }))
     }
@@ -157,6 +158,16 @@ mod tests {
         assert_eq!(Credentials::load(&keyring, "user-1").expect("read").expect("kept").password.expose_secret(), fresh.password.expose_secret());
         Credentials::forget(&keyring, "user-1").expect("forgotten");
         assert!(Credentials::load(&keyring, "user-1").expect("read").is_none());
+    }
+
+    #[test]
+    fn a_locked_keyring_keeps_the_credentials_never_makes_new_ones() {
+        let keyring = InMemory::default();
+        // KWallet's answer for an item in a locked wallet: an empty secret, no error.
+        keyring.store("dav-user-1", Secret::from(String::new())).expect("kept");
+        let error = Credentials::load_or_make(&keyring, "user-1").expect_err("refused");
+        assert!(error.to_string().contains("keyring is locked"), "{error}");
+        assert!(keyring.load("dav-user-1").expect("read").expect("still there").expose_secret().is_empty(), "not replaced");
     }
 
     #[test]

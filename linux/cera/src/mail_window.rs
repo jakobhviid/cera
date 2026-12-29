@@ -2257,7 +2257,27 @@ impl MailWindow {
     }
 
     /// The core would not open: the window says why, and that nothing was changed.
-    pub fn cannot_open(&self, problem: &str) {
+    /// Says why Cera could not start. A locked keyring is the person's to unlock (its prompt dismissed, or none shown
+    /// where the keyring offers none): said so, with Try Again, which opens the core again and so asks again.
+    pub fn cannot_open(&self, problem: &str, again: impl Fn() + 'static) {
+        if problem.contains(cera_core::keyring::LOCKED) {
+            let page = crate::states::page(
+                "dialog-password-symbolic",
+                "The Keyring Is Locked",
+                Some("Cera keeps the key to your accounts in the keyring (KWallet on KDE Plasma, the login keyring on GNOME). Unlock it to open your mail."),
+            );
+            let button = gtk::Button::builder().label("Try Again").halign(gtk::Align::Center).build();
+            button.add_css_class("pill");
+            button.add_css_class("suggested-action");
+            let window = self.clone();
+            button.connect_clicked(move |_| {
+                window.set_page(&waiting("Opening…"), None);
+                again();
+            });
+            page.set_child(Some(&button));
+            self.set_page(&page, None);
+            return;
+        }
         let page = crate::states::page("dialog-warning-symbolic", "Cera Could Not Start", Some(problem));
         self.set_page(&page, None);
     }

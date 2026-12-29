@@ -2788,6 +2788,10 @@ Show what is there, say what is awaited, never block.
   Again, Undo Change).
 - **Signed out:** as "Sign-in and accounts". **No keyring:** Cera keeps nothing and signs in each time, and says so.
   On KDE Plasma the keyring is KWallet's, which may ask to make a wallet the first time.
+- **Keyring locked** (2026-12-29): the keyring's own prompt asks to unlock it as Cera starts (KWallet's password
+  dialog, the login keyring's); dismissed, the Mail window says "The Keyring Is Locked", "Cera keeps the key to your
+  accounts in the keyring (KWallet on KDE Plasma, the login keyring on GNOME). Unlock it to open your mail.", with
+  Try Again, which asks again (`review/cera/kde-keyring-locked.png`). Nothing kept is lost or made anew.
 - **On GNOME:** window-level state in one `AdwBanner` (the most pressing); one item's result in a toast with Undo or
   Retry; empty panes as `AdwStatusPage`.
 - **On the Mac:** notices as rows in the list's first section and lines at the sidebar's foot, no banners or toasts

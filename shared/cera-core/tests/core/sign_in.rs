@@ -366,3 +366,33 @@ async fn an_unreachable_proton_is_offline() {
     assert!(matches!(&result, Err(SignInError::Offline(_))), "{:?}", result.err());
     assert!(started.elapsed() < Duration::from_secs(30), "took {:?}", started.elapsed());
 }
+
+/// KWallet's Secret Service gives an empty secret, and no error, for an item in a locked wallet (seen on KDE Plasma
+/// 6.8, 2026-12-29). Cera then says the keyring is locked: it neither hands the SDK the empty key ("The length of the
+/// key is invalid") nor takes it for no key, which would make a new key over the kept one and remove every store
+/// made under it, signing every account out. Unlocked, the next start opens the account as kept, asking Proton nothing
+/// more than a restart does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_keyring_stops_the_start_and_loses_nothing() {
+    use cera_core::keyring::{ExposeSecret as _, Keyring as _, Secret};
+    let fake = common::FakeProton::new().await;
+    let (core, _account) = fake.sign_in().await;
+    drop(_account);
+    drop(core);
+    let keyring = fake.keyring();
+    let key = keyring.load("session-key").expect("read").expect("kept").expose_secret().to_owned();
+    keyring.store("session-key", Secret::from(String::new())).expect("emptied, as a locked wallet answers");
+
+    let refused = Core::open(&fake.paths(), keyring.clone(), Server::Custom(format!("{}/api", fake.server().uri())))
+        .await
+        .err()
+        .expect("the start stops");
+    assert!(refused.to_string().contains("keyring is locked"), "{refused}");
+    assert!(keyring.load("session-key").expect("read").expect("there").expose_secret().is_empty(), "no new key made");
+
+    keyring.store("session-key", Secret::from(key)).expect("unlocked");
+    let core = Core::open(&fake.paths(), keyring.clone(), Server::Custom(format!("{}/api", fake.server().uri())))
+        .await
+        .expect("the core opens");
+    assert_eq!(core.accounts().await.expect("the accounts").len(), 1, "the account and its stores kept");
+}

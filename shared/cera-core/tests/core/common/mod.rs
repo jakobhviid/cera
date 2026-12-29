@@ -249,6 +249,16 @@ impl FakeProton {
         (core, account)
     }
 
+    /// The keyring every core opened on this fake shares.
+    pub fn keyring(&self) -> &Arc<InMemory> {
+        &self.keyring
+    }
+
+    /// The core's folders, as `restart` opens them.
+    pub fn paths(&self) -> Paths {
+        Paths { data: self.folder.path().join("data"), cache: self.folder.path().join("cache") }
+    }
+
     /// The folder the core's data and cache folders are in.
     pub fn folder(&self) -> &std::path::Path {
         self.folder.path()

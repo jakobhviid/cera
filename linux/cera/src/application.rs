@@ -698,102 +698,108 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
     let known = held.model.borrow().clone();
     match known {
         Some(model) => window.show(model),
-        None => {
-            let held = Rc::clone(held);
-            Model::open(move |opened| match opened {
-                Ok(model) => {
-                    // An account signed out while Cera runs shows at once in the Mail window, if open.
-                    let (showing, weak) = (Rc::downgrade(&held), Rc::downgrade(&model));
-                    model.on_change(move |mail_too| {
-                        let (Some(held), Some(model)) = (showing.upgrade(), weak.upgrade()) else { return };
-                        let window = held.mail.borrow().clone();
-                        if mail_too && let Some(window) = window {
-                            window.show(Rc::clone(&model));
-                        }
-                        let calendar = held.calendar.borrow().clone();
-                        if let Some(calendar) = calendar {
-                            calendar.show(Rc::clone(&model));
-                        }
-                        let contacts = held.contacts.borrow().clone();
-                        if let Some(contacts) = contacts {
-                            contacts.show(Rc::clone(&model));
-                        }
-                        // A viewer of an account that is no longer open closes: its conversation has no account to read.
-                        let open: Vec<String> = model.open_accounts().into_iter().map(|(account, _)| account.user_id).collect();
-                        let viewers = held.viewers.borrow().clone();
-                        for viewer in viewers {
-                            if viewer.viewed_account().is_some_and(|account| !open.contains(&account)) {
-                                viewer.window().close();
-                            } else if !viewer.is_viewer() {
-                                // Another Mail window shows the accounts as the first does.
-                                viewer.show(Rc::clone(&model));
-                            }
-                        }
-                        crate::tray::refresh(&model);
-                        crate::notifications::start(&model);
-                        crate::system_calendar::start(&model);
-                        crate::local_dav::start(&model);
-                        crate::calendar::keep_current(&model);
-                        crate::search_provider::start(&model);
-                        crate::mcp::start(&model);
-                        crate::content_search::fill(&model);
-                        crate::states::learn_auto_replies(&model);
-                    });
-                    held.model.replace(Some(Rc::clone(&model)));
-                    crate::tray::start(&model);
-                    crate::notifications::start(&model);
-                    crate::system_calendar::start(&model);
-                    crate::local_dav::start(&model);
-                    crate::calendar::keep_current(&model);
-                    crate::search_provider::start(&model);
-                    crate::mcp::start(&model);
-                    // The content index's fill, for each account with Search Message Content on, after the first looks.
-                    crate::content_search::start(&model);
-                    let calendar = held.calendar.borrow().clone();
-                    if let Some(calendar) = calendar {
-                        calendar.show(Rc::clone(&model));
-                    }
-                    let contacts = held.contacts.borrow().clone();
-                    if let Some(contacts) = contacts {
-                        contacts.show(Rc::clone(&model));
-                    }
-                    // The Calendar window's first look, made ahead of it once Mail has started; a Calendar window
-                    // open by then reads for itself.
-                    let (warming, warm_model) = (Rc::downgrade(&held), Rc::downgrade(&model));
-                    glib::timeout_add_local_once(crate::calendar::WARM_AFTER, move || {
-                        if let (Some(held), Some(model)) = (warming.upgrade(), warm_model.upgrade()) {
-                            if held.calendar.borrow().is_none() {
-                                crate::calendar::warm(&model);
-                            } else {
-                                // A Calendar window open by then makes the first look itself; the fills go on.
-                                crate::calendar::fill(&model);
-                            }
-                        }
-                    });
-                    // Each account's auto-reply, for its notice, after the first looks.
-                    let learning = Rc::downgrade(&model);
-                    glib::timeout_add_local_once(crate::states::AUTO_REPLY_AFTER, move || {
-                        if let Some(model) = learning.upgrade() {
-                            crate::states::learn_auto_replies(&model);
-                        }
-                    });
-                    // Every contact's card, after the first looks; with the Contacts window open or not.
-                    let filling = Rc::downgrade(&model);
-                    glib::timeout_add_local_once(crate::contacts::FILL_AFTER, move || {
-                        if let Some(model) = filling.upgrade() {
-                            crate::contacts::fill(&model);
-                        }
-                    });
-                    // The system's address books and calendars chosen to sync into Proton, after the first looks, then on
-                    // their pace.
-                    crate::system_contacts::start(&model);
-                    crate::system_calendars::start(&model);
-                    window.show(model);
-                }
-                Err(problem) => window.cannot_open(&problem),
-            });
-        }
+        None => open_into_mail(window, Rc::clone(held)),
     }
+}
+
+/// Opens the core and every kept account into the Mail window, or says why it could not; a locked keyring is offered
+/// again, as the person unlocks it (KWallet's prompt dismissed, the login keyring locked).
+fn open_into_mail(window: MailWindow, held: Rc<Held>) {
+    Model::open(move |opened| match opened {
+        Ok(model) => {
+            // An account signed out while Cera runs shows at once in the Mail window, if open.
+            let (showing, weak) = (Rc::downgrade(&held), Rc::downgrade(&model));
+            model.on_change(move |mail_too| {
+                let (Some(held), Some(model)) = (showing.upgrade(), weak.upgrade()) else { return };
+                let window = held.mail.borrow().clone();
+                if mail_too && let Some(window) = window {
+                    window.show(Rc::clone(&model));
+                }
+                let calendar = held.calendar.borrow().clone();
+                if let Some(calendar) = calendar {
+                    calendar.show(Rc::clone(&model));
+                }
+                let contacts = held.contacts.borrow().clone();
+                if let Some(contacts) = contacts {
+                    contacts.show(Rc::clone(&model));
+                }
+                // A viewer of an account that is no longer open closes: its conversation has no account to read.
+                let open: Vec<String> = model.open_accounts().into_iter().map(|(account, _)| account.user_id).collect();
+                let viewers = held.viewers.borrow().clone();
+                for viewer in viewers {
+                    if viewer.viewed_account().is_some_and(|account| !open.contains(&account)) {
+                        viewer.window().close();
+                    } else if !viewer.is_viewer() {
+                        // Another Mail window shows the accounts as the first does.
+                        viewer.show(Rc::clone(&model));
+                    }
+                }
+                crate::tray::refresh(&model);
+                crate::notifications::start(&model);
+                crate::system_calendar::start(&model);
+                crate::local_dav::start(&model);
+                crate::calendar::keep_current(&model);
+                crate::search_provider::start(&model);
+                crate::mcp::start(&model);
+                crate::content_search::fill(&model);
+                crate::states::learn_auto_replies(&model);
+            });
+            held.model.replace(Some(Rc::clone(&model)));
+            crate::tray::start(&model);
+            crate::notifications::start(&model);
+            crate::system_calendar::start(&model);
+            crate::local_dav::start(&model);
+            crate::calendar::keep_current(&model);
+            crate::search_provider::start(&model);
+            crate::mcp::start(&model);
+            // The content index's fill, for each account with Search Message Content on, after the first looks.
+            crate::content_search::start(&model);
+            let calendar = held.calendar.borrow().clone();
+            if let Some(calendar) = calendar {
+                calendar.show(Rc::clone(&model));
+            }
+            let contacts = held.contacts.borrow().clone();
+            if let Some(contacts) = contacts {
+                contacts.show(Rc::clone(&model));
+            }
+            // The Calendar window's first look, made ahead of it once Mail has started; a Calendar window
+            // open by then reads for itself.
+            let (warming, warm_model) = (Rc::downgrade(&held), Rc::downgrade(&model));
+            glib::timeout_add_local_once(crate::calendar::WARM_AFTER, move || {
+                if let (Some(held), Some(model)) = (warming.upgrade(), warm_model.upgrade()) {
+                    if held.calendar.borrow().is_none() {
+                        crate::calendar::warm(&model);
+                    } else {
+                        // A Calendar window open by then makes the first look itself; the fills go on.
+                        crate::calendar::fill(&model);
+                    }
+                }
+            });
+            // Each account's auto-reply, for its notice, after the first looks.
+            let learning = Rc::downgrade(&model);
+            glib::timeout_add_local_once(crate::states::AUTO_REPLY_AFTER, move || {
+                if let Some(model) = learning.upgrade() {
+                    crate::states::learn_auto_replies(&model);
+                }
+            });
+            // Every contact's card, after the first looks; with the Contacts window open or not.
+            let filling = Rc::downgrade(&model);
+            glib::timeout_add_local_once(crate::contacts::FILL_AFTER, move || {
+                if let Some(model) = filling.upgrade() {
+                    crate::contacts::fill(&model);
+                }
+            });
+            // The system's address books and calendars chosen to sync into Proton, after the first looks, then on
+            // their pace.
+            crate::system_contacts::start(&model);
+            crate::system_calendars::start(&model);
+            window.show(model);
+        }
+        Err(problem) => {
+            let again = (window.clone(), Rc::clone(&held));
+            window.cannot_open(&problem, move || open_into_mail(again.0.clone(), Rc::clone(&again.1)));
+        }
+    });
 }
 
 /// Shows the Calendar window, opening it (and the core, the first time) if it is not open: one, raised when asked
