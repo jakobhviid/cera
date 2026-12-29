@@ -234,7 +234,10 @@ place that is gone falls back and says nothing about it: a folder, label or grou
 no longer open, gives the first place (Mail's Inbox, All Contacts) and an empty pane; a message no longer in that list
 (moved, deleted, or older than what the list loaded) leaves the pane empty, as any start does; a contact deleted or
 changed to another name or address is not shown, the list as it was. A message put back is not marked read by being
-shown again (it was left as it was), and a contact's card is shown from what the store holds, fetched only when the
+shown again (it was left as it was), and it is selected where the list shows it with the newest mail at the top, the
+list scrolled only as far as it takes to show it, so newer mail is in sight above it and mail coming in shows at the top
+(a start put it at the list's top, the newer mail out of sight above with no scroll bar to say so, and new mail did not
+show either; fixed 2026-12-29); and a contact's card is shown from what the store holds, fetched only when the
 person selects it. A contact is found again by its account, name and address, never by the store's own ID, which
 Proton's refresh numbers anew. The place is written a moment after it changes and when a window closes or Cera quits.
 The first start after an update, with nothing kept, opens at the Inbox, the week and All Contacts. Another Mail window

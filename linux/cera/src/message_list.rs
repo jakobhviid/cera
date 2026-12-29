@@ -62,6 +62,11 @@ struct Keyboard {
     held: Cell<bool>,
     /// The row to give the focus to once it comes back to the list.
     waiting: RefCell<Option<RowKey>>,
+    /// The placings of a row asked so far ([`place`]): one waiting for the list's layout is given up when another is
+    /// asked meanwhile.
+    placings: Cell<u64>,
+    /// A placing waits for the list's layout.
+    pending: Cell<bool>,
 }
 
 /// A conversation shown while its list is made anew (a filter changed, the rows drawn again): selected again in the
@@ -316,6 +321,8 @@ impl MessageList {
                             // A list at its top stays there as rows come in above the ones shown.
                             let at_top = view.vadjustment().is_none_or(|adjustment| adjustment.value() <= 0.0);
                             let focused = list_has_focus(&view);
+                            // Rows in at the top: a row selected now is shown once they are laid out ([`place`]).
+                            let fresh = at_top && !taken.changes.inserted.is_empty();
                             let moved = apply_keeping_selection(&store, &selection_after, taken);
                             if let (true, Some(at)) = (focused, moved) {
                                 // The row being read moved: the keyboard's focus goes with it.
@@ -330,11 +337,11 @@ impl MessageList {
                                 let at = (0..store.n_items())
                                     .find(|&at| store.item(at).and_downcast::<RowObject>().is_some_and(|object| key_of(&object.row()) == keep.key));
                                 match at {
-                                    Some(at) => select_at(&view, &keys_kept, at),
+                                    Some(at) => place(&view, &keys_kept, at, true, fresh),
                                     None => (keep.missing)(),
                                 }
                             }
-                            follow_now(&store, &view, &keys_kept, &following);
+                            follow_now(&store, &view, &keys_kept, &following, fresh);
                             if *told_after.borrow() != selected_rows(&selection_after).iter().map(key_of).collect::<Vec<_>>() {
                                 tell_after(&selection_after);
                             }
@@ -507,7 +514,7 @@ impl MessageList {
     /// Selects `key` once it is listed (again): a row an undo brought back.
     pub fn select_when_listed(&self, key: RowKey) {
         self.follow.replace(Some(Follow { next: key, leaving: Vec::new(), waited: 0, select: true }));
-        follow_now(&self.store, &self.view, &self.keyboard, &self.follow);
+        follow_now(&self.store, &self.view, &self.keyboard, &self.follow, false);
     }
 
     /// Selects the next (or previous) row, or the next unread one: from the last row selected going down, the first
@@ -806,13 +813,56 @@ fn list_has_focus(view: &gtk::ListView) -> bool {
 
 /// Selects the row at `at` alone and shows it; the keyboard's focus moves to it only if the keyboard is the list's
 /// ([`Keyboard`]), so keys pressed while reading keep reading.
-fn select_at(view: &gtk::ListView, keyboard: &Keyboard, at: u32) {
+fn select_at(view: &gtk::ListView, keyboard: &Rc<Keyboard>, at: u32) {
     place_at(view, keyboard, at, true);
 }
 
 /// Shows the row at `at`, selected alone if `select`, and gives it the keyboard's focus if the keyboard is the list's:
 /// at once, or, while a dialog, menu or toast has it for a moment, when it comes back.
-fn place_at(view: &gtk::ListView, keyboard: &Keyboard, at: u32, select: bool) {
+fn place_at(view: &gtk::ListView, keyboard: &Rc<Keyboard>, at: u32, select: bool) {
+    place(view, keyboard, at, select, false);
+}
+
+/// [`place_at`], once GTK knows where the row is: when `fresh` (rows just put in, not yet laid out) or the list is not
+/// on screen with its size yet, the row is selected at once, so the pane shows it, and shown after the next layout.
+/// GTK shows a row it has not sized yet by putting it at the top of the list: the window opening on the last list and
+/// message, the rows in and the message selected in one go, showed it at the top, the newer rows out of sight above it
+/// with no scroll bar to say so, and the list, not at its top, never showed new mail coming in above them either.
+fn place(view: &gtk::ListView, keyboard: &Rc<Keyboard>, at: u32, select: bool, fresh: bool) {
+    let asked = keyboard.placings.get().wrapping_add(1);
+    keyboard.placings.set(asked);
+    keyboard.pending.set(false);
+    if fresh || !laid_out(view) {
+        let Some(key) = key_in(view, at) else { return };
+        if select && let Some(model) = view.model() {
+            model.select_item(at, true);
+        }
+        // The keyboard's focus, if it comes back to the list meanwhile (a toast's Undo going), goes to this row.
+        if keyboard.held.get() {
+            keyboard.waiting.replace(Some(key));
+        }
+        keyboard.pending.set(true);
+        let keyboard = Rc::clone(keyboard);
+        // A frame's tick comes before its layout: the second tick on screen has had one.
+        let ticked = Cell::new(false);
+        view.add_tick_callback(move |view, _| {
+            if keyboard.placings.get() != asked {
+                return glib::ControlFlow::Break;
+            }
+            if !laid_out(view) || !ticked.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            // Where the row is now (rows may have come in meanwhile), if the person has not chosen another.
+            let at = view.model().and_then(|model| (0..model.n_items()).find(|&at| key_in(view, at) == Some(key)));
+            if let Some(at) = at
+                && (!select || view.model().is_some_and(|model| model.is_selected(at)))
+            {
+                place_at(view, &keyboard, at, select);
+            }
+            glib::ControlFlow::Break
+        });
+        return;
+    }
     let focus = view.root().and_then(|root| root.focus());
     let in_list = focus.as_ref().is_some_and(|focus| in_view(view, focus));
     let lent = focus.as_ref().is_some_and(lent_out);
@@ -829,6 +879,11 @@ fn place_at(view: &gtk::ListView, keyboard: &Keyboard, at: u32, select: bool) {
             keyboard.waiting.replace(key_in(view, at));
         }
     }
+}
+
+/// Whether the list is on screen with its size, so that GTK scrolls it as little as it needs.
+fn laid_out(view: &gtk::ListView) -> bool {
+    view.is_mapped() && view.height() > 0
 }
 
 /// Whether `focus` is the list or in it.
@@ -955,7 +1010,8 @@ fn follow_for(keys: &[RowKey], leaving: &[RowKey], after: cera_core::preferences
 }
 
 /// Selects the row a [`Follow`] waits for, once its time has come.
-fn follow_now(store: &gio::ListStore, view: &gtk::ListView, keyboard: &Keyboard, follow: &RefCell<Option<Follow>>) {
+/// `fresh`: the rows were just put in, at the list's top ([`place`]).
+fn follow_now(store: &gio::ListStore, view: &gtk::ListView, keyboard: &Rc<Keyboard>, follow: &RefCell<Option<Follow>>, fresh: bool) {
     let mut kept = follow.borrow_mut();
     let Some(waiting) = kept.as_mut() else { return };
     let keys: Vec<RowKey> =
@@ -967,7 +1023,7 @@ fn follow_now(store: &gio::ListStore, view: &gtk::ListView, keyboard: &Keyboard,
             let select = waiting.select;
             kept.take();
             drop(kept);
-            place_at(view, keyboard, at as u32, select);
+            place(view, keyboard, at as u32, select, fresh);
         }
         _ => {
             waiting.waited += 1;

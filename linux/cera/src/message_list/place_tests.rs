@@ -55,9 +55,14 @@ fn settle() {
 
 /// Runs the main loop until `done`, at most three seconds.
 fn settle_until(what: &str, done: impl Fn() -> bool) {
+    wait_until(what, Duration::from_secs(3), done);
+}
+
+/// Runs the main loop until `done`, at most `most`.
+fn wait_until(what: &str, most: Duration, done: impl Fn() -> bool) {
     let started = Instant::now();
     while !done() {
-        assert!(started.elapsed() < Duration::from_secs(3), "never: {what}");
+        assert!(started.elapsed() < most, "never: {what}");
         settle();
     }
     settle();
@@ -78,6 +83,14 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        let bench = Self::unshown();
+        bench.window.present();
+        settle_until("the list's rows are made", || bench.row_widget(ROWS).is_some());
+        bench
+    }
+
+    /// The bench with its window not yet shown: the list has no size, as the Mail window's while it opens.
+    fn unshown() -> Self {
         let store = gio::ListStore::new::<RowObject>();
         for id in (1..=ROWS).rev() {
             store.append(&RowObject::new(row(id)));
@@ -112,10 +125,7 @@ impl Bench {
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
         let window = adw::Window::builder().content(&toasts).default_width(700).default_height(700).build();
-        window.present();
-        let bench = Self { window, store, selection, view, follow: RefCell::default(), keyboard, pane, toasts };
-        settle_until("the list's rows are made", || bench.row_widget(ROWS).is_some());
-        bench
+        Self { window, store, selection, view, follow: RefCell::default(), keyboard, pane, toasts }
     }
 
     fn position(&self, id: u64) -> u32 {
@@ -184,9 +194,22 @@ impl Bench {
             asking: false,
             late: Vec::new(),
         };
+        // As the feed's handler does: a list at its top stays there, and a row selected as rows come in at the top is
+        // shown once they are laid out.
+        let at_top = self.top() <= 0.0;
+        let fresh = at_top && !taken.changes.inserted.is_empty();
         apply_keeping_selection(&self.store, &self.selection, taken);
-        follow_now(&self.store, &self.view, &self.keyboard, &self.follow);
-        settle();
+        if at_top {
+            self.view.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+        }
+        follow_now(&self.store, &self.view, &self.keyboard, &self.follow, fresh);
+        // A row placed after the layout: broadway with no browser lays out a frame about every second.
+        wait_until("the row placed", Duration::from_secs(6), || !self.keyboard.pending.get());
+    }
+
+    /// How far the list is scrolled down.
+    fn top(&self) -> f64 {
+        self.view.vadjustment().expect("scrolled").value()
     }
 
     fn selected(&self) -> Vec<u64> {
@@ -236,6 +259,63 @@ impl Drop for Bench {
         self.window.destroy();
         settle();
     }
+}
+
+/// The window opens on the last list and message (`MailWindow::restore_shown`), the row selected while the list has no
+/// size yet: the list still begins at its top, the newer rows above the row in sight, and new mail coming in shows at the
+/// top. GTK put the row at the top of the list it had not laid out, the newer rows out of sight above it, and the list,
+/// not at its top, kept new mail out of sight too (seen on the beta: the Inbox's count went up, the list's top stayed
+/// yesterday's).
+#[test]
+fn a_row_selected_before_the_list_is_shown_leaves_it_at_its_top() {
+    crate::gtk_test::run("a_row_selected_before_the_list_is_shown_leaves_it_at_its_top", || {
+        // The Mail window puts the list in place of its "Opening…" page, shown already, and selects the row before the
+        // list has had a frame (on screen, with no size); a notification's message may open a window not yet shown.
+        for shown in [true, false] {
+            let bench = Bench::unshown();
+            let content = bench.toasts.child();
+            if shown {
+                bench.toasts.set_child(Some(&gtk::Label::new(Some("Opening…"))));
+                bench.window.present();
+                settle();
+                bench.toasts.set_child(content.as_ref());
+            }
+            let restored = ROWS - 3;
+            bench.follow.replace(Some(Follow { next: key(restored), leaving: Vec::new(), waited: 0, select: true }));
+            follow_now(&bench.store, &bench.view, &bench.keyboard, &bench.follow, false);
+            assert_eq!(bench.selected(), [restored], "selected at once, so the pane shows it");
+            bench.window.present();
+            settle_until("the row's widget is made", || bench.row_widget(restored).is_some());
+            assert_eq!(bench.top(), 0.0, "the list begins at its top (shown: {shown})");
+            assert!(bench.row_widget(ROWS).is_some(), "the newer rows are in sight (shown: {shown})");
+            assert_eq!(bench.selected(), [restored]);
+
+            // New mail: a list at its top stays there.
+            bench.feed(Changes { inserted: vec![0], ..Changes::default() }, vec![(0, row(ROWS + 1))], ROWS as usize + 1);
+            settle_until("the new mail's row is made", || bench.row_widget(ROWS + 1).is_some());
+            assert_eq!(bench.top(), 0.0, "the new mail is in sight at the top");
+            assert_eq!(bench.selected(), [restored], "and the row being read stays selected");
+        }
+    });
+}
+
+/// The window opening on the last message waits for the list's first rows, and selects the message as they come in: the
+/// list on screen and at its top, the rows put in and the message selected in one go. The list stays at its top, the
+/// newer rows above the message in sight: GTK put a row it had not laid out yet at the top of the list.
+#[test]
+fn a_row_selected_as_rows_come_in_at_the_top_leaves_the_list_at_its_top() {
+    crate::gtk_test::run("a_row_selected_as_rows_come_in_at_the_top_leaves_the_list_at_its_top", || {
+        let bench = Bench::new();
+        assert_eq!(bench.top(), 0.0);
+        // Waiting for row 300, listed already, as `select_when_listed` waits for a row not listed yet.
+        bench.follow.replace(Some(Follow { next: key(ROWS), leaving: Vec::new(), waited: 0, select: true }));
+        let newer: Vec<(usize, FeedRow)> = (0..3).map(|at| (at, row(ROWS + 3 - at as u64))).collect();
+        bench.feed(Changes { inserted: vec![0, 1, 2], ..Changes::default() }, newer, ROWS as usize + 3);
+        settle_until("the row's widget is made", || bench.row_widget(ROWS).is_some());
+        assert_eq!(bench.selected(), [ROWS]);
+        assert_eq!(bench.top(), 0.0, "the list stays at its top");
+        assert!(bench.row_widget(ROWS + 3).is_some(), "the newer rows are in sight");
+    });
 }
 
 /// Archive, Trash, Spam, Delete and the moves by their keys (Ctrl+E, Delete, Ctrl+J), the list holding the keyboard:
