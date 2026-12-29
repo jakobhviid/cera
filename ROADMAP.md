@@ -271,12 +271,22 @@ maintainer says; each with where it is and how it shows):
   contact").
 - **A "(No Recipients)" draft shows "(R" in its avatar** (found by the Drafts package, 2026-12-29). To fix: a row with
   no person shows the generic person picture, never initials taken from a placeholder.
-- **The event popover's Add Proton Meet Link closes the popover** instead of waiting for the link and showing it
-  there (maintainer's report, 2026-12-29; DESIGN.md: "Add Proton Meet Link, in the form under title and place and in
-  the popover of an event the person organizes"). To fix: the popover stays, shows "Adding a Proton Meet link…", then
-  the link with Join and Remove Meet Link, as the form's group does (`calendar/meet.rs`).
-- **The event popover's Invite opens the form at its top**, not at the invitees (maintainer's report, 2026-12-29). To
-  fix: Invite opens the full form with the invitees' field in view and focused.
+- **An invitee cannot take an invitation off their calendar** (found by the Menus build, 2026-12-29). An event the
+  person did not organise has no Delete in its menu or popover, since only the organiser changes the event; Proton's
+  web app lets an invitee remove it from their own calendar. Decided (the orchestrator, 2026-12-29: as Proton does):
+  Remove from Calendar…, asking first, alone at the end of the event's menu and popover, one request as the web app's.
+- **A click on an event in the Day view showed only its tooltip** (found by the Launching build, 2026-12-29, with
+  synthetic input; the Month view opens the popover). To check with real input first, then fix if it holds.
+- **Event notifications' action does not run** (found by the Launching build, 2026-12-29): the session log held six
+  `action app.notification-event can't be activated due to parameter type mismatch (parameter type (sssxb), target
+  type NULL)` as an event arrived, so a click on an event's notification (or a tray item bound to it) does nothing.
+  To fix: the action registered with its parameter type, and a test that activates it.
+- **A contact's name crosses accounts in the merged Inbox, its picture does not** (found by Pictures, second round,
+  2026-12-29): a contact in John's account renames the sender on Jane's copies of the same mail, while Jane's rows keep
+  Proton's logo. Decided (the orchestrator, 2026-12-29, reversible): the picture follows the name, from the same
+  contact, so one person looks the same on every row; a store read alone, no request.
+- **A row's picture cached on bind may miss a store change** (found by Pictures, second round, 2026-12-29): the
+  Contacts list is fixed (rows redrawn as pictures are kept); the mail list, Go To and the people's lists to check.
 - **Making and managing events, a modern overhaul (the maintainer, 2026-12-29: "for a bit later, not this wave, but
   the next").** The whole experience of creating, editing and managing events (the popover, the quick form, the full
   form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
@@ -286,15 +296,6 @@ maintainer says; each with where it is and how it shows):
   decisions there (the popover read first, an inspector beside the grid, one card to create, what the sentence may
   say, invitees' busy times, a colour per event) before packages E1 to E6; E1 (Proton parity in today's form) needs
   none.
-- **Preferences' pages in the order a person looks for them (SETTLED, maintainer, 2026-12-29).** Who, then the
-  app as a whole, then each app in the windows' order, then trust, then the advanced: **Accounts, General,
-  Appearance, Notifications, Mail, Calendar, Contacts, Privacy and Security, Shortcuts Outside Cera, AI Agents**,
-  with a little space between those groups in the sidebar, as GNOME's Settings has. Appearance and Notifications,
-  which nearly everyone changes, move above the apps' pages. A new **Contacts** page holds Contacts from the System
-  (today on Accounts) and is where Preferences opens from the Contacts window. The Accounts page holds the accounts
-  and Add Account… alone: each account's **Blocked Senders** moves to that account's own page (behind its arrow), as
-  the list is the account's at Proton, rather than one section per account on the overview. Go To's setting rows,
-  DESIGN.md's Preferences table and the Mac's Settings order follow.
 - **A message is marked read as it is passed over.** Done (Settings frame, V3): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays), and each message is read once its body has shown for the delay. Checked on the VM (2026-12-29): a message
@@ -323,28 +324,16 @@ Each package is gated and merged alone; a beta after each wave.
   - *Settings frame* (Opus): a calendar's own settings by kind, Preferences from any window, and the Style
     choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
-- **Wave 2** (2 agents):
-  - *Viewer V2 and V3, memory and read state, with mark read after a delay* (the viewer's agent).
-  - *Loose ends of wave 1* (Sonnet, built): the account label told to every window, Go To's learning forgotten everywhere,
-    a subscription's Owner row, the sender's picture in Go To's rows and card read with no question, two calendars of
-    one name told apart, the SDK's contacts watcher guarded, each account's icon fill on its own.
-    `pictures.rs`, `goto.rs`, `preferences/account.rs`, `calendar/properties.rs`, `site_icons.rs`, `cera_core::goto`.
-  - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
-    `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
-  - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
-- *Launching, then the event popover* (Opus, now): Mail opening after Calendar or Contacts (severe), then Add
-    Proton Meet Link staying in the popover and Invite opening the form at the invitees. `application.rs`,
-    `linux/packaging/*.desktop`, `calendar/meet.rs`, the event popover. (The event's right click goes with Menus.)
-  - *Pictures, second round* (Opus, next): contact photos kept as web addresses, through Proton's image proxy; the
-    viewer's person popover reading only what is kept; the icon fill's entry cleared on every way out.
-    `cera_core::contacts`, `pictures.rs`, `senders.rs`, `site_icons.rs`, the popover's picture call.
-  - *Preferences' order* (Sonnet, once Vivid colours has merged, which works on Appearance): the pages' order, the
-    Contacts page, Blocked Senders on each account's page. `preferences.rs` and its pages, `cera_core::settings_rows`.
+- **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order and Menus are
+  merged):
+  - *Pictures, second round* (Opus, built, its gate being fixed): web-app photos read (the escaped comma), pictures on
+    the web asked as written, rows redrawn, the popover reading only what is kept, the icon fill's guard.
+  - *Calendar loose ends* (Sonnet): an invitee's Remove from Calendar…, the event notifications' action, the Day
+    view's click checked with real input. `calendar/`, the event menu and popover, `notifications.rs`.
   - *Add to an existing contact* (Sonnet, after Pictures, second round, which works on the person popover): Add to
-    Existing Contact… in the person popover, the card and Go To's person level. `person_popover.rs`,
+    Existing Contact… in the person popover, the card and Go To's person level; a contact's picture following its
+    name across accounts, and the rows' pictures redrawn on a store change. `person_popover.rs`, `pictures.rs`,
     `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
-  - *Menus* (Opus, built): Go To's Return on the rows of the text typed, the one order and every right click by the
-    settled rule, an event's right click. `cera_core::commands`, `cera_core::one_list`, the menus' builders.
 - **Wave 3** (2 agents):
   - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
     menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).
@@ -902,7 +891,7 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 | 5B | **Drag and drop, Calendar and Contacts** | Built (2026-12-28, checked on the VM with the lab accounts): an event onto another account's calendar and cards onto another account's heading or group copied (never moved; Shift refused with the reason), the contact copy one request for up to ten cards as the web app's import, from the store, the event a plain make there, both undone; Calendar's spring over ‹ ›, the view control, the mini month and the grid's side (again each second held), also from a card dragged out of Contacts, and a move let go off the grid lands nowhere; Ctrl copies; text from another app on the grid makes an event; an event dragged into a composer adds its details and attaches its `.ics`; `.vcf` dropped on an account heading or group; files refused while they hover with the reason; drops announced; a card dragged from Contacts drawn with the first name and a count. Left: the Mac (M3); to try live: the announcements with a screen reader, `.vcf` onto a group on a paid plan (the lab accounts are free), an event dragged out of the grid into a composer (the VM's synthetic drag cannot cross windows: tested in code), a mini-month day's spring; Calendar's own grid drag still draws a ghost rather than a card, so its refusal shows in the calendar row's tooltip and a toast | `calendar/drag.rs`, `calendar/views.rs`, `contacts/drops.rs`, `contacts/mod.rs`, `drag.rs`, `composer/mod.rs`, core `drag.rs` and `contacts/transfer.rs`, `tests/core/guard.rs` | none | yes | Sonnet |
 | 5C | **Keys and accessibility** | Built on GNOME (2026-12-28): no single-letter key, held by tests and `shortcuts-check.py --check` (in the gate); docs/shortcuts.md against the code, each key bound or marked not built (Escape clears Mail's selection, Calendar's Import… Ctrl+O and Next and Previous View, Ctrl+KP_Enter written down); the keys follow the keyboard's layout, read from GDK on GNOME and Plasma alike, with a Danish map (`cera_core::keymap`, docs/shortcuts.md, 7); the Calendar grid named for a screen reader, with GTK tests; the shortcuts dialog's missing lines (Go To, Preferences, the views, the composer's lists). Checked on the GNOME and Plasma VMs with Danish set. Left: heard with Orca; the keys still not built (Find in Message, Find Next and Previous, Redo outside text, Open in New Window, Get Info); a composer open across a switch of layout keeps its keys until opened again; the dialog shows Page_Down and Page_Up as GTK names them; the Mac | `commands.rs`, `*_commands.rs`, `goto.rs`, `calendar/canvas.rs`, `tools/shortcuts-check.py`, `docs/shortcuts.md` | none | yes (Danish layout on both VMs) | Opus for the Danish map; Nano for the shortcuts check |
 | 5D | **The system's calendar** | Built on GNOME (2026-12-28; checked on the GNOME VM with lab account A, a Dev build: a lab event made, changed and deleted reached the top bar's clock within seconds, Cancel leaves it off, turning off removed the copies and their sources): the core's mirror (`calendar/mirror.rs`, behind the `SystemCalendar` trait), from the store only, with the guards and its budget test at 0; the EDS adapter (`eds.rs`: one read-only ICS file per chosen calendar, a `local` source pointed at it through `Sources5`); Preferences, Calendar, System Calendar (`preferences/system.rs`), the questions as a notification and Remove…. **Left: Plasma.** The seam is `SystemCalendar`: an Akonadi adapter beside `eds.rs` gives each chosen calendar an `akonadi_ical_resource` pointed at the same ICS file, read-only (through Akonadi's D-Bus, `org.freedesktop.Akonadi.AgentManager.createAgentInstance`, then the resource's settings: its path, read-only, its name), removes the instance on `clear`, and finds its own by the instances' names; the Plasma clock's Calendar plugin then needs the PIM events plugin on and the calendar ticked, which Cera cannot do, so the setting would say so. Unverified: whether a resource made over D-Bus shows in the clock with no restart, and the Flatpak names it needs (`org.freedesktop.Akonadi.*` on the session bus). **Left: the Mac** (EventKit, M3); the Flatpak build live (`--talk-name=org.gnome.evolution.dataserver.Sources5`, unchecked in a sandbox). | `linux/cera-linux/src/eds.rs`, `linux/cera/src/preferences/system.rs`, `linux/cera/src/system_calendar.rs`, core `calendar/mirror.rs` | none | yes (GNOME's top bar); Plasma later | Opus (concurrency, the guards of ARCHITECTURE.md "The system's calendars and contacts") |
-| 5E | **Contacts into Proton from the system's** | Built on GNOME and checked on the GNOME VM with lab account A (2026-12-28): Evolution Data Server's address books synced one way into one account each, opt-in in Preferences, Accounts, Contacts from the System (`preferences/system.rs`, its own group), the system's book the truth; the guards of ARCHITECTURE.md, "Contacts in from the system", each tested against the fake Proton (`tests/core/system_contacts.rs`): Cera's mark and `Overwrite` by UID (nothing made twice, nothing of Proton's own touched), an empty or unreadable book stops the run, more than five deletions asked first, every deletion backed up first to `system-contacts/backups`, a change in Proton kept as a conflict with Use This Computer's and Keep Proton's, the record lost only adding; at the web app's counts (`guard.rs`: 120 contacts 12 requests, a change 2, deletions 1, nothing again; live the same). Left: a local book's pictures (EDS keeps them as `file:` URIs, left out now: to inline, shrunk as the web app's 180 pixels, in the GNOME app with GdkPixbuf); following the book's changes as they happen (EDS's book view signals) instead of every 15 minutes; KDE Plasma's Akonadi; the Mac's Contacts framework (iCloud's contacts) through `cera-bridge` with the same core. Calendars from the system are built beside it (the list above, 2) | new `linux/cera-linux/src/eds_contacts.rs`, core `contacts/sync.rs`, `preferences/system.rs`, new `linux/cera/src/system_contacts.rs` | none | yes | Opus |
+| 5E | **Contacts into Proton from the system's** | Built on GNOME and checked on the GNOME VM with lab account A (2026-12-28): Evolution Data Server's address books synced one way into one account each, opt-in in Preferences, Contacts, Contacts from the System (`preferences/system.rs`, its own group), the system's book the truth; the guards of ARCHITECTURE.md, "Contacts in from the system", each tested against the fake Proton (`tests/core/system_contacts.rs`): Cera's mark and `Overwrite` by UID (nothing made twice, nothing of Proton's own touched), an empty or unreadable book stops the run, more than five deletions asked first, every deletion backed up first to `system-contacts/backups`, a change in Proton kept as a conflict with Use This Computer's and Keep Proton's, the record lost only adding; at the web app's counts (`guard.rs`: 120 contacts 12 requests, a change 2, deletions 1, nothing again; live the same). Left: a local book's pictures (EDS keeps them as `file:` URIs, left out now: to inline, shrunk as the web app's 180 pixels, in the GNOME app with GdkPixbuf); following the book's changes as they happen (EDS's book view signals) instead of every 15 minutes; KDE Plasma's Akonadi; the Mac's Contacts framework (iCloud's contacts) through `cera-bridge` with the same core. Calendars from the system are built beside it (the list above, 2) | new `linux/cera-linux/src/eds_contacts.rs`, core `contacts/sync.rs`, `preferences/system.rs`, new `linux/cera/src/system_contacts.rs` | none | yes | Opus |
 
 **Left of the local CalDAV and CardDAV server** (built on GNOME, ARCHITECTURE.md, "The local CalDAV and CardDAV
 server"): Apple Calendar and Apple Contacts as clients (the maintainer tests them with the Mac in view and reports, 2026-12-29; also possible from a shared macOS VM through an SSH tunnel to a Linux Cera's port), with three gaps expected: Calendar.app sends guests for the server to invite (RFC 6638 scheduling), which Cera refuses over DAV; Contacts.app keeps a group as a card of its own (`X-ADDRESSBOOKSERVER-KIND:group`), which Cera refuses; and whether macOS still accepts a plain `http` account on `localhost` (the Advanced setup); a look with Thunderbird, Evolution and DAVx5 themselves on the GNOME VM with a lab account (tested so far
@@ -1584,6 +1573,8 @@ Each passes alone and has failed in a gate while other agents built on the machi
   gate (2026-12-29) and passed on every rerun and alone.
 - `contacts::the_persons_own_picture_is_their_own_contacts` (core): failed once in a gate (2026-12-29) and passed
   alone.
+- `finding::the_suggestions_find_mail_already_on_this_computer` (core): failed once in a gate under load
+  (2026-12-29) and passed on the rerun.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): not looked at.
 
 ## To decide with the maintainer
