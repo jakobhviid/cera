@@ -262,11 +262,8 @@ maintainer says; each with where it is and how it shows):
      background of their own included (today those always follow the window). It is the Standard choice of the
      message background switch (Standard, Light, Dark) in Preferences, Mail: "Light" there means every message
      light. Built with that switch (wave 3, the viewer's agent).
-  2. *Colours:* calendars' and events' colours drawn vivid rather than soft: today an event is a 22% tint of its
-     calendar's colour with a 3-pixel edge (`linux/cera/src/calendar/style.rs`), which reads dim on the dark
-     window. A choice in Preferences, Appearance, **Colours: Soft, Vivid**: Vivid fills an event with its
-     calendar's colour and sets its text white or black, whichever reads (the check mark's rule already there), in
-     both styles; labels' chips and the sidebar's dots follow. Every text still meets WCAG AA on its fill.
+  2. *Colours:* **done on GNOME** (package Vivid colours): Preferences, Appearance, Colours, Soft or Vivid, in
+     DESIGN.md, "The calendar's colours". Left: the Mac's (M3).
 - **One message of a conversation cannot be moved to Trash, only the whole conversation** (maintainer's report,
   2026-12-29). A message's own "…" menu holds the message tools (Show Headers, Show Original, Save as File…,
   Print…; DESIGN.md, "A message's own tools"), and the keys, the conversation's menu and Go To act on the

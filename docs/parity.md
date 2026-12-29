@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 181 | 0 |
+| Built | 182 | 0 |
 | Partly | 41 | 0 |
-| Designed | 18 | 203 |
+| Designed | 18 | 204 |
 | Not built | 4 | 35 |
 | N/A | 9 | 15 |
 
-Of the 253 rows, 196 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 254 rows, 197 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -124,6 +124,7 @@ Of the 253 rows, 196 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | App icon choice: a ground (Ivory, Ink or Red) for the light style and for the dark, the dot red or violet, and on Linux the frame (GNOME's objects or the rounded square), for Mail, Calendar and Contacts at once | Built | Designed | on purpose: Preferences, Appearance on GNOME (App Icon in the Light Style, App Icon in the Dark Style, Seal Wax and Frame, found by Go To), through the three launcher entries' `Icon` (Mail's, Calendar's and Contacts', each a copy of its drawing of the look in the data folder, written again when the desktop's style turns; maintainer, 2026-12-28), shown by the windows (each its launcher's), About and the sign-in page at once, by the dash and the app grid when Cera starts again (checked on the GNOME VM); hidden in the Flatpak, whose exported entries a sandbox cannot change (Appearance then holds Style alone), Ivory's three icons shipped; Settings, General on the Mac, each of the three apps' Dock icon while it runs, the rounded square only, as Apple's design holds it; the default Ivory with a red dot in both styles on both platforms (maintainer, 2026-12-29; DESIGN.md, "The icon") |
 | The Dev build's own icon: the same looks with a blue dot | Built | Not built | on purpose: a build run from the checkout (`dev.hviid.Cera.Dev`) draws every look with a blue dot, whichever wax is chosen, so it is never taken for the release (`draw.py`, six `dev.hviid.Cera.Dev*.svg` for each launcher); the Mac's Dev build (`AppIconDev.icon`) with the Mac app |
 | Style: Follow System, Light or Dark, whatever the desktop says | Built | Designed | not yet: the Mac (M3), the app's appearance; on GNOME Preferences, Appearance, Style, three small pictures of a window (maintainer, 2026-12-29), libadwaita's colour scheme for every window at once and at start before the first window, found by Go To; shown in a Flatpak too; a message's Standard background follows the style shown |
+| Colours: Soft or Vivid, for calendars' events and labels' chips: Soft a light tint with an edge, Vivid the colour itself with white or black text, whichever reads, at AA | Built | Designed | not yet: the Mac (M3: the same rule, `cera_core::colours`); on GNOME Preferences, Appearance, Colours, two small pictures of events (maintainer, 2026-12-29), Soft by default, every open window rewritten at once, found by Go To ("colours", "vivid", "bright colours"); an unanswered invitation keeps its hatching, a declined event is outlined, not faded, so text never drops under AA |
 | Window at Launch: Mail, Calendar or Contacts opens when Cera starts with none asked for | Built | Designed | not yet: the Mac (M3); on GNOME Preferences, General, Launch (Cera's own); the windows open at quit come back first and Window at Launch decides only when none was open; a start at login opens none and starting Cera again raises the window last used |
 | An account's plan (Free or Paid) and storage used, read-only | Built | Designed | not yet: the Mac (M3); on GNOME the account's page, Plan and Storage, from the SDK's store with no request (`cera_core::plan`); the plan's name would be a request of Proton's payments service, so it says Free or Paid |
 | Top bar icon choice (Colour Icon: Mail's Ivory letter in colour, or the bar's own colour) | Built | N/A | on purpose: in Preferences, General beside Show in Top Bar on GNOME (not Appearance); on the Mac the menu bar item's template icon follows the system. In Plasma 6.8's panel its colours stay on Breeze and Breeze Dark, the switch changing the icon at once (2026-12-29) |

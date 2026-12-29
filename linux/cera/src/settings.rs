@@ -51,6 +51,9 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     crate::mcp::settings_changed(&before, &after);
     crate::avatars::settings_changed(&before, &after);
     crate::site_icons::settings_changed(&before, &after);
+    if before.colours != after.colours {
+        crate::calendar::colours_changed(after.colours);
+    }
     if before.calendar_hours != after.calendar_hours
         && let Some(calendar) = crate::calendar::open_window()
     {

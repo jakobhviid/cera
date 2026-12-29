@@ -125,6 +125,29 @@ impl Style {
     }
 }
 
+/// How calendars' and labels' colours are drawn (Preferences, Appearance: Colours). Soft, the default, is a light tint
+/// of the colour with a strong edge; Vivid fills with the colour itself and sets its text white or black, whichever
+/// reads (`cera_core::colours`). Every open window follows a change at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Colours {
+    #[default]
+    Soft,
+    Vivid,
+}
+
+impl Colours {
+    pub const ALL: [Colours; 2] = [Colours::Soft, Colours::Vivid];
+
+    /// Its words in Preferences.
+    pub fn title(self) -> &'static str {
+        match self {
+            Colours::Soft => "Soft",
+            Colours::Vivid => "Vivid",
+        }
+    }
+}
+
 /// What the conversation's Reply button does (DESIGN.md, "Composing"). The keys never change with it: Ctrl+R or ⌘R is
 /// Reply and Ctrl+Shift+R or ⇧⌘R Reply All, always.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +358,9 @@ pub struct Preferences {
     /// Follow System, Light or Dark (Preferences, Appearance: Style).
     #[serde(default)]
     pub style: Style,
+    /// Calendars' and labels' colours soft or vivid (Preferences, Appearance: Colours).
+    #[serde(default)]
+    pub colours: Colours,
     /// Bodies take the dark style's colours when the system is dark (Mail's "Use Dark Backgrounds for Messages");
     /// off (the default), every body keeps its own light colours, and a message's own switch shows just that one dark
     /// (and, with this on, light).
@@ -453,6 +479,7 @@ impl Default for Preferences {
             after_move: AfterMove::default(),
             mark_read: MarkRead::default(),
             style: Style::default(),
+            colours: Colours::default(),
             dark_backgrounds: false,
             default_reply: DefaultReply::default(),
             reply_in_window: false,
@@ -502,6 +529,7 @@ impl Preferences {
             after_move: field(&kept, "afterMove", defaults.after_move),
             mark_read: field(&kept, "markRead", defaults.mark_read),
             style: field(&kept, "style", defaults.style),
+            colours: field(&kept, "colours", defaults.colours),
             dark_backgrounds: field(&kept, "darkBackgrounds", defaults.dark_backgrounds),
             default_reply: field(&kept, "defaultReply", defaults.default_reply),
             reply_in_window: field(&kept, "replyInWindow", defaults.reply_in_window),
@@ -647,6 +675,7 @@ mod tests {
             after_move: AfterMove::List,
             mark_read: MarkRead::Manually,
             style: Style::Dark,
+            colours: Colours::Vivid,
             dark_backgrounds: true,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
@@ -767,6 +796,21 @@ mod tests {
         assert_eq!(read("follow-system"), Style::FollowSystem);
         assert_eq!(read("sepia"), Style::FollowSystem);
         assert_eq!(Style::ALL.map(Style::title), ["Follow System", "Light", "Dark"]);
+    }
+
+    #[test]
+    fn colours_are_soft_until_vivid_is_chosen_and_a_bad_one_is_soft() {
+        assert_eq!(Preferences::default().colours, Colours::Soft);
+        let read = |kept: &str| Preferences::from_json(format!(r#"{{"colours": "{kept}"}}"#).as_bytes()).colours;
+        assert_eq!(read("vivid"), Colours::Vivid);
+        assert_eq!(read("soft"), Colours::Soft);
+        assert_eq!(read("neon"), Colours::Soft);
+        assert_eq!(Colours::ALL.map(Colours::title), ["Soft", "Vivid"]);
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        Preferences { colours: Colours::Vivid, ..Preferences::default() }.save(&path).expect("kept");
+        assert!(std::fs::read_to_string(&path).expect("the file").contains("\"colours\": \"vivid\""));
+        assert_eq!(Preferences::load(&path).colours, Colours::Vivid);
     }
 
     #[test]

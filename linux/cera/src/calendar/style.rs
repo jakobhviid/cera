@@ -1,56 +1,93 @@
-//! Calendars' colours as styles (DESIGN.md, principle 1: Proton's colours only as data): each colour a class of its
-//! own, made once, for an event's light fill and strong edge, an unanswered invitation's hatching and outline, the
-//! sidebar's check and the agenda's dot. The text stays the theme's, over a fill light enough in both styles, so its
-//! contrast is the window's own; the check's mark is white or black, whichever reads on the colour.
+//! Calendars' and labels' colours as styles (DESIGN.md, principle 1: Proton's colours only as data): each colour a class
+//! of its own, made once, for an event's fill and edge, an unanswered invitation's hatching and outline, the sidebar's
+//! check, the agenda's dot and a label's chip in a message list. Preferences' Colours chooses how they are drawn
+//! (`cera_core::preferences::Colours`):
+//!
+//! - **Soft** (the default): an event is a light tint of its colour with a strong edge, and its text is the theme's.
+//!   A chip's name is in the label's colour on a quiet pill.
+//! - **Vivid**: an event is filled with the colour and its text white or black, whichever reads (`cera_core::colours`,
+//!   at least 4.58:1 on any colour, the hovered fill too); a chip is a pill of the label's colour with the same text.
+//!   An unanswered invitation keeps its hatching, outlined heavier, and a declined event is outlined with the theme's
+//!   text, since a faded fill would drop its text under AA.
+//!
+//! A change of the choice rewrites every colour's styles, so every window shows it at once.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
+
+use cera_core::colours::{self, Fill};
+use cera_core::preferences::Colours;
 
 thread_local! {
-    static MADE: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// Each colour's provider, by its six digits.
+    static MADE: RefCell<HashMap<String, gtk::CssProvider>> = RefCell::new(HashMap::new());
 }
 
 /// `#rrggbb` as six lowercase digits, or Proton's default blue for anything else.
 fn digits(colour: &str) -> String {
-    let hex = colour.trim().trim_start_matches('#').to_ascii_lowercase();
-    if hex.len() == 6 && hex.chars().all(|digit| digit.is_ascii_hexdigit()) { hex } else { "273eb2".to_owned() }
+    colours::hex(colours::parse(colour).unwrap_or(colours::DEFAULT)).trim_start_matches('#').to_owned()
 }
 
-/// Whether black reads better than white on the colour (its relative luminance, WCAG's).
-fn light(hex: &str) -> bool {
-    let channel = |at: usize| {
-        let value = f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0)) / 255.0;
-        if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
-    };
-    let luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
-    // Contrast with white (1.05 / (L + 0.05)) against with black ((L + 0.05) / 0.05).
-    (luminance + 0.05) / 0.05 > 1.05 / (luminance + 0.05)
-}
-
-/// The class for `colour`, its styles made the first time.
-pub fn class(colour: &str) -> String {
-    let hex = digits(colour);
-    let name = format!("cera-cal-{hex}");
-    let made = MADE.with(|made| !made.borrow_mut().insert(hex.clone()));
-    if !made {
-        let mark = if light(&hex) { "black" } else { "white" };
-        let css = format!(
+/// The styles of the class named `name` for the colour `hex` (six digits), drawn `how`.
+fn css(name: &str, hex: &str, how: Colours) -> String {
+    let fill = Fill::of(hex);
+    let (text, edge, hover, light) = (fill.text.css(), colours::hex(fill.edge), colours::hex(fill.hover), colours::hex(fill.fill));
+    let hatch = format!(
+        "repeating-linear-gradient(135deg, alpha(#{hex}, {h}) 0px, alpha(#{hex}, {h}) 3px, transparent 3px, transparent 7px)",
+        h = colours::HATCH
+    );
+    let events = match how {
+        Colours::Soft => format!(
             ".{name}.cera-event {{ background-color: alpha(#{hex}, 0.22); border-left: 3px solid #{hex}; }}
              .{name}.cera-event:hover {{ background-color: alpha(#{hex}, 0.32); }}
              .{name}.cera-event.invited {{ background-color: transparent; border: 1px solid #{hex}; border-left-width: 3px;
-               background-image: repeating-linear-gradient(135deg, alpha(#{hex}, 0.3) 0px, alpha(#{hex}, 0.3) 3px,
-               transparent 3px, transparent 7px); }}
-             .{name}.cera-dot {{ background-color: #{hex}; }}
-             checkbutton.{name} check {{ border-color: #{hex}; }}
-             checkbutton.{name} check:checked {{ background-color: #{hex}; color: {mark}; }}"
-        );
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&css);
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+               background-image: {hatch}; }}
+             .{name}.cera-chip {{ color: #{hex}; }}"
+        ),
+        Colours::Vivid => format!(
+            ".{name}.cera-event {{ background-color: {light}; color: {text}; border-left: 3px solid {edge}; }}
+             .{name}.cera-event:hover {{ background-color: {hover}; }}
+             .{name}.cera-event .cera-event-time {{ opacity: 1; }}
+             .{name}.cera-event.invited, .{name}.cera-event.declined {{ background-color: transparent; color: @window_fg_color;
+               border: 2px solid {light}; border-left-width: 4px; }}
+             .{name}.cera-event.invited {{ background-image: {hatch}; }}
+             .{name}.cera-event.declined {{ opacity: 1; border-width: 1px; border-left-width: 4px; }}
+             .{name}.cera-event.invited:hover, .{name}.cera-event.declined:hover {{ background-color: alpha({light}, 0.14); }}
+             .{name}.cera-chip {{ background-color: {light}; color: {text}; }}"
+        ),
+    };
+    format!(
+        "{events}
+         .{name}.cera-dot {{ background-color: #{hex}; }}
+         checkbutton.{name} check {{ border-color: #{hex}; }}
+         checkbutton.{name} check:checked {{ background-color: #{hex}; color: {text}; }}"
+    )
+}
+
+/// The class for `colour`, its styles made the first time (in the choice kept).
+pub fn class(colour: &str) -> String {
+    let hex = digits(colour);
+    let name = format!("cera-cal-{hex}");
+    MADE.with(|made| {
+        if !made.borrow().contains_key(&hex) {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(&css(&name, &hex, crate::settings::get().colours));
+            if let Some(display) = gtk::gdk::Display::default() {
+                gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+            made.borrow_mut().insert(hex, provider);
         }
-    }
+    });
     name
+}
+
+/// The choice of Colours changed: every colour's styles are written again, and every window shows it at once.
+pub fn colours_changed(how: Colours) {
+    MADE.with(|made| {
+        for (hex, provider) in made.borrow().iter() {
+            provider.load_from_string(&css(&format!("cera-cal-{hex}"), hex, how));
+        }
+    });
 }
 
 /// The Calendar window's styles beyond the colours'.
@@ -103,3 +140,37 @@ entry.cera-new-title { min-height: 40px; font-size: 1.2em; font-weight: 600; }
 .cera-hint { opacity: 0.5; }
 button.cera-action { font-weight: normal; color: @accent_color; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Soft is the tint with the strong edge and the label's colour as text; no fill of the colour itself.
+    #[test]
+    fn soft_is_a_tint_with_an_edge() {
+        let css = css("cera-cal-273eb2", "273eb2", Colours::Soft);
+        assert!(css.contains("background-color: alpha(#273eb2, 0.22)") && css.contains("border-left: 3px solid #273eb2"), "{css}");
+        assert!(css.contains(".cera-cal-273eb2.cera-chip { color: #273eb2; }"), "{css}");
+    }
+
+    /// Vivid fills with the colour and sets the text white on a dark colour and black on a light one, the chip too;
+    /// the invitation keeps its hatching and a declined event is outlined, never faded.
+    #[test]
+    fn vivid_fills_with_the_colour_and_picks_the_text() {
+        let dark = css("cera-cal-273eb2", "273eb2", Colours::Vivid);
+        assert!(dark.contains(".cera-cal-273eb2.cera-event { background-color: #273eb2; color: white;"), "{dark}");
+        assert!(dark.contains(".cera-cal-273eb2.cera-chip { background-color: #273eb2; color: white; }"), "{dark}");
+        let light = css("cera-cal-f78400", "f78400", Colours::Vivid);
+        assert!(light.contains(".cera-cal-f78400.cera-event { background-color: #f78400; color: black;"), "{light}");
+        assert!(dark.contains("repeating-linear-gradient"), "the invitation is hatched in Vivid too");
+        assert!(dark.contains("cera-event.declined") && dark.contains("opacity: 1"), "a declined event is outlined, not faded: {dark}");
+        assert!(dark.contains(".cera-event-time { opacity: 1; }"), "the time is never faded under the fill");
+    }
+
+    /// Anything that is not `#rrggbb` is Proton's default blue.
+    #[test]
+    fn a_bad_colour_takes_protons_blue() {
+        assert_eq!(digits("blue"), "273eb2");
+        assert_eq!(digits("#A1B2C3"), "a1b2c3");
+    }
+}

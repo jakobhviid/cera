@@ -286,16 +286,14 @@ pub fn set_density(row: &gtk::Overlay, density: Density) {
     show_chips(&parts, density);
 }
 
-/// A label's chip: its name in its colour on a quiet pill, or "+N" for the labels left out.
+/// A label's chip: its name in its colour on a quiet pill, or filled with its colour when Colours is Vivid
+/// (`calendar::style`); "+N" for the labels left out.
 fn chip(text: &str, colour: Option<&str>) -> gtk::Label {
     let chip = gtk::Label::builder().label(text).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(16).build();
     chip.add_css_class("cera-chip");
     chip.add_css_class("caption");
-    if let Some(colour) = colour.and_then(|hex| gtk::gdk::RGBA::parse(hex).ok()) {
-        let channel = |value: f32| (value * 65535.0) as u16;
-        let attributes = gtk::pango::AttrList::new();
-        attributes.insert(gtk::pango::AttrColor::new_foreground(channel(colour.red()), channel(colour.green()), channel(colour.blue())));
-        chip.set_attributes(Some(&attributes));
+    if let Some(colour) = colour {
+        chip.add_css_class(&crate::calendar::colour_class(colour));
     }
     chip
 }

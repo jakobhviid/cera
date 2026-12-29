@@ -1401,6 +1401,28 @@ dragging mail in.
   on a desktop-width window, the bottom bar kept for narrow widths.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
+- **The calendar's colours (built 2026-12-29, maintainer, 2026-12-29: "both"):** Preferences, Appearance, **Colours**
+  draws a calendar's colour Soft or Vivid, in both styles, and a label's with it. **Soft** (the default) is a 22% tint
+  of the colour with a 3 point edge in it (32% when hovered) and the theme's text, which reads dim on the dark window.
+  **Vivid** fills an event with the colour itself, with a 3 point edge 25% darker, its title and time in white or black,
+  whichever has the higher WCAG contrast on it (the check mark's rule; `cera_core::colours`), and a hovered event a
+  step (12%) *away* from its text, so it only gains contrast. **Every text meets AA (4.5:1):** white and black meet at a
+  fill of relative luminance 0.179 with 4.58:1 each, so on any colour the better one is never under that, and no
+  colour needs a lighter or darker fill to carry its text (tested over the whole sRGB cube, and Proton's twenty); the
+  time is drawn at full opacity, never faded, since a faded word would not keep it. An **unanswered invitation** keeps
+  its hatching (30% of the colour) with a heavier outline (2 points, 4 on the edge) and the theme's text, which the
+  hatching leaves above AA; a **declined event** (Show Declined Events) is outlined with a strikethrough and the
+  theme's text, not faded, since fading a fill drops its text under AA. A **label's chip** in a message list is the
+  name in the label's colour on a quiet pill in Soft, and a pill of the colour with white or black text in Vivid. What
+  was solid stays: the agenda's dot, the sidebar's check mark and its labels' dots, the mini month and the year's
+  heat (the accent's, never a calendar's colour). Proton's colours stay data: Cera only chooses the text on them. The
+  choice is Cera's own and the Mac's to build the same way (M3). *Looked at (source read 2026-12-29):* Proton's
+  web calendar fills an event with the colour and always white text, with an edge 5% darker; an unanswered invitation is
+  outlined and hatched on the window's ground, and a declined or cancelled one is outlined on the window's ground with
+  the theme's text, struck through. GNOME Calendar fills an event with the calendar's colour and sets its text light or
+  dark by a fixed intensity threshold of the colour (`gcal-event-widget.c`), not a contrast. Taken: Proton's fill with a
+  darker edge, its outlined declined and hatched unanswered events, and GNOME Calendar's choice of white or black text by
+  the colour, by WCAG contrast instead (Proton's always-white fails on its light colours).
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
   second ruler, headed by both zones' names; a now-line; the hours outside the day the person keeps tinted (Day Starts
   and Day Ends, Cera's own: Proton's web calendar keeps no working hours). **Built on GNOME (2026-12-27):** the
@@ -2709,7 +2731,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Website Icons (Sender Pictures; on by default, the maintainer's decision, 2026-12-29; off asks no website and removes what was kept; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
-| Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
+| Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · Colours (Soft, Vivid; Cera's own, Soft; maintainer, 2026-12-29: "both") · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |
 
@@ -2759,7 +2781,10 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Settings and apps (Text Editor's style switcher) offer it: Follow System is a light window with its lower right half
   dark, the one chosen outlined in the accent colour. A choice applies to every window at once, with no Apply, and a
   start takes it before its first window shows (libadwaita's colour scheme). A message's Standard background follows
-  the style shown, as it follows the desktop's. Cera's own, kept on this computer; **AI Agents** (built 2026-12-28)
+  the style shown, as it follows the desktop's. Cera's own, kept on this computer. **Colours** (built 2026-12-29) is
+  **Soft** or **Vivid**, two small pictures of three events side by side with their names under them, the one chosen
+  outlined as Style's is; Soft is the default. It applies to every open window at once ("The calendar's colours");
+  Cera's own, kept on this computer, and found by Go To as "colours", "vivid" or "bright colours". **AI Agents** (built 2026-12-28)
   holds, in Access, Allow AI Agents (Cera's own, off until switched on), under a line saying what an agent may do
   there (read the chosen accounts' mail, calendars and contacts as Cera holds them, and look at Cera's windows;
   nothing sent, moved, deleted or changed; nothing listening on the network). Turned on, Cera serves agents at once

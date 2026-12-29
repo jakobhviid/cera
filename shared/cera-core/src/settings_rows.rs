@@ -165,6 +165,7 @@ setting_ids! {
     UsageDiagnostics = "usage-diagnostics",
     LaunchWindow = "launch-window",
     Style = "style",
+    Colours = "colours",
     AppIconLight = "app-icon-light",
     AppIconDark = "app-icon-dark",
     SealWax = "seal-wax",
@@ -238,6 +239,7 @@ pub const MAIL: &str = "Mail";
 pub const LAUNCH: &str = "Launch";
 pub const APP_ICON: &str = "App Icon";
 pub const STYLE: &str = "Style";
+pub const COLOURS: &str = "Colours";
 pub const ACCESS: &str = "Access";
 pub const WITH_THE_DESKTOP: &str = "With the Desktop";
 pub const CALENDAR: &str = "Calendar";
@@ -302,7 +304,7 @@ pub const ROWS: &[SettingRow] = &[
     },
     SettingRow {
         meaning: "In the dark style; off, messages keep their own light colours",
-        keywords: "dark messages, night, colours",
+        keywords: "dark messages, night",
         ..row(SettingId::DarkBackgrounds, Page::Mail, READING, "Use Dark Backgrounds for Messages", Owner::Cera)
     },
     SettingRow {
@@ -366,7 +368,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::WeekNumbers, Page::Calendar, VIEW, "Show Week Numbers", Owner::Proton)
     },
     SettingRow {
-        meaning: "Invitations you declined stay in the grid, faded; off, they are hidden",
+        meaning: "Invitations you declined stay in the grid, struck through; off, they are hidden",
         keywords: "declined invitations, rejected, hidden events",
         ..row(SettingId::ShowDeclined, Page::Calendar, VIEW, "Show Declined Events", Owner::Cera)
     },
@@ -522,6 +524,11 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Follow System, Light or Dark: Cera's windows as the desktop's style says, or always light or always dark",
         keywords: "dark mode, light mode, theme",
         ..row(SettingId::Style, Page::Appearance, STYLE, "Style", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Soft or Vivid: calendars' events and labels' chips in a light tint of their colour, or filled with the colour itself and white or black text",
+        keywords: "vivid, bright colours, colors",
+        ..row(SettingId::Colours, Page::Appearance, COLOURS, "Colours", Owner::Cera)
     },
     SettingRow {
         meaning: "Ivory, Ink or Red, for the desktop's light style",
@@ -707,6 +714,9 @@ mod tests {
             ("undo send", "undo-send"),
             ("sender images", "sender-images"),
             ("dark messages", "dark-backgrounds"),
+            ("vivid", "colours"),
+            ("bright colours", "colours"),
+            ("colours", "colours"),
             ("dark mode", "style"),
             ("light mode", "style"),
             ("theme", "style"),

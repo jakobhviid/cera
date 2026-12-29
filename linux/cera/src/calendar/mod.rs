@@ -60,7 +60,7 @@ use crate::goto::{GoTo, Learned, Level};
 use crate::model::{Model, label};
 use crate::tasks;
 
-pub use style::STYLE;
+pub use style::{STYLE, class as colour_class, colours_changed};
 
 /// One account's calendars, as the window shows them.
 #[derive(Clone)]

@@ -1046,7 +1046,7 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
    full colour when unread and quieter when read. */
 .cera-unread-time { font-weight: bold; }
 /* A label's chip under a row's subject (DESIGN.md, \"The list\"): its name in its colour on a quiet pill, 20 high. */
-.cera-chip { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 8px; min-height: 20px; }
+.cera-chip { background-color: alpha(@window_fg_color, 0.1); border-radius: 999px; padding: 0 8px; min-height: 20px; }
 .cera-read-subject { opacity: 0.75; }
 /* The hover buttons over a row's top right: a fade from the row's own colour over the text behind them, so nothing
    moves and nothing is cut hard. */
