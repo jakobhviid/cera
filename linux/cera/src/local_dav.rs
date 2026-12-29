@@ -210,15 +210,23 @@ impl Section {
         }
     }
 
-    /// The account's credentials read from the keyring, for the rows.
-    fn read(this: &Rc<Self>, user_id: &str, regenerate: bool) {
+    /// The account's credentials read from the keyring, for the rows; with `renew`, made anew first, and the account
+    /// served with the new ones at once if it is served, so the old no longer sign in.
+    fn read(this: &Rc<Self>, user_id: &str, renew: Option<(Arc<OpenAccount>, Account)>) {
         let user_id = user_id.to_owned();
         let weak = Rc::downgrade(this);
         tasks::run(
             async move {
                 let keyring = cera_linux::keyring::SecretService;
                 tokio::task::spawn_blocking(move || {
-                    let made = if regenerate { Credentials::regenerate(&keyring, &user_id) } else { Credentials::load_or_make(&keyring, &user_id) };
+                    let made = match renew {
+                        None => Credentials::load_or_make(&keyring, &user_id),
+                        Some((open, account)) => Credentials::regenerate(&keyring, &user_id).inspect(|credentials| {
+                            if registry().serves(&user_id) {
+                                registry().serve(&user_id, credentials, Arc::new(AccountDav::new(open, principal(&account))));
+                            }
+                        }),
+                    };
                     made.map(|credentials| (credentials.username.clone(), credentials.password.expose_secret().to_owned()))
                 })
                 .await
@@ -291,7 +299,7 @@ pub fn group(dialog: &adw::PreferencesDialog, open: &Arc<OpenAccount>, account: 
         // Set before the person's handler is connected: this is the store's, not a change.
         section.switch.set_active(on);
         if on {
-            Section::read(&section, &user_id, false);
+            Section::read(&section, &user_id, None);
         }
         section.fill();
         connect_switch(&section, switch_open, switch_account);
@@ -304,14 +312,7 @@ pub fn group(dialog: &adw::PreferencesDialog, open: &Arc<OpenAccount>, account: 
         let (open, account, weak) = (Arc::clone(&held), account_kept.clone(), Rc::downgrade(&section));
         ask.connect_response(Some("new"), move |_, _| {
             let Some(section) = weak.upgrade() else { return };
-            Section::read(&section, &account.user_id, true);
-            // Served again with the new one: the old no longer signs in.
-            let (open, account) = (Arc::clone(&open), account.clone());
-            tasks::run(async move { serve(open, account).await }, |served| {
-                if let Err(problem) = served {
-                    tracing::warn!("an account was not served again with its new password: {problem}");
-                }
-            });
+            Section::read(&section, &account.user_id, Some((Arc::clone(&open), account.clone())));
         });
         ask.present(Some(&section.dialog));
     });
@@ -334,7 +335,7 @@ fn connect_switch(section: &Rc<Section>, open: Arc<OpenAccount>, account: Accoun
         let Some(section) = weak.upgrade() else { return };
         let on = switch.is_active();
         if on && section.credentials.borrow().is_none() {
-            Section::read(&section, &account.user_id, false);
+            Section::read(&section, &account.user_id, None);
         }
         section.fill();
         let (open, account, weak) = (Arc::clone(&open), account.clone(), Rc::downgrade(&section));

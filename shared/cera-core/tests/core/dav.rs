@@ -84,9 +84,11 @@ impl Client {
 /// `request` sent as it is, and the answer read to its end.
 pub(crate) async fn raw(port: u16, request: &str) -> Answer {
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("connected");
-    stream.write_all(request.as_bytes()).await.expect("sent");
+    // A server may answer and close before the whole request is sent (a body refused by its declared size): what it
+    // answered is read all the same.
+    let _ = stream.write_all(request.as_bytes()).await;
     let mut bytes = Vec::new();
-    stream.read_to_end(&mut bytes).await.expect("read");
+    let _ = stream.read_to_end(&mut bytes).await;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
     let mut lines = head.lines();
@@ -452,9 +454,12 @@ async fn the_server_lets_in_only_its_clients() {
     assert_eq!(rebound.status, 421, "DNS rebinding");
     let elsewhere = client.propfind("/dav/0123456789abcdef/", "0", FIND).await;
     assert_eq!(elsewhere.status, 404, "another account's path");
-    let huge = "x".repeat(2 << 20);
-    let large = client.propfind(&principal, "0", &huge).await;
-    assert_eq!(large.status, 413);
+    let auth = base64::prelude::BASE64_STANDARD.encode(format!("{}:{}", client.username, client.password));
+    let declared = format!(
+        "PROPFIND {principal} HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Basic {auth}\r\nDepth: 0\r\nContent-Length: {}\r\nConnection: close\r\n\r\n<d:propfind",
+        2 << 20
+    );
+    assert_eq!(raw(port, &declared).await.status, 413, "a body larger than the server takes, refused by its size");
 
     // Too many wrong passwords: every request with credentials waits, the right ones too, for a while.
     let wrong = Client { port, username: client.username.clone(), password: "wrong".to_owned() };
@@ -465,7 +470,14 @@ async fn the_server_lets_in_only_its_clients() {
     assert_eq!(waited.status, 429);
     assert!(waited.header("Retry-After").is_some());
 
-    // Turned off: the account's credentials no longer sign in.
+    // Turned off: the account's credentials no longer sign in, and stopped, the server ends a connection still open.
     registry.stop_serving(&account.user_id);
     assert!(registry.is_empty());
+    let mut open = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("connected");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(server);
+    let mut byte = [0u8; 1];
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), open.read(&mut byte)).await;
+    assert!(matches!(ended, Ok(Ok(0) | Err(_))), "the connection ended with the server: {ended:?}");
+    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "nothing listens");
 }

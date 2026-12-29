@@ -221,8 +221,12 @@ impl DavServer {
     }
 }
 
+/// Accepts connections until stopped; each connection is a task of its own, held here, so stopping the server (its
+/// tasks aborted) ends every connection with it.
 async fn accept(listener: TcpListener, shared: Arc<Shared>, connections: Arc<Semaphore>) {
+    let mut open = tokio::task::JoinSet::new();
     loop {
+        while open.try_join_next().is_some() {}
         let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(error) => {
@@ -239,7 +243,7 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, connections: Arc<Sem
             continue;
         };
         let shared = shared.clone();
-        tokio::spawn(async move {
+        open.spawn(async move {
             connection(stream, shared).await;
             drop(permit);
         });
