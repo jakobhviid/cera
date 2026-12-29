@@ -106,7 +106,7 @@ cmd_build() {
     step "gate"
     # Under the machine's one gate lock (tools/agents/gate.sh), with six test threads at most: the toolbox allows 2048
     # tasks a process, and the core tests at fourteen threads beside other builds run out of them (EAGAIN).
-    local lock=${CERA_GATE_LOCK:-$HOME/scratch/cera-away/gate.lock}
+    local lock=${CERA_GATE_LOCK:-${CERA_AGENTS_STATE:-$HOME/.local/state/cera-agents}/gate.lock}
     mkdir -p "$(dirname "$lock")"
     exec 8>"$lock"
     flock 8

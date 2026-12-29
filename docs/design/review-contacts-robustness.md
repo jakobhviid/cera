@@ -7,7 +7,7 @@ code read is `linux/cera/src/contacts/` (`mod.rs`, `card.rs`, `edit.rs`, `form.r
 contacts under `third_party/proton-sdk/project/mail/rust/contacts/contacts-common/` (`contact.rs`,
 `contact_details.rs`, `events/`), its store's `orm.rs`, and `proton-crypto-account` 0.19.2's `contacts/cards.rs`.
 
-The evidence is outside the repository, in `~/scratch/cera-away/reviews/contacts-evidence/`:
+The evidence is outside the repository, in `~/developer/Private/Default/review/cera/evidence/contacts-evidence/`:
 - `bench/` and `bench-output.txt`: the list's core work (`book.rs`'s `merge` and `sections`, copied verbatim into a
   scratch crate with `quickpick`) and the window's item building, timed for 1,000, 5,000 and 20,000 contacts, debug
   and release builds.

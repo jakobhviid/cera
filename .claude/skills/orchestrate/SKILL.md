@@ -39,7 +39,7 @@ A fresh agent per task, in a freed worktree; archive an agent once its work is m
   onto `develop`, gates it, and only when green fast-forwards `develop` in the main checkout and pushes. What merges
   is exactly what was gated, and merges never send each other back to gate. A refused rebase is left aborted:
   resolve by hand in the worktree (`git rebase develop`), then run it again.
-- Commit on `develop` in the main checkout only under the merge lock (`flock ~/scratch/cera-away/merge.lock git commit ...`),
+- Commit on `develop` in the main checkout only under the merge lock (`flock ~/.local/state/cera-agents/merge.lock git commit ...`),
   so a commit lands between two merges and never under one that is gating (its fast-forward would be refused).
 - `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
   appended budget tests, ROADMAP's package rows, lists). Read `git diff` after it; then check that every row a branch
@@ -90,8 +90,10 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
   to 40 to 90 GB over a day of rebuilds. Release a worktree's build once merged; check `df -h /var/home` at each
   heartbeat and clear spare worktrees' builds and `~/scratch` leftovers below 60 GB free. sccache was measured and
   not taken: Proton's SDK and Cera's crates build incrementally, so it saved a minute.
-- The gate lock is `~/scratch/cera-away/gate.lock` (the scripts make the folder when it is gone; `CERA_GATE_LOCK`
-  moves it). Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
+- The locks (`merge.lock`, `gate.lock`, `gate-2.lock`, `gate-3.lock`) and the merge train's logs
+  (`merge-WORKTREE.log`) are in `~/.local/state/cera-agents/` (`CERA_AGENTS_STATE` moves the folder, `CERA_GATE_LOCK`
+  the gate's lock alone), never in `~/scratch`, which is wiped now and then; the scripts make the folder.
+  Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
   minutes killed queued gates.
 
 ## Flaky tests
@@ -99,6 +101,29 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
 ROADMAP.md, "Tests unsteady under load", lists tests seen failing only under load (each passing alone). Collect them as gates
 meet them and fix them in rounds (a Sonnet agent, the brief: find what the test races, wait for it properly with
 `settled_count` or `waits_for`, never weaken the test).
+
+## Starting as a new orchestrator
+
+An orchestrator is replaced now and then (a new session, newer rules). Nothing it needs lives outside the repository
+and the project's memory; `~/scratch` and `/tmp` are wiped. On starting:
+
+1. Read AGENTS.md, this page, the `release` skill, and ROADMAP.md: "Where things stand, and what is next", "To decide
+   with the maintainer" (the open questions, asked one at a time), "Tests unsteady under load", and the wave tables
+   (the next packages; M3, the Mac, is planned in `docs/design/mac-process-model.md` and waits for the maintainer's
+   approval before any Mac code).
+2. See what runs: Paseo's `list_agents` and `list_workspaces`, `tools/agents/worktree.sh list` (a workspace titled
+   `Cera [Model] task` has an agent at work; `[merge]` waits in the train; `[spare]` is free), and `git log` on
+   `develop` against `origin/develop` and `main`. An agent you did not start is yours to review and merge when it
+   reports; its brief is in its first message (`get_agent_activity`).
+3. Read the usage (`paseo usage --refresh --json`: a list of sources, the Claude one's `report.windows` a list of
+   `{id, usedPct, resetsAt}`, times UTC) and pace by the project memory's rule (the week must last).
+4. Away mode only when the maintainer asks: one Paseo heartbeat (the `away-mode` skill), its own decision log, and a
+   heartbeat left by an earlier orchestrator deleted (`list_schedules` or the heartbeat list) so two never wake.
+5. Releases: `ci/release.sh builds` lists the builds made; a build is published only on the maintainer's word for that
+   release, and stable's notes are `docs/releases/VERSION.md`.
+
+Write the state where the next one finds it: decisions in the docs (ROADMAP for what is open), know-how here or in the
+scripts, preferences in the project's memory. A handoff file outside the repository is lost.
 
 ## The maintainer
 

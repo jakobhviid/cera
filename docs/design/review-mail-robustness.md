@@ -6,7 +6,7 @@ window code read is `linux/cera/src/mail_window.rs`, `message_list.rs`, `convers
 `shape.rs`, `merged.rs`), `threads.rs`, `bodies.rs`, `places.rs`, `actions.rs`, `senders.rs`; the SDK's conversation,
 body, prefetch and attachment-cache code under `third_party/proton-sdk/`; and `tests/core/guard.rs`.
 
-The evidence is outside the repository, in `~/scratch/cera-away/reviews/mail-evidence/`: screenshots from Erebus's
+The evidence is outside the repository, in `~/developer/Private/Default/review/cera/evidence/mail-evidence/`: screenshots from Erebus's
 GNOME VM (named below; they show the lab accounts' addresses, so they stay out of the repository). The VM run used a
 debug build of d6641cc, both lab accounts, Preferences' Mark as Read "at once". The lab mail was put back as found
 (23 unread, the Inbox's sort back to the default, nothing moved, no draft made) and the VM stopped.

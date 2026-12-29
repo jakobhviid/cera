@@ -1220,6 +1220,9 @@ Each passes alone and has failed in a gate while other agents built on the machi
 
 - The core library tests' process crashing at exit after every test passed: SQLite's start-up race is fixed
   (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
+- `views::a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline`: a timing test that failed once in a
+  gate (2026-12-29) and passed on every rerun and alone.
+- `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): not looked at.
 
 ## To decide with the maintainer
 
@@ -1276,3 +1279,17 @@ Each passes alone and has failed in a gate while other agents built on the machi
   SDK", open): twenty conversations moved are twenty requests.
 - Whether and how to tell Proton about Cera, before 0.1.0 goes out as stable or Cera is announced anywhere, whichever
   comes first (recommended: tell them, now that each build names its own version to their API).
+
+- **The Mac plan (M3), to approve before any Mac code:** `docs/design/mac-process-model.md`: one core process (a
+  per-user launchd agent) owning every session, store and request, three apps as its clients each with its own Dock
+  icon, and twelve questions in its section 10, each with a recommendation (outside the App Store, macOS 26, Apple
+  silicon only, Calendar and Contacts inside Cera Mail.app, and so on). Asked one at a time.
+- **The rules for calendars synced in from the system** (`docs/design/system-calendars.md`, twelve rules for recurring
+  events): the orchestrator's choice of 2026-12-29, to confirm.
+- **AI agents and screenshots:** the MCP server's screenshot tool works only while every open account is visible to
+  agents (the building agent's addition, 2026-12-28): to confirm.
+- **The tray:** New Contact kept in the menu (the orchestrator, 2026-12-29: a removal needs the maintainer); message
+  rows end with the account's full address when accounts have no names, which widens the menu (kept so two accounts
+  never look the same). To confirm both.
+- **The 1.1.0 release page** says `brew install --cask jakobhviid/tap/cera@beta` for stable and shows the notice twice
+  (`ci/release.sh` is fixed from 1.2.0 on): whether to edit the published page.

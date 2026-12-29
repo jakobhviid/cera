@@ -4,7 +4,7 @@ Reviewed 2026-12-27 on `review/calendar-robustness` (develop's tip, c67e341). Re
 nothing under `linux/cera/src/calendar/`, `shared/cera-calendar/` or `shared/cera-core/src/calendar*` was changed
 (the timing probes used for the measurements were in a worktree only and were reverted).
 
-The evidence is kept outside the repository, in the maintainer's `~/scratch/cera-away/reviews/calendar-robustness/`:
+The evidence is kept outside the repository, in the maintainer's `~/developer/Private/Default/review/cera/evidence/calendar-robustness/`:
 frames cut from screen recordings of the GNOME VM (named below), the probe log (`probe-log.txt`), montages, the
 probes as a patch (`probes.patch`) and the recording script (`rec.py`, `record.sh`). How it was recorded is in the
 appendix. The fixes are made in the order of Part 4, except that its steps 6 to 8 (the first look) come first.

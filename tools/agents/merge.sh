@@ -12,7 +12,7 @@
 set -u
 MAIN=${CERA_MAIN:-/var/home/jakob/developer/Private/cera}
 # Merges one at a time under their own lock; the gate takes a free gate slot (tools/agents/gate.sh).
-LOCK=$HOME/scratch/cera-away/merge.lock
+LOCK=${CERA_AGENTS_STATE:-$HOME/.local/state/cera-agents}/merge.lock
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$(dirname "$LOCK")"
 
@@ -57,6 +57,6 @@ for W in "$@"; do
     (
         exec 9>"$LOCK"
         flock 9
-        merge_one "$W" 2>&1 | tee "$HOME/scratch/cera-away/merge-$(basename "$W").log" | grep -E '^(GATING|GATE-GREEN|MERGED|MERGE-REFUSED|AUTO-RESOLVED)|FAILED|panicked'
+        merge_one "$W" 2>&1 | tee "$(dirname "$LOCK")/merge-$(basename "$W").log" | grep -E '^(GATING|GATE-GREEN|MERGED|MERGE-REFUSED|AUTO-RESOLVED)|FAILED|panicked'
     )
 done
