@@ -5,7 +5,8 @@
 //!
 //! Show Headers and Show Original read the body the store holds and ask Proton nothing. Save as File writes the message
 //! as an `.eml` where the file chooser says (the portal in a Flatpak), after asking when the message expires, since a
-//! saved copy will not. Print goes through GTK's print dialog (the portal in a Flatpak).
+//! saved copy will not. Print goes through GTK's print dialog (the portal in a Flatpak), from the body the store holds,
+//! opened light, whether or not the message's web view is made yet.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,13 +19,9 @@ use cera_core::core::OpenAccount;
 use cera_core::mail::MessageRow;
 use gtk::{gio, glib};
 
-use crate::body_view::BodyView;
 use crate::mail_window::MailWindow;
 use crate::message_answers::Answers;
 use crate::tasks;
-
-/// A card's web view, made when its body is near the visible part of the pane.
-pub type Slot = Rc<RefCell<Option<BodyView>>>;
 
 /// What the message tools do, by the name of the window action that runs them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +54,6 @@ struct Entry {
     /// the window's background in its style (`cera_core::backgrounds`).
     own_background: bool,
     reload: Option<Rc<dyn Fn(Showing)>>,
-    slot: Option<Slot>,
     /// Told when the body is shown again, for the switch's look.
     watchers: Vec<Rc<dyn Fn()>>,
 }
@@ -125,16 +121,15 @@ impl Tools {
         self.window.reply_to(how, Some(id));
     }
 
-    /// A message's body is shown (again) as `showing`, and `reload` shows it as another; `slot` holds its web view.
-    /// `own_background` says whether the mail paints a background of its own, the only kind the switch is for.
-    pub fn shown(&self, id: u64, showing: Showing, own_background: bool, reload: Rc<dyn Fn(Showing)>, slot: &Slot) {
+    /// A message's body is shown (again) as `showing`, and `reload` shows it as another. `own_background` says whether
+    /// the mail paints a background of its own, the only kind the switch is for.
+    pub fn shown(&self, id: u64, showing: Showing, own_background: bool, reload: Rc<dyn Fn(Showing)>) {
         let watchers = {
             let mut entries = self.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&id) else { return };
             entry.showing = Some(showing);
             entry.own_background = own_background;
             entry.reload = Some(reload);
-            entry.slot = Some(Rc::clone(slot));
             entry.watchers.clone()
         };
         for watch in watchers {
@@ -160,6 +155,20 @@ impl Tools {
         self.entries.borrow().get(&id).filter(|entry| entry.own_background).and_then(|entry| entry.showing).map(|showing| showing.light)
     }
 
+    /// Lets every message's entry go, for a conversation left: their ways to show a body again hold the bodies, and the
+    /// bodies' buttons hold these tools.
+    pub fn forget(&self) {
+        let entries = std::mem::take(&mut *self.entries.borrow_mut());
+        drop(entries);
+        self.own.borrow_mut().waiting.clear();
+    }
+
+    /// Lets message `id`'s entry go: its card left the pane.
+    pub fn forget_message(&self, id: u64) {
+        let entry = self.entries.borrow_mut().remove(&id);
+        drop(entry);
+    }
+
     /// Runs `tool` on message `id`.
     pub fn run(&self, tool: Tool, id: u64) {
         let Some(row) = self.entries.borrow().get(&id).map(|entry| entry.row.clone()) else { return };
@@ -168,12 +177,8 @@ impl Tools {
             Tool::Original => show_text(&self.window, &self.account, id, "Original", true),
             Tool::SaveAsFile => save_as_file(&self.window, &self.account, id, &row.subject),
             Tool::Print => {
-                let slot = self.entries.borrow().get(&id).and_then(|entry| entry.slot.clone());
-                let view = slot.and_then(|slot| slot.borrow().clone());
-                match view {
-                    Some(view) => view.print(self.window.window(), &print_head(&row)),
-                    None => self.window.toast("The message is not shown yet"),
-                }
+                let showing = self.entries.borrow().get(&id).and_then(|entry| entry.showing).unwrap_or_default();
+                print(&self.window, &self.account, &row, showing);
             }
             Tool::LightOrDark => {
                 if !adw::StyleManager::default().is_dark() {
@@ -215,7 +220,7 @@ impl Tools {
     /// the sun or moon switch, then the "…" menu. The switch shows only in the dark style, once the body is shown.
     pub fn head_buttons(&self, row: &MessageRow) -> HeadButtons {
         let id = row.id;
-        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, own_background: false, reload: None, slot: None, watchers: Vec::new() });
+        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, own_background: false, reload: None, watchers: Vec::new() });
         {
             let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
             tasks::run(async move { account.message_expires(id).await.ok().flatten() }, move |expires| {
@@ -444,6 +449,17 @@ fn choose(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, name: &str) 
             Ok(path) => toasts.toast(&format!("Saved {}", path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())),
             Err(error) => toasts.toast(&format!("The message was not saved: {}", crate::attachments::words(&error))),
         });
+    });
+}
+
+/// Print…: message `row` as the store holds its body, shown as `showing` says but light, as paper is; the window's own
+/// colours, which a body on its background takes on the screen, are never printed. A body the store has is read from it,
+/// asking Proton nothing.
+fn print(window: &MailWindow, account: &Arc<OpenAccount>, row: &MessageRow, showing: Showing) {
+    let (reading, account, window, head, id) = (Arc::clone(account), Arc::clone(account), window.clone(), print_head(row), row.id);
+    tasks::run(async move { reading.open(id, Showing { light: true, ..showing }).await }, move |opened| match opened {
+        Ok(opened) => crate::body_view::BodyView::print(window.window(), account, id, &head, &opened.html),
+        Err(error) => window.toast(&format!("The message could not be printed: {}", crate::sending::words(&error))),
     });
 }
 

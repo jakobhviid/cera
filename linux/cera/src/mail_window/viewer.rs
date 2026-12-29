@@ -140,6 +140,8 @@ impl MailWindow {
             let closing = this.clone();
             this.window.connect_close_request(move |_| {
                 closing.stop_following();
+                // The conversation goes with the window, and its web views with it.
+                drop(closing.conversation.take());
                 glib::Propagation::Proceed
             });
         }

@@ -28,12 +28,21 @@ use crate::tasks;
 /// Reads message `id` as an invitation (or an answer to one) and, if it is, puts its card at the top of `area`: read
 /// `afresh` the first time the conversation shows the message, and from what was read then when its body is shown
 /// again (Load, Show Quoted Text, the light or dark switch, Not Spam), asking Proton nothing (`OpenAccount::in_message`).
-pub fn add(account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, afresh: bool) {
+/// Nothing is added once `still` says the body it was read for was shown again or left.
+pub fn add(account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, afresh: bool, still: impl Fn() -> bool + 'static) {
     let reading = Arc::clone(account);
-    let (account, area) = (Arc::clone(account), area.clone());
-    tasks::run(async move { reading.in_message(id, afresh).await.map_err(|error| error.to_string()) }, move |read| match read {
+    let (account, area) = (Arc::clone(account), area.downgrade());
+    tasks::run(async move { reading.in_message(id, afresh).await.map_err(|error| error.to_string()) }, move |read| {
+        let Some(area) = area.upgrade().filter(|_| still()) else { return };
+        shown(&account, &area, read);
+    });
+}
+
+/// Puts what message's calendar part was `read` as at the top of `area`.
+fn shown(account: &Arc<OpenAccount>, area: &gtk::Box, read: Result<InMessage, String>) {
+    match read {
         Ok(InMessage::Invitation(invitation)) => {
-            let card = card(&account, *invitation);
+            let card = card(account, *invitation);
             area.prepend(&card);
         }
         Ok(InMessage::Reply(reply)) => {
@@ -43,7 +52,7 @@ pub fn add(account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, afresh: bool) {
         }
         Ok(InMessage::Nothing) => {}
         Err(why) => glib::g_warning!("cera", "The message's invitation could not be read: {why}"),
-    });
+    }
 }
 
 /// "Anna accepted" for an answer the event holds now.

@@ -214,6 +214,9 @@ pub struct BodyView {
     told: Told,
 }
 
+/// A page being printed and, once its dialog is up, the print's operation: held until the print ends.
+type Printing = Rc<RefCell<Option<(BodyView, Option<webkit6::PrintOperation>)>>>;
+
 /// Who is told of a crash, if anyone.
 type Told = Rc<RefCell<Option<Rc<dyn Fn(Crash)>>>>;
 
@@ -249,6 +252,18 @@ struct Links {
 
 impl BodyView {
     pub fn new(window: &impl IsA<gtk::Widget>, account: Arc<OpenAccount>, message: u64) -> Self {
+        Self::made(window, Some((account, message)))
+    }
+
+    /// A view of no account's message, for a test of how views are let go.
+    #[cfg(test)]
+    pub fn alone(window: &impl IsA<gtk::Widget>) -> Self {
+        Self::made(window, None)
+    }
+
+    fn made(window: &impl IsA<gtk::Widget>, shows: Option<(Arc<OpenAccount>, u64)>) -> Self {
+        let message = shows.as_ref().map_or(0, |(_, message)| *message);
+        let user_id = shows.as_ref().map(|(account, _)| account.user_id.clone()).unwrap_or_default();
         let shared = shared();
         let person = Rc::new(Cell::new(f64::from(crate::settings::get().message_zoom) / 100.0));
         let view = webkit6::WebView::builder()
@@ -261,7 +276,9 @@ impl BodyView {
         let name = format!("cera-body-{}", shared.next.get());
         shared.next.set(shared.next.get() + 1);
         view.set_widget_name(&name);
-        shared.showing.borrow_mut().insert(name.clone(), (Arc::clone(&account), message));
+        if let Some(shows) = shows {
+            shared.showing.borrow_mut().insert(name.clone(), shows);
+        }
         {
             let (weak, person) = (view.downgrade(), Rc::clone(&person));
             let measure_again: Box<dyn Fn()> = Box::new(move || {
@@ -329,7 +346,7 @@ impl BodyView {
             }
             true
         });
-        links.borrow_mut().user_id = account.user_id.clone();
+        links.borrow_mut().user_id = user_id;
         // The body shown, to show again on the CPU if its web process crashes on the GPU.
         let html: Rc<RefCell<Option<String>>> = Rc::default();
         // Measured when the body has loaded, and again each time the page says its size changed ([`observe`]): a
@@ -426,32 +443,83 @@ impl BodyView {
         });
     }
 
-    /// Prints the message: its `head` (subject, from, to, date) above the body, through GTK's print dialog (the portal in
-    /// a Flatpak). A page of its own is made the same way a body is (no script, no network) and printed once it has
-    /// loaded; what is on the screen is left as it is.
-    pub fn print(&self, parent: &adw::ApplicationWindow, head: &str) {
-        let name = self.view.widget_name();
-        let known = shared().showing.borrow().get(name.as_str()).cloned();
-        let Some((account, message)) = known else { return };
-        let body = self.html.borrow().clone().unwrap_or_default();
+    /// Prints message `message` of `account`: its `head` (subject, from, to, date) above `body`, the body as the store
+    /// has it opened light, through GTK's print dialog (the portal in a Flatpak). A page of its own is made the same way
+    /// a body is (no script, no network) and printed once it has loaded; what is on the screen is left as it is, and
+    /// a message whose view is not made yet prints the same. The page is held only until the print is done, cancelled
+    /// or failed (or never loads, a minute on): nothing of it stays for the run.
+    pub fn print(parent: &adw::ApplicationWindow, account: Arc<OpenAccount>, message: u64, head: &str, body: &str) {
         let page = BodyView::new(parent, account, message);
         // The print has no use for the screen's measuring or its person's zoom.
         page.view.set_zoom_level(1.0);
-        // The page and the operation are kept until the print is done or cancelled, and not a moment longer.
-        let kept: Rc<RefCell<Option<(BodyView, webkit6::PrintOperation)>>> = Rc::default();
-        let (parent, held, started) = (parent.clone(), page.clone(), Rc::new(Cell::new(false)));
-        page.view.connect_load_changed(move |view, event| {
-            if event == webkit6::LoadEvent::Finished && !started.replace(true) {
+        // The page's one strong hold besides GTK's: its handlers hold this, never the page, so letting it go here lets
+        // the page go.
+        let kept: Printing = Rc::new(RefCell::new(Some((page.clone(), None))));
+        let let_go = {
+            let kept = Rc::clone(&kept);
+            move || drop(kept.borrow_mut().take())
+        };
+        let (parent, started) = (parent.downgrade(), Rc::new(Cell::new(false)));
+        {
+            let (let_go, started, kept_here) = (let_go.clone(), Rc::clone(&started), Rc::downgrade(&kept));
+            page.view.connect_load_changed(move |view, event| {
+                if event != webkit6::LoadEvent::Finished || started.replace(true) {
+                    return;
+                }
+                let Some(parent) = parent.upgrade() else { return let_go() };
+                let Some(kept_here) = kept_here.upgrade() else { return };
                 let operation = webkit6::PrintOperation::new(view);
-                let done = Rc::clone(&kept);
-                operation.connect_finished(move |_| {
-                    done.borrow_mut().take();
+                // Kept with the page until it ends; its handlers hold only the way to let both go.
+                if let Some((_, kept_operation)) = kept_here.borrow_mut().as_mut() {
+                    kept_operation.replace(operation.clone());
+                }
+                let done = let_go.clone();
+                operation.connect_finished(move |_| done());
+                let failed = let_go.clone();
+                operation.connect_failed(move |_, error| {
+                    tracing::warn!("a message could not be printed: {error}");
+                    failed();
                 });
-                kept.replace(Some((held.clone(), operation.clone())));
-                operation.run_dialog(Some(&parent));
+                if operation.run_dialog(Some(&parent)) == webkit6::PrintOperationResponse::Cancel {
+                    let_go();
+                }
+            });
+        }
+        {
+            let let_go = let_go.clone();
+            page.view.connect_load_failed(move |_, _, _, _| {
+                let_go();
+                false
+            });
+        }
+        // A page that never loads is let go after a minute; one printing is the operation's until it ends.
+        let weak = Rc::downgrade(&kept);
+        glib::timeout_add_seconds_local_once(60, move || {
+            if let Some(kept) = weak.upgrade()
+                && !started.get()
+            {
+                kept.borrow_mut().take();
             }
         });
-        page.show(format!("{head}{body}"), |why| tracing::warn!("a message could not be printed: {why}"));
+        page.show(format!("{head}{body}"), move |why| {
+            tracing::warn!("a message could not be printed: {why}");
+            let_go();
+        });
+    }
+
+    /// Lets this body's view go, for a conversation left: out of its holder, and who was told of its crashes
+    /// forgotten, so nothing but the clones still held keeps it.
+    pub fn let_go(&self) {
+        self.told.borrow_mut().take();
+        if self.view.parent().is_some() {
+            self.view.unparent();
+        }
+    }
+
+    /// The web view, for a test that it is let go.
+    #[cfg(test)]
+    pub fn web_view(&self) -> &webkit6::WebView {
+        &self.view
     }
 
     /// Measures the body again when the column's width changed, from the person's size with no fit applied: a body

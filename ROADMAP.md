@@ -100,13 +100,9 @@ Done on `fix/links` (gated, with the VM check of 2026-12-29):
 - **A link whose address cannot be read is refused** with a toast and Copy Link (`links::opening`).
 
 Findings, most serious first:
-1. **A conversation left stays in memory with its web views** for the rest of the run (`conversation.rs:600-604`,
-   `take_keys` holds the pane strongly in a key controller on the pane's own `scrolled`; the cards' `toggle` closures
-   hold the viewport; the Tools entries hold reload closures and the bodies, `message_tools.rs:233-235`, `281-282`;
-   `ConversationView::drop` at `conversation.rs:117-123` breaks none). Memory and web processes grow with each
-   conversation opened and each Preferences-driven reopen. Likely. Fix: hold the pane and viewport weakly in closures
-   kept on widgets, clear the cards, bodies and Tools entries on drop, and a GTK test that a dropped view's web views
-   are finalized.
+1. **Done (V2): a conversation left takes its web views with it.** Closures kept on the pane's widgets hold the pane,
+   the viewport, a body's holder and its area weakly; the view's drop lets go the tools' entries, the bodies and the
+   cards; a viewer's conversation goes with its window (GTK test: `a_conversation_left_lets_its_web_views_go`).
 2. **Most of a message cannot be reached by keyboard, and Space is taken from its buttons** (`conversation.rs:611-660`,
    the pane's keys in the capture phase; `areas.rs:139-153`). The notices' Load, Show, Not Spam and Unsubscribe, Show
    Quoted Text, Try Again, the attachment cards ("Click or press Space to preview", `attachments.rs:129`), the
@@ -132,9 +128,8 @@ Findings, most serious first:
    the card's icon follows the name.
 7. **Done (V1): the invitation is read once per opening** (`invitations::in_message`): afresh when the conversation
    opens, kept for a body shown again and updated by an answer from the card (guard: `CALENDAR_CARD_READ`).
-8. **A reload while another is under way can double the cards or lose Load** (`conversation.rs:1256-1283`, `1461`;
-   `attachments.rs:73-80`, `invitation_card.rs:43-47`): each reload clears the area while the earlier load's tasks
-   still add to it. Possible. Fix: a generation per card; a late result of an older one adds nothing.
+8. **Done (V2): only a card's latest load shows** (`conversation.rs`, `Shown`): an earlier load answering late, and
+   the files and invitation read for it, add nothing.
 9. **Done (V1): one download per attachment at a time** (`files::FileLocks`, guard: `FILE_ASKED_FOR_AT_ONCE`).
 10. **Done (V1): remote pictures are kept for the run** (`bodies::KeptPictures`, in memory, 64 MB an account; guard:
     `REMOTE_PICTURES_SHOWN`). The SDK's `load_image` keeps none (checked).
@@ -151,13 +146,11 @@ Findings, most serious first:
     `377-382`): a big photo freezes the window; a small file declaring huge dimensions can take gigabytes; rare formats
     run gdk-pixbuf's decoders in the app. Likely for the freeze, possible for the rest. Fix: decode off the main
     thread (or through glycin), read the size first, accept png, jpeg, gif and webp.
-15. **Print** (`body_view.rs:427-450`, `message_tools.rs:170-177`): each Print keeps a web view alive (the load
-    handler holds its own page), likely; Ctrl+P on a long thread read oldest first says "not shown yet" until the
-    newest is scrolled to, likely; a body in the dark style may print light text on white, possible. Fix: hold the page
-    weakly and let it go on finish or cancel; print from the stored body, opened light.
-16. **A body's "made when near" timer can poll five times a second for good** (`conversation.rs:1484-1505` with
-    `1408-1411`: `place` holds the frame and viewport strongly, so the weak upgrades never fail). Likely. Fix: stop
-    when the widget has no root or the pane is closed; hold the frame weakly.
+15. **Done (V2): Print's page is let go** when the print is done, cancelled or failed, and Print reads the stored body
+    opened light, so a message not yet scrolled to prints too. Left to check: a body with no background of its own
+    printed in the dark style (the transformer's `prefers-color-scheme` colours may come on paper as light text).
+16. **Done (V2): the wait for a body to come near ends** when the pane closes or the card goes (`when_near`; the
+    frame held weakly). It goes on while the pane is folded away to the list, which shows it again as it was.
 17. **Long or odd file names fail** (`files.rs:50` cuts at 200 characters, not bytes, so 86 CJK characters pass 255
     bytes; the SDK's `sanitize_filename` replaces only `/`, so `..`, `.` and long names break Open). Certain. Fix: cut
     to 255 bytes on a character boundary keeping the extension; Cera's rule in the SDK through a patch.
@@ -169,8 +162,7 @@ Findings, most serious first:
 21. **A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
     `979-991`): the focused widget has no label, role or expanded state. Possible (not tried with Orca). Fix: the label
     and the Button role on the focused widget, `State::Expanded` kept in `toggle`.
-22. Smaller, all low: the first reading is applied to a view already left (`conversation.rs:327-387`, and may mark it
-    read); Show Quoted Text cannot hide it again (`conversation.rs:1453-1463`); Remove from Calendar leaves "Show in
+22. Smaller, all low (done in V2: the first reading of a view already left shows and marks nothing): Show Quoted Text cannot hide it again (`conversation.rs:1453-1463`); Remove from Calendar leaves "Show in
     Calendar" (`invitation_card.rs:393-397`); an answer from the card skips the calendar's edit queue
     (`invitation_card.rs:196-198`); an attachment with no local ID acts as ID 0 (`bodies.rs:128`); `message_mode::open`
     does nothing with no Mail window (`message_mode.rs:13-16`); the light or dark key on a body not loaded says it has
@@ -182,9 +174,7 @@ Findings, most serious first:
 
 The plan, in order (each a package of its own, gated and merged alone):
 - **V1, safety and requests** (findings 6, 7, 9, 10, 12, 18, 19, 20): built on `fix/viewer-v1`, 20's titles with it.
-- **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): weak holds, a generation per card, Print's page let
-  go and printed from the store. Touches `conversation.rs`, `message_tools.rs`, `body_view.rs`, `mail_window/viewer.rs`;
-  a GTK test that web views are finalized.
+- **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): built on `fix/viewer-v2-v3`.
 - **V3, read state** (3, 4): read per card as it loads, from the store's state, none on a reopen. Touches
   `conversation.rs`, `mail_window.rs`, `viewer.rs`; a guard test of the reads sent.
 - **V4, keyboard and screen readers** (2, 5, 21, Show Quoted Text both ways): Space and Return to the

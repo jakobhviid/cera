@@ -939,7 +939,8 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   expires asks first, "Save a Copy? A saved copy will not expire." (Cancel the default), and its files are fetched, once
   each, as Forward as Attachment's are. **Print…** (Ctrl+P) prints the message through the print dialog (the portal in a
   Flatpak) with its subject, From, To and date above the body, on a page of its own made as bodies are (no script, no
-  network). Dragging a message's head out gives its `.eml`, written when the receiving app asks, as a card's file is,
+  network), from the body the store holds, opened light as paper is (never the window's colours), whether or not its
+  card has been scrolled to; the page is let go when the print is done or cancelled. Dragging a message's head out gives its `.eml`, written when the receiving app asks, as a card's file is,
   and not for a message that expires. Not yet: the plain-text form of that drag.
 - **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
   Out to a window; Composing's "Reply in a New Window", for Mail's habit, opens it in a window at once. A new message

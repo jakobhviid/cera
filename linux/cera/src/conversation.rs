@@ -78,13 +78,14 @@ struct Thing {
 /// Each message's [`Thing`], by the message's ID.
 type Things = Rc<RefCell<std::collections::HashMap<u64, Thing>>>;
 
-/// What a card needs to read and show its body.
+/// What a card needs to read and show its body. It is held by closures on the card's own widgets, so the pane's
+/// viewport is held weakly: the viewport holds the cards.
 #[derive(Clone)]
 struct Reading {
     window: MailWindow,
     account: Arc<OpenAccount>,
     bodies: Bodies,
-    viewport: gtk::Viewport,
+    viewport: glib::WeakRef<gtk::Viewport>,
     fetching: Fetching,
     /// What each message offers beside its text (`message_tools`).
     tools: Tools,
@@ -117,10 +118,29 @@ pub struct ConversationView {
 }
 
 impl Drop for ConversationView {
+    /// The conversation is left: what was under way changes nothing, and everything that held the pane's widgets and
+    /// web views lets them go, so a conversation left takes its memory and web processes with it.
     fn drop(&mut self) {
         self.closed.set(true);
         self.fetching.closed.store(true, Ordering::Relaxed);
         self.watching.abort();
+        self.tools.forget();
+        self.things.borrow_mut().clear();
+        if let Ok(mut pane) = self.pane.try_borrow_mut() {
+            pane.cards.clear();
+        }
+        let_go(&self.bodies, &self.column);
+    }
+}
+
+/// Lets a left conversation's bodies go: each web view out of its holder, and the cards out of the column, so what
+/// their closures held goes with them.
+fn let_go(bodies: &Bodies, column: &gtk::Box) {
+    for (_, body) in bodies.take() {
+        body.let_go();
+    }
+    while let Some(child) = column.first_child() {
+        column.remove(&child);
     }
 }
 
@@ -166,7 +186,7 @@ impl Pane {
             window: self.window.clone(),
             account: Arc::clone(&self.account),
             bodies: Rc::clone(&self.bodies),
-            viewport: self.viewport.clone(),
+            viewport: self.viewport.downgrade(),
             fetching: self.fetching.clone(),
             tools: self.tools.clone(),
             things: Rc::clone(&self.things),
@@ -329,6 +349,8 @@ impl ConversationView {
         tasks::run(
             async move { if conversation { loading.thread(id).await } else { Ok(vec![alone]) } },
             move |messages| match messages {
+                // The conversation was left before it was read: nothing is shown, and nothing marked read.
+                _ if closed_after.get() => {}
                 Ok(mut messages) if !messages.is_empty() => {
                     answered.set(true);
                     // Proton gives them oldest first. The newest and the newest unread ones open; the rest stay folded.
@@ -604,8 +626,12 @@ fn current_card(pane: &Pane) -> Option<usize> {
 
 /// The message pane's keys on the window (`pane_keys`): Escape goes back to the list.
 fn take_keys(window: &MailWindow, scrolled: &gtk::ScrolledWindow, viewport: &gtk::Viewport, pane: &Rc<RefCell<Pane>>) {
-    let shown = Rc::clone(pane);
-    let heads: Heads = Rc::new(move || shown.try_borrow().map(|pane| pane.cards.iter().map(|card| (card.widget.clone(), card.head.clone())).collect()).unwrap_or_default());
+    // Held by the pane's own widgets, so weakly: the pane holds them.
+    let shown = Rc::downgrade(pane);
+    let heads: Heads = Rc::new(move || {
+        let Some(pane) = shown.upgrade() else { return Vec::new() };
+        pane.try_borrow().map(|pane| pane.cards.iter().map(|card| (card.widget.clone(), card.head.clone())).collect()).unwrap_or_default()
+    });
     let window = window.clone();
     pane_keys(scrolled, viewport, heads, Rc::new(move || window.focus_list_area()));
 }
@@ -750,7 +776,12 @@ fn apply(pane: &Rc<RefCell<Pane>>, stored: Stored) {
         let open = crate::sending::sent_here(&user_id, row.id);
         card(&reading, row, open, name.clone(), showing)
     });
+    // A card gone takes its body, its tools and what Go To listed of it.
     bodies.borrow_mut().retain(|(body, _)| !removed.contains(body));
+    for id in &removed {
+        reading.tools.forget_message(*id);
+        reading.things.borrow_mut().remove(id);
+    }
     let mut ids: Vec<u64> = cards.iter().filter(|card| !card.row.draft).map(|card| card.row.id).collect();
     if !*newest_first {
         ids.reverse();
@@ -951,7 +982,7 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
             body.set_visible(opening);
             if opening && !loaded.get() {
                 loaded.set(true);
-                load(&reading, id, &body, &Slot::default(), showing);
+                load(&reading, id, &Shown::new(&body), showing);
             }
         }
     };
@@ -1257,35 +1288,75 @@ fn try_again_when_back(account: &Arc<OpenAccount>, again: &gtk::Button, closed: 
     });
 }
 
+/// A card's body area and what it keeps across the body's loads: the web view, made once, and which load is the
+/// latest, so a load overtaken by another (a reload while one was under way, Load pressed twice) adds nothing. The area
+/// is held weakly: the buttons that load the body again are in it.
+#[derive(Clone)]
+struct Shown {
+    area: glib::WeakRef<gtk::Box>,
+    slot: Slot,
+    loads: Rc<Cell<u64>>,
+}
+
+impl Shown {
+    fn new(area: &gtk::Box) -> Self {
+        Self { area: area.downgrade(), slot: Slot::default(), loads: Rc::default() }
+    }
+
+    /// A new load: its number, the latest from now on.
+    fn next(&self) -> u64 {
+        self.loads.set(self.loads.get() + 1);
+        self.loads.get()
+    }
+
+    /// Whether load `load` is still the latest: what it adds is wanted.
+    fn latest(&self, load: u64) -> bool {
+        self.loads.get() == load
+    }
+
+    /// What a late part of load `load` asks before it adds anything (the files, the invitation): held weakly, as it may
+    /// outlive the card.
+    fn still(&self, load: u64) -> impl Fn() -> bool + 'static {
+        let (loads, area) = (Rc::downgrade(&self.loads), self.area.clone());
+        move || loads.upgrade().is_some_and(|loads| loads.get() == load) && area.upgrade().is_some()
+    }
+}
+
 /// Opens the body as `showing` says (when its turn comes among the conversation's four at once) and puts it in the
-/// card, with its notices above and the quote's button below.
-fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showing) {
-    let (reading, area, slot) = (reading.clone(), area.clone(), Rc::clone(slot));
+/// card, with its notices above and the quote's button below. Only the latest load of a card shows: an earlier one
+/// that answers after it adds nothing.
+fn load(reading: &Reading, id: u64, shown: &Shown, showing: Showing) {
+    let (reading, shown) = (reading.clone(), shown.clone());
+    let this = shown.next();
     let (account, fetching) = (Arc::clone(&reading.account), reading.fetching.clone());
     tasks::run(async move { fetching.open(&account, id, showing).await }, move |opened| {
         // The pane was closed before this body's turn: nothing was asked.
         let Some(opened) = opened else { return };
+        if !shown.latest(this) {
+            return;
+        }
+        let Some(area) = shown.area.upgrade() else { return };
         while let Some(child) = area.first_child() {
             area.remove(&child);
         }
         match opened {
             Ok(opened) => {
                 let reload = {
-                    let (reading, area, slot) = (reading.clone(), area.clone(), Rc::clone(&slot));
-                    move |showing: Showing| load(&reading, id, &area, &slot, showing)
+                    let (reading, shown) = (reading.clone(), shown.clone());
+                    move |showing: Showing| load(&reading, id, &shown, showing)
                 };
                 let edit = {
                     let (window, account) = (reading.window.clone(), Arc::clone(&reading.account));
                     move || edit_scheduled(&window, &account, id)
                 };
-                fill(&reading, &area, &slot, id, opened, showing, reload, edit);
+                fill(&reading, &area, &shown.slot, id, opened, showing, reload, edit);
                 // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2): read afresh the
                 // first time this pane shows the message, kept when its body is shown again.
                 let afresh = !std::mem::replace(&mut reading.things.borrow_mut().entry(id).or_default().calendar_read, true);
-                crate::invitation_card::add(&reading.account, id, &area, afresh);
+                crate::invitation_card::add(&reading.account, id, &area, afresh, shown.still(this));
                 // Its files, as cards under the body (`attachments`).
                 let things = Rc::clone(&reading.things);
-                crate::attachments::add(&reading.window, &reading.account, id, &area, move |files| {
+                crate::attachments::add(&reading.window, &reading.account, id, &area, shown.still(this), move |files| {
                     things.borrow_mut().entry(id).or_default().files = files;
                 });
             }
@@ -1304,8 +1375,8 @@ fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showi
                 if retry_helps(&error) {
                     let again = gtk::Button::builder().label("Try Again").halign(gtk::Align::Start).margin_start(12).margin_bottom(12).build();
                     {
-                        let (reading, area, slot) = (reading.clone(), area.clone(), Rc::clone(&slot));
-                        again.connect_clicked(move |_| load(&reading, id, &area, &slot, showing));
+                        let (reading, shown) = (reading.clone(), shown.clone());
+                        again.connect_clicked(move |_| load(&reading, id, &shown, showing));
                     }
                     area.append(&again);
                     // Offline, once the account is back, still shown: it tries by itself, once.
@@ -1354,7 +1425,7 @@ fn fill(
     reload: impl Fn(Showing) + Clone + 'static,
     edit: impl Fn() + Clone + 'static,
 ) {
-    reading.tools.shown(id, showing, opened.own_background, Rc::new(reload.clone()), slot);
+    reading.tools.shown(id, showing, opened.own_background, Rc::new(reload.clone()));
     // A message that offers Unsubscribe makes the command, its menu entry and Go To's row appear, whatever notices
     // are shown; once unsubscribed they go.
     reading.window.offer_unsubscribe(id, opened.notices.iter().any(|notice| matches!(notice, Notice::Unsubscribe { already: false })));
@@ -1413,10 +1484,12 @@ fn fill(
     let html = if opened.own_background { opened.html } else { window_links(&opened.html) };
     // The web view is made when the body is near the visible part of the pane, and at once when it was made before
     // (a reload): a long thread costs what is seen. Until then the card holds the body's height.
+    // Held by the timer that waits for the body to come near, so the widgets weakly: a card left lets the timer stop.
     let place = {
-        let (reading, slot, frame, crashed, area) = (reading.clone(), Rc::clone(slot), frame.clone(), crashed.clone(), area.clone());
+        let (reading, slot, frame, crashed, area) = (reading.clone(), Rc::clone(slot), frame.downgrade(), crashed.downgrade(), area.downgrade());
         let html = html.clone();
         move || {
+            let (Some(frame), Some(crashed), Some(area)) = (frame.upgrade(), crashed.upgrade(), area.upgrade()) else { return };
             let made = slot.borrow().clone();
             let view = made.unwrap_or_else(|| {
                 let view = BodyView::new(reading.window.window(), Arc::clone(&reading.account), id);
@@ -1426,26 +1499,12 @@ fn fill(
             });
             view.set_links(link_warnings, suspect);
             frame.set_height_request(-1);
-            view.place_in(&frame);
-            let (retry, frame, crashed) = (Rc::new(view.retrier()), frame.clone(), crashed.clone());
-            view.when_crashed(move |crash| {
-                while let Some(child) = crashed.first_child() {
-                    crashed.remove(&child);
-                }
-                frame.set_visible(false);
-                let again = {
-                    let (retry, frame, crashed) = (retry.clone(), frame.clone(), crashed.clone());
-                    move || {
-                        crashed.set_visible(false);
-                        frame.set_visible(true);
-                        retry();
-                    }
-                };
-                crashed.append(&crash_row(crash, again));
-                crashed.set_visible(true);
-            });
+            put_body(&view, &frame, &crashed);
+            let area = area.downgrade();
             view.show(html, move |why| {
-                area.append(&gtk::Label::new(Some(&format!("The message cannot be shown safely: {why}"))));
+                if let Some(area) = area.upgrade() {
+                    area.append(&gtk::Label::new(Some(&format!("The message cannot be shown safely: {why}"))));
+                }
             });
         }
     };
@@ -1456,7 +1515,7 @@ fn fill(
         if let Some(height) = crate::body_view::reserved_height(&reading.account.user_id, id, html.len(), window_height) {
             frame.set_height_request(height);
         }
-        when_near(&reading.viewport, frame.upcast_ref(), place);
+        when_near(&reading.viewport, frame.upcast_ref(), &reading.fetching.closed, place);
     }
     if opened.quote_hidden {
         let button = gtk::Button::builder()
@@ -1473,6 +1532,31 @@ fn fill(
     area.append(&gtk::Box::builder().height_request(12).build());
 }
 
+/// Puts the body `view` in `frame`, and says in `crashed` when its web process crashes, with Try Again where it may
+/// help. The view's own crash handler holds these weakly: the frame holds the view.
+fn put_body(view: &BodyView, frame: &crate::body_view::BodyHolder, crashed: &gtk::Box) {
+    view.place_in(frame);
+    let (retry, frame, crashed) = (Rc::new(view.retrier()), frame.downgrade(), crashed.downgrade());
+    view.when_crashed(move |crash| {
+        let (Some(frame), Some(crashed)) = (frame.upgrade(), crashed.upgrade()) else { return };
+        while let Some(child) = crashed.first_child() {
+            crashed.remove(&child);
+        }
+        frame.set_visible(false);
+        let again = {
+            let (retry, frame, crashed) = (Rc::clone(&retry), frame.downgrade(), crashed.downgrade());
+            move || {
+                let (Some(frame), Some(crashed)) = (frame.upgrade(), crashed.upgrade()) else { return };
+                crashed.set_visible(false);
+                frame.set_visible(true);
+                retry();
+            }
+        };
+        crashed.append(&crash_row(crash, again));
+        crashed.set_visible(true);
+    });
+}
+
 /// `html`, a body drawn on the window's background, with its links in libadwaita's accent as text, light and dark.
 fn window_links(html: &str) -> String {
     let accent = adw::StyleManager::default().accent_color();
@@ -1487,21 +1571,26 @@ fn within_reach(top: f64, height: f64, value: f64, page: f64) -> bool {
 }
 
 /// Calls `make` once, when `widget` comes within one screen of the visible part of the pane (at once if it is), watching
-/// every fifth of a second until then, and giving up when the widget is gone. A thread of sixty unread messages makes
-/// the web views of the few seen, not sixty.
-fn when_near(viewport: &gtk::Viewport, widget: &gtk::Widget, make: impl FnOnce() + 'static) {
+/// every fifth of a second until then, and giving up for good when the widget is gone (its card left, or its body shown
+/// again) or the pane is `closed`. A thread of sixty unread messages makes the web views of the few seen, not sixty.
+fn when_near(viewport: &glib::WeakRef<gtk::Viewport>, widget: &gtk::Widget, closed: &Arc<AtomicBool>, make: impl FnOnce() + 'static) {
     let near = |viewport: &gtk::Viewport, widget: &gtk::Widget| {
         let (Some(adjustment), Some(child)) = (viewport.vadjustment(), viewport.child()) else { return true };
         let Some(top) = widget.compute_point(&child, &gtk::graphene::Point::zero()) else { return false };
         within_reach(f64::from(top.y()), f64::from(widget.height()), adjustment.value(), adjustment.page_size())
     };
-    if near(viewport, widget) {
+    let Some(shown) = viewport.upgrade() else { return };
+    if near(&shown, widget) {
         return make();
     }
     let make = Cell::new(Some(make));
-    let (viewport, widget) = (viewport.downgrade(), widget.downgrade());
+    let (viewport, widget, closed) = (viewport.clone(), widget.downgrade(), Arc::clone(closed));
     glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
         let (Some(viewport), Some(widget)) = (viewport.upgrade(), widget.upgrade()) else { return glib::ControlFlow::Break };
+        // The pane folded away to the list keeps waiting: shown again as it was, its bodies still come as they near.
+        if closed.load(Ordering::Relaxed) {
+            return glib::ControlFlow::Break;
+        }
         if !near(&viewport, &widget) {
             return glib::ControlFlow::Continue;
         }
@@ -2078,6 +2167,119 @@ mod tests {
             message.starred = true;
             marks.set(&message);
             assert!(!marks.unread.is_visible() && marks.starred.is_visible());
+        });
+    }
+
+    /// A conversation left lets its web views go (finding 1 of the viewer's review): each body in its holder with the
+    /// crash line wired as `fill` wires it, a button in the body holding the card's way to load it again, as Load and
+    /// Show Quoted Text do, and a body far below waiting to come near. Left as `ConversationView`'s drop leaves it, every
+    /// web view is finalized and the waiting stops.
+    #[test]
+    fn a_conversation_left_lets_its_web_views_go() {
+        crate::gtk_test::run("a_conversation_left_lets_its_web_views_go", || {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let viewport = gtk::Viewport::builder().child(&column).build();
+            let scrolled = gtk::ScrolledWindow::builder().child(&viewport).build();
+            let window = gtk::Window::builder().default_width(500).default_height(400).child(&scrolled).build();
+            let bodies: Bodies = Rc::default();
+            let mut views = Vec::new();
+            for at in 0..3 {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let frame = crate::body_view::BodyHolder::new();
+                let crashed = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                area.append(&frame);
+                area.append(&crashed);
+                card.append(&area);
+                column.append(&card);
+                let view = BodyView::alone(&window);
+                put_body(&view, &frame, &crashed);
+                bodies.borrow_mut().push((at, view.clone()));
+                let shown = Shown::new(&area);
+                shown.slot.replace(Some(view.clone()));
+                let again = gtk::Button::with_label("Load");
+                again.connect_clicked(move |_| {
+                    let _ = shown.next();
+                });
+                area.append(&again);
+                views.push(view.web_view().downgrade());
+            }
+            column.append(&gtk::Box::builder().height_request(5000).build());
+            let far = crate::body_view::BodyHolder::new();
+            column.append(&far);
+            let closed = Arc::new(AtomicBool::new(false));
+            let waiting = Rc::new(());
+            let held = Rc::clone(&waiting);
+            when_near(&viewport.downgrade(), far.upcast_ref(), &closed, move || drop(held));
+            window.present();
+            crate::gtk_test::spin(std::time::Duration::from_millis(400));
+            assert!(views.iter().all(|view| view.upgrade().is_some()), "shown, the views are alive");
+            assert_eq!(Rc::strong_count(&waiting), 2, "the body far below waits to come near");
+
+            closed.store(true, Ordering::Relaxed);
+            let_go(&bodies, &column);
+            window.close();
+            drop((window, scrolled, viewport, column, far));
+            crate::gtk_test::spin(std::time::Duration::from_millis(600));
+            for (at, view) in views.iter().enumerate() {
+                assert!(view.upgrade().is_none(), "body {at}'s web view was let go");
+            }
+            assert!(bodies.borrow().is_empty());
+            assert_eq!(Rc::strong_count(&waiting), 1, "the waiting for a body to come near stopped");
+        });
+    }
+
+    /// The waiting for a body to come near ends when its card goes, though the pane stays (finding 16).
+    #[test]
+    fn a_body_that_will_never_come_near_stops_being_watched() {
+        crate::gtk_test::run("a_body_that_will_never_come_near_stops_being_watched", || {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let viewport = gtk::Viewport::builder().child(&column).build();
+            let scrolled = gtk::ScrolledWindow::builder().child(&viewport).build();
+            let window = gtk::Window::builder().default_width(500).default_height(400).child(&scrolled).build();
+            column.append(&gtk::Box::builder().height_request(5000).build());
+            let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let frame = crate::body_view::BodyHolder::new();
+            card.append(&frame);
+            column.append(&card);
+            let closed = Arc::new(AtomicBool::new(false));
+            let waiting = Rc::new(());
+            let held = Rc::clone(&waiting);
+            let frame_weak = frame.downgrade();
+            when_near(&viewport.downgrade(), frame.upcast_ref(), &closed, move || {
+                // What `fill`'s `place` holds: the frame, weakly.
+                let _ = frame_weak.upgrade();
+                drop(held);
+            });
+            drop(frame);
+            window.present();
+            crate::gtk_test::spin(std::time::Duration::from_millis(400));
+            assert_eq!(Rc::strong_count(&waiting), 2, "far below: waiting");
+            column.remove(&card);
+            drop(card);
+            crate::gtk_test::spin(std::time::Duration::from_millis(500));
+            assert_eq!(Rc::strong_count(&waiting), 1, "its card gone, the watch stopped");
+            window.close();
+        });
+    }
+
+    /// Only a card's latest load adds to it: an earlier one answering late, and the files and invitation read for it,
+    /// add nothing (finding 8); nor does anything once the card is gone.
+    #[test]
+    fn only_the_latest_load_of_a_body_adds_to_it() {
+        crate::gtk_test::run("only_the_latest_load_of_a_body_adds_to_it", || {
+            let area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let shown = Shown::new(&area);
+            let first = shown.next();
+            let first_still = shown.still(first);
+            assert!(shown.latest(first) && first_still());
+            let second = shown.next();
+            assert!(!shown.latest(first), "overtaken by the reload");
+            assert!(!first_still(), "the first load's files and invitation add nothing");
+            assert!(shown.latest(second) && shown.still(second)());
+            let second_still = shown.still(second);
+            drop(area);
+            assert!(!second_still(), "the card gone: nothing is added");
         });
     }
 

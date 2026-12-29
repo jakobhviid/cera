@@ -60,10 +60,18 @@ pub fn save_file(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, file:
 }
 
 /// Reads the files of message `id` (from the body the store holds, asking Proton nothing) and, if it has cards, puts
-/// them at the end of `area`; `known` is told the cards' files (their ids and names), for Go To to list.
-pub fn add(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, known: impl Fn(Vec<MessageFile>) + 'static) {
+/// them at the end of `area`; `known` is told the cards' files (their ids and names), for Go To to list. Nothing is
+/// added once `still` says the body they were read for was shown again or left.
+pub fn add(
+    window: &MailWindow,
+    account: &Arc<OpenAccount>,
+    id: u64,
+    area: &gtk::Box,
+    still: impl Fn() -> bool + 'static,
+    known: impl Fn(Vec<MessageFile>) + 'static,
+) {
     let reading = Arc::clone(account);
-    let (window, account, area) = (window.clone(), Arc::clone(account), area.clone());
+    let (window, account, area) = (window.clone(), Arc::clone(account), area.downgrade());
     tasks::run(
         async move {
             let files = reading.message_files(id).await.ok()?;
@@ -72,6 +80,7 @@ pub fn add(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk:
         },
         move |read| {
             let Some((files, expires)) = read else { return };
+            let Some(area) = area.upgrade().filter(|_| still()) else { return };
             let cards: Vec<MessageFile> = cera_core::files::cards(&files).into_iter().cloned().collect();
             if cards.is_empty() {
                 return;

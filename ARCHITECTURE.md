@@ -868,7 +868,15 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   for the thread and five bodies, the other twenty-five one each only when unfolded, none twice (`guard.rs`,
   `LONG_CONVERSATION_OPENED`, `LONG_CONVERSATION_UNFOLDED`). The Linux pane reads bodies four at a time per
   conversation (a semaphore; a pane closed before a body's turn asks nothing) and makes a card's web view when the card
-  is within one screen of the visible part of the pane, the card holding the body's height until then. An undecryptable
+  is within one screen of the visible part of the pane, the card holding the body's height until then; the wait for it
+  ends when the pane closes or the card goes. **A conversation left takes its memory with it:** a closure kept on one
+  of the pane's widgets holds the pane, its viewport, a body's holder or its area weakly (each holds the widget that
+  keeps the closure, a cycle GTK never frees), and the view's drop lets go what the pane shares (each message's tools,
+  its bodies, out of their holders, and the cards); a viewer's conversation goes with its window. Tested under
+  broadway: every web view of a pane left is finalized (`conversation.rs`, `a_conversation_left_lets_its_web_views_go`).
+  Each card numbers its loads, and only the latest shows: a reload while another is under way, or its files and
+  invitation read late, add nothing. Print makes a page of its own from the stored body opened light, held only until
+  the print ends. An undecryptable
   body opens (`OpenAccount::open` no longer fails on it; the cause goes to the log) with `Notice::UnableToDecrypt`, the
   SDK's text escaped as plain text under it (tested). Flatpak impact: none.
 - **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting;
