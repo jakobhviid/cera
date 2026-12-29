@@ -564,42 +564,38 @@ loses settings or strands an update, so they are settled before the first beta a
   follow this document; and mac.md, "What is the Mac's, what is Proton's, and what is the same on both", holds the
   rules for a person who uses both platforms.
 
-## 10. Decisions for the maintainer
+## 10. The maintainer's decisions
 
-Each is the maintainer's (taste, cost or distribution), most expensive to get wrong first, the recommendation and its
-reason in one line. Everything else in this document is the design's own and is changed by what the VM shows.
+All fourteen settled by the maintainer on 2026-12-29, each as recommended unless said; what the VM shows can bring
+one back (decision 2 by finding 7 of section 11).
 
-1. **Outside the App Store.** Recommended: Developer ID, signed and notarised, updated by Sparkle and the cask, as
-   Vox Nubis and Verso; the App Store would need another updater and its review of a helper and three apps in one.
-2. **Calendar and Contacts inside Cera Mail.app.** Recommended: inside (Xcode's way), one update and always one
-   build; the cost is that Finder's Applications folder shows Cera Mail alone, while Spotlight and its Apps view list
-   all three.
-3. **The names fixed for good** (section 7's table). Recommended: as listed; changing one after the first beta signs
-   people out or loses their settings.
-4. **The oldest macOS: 26.** Recommended, as Vox Nubis: one look to design and check, and the VMs run 27; macOS 15
-   would add a second look with no VM for it.
-5. **Apple silicon only.** Recommended, as Vox Nubis: one architecture halves the bridge's build and the disk image.
-6. **Settings: the same pages in every app, named as GNOME's.** Recommended: General, Accounts, Mail, Calendar,
-   Notifications, Privacy and Security, AI Agents, drawn as the Mac's tabs in all three apps, since a person on both
-   finds a setting under one name and Go To's setting rows open in place in any app; the alternative is Apple Mail's
-   tabs (Reading, Composing, Filters), which GNOME does not have (mac.md 3.6).
-7. **The main actions in one order on both platforms.** Recommended: GNOME's built order in the Mac's toolbar too
-   (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), as the maintainer asked of people who use
-   both; the alternative is Apple Mail's order, Archive first. The toolbar stays the person's to rearrange.
-8. **Who posts notifications.** Recommended: the core process, as "Cera", with one permission; each app posting its
-   own would start apps unasked and ask three times.
-9. **⌘Q.** Recommended: it quits only the app it is pressed in (the Mac's meaning), with Quit Cera, for all four, in
-   the menu bar item, the app menus (no key) and the Dock menus.
-10. **Keep Running in the Background,** on by default. Recommended, as Linux's Run in Background: notifications and
-    reminders go on with every app quit.
-11. **An app with no window stays in the Dock until ⌘Q.** Recommended, as Apple's three do; "Stay in the Dock without
-    a Window" leaves the design.
-12. **The window switcher in each sidebar.** Recommended: leave it out, as GNOME did once the dock showed three icons
-    (maintainer, 2026-12-28); ⌥⌘1 to ⌥⌘3, the Window and Dock menus stay.
-13. **Cera Calendar's Dock icon showing today's date.** Recommended: after the first cut; it needs a Dock tile
-    plug-in, code that runs inside the Dock's own helper, to check with care.
-14. **The cost in memory.** Recommended: accept four processes (three small SwiftUI apps and the core with the SDK)
-    where Linux has one, as Office's and Chrome's apps do.
+1. **Outside the App Store.** Developer ID, signed and notarised, updated by Sparkle and the cask, as Vox Nubis and
+   Verso; the App Store would need another updater and its review of a helper and three apps in one.
+2. **Calendar and Contacts inside Cera Mail.app** (Xcode's way): one update and always one build. Finder's
+   Applications folder shows Cera Mail alone, while Spotlight and its Apps view list all three. **Splitting them out
+   later** keeps every person's data, since settings, the Keychain item and the group's container follow the
+   identifiers and the team, not the path; it costs one release that moves the two apps out and registers the login
+   item again, Dock items pinned to the old place lost once, and Sparkle updating three bundles one after another, so
+   the wire would have to take the build before it for good.
+3. **The names fixed for good,** as section 7's table lists them (`dev.hviid.Cera`, `.Calendar`, `.Contacts`,
+   `.Core`, the group and the Keychain group); changing one after the first beta signs people out or loses their
+   settings.
+4. **The oldest macOS: 26,** as Vox Nubis: one look to design and check, and the VMs run 27.
+5. **Apple silicon only,** as Vox Nubis: one architecture halves the bridge's build and the disk image.
+6. **Settings: the same pages in every app, named as GNOME's,** General, Accounts, Mail, Calendar, Notifications,
+   Privacy and Security, AI Agents, drawn as the Mac's own Settings tabs, as Verso's and Vox's (the maintainer: the
+   native window, nothing invented; mac.md 3.6).
+7. **The main actions in one order on both platforms:** GNOME's built order in the Mac's toolbar too (Reply, Reply
+   All, Forward; Archive, Trash; Move To, Label As, Snooze). The toolbar stays the person's to rearrange.
+8. **Notifications are posted by the core process, as "Cera",** with one permission.
+9. **⌘Q quits only the app it is pressed in,** with Quit Cera, for all four, in the menu bar item, the app menus (no
+   key) and the Dock menus.
+10. **Keep Running in the Background,** on by default, as Linux's Run in Background.
+11. **An app with no window stays in the Dock until ⌘Q,** as Apple's three do.
+12. **No window switcher in the sidebars,** as GNOME left it out once the dock showed three icons (2026-12-28): each
+    app has its own identity; ⌥⌘1 to ⌥⌘3, the Window and Dock menus and Go To stay.
+13. **Cera Calendar's Dock icon showing today's date** comes after the first cut (a Dock tile plug-in).
+14. **Four processes' memory is accepted** (three small SwiftUI apps and the core with the SDK).
 
 ## 11. To prove, in the order it is checked
 

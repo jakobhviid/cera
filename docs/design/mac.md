@@ -66,7 +66,8 @@ expensive"). One rule each, then every area by it.
   sharing sheet's words, Proton's own defaults (remote content blocked). Proton's feel is its model, its words and its
   honesty about encryption, never its purple or its chrome (DESIGN.md, principle 1; PRINCIPLES.md, 9).
 - **The map is Cera's, and it is the same on both.** The names of things, the order of the main actions, Go To's rows
-  and words, the settings' names and pages, the places and their order, the defaults, the letter of each key, and
+  and words, the settings' names and pages, the places and their order, the defaults, the letter of each key (its
+  modifier the Mac's: Ctrl+K on GNOME is ⌘K on the Mac, maintainer, 2026-12-29), and
   what follows a person from one computer to the other. All of it is the core's, once (`cera_core::commands`,
   `one_list`, `goto`, `settings_rows`, `places`, `preferences`, `tray`, `notify`), so the Mac cannot drift from GNOME
   by accident: **a Mac view takes these from the core and never writes its own.**
@@ -86,7 +87,7 @@ Ctrl), never those four. A difference that fails the test is a bug in this note,
 | **The search field** | In the toolbar's trailing end, Mail's place, with the system's token field; GNOME shows it under the header | What Proton's server can search, said in Proton's terms | The suggestions are Go To's list, the core's rows (`cera_core::finding`): the same first row, tokens and names (From, To, Subject, Folder, Label, With Attachments, a date), the same scope ("All Mailboxes" or the place), the same keys by letter. They are drawn by Cera's one list, held to Go To's test, never by the system's own completion, which fills the field in on Return without saying so |
 | **Sidebars and places** | The system's sidebar, its sections folding as Mail's, its icon size and selection the system's | Proton's places and how Proton names an account's All Mail | The places, their names and their order (Inbox, Snoozed, Scheduled, Drafts, Outbox, Sent, Starred, Archive, Spam, Trash, All Mail), Favorites first, then each account's Folders and Labels; what a count counts. The core's `places`, so both sidebars are one list drawn twice |
 | **The list and the conversation** | Swipes on a trackpad, hover actions for the pointer, the system's row heights and text styles | Conversations as Proton groups them; the lock, the Proton badge, the shield; Proton's warnings in Proton's words | What a row shows and in which place; the conversation's order and its default (newest at the top, "Show Newest Message at the Top" on); where a reply opens; what is selected after a move; when a message is marked read. Each is one setting of the core's with one default |
-| **Settings** | The name Settings and ⌘,; the window's tabs, sized to each; a line under each switch; System Settings for what is the system's (sounds, banners) | A setting Proton keeps says so and is written to Proton | Each setting's title, meaning and group: the core's catalog (`cera_core::settings_rows`), which Go To's setting rows read too. Recommended, and the maintainer's to settle (decision 6 of the process model): the pages too are GNOME's by name, drawn as tabs |
+| **Settings** | The name Settings and ⌘,; the window's tabs, sized to each; a line under each switch; System Settings for what is the system's (sounds, banners) | A setting Proton keeps says so and is written to Proton | Each setting's title, meaning and group: the core's catalog (`cera_core::settings_rows`), which Go To's setting rows read too. The pages too are GNOME's by name, drawn as the Mac's tabs (maintainer, 2026-12-29, decision 6 of the process model) |
 | **The menu bar item and the tray** | A template image in the menu bar's colour; a menu, not a popover | none | The rows, their order and their words: the core's `Summary`. The icon's states mean the same (unread that alerts, must sign in, offline) |
 | **Notifications** | `UNUserNotificationCenter`: grouping, Focus, time-sensitive reminders, the sender's picture; previews as System Settings says | none | What notifies and when it is withdrawn (the core decides), the title and lines, the buttons and their order (Archive, Mark as Read, Reply; Join, Snooze; Accept, Maybe, Decline), where a click lands |
 | **Windows and what reopens** | Tabs for Mail's viewers, full screen, tiling, Stage Manager's sizes, a window's frame kept by AppKit; three apps where GNOME has one with three launchers | none | Three homes, one Calendar and one Contacts window, viewers and composers in windows of their own. Which windows come back and the place inside each (the mailbox and message, the view and day, the group and contact) are the core's (`cera_core::windows`), not SwiftUI's restoration, so both platforms reopen alike and a restart after an update needs no second memory |
@@ -508,17 +509,17 @@ tray and the menu bar item"). Showing the next meeting's title as text in the me
 
 ### 3.6 Settings
 
-Verso's and Vox's Settings window: tabs in a toolbar, grouped forms, a line under each switch saying what it changes,
-applied at once, the window as tall as its tab, the last tab remembered (HIG, Settings). Each app has its own Settings
-window (⌘,) over the same core settings.
+The Mac's own Settings window, as Verso's and Vox's are (maintainer, 2026-12-29: the native one, nothing invented):
+tabs in a toolbar, grouped forms, a line under each switch saying what it changes, applied at once, the window as
+tall as its tab, the last tab remembered (HIG, Settings). Each app has its own Settings window (⌘,) over the same core
+settings, opening on its own app's tab.
 
 **Every setting's title, meaning and group are the core's catalog** (`cera_core::settings_rows`), the same as
 GNOME's, so a setting is called one thing on both and Go To's setting rows open it by name in whichever app they are
-picked. **Which pages the tabs are is the maintainer's to settle** (mac-process-model.md, decision 6). Recommended:
-GNOME's pages by name, in all three apps (General, Accounts, Mail, Calendar, Notifications, Privacy and Security, AI
-Agents), where Mail holds the groups Reading, List and Composing, and Filters sit under their account as on GNOME. The
-table below is this note's first draft, Apple Mail's tabs, kept until that is settled; under the recommendation its
-Reading and Composing become groups of Mail, and Filters a group of the account:
+picked. **The pages are GNOME's by name, in all three apps** (decided, 2026-12-29): General, Accounts, Mail,
+Calendar, Notifications, Privacy and Security, AI Agents, where Mail holds the groups Reading, List and Composing, and
+Filters sit under their account as on GNOME. The table below is this note's first draft, by Apple Mail's tabs; read
+its Reading and Composing as groups of Mail, and Filters as a group of the account:
 
 | Tab | Holds |
 |---|---|
@@ -695,7 +696,7 @@ Different, and why:
 ## 7. Open questions for the maintainer
 
 The decisions that shape the build (distribution, the bundle, Settings' pages, the order of the main actions, ⌘Q,
-the background) are in one list, ordered by what each costs to get wrong: mac-process-model.md, section 10. What is
+the background) are settled (maintainer, 2026-12-29): mac-process-model.md, section 10. What is
 left here is taste inside a window, the recommendation first.
 
 1. **Event details: popover or inspector by default?** Recommend Calendar.app's popover, the inspector on ⌥⌘I for

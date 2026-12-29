@@ -1277,15 +1277,11 @@ Each passes alone and has failed in a gate while other agents built on the machi
   automatic), after which a search finds events in weeks nobody has opened. Not built: it asks Proton more than the
   person's own looking would, so it needs the maintainer's word.
 - Whether Cera locks itself (drops keys) when the screen locks.
-- **The Mac plan (M3), to approve before any Mac code:** `docs/design/mac-process-model.md`, written 2026-12-29 on the
-  maintainer's decision of three apps and reviewed the same day: one core process (an app with no Dock icon, started
-  through Launch Services) owning every session, store and request, three apps as its clients each with its own Dock
-  icon. Its section 10 holds the fourteen decisions that are the maintainer's, most expensive first, each with a
-  recommendation: outside the App Store; Calendar and Contacts inside Cera Mail.app; the names fixed for good; macOS
-  26; Apple silicon only; Settings as the same pages in every app, named as GNOME's; the main actions in one order on
-  both platforms; the core posting notifications; ⌘Q per app; Keep Running in the Background on; the Dock; the sidebar
-  switcher left out; Calendar's dated Dock icon later; four processes' memory. Asked one at a time. Four smaller ones
-  of taste are in `docs/design/mac.md`, section 7.
+- **The Mac plan (M3):** `docs/design/mac-process-model.md`, written 2026-12-29 on the maintainer's decision of three
+  apps and reviewed the same day: one core process (an app with no Dock icon, started through Launch Services) owning
+  every session, store and request, three apps as its clients each with its own Dock icon. Its fourteen decisions were
+  settled by the maintainer on 2026-12-29 (its section 10); what is left to decide is taste inside a window, the four
+  questions in `docs/design/mac.md`, section 7.
 - The app ID: `dev.hviid.Cera`, with the windows as actions.
 - The design (begun 2026-12-26): a Mac and a GNOME designer write `docs/design/mac.md` and `docs/design/gnome.md`
   apart, a third reconciles them into DESIGN.md and `docs/parity.md`, and the questions of taste come to the
