@@ -707,7 +707,7 @@ impl ContactsWindow {
                 title.set_label(&item.title);
                 subtitle.set_label(&item.subtitle);
                 subtitle.set_visible(!item.subtitle.is_empty());
-                avatar.set_text(Some(&item.entry.title(Style::FirstLast)));
+                avatar.set_text(Some(&cera_core::initials::avatar_name(&item.entry.title(Style::FirstLast))));
                 // The row is reused as the list scrolls: a picture is put in only while it still shows this contact.
                 row.set_widget_name(&item.entry.key());
                 this.show_photo(&avatar, &row, &item.entry);

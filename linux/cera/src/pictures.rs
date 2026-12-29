@@ -202,7 +202,7 @@ fn parts(overlay: &gtk::Overlay) -> Option<(adw::Avatar, gtk::Image)> {
 pub fn initials(overlay: &gtk::Overlay, name: &str) {
     let Some((avatar, mark)) = parts(overlay) else { return };
     overlay.set_widget_name("");
-    avatar.set_text(Some(name));
+    avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
     avatar.set_custom_image(None::<&gdk::Texture>);
     mark.set_visible(false);
 }
@@ -211,7 +211,7 @@ pub fn initials(overlay: &gtk::Overlay, name: &str) {
 /// what was shown, for a window to say a lookalike's warning beside it.
 pub fn show(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow, name: &str, then: impl Fn(&Shown) + 'static) {
     let Some((avatar, mark)) = parts(overlay) else { return };
-    avatar.set_text(Some(name));
+    avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
     let dark = adw::StyleManager::default().is_dark();
     let key = format!("{}/{}{}/{}/{dark}", account.user_id, if row.conversation { "c" } else { "m" }, row.id, row.from);
     // The overlay is reused for other rows as the list scrolls: a picture is put in only while it still shows this one.
@@ -306,6 +306,31 @@ fn same(a: &Shown, b: &Shown) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The letters a label inside `widget` shows, as libadwaita's avatar draws its initials in one.
+    fn drawn(widget: &gtk::Widget) -> Option<String> {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>()
+            && widget.is_visible()
+            && !label.label().is_empty()
+        {
+            return Some(label.label().to_string());
+        }
+        std::iter::successors(widget.first_child(), |child| child.next_sibling()).find_map(|child| drawn(&child))
+    }
+
+    /// The list, the head, Contacts and the sidebar draw a person's initials by `cera_core::initials`: "Jakob Hviid,
+    /// PhD" is "JH" in the head too, never its last word's "P" (seen 2026-12-29).
+    #[test]
+    fn an_avatar_draws_the_cores_initials() {
+        crate::gtk_test::run("an_avatar_draws_the_cores_initials", || {
+            for name in ["Jakob Hviid, PhD", "Jakob Hviid", "Dr. Jane Doe (Work)", "Proton"] {
+                let overlay = avatar(40, Ground::Card);
+                initials(&overlay, name);
+                let shown = drawn(overlay.upcast_ref()).unwrap_or_default();
+                assert_eq!(shown, cera_core::initials::initials(name), "{name}");
+            }
+        });
+    }
 
     #[test]
     fn a_lookalike_is_named_plainly() {

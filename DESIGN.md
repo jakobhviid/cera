@@ -506,7 +506,11 @@ first of these that the rules below allow:
 3. **Cera's registry**, a curated set shipped with the app, keyed by domain: prepared, empty until it is built (after
    the basics).
 4. **The domain's website icon**, so small companies one knows have theirs too.
-5. **Initials**, in libadwaita's colours.
+5. **Initials**, in libadwaita's colours. One rule for every avatar (the list, a message's head, Contacts, the
+   sidebar's accounts; `cera_core::initials`): the first letter of the name's first word and of its last, after what
+   is in brackets, a title before the name ("Dr.") and the degrees and suffixes after it ("Jakob Hviid, PhD", "John
+   Smith Jr.") are left out, so "Jakob Hviid, PhD" is JH in the head as in the list (maintainer's report,
+   2026-12-29). A degree that is also a surname ("Do", "Ma") goes only after a comma.
 
 The rules, since a picture that vouches for an identity nobody checked helps phishing. A picture says two things:
 that the mail comes from its domain, which Proton checks (DMARC), and that the domain is the company one thinks,

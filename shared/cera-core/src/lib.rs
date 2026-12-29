@@ -42,6 +42,7 @@ pub mod guard;
 pub mod hover;
 pub mod core;
 pub mod identity;
+pub mod initials;
 pub mod invitations;
 pub mod keymap;
 pub mod keyring;

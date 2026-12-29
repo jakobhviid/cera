@@ -204,7 +204,7 @@ impl Card {
         let organization = card.and_then(|card| card.organizations.first());
         block("head", format!("{name}\n{organization:?}\n{:?}\n{}", entry.whose, picture_sig(picture)), &|| {
             let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
-            let avatar = adw::Avatar::builder().size(96).text(&name).show_initials(true).halign(gtk::Align::Center).build();
+            let avatar = adw::Avatar::builder().size(96).text(cera_core::initials::avatar_name(&name)).show_initials(true).halign(gtk::Align::Center).build();
             if let Some(texture) = picture.and_then(texture_of) {
                 avatar.set_custom_image(Some(&texture));
             }

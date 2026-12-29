@@ -1173,7 +1173,7 @@ fn fill(item: &gtk::ListItem) {
         Mark::Dot(color) => {
             dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
         }
-        Mark::Avatar(label) => avatar.set_text(Some(label)),
+        Mark::Avatar(label) => avatar.set_text(Some(&cera_core::initials::avatar_name(label))),
     }
     name.set_label(&entry.name);
     let heading = entry.places.is_empty();

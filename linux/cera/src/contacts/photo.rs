@@ -352,7 +352,7 @@ impl PhotoRow {
 
     /// Shows `picture` (none: initials of `name`).
     pub fn show(&self, picture: Option<&ContactPicture>, name: &str) {
-        self.avatar.set_text(Some(name));
+        self.avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
         let texture = match picture {
             Some(ContactPicture::Data { data, .. }) => crate::pictures::texture_of(data),
             _ => None,
