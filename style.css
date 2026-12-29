@@ -1,42 +1,38 @@
-/* Cera's page (DESIGN.md, "The website"). Cera is Latin for wax, and its icon is a letter sealed with it: a Roman wax
-   tablet in honey wood with a linen cord and a red seal. So the page is a writing desk. Every card is a tablet, its
-   face ivory paper and its two boards' wooden edge showing below it; every picture sits in a tablet's honey-wood frame,
-   where the wax would be; the one dark band, the keyboard, is the tablet's black wax, written in; the seal marks each
-   section, and sealing-wax red is the accent. By night the wood is walnut and the paper slate, as the icon's night
-   drawings have them. Light and dark follow the system until the bar's switch chooses; nothing is loaded from
-   elsewhere, and the fonts are the system's. Never Proton's purple or shapes (DESIGN.md, "The icon"). */
+/* Cera's page (DESIGN.md, "The website"). Its tones are the app icon's (linux/packaging/icons/draw.py): the page is
+   Ivory, every card white paper on the icon's lower edge, every picture on the same paper, the one dark band (the
+   keyboard) and the footer Ink, and the dot's red wax the accent, marking each section. Flat as the icon is: no grain,
+   no wood. By night the page is Ink and the cards Ink's lighter tone, the text Ivory. Light and dark follow the system
+   until the bar's switch chooses; nothing is loaded from elsewhere, and the fonts are the system's. Never Proton's
+   purple or shapes (DESIGN.md, "The icon"). */
 
 :root {
-  /* The icon's parts (linux/packaging/icons/draw.py): the envelope's ivory paper, the tablet's honey wood, its black
-     wax, the address's ink, and the seal's red wax. */
-  --desk: #f3ecdf;
-  --desk-deep: #ebe0cc;
-  --paper-top: #fefcf8;
-  --paper-bottom: #f9f2e6;
-  --wood-light: #e8c58f;
-  --wood: #c8935a;
-  --wood-dark: #93602f;
-  --grain: rgb(138 90 43 / 0.16);
-  --black-wax: #2b211b;
-  --black-wax-deep: #1f1813;
-  --seal: #b8322a;
-  --seal-light: #e25d4e;
-  --seal-dark: #7f1b15;
+  /* The icon's parts: Ivory's ground and lower edge, Ink's ground, and the dot's red wax (light and dark). */
+  --page: #f8f1e4;
+  --page-deep: #f2e8d5;
+  --card-top: #ffffff;
+  --card-bottom: #fbf4e7;
+  --card-edge: #c7b592;
+  --band: #322d3a;
+  --band-deep: #2a2631;
+  --dot: #c62a26;
+  --dot-light: #ff7a5c;
+  --dot-dark: #b3241f;
 
-  /* Their roles on the page. Every text colour keeps 4.5:1 on each ground it stands on. */
-  --text: #2b1f17;
-  --text-soft: #4f3d30;
-  --muted: #6b5644;
-  --eyebrow: #85522a;
-  --link: #9b2820;
-  --line: rgb(74 53 35 / 0.16);
-  --edge: rgb(74 53 35 / 0.22);
-  --shadow: rgb(59 36 18 / 0.20);
-  --on-wax: #f4e8d4;
-  --on-wax-soft: #d9c6a8;
-  --on-wax-accent: #e8c58f;
-  --kbd: #fffaf1;
-  --kbd-edge: rgb(74 53 35 / 0.30);
+  /* Their roles on the page. Every text colour keeps 5:1 on each ground it stands on. */
+  --text: #1b1920;
+  --text-soft: #3d3845;
+  --muted: #5c5566;
+  --eyebrow: #a8241f;
+  --link: #a8241f;
+  --line: rgb(27 25 32 / 0.12);
+  --edge: rgb(27 25 32 / 0.16);
+  --shadow: rgb(50 45 58 / 0.18);
+  --glow: rgb(235 220 193 / 0.75);
+  --on-band: #fbf3e6;
+  --on-band-soft: #d6cfdc;
+  --on-band-accent: #ff9a82;
+  --kbd: #ffffff;
+  --kbd-edge: rgb(27 25 32 / 0.24);
   --button-text: #ffffff;
   --stable: #4d7c3a;
   --beta: #b86b12;
@@ -55,29 +51,27 @@
   color-scheme: light;
 }
 
-/* By night: walnut, slate paper, and the seal's lighter wax for what must be read. */
+/* By night: Ink's page, its lighter tone for the cards, Ivory's text, and the dot's lighter wax for what must be read. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --desk: #16110d;
-    --desk-deep: #1e1712;
-    --paper-top: #2a211b;
-    --paper-bottom: #231b16;
-    --wood-light: #80603f;
-    --wood: #5a3e27;
-    --wood-dark: #382617;
-    --grain: rgb(20 12 6 / 0.2);
-    --black-wax: #0f0b08;
-    --black-wax-deep: #090605;
-    --text: #f3e9da;
-    --text-soft: #ddcdb7;
-    --muted: #bda98f;
-    --eyebrow: #e2b77a;
-    --link: #f39283;
-    --line: rgb(255 236 210 / 0.10);
-    --edge: rgb(255 236 210 / 0.14);
+    --page: #17151b;
+    --page-deep: #1d1a22;
+    --card-top: #322d3a;
+    --card-bottom: #2e2a35;
+    --card-edge: #0c0b0e;
+    --band: #100f13;
+    --band-deep: #0c0b0e;
+    --text: #fbf3e6;
+    --text-soft: #e2dace;
+    --muted: #bdb5c6;
+    --eyebrow: #ff9a82;
+    --link: #ff9a82;
+    --line: rgb(251 243 230 / 0.10);
+    --edge: rgb(251 243 230 / 0.14);
     --shadow: rgb(0 0 0 / 0.5);
-    --kbd: #3a2e25;
-    --kbd-edge: rgb(255 236 210 / 0.22);
+    --glow: rgb(255 122 92 / 0.10);
+    --kbd: #3d3746;
+    --kbd-edge: rgb(251 243 230 / 0.22);
     --stable: #8cc276;
     --beta: #f0a84a;
     --soon: #8c7d6d;
@@ -85,32 +79,30 @@
     --gnome-field: #2a2a2e;
     --gnome-lit: #47474c;
     --gnome-text: #f2f2f4;
-    --gnome-dim: #b5b5ba;
+    --gnome-dim: #c0c0c5;
     --gnome-accent: #78aeed;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --desk: #16110d;
-  --desk-deep: #1e1712;
-  --paper-top: #2a211b;
-  --paper-bottom: #231b16;
-  --wood-light: #80603f;
-  --wood: #5a3e27;
-  --wood-dark: #382617;
-  --grain: rgb(20 12 6 / 0.2);
-  --black-wax: #0f0b08;
-  --black-wax-deep: #090605;
-  --text: #f3e9da;
-  --text-soft: #ddcdb7;
-  --muted: #bda98f;
-  --eyebrow: #e2b77a;
-  --link: #f39283;
-  --line: rgb(255 236 210 / 0.10);
-  --edge: rgb(255 236 210 / 0.14);
+  --page: #17151b;
+  --page-deep: #1d1a22;
+  --card-top: #322d3a;
+  --card-bottom: #2e2a35;
+  --card-edge: #0c0b0e;
+  --band: #100f13;
+  --band-deep: #0c0b0e;
+  --text: #fbf3e6;
+  --text-soft: #e2dace;
+  --muted: #bdb5c6;
+  --eyebrow: #ff9a82;
+  --link: #ff9a82;
+  --line: rgb(251 243 230 / 0.10);
+  --edge: rgb(251 243 230 / 0.14);
   --shadow: rgb(0 0 0 / 0.5);
-  --kbd: #3a2e25;
-  --kbd-edge: rgb(255 236 210 / 0.22);
+  --glow: rgb(255 122 92 / 0.10);
+  --kbd: #3d3746;
+  --kbd-edge: rgb(251 243 230 / 0.22);
   --stable: #8cc276;
   --beta: #f0a84a;
   --soon: #8c7d6d;
@@ -118,7 +110,7 @@
   --gnome-field: #2a2a2e;
   --gnome-lit: #47474c;
   --gnome-text: #f2f2f4;
-  --gnome-dim: #b5b5ba;
+  --gnome-dim: #c0c0c5;
   --gnome-accent: #78aeed;
   color-scheme: dark;
 }
@@ -130,13 +122,13 @@ body {
   margin: 0;
   font: 17px/1.55 var(--sans);
   color: var(--text);
-  background: var(--desk);
+  background: var(--page);
   -webkit-font-smoothing: antialiased;
 }
 
 a { color: var(--link); text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 3px solid var(--seal-light); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 3px solid var(--dot); outline-offset: 2px; border-radius: 4px; }
 code { font: 0.88em var(--mono); }
 img { max-width: 100%; height: auto; }
 
@@ -147,15 +139,15 @@ h3 { font-size: 1.32rem; line-height: 1.2; margin: 0 0 0.55rem; }
 
 .wrap { max-width: 1160px; margin-inline: auto; padding-inline: 28px; }
 
-.skip { position: absolute; left: -999px; top: 8px; padding: 8px 14px; background: var(--paper-top); z-index: 10; }
+.skip { position: absolute; left: -999px; top: 8px; padding: 8px 14px; background: var(--card-top); z-index: 10; }
 .skip:focus { left: 8px; }
 
-/* The eyebrow over each heading: the seal, then the section's name in small capitals. */
+/* The eyebrow over each heading: the dot (seal.svg), then the section's name in small capitals. */
 .eyebrow {
   display: flex; align-items: center; gap: 0.55rem; margin: 0;
   font-size: 0.8rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--eyebrow);
 }
-.eyebrow .seal { flex: none; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.15)); }
+.eyebrow .seal { flex: none; }
 
 /* The bar. */
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 18px; }
@@ -170,24 +162,24 @@ h3 { font-size: 1.32rem; line-height: 1.2; margin: 0 0 0.55rem; }
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--edge); background: transparent;
   color: var(--text); font-size: 1.05rem; cursor: pointer;
 }
-.appearance:hover { background: var(--paper-top); }
+.appearance:hover { background: var(--card-top); }
 
-/* Buttons are pressed in sealing wax. */
+/* Buttons are the dot's red wax. */
 .button, .pill {
   display: inline-block; text-decoration: none; font-weight: 650; color: var(--button-text);
-  background: linear-gradient(180deg, #c63e34, #a52c24);
-  border: 1px solid var(--seal-dark); border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 2px 6px rgb(127 27 21 / 0.28);
+  background: linear-gradient(180deg, var(--dot), var(--dot-dark));
+  border: 1px solid var(--dot-dark); border-radius: 999px;
+  box-shadow: 0 2px 6px rgb(179 36 31 / 0.25);
 }
 .button { padding: 0.72rem 1.35rem; }
 .pill { padding: 0.42rem 0.95rem; font-size: 0.9rem; }
-.button:hover, .pill:hover { background: linear-gradient(180deg, #cf4a3f, #ad3027); text-decoration: none; }
+.button:hover, .pill:hover { background: linear-gradient(180deg, #cf342e, #b9271f); text-decoration: none; }
 .button.quiet {
   color: var(--text); background: transparent; border: 1px solid var(--edge); box-shadow: none;
 }
-.button.quiet:hover { background: var(--paper-top); }
+.button.quiet:hover { background: var(--card-top); }
 
-/* The hero: the words, and the three launchers on the desk under a lamp. */
+/* The hero: the words, and the three launchers in a soft light. */
 .hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: center; padding-block: 36px 52px; }
 .lead { font-size: 1.16rem; color: var(--text-soft); max-width: 36em; margin: 0 0 1.6rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0 0 1.3rem; }
@@ -195,7 +187,7 @@ h3 { font-size: 1.32rem; line-height: 1.2; margin: 0 0 0.55rem; }
 .hero-art { margin: 0; text-align: center; }
 .launchers {
   position: relative; width: min(100%, 420px); aspect-ratio: 1 / 0.92; margin: 0 auto;
-  background: radial-gradient(closest-side, rgb(232 197 143 / 0.55), rgb(232 197 143 / 0) 100%);
+  background: radial-gradient(closest-side, var(--glow), transparent 100%);
 }
 .launchers .main { position: absolute; left: 50%; top: 2%; width: 62%; transform: translateX(-50%); }
 .launchers .main img { width: 100%; filter: drop-shadow(0 18px 22px var(--shadow)); }
@@ -218,30 +210,25 @@ section { padding-block: 72px; scroll-margin-top: 12px; }
 .small { font-size: 0.92rem; }
 .aside-line { font-size: 0.95rem; color: var(--muted); margin-top: 28px; }
 
-/* A tablet: ivory paper, its boards' wooden edge below it. */
-.tablet {
+/* A card: white paper with the icon's lower edge below it, as GNOME's launchers are drawn. */
+.card {
   position: relative;
-  background: linear-gradient(180deg, var(--paper-top), var(--paper-bottom));
+  background: linear-gradient(180deg, var(--card-top), var(--card-bottom));
   border-radius: 12px;
   padding: 26px 28px;
-  margin-bottom: 9px;
+  margin-bottom: 5px;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.55),
     0 0 0 1px var(--edge),
-    0 4px 0 var(--wood),
-    0 4px 0 1px var(--edge),
-    0 8px 0 var(--wood-dark),
-    0 22px 34px -14px var(--shadow);
+    0 5px 0 var(--card-edge),
+    0 20px 32px -14px var(--shadow);
 }
 
-/* A picture in a tablet's honey-wood frame, where the wax would be. */
+/* A picture on the same paper, its lower edge below it. */
 .frame {
   padding: 11px;
   border-radius: 12px;
-  background:
-    repeating-linear-gradient(176deg, var(--grain) 0 1px, transparent 1px 7px),
-    linear-gradient(180deg, var(--wood-light), var(--wood));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -2px 0 var(--wood-dark), 0 10px 22px -10px var(--shadow);
+  background: linear-gradient(180deg, var(--card-top), var(--card-bottom));
+  box-shadow: 0 0 0 1px var(--edge), 0 5px 0 var(--card-edge), 0 12px 22px -10px var(--shadow);
 }
 .frame img { display: block; }
 .frame img, .frame .placeholder { border-radius: 5px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25); }
@@ -249,7 +236,7 @@ section { padding-block: 72px; scroll-margin-top: 12px; }
 .placeholder {
   display: flex; flex-direction: column; justify-content: center; gap: 0.4rem; aspect-ratio: 16 / 10;
   padding: 1.2rem; text-align: center; font-size: 0.85rem; color: var(--muted);
-  background: repeating-linear-gradient(135deg, var(--paper-top) 0 12px, var(--paper-bottom) 12px 24px);
+  background: repeating-linear-gradient(135deg, var(--card-top) 0 12px, var(--card-bottom) 12px 24px);
   border: 2px dashed var(--edge);
 }
 .placeholder b { color: var(--text); font-size: 0.95rem; }
@@ -261,37 +248,32 @@ section { padding-block: 72px; scroll-margin-top: 12px; }
 .window-card h3 img { flex: none; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 
-/* A list ticked with drops of wax. */
+/* A list ticked with the dot. */
 .ticks { list-style: none; margin: 0; padding: 0; }
 .ticks li { position: relative; padding-left: 1.45rem; margin: 0.42rem 0; color: var(--text-soft); }
 .ticks li::before {
   content: ""; position: absolute; left: 0.1rem; top: 0.52em; width: 0.62rem; height: 0.62rem; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, var(--seal-light), var(--seal) 55%, var(--seal-dark));
-  box-shadow: 0 1px 1px rgb(0 0 0 / 0.25);
+  background: linear-gradient(155deg, var(--dot-light), var(--dot));
 }
 .ticks strong { color: var(--text); }
 
-/* The keyboard: the tablet's black wax, written in. */
-.wax {
-  color: var(--on-wax);
-  background:
-    radial-gradient(1200px 400px at 20% 0%, rgb(255 255 255 / 0.05), transparent 70%),
-    linear-gradient(180deg, var(--black-wax), var(--black-wax-deep));
-  border-block: 8px solid var(--wood);
-  box-shadow: inset 0 8px 0 -4px var(--wood-dark), inset 0 -8px 0 -4px var(--wood-dark);
+/* The keyboard: the one band of Ink. */
+.band {
+  color: var(--on-band);
+  background: linear-gradient(180deg, var(--band), var(--band-deep));
 }
-.wax h2 { color: var(--on-wax); }
-.wax .eyebrow { color: var(--on-wax-accent); }
-.wax p { color: var(--on-wax-soft); }
-.wax-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: center; }
+.band h2 { color: var(--on-band); }
+.band .eyebrow { color: var(--on-band-accent); }
+.band p { color: var(--on-band-soft); }
+.band-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; align-items: center; }
 kbd {
   display: inline-block; min-width: 1.6em; padding: 0.05em 0.42em; text-align: center;
   font: 600 0.82em/1.5 var(--mono); color: var(--text);
   background: var(--kbd); border: 1px solid var(--kbd-edge); border-bottom-width: 2px; border-radius: 6px;
 }
-.wax kbd { color: var(--on-wax); background: rgb(255 240 220 / 0.08); border-color: rgb(255 240 220 / 0.28); }
+.band kbd { color: var(--on-band); background: rgb(251 243 230 / 0.08); border-color: rgb(251 243 230 / 0.28); }
 .keys { list-style: none; padding: 0; margin: 1.4rem 0; display: grid; gap: 0.55rem; }
-.keys li { display: grid; grid-template-columns: 11.5rem 1fr; gap: 0.8rem; align-items: baseline; color: var(--on-wax); }
+.keys li { display: grid; grid-template-columns: 11.5rem 1fr; gap: 0.8rem; align-items: baseline; color: var(--on-band); }
 .keys li span { white-space: nowrap; }
 
 /* Go To, typeset as GNOME draws it, with the rows the window showed for "arch". */
@@ -331,22 +313,20 @@ kbd {
 .feature p { margin: 0; color: var(--text-soft); }
 .search-shot { margin-top: 40px; }
 
-/* On the desktop: the desk itself, a shade deeper. */
-.desk { background: var(--desk-deep); border-block: 1px solid var(--line); }
+/* On the desktop: the page, a shade deeper. */
+.desk { background: var(--page-deep); border-block: 1px solid var(--line); }
 .desk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 52px; align-items: start; }
 .desk-pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
 .desk-pictures .frame { max-width: 360px; }
 .snapshot { margin: 0; }
 .snapshot figcaption { font-size: 0.85rem; color: var(--text); margin-top: 10px; text-align: center; }
-.frame figcaption { color: #3b2412; font-weight: 600; }
-:root[data-theme="dark"] .frame figcaption { color: var(--on-wax); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .frame figcaption { color: var(--on-wax); } }
+.frame figcaption { font-weight: 600; }
 .desk-pictures .clock { margin-top: 48px; }
 .desk-list li { margin: 0 0 1rem; }
 
 /* Privacy. */
 .privacy { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 44px; }
-.privacy > div { border-top: 2px solid var(--seal); padding-top: 16px; }
+.privacy > div { border-top: 2px solid var(--dot); padding-top: 16px; }
 .privacy p { margin: 0; color: var(--text-soft); }
 
 /* Getting it. */
@@ -362,34 +342,34 @@ kbd {
 .channel p { color: var(--text-soft); }
 pre.command {
   position: relative; margin: 0.6rem 0 1rem; padding: 14px 16px; padding-right: 84px; overflow-x: auto;
-  color: var(--on-wax); background: var(--black-wax); border-radius: 10px;
-  box-shadow: inset 0 0 0 1px rgb(255 240 220 / 0.08);
+  color: var(--on-band); background: var(--band); border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgb(251 243 230 / 0.08);
 }
 pre.command code { font-size: 0.86rem; line-height: 1.6; white-space: pre; }
 pre.command button {
   position: absolute; top: 9px; right: 9px; padding: 0.25rem 0.7rem; font: 600 0.78rem var(--sans);
-  color: var(--on-wax); background: rgb(255 240 220 / 0.1); border: 1px solid rgb(255 240 220 / 0.25);
+  color: var(--on-band); background: rgb(251 243 230 / 0.1); border: 1px solid rgb(251 243 230 / 0.25);
   border-radius: 999px; cursor: pointer;
 }
-pre.command button:hover { background: rgb(255 240 220 / 0.18); }
+pre.command button:hover { background: rgb(251 243 230 / 0.18); }
 details { margin-top: 0.4rem; }
 summary { cursor: pointer; font-weight: 600; color: var(--link); }
 .requirements dl { display: grid; grid-template-columns: 10rem 1fr; gap: 0.7rem 1.4rem; margin: 0.8rem 0 0; }
 .requirements dt { font-weight: 700; }
 .requirements dd { margin: 0; color: var(--text-soft); }
 
-/* The footer: the black wax again, with the seal. */
-footer { color: var(--on-wax-soft); background: var(--black-wax); padding-block: 52px; font-size: 0.92rem; }
-footer a { color: var(--on-wax); }
-footer strong { color: var(--on-wax); }
+/* The footer: Ink again, with the dot. */
+footer { color: var(--on-band-soft); background: var(--band); padding-block: 52px; font-size: 0.92rem; }
+footer a { color: var(--on-band); }
+footer strong { color: var(--on-band); }
 .footer-grid { display: grid; grid-template-columns: 10rem 1fr; gap: 36px; }
 .footer-brand { text-align: center; }
-.footer-brand .name { font: 600 1.7rem/1 var(--serif); color: var(--on-wax); margin: 0.6rem 0 0; }
+.footer-brand .name { font: 600 1.7rem/1 var(--serif); color: var(--on-band); margin: 0.6rem 0 0; }
 .footer-text p { margin: 0 0 0.8rem; max-width: 52em; }
 
 /* Narrower: one column. */
 @media (max-width: 920px) {
-  .hero, .wax-grid, .desk-grid, .window-card.wide, .pair, .gets, .footer-grid { grid-template-columns: 1fr; }
+  .hero, .band-grid, .desk-grid, .window-card.wide, .pair, .gets, .footer-grid { grid-template-columns: 1fr; }
   .hero { gap: 28px; padding-top: 16px; }
   .hero-art { order: -1; }
   .launchers { width: min(80%, 320px); }
@@ -404,7 +384,7 @@ footer strong { color: var(--on-wax); }
 @media (max-width: 520px) {
   body { font-size: 16px; }
   .wrap { padding-inline: 16px; }
-  .tablet { padding: 20px 18px; }
+  .card { padding: 20px 18px; }
   .brand .for { display: none; }
   .keys li { grid-template-columns: 1fr; gap: 0.15rem; }
   .requirements dl { grid-template-columns: 1fr; gap: 0.2rem; }
@@ -417,4 +397,4 @@ footer strong { color: var(--on-wax); }
 .window-card:has(> .about:only-child) { grid-template-columns: 1fr; }
 
 /* A grid's children may be narrower than their widest line (a command), which then scrolls in its own block. */
-.hero > *, .pair > *, .gets > *, .wax-grid > *, .desk-grid > *, .window-card > *, .features > * { min-width: 0; }
+.hero > *, .pair > *, .gets > *, .band-grid > *, .desk-grid > *, .window-card > *, .features > * { min-width: 0; }
