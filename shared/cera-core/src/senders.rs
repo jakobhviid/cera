@@ -144,7 +144,9 @@ pub fn shared(org: &str) -> bool {
 }
 
 /// Whether a message's sender passed its domain's check: DMARC passed, or the mail is Proton's own or between
-/// Proton addresses (Proton signs those itself); and nothing says spam or phishing (rule 1).
+/// Proton addresses (Proton signs those itself), or the account sent it itself (Proton's sent flag, which no one
+/// outside the account can set: a copy in Sent carries no check of its own); and nothing says spam or phishing
+/// (rule 1).
 pub fn authenticated(flags: MessageFlags, is_proton: bool, labels: &[LabelId]) -> bool {
     let flagged = MessageFlags::PHISHING_AUTO
         | MessageFlags::PHISHING_MANUAL
@@ -159,6 +161,7 @@ pub fn authenticated(flags: MessageFlags, is_proton: bool, labels: &[LabelId]) -
     }
     flags.contains(MessageFlags::DMARC_PASS)
         || flags.contains(MessageFlags::INTERNAL)
+        || flags.contains(MessageFlags::SENT)
         || (is_proton && flags.contains(MessageFlags::PROTON))
 }
 
@@ -950,6 +953,8 @@ mod tests {
         assert!(authenticated(MessageFlags::PROTON, true, &inbox));
         assert!(!authenticated(MessageFlags::PROTON, false, &inbox), "the flag alone, from outside Proton");
         assert!(!authenticated(MessageFlags::RECEIVED, false, &inbox), "no check passed");
+        assert!(authenticated(MessageFlags::SENT, false, &[LabelId::all_sent()]), "the account's own, in Sent");
+        assert!(authenticated(MessageFlags::SENT | MessageFlags::RECEIVED, false, &inbox), "the account's own, to itself");
         assert!(!authenticated(MessageFlags::DMARC_PASS | MessageFlags::PHISHING_AUTO, false, &inbox));
         assert!(!authenticated(MessageFlags::DMARC_PASS | MessageFlags::SPAM_MANUAL, false, &inbox));
         assert!(!authenticated(MessageFlags::DMARC_PASS, false, &[LabelId::spam()]));

@@ -156,7 +156,7 @@ usage:
                                 one contact's card, caught up on Proton's events first
   cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> | photo-url:<url> | card:<file> ...]
                                 makes a contact; card: adds the file's vCard lines as written (a vCard 3
-                                PHOTO, as another client writes one)
+                                PHOTO, as another client writes one); nophoto takes a change's picture away
   cera-dev update-contact <account> <id> <name> [the same...]
                                 changes a contact's name and email addresses (and its postal addresses or
                                 birthday, if given), keeping the rest and any change made elsewhere since
@@ -1661,7 +1661,12 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
     let mut birthday = None;
     let mut picture = None;
     let mut card = String::new();
+    let mut no_photo = false;
     for &arg in rest {
+        if arg == "nophoto" {
+            no_photo = true;
+            continue;
+        }
         if let Some(url) = arg.strip_prefix("photo-url:") {
             picture = Some(cera_core::contacts::ContactPicture::Remote(url.to_owned()));
             continue;
@@ -1719,7 +1724,7 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
             fields.notes.clone_from(&shown.notes);
             fields.addresses = if addresses.is_empty() { shown.addresses.clone() } else { addresses };
             fields.birthday = birthday.or_else(|| shown.birthday.clone());
-            fields.picture = picture.or_else(|| shown.picture.clone());
+            fields.picture = if no_photo { None } else { picture.or_else(|| shown.picture.clone()) };
             account.update_contact(id, &shown, &fields).await.map_err(|error| error.to_string())?;
         }
     }
