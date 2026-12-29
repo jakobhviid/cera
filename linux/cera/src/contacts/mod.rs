@@ -28,7 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::contacts::{Book, CardRead, ContactCard, ContactGroupRow, ContactRow, Entry, Order, Source, Standing, Style};
+use cera_core::contacts::{Book, CardRead, ContactCard, ContactFields, ContactGroupRow, ContactRow, Entry, Order, Source, Standing, Style};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gdk, gio, glib};
 
@@ -171,8 +171,9 @@ enum Pending {
     /// Edit Contact: the card of this address, or of this key, in edit mode.
     EditAddress(String),
     EditKey(String),
-    /// Add to Contacts…: a new contact with this name and address.
-    New { name: String, address: String, user_id: Option<String> },
+    /// Add to Contacts…: a new contact with this name and address, and what the person's signature said where it was
+    /// opened from their message.
+    New { name: String, address: String, user_id: Option<String>, found: Option<Box<ContactFields>> },
 }
 
 pub struct Inner {
@@ -366,11 +367,23 @@ pub fn edit_address(address: &str) {
 /// Opens the Contacts window with a new contact filled with `name` and `address` (Add to Contacts…), made in the account
 /// `user_id` unless the person chooses another.
 pub fn add_person(name: &str, address: &str, user_id: Option<&str>) {
+    add_person_found(name, address, user_id, None);
+}
+
+/// Add to Contacts… from a message: the new contact's form filled with what the sender's signature said (`found`,
+/// from `cera_core::contacts::signature_details`) as well, a line above the fields saying so, for the person to check
+/// before anything is saved.
+pub fn add_person_found(name: &str, address: &str, user_id: Option<&str>, found: Option<ContactFields>) {
     if let Some(app) = gio::Application::default() {
         app.activate_action("contacts", None);
     }
     if let Some(window) = open_window() {
-        window.select_when_read(Pending::New { name: name.to_owned(), address: address.to_owned(), user_id: user_id.map(str::to_owned) });
+        window.select_when_read(Pending::New {
+            name: name.to_owned(),
+            address: address.to_owned(),
+            user_id: user_id.map(str::to_owned),
+            found: found.map(Box::new),
+        });
     }
 }
 
@@ -955,7 +968,7 @@ impl ContactsWindow {
             }
             search_toggle::focus(&inner.search);
         });
-        plain("new-contact", |this| this.begin_new(None, None));
+        plain("new-contact", |this| this.begin_new(None, None, None));
         plain("edit-contact", |this| this.begin_edit());
         plain("delete-contacts", |this| this.delete_chosen());
         plain("import-contacts", |this| this.import_dialog());
@@ -2013,12 +2026,12 @@ impl ContactsWindow {
     fn resolve_pending(&self) {
         let inner = self.inner();
         let Some(pending) = inner.pending.borrow().clone() else { return };
-        if let Pending::New { name, address, user_id } = &pending {
+        if let Pending::New { name, address, user_id, found } = &pending {
             if inner.held.borrow().is_empty() {
                 return;
             }
             inner.pending.replace(None);
-            self.begin_new(Some((name, address)), user_id.as_deref());
+            self.begin_new(Some((name, address)), user_id.as_deref(), found.as_deref());
             return;
         }
         if inner.entries.borrow().is_empty() {

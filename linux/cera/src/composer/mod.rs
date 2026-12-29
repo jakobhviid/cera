@@ -548,8 +548,9 @@ impl Composer {
         let bcc = Recipients::new(Field::Bcc, "Bcc");
         Recipients::join(&[&to, &cc, &bcc]);
         for field in [&to, &cc, &bcc] {
-            let mail = mail.clone();
-            field.know_contacts(move |address| mail.is_contact(address));
+            let mail_too = mail.clone();
+            field.know_contacts(move |address| mail_too.is_contact(address));
+            field.open_people_in(crate::person_popover::Host::Mail(Box::new(mail.clone())));
         }
         let bcc_row = row("Bcc", bcc.widget());
         bcc_row.set_visible(false);

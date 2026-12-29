@@ -769,6 +769,8 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         .collect();
     let attendees = crate::composer::recipients::Recipients::attendees("Attendees", &known);
     attendees.set_account(&item.user_id);
+    // An attendee's token opens their person popover on a click, as the event's popover's names do.
+    attendees.open_people_in(crate::person_popover::Host::calendar(window));
     attendees.set_suggestions(Rc::new(suggestions));
     if making {
         for invitee in &fields.attendees {

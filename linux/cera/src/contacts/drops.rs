@@ -208,7 +208,7 @@ impl ContactsWindow {
 
     /// New Contact with `text` in its pasted-text field, which fills the fields.
     pub(super) fn new_contact_from_text(&self, text: &str) {
-        self.begin_new(None, None);
+        self.begin_new(None, None, None);
         if self.is_editing() {
             self.inner().form.paste_text(text);
         }

@@ -61,6 +61,7 @@ pub mod one_list;
 pub mod outside;
 pub mod outside_shortcuts;
 pub mod pace;
+pub mod person_card;
 pub mod pickers;
 mod scroll;
 pub mod searching;

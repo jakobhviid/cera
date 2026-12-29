@@ -288,6 +288,7 @@ pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
         title: found.title.clone(),
         placeholder: format!("Actions for {}", found.title),
         header: Some(header),
+        person_card: None,
         rows,
         before: Before::All,
         create: None,

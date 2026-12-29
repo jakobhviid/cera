@@ -27,7 +27,7 @@ use wiremock::{Mock, Request, Respond, ResponseTemplate};
 
 use crate::common::FakeProton;
 
-struct Html(String);
+pub(crate) struct Html(pub(crate) String);
 
 impl EncryptableDraft for Html {
     fn plaintext_message_body(&self) -> &[u8] {
@@ -95,7 +95,7 @@ impl Mailbox {
 }
 
 /// The account's address keys, unlocked as the SDK unlocks them.
-fn address_keys<P: PGPProviderSync>(pgp: &P) -> UnlockedAddressKeys<P> {
+pub(crate) fn address_keys<P: PGPProviderSync>(pgp: &P) -> UnlockedAddressKeys<P> {
     let user = &message_body_test_user_info().keys.0[0];
     let user_key = LocalUserKey { private_key: user.private_key.clone() }
         .unlock_and_assign_key_id(pgp, user.id.clone(), &message_body_test_user_secret().0)

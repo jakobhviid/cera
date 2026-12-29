@@ -1109,7 +1109,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   own field nothing happens and no drop shows. While a token hovers over a field that takes it, the field shows
   GNOME's accent outline, the token dragged stays faint where it was and a copy of it goes with the pointer; a Cc or Bcc folded away opens when a token
   is moved there by the menu. Out of Cera a token is the text "Name <address>"; address text dropped on a field
-  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). A token's menu has **Show Contact** for a person who is a contact of an open account (as the Mail window already holds them, no request), opening the Contacts window at the card; a group's token and an address that is no contact have none (built 2026-12-28). The person popover on a token waits for the popover on every name (the contacts package). Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
+  from another app becomes tokens, as a paste does (`docs/design/drag-and-drop.md`, section 3). A token's menu has **Show Contact** for a person who is a contact of an open account (as the Mail window already holds them, no request), opening the Contacts window at the card; a group's token and an address that is no contact have none (built 2026-12-28). A click on a person's token (one with no drag), or Enter or Space with it focused, opens the person popover with its card ("Moving between the windows", 1; built 2026-12-29), Add to Contacts… among its rows for an address that is no contact; the menu stays the token's own. Each token goes on the draft as it is made, so Proton is asked about it at once and once (ARCHITECTURE.md,
   "Mail"); a draft opened shows its tokens with their states. Send's tooltip says "add a recipient mail can go to
   first" until one is there, and Send and Schedule Send are offered only then. Not learned yet: picks in the list
   are not remembered, since what is learned must go with Forget in Privacy (for the maintainer).
@@ -2096,17 +2096,45 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    recipient of To, Cc and Bcc is one (the first three, then "and N more"), so the click on a name never folds the
    message. The popover has the name (the card's, with the name given under it when it differs: "A person's name"), the address, the account the message came to, and the core's rows; Enter or
    Space on the focused name opens it, Down and Up move, **Enter acts** (no modifier), Escape closes it with the
-   focus back on the name. Whether the person is a contact is read from the contacts already held, and the
-   recipients from the stored message: opening it asks Proton for nothing. Add to Contacts… opens the New Contact
+   focus back on the name. Whether the person is a contact is read from the open accounts' stores as it opens (with
+   the card, so the card and the rows agree), and the recipients from the stored message: opening it asks Proton for
+   nothing. Add to Contacts… opens the New Contact
    form with the name and address filled, in the account the message came to.
    **In the Calendar window (GNOME, 2026-12-28)** each attendee listed in an event's popover ("Anna: going",
    the answer also its accessible description; past six they are counted) and the organiser ("Organised by", in the
    popover and in the form's Attendees heading) is a flat name opening the same popover with the same rows. Whether
    the person is a contact is read from the open accounts' stores as it opens, asking Proton nothing; a row that
-   opens another window acts from the event's account and closes the event's popover too. Left: the key the mail was
-   signed with offered for pinning (the core pins a key, `change_encryption`; reading the sender's key from the
-   message is not built), the lock and badge, Block Sender…, Recent Mail and Upcoming, search rows, and the
-   attendee and recipient tokens, whose click selects the token and whose menu is their own. Flatpak impact: none.
+   opens another window acts from the event's account and closes the event's popover too.
+   **The person card (maintainer, 2026-12-29; built on GNOME the same day):** the popover's top is a card, the same
+   on a message's head (sender and recipients), an attendee, the organiser, a composer's or an event form's token,
+   and Go To's person level (in place of its two lines of name and address): a large picture (64 points; the list's
+   picture by the list's rules, "Sender pictures", from the message the name sits on or else the newest from the
+   address, so the same cache and no new question; with no message held, the contact's own photo; else initials),
+   the name in full (the card's, "A person's name"; wrapped, never cut), the job title and the organisation (with its
+   department) under it when a card has them, then the address with a lock and a quiet "Proton" badge where mail to it
+   is end to end encrypted (a Proton address, by the contact's address record or by a message from it that passed its
+   check and that Proton marks as between its users, or a key the person pinned on the card and encrypts to; nothing
+   is said otherwise), the account it
+   is filed under when several are open, and "Named “Anna B.” here" when the name given differs; then the rows. All of
+   it is read from the open accounts' stores as the card opens, the account the person was met in first: a card asks
+   Proton nothing (`cera_core::person_card`, `tests/core/guard.rs`). A token's click (one with no drag), or Enter or
+   Space with the token focused, opens it, Add to Contacts… among its rows for an address that is no contact; the
+   token's menu (a right click, Menu, Shift+F10) stays as it is, and a group's token opens none.
+   **Add to Contacts… from a message fills from the signature:** on the sender of a message (its head's name, or Go
+   To's sender row for the message in view), the New Contact form opens with the name and address and with what the
+   sender's signature in that message says (job title, organisation, numbers, website, postal address), read by
+   Paste Details (`cera_core::contacts::parse_pasted`) on the signature block alone: a mail program's marked block
+   (Proton's, Gmail's, Thunderbird's, Outlook's), else the lines after a `-- ` line, else after the last closing ("Best
+   regards,", "Med venlig hilsen"), else a short last paragraph that opens with the sender's name; never quoted text
+   (a blockquote, a quote block, `>` lines, everything from "On … wrote:" or "Original Message" on), never Proton's
+   "Sent with" line, and the signature's other addresses are left out. A line above the fields says "Filled in from the
+   signature in Anna Berg’s message. Check each field before saving.": nothing is saved until the person saves. All on
+   this computer, from a body the store holds already (none is fetched for it), and never from a message that failed
+   its domain's check, Spam or phishing (the pictures' `authenticated`). With nothing to take, the form has the name
+   and address alone, as before.
+   Left: the key the mail was signed with offered for pinning (the core pins a key, `change_encryption`; reading the
+   sender's key from the message is not built), Block Sender…, Recent Mail and Upcoming, and search rows. Flatpak
+   impact: none (the stores and the pictures' cache only).
 2. **An invitation in Mail is a calendar card.** Title, time in the person's zone (and the organiser's where it
    differs), place, Join, organiser and "4 attendees", the calendar it lands in (a choice of writable calendars), a
    strip of the person's own day around it from the core's layout with clashes outlined and said in words ("Overlaps

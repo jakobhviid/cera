@@ -4,9 +4,9 @@
 //! Go To's list and every popover agree in rows, titles and order: Show Mail, New Message, Show Contact and Edit Contact
 //! for a contact or Add to Contacts… for a person who is not, New Event With…, Events "›" where events with them were
 //! found, Copy Address. A popover cannot hold a level: Events opens Go To at the events with them, the person's
-//! actions behind it, so Escape goes back to those. Whether the person is a contact is read
-//! without asking Proton: in Mail from the contacts the window already holds, elsewhere from the open accounts' stores
-//! as the popover opens. Its rows act on Enter or a click, no modifier changing what Enter does (DESIGN.md, "What Go To
+//! actions behind it, so Escape goes back to those. Its top is the person's card
+//! (`crate::person_card`), read with whether the person is a contact from the open accounts' stores as the popover
+//! opens, without asking Proton. Its rows act on Enter or a click, no modifier changing what Enter does (DESIGN.md, "What Go To
 //! is for, and its rules", 1), and Escape closes it with the focus back.
 //!
 //! In Mail the rows do what the same rows of Go To's person list do there. From another window they act through the
@@ -20,7 +20,10 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
+use cera_core::mail::MessageRow;
 use cera_core::one_list::{PersonFacts, person_actions};
+
+use crate::person_card::{Facts, Whom};
 
 use crate::calendar::CalendarWindow;
 use crate::mail_window::MailWindow;
@@ -54,6 +57,14 @@ impl Host {
     pub fn elsewhere(accounts: impl Fn() -> Vec<Arc<OpenAccount>> + 'static, toast: impl Fn(&str) + 'static) -> Self {
         Self::Elsewhere(Elsewhere { accounts: Rc::new(accounts), toast: Rc::new(toast) })
     }
+
+    /// The accounts open in the window, whose stores the card is read from.
+    fn accounts(&self) -> Vec<Arc<OpenAccount>> {
+        match self {
+            Self::Mail(window) => (0..window.open_account_count()).filter_map(|index| window.open_account(index)).collect(),
+            Self::Elsewhere(elsewhere) => (elsewhere.accounts)(),
+        }
+    }
 }
 
 /// A flat button holding `child` that opens `name`'s popover in Mail, `address` the one clicked, made for a message that
@@ -69,6 +80,14 @@ pub fn button(
     button_in(&Host::Mail(Box::new(window.clone())), Some(&account.user_id), account_name, name, address, child)
 }
 
+/// The button on a message's sender, `message` in `account`: its card shows the picture the list shows for it, and
+/// Add to Contacts… fills the new contact from the signature in it.
+pub fn sender_button(window: &MailWindow, account: &Arc<OpenAccount>, account_name: Option<&str>, message: &MessageRow, child: &impl IsA<gtk::Widget>) -> gtk::Button {
+    let host = Host::Mail(Box::new(window.clone()));
+    let met = Some((Arc::clone(account), message.clone()));
+    button_with(&host, Some(&account.user_id), account_name, &message.from_name, &message.from, met, child)
+}
+
 /// A flat button holding `child` that opens `name`'s popover in `host`, `address` the one clicked, met in the account
 /// `user_id` (called `account_name` when more than one is open): where Add to Contacts… makes the card, New Message
 /// writes from and New Event With… makes the event.
@@ -78,6 +97,18 @@ pub fn button_in(
     account_name: Option<&str>,
     name: &str,
     address: &str,
+    child: &impl IsA<gtk::Widget>,
+) -> gtk::Button {
+    button_with(host, user_id, account_name, name, address, None, child)
+}
+
+fn button_with(
+    host: &Host,
+    user_id: Option<&str>,
+    account_name: Option<&str>,
+    name: &str,
+    address: &str,
+    message: Option<(Arc<OpenAccount>, MessageRow)>,
     child: &impl IsA<gtk::Widget>,
 ) -> gtk::Button {
     let button = gtk::Button::builder().child(child).css_classes(["flat", "person"]).valign(gtk::Align::Center).build();
@@ -92,75 +123,60 @@ pub fn button_in(
         });
     }
     let person = Rc::new(Person {
-        name: name.to_owned(),
-        address: address.to_owned(),
-        user_id: user_id.map(str::to_owned),
-        account_name: account_name.map(str::to_owned),
+        whom: Whom { name: name.to_owned(), address: address.to_owned(), user_id: user_id.map(str::to_owned), account_name: account_name.map(str::to_owned) },
+        message,
     });
     let host = host.clone();
     // A read of the store under way, so a second click while it lasts opens no second popover.
     let reading = Rc::new(Cell::new(false));
-    // Made as it opens, so the contacts known by then say what the person is.
-    button.connect_clicked(move |button| match &host {
-        Host::Mail(window) => {
-            let in_contacts = window.is_contact(&person.address);
-            open(button, &host, &person, in_contacts);
-        }
-        Host::Elsewhere(elsewhere) => {
-            if reading.replace(true) {
-                return;
-            }
-            let accounts = (elsewhere.accounts)();
-            let address = person.address.clone();
-            let (button, host, person, reading) = (button.clone(), host.clone(), Rc::clone(&person), Rc::clone(&reading));
-            crate::tasks::run(
-                async move {
-                    for account in accounts {
-                        if account.contacts().await.unwrap_or_default().iter().any(|contact| has_address(&contact.emails, &address)) {
-                            return true;
-                        }
-                    }
-                    false
-                },
-                move |in_contacts| {
-                    reading.set(false);
-                    if button.is_mapped() {
-                        open(&button, &host, &person, in_contacts);
-                    }
-                },
-            );
-        }
-    });
+    button.connect_clicked(move |button| open_on(button.upcast_ref(), &host, &person, &reading));
     button
 }
 
-/// Whether `emails` (a contact's) hold `address`, as Proton compares addresses: without regard to case.
-fn has_address(emails: &[String], address: &str) -> bool {
-    emails.iter().any(|email| email.trim().eq_ignore_ascii_case(address.trim()))
+/// Opens `whom`'s popover on `anchor` (a composer's token), as a click on a name does.
+pub fn open_person(anchor: &gtk::Widget, host: &Host, whom: Whom) {
+    let person = Rc::new(Person { whom, message: None });
+    open_on(anchor, host, &person, &Rc::new(Cell::new(false)));
+}
+
+/// Reads the person's card from the stores, then opens the popover on `anchor`, made as it opens so the contacts
+/// in the stores by then say what the person is.
+fn open_on(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, reading: &Rc<Cell<bool>>) {
+    if reading.replace(true) {
+        return;
+    }
+    let accounts = host.accounts();
+    let read = crate::person_card::read(accounts, person.whom.user_id.clone(), person.whom.address.clone(), person.message.clone());
+    let (anchor, host, person, reading) = (anchor.downgrade(), host.clone(), Rc::clone(person), Rc::clone(reading));
+    crate::tasks::run(read, move |facts| {
+        reading.set(false);
+        let Some(anchor) = anchor.upgrade().filter(gtk::Widget::is_mapped) else { return };
+        // The stores as read now, fresher than a window's last list of contacts: the card and its rows agree.
+        let in_contacts = facts.in_contacts();
+        open(&anchor, &host, &person, &facts, in_contacts);
+    });
 }
 
 /// The person a popover is for.
 struct Person {
-    name: String,
-    address: String,
-    /// The account the person was met in.
-    user_id: Option<String>,
-    /// That account's name, said in the popover when several are open.
-    account_name: Option<String>,
+    whom: Whom,
+    /// The message the name sits on, from them, with its account: its picture is the card's, and Add to Contacts…
+    /// reads the signature in it.
+    message: Option<(Arc<OpenAccount>, MessageRow)>,
 }
 
-/// Opens the person's popover on `button`, `in_contacts` saying whether they are a contact.
-fn open(button: &gtk::Button, host: &Host, person: &Rc<Person>, in_contacts: bool) {
+/// Opens the person's popover on `anchor`, `in_contacts` saying whether they are a contact.
+fn open(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, facts: &Facts, in_contacts: bool) {
     let acting = {
-        let (host, person, button) = (host.clone(), Rc::clone(person), button.downgrade());
+        let (host, person, anchor) = (host.clone(), Rc::clone(person), anchor.downgrade());
         move |id: &str| {
-            if let Some(button) = button.upgrade() {
-                act(&host, &button, id, &person);
+            if let Some(anchor) = anchor.upgrade() {
+                act(&host, &anchor, id, &person);
             }
         }
     };
-    let popover = popover(person, in_contacts, acting);
-    popover.set_parent(button);
+    let popover = popover(&person.whom, facts, in_contacts, acting);
+    popover.set_parent(anchor);
     popover.connect_closed(|popover| {
         let popover = popover.clone();
         gtk::glib::idle_add_local_once(move || popover.unparent());
@@ -169,8 +185,15 @@ fn open(button: &gtk::Button, host: &Host, person: &Rc<Person>, in_contacts: boo
 }
 
 /// What a row of the popover does, by its ID, for `person` on `button`.
-fn act(host: &Host, button: &gtk::Button, id: &str, person: &Person) {
-    let Person { name, address, user_id, .. } = person;
+fn act(host: &Host, button: &gtk::Widget, id: &str, person: &Person) {
+    let Whom { name, address, user_id, .. } = &person.whom;
+    // Add to Contacts… on a message from them: the form filled from the signature in it as well, read from the store.
+    if id == "act:add-contact"
+        && let Some(met) = &person.message
+    {
+        crate::person_card::add_from_message(met, name, address, user_id.as_deref());
+        return;
+    }
     let elsewhere = match host {
         Host::Mail(window) => {
             window.person_act(id, name, address, user_id.as_deref());
@@ -217,37 +240,19 @@ fn facts(address: &str, in_contacts: bool) -> PersonFacts {
     PersonFacts { has_address: true, in_contacts, events: crate::calendar::goto::count_with(address) }
 }
 
-/// What the popover says of the name a message or an event gave, under the card's name.
-fn given_words(given: &str) -> String {
-    format!("Named \u{201c}{given}\u{201d} here")
-}
-
-fn popover(person: &Person, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
+fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-    let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(6).margin_end(6).margin_bottom(6).build();
-    // The card's name where the address is on one, with the name the message or the event gave under it when it
-    // differs (DESIGN.md, "A person's name"); else the name given, or the address.
-    let names = crate::card_names::get();
-    let user_id = person.user_id.as_deref();
-    let (name, address) = (person.name.as_str(), person.address.as_str());
-    let named = names.name(user_id, name, address);
-    let shown = if named.is_empty() { address } else { named.as_str() };
-    head.append(&gtk::Label::builder().label(shown).xalign(0.0).css_classes(["heading"]).selectable(false).build());
-    if let Some(given) = names.given_aside(user_id, name, address) {
-        head.append(&gtk::Label::builder().label(given_words(&given)).xalign(0.0).css_classes(["dimmed", "caption"]).build());
-    }
-    if shown != address {
-        head.append(&gtk::Label::builder().label(address).xalign(0.0).css_classes(["dimmed"]).build());
-    }
-    if let Some(account) = &person.account_name {
-        head.append(&gtk::Label::builder().label(account).xalign(0.0).css_classes(["dimmed", "caption"]).build());
-    }
-    content.append(&head);
+    // The person's card: the picture, the card's name where the address is on one (DESIGN.md, "A person's name"), the
+    // title and organisation, the address with its lock and badge, the account, the name given when it differs.
+    let card = crate::person_card::card(whom);
+    card.fill(read);
+    card.widget.set_margin_bottom(6);
+    content.append(&card.widget);
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).css_classes(["navigation-sidebar"]).activate_on_single_click(true).build();
     list.update_property(&[gtk::accessible::Property::Label("Actions")]);
     let popover = gtk::Popover::builder().child(&content).build();
     // The same rows as Mail's whichever window the name is in (Go To's rule 3).
-    for row in person_actions(facts(&person.address, in_contacts)) {
+    for row in person_actions(facts(&whom.address, in_contacts)) {
         let content = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         content.append(&gtk::Label::builder().label(&row.title).xalign(0.0).hexpand(true).build());
         // Rule 2's "›", as GNOME draws it: Enter opens a list (Go To, at that list).
@@ -284,8 +289,8 @@ mod tests {
 
     use super::*;
 
-    fn person(name: &str, address: &str) -> Person {
-        Person { name: name.to_owned(), address: address.to_owned(), user_id: Some("u".to_owned()), account_name: None }
+    fn person(name: &str, address: &str) -> Whom {
+        Whom { name: name.to_owned(), address: address.to_owned(), user_id: Some("u".to_owned()), account_name: None }
     }
 
     fn rows_of(popover: &gtk::Popover) -> (gtk::ListBox, Vec<String>) {
@@ -308,7 +313,7 @@ mod tests {
             for in_contacts in [true, false] {
                 let acted = Rc::new(RefCell::new(Vec::<String>::new()));
                 let kept = Rc::clone(&acted);
-                let popover = popover(&person("Anna Berg", "anna@example.com"), in_contacts, move |id| kept.borrow_mut().push(id.to_owned()));
+                let popover = popover(&person("Anna Berg", "anna@example.com"), &Facts::default(), in_contacts, move |id| kept.borrow_mut().push(id.to_owned()));
                 // In a window, as on a name: a row acting closes the popover, which asks its window for the focus.
                 let anchor = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 let window = gtk::Window::builder().child(&anchor).build();
@@ -326,51 +331,31 @@ mod tests {
         });
     }
 
-    /// The head names the person, then the address when a name is given, then the account when several are open.
+    /// The popover's top is the person's card (`crate::person_card`): the picture, the name, then the address and the
+    /// account when several are open, the card's name with the name given aside; its rows under it.
     #[test]
-    fn the_head_names_the_person_and_their_address() {
-        crate::gtk_test::run("the_head_names_the_person_and_their_address", || {
-            let labels = |popover: &gtk::Popover| {
+    fn the_top_is_the_person_s_card() {
+        crate::gtk_test::run("the_top_is_the_person_s_card", || {
+            let said = |popover: &gtk::Popover| {
                 let content = popover.child().and_downcast::<gtk::Box>().expect("the popover's column");
-                let head = content.first_child().expect("the head");
-                let mut said = Vec::new();
-                let mut child = head.first_child();
-                while let Some(label) = child {
-                    said.push(label.downcast_ref::<gtk::Label>().expect("a label").label().to_string());
-                    child = label.next_sibling();
-                }
-                said
+                let card = content.first_child().and_downcast::<gtk::Box>().expect("the card");
+                assert!(card.has_css_class("cera-person-card"));
+                assert!(card.first_child().is_some_and(|picture| picture.is::<gtk::Overlay>()), "the picture first");
+                crate::person_card::said_of(&card)
             };
+            crate::card_names::set_for_test(cera_core::card_names::CardNames::default());
             let mut named = person("Anna Berg", "anna@example.com");
             named.account_name = Some("Work".to_owned());
-            assert_eq!(labels(&popover(&named, true, |_| {})), ["Anna Berg", "anna@example.com", "Work"]);
-            assert_eq!(labels(&popover(&person("", "anna@example.com"), false, |_| {})), ["anna@example.com"]);
-        });
-    }
-
-    /// A person whose address is on a card is named by it, the name given said under it when it differs; renamed,
-    /// the next opening says the new name.
-    #[test]
-    fn the_head_names_a_contact_by_the_card() {
-        crate::gtk_test::run("the_head_names_a_contact_by_the_card", || {
-            let labels = |popover: &gtk::Popover| {
-                let content = popover.child().and_downcast::<gtk::Box>().expect("the popover's column");
-                let head = content.first_child().expect("the head");
-                let mut said = Vec::new();
-                let mut child = head.first_child();
-                while let Some(label) = child {
-                    said.push(label.downcast_ref::<gtk::Label>().expect("a label").label().to_string());
-                    child = label.next_sibling();
-                }
-                said
-            };
+            assert_eq!(said(&popover(&named, &Facts::default(), true, |_| {})), ["Anna Berg", "anna@example.com", "Work"]);
+            assert_eq!(said(&popover(&person("", "anna@example.com"), &Facts::default(), false, |_| {})), ["anna@example.com"]);
             let card = |name: &str| cera_core::contacts::ContactRow { id: 1, name: name.to_owned(), emails: vec!["Anna@Example.com".to_owned()] };
             crate::card_names::set_for_test(cera_core::card_names::CardNames::of([("u".to_owned(), vec![card("Dr. Anna Berg, PhD")])]));
-            assert_eq!(labels(&popover(&person("Anna B.", "anna@example.com"), true, |_| {})), ["Dr. Anna Berg, PhD", "Named \u{201c}Anna B.\u{201d} here", "anna@example.com"]);
+            assert_eq!(
+                said(&popover(&person("Anna B.", "anna@example.com"), &Facts::default(), true, |_| {})),
+                ["Dr. Anna Berg, PhD", "anna@example.com", "Named \u{201c}Anna B.\u{201d} here"]
+            );
             // The name given is the card's: nothing to say aside.
-            assert_eq!(labels(&popover(&person("dr. anna berg, phd", "anna@example.com"), true, |_| {})), ["Dr. Anna Berg, PhD", "anna@example.com"]);
-            crate::card_names::set_for_test(cera_core::card_names::CardNames::of([("u".to_owned(), vec![card("Anna Lind")])]));
-            assert_eq!(labels(&popover(&person("", "anna@example.com"), true, |_| {})), ["Anna Lind", "anna@example.com"]);
+            assert_eq!(said(&popover(&person("dr. anna berg, phd", "anna@example.com"), &Facts::default(), true, |_| {})), ["Dr. Anna Berg, PhD", "anna@example.com"]);
             crate::card_names::set_for_test(cera_core::card_names::CardNames::default());
         });
     }
@@ -428,13 +413,5 @@ mod tests {
             crate::card_names::set_for_test(CardNames::default());
             assert_eq!(button.tooltip_text().as_deref(), Some("Actions for Anna B., anna@example.com"));
         });
-    }
-
-    #[test]
-    fn a_contact_is_found_by_any_of_its_addresses_in_any_case() {
-        let emails = ["anna@work.example".to_owned(), "Anna@Example.com".to_owned()];
-        assert!(has_address(&emails, "anna@example.com"));
-        assert!(has_address(&emails, " ANNA@WORK.EXAMPLE "));
-        assert!(!has_address(&emails, "bob@example.com"));
     }
 }

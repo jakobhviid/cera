@@ -45,6 +45,8 @@ impl Known {
 
 thread_local! {
     static PEOPLE: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+    /// The accounts open as last read, whose stores a person level's card reads (`crate::person_card`).
+    static ACCOUNTS: RefCell<Vec<Arc<OpenAccount>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Reads everyone known from the open accounts' stores in the background (no request): every contact, one row per
@@ -52,6 +54,7 @@ thread_local! {
 /// is told them too.
 pub fn refresh(accounts: Vec<(cera_core::core::Account, Arc<OpenAccount>)>, then: impl FnOnce(&[Known]) + 'static) {
     let several = accounts.len() > 1;
+    ACCOUNTS.with(|kept| kept.replace(accounts.iter().map(|(_, open)| Arc::clone(open)).collect()));
     let labelled: Vec<(String, Option<String>, Arc<OpenAccount>)> = accounts
         .into_iter()
         .map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(&account)), open))
@@ -179,14 +182,33 @@ pub fn facts_of(known: &Known) -> PersonFacts {
 
 /// A person's actions (rule 3), the person at the top: the core's one list, the same from every window.
 pub fn person_level(known: Known, learned: &Rc<Learned>) -> Level {
+    person_level_met(known, None, learned)
+}
+
+/// A person's actions as Go To's level, met on `met` (the message in view, from them, with its account): its picture
+/// is the card's, and Add to Contacts… fills the new contact from the signature in it.
+pub fn person_level_met(known: Known, met: Option<(Arc<OpenAccount>, cera_core::mail::MessageRow)>, learned: &Rc<Learned>) -> Level {
     let name = if known.name.trim().is_empty() { known.address.clone().unwrap_or_else(|| "No Name".to_owned()) } else { known.name.clone() };
     let header = (name.clone(), known.address.clone().or_else(|| known.whose.clone()).unwrap_or_default());
     let rows = one_list::person_actions(facts_of(&known));
     let learned_too = Rc::clone(learned);
+    // The person popover's card, for a person with an address (a card without one keeps the two lines).
+    let person_card: Option<Rc<dyn Fn() -> gtk::Widget>> = known.address.clone().map(|address| {
+        let whom = crate::person_card::Whom { name: known.name.clone(), address, user_id: known.user_id.clone(), account_name: known.whose.clone() };
+        let met = met.clone();
+        Rc::new(move || {
+            let card = crate::person_card::card(&whom);
+            let accounts = ACCOUNTS.with(|kept| kept.borrow().clone());
+            let (user_id, address, filling) = (whom.user_id.clone(), whom.address.clone(), card.clone());
+            crate::tasks::run(crate::person_card::read(accounts, user_id, address, met.clone()), move |facts| filling.fill(&facts));
+            card.widget.upcast()
+        }) as Rc<dyn Fn() -> gtk::Widget>
+    });
     Level {
         title: name.clone(),
         placeholder: format!("Actions for {name}"),
         header: Some(header),
+        person_card,
         rows,
         before: Before::All,
         create: None,
@@ -194,7 +216,14 @@ pub fn person_level(known: Known, learned: &Rc<Learned>) -> Level {
         search: None,
         suggest: false,
         learned: Rc::clone(learned),
-        act: Rc::new(move |row, _| act_on_person(&known, &row.id, &learned_too)),
+        act: Rc::new(move |row, _| match &met {
+            Some(met) if row.id == "act:add-contact" => {
+                let address = known.address.clone().unwrap_or_default();
+                crate::person_card::add_from_message(met, &known.name, &address, known.user_id.as_deref());
+                None
+            }
+            _ => act_on_person(&known, &row.id, &learned_too),
+        }),
     }
 }
 
@@ -250,6 +279,7 @@ fn events_level(name: &str, address: &str, learned: &Rc<Learned>) -> Level {
         title: format!("Events With {shown}"),
         placeholder: format!("Events with {shown}"),
         header: Some((shown.to_owned(), "Events".to_owned())),
+        person_card: None,
         rows: crate::calendar::goto::events_with(address),
         before: Before::All,
         create: None,
@@ -289,6 +319,7 @@ pub fn top_level(here: Here, parts: Parts, learned: &Rc<Learned>, act: crate::go
         title: "Go To".to_owned(),
         placeholder: "Go to a place, a person, an event, a command or a setting".to_owned(),
         header: None,
+        person_card: None,
         rows: one_list::list(here, Platform::Linux, parts),
         before: BEFORE,
         create: None,

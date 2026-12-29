@@ -942,6 +942,16 @@ impl MailWindow {
     /// over, its labels read, for Label As….
     fn picked(&self, row: &Row, typed: &str, read: Option<&triage::Selection>) -> Option<Level> {
         let here = if self.is_viewer() { Here::Viewer } else { Here::Mail };
+        // The sender of the message in view: their card and Add to Contacts… know the message (its picture, its
+        // signature).
+        if let Some(address) = cera_core::one_list::person_address(&row.id)
+            && let [one] = self.selected_rows().as_slice()
+            && one.row.from.eq_ignore_ascii_case(address)
+            && let Some(open) = self.with_list(|list| list.places().get(one.account).map(|(open, _)| Arc::clone(open))).flatten()
+        {
+            let known = one_list::person(&row.title, address, Some(&open.user_id));
+            return Some(one_list::person_level_met(known, Some((open, one.row.clone())), &self.goto_learned));
+        }
         match one_list::picked(here, row, typed, &self.goto_learned) {
             one_list::Picked::Level(level) => return Some(*level),
             one_list::Picked::Done => return None,

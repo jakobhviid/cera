@@ -44,6 +44,7 @@ mod next_event;
 mod notifications;
 mod one_list;
 mod pickers;
+mod person_card;
 mod person_popover;
 mod pictures;
 mod place_menus;

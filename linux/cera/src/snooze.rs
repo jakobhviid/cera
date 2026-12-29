@@ -106,6 +106,7 @@ pub fn level(window: &MailWindow) -> Option<Level> {
         title: "Snooze…".to_owned(),
         placeholder: if choices.custom { "Snooze until a time, or type one (friday 9)" } else { "Snooze until" }.to_owned(),
         header: None,
+        person_card: None,
         rows,
         before: Before::All,
         create: None,

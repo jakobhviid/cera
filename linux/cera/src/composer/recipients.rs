@@ -64,6 +64,9 @@ struct Inner {
     /// The account written from (an event's: the event's account), whose contacts' cards name a token first
     /// (`cera_core::card_names`).
     account: RefCell<Option<String>>,
+    /// The window the field is in, for the person popover a person's token opens on a click (DESIGN.md, "One person
+    /// popover everywhere"); none leaves a click to select the token.
+    people: RefCell<Option<crate::person_popover::Host>>,
 }
 
 type Family = Rc<RefCell<Vec<Weak<Inner>>>>;
@@ -157,6 +160,7 @@ impl Recipients {
             answers: RefCell::default(),
             contacts: RefCell::default(),
             account: RefCell::default(),
+            people: RefCell::default(),
         });
         let this = Self { inner };
         // A card renamed, added or deleted names the tokens again.
@@ -331,6 +335,22 @@ impl Recipients {
     fn show(&self, widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person]) {
         let account = self.inner.account.borrow().clone();
         show_token(widget, wanted, protection, members, self.note(wanted).as_deref(), &crate::card_names::get(), account.as_deref());
+    }
+
+    /// A person's token opens their popover in `host` on a click, or Enter or Space with it focused: the card and the
+    /// person's actions, Add to Contacts… for an address that is no contact. Its menu stays as it is.
+    pub fn open_people_in(&self, host: crate::person_popover::Host) {
+        self.inner.people.replace(Some(host));
+    }
+
+    /// Opens the person popover of the token `token`, a person's (a group's has none).
+    fn open_person(&self, token: &gtk::Box) -> bool {
+        let Some(host) = self.inner.people.borrow().clone() else { return false };
+        let Some(index) = self.index_of(token) else { return false };
+        let Wanted::Person(address) = &self.inner.tokens.borrow()[index].wanted else { return false };
+        let whom = crate::person_card::Whom { name: address.name.clone(), address: address.email.clone(), user_id: self.inner.account.borrow().clone(), account_name: None };
+        crate::person_popover::open_person(token.upcast_ref(), &host, whom);
+        true
     }
 
     /// Tells which addresses are contacts, so a token of one offers Show Contact.
@@ -687,6 +707,14 @@ impl Recipients {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
         });
+        // A click with no drag: a person's popover (a drag begun takes the press, and no release comes here).
+        let (weak, token) = (self.weak(), widget.downgrade());
+        click.connect_released(move |gesture, presses, _, _| {
+            let (Some(this), Some(token)) = (Self::from(&weak), token.upgrade()) else { return };
+            if gesture.current_button() == gdk::BUTTON_PRIMARY && presses == 1 {
+                this.open_person(&token);
+            }
+        });
         widget.add_controller(click);
         self.drag_token(widget);
         let actions = gio::SimpleActionGroup::new();
@@ -753,6 +781,8 @@ impl Recipients {
                 self.menu(token, None);
                 glib::Propagation::Stop
             }
+            // As a name's button: Enter or Space opens the person's popover.
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space if plain && self.open_person(token) => glib::Propagation::Stop,
             gdk::Key::F10 if modifiers.contains(gdk::ModifierType::SHIFT_MASK) => {
                 self.menu(token, None);
                 glib::Propagation::Stop
@@ -1145,5 +1175,43 @@ mod tests {
         assert_eq!(split_last("\"Berg, Anna\" <anna@example.com>"), None);
         assert_eq!(split_last("a@x.ch; b@x.ch\n"), Some(("a@x.ch; b@x.ch", "")));
         assert_eq!(split_last("anna"), None);
+    }
+
+    /// A person's token opens their popover, as a name does: on Enter (and a click, which calls the same), the card at
+    /// its top and Add to Contacts… for an address that is no contact. A token in a field with no window to act in
+    /// opens nothing, and the key goes on.
+    #[test]
+    fn a_person_s_token_opens_their_popover() {
+        crate::gtk_test::run("a_person_s_token_opens_their_popover", || {
+            use adw::prelude::*;
+            let field = super::Recipients::attendees("Attendees", &[]);
+            field.add_attendee(cera_core::recipients::Address { name: "Anna Berg".to_owned(), email: "anna@example.com".to_owned() });
+            let window = gtk::Window::builder().child(field.widget()).build();
+            window.present();
+            let token = field.inner.tokens.borrow()[0].widget.clone();
+            let none = gtk::gdk::ModifierType::empty();
+            assert_eq!(field.token_key(&token, gtk::gdk::Key::Return, none), gtk::glib::Propagation::Proceed, "no window to act in");
+            field.open_people_in(crate::person_popover::Host::elsewhere(Vec::new, |_| {}));
+            assert_eq!(field.token_key(&token, gtk::gdk::Key::Return, none), gtk::glib::Propagation::Stop);
+            let context = gtk::glib::MainContext::default();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let popover = loop {
+                if let Some(popover) = token.last_child().and_downcast::<gtk::Popover>() {
+                    break popover;
+                }
+                assert!(std::time::Instant::now() < until, "the popover opened");
+                context.iteration(false);
+            };
+            let content = popover.child().and_downcast::<gtk::Box>().expect("the popover's column");
+            assert!(content.first_child().is_some_and(|card| card.has_css_class("cera-person-card")), "the card at the top");
+            let list = content.last_child().and_downcast::<gtk::ListBox>().expect("the actions");
+            let mut ids = Vec::new();
+            while let Some(row) = list.row_at_index(i32::try_from(ids.len()).expect("a few")) {
+                ids.push(row.widget_name().to_string());
+            }
+            assert!(ids.iter().any(|id| id == "act:add-contact"), "{ids:?}");
+            popover.popdown();
+            window.close();
+        });
     }
 }

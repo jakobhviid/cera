@@ -1028,7 +1028,7 @@ fn head(
     let first = gtk::Box::builder().spacing(6).build();
     first.append(&sender);
     first.append(&address);
-    let sender_button = crate::person_popover::button(window, account, account_name.as_deref(), &message.from_name, &message.from, &first);
+    let sender_button = crate::person_popover::sender_button(window, account, account_name.as_deref(), message, &first);
     sender_button.set_halign(gtk::Align::Start);
     let to = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     {

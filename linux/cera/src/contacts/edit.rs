@@ -32,6 +32,8 @@ pub struct Editing {
     pub elsewhere: Elsewhere,
     /// Save is writing: what the store rings for then is the save's own.
     pub saving: bool,
+    /// A new contact's form filled from a signature (Add to Contacts… on a message): the line saying so.
+    pub from_signature: Option<String>,
 }
 
 /// What has happened to the contact under an open form on another device.
@@ -198,7 +200,9 @@ impl ContactsWindow {
 
     /// New Contact: an empty form, or one with `name` and `address` (Add to Contacts…), in the account chosen: with
     /// two accounts the person is asked, the first choice the account of the group shown, else of the card shown.
-    pub(super) fn begin_new(&self, prefill: Option<(&str, &str)>, account: Option<&str>) {
+    /// `found` is what the person's signature said, from the message Add to Contacts… was chosen on: its fields are
+    /// filled in too, and a line above them says where they came from, to be checked before saving.
+    pub(super) fn begin_new(&self, prefill: Option<(&str, &str)>, account: Option<&str>, found: Option<&ContactFields>) {
         let inner = self.inner();
         if self.is_editing() {
             return;
@@ -218,17 +222,29 @@ impl ContactsWindow {
         drop(held);
         let (name, address) = prefill.unwrap_or_default();
         // The name a message gave ("Prof. Jane Doe, PhD") in its parts, which a new contact is saved with.
-        let fields = ContactFields {
+        let mut fields = ContactFields {
             name: name.to_owned(),
             name_parts: cera_core::contacts::NameParts::split(name),
             emails: if address.is_empty() { Vec::new() } else { vec![address.to_owned()] },
             ..ContactFields::default()
         };
+        if let Some(found) = found {
+            if fields.name.trim().is_empty() {
+                fields.name.clone_from(&found.name);
+                fields.name_parts = cera_core::contacts::NameParts::split(&found.name);
+            }
+            fields.phones.clone_from(&found.phones);
+            fields.addresses.clone_from(&found.addresses);
+            fields.titles.clone_from(&found.titles);
+            fields.organizations.clone_from(&found.organizations);
+            fields.websites.clone_from(&found.websites);
+        }
         inner.form.fill(&fields);
         inner.form.set_pasting(true);
-        inner.form.elsewhere(None);
         inner.form.set_accounts(&accounts, first);
-        inner.editing.replace(Some(Editing { id: None, user_id, ..Editing::default() }));
+        // Said above the fields by `tell_elsewhere` as the form shows.
+        let from_signature = found.map(|_| signature_words(&fields.name, address));
+        inner.editing.replace(Some(Editing { id: None, user_id, from_signature, ..Editing::default() }));
         self.enter_editing("New Contact");
     }
 
@@ -432,7 +448,7 @@ impl ContactsWindow {
         let name = inner.form.shown().name;
         let name = if name.trim().is_empty() { "This contact".to_owned() } else { format!("“{}”", name.trim()) };
         let notice = match editing.elsewhere {
-            Elsewhere::Nothing => None,
+            Elsewhere::Nothing => editing.from_signature.clone().map(|line| form::Elsewhere { line, buttons: Vec::new() }),
             Elsewhere::Changed => Some(form::Elsewhere {
                 line: format!("{name} was changed on another device. What you change here is kept; what you leave alone is taken from the new version when you save."),
                 buttons: Vec::new(),
@@ -853,12 +869,25 @@ impl ContactsWindow {
     }
 }
 
+/// The line above a new contact's fields filled from a signature: where they came from, and that nothing is saved yet.
+fn signature_words(name: &str, address: &str) -> String {
+    let whose = if name.trim().is_empty() { address } else { name.trim() };
+    format!("Filled in from the signature in {whose}\u{2019}s message. Check each field before saving.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn kept(user: &str, id: u64, at: Instant) -> Kept {
         Kept { undo: Undo::Made { user_id: user.to_owned(), id, fields: Box::default() }, at }
+    }
+
+    /// A form filled from a signature says whose message it came from, and that it is to be checked.
+    #[test]
+    fn a_form_from_a_signature_says_so() {
+        assert_eq!(super::signature_words("Anna Berg", "anna@acme.example"), "Filled in from the signature in Anna Berg\u{2019}s message. Check each field before saving.");
+        assert_eq!(super::signature_words(" ", "anna@acme.example"), "Filled in from the signature in anna@acme.example\u{2019}s message. Check each field before saving.");
     }
 
     /// A change is good for ten minutes and for as long as its account is open; the others stay in their order.
@@ -890,3 +919,4 @@ mod tests {
         assert!(why(&MailError::Proton(Problem::Refused { code: 2501, message: "Contact does not exist".to_owned() })).contains("Contact does not exist"));
     }
 }
+

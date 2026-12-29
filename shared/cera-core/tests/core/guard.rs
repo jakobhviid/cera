@@ -2257,6 +2257,72 @@ async fn naming_people_by_their_cards_asks_nothing() {
     within("naming people by their cards", &CONTACTS_LOOK, looked - before, again);
 }
 
+/// A person's card read for the popover and Go To: nothing asked, the store alone.
+const PERSON_CARD: Budget = Budget { first: 0, again: 0 };
+
+/// The person card (`OpenAccount::person_card`) and Add to Contacts…'s signature (`OpenAccount::signature_details`)
+/// read the store alone: a card of a sender whose message is held, and the details taken from that message's signature,
+/// ask Proton nothing, however often a popover opens. A message that failed its check gives no details.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_card_and_a_signature_ask_nothing() {
+    use mail_crypto_inbox::message::EncryptableDraft as _;
+    use mail_api::services::proton::response_data::MessageFlags;
+    let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+    let keys = crate::content_search::address_keys(&pgp);
+    let primary = keys.primary_for_mail().expect("a primary key");
+    let html = "<div>The drawings are attached.</div><div><br></div><div>Best regards,</div><div>Anna Berg</div>\
+                <div>Senior Engineer</div><div>Acme A/S</div><div>+45 12 34 56 78</div>";
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    message.metadata.sender.address = "anna@acme.example".into();
+    message.metadata.sender.name = "Anna Berg".into();
+    message.metadata.flags = MessageFlags::RECEIVED | MessageFlags::DMARC_PASS | MessageFlags::INTERNAL;
+    message.body.body = crate::content_search::Html(html.to_owned()).encrypt_draft_body(&pgp, &primary).expect("encrypted").0;
+    let fake = crate::mail::one_in_the_inbox(&message).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.read(inbox[0].id).await.expect("the body, held");
+    let (id, row) = (inbox[0].id, inbox[0].clone());
+
+    let look = || async {
+        let card = account.person_card("Anna@acme.example").await.expect("a card");
+        assert_eq!(card.latest.as_ref().map(|row| row.id), Some(id), "the newest message from her, for the picture");
+        assert_eq!(card.contact, None);
+        assert!(card.proton && card.encrypted, "a message between Proton's users says the address is Proton's");
+        let details = account.signature_details(&row, "anna@acme.example").await.expect("read").expect("details");
+        assert_eq!(details.titles, ["Senior Engineer"]);
+        assert_eq!(details.phones, ["+45 12 34 56 78"]);
+        assert_eq!(account.signature_details(&row, "someone@else.example").await.expect("read"), None, "not her message");
+    };
+    let before = settled_count(&fake).await;
+    look().await;
+    let looked = settled_count(&fake).await;
+    look().await;
+    let again = settled_count(&fake).await - looked;
+    within("a person's card and signature", &PERSON_CARD, looked - before, again);
+}
+
+/// A message that failed its domain's check gives Add to Contacts… nothing from its signature.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signature_is_never_taken_from_a_message_that_failed_its_check() {
+    use mail_crypto_inbox::message::EncryptableDraft as _;
+    use mail_api::services::proton::response_data::MessageFlags;
+    let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+    let keys = crate::content_search::address_keys(&pgp);
+    let primary = keys.primary_for_mail().expect("a primary key");
+    let html = "<div>Pay now.</div><div>Regards,</div><div>Anna Berg</div><div>Acme A/S</div><div>+45 12 34 56 78</div>";
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    message.metadata.sender.address = "anna@acme.example".into();
+    message.metadata.sender.name = "Anna Berg".into();
+    message.metadata.flags = MessageFlags::RECEIVED | MessageFlags::DMARC_FAIL | MessageFlags::INTERNAL;
+    message.body.body = crate::content_search::Html(html.to_owned()).encrypt_draft_body(&pgp, &primary).expect("encrypted").0;
+    let fake = crate::mail::one_in_the_inbox(&message).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.read(inbox[0].id).await.expect("the body, held");
+    assert_eq!(account.signature_details(&inbox[0], "anna@acme.example").await.expect("read"), None);
+    assert!(!account.person_card("anna@acme.example").await.expect("a card").proton);
+}
+
 /// Making, changing, taking back and deleting a contact each ask Proton for what the change needs and no more, and
 /// a change of several contacts at once is one request.
 #[tokio::test(flavor = "multi_thread")]

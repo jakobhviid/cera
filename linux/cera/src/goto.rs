@@ -98,6 +98,9 @@ pub struct Level {
     pub placeholder: String,
     /// Which one it is about, shown at the top: a person's name and address (rule 3).
     pub header: Option<(String, String)>,
+    /// A person's card in place of the header's two lines, the same card as the person popover's: made as the level
+    /// shows, and filled from the stores (`crate::person_card`).
+    pub person_card: Option<Rc<dyn Fn() -> gtk::Widget>>,
     pub rows: Vec<Row>,
     pub before: Before,
     /// The creation row (rule 9).
@@ -491,6 +494,9 @@ impl GoTo {
             .build();
         header.append(&name);
         header.append(&address);
+        // A person's card, where the level has one, in place of the two lines.
+        let slot = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
+        header.append(&slot);
         let top = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         top.append(&bar);
         top.append(&header);
@@ -521,8 +527,8 @@ impl GoTo {
         let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
         // Shows the top level: its words, its header, and the back button below the first.
         let dress = {
-            let (levels, entry, shell, back, header, name, address) =
-                (Rc::clone(&levels), entry.clone(), shell.clone(), back.clone(), header.clone(), name.clone(), address.clone());
+            let (levels, entry, shell, back, header, name, address, slot) =
+                (Rc::clone(&levels), entry.clone(), shell.clone(), back.clone(), header.clone(), name.clone(), address.clone(), slot.clone());
             move || {
                 let levels = levels.borrow();
                 let Some(open) = levels.last() else { return };
@@ -530,14 +536,23 @@ impl GoTo {
                 entry.set_placeholder_text(Some(&open.level.placeholder));
                 entry.update_property(&[gtk::accessible::Property::Label(&open.level.title)]);
                 back.set_visible(levels.len() > 1);
+                while let Some(child) = slot.first_child() {
+                    slot.remove(&child);
+                }
+                let card = open.level.person_card.as_ref().map(|make| make());
+                slot.set_visible(card.is_some());
+                name.set_visible(card.is_none());
+                if let Some(card) = &card {
+                    slot.append(card);
+                }
                 match &open.level.header {
                     Some((who, what)) => {
                         name.set_label(who);
                         address.set_label(what);
-                        address.set_visible(!what.is_empty() && what != who);
+                        address.set_visible(card.is_none() && !what.is_empty() && what != who);
                         header.set_visible(true);
                     }
-                    None => header.set_visible(false),
+                    None => header.set_visible(card.is_some()),
                 }
             }
         };
@@ -863,6 +878,7 @@ mod tests {
             title: "Go To".to_owned(),
             placeholder: String::new(),
             header: None,
+            person_card: None,
             rows,
             before,
             create: None,

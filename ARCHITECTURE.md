@@ -352,6 +352,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK reads its session key from the keyring and rejects a key of the wrong length with "The length of the key is invalid", which hides the cause when the keyring gave an empty secret (KWallet's answer for a locked wallet); an absent key it would have replaced | `ForSdk::load_entry` passes every load through `keyring::kept`: an empty secret is a locked keyring, said so, never a key and never "none kept" (tested: `a_locked_keyring_stops_the_start_and_loses_nothing`, `an_empty_secret_is_a_locked_keyring_never_a_key`) |
 | The SDK reads its session key from the key chain on every use: each token it reads (`AuthStore::encryption_key`), each store it opens, a draft's password. Through the platform's keyring that was a bus connection per request, and a keyring locked or hung while Cera runs stopped the request with it | `ForSdk` holds the key in memory once loaded or stored (the process holds it for SQLCipher either way), so only the start reads it from the keyring (tested: `the_sdks_key_is_read_from_the_keyring_once`) |
 | `muon` encodes each path segment, so a query written into the path reaches Proton as part of the last segment (2061) | `api::get` takes the parameters apart and refuses `?`, `#`, `&` in a path (tested) |
+| A message sender's `is_proton` (the API's `Sender.IsProton`, undocumented in the SDK) reads like "a Proton address" but marks Proton's own official mail; a recipient's `is_proton` and a contact address's are the Proton-address ones | The person card takes a Proton address from `ContactEmail::is_proton` or the `INTERNAL` flag of an authenticated message (`OpenAccount::person_card`; tested in `a_person_card_and_a_signature_ask_nothing`); the sender's flag is used only for the pictures' verified mark |
 | `Mailbox::with_remote_id` panics when the label is not in the cache yet | `mail::inbox` finds the label with `Label::find_by_remote_id` and answers an error instead (no test yet) |
 | `ContextualConversation::open_conversation_and_messages` syncs the conversation from Proton when the SDK has not all its messages, and says "not found" as `None`, which Cera once turned into "no thread 123"; a pane that read it again on every ring would also fetch on every store change | `OpenAccount::thread` is the person's own opening and says `MailError::Gone` (in words, never an ID) for a conversation Proton does not have or one with no message; `OpenAccount::stored_thread` is the follower's read: the conversation row and its messages from the store, no request, `Stored::Gone` when the store marks it deleted or has none (tested: `tests/core/threads.rs`, and `a_ring_with_a_conversation_open_asks_nothing`, `a_ring_never_fetches_a_conversation_the_store_lacks` in `tests/core/guard.rs`) |
 | A refused client identity surfaced as `LoginError::InvalidState` ("Operation is not valid in the current state"): the fork's reason was only logged | Patch 0006 passes Proton's answer on; `SignInError::ClientRefused { code }` (5002, 5003, 2064) or `Offline` (tested) |
@@ -1422,6 +1423,31 @@ Measured on GNOME (2026-12-29, 2,000 cards, 3,000 rows): holding the cards 0.3 m
 3,000 rows 75 ms with the names and 106 ms without in a release build (the widgets cost it, the lookup is lost in the
 noise), and telling 3,000 rows to draw again 0.7 ms (only the twenty or so bound to widgets then draw). Flatpak:
 none, it reads the store as before.
+
+**The person card** at the top of the person popover and Go To's person level (DESIGN.md, "Moving between the
+windows", 1) is read from the store as it opens, never from Proton: `OpenAccount::person_card(address)` gives the
+contact holding the address with its first job title and organisation (`stored_contact`, the card the store keeps;
+none when it keeps none yet, never a fetch), whether mail to it is end to end encrypted and whether it is a Proton
+address (the contact's address record, `ContactEmail::is_proton`, and its pinned keys, `contact_encryption`; else the
+newest stored message from the address that passed its check and carries the `INTERNAL` flag, mail between Proton's
+users), and that newest message for the picture. A message sender's own `is_proton` is not that: it marks Proton's
+official mail (the pictures' verified mark), and a card that read it would call every Proton newsletter a Proton
+address and no person one. A window
+reads each open account in turn, the account the person was met in first. The picture is `sender_picture` on the
+message the name sits on (else that newest one): the list's rules, and the same per-message cache on GNOME, so a
+sender whose row or head showed asks nothing more; a sender the list never drew asks what the list would for them
+(Proton's logo once per organisation, as the list does). The budget test is
+`a_person_card_and_a_signature_ask_nothing`.
+
+**Add to Contacts… from a message** reads the sender's signature in it: `OpenAccount::signature_details(row,
+address)` loads the message from the store (a conversation's row: its newest message from the address), refuses one
+that is not from the address, one the person sent, and one `authenticated` turns down (a failed DMARC, SPF or DKIM
+check, Spam, phishing), and reads the body only when the store holds it (the held check the MCP server's read uses;
+the SDK's read then finds it in its cache). `cera_core::contacts::signature_of` takes the signature block from the
+body (the quotes cut first, then a program's marked block, a `-- ` line, the last closing, or a short last paragraph
+opening with the name) and `signature_details` gives what Paste Details (`parse_pasted`) reads in it: titles,
+organisations, phones, websites, postal addresses, with the name and address the message gave. The window fills a
+New Contact form with them; nothing is saved until the person saves. Flatpak: none for either, they read the store.
 
 A change is saved against the contact as Proton has it, not as the store has it: the store learns of a change made
 elsewhere only at the event loop's next poll, so `update_contact` takes the fields the window read with those the
