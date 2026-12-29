@@ -94,4 +94,9 @@ row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 .cera-popover-title { font-size: 1.25em; font-weight: bold; }
 button.cera-person { font-weight: normal; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
 .cera-time-entry { min-width: 0; }
+entry.cera-new-title { min-height: 40px; font-size: 1.2em; font-weight: 600; }
+.cera-notes { background-color: alpha(currentColor, 0.1); border-radius: 6px; }
+.cera-notes:focus-within { outline: 2px solid alpha(@accent_color, 0.5); outline-offset: -2px; }
+.cera-notes textview, .cera-notes textview text { background: none; }
+.cera-hint { opacity: 0.5; }
 ";

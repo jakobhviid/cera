@@ -40,6 +40,9 @@ pub struct WhenEditor {
     end_zone: Rc<RefCell<TimeZone>>,
     changed: Changed,
     quiet: Rc<Cell<bool>>,
+    /// The popover's way: the end's date only where it differs from the start's (GNOME Calendar's), and an end time
+    /// typed before the start, with no date shown, the next day's (an event over midnight).
+    compact: Rc<Cell<bool>>,
 }
 
 /// A date's button: its day, and a calendar to choose another.
@@ -100,6 +103,7 @@ impl WhenEditor {
             end_zone: Rc::new(RefCell::new(zone.clone())),
             changed: Rc::default(),
             quiet: Rc::new(Cell::new(false)),
+            compact: Rc::new(Cell::new(false)),
         };
         // The day chosen shows on the buttons themselves: each calendar's callback holds the editor with them.
         {
@@ -128,6 +132,14 @@ impl WhenEditor {
     /// Shows the end in `zone` from the first, where the event ends in another zone than it starts in.
     fn showing_end_in(self, zone: &TimeZone) -> Self {
         self.end_zone.replace(zone.clone());
+        self.show();
+        self
+    }
+
+    /// Shows the end's date only where it differs from the start's, for a timed event: the popover's way. An all-day
+    /// event keeps both, its days being all it has.
+    pub fn compact(self) -> Self {
+        self.compact.set(true);
         self.show();
         self
     }
@@ -213,6 +225,7 @@ impl WhenEditor {
                 self.all_day.set_active(true);
                 show_date(&self.start_date, *first);
                 show_date(&self.end_date, *last);
+                self.end_date.set_visible(true);
                 self.start_time.set_visible(false);
                 self.end_time.set_visible(false);
             }
@@ -221,6 +234,7 @@ impl WhenEditor {
                 let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(end_zone.clone()));
                 show_date(&self.start_date, start.date());
                 show_date(&self.end_date, end.date());
+                self.end_date.set_visible(!self.compact.get() || end.date() != start.date());
                 self.start_time.set_text(&clock(start.time()));
                 self.end_time.set_text(&clock(end.time()));
                 self.start_time.set_visible(true);
@@ -306,7 +320,11 @@ impl WhenEditor {
             return;
         };
         let at = if start { from } else { to }.with_time_zone(zone.clone());
-        let minutes = cera_calendar::view::minutes_of(at.date().to_datetime(time));
+        let mut minutes = cera_calendar::view::minutes_of(at.date().to_datetime(time));
+        // No end date shown: an end before the start is the next day's, past midnight.
+        if !start && self.compact.get() && !WidgetExt::is_visible(&self.end_date) && minutes < cera_calendar::view::minutes_of(from.with_time_zone(zone.clone()).datetime()) {
+            minutes += cera_calendar::layout::MINUTES_PER_DAY;
+        }
         let changed = if start { editing::starting_at(&when, minutes, &zone) } else { editing::ending_at(&when, minutes, &zone) };
         match changed {
             Ok(changed) => self.set(changed),

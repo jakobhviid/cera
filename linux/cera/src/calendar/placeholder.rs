@@ -45,23 +45,94 @@ pub type Choice = (String, String, String);
 /// The popover's content: the title to type, the times, the calendar, the place, the notes. The tests read each line.
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct Parts {
-    pub column: gtk::Box,
+    pub column: gtk::Grid,
     pub title: gtk::Entry,
     pub place: gtk::Entry,
     pub notes: gtk::TextView,
     pub when: WhenEditor,
+    pub details: gtk::Button,
 }
 
+/// The grid's columns: the icons, then one edge where every label and field starts, the dates and the times.
+const ICONS: i32 = 0;
+const LINES: i32 = 1;
+const DATES: i32 = 2;
+const TIMES: i32 = 3;
+
+/// A group's icon in the first column, dimmed: a clock for the times, a calendar for the calendar.
 fn icon(name: &str, spoken: &str) -> gtk::Image {
-    let image = gtk::Image::builder().icon_name(name).valign(gtk::Align::Start).margin_top(4).css_classes(["dimmed"]).build();
+    let image = gtk::Image::builder().icon_name(name).valign(gtk::Align::Center).css_classes(["dimmed"]).build();
     image.update_property(&[gtk::accessible::Property::Label(spoken)]);
     image
 }
 
+/// A line's label: All Day, Starts, Ends.
+fn label(words: &str) -> gtk::Label {
+    gtk::Label::builder().label(words).xalign(0.0).valign(gtk::Align::Center).build()
+}
+
+/// A calendar as the popover shows it: its colour as a dot (how calendars are told apart in the grid), its name.
+fn calendar_line(name: &str, colour: &str) -> gtk::Box {
+    let line = gtk::Box::builder().spacing(8).build();
+    let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-dot"]).build();
+    if !colour.is_empty() {
+        dot.add_css_class(&style::class(colour));
+    }
+    line.append(&dot);
+    // Long names are cut at the popover's edge, not widening it.
+    line.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(1).build());
+    line
+}
+
+/// The calendar picker's rows, the chosen one on its button and each in its list: a calendar's dot and name, found
+/// by the ID the row holds. In the list (`widest`, its names' width in characters, above 0) the chosen one has GTK's
+/// check, as a drop-down's own rows do.
+fn calendar_rows(calendars: &Rc<Vec<Choice>>, widest: i32) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let line = calendar_line("", "");
+        if widest > 0 {
+            if let Some(label) = line.last_child().and_downcast::<gtk::Label>() {
+                label.set_max_width_chars(widest);
+            }
+            let check = gtk::Image::from_icon_name("object-select-symbolic");
+            item.property_expression("selected").bind(&check, "visible", gtk::Widget::NONE);
+            line.append(&check);
+        }
+        item.set_child(Some(&line));
+    });
+    let calendars = Rc::clone(calendars);
+    factory.connect_bind(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let (Some(id), Some(line)) = (item.item().and_downcast::<gtk::StringObject>(), item.child()) else { return };
+        let Some((_, name, colour)) = calendars.iter().find(|(this, _, _)| *this == id.string()) else { return };
+        if let Some(dot) = line.first_child() {
+            dot.set_css_classes(&["cera-dot", &style::class(colour)]);
+        }
+        if let Some(label) = line.first_child().and_then(|dot| dot.next_sibling()).and_downcast::<gtk::Label>() {
+            label.set_label(name);
+        }
+    });
+    factory
+}
+
 /// The popover's lines for a draft over `when` in `zone`, going to `current` of the calendars `calendars` (one or more).
+///
+/// Two columns, as GNOME Calendar's popovers and libadwaita's forms: the icons, and one edge where every label and
+/// field starts. The fields are libadwaita's entries, the notes drawn as one; All Day's switch keeps its natural size
+/// at the times' end; the end's date shows only where it differs from the start's; Add Details… is a button at the
+/// bottom right, where GNOME Calendar has Edit Details….
 pub fn parts(zone: &TimeZone, when: &Times, calendars: &[Choice], current: &str, lines: Lines) -> Parts {
-    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_start(12).margin_end(12).margin_top(12).margin_bottom(12).width_request(320).build();
-    let title = gtk::Entry::builder().placeholder_text(UNNAMED).hexpand(true).css_classes(["flat", "cera-popover-title"]).build();
+    let column = gtk::Grid::builder().column_spacing(8).row_spacing(8).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).width_request(340).build();
+    let mut row = 0;
+    // A widget in `column` at column `at` of line `line`, `span` columns wide, `top` pixels below the line above.
+    let place = |widget: &gtk::Widget, at: i32, line: i32, span: i32, top: i32| {
+        widget.set_margin_top(top);
+        column.attach(widget, at, line, span, 1);
+    };
+
+    let title = gtk::Entry::builder().placeholder_text(UNNAMED).hexpand(true).css_classes(["cera-new-title"]).build();
     title.update_property(&[gtk::accessible::Property::Label("Title")]);
     {
         let on_title = Rc::clone(&lines.on_title);
@@ -71,82 +142,103 @@ pub fn parts(zone: &TimeZone, when: &Times, calendars: &[Choice], current: &str,
         let on_return = Rc::clone(&lines.on_return);
         title.connect_activate(move |_| on_return());
     }
-    column.append(&title);
+    place(title.upcast_ref(), ICONS, row, 4, 0);
+    row += 1;
 
-    let editor = WhenEditor::new(when, zone);
-    let times = gtk::Grid::builder().row_spacing(6).column_spacing(6).build();
-    times.attach(&icon("x-office-calendar-symbolic", "When"), 0, 0, 1, 1);
-    times.attach(&gtk::Label::builder().label("All Day").xalign(0.0).hexpand(true).build(), 1, 0, 2, 1);
-    times.attach(&editor.all_day, 3, 0, 1, 1);
-    times.attach(&gtk::Label::builder().label("Starts").xalign(0.0).css_classes(["dimmed"]).build(), 1, 1, 1, 1);
-    times.attach(&editor.start_date, 2, 1, 1, 1);
-    times.attach(&editor.start_time, 3, 1, 1, 1);
-    times.attach(&gtk::Label::builder().label("Ends").xalign(0.0).css_classes(["dimmed"]).build(), 1, 2, 1, 1);
-    times.attach(&editor.end_date, 2, 2, 1, 1);
-    times.attach(&editor.end_time, 3, 2, 1, 1);
+    // The times: All Day, Starts, Ends, under a clock.
+    let editor = WhenEditor::new(when, zone).compact();
+    let gap = 10;
+    place(icon("preferences-system-time-symbolic", "When").upcast_ref(), ICONS, row, 1, gap);
+    place(label("All Day").upcast_ref(), LINES, row, 2, gap);
+    editor.all_day.set_halign(gtk::Align::End);
+    editor.all_day.set_valign(gtk::Align::Center);
+    editor.all_day.set_hexpand(false);
+    place(editor.all_day.upcast_ref(), TIMES, row, 1, gap);
+    row += 1;
+    for (words, date, time) in [("Starts", &editor.start_date, &editor.start_time), ("Ends", &editor.end_date, &editor.end_time)] {
+        place(label(words).upcast_ref(), LINES, row, 1, 0);
+        date.set_hexpand(true);
+        place(date.upcast_ref(), DATES, row, 1, 0);
+        place(time.upcast_ref(), TIMES, row, 1, 0);
+        row += 1;
+    }
     {
         let on_when = Rc::clone(&lines.on_when);
         editor.on_changed(move |when| on_when(when));
     }
-    column.append(&times);
 
-    // The calendar, among the account's that can be written.
-    let row = gtk::Box::builder().spacing(10).build();
-    let named = |id: &str| calendars.iter().find(|(this, _, _)| this == id).map(|(_, name, colour)| (name.clone(), colour.clone()));
+    // The calendar, among the account's that can be written, each with its colour.
+    place(icon("x-office-calendar-symbolic", "Calendar").upcast_ref(), ICONS, row, 1, gap);
+    let calendars = Rc::new(calendars.to_vec());
     if calendars.len() > 1 {
-        let names: Vec<&str> = calendars.iter().map(|(_, name, _)| name.as_str()).collect();
-        let choose = gtk::DropDown::from_strings(&names);
-        choose.set_hexpand(true);
+        let ids = gtk::StringList::new(&calendars.iter().map(|(id, _, _)| id.as_str()).collect::<Vec<_>>());
+        let choose = gtk::DropDown::builder().model(&ids).hexpand(true).build();
+        let widest = calendars.iter().map(|(_, name, _)| name.chars().count()).max().unwrap_or(0).min(40);
+        choose.set_factory(Some(&calendar_rows(&calendars, 0)));
+        choose.set_list_factory(Some(&calendar_rows(&calendars, i32::try_from(widest).unwrap_or(40))));
         choose.set_selected(calendars.iter().position(|(id, _, _)| id == current).unwrap_or(0) as u32);
         choose.update_property(&[gtk::accessible::Property::Label("Calendar")]);
-        let (on_calendar, ids) = (Rc::clone(&lines.on_calendar), calendars.iter().map(|(id, _, _)| id.clone()).collect::<Vec<_>>());
+        let (on_calendar, calendars) = (Rc::clone(&lines.on_calendar), Rc::clone(&calendars));
         choose.connect_selected_notify(move |choose| {
-            if let Some(id) = ids.get(choose.selected() as usize) {
+            if let Some((id, _, _)) = calendars.get(choose.selected() as usize) {
                 on_calendar(id);
             }
         });
-        row.append(&icon("view-list-symbolic", "Calendar"));
-        row.append(&choose);
-    } else if let Some((name, colour)) = named(current) {
-        let dot = gtk::Box::builder().valign(gtk::Align::Center).halign(gtk::Align::Center).margin_start(3).margin_end(3).css_classes(["cera-dot"]).build();
-        dot.add_css_class(&style::class(&colour));
-        row.append(&dot);
-        let label = gtk::Label::builder().label(&name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        label.update_property(&[gtk::accessible::Property::Label(&format!("Calendar: {name}"))]);
-        row.append(&label);
+        place(choose.upcast_ref(), LINES, row, 3, gap);
+    } else if let Some((_, name, colour)) = calendars.iter().find(|(id, _, _)| id == current) {
+        let line = calendar_line(name, colour);
+        line.update_property(&[gtk::accessible::Property::Label(&format!("Calendar: {name}"))]);
+        place(line.upcast_ref(), LINES, row, 3, gap);
     }
-    column.append(&row);
+    row += 1;
 
-    // The place and the notes.
-    let place_row = gtk::Box::builder().spacing(10).build();
-    place_row.append(&icon("mark-location-symbolic", "Place"));
-    let place = gtk::Entry::builder().placeholder_text("Add Place").hexpand(true).css_classes(["flat"]).build();
-    place.update_property(&[gtk::accessible::Property::Label("Place")]);
+    // The place and the notes, fields of one look with their placeholders.
+    place(icon("mark-location-symbolic", "Place").upcast_ref(), ICONS, row, 1, 0);
+    let place_entry = gtk::Entry::builder().placeholder_text("Add Place").hexpand(true).build();
+    place_entry.update_property(&[gtk::accessible::Property::Label("Place")]);
     {
         let on_place = Rc::clone(&lines.on_place);
-        place.connect_changed(move |entry| on_place(entry.text().as_str()));
+        place_entry.connect_changed(move |entry| on_place(entry.text().as_str()));
     }
-    place_row.append(&place);
-    column.append(&place_row);
+    place(place_entry.upcast_ref(), LINES, row, 3, 0);
+    row += 1;
 
-    let notes_row = gtk::Box::builder().spacing(10).build();
-    notes_row.append(&icon("document-edit-symbolic", "Notes"));
-    let notes = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).hexpand(true).top_margin(4).bottom_margin(4).left_margin(4).right_margin(4).accepts_tab(false).build();
+    let notes_icon = icon("document-edit-symbolic", "Notes");
+    // On the notes' first line, as the entries' icons are on theirs.
+    notes_icon.set_valign(gtk::Align::Start);
+    place(notes_icon.upcast_ref(), ICONS, row, 1, 9);
+    let notes = gtk::TextView::builder().wrap_mode(gtk::WrapMode::WordChar).accepts_tab(false).top_margin(7).bottom_margin(7).left_margin(9).right_margin(9).build();
     notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
+    // A text view has no placeholder: "Add Notes" lies over it while it is empty, as an entry's would.
+    let hint = gtk::Label::builder().label("Add Notes").halign(gtk::Align::Start).valign(gtk::Align::Start).margin_start(9).margin_top(7).can_target(false).css_classes(["cera-hint"]).build();
     {
-        let on_notes = Rc::clone(&lines.on_notes);
-        notes.buffer().connect_changed(move |buffer| on_notes(buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).as_str()));
+        let (on_notes, hint) = (Rc::clone(&lines.on_notes), hint.clone());
+        notes.buffer().connect_changed(move |buffer| {
+            hint.set_visible(buffer.char_count() == 0);
+            on_notes(buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).as_str());
+        });
     }
-    let frame = gtk::Frame::builder().child(&notes).height_request(64).css_classes(["view"]).hexpand(true).build();
-    notes_row.append(&frame);
-    column.append(&notes_row);
+    {
+        // In the text's own font, which is not a label's.
+        let hint = hint.clone();
+        notes.connect_realize(move |notes| {
+            let fonts = gtk::pango::AttrList::new();
+            fonts.insert(gtk::pango::AttrFontDesc::new(&notes.pango_context().font_description().unwrap_or_default()));
+            hint.set_attributes(Some(&fonts));
+        });
+    }
+    let scroller = gtk::ScrolledWindow::builder().child(&notes).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).min_content_height(64).max_content_height(160).build();
+    let field = gtk::Overlay::builder().child(&scroller).hexpand(true).css_classes(["cera-notes"]).build();
+    field.add_overlay(&hint);
+    place(field.upcast_ref(), LINES, row, 3, 0);
+    row += 1;
 
-    let details = gtk::Button::builder().label("Add Details…").css_classes(["flat"]).halign(gtk::Align::Start).tooltip_text("Invitees, a Proton Meet link and the rest, in the full form").build();
+    let details = gtk::Button::builder().label("Add Details…").halign(gtk::Align::End).tooltip_text("Invitees, a Proton Meet link and the rest, in the full form").build();
     {
         let on_details = Rc::clone(&lines.on_details);
         details.connect_clicked(move |_| on_details());
     }
-    column.append(&details);
+    place(details.upcast_ref(), ICONS, row, 4, gap);
 
     // The keys move the times as they move an event: Alt+Shift and the arrows 15 minutes or a day anywhere in the
     // popover; in the title (where Up and Down mean nothing else) Up and Down half an hour, Shift+Up and Shift+Down
@@ -185,7 +277,7 @@ pub fn parts(zone: &TimeZone, when: &Times, calendars: &[Choice], current: &str,
         });
     }
     column.add_controller(keys);
-    Parts { column, title, place, notes, when: editor }
+    Parts { column, title, place: place_entry, notes, when: editor, details }
 }
 
 /// Whether the keyboard focus is in `title` (an entry's focus is held by the text inside it).
@@ -369,6 +461,7 @@ mod tests {
     use cera_core::calendar::{Draft, When};
 
     use super::{Lines, Parts, parts, settle_on_close};
+    use crate::calendar::form::WhenEditor;
 
     /// What a test does to a draft, and whether that makes it an event.
     type Case = (&'static str, fn(&mut Draft), bool);
@@ -467,6 +560,100 @@ mod tests {
             let before = told.whens.borrow().len();
             parts.when.set(cera_calendar::editing::by_minutes(&parts.when.when(), 15, &zone()).expect("later"));
             assert_eq!(told.whens.borrow().len(), before + 1);
+        });
+    }
+
+    /// Runs the main loop until `done`, five seconds at most.
+    fn spin_until(done: impl Fn() -> bool) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done() && std::time::Instant::now() < until {
+            gtk::glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The maintainer, 2026-12-29: two columns, the icons and one edge where every label and field starts; All Day's
+    /// switch at its own size, never stretched; Add Details… at the bottom right.
+    #[test]
+    fn two_columns_one_edge_and_a_switch_at_its_own_size() {
+        crate::gtk_test::run("two_columns_one_edge_and_a_switch_at_its_own_size", || {
+            let told = Rc::new(Told::default());
+            let parts = built(&told);
+            // A switch on its own beside the popover's, at its natural size.
+            let alone = gtk::Switch::builder().halign(gtk::Align::Start).valign(gtk::Align::Start).build();
+            let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            both.append(&parts.column);
+            both.append(&alone);
+            let window = gtk::Window::builder().child(&both).build();
+            window.present();
+            spin_until(|| parts.when.all_day.width() > 0 && parts.details.width() > 0 && alone.width() > 0);
+            let switch = &parts.when.all_day;
+            assert!(!switch.hexpands() && switch.halign() == gtk::Align::End && switch.valign() == gtk::Align::Center, "the switch is not stretched");
+            assert_eq!((switch.width(), switch.height()), (alone.width(), alone.height()), "the switch keeps its natural size");
+
+            let grid = &parts.column;
+            let left = |widget: &gtk::Widget| widget.compute_bounds(grid).expect("in the grid").x();
+            let right = |widget: &gtk::Widget| widget.compute_bounds(grid).map(|bounds| bounds.x() + bounds.width()).expect("in the grid");
+            let at = |column: i32, line: i32| grid.child_at(column, line).unwrap_or_else(|| panic!("a widget at {column}, {line}"));
+            // Lines 1 to 6: All Day, Starts, Ends, the calendar, the place, the notes.
+            let edge = left(&at(super::LINES, 1));
+            for line in 2..=6 {
+                assert_eq!(left(&at(super::LINES, line)), edge, "line {line} starts at the one edge");
+            }
+            let icons = left(&at(super::ICONS, 1));
+            for line in [4, 5, 6] {
+                assert_eq!(left(&at(super::ICONS, line)), icons, "line {line}'s icon is in the icons' column");
+            }
+            assert!(icons < edge, "the icons left of the edge");
+            assert_eq!(left(parts.title.upcast_ref()), icons, "the title spans both columns");
+            assert_eq!(left(parts.place.upcast_ref()), edge, "the place is a field at the edge");
+            assert_eq!(right(parts.details.upcast_ref()), right(parts.title.upcast_ref()), "Add Details… at the right");
+            assert!(parts.details.compute_bounds(grid).expect("in the grid").y() > parts.notes.compute_bounds(grid).expect("in the grid").y(), "and at the bottom");
+            window.destroy();
+        });
+    }
+
+    /// GNOME Calendar's way: the end's date only where it differs from the start's. An all-day event keeps both, and
+    /// the full form always shows both.
+    #[test]
+    fn the_end_date_shows_only_where_it_differs() {
+        crate::gtk_test::run("the_end_date_shows_only_where_it_differs", || {
+            let told = Rc::new(Told::default());
+            let parts = built(&told);
+            let shown = |widget: &gtk::MenuButton| gtk::prelude::WidgetExt::is_visible(widget);
+            assert!(!shown(&parts.when.end_date), "the same day: the end's date hidden");
+            assert!(gtk::prelude::WidgetExt::is_visible(&parts.when.end_time), "its time shown");
+            let late = jiff::civil::date(2027, 2, 1).at(23, 0, 0, 0).to_zoned(zone()).expect("a time");
+            parts.when.set(Times::Timed { start: late.clone(), end: late.checked_add(jiff::Span::new().hours(2)).expect("later") });
+            assert!(shown(&parts.when.end_date), "over midnight: the end's date shown");
+            parts.when.set(hour());
+            assert!(!shown(&parts.when.end_date), "and hidden again");
+            let day = jiff::civil::date(2027, 2, 1);
+            parts.when.set(Times::AllDay { first: day, last: day });
+            assert!(shown(&parts.when.end_date), "all day: both days");
+            let form = WhenEditor::new(&hour(), &zone());
+            assert!(shown(&form.end_date), "the form shows both");
+        });
+    }
+
+    /// With no end date shown, an end typed before the start is the next day's: an event over midnight is reachable.
+    #[test]
+    fn an_end_before_the_start_is_the_next_day() {
+        crate::gtk_test::run("an_end_before_the_start_is_the_next_day", || {
+            let told = Rc::new(Told::default());
+            let parts = built(&told);
+            parts.when.end_time.set_text("01:00");
+            parts.when.end_time.emit_activate();
+            let Some(Times::Timed { start, end }) = told.whens.borrow().last().cloned() else { panic!("the new times were told") };
+            assert_eq!(start.datetime(), jiff::civil::date(2027, 2, 1).at(10, 0, 0, 0), "the start stays");
+            assert_eq!(end.with_time_zone(zone()).datetime(), jiff::civil::date(2027, 2, 2).at(1, 0, 0, 0), "the end the next day");
+            assert!(gtk::prelude::WidgetExt::is_visible(&parts.when.end_date), "its date now shown");
+            // A later time on the same day is that day's.
+            parts.when.set(hour());
+            parts.when.end_time.set_text("12:30");
+            parts.when.end_time.emit_activate();
+            let Some(Times::Timed { end, .. }) = told.whens.borrow().last().cloned() else { panic!("told") };
+            assert_eq!(end.with_time_zone(zone()).datetime(), jiff::civil::date(2027, 2, 1).at(12, 30, 0, 0));
         });
     }
 

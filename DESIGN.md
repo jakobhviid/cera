@@ -1367,7 +1367,21 @@ dragging mail in.
   as for an event; Up and Down half an hour and Shift+Up and Shift+Down shorter or longer by 15 minutes in the title);
   one with no title is made as "New Event". **Left as it was made** (Escape, a click elsewhere, the popover closed) it
   is removed, with nothing sent to Proton and nothing to undo; a change put back (a title typed and deleted, a time
-  moved and moved back) is no change. Not built: dragging or resizing the placeholder itself in the grid; a new
+  moved and moved back) is no change. **Its popover's look** (maintainer, 2026-12-29: "the toggle is stretched too, it
+  does NOT look native"), after GNOME Calendar's popovers and libadwaita's forms: two columns, the groups' icons and
+  one edge where every label and field starts; the title a large libadwaita entry across both, with room for its
+  focus ring; the times under a clock (All Day with its switch at its own size at the group's right end, then Starts
+  and Ends, each a date button and a typed time), the calendar under a calendar icon as a drop-down whose rows and
+  button show each calendar's colour as a dot (as the grid tells calendars apart), long names cut short with "…" and
+  never widening the popover; Add Place and Add Notes as fields of one look, libadwaita's entries with their
+  placeholders (the notes a text view drawn as one, growing to a few lines), not a boxed list, which reads as a page
+  of settings in a popover; Add Details… a button at the bottom right, where GNOME Calendar has Edit Details…. The
+  end's date shows only where it differs from the start's (GNOME Calendar's way), so one day's date is not said twice;
+  with no end date shown an end time before the start is the next day's, so an event past midnight is typed as
+  people say it ("23:00" to "01:00"), and its end date then shows. An all-day event shows both days, as its days are
+  all it has. Where Cera differs from GNOME Calendar: its new-event popover has a title, a calendar list and an Add
+  button, while Cera's has no Add (the placeholder is made by being changed and left, above) and keeps the times,
+  place and notes in the popover. Not built: dragging or resizing the placeholder itself in the grid; a new
   drag makes a new placeholder. An event that can be changed drags to move it, across days and times, snapped to quarters, its
   ghost showing where it goes; onto the all-day row it becomes all day, an all-day one dropped in the hours an hour's
   event; in Month to another day at its time; its bottom edge changes its end and its top edge its start (the pointer
