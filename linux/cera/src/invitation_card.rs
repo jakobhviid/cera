@@ -186,41 +186,48 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
             let mut answering = held.borrow().clone();
             let writing = Arc::clone(&account);
             let (account, frame, held, title) = (Arc::clone(&account), frame.clone(), Rc::clone(&held), title.clone());
-            tasks::run(
-                async move {
-                    let done = writing.answer_invitation(&mut answering, chosen).await;
-                    (answering, done)
-                },
-                move |(answered, done)| {
-                    match done {
-                        Ok(()) => {
-                            held.replace(answered);
-                            toast(&match chosen {
-                                Answer::Yes => format!("Accepted “{title}”"),
-                                Answer::Maybe => format!("Answered Maybe to “{title}”"),
-                                Answer::No => format!("Declined “{title}”"),
-                            });
+            // After the calendar's other changes, as the Calendar window's answers go (`calendar::answers::in_turn`).
+            crate::calendar::answers::in_turn(move |finished| {
+                tasks::run(
+                    async move {
+                        let done = writing.answer_invitation(&mut answering, chosen).await;
+                        (answering, done)
+                    },
+                    move |(answered, done)| {
+                        match done {
+                            Ok(()) => {
+                                held.replace(answered);
+                                toast(&match chosen {
+                                    Answer::Yes => format!("Accepted “{title}”"),
+                                    Answer::Maybe => format!("Answered Maybe to “{title}”"),
+                                    Answer::No => format!("Declined “{title}”"),
+                                });
+                            }
+                            Err(problem) => toast(&format!("The answer was not sent: {problem}")),
                         }
-                        Err(problem) => toast(&format!("The answer was not sent: {problem}")),
-                    }
-                    fill(&account, &frame, &held);
-                    if let Some(window) = crate::calendar::open_window() {
-                        window.read();
-                    }
-                },
-            );
+                        fill(&account, &frame, &held);
+                        if let Some(window) = crate::calendar::open_window() {
+                            window.read();
+                        }
+                        finished();
+                    },
+                );
+            });
         });
         buttons.append(&group);
     }
-    if let (InvitationState::Cancelled { outdated: false }, Some((calendar_id, event_id))) = (invitation.state, invitation.calendar_event()) {
-        buttons.append(&remove_button(account, &calendar_id, &event_id, &title));
-    }
-    if let Some((calendar_id, event_id)) = invitation.calendar_event() {
+    let show = invitation.calendar_event().map(|(calendar_id, event_id)| {
         let show = gtk::Button::builder().label("Show in Calendar").halign(gtk::Align::End).hexpand(true).build();
         let user_id = account.user_id.clone();
         let when = invitation.when.clone();
         show.connect_clicked(move |_| show_in_calendar(&user_id, &calendar_id, &event_id, &when));
-        buttons.append(&show);
+        show
+    });
+    if let (InvitationState::Cancelled { outdated: false }, Some((calendar_id, event_id))) = (invitation.state, invitation.calendar_event()) {
+        buttons.append(&remove_button(account, &calendar_id, &event_id, &title, show.as_ref()));
+    }
+    if let Some(show) = &show {
+        buttons.append(show);
     }
     inner.append(&buttons);
     frame.append(&inner);
@@ -371,21 +378,26 @@ fn fill_strip(holder: &gtk::Box, shown: (i64, i64), span: (i64, i64), others: Ve
 }
 
 /// Remove from Calendar, for a cancelled invitation still in the calendar: taken out with nothing mailed to anyone
-/// (`OpenAccount::remove_cancelled`), and the button gives way to the words.
-fn remove_button(account: &Arc<OpenAccount>, calendar_id: &str, event_id: &str, title: &str) -> gtk::Widget {
+/// (`OpenAccount::remove_cancelled`), and the button gives way to the words; `show` (Show in Calendar) goes with it,
+/// as there is no event left to show.
+fn remove_button(account: &Arc<OpenAccount>, calendar_id: &str, event_id: &str, title: &str, show: Option<&gtk::Button>) -> gtk::Widget {
     let holder = gtk::Box::builder().build();
     let button = gtk::Button::builder().label("Remove from Calendar").build();
     button.update_property(&[gtk::accessible::Property::Description("Takes the cancelled event out of your calendar; no one is told")]);
     holder.append(&button);
     let (account, calendar_id, event_id, title) = (Arc::clone(account), calendar_id.to_owned(), event_id.to_owned(), title.to_owned());
     let shown = holder.clone();
+    let show = show.map(|show| show.downgrade());
     button.connect_clicked(move |button| {
         button.set_sensitive(false);
         let writing = Arc::clone(&account);
-        let (calendar_id, event_id, title, shown, button) = (calendar_id.clone(), event_id.clone(), title.clone(), shown.clone(), button.clone());
+        let (calendar_id, event_id, title, shown, button, show) = (calendar_id.clone(), event_id.clone(), title.clone(), shown.clone(), button.clone(), show.clone());
         tasks::run(async move { writing.remove_cancelled(&calendar_id, &event_id).await }, move |done| match done {
             Ok(()) => {
                 shown.remove(&button);
+                if let Some(show) = show.and_then(|show| show.upgrade()) {
+                    show.set_visible(false);
+                }
                 shown.append(&gtk::Label::builder().label("Removed from your calendar").css_classes(["dimmed"]).build());
                 toast(&format!("Removed “{title}” from your calendar"));
                 if let Some(window) = crate::calendar::open_window() {

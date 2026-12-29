@@ -8,12 +8,19 @@ use adw::prelude::*;
 
 use crate::search_field::{Hooks, SearchField};
 
-/// Opens message mode over `parent`. Nothing happens while no Mail window is open to hold the results.
+/// Opens message mode over `parent`, once a Mail window shows an account to hold the results: with none open, one is
+/// made, left hidden until a result opens in it (`application::with_mail_for`, as Go To's rows that need Mail's
+/// accounts but not its window).
 pub fn open(parent: &impl IsA<gtk::Widget>) {
-    let Some(mail) = crate::application::mail() else { return };
-    if mail.opened().is_empty() {
-        return;
-    }
+    let parent = parent.clone().upcast::<gtk::Widget>();
+    crate::application::with_mail_for(cera_core::one_list::Needs::InPlace, move |mail| {
+        if !mail.opened().is_empty() && parent.root().is_some() {
+            over(&parent, mail.clone());
+        }
+    });
+}
+
+fn over(parent: &gtk::Widget, mail: crate::mail_window::MailWindow) {
     let dialog = adw::Dialog::builder().title("Search Mail").content_width(560).content_height(560).build();
     let field = SearchField::new(Hooks {
         targets: Box::new({

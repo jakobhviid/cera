@@ -69,10 +69,36 @@ pub fn on_window_background(html: &str) -> String {
 
 /// `style` put at the end of `html`'s head, after Proton's own styles, so it wins a tie with them.
 fn in_head(html: &str, style: &str) -> String {
-    match html.find("</head>") {
+    match head_end(html) {
         Some(at) => format!("{}{style}{}", &html[..at], &html[at..]),
         None => format!("{style}{html}"),
     }
+}
+
+/// Where the head's `</head>` is: the first one outside a comment and outside a style's or title's text, where one
+/// is only words, as a browser reads it.
+fn head_end(html: &str) -> Option<usize> {
+    // ASCII lowercasing keeps every byte where it was, so a place in `lower` is the same place in `html`.
+    let lower = html.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find('<') {
+        let tag = at + found;
+        let rest = &lower[tag..];
+        if rest.starts_with("</head") {
+            return Some(tag);
+        }
+        at = if let Some(comment) = rest.strip_prefix("<!--") {
+            tag + 4 + comment.find("-->")? + 3
+        } else if let Some(raw) = ["style", "title"].into_iter().find(|name| {
+            rest[1..].starts_with(name) && rest[1 + name.len()..].starts_with(|c: char| c == '>' || c == '/' || c.is_ascii_whitespace())
+        }) {
+            let close = format!("</{raw}");
+            tag + 1 + rest[1..].find(&close)? + close.len()
+        } else {
+            tag + 1
+        };
+    }
+    None
 }
 
 /// A colour as red, green and blue.
@@ -470,5 +496,21 @@ mod tests {
         assert!(made.contains("background: transparent !important; }</style></head>"), "{made}");
         let bare = on_window_background("<p>Hi</p>");
         assert!(bare.starts_with("<style>"), "{bare}");
+    }
+
+    #[test]
+    fn a_head_end_in_a_comment_or_a_style_is_only_words() {
+        let ours = "<style>html, body { background: transparent !important; }</style>";
+        for html in [
+            "<html><head><!-- moved </head> here --><style>p {}</style></head><body>Hi</body></html>",
+            "<html><head><style>/* </head> */ p {}</style></head><body>Hi</body></html>",
+            "<html><HEAD><title>On </head> tags</title></HEAD><body>Hi</body></html>",
+        ] {
+            let made = on_window_background(html);
+            let at = made.find(ours).expect("the style is in");
+            assert!(made[at + ours.len()..].to_ascii_lowercase().starts_with("</head><body>"), "{made}");
+        }
+        let open = on_window_background("<html><head><!-- never closed </head><body>Hi</body>");
+        assert!(open.starts_with(ours), "{open}");
     }
 }

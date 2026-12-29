@@ -39,6 +39,13 @@ pub fn toast(text: &str) {
     crate::application::toast_in_front(text);
 }
 
+/// Runs `job` after the calendar's other changes, one at a time (`edit::queued`), as every answer from the Calendar
+/// window goes: `job` is given `done`, to call once its change is written, whatever came of it. The card in a message
+/// answers through it, so an answer there never crosses an edit of the same event on its way to Proton.
+pub fn in_turn(job: impl FnOnce(Box<dyn FnOnce()>) + 'static) {
+    edit::queued(move || job(Box::new(edit::next)));
+}
+
 /// Answers the invitation `event_id` in `calendar` (of `open`) as `answer`, after the changes before it; `then` hears
 /// whether Proton has it.
 pub fn answer(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, title: String, answer: Answer, then: impl FnOnce(bool) + 'static) {

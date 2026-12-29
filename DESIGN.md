@@ -1129,7 +1129,8 @@ or list.
 - **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K shows Mail's field and focuses it when Mail is in front, and opens Go To's
   message mode from Calendar and Contacts, as Vox Nubis's does (built on GNOME, 2026-12-28: Go To's window holding the
   search field, its suggestions as Mail's; Return lists every result in the Mail window, with the query in its field, and
-  Enter on a message opens it there, as from the field); ⌥⌘F or Ctrl+Alt+F shows and focuses the window's own field. A
+  Enter on a message opens it there, as from the field; with no Mail window open, one is made for the results and shown
+  only when one opens in it, 2026-12-29); ⌥⌘F or Ctrl+Alt+F shows and focuses the window's own field. A
   letter typed in a list opens Go To, as Vox Nubis's.
 - Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
   attachments, dates), and bodies from the local encrypted index, on for every account by default (maintainer,
@@ -2363,7 +2364,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    store has not filled shows no strip (built 2026-12-28, seen on the GNOME VM with an invitation and a cancellation
    between the lab accounts). A cancellation still in the calendar offers Remove from
    Calendar, which takes it out (with a series' changed occurrences) and mails no one, as the web mail app does; the
-   button gives way to "Removed from your calendar". Left: the calendar chosen, and Update Calendar, which waits for
+   button gives way to "Removed from your calendar" and Show in Calendar goes, as there is no event left to show. An
+   answer from the card waits its turn behind the calendar's other changes, as one from the Calendar window does
+   (2026-12-29). Left: the calendar chosen, and Update Calendar, which waits for
    a port of the web app's write of an update into the person's copy (the SDK's invitations answer only; Proton
    applies an update by itself where Add Invitations Automatically is on).
 3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation (built on GNOME,
