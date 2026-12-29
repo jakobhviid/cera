@@ -381,7 +381,7 @@ pub fn gather(here: Here) -> Parts {
         people: people_rows(),
         events: crate::calendar::goto::event_rows(),
         calendars,
-        settings: cera_core::settings_rows::goto_rows(Platform::Linux),
+        settings: cera_core::settings_rows::goto_rows_for(Platform::Linux, &crate::application::accounts_for_go_to()),
         ..Parts::default()
     }
 }
@@ -443,7 +443,7 @@ pub fn picked(here: Here, row: &Row, typed: &str, learned: &Rc<Learned>) -> Pick
         // Preferences alone (`cera_core::one_list::needs`), the Mail window left as it was.
         "set" => {
             if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
-                crate::preferences::show_row(id);
+                crate::preferences::show_row(id, cera_core::settings_rows::account_of_row(&row.id).map(str::to_owned));
             }
             Picked::Done
         }

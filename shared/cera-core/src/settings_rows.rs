@@ -604,12 +604,32 @@ impl SettingRow {
     /// Its row in Go To (rule 2): kind Setting, its place in Preferences on the second line (and "Proton" for a
     /// setting kept at Proton); Enter opens Preferences there, the row highlighted, and changes nothing.
     pub fn goto_row(&self) -> Row {
-        let place = format!("{} · {}", self.page.title(), self.group);
+        self.goto_row_of(None)
+    }
+
+    /// [`goto_row`](Self::goto_row) for one account's own setting (`account`: its user id and label), where several
+    /// accounts each have one: the id ends with the account's, and its place names the account ("Accounts · Work ·
+    /// Blocked Senders · Proton"), so from the list alone a person can tell which one Enter opens.
+    pub fn goto_row_of(&self, account: Option<(&str, &str)>) -> Row {
+        let place = match account {
+            Some((_, label)) => format!("{} · {} · {}", self.page.title(), label, self.group),
+            None => format!("{} · {}", self.page.title(), self.group),
+        };
         let detail = match self.owner {
             Owner::Cera => place,
             Owner::Proton => format!("{place} · Proton"),
         };
-        Row::new(format!("set:{}", self.id.key()), RowKind::Setting, self.title).detail(Some(detail)).aliases(self.keywords())
+        let id = match account {
+            Some((user_id, _)) => format!("set:{}:{user_id}", self.id.key()),
+            None => format!("set:{}", self.id.key()),
+        };
+        Row::new(id, RowKind::Setting, self.title).detail(Some(detail)).aliases(self.keywords())
+    }
+
+    /// Whether each account has its own row where there are several: the setting is the account's own page's
+    /// (Blocked Senders), not one of the app's.
+    pub fn per_account(&self) -> bool {
+        self.id == SettingId::BlockedSenders
     }
 }
 
@@ -620,16 +640,40 @@ pub fn goto_rows(platform: Platform) -> Vec<Row> {
 
 /// [`goto_rows`] in a Flatpak (`sandboxed`) or outside one.
 pub fn goto_rows_in(platform: Platform, sandboxed: bool) -> Vec<Row> {
+    goto_rows_for_in(platform, sandboxed, &[])
+}
+
+/// [`goto_rows`] with the open accounts (user id and label, in the core's order): a setting that is each account's
+/// own (Blocked Senders, on the account's page) has one row per account where there are several, its second line
+/// naming the account and Enter opening that account's; with one account, one row as any other.
+pub fn goto_rows_for(platform: Platform, accounts: &[(String, String)]) -> Vec<Row> {
+    goto_rows_for_in(platform, sandboxed(), accounts)
+}
+
+/// [`goto_rows_for`] in a Flatpak (`sandboxed`) or outside one.
+pub fn goto_rows_for_in(platform: Platform, sandboxed: bool, accounts: &[(String, String)]) -> Vec<Row> {
     ROWS.iter()
         .filter(|row| row.is_on(platform) && !(sandboxed && row.unsandboxed_only))
         .filter(|row| platform == Platform::Mac || row.page.shown_on_linux_in(sandboxed))
-        .map(SettingRow::goto_row)
+        .flat_map(|row| {
+            if row.per_account() && accounts.len() > 1 {
+                accounts.iter().map(|(user_id, label)| row.goto_row_of(Some((user_id, label)))).collect()
+            } else {
+                vec![row.goto_row()]
+            }
+        })
         .collect()
 }
 
-/// The setting a Go To row names (`set:<key>`).
+/// The setting a Go To row names (`set:<key>`, or `set:<key>:<user id>` for one account's).
 pub fn of_row(id: &str) -> Option<SettingId> {
-    id.strip_prefix("set:").and_then(SettingId::parse)
+    let rest = id.strip_prefix("set:")?;
+    SettingId::parse(rest.split_once(':').map_or(rest, |(key, _)| key))
+}
+
+/// The account a Go To row names, if it is one account's own (`set:<key>:<user id>`): its user id.
+pub fn account_of_row(id: &str) -> Option<&str> {
+    id.strip_prefix("set:")?.split_once(':').map(|(_, user_id)| user_id)
 }
 
 /// What one of Proton's settings says over several accounts, for its row's second line: "On for every account", "Off
@@ -745,6 +789,33 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), Page::ALL.len());
+    }
+
+    /// Blocked Senders is each account's own list: with several accounts Go To has a row for each, naming the account and
+    /// opening that account's; with one (or none open), the one row.
+    #[test]
+    fn blocked_senders_has_a_row_for_each_account_when_there_are_several() {
+        let blocked = |rows: &[Row]| rows.iter().filter(|row| of_row(&row.id) == Some(SettingId::BlockedSenders)).cloned().collect::<Vec<_>>();
+        let one = [("u1".to_owned(), "Work".to_owned())];
+        let two = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Private".to_owned())];
+        for accounts in [&[][..], &one[..]] {
+            let rows = blocked(&goto_rows_for(Platform::Linux, accounts));
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, "set:blocked-senders");
+            assert_eq!(rows[0].detail.as_deref(), Some("Accounts · Blocked Senders · Proton"));
+            assert_eq!(account_of_row(&rows[0].id), None);
+        }
+        let rows = blocked(&goto_rows_for(Platform::Linux, &two));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "set:blocked-senders:u1");
+        assert_eq!(rows[1].id, "set:blocked-senders:u2");
+        assert_eq!(rows[0].detail.as_deref(), Some("Accounts · Work · Blocked Senders · Proton"));
+        assert_eq!(rows[1].detail.as_deref(), Some("Accounts · Private · Blocked Senders · Proton"));
+        assert_eq!(rows[0].title, rows[1].title);
+        assert_eq!(account_of_row(&rows[1].id), Some("u2"));
+        // No other row changes with the accounts, and the rows without accounts are as before.
+        assert_eq!(goto_rows_for(Platform::Linux, &two).len(), goto_rows(Platform::Linux).len() + 1);
+        assert_eq!(goto_rows(Platform::Linux).iter().filter(|row| of_row(&row.id) == Some(SettingId::BlockedSenders)).count(), 1);
     }
 
     /// The system's contacts have a page of their own; its calendars sit with Calendar; Accounts keeps the accounts.

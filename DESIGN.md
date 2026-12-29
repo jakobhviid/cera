@@ -828,7 +828,8 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
     tells Proton it is not spam, which also allows the sender from now on (the toast says so).
   - **Preferences, an account's page, Mail Rules, Blocked Senders**: the addresses the account has blocked, **Unblock** on
     each (a toast, no ask); a domain blocked at Proton's web app is listed and lifted there; "No blocked senders" when
-    empty. Go To finds it as a setting and opens the first account's page at it. The list is read from the store: the page asks Proton nothing.
+    empty. Go To finds it as a setting: one row with one account, one row for each with several, its second line naming the
+    account ("Accounts · Work · Blocked Senders · Proton"), and Enter opens that account's list. The list is read from the store: the page asks Proton nothing.
   - **Go To** has Snooze…, Unsnooze, Block Sender…, Report Phishing… and Unsubscribe as commands where they apply;
     Block Sender… and Report Phishing… ask first, so Go To shows them only once something is typed.
 - **A message's head:** avatar, sender's name (opens the person popover) with the address dim, recipients folded to

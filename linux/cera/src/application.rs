@@ -216,9 +216,16 @@ pub fn with_model(then: impl FnOnce(Rc<Model>) + 'static) {
     });
 }
 
+/// The open accounts' user ids and labels, in the core's order, for the settings Go To finds once for each account
+/// (`cera_core::settings_rows::goto_rows_for`); none before the core is open.
+pub fn accounts_for_go_to() -> Vec<(String, String)> {
+    let Some(held) = HELD.with(|held| held.borrow().upgrade()) else { return Vec::new() };
+    let Some(model) = held.model.borrow().clone() else { return Vec::new() };
+    model.open_accounts().into_iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(&account))).collect()
+}
+
 /// The window Preferences is asked from, and its page (DESIGN.md, "Settings and Preferences"): the Calendar window
-/// and Calendar's page; the Contacts window and Accounts, the page nearest it while Contacts has none of its own; a
-/// Mail window and Mail's page. Asked from outside the windows (the top bar's menu, Go To from anywhere, a
+/// and Calendar's page; the Contacts window and Contacts' page; a Mail window and Mail's page. Asked from outside the windows (the top bar's menu, Go To from anywhere, a
 /// notification), none: Preferences is a window of its own at its first page.
 pub fn asked_from() -> crate::preferences::Asked {
     use cera_core::settings_rows::Page;

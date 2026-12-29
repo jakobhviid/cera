@@ -481,21 +481,23 @@ fn show_page(page: Page) {
 /// Preferences open at a setting's row, as Go To opens a setting found by name: its page, scrolled to it, focused,
 /// and lit for two seconds, whether the window was open or not, over the window Go To was in. The setting is never
 /// changed here.
-pub fn show_row(id: SettingId) {
+pub fn show_row(id: SettingId, account: Option<String>) {
     let asked = Asked { page: Some(SettingRow::of(id).page), ..crate::application::asked_from() };
-    show_then(asked, move |_| at_row(id));
+    show_then(asked, move |_| at_row(id, account.as_deref()));
 }
 
-/// The open window at `id`'s row.
-fn at_row(id: SettingId) {
+/// The open window at `id`'s row, or, for a setting that is one account's own (`account`, its user id), at that
+/// account's page.
+fn at_row(id: SettingId, account: Option<&str>) {
     let page = SettingRow::of(id).page;
     show_page(page);
     if id == SettingId::BlockedSenders {
-        // The account's own list: the first account's page, with its Blocked Senders over it.
-        if let Some(host) = HOST.with_borrow(Clone::clone)
-            && let Some((account, _)) = host.opened().into_iter().next()
-        {
-            account::open_blocked(&host, &account.user_id);
+        // The account's own list: the account Go To's row names (else the first), its page with Blocked Senders over it.
+        if let Some(host) = HOST.with_borrow(Clone::clone) {
+            let opened = host.opened();
+            if let Some((account, _)) = opened.iter().find(|(account, _)| Some(account.user_id.as_str()) == account).or(opened.first()) {
+                account::open_blocked(&host, &account.user_id);
+            }
         }
         return;
     }
