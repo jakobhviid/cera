@@ -76,6 +76,9 @@ thread_local! {
     static FOLLOWED: RefCell<std::collections::HashSet<usize>> = RefCell::default();
     /// A refresh is due a moment after the contacts ring, so a burst asks once.
     static DUE: Cell<bool> = const { Cell::new(false) };
+    /// The avatars that asked for what is kept for an address ([`show_held`]) and found nothing: Go To's rows and the
+    /// person card, which ask the core nothing and so wait for a list or a head to draw the sender.
+    static WAITING: RefCell<Vec<(glib::WeakRef<gtk::Overlay>, String)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// How long after an account's contacts ring the senders shown are asked for again: a burst of changes (the fill
@@ -238,6 +241,8 @@ fn name_avatar(avatar: &adw::Avatar, name: &str) {
 /// Shows only `name`'s initials in `overlay`.
 pub fn initials(overlay: &gtk::Overlay, name: &str) {
     let Some((avatar, mark)) = parts(overlay) else { return };
+    // Showing someone else (a row reused as a list scrolls): what it waited for is no longer its.
+    WAITING.with_borrow_mut(|waiting| waiting.retain(|(waits, _)| waits.upgrade().is_some_and(|waits| waits != *overlay)));
     overlay.set_widget_name("");
     name_avatar(&avatar, name);
     avatar.set_custom_image(None::<&gdk::Texture>);
@@ -315,12 +320,15 @@ fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRo
                     // Not in the store yet, or the store would not say: initials, asked again later.
                     Ok(None) | Err(_) => Shown { texture: None, verified: false, lookalike: None },
                 };
-                let waiting = KEPT.with_borrow_mut(|kept| match kept.insert(key, State::Done(shown.clone(), Instant::now())) {
+                let waiting = KEPT.with_borrow_mut(|kept| match kept.insert(key.clone(), State::Done(shown.clone(), Instant::now())) {
                     Some(State::Asking(waiting)) => waiting,
                     _ => Vec::new(),
                 });
                 for put in waiting {
                     put(&shown);
+                }
+                if shown.texture.is_some() {
+                    kept_for(&sender_of(&key));
                 }
             });
         }
@@ -344,6 +352,11 @@ pub(crate) fn texture_of(bytes: &[u8]) -> Option<gdk::Texture> {
     let texture = gdk::Texture::from_bytes(&glib::Bytes::from(bytes)).ok()?;
     TEXTURES.with_borrow_mut(|textures| textures.insert(hash, texture.clone()));
     Some(texture)
+}
+
+/// The sender's address in the key of a kept picture (see [`show_with`]).
+fn sender_of(key: &str) -> String {
+    key.rsplit('/').nth(1).unwrap_or_default().to_owned()
 }
 
 /// Whether the key of a kept picture (account, message, sender, style: see [`show_with`]) is `address`'s in the style
@@ -373,11 +386,42 @@ pub fn held(address: &str) -> Option<Shown> {
 /// Puts in `overlay` what is kept for `address` ([`held`]), asking nothing; whether there was a picture. The avatar
 /// keeps its initials otherwise.
 pub fn show_held(overlay: &gtk::Overlay, address: &str) -> bool {
+    if put_held(overlay, address) {
+        return true;
+    }
+    // None kept yet: the avatar shows its initials, and takes the picture the moment a list or a head keeps one for
+    // the address ([`kept_for`]), so a row drawn before the picture was kept shows it once kept.
+    WAITING.with_borrow_mut(|waiting| {
+        waiting.retain(|(waits, _)| waits.upgrade().is_some_and(|waits| waits != *overlay));
+        waiting.push((overlay.downgrade(), address.trim().to_lowercase()));
+    });
+    false
+}
+
+/// What [`show_held`] does once a picture is kept: puts it in `overlay`; whether there was one.
+fn put_held(overlay: &gtk::Overlay, address: &str) -> bool {
     let (Some((avatar, mark)), Some(shown)) = (parts(overlay), held(address)) else { return false };
     let Some(texture) = &shown.texture else { return false };
     avatar.set_custom_image(Some(&fitted(texture, ground(overlay))));
     mark.set_visible(shown.verified);
     true
+}
+
+/// A picture was kept for the sender `address`: the avatars waiting for it ([`show_held`]) show it, unless they show a
+/// picture already (a contact's photo put in meanwhile stays), and wait no more.
+fn kept_for(address: &str) {
+    let address = address.trim().to_lowercase();
+    let due: Vec<gtk::Overlay> = WAITING.with_borrow_mut(|waiting| {
+        waiting.retain(|(overlay, _)| overlay.upgrade().is_some());
+        let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(waiting).into_iter().partition(|(_, waits)| *waits == address);
+        *waiting = rest;
+        due.into_iter().filter_map(|(overlay, _)| overlay.upgrade()).collect()
+    });
+    for overlay in due {
+        if parts(&overlay).is_some_and(|(avatar, _)| avatar.custom_image().is_none()) {
+            put_held(&overlay, &address);
+        }
+    }
 }
 
 /// Forgets the pictures shown, so each is asked of the core again: Show Sender Images changed (Preferences). A look-up
@@ -527,6 +571,38 @@ mod tests {
             assert!(picture.custom_image().is_some());
             assert!(mark.is_visible(), "Proton's mark goes with its logo");
             assert!(!show_held(&overlay, "none@shop.dk"), "a sender with no picture shows initials");
+            KEPT.with_borrow_mut(|kept| kept.clear());
+        });
+    }
+
+    /// A person's row or card drawn before a list kept the sender's picture shows it once kept, and a photo already in
+    /// it stays.
+    #[test]
+    fn a_row_drawn_before_its_picture_was_kept_shows_it_once_kept() {
+        crate::gtk_test::run("a_row_drawn_before_its_picture_was_kept_shows_it_once_kept", || {
+            assert_eq!(sender_of("us/er/m12/Anna@Example.org/false"), "Anna@Example.org");
+            let dark = adw::StyleManager::default().is_dark();
+            let waiting = avatar(32, Ground::List);
+            let (has_photo, other) = (avatar(32, Ground::List), avatar(32, Ground::List));
+            for overlay in [&waiting, &has_photo, &other] {
+                initials(overlay, "Shop");
+            }
+            assert!(!show_held(&waiting, "News@shop.dk"));
+            assert!(!show_held(&has_photo, "news@shop.dk"));
+            assert!(!show_held(&other, "other@shop.dk"));
+            let photo = logo([0xe0, 0x1b, 0x24]);
+            parts(&has_photo).expect("the avatar").0.set_custom_image(Some(&photo));
+            let blue = logo([0x35, 0x84, 0xe4]);
+            KEPT.with_borrow_mut(|kept| {
+                kept.insert(format!("u/m1/news@shop.dk/{dark}"), State::Done(Shown { texture: Some(blue.clone()), verified: false, lookalike: None }, Instant::now()));
+            });
+            kept_for("news@shop.dk");
+            assert!(parts(&waiting).expect("the avatar").0.custom_image().is_some(), "the picture shows once kept");
+            assert_eq!(parts(&has_photo).expect("the avatar").0.custom_image(), Some(photo.upcast()), "a photo put in meanwhile stays");
+            assert!(parts(&other).expect("the avatar").0.custom_image().is_none(), "another sender's picture is not its");
+            // Shown for someone else, a row waits for nothing more.
+            initials(&other, "Other");
+            assert!(WAITING.with_borrow(|waiting| waiting.iter().all(|(waits, _)| waits.upgrade().is_none_or(|waits| waits != other))));
             KEPT.with_borrow_mut(|kept| kept.clear());
         });
     }

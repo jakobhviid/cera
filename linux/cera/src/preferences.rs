@@ -1418,7 +1418,8 @@ fn follow(host: &Host, setting: &ProtonSetting) {
     match setting {
         ProtonSetting::Conversations(_) => host.reload(),
         ProtonSetting::SenderImages(_) => {
-            crate::pictures::forget();
+            // Every picture shown is asked for again, the heads and the open conversation's as well as the list's.
+            crate::pictures::refresh();
             host.relist();
         }
         ProtonSetting::RemoteContent(_) | ProtonSetting::EmbeddedImages(_) | ProtonSetting::BlockTrackers(_) => host.reopen_conversation(),

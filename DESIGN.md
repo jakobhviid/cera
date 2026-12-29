@@ -3202,7 +3202,7 @@ the window's own commands, the app's commands (New Message, New Event, New Conta
 Contacts, Preferences…, the same titles and order everywhere) and the settings; the search row last. **A person's
 row tells two of one name apart** (maintainer, 2026-12-29): a small picture (32 points: their card's photo, else
 their initials; a sender's logo or picture only as the lists and heads kept it for the address, found by the address in
-memory and never asked of Proton, so one not drawn anywhere yet shows initials), the name, and under it their work from their card (job title · organisation) before the address the
+memory and never asked of Proton, so one not drawn anywhere yet shows initials, and takes the picture the moment a list or a head draws it), the name, and under it their work from their card (job title · organisation) before the address the
 row is for and the account; read from the store as the row shows, never asked of Proton, the second line there from
 the start so nothing moves as it fills (rule 7). The keyboard is the same: the same rows, the same Enter, no new
 stop. The other kinds say what tells two alike apart: an event its time and calendar, a message found its sender, its
