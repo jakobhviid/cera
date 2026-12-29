@@ -119,9 +119,16 @@ const FAILED_KEPT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The remote pictures of an account's bodies, kept in memory for the run by their address (the same picture in
 /// two messages is one), at most [`PICTURES_KEPT_BYTES`]: never on the disk, gone when Cera stops. Each is fetched
 /// once at a time, so two asks at once share one request.
-#[derive(Default)]
 pub(crate) struct KeptPictures {
     inner: std::sync::Mutex<KeptInner>,
+    /// How many bytes it keeps: [`PICTURES_KEPT_BYTES`].
+    cap: usize,
+}
+
+impl Default for KeptPictures {
+    fn default() -> Self {
+        Self { inner: Default::default(), cap: PICTURES_KEPT_BYTES }
+    }
 }
 
 #[derive(Default)]
@@ -172,7 +179,7 @@ impl KeptPictures {
             .await
             .clone();
         if fetched.load(std::sync::atomic::Ordering::Relaxed) && let KeptPicture::Got(picture) = &kept {
-            self.counted(url, picture.data.len());
+            self.counted(url, &cell, picture.data.len());
         }
         match kept {
             KeptPicture::Got(picture) => Ok(picture),
@@ -182,10 +189,14 @@ impl KeptPictures {
 
     /// Counts a picture just kept, and lets the oldest go while the kept ones are past the cap (never the one just
     /// kept).
-    fn counted(&self, url: &str, bytes: usize) {
+    fn counted(&self, url: &str, cell: &std::sync::Arc<tokio::sync::OnceCell<KeptPicture>>, bytes: usize) {
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // One let go while it was being fetched is not kept, so not counted.
+        if !inner.by_url.get(url).is_some_and(|kept| std::sync::Arc::ptr_eq(kept, cell)) {
+            return;
+        }
         inner.bytes += bytes;
-        while inner.bytes > PICTURES_KEPT_BYTES {
+        while inner.bytes > self.cap {
             let Some(oldest) = inner.order.pop_front() else { break };
             if oldest == url {
                 inner.order.push_back(oldest);
@@ -339,5 +350,50 @@ impl OpenAccount {
             suspect,
             own_background,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KeptPictures, Picture};
+    use crate::mail::MailError;
+
+    fn picture(size: usize) -> Picture {
+        Picture { data: vec![7; size], mime: "image/png".into() }
+    }
+
+    /// A picture is fetched once and kept; asked for twice at once, once; past the cap the oldest goes, never the one
+    /// just kept; a failure is kept too, for a while.
+    #[tokio::test]
+    async fn pictures_are_kept_to_their_cap() {
+        let kept = KeptPictures { inner: Default::default(), cap: 10 };
+        let fetches = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = |size| {
+            let fetches = &fetches;
+            async move {
+                fetches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tokio::task::yield_now().await;
+                Ok::<_, MailError>(picture(size))
+            }
+        };
+        let count = || fetches.load(std::sync::atomic::Ordering::Relaxed);
+        let (one, two) = tokio::join!(kept.get_or_fetch("a", fetch(4)), kept.get_or_fetch("a", fetch(4)));
+        assert_eq!((one.expect("a").data.len(), two.expect("a").data.len(), count()), (4, 4, 1), "one fetch for two asks");
+        kept.get_or_fetch("a", fetch(4)).await.expect("kept");
+        assert_eq!(count(), 1);
+        kept.get_or_fetch("b", fetch(4)).await.expect("b");
+        kept.get_or_fetch("c", fetch(4)).await.expect("c");
+        assert_eq!(count(), 3);
+        kept.get_or_fetch("c", fetch(4)).await.expect("c kept");
+        kept.get_or_fetch("b", fetch(4)).await.expect("b kept");
+        assert_eq!(count(), 3, "b and c kept");
+        kept.get_or_fetch("a", fetch(4)).await.expect("a again");
+        assert_eq!(count(), 4, "a, the oldest, went past the cap");
+        kept.get_or_fetch("big", fetch(40)).await.expect("one past the cap alone is still kept");
+        kept.get_or_fetch("big", fetch(40)).await.expect("big kept");
+        assert_eq!(count(), 5);
+        let failing = async { Err::<Picture, _>(MailError::Sdk("the proxy said no".into())) };
+        assert!(kept.get_or_fetch("gone", failing).await.is_err());
+        assert!(kept.get_or_fetch("gone", fetch(1)).await.is_err(), "a failure is not asked again at once");
     }
 }
