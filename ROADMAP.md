@@ -77,6 +77,31 @@ mail back as found afterwards (`cera-dev threads <account>` marks unread with `*
 unread <id>`), so the next round starts from the same 23 unread conversations (Jane's 9 and John's 14, every one
 unread), no folders or labels, and Archive, Spam and Trash empty.
 
+## Found, to fix (recorded, then planned into packages)
+
+Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
+packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
+
+**Package V: the message viewer** (a review of the whole viewer area under way, 2026-12-29; its findings and plan go
+here, and the package is built after the maintainer has seen them):
+- A web address written as text in a message (HTML or plain) is not a link (maintainer's report, 2026-12-29). The SDK's
+  transformer has no such step; Proton's web app has (`packages/mail-renderer/.../transformRawLinks.ts`, its rules in
+  `packages/shared/lib/mail/linkifyInstance.ts`: `https:` and email addresses only; `http:`, `ftp:` and bare domains
+  stay text, which the maintainer accepts). To port into the core, before the link warnings and Go To's link rows.
+- The composer makes no link of an address typed or pasted; Proton's does both (roosterjs `AutoFormatPlugin`
+  `autoLink`, `EditorCustomPastePlugin`).
+- A link whose address cannot be parsed is opened with no question (`cera_core::links::judge` returns None,
+  `body_view.rs` `open_link` launches it).
+
+**Package C: a calendar's own settings by kind**
+- A calendar shared with the person, a subscription or a holiday calendar shows its name, description and colour
+  greyed out (`linux/cera/src/calendar/properties.rs` `build`, `CalendarInfo::settings_are_writable` in
+  `shared/cera-core/src/calendar/own_settings.rs`, true only for the person's own). In Proton these are the member's
+  own (`packages/calendar/calendar.ts` `updateCalendar`: `updateMember` with Name, Color, Description, Display), so
+  every member may change them for themselves, read-only access or not (maintainer's report, 2026-12-29). To check
+  in the same package which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
+  shared calendar, a subscription and a holiday calendar change, and match it.
+
 ## For the maintainer to check live, with the beta
 
 The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
