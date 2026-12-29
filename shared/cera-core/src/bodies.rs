@@ -47,7 +47,9 @@ pub struct Opened {
     pub suspect: bool,
     /// The mail paints a background of its own (`backgrounds`): it keeps it, and may be shown light. A mail that does
     /// not (plain text, HTML without one) comes with its page transparent, drawn on the window's own background in the
-    /// window's light or dark style, and has no light or dark of its own to switch.
+    /// window's light or dark style, and has no light or dark of its own to switch: the white backgrounds on its
+    /// elements are left out (`backgrounds::without_page_backgrounds`), and the window puts its own link colour on its
+    /// links (`backgrounds::window_links`).
     pub own_background: bool,
 }
 
@@ -163,8 +165,14 @@ impl OpenAccount {
         if let Some(error) = &body.decryption_error {
             tracing::warn!(message = id, "a message body could not be decrypted: {error}");
         }
-        let own_background =
-            body.mime_type == mail_common::models::MessageMimeType::TextHtml && crate::backgrounds::paints_background(&body.body);
+        let html_body = body.mime_type == mail_common::models::MessageMimeType::TextHtml;
+        let own_background = html_body && crate::backgrounds::paints_background(&body.body);
+        // A body drawn on the window's background loses the white backgrounds on its elements before Proton's
+        // transformer reads it, which would paint them in its own dark page colour (`backgrounds`).
+        let mut body = body;
+        if html_body && !own_background {
+            body.body = crate::backgrounds::without_page_backgrounds(&body.body);
+        }
         let light = showing.light && own_background;
         let options = TransformOpts {
             show_block_quote: showing.quote,

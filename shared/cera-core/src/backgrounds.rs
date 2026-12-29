@@ -64,10 +64,198 @@ pub fn paints_background(html: &str) -> bool {
 /// The body `html` (as Proton's transformer gives it) drawn on the window's own background: its page made transparent,
 /// over the transparent web view, so the window's colour shows through.
 pub fn on_window_background(html: &str) -> String {
-    const STYLE: &str = "<style>html, body { background: transparent !important; }</style>";
+    in_head(html, "<style>html, body { background: transparent !important; }</style>")
+}
+
+/// `style` put at the end of `html`'s head, after Proton's own styles, so it wins a tie with them.
+fn in_head(html: &str, style: &str) -> String {
     match html.find("</head>") {
-        Some(at) => format!("{}{STYLE}{}", &html[..at], &html[at..]),
-        None => format!("{STYLE}{html}"),
+        Some(at) => format!("{}{style}{}", &html[..at], &html[at..]),
+        None => format!("{style}{html}"),
+    }
+}
+
+/// A colour as red, green and blue.
+pub type Rgb = [u8; 3];
+
+/// The body `html` of a mail drawn on the window's background ([`crate::bodies::Opened::own_background`] false) with
+/// its links in the window's link colour: `light` in the light style, `dark` in the dark, as the web view follows the
+/// window's style. Proton's link colour (its violet, `--primary`) and a colour the sender wrote on a link (`color:
+/// blue`, which Proton lightens in the dark) are the window's instead, as a link in any other text of the window. The
+/// window gives the colours, as only it knows its accent; a mail with a background of its own keeps its links' own.
+pub fn window_links(html: &str, light: Rgb, dark: Rgb) -> String {
+    let hex = |[red, green, blue]: Rgb| format!("#{red:02x}{green:02x}{blue:02x}");
+    let (light, dark) = (hex(light), hex(dark));
+    // `:root a` outweighs Proton's `[data-protonmail-message] a[style*=...]` in the dark or ties it, and comes after it.
+    in_head(
+        html,
+        &format!(
+            "<style>:root {{ --primary: {light} !important; }} :root a, :root a:link, :root a:visited {{ color: {light} !important; }} \
+             @media (prefers-color-scheme: dark) {{ :root {{ --primary: {dark} !important; }} \
+             :root a, :root a:link, :root a:visited {{ color: {dark} !important; }} }}</style>"
+        ),
+    )
+}
+
+/// The mail `html`, which paints no background of its own, with the white and near-white backgrounds on its elements
+/// left out (written on an element, in `bgcolor`, or in a style sheet's rule), to be drawn on the window's background.
+/// Proton's transformer paints such a background in its own dark page colour in the dark style (`#191927`, or
+/// `#16171d` for a near-white grey), so a signature whose lines carry `background-color: rgb(255, 255, 255)` showed as
+/// a violet-navy band on the window's grey (seen 2026-12-29); in the light style it was a white band on the window's
+/// own colour. Such a white is the sender's page showing through, never a colour chosen to stand out: without it the
+/// window's colour shows instead. A coloured background (a highlighted word, a button) is kept. `html` comes back as it
+/// is when it has nothing to leave out.
+pub fn without_page_backgrounds(html: &str) -> String {
+    let document = kuchikiki::parse_html().one(html);
+    let mut changed = false;
+    for node in document.descendants() {
+        let Some(element) = node.as_element() else { continue };
+        let mut attributes = element.attributes.borrow_mut();
+        if attributes.get("bgcolor").is_some_and(page_white) {
+            attributes.remove("bgcolor");
+            changed = true;
+        }
+        if let Some(style) = attributes.get("style").map(str::to_owned) {
+            let kept = without_white_backgrounds(&style);
+            if kept != style {
+                attributes.insert("style", kept);
+                changed = true;
+            }
+        }
+    }
+    if let Ok(sheets) = document.select("style") {
+        for sheet in sheets {
+            let Some(text) = sheet.as_node().first_child().and_then(|child| child.into_text_ref()) else { continue };
+            let before = text.borrow().clone();
+            let kept = sheet_without_white_backgrounds(&before);
+            if kept != before {
+                text.replace(kept);
+                changed = true;
+            }
+        }
+    }
+    if changed { document.to_string() } else { html.to_owned() }
+}
+
+/// CSS declarations `declarations` without those that paint a white or near-white background (and nothing else: a
+/// picture or a gradient keeps its declaration).
+fn without_white_backgrounds(declarations: &str) -> String {
+    let kept: Vec<&str> = declarations
+        .split(';')
+        .filter(|declaration| {
+            let Some((property, value)) = declaration.split_once(':') else { return true };
+            let property = property.trim().to_ascii_lowercase();
+            let value = value.trim().trim_end_matches("!important").trim();
+            let lower = value.to_ascii_lowercase();
+            let white = match property.as_str() {
+                "background-color" => page_white(value),
+                "background" => !lower.contains("url(") && !lower.contains("gradient(") && colour_words(value).any(page_white),
+                _ => false,
+            };
+            !white
+        })
+        .collect();
+    if kept.len() == declarations.split(';').count() { declarations.to_owned() } else { kept.join(";") }
+}
+
+/// The style sheet `sheet` with its rules' white and near-white backgrounds left out, the rules themselves kept.
+fn sheet_without_white_backgrounds(sheet: &str) -> String {
+    let mut kept = String::with_capacity(sheet.len());
+    let mut rest = sheet;
+    // Each declaration block is the text between a `{` and the next `}` with no `{` between them.
+    while let Some(close) = rest.find('}') {
+        let (before, after) = rest.split_at(close);
+        match before.rfind('{') {
+            Some(open) => {
+                kept.push_str(&before[..=open]);
+                kept.push_str(&without_white_backgrounds(&before[open + 1..]));
+            }
+            None => kept.push_str(before),
+        }
+        kept.push('}');
+        rest = &after[1..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// The words of a `background` shorthand that may be colours, a function such as `rgb(255, 255, 255)` kept whole.
+fn colour_words(value: &str) -> impl Iterator<Item = &str> {
+    let mut words = Vec::new();
+    let (mut depth, mut start) = (0usize, None);
+    for (at, character) in value.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if character.is_whitespace() && depth == 0 => {
+                if let Some(from) = start.take() {
+                    words.push(&value[from..at]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        start.get_or_insert(at);
+    }
+    if let Some(from) = start {
+        words.push(&value[from..]);
+    }
+    words.into_iter()
+}
+
+/// Whether a colour is white or so near it, with no hue to speak of, that it reads as a page: what Proton's dark
+/// colours turn into its page colour (a white, or a light grey: lightness at least 90% with saturation at most 5%, or
+/// lightness at least 95%, `colors.rs`'s own bounds). A clear colour is not.
+fn page_white(value: &str) -> bool {
+    let Some([red, green, blue, alpha]) = rgba(value) else { return false };
+    if alpha == 0.0 {
+        return false;
+    }
+    let (high, low) = (red.max(green).max(blue), red.min(green).min(blue));
+    let lightness = (high + low) / 2.0;
+    let saturation = if high == low { 0.0 } else { (high - low) / (1.0 - (2.0 * lightness - 1.0).abs()) };
+    lightness >= 0.95 || (lightness >= 0.9 && saturation <= 0.05)
+}
+
+/// A colour written as hex, `rgb()`, `rgba()` or a light name, as red, green, blue and alpha, each 0 to 1.
+fn rgba(value: &str) -> Option<[f64; 4]> {
+    let lower = value.trim().to_ascii_lowercase();
+    let named = match lower.as_str() {
+        "white" => Some("#ffffff"),
+        "snow" => Some("#fffafa"),
+        "ghostwhite" => Some("#f8f8ff"),
+        "whitesmoke" => Some("#f5f5f5"),
+        "ivory" => Some("#fffff0"),
+        "floralwhite" => Some("#fffaf0"),
+        "azure" => Some("#f0ffff"),
+        "mintcream" => Some("#f5fffa"),
+        "seashell" => Some("#fff5ee"),
+        _ => None,
+    };
+    let lower = named.map_or(lower, str::to_owned);
+    if let Some(hex) = lower.strip_prefix('#') {
+        let digits: Vec<f64> = hex.chars().map(|digit| digit.to_digit(16).map(f64::from)).collect::<Option<_>>()?;
+        let channel = |high: f64, low: f64| (high * 16.0 + low) / 255.0;
+        return match digits.as_slice() {
+            [r, g, b] => Some([channel(*r, *r), channel(*g, *g), channel(*b, *b), 1.0]),
+            [r, g, b, a] => Some([channel(*r, *r), channel(*g, *g), channel(*b, *b), channel(*a, *a)]),
+            [r1, r2, g1, g2, b1, b2] => Some([channel(*r1, *r2), channel(*g1, *g2), channel(*b1, *b2), 1.0]),
+            [r1, r2, g1, g2, b1, b2, a1, a2] => Some([channel(*r1, *r2), channel(*g1, *g2), channel(*b1, *b2), channel(*a1, *a2)]),
+            _ => None,
+        };
+    }
+    let inner = lower.strip_prefix("rgba(").or_else(|| lower.strip_prefix("rgb(")).and_then(|rest| rest.strip_suffix(')'))?;
+    let parts: Vec<&str> = inner.split([',', '/', ' ']).map(str::trim).filter(|part| !part.is_empty()).collect();
+    let number = |part: &str, whole: f64| -> Option<f64> {
+        match part.strip_suffix('%') {
+            Some(percent) => percent.parse::<f64>().ok().map(|percent| percent / 100.0),
+            None => part.parse::<f64>().ok().map(|value| value / whole),
+        }
+    };
+    match parts.as_slice() {
+        [r, g, b] => Some([number(r, 255.0)?, number(g, 255.0)?, number(b, 255.0)?, 1.0]),
+        [r, g, b, a] => Some([number(r, 255.0)?, number(g, 255.0)?, number(b, 255.0)?, number(a, 1.0)?]),
+        _ => None,
     }
 }
 
@@ -237,6 +425,43 @@ mod tests {
     #[test]
     fn pictures_on_a_coloured_table_count() {
         assert!(paints_background("<table style=\"background:#123456\"><tr><td><img src=\"cid:a\"></td></tr></table>"));
+    }
+
+    #[test]
+    fn white_backgrounds_leave_and_colours_stay() {
+        let signature = "<div class=\"sig\"><span style=\"background-color: rgb(255, 255, 255);\">Sincerely,</span>\
+                         <div style=\"background-color: rgb(255, 255, 255); color: black\">Phone</div></div>";
+        let made = without_page_backgrounds(signature);
+        assert!(!made.contains("255, 255, 255"), "{made}");
+        assert!(made.contains("color: black"), "the rest of the style is kept: {made}");
+        assert!(made.contains("Sincerely,") && made.contains("Phone"));
+
+        for white in ["#fff", "#FFFFFF", "#ffffffff", "white", "rgb(255,255,255)", "rgba(255, 255, 255, 1)", "#fafafa", "rgb(100%, 100%, 100%)"] {
+            let made = without_page_backgrounds(&format!("<p style=\"background: {white} none\">x</p>"));
+            assert!(!made.to_ascii_lowercase().contains(&white.to_ascii_lowercase()), "{white}: {made}");
+        }
+        for kept in ["yellow", "#6d4aff", "rgb(255, 230, 0)", "#000", "rgba(255, 255, 255, 0.5) url(a.png)", "linear-gradient(#fff, #eee)"] {
+            let html = format!("<p style=\"background: {kept}\">x</p>");
+            assert_eq!(without_page_backgrounds(&html), html, "{kept} is not the page");
+        }
+        let table = without_page_backgrounds("<table bgcolor=\"#ffffff\"><tr><td bgcolor=\"#ffcc00\">x</td></tr></table>");
+        assert!(!table.contains("#ffffff") && table.contains("#ffcc00"), "{table}");
+        let sheet = without_page_backgrounds("<style>.sig { background-color: #fff; color: #222 } a { background: #ff0 }</style><p class=\"sig\">x</p>");
+        assert!(!sheet.contains("#fff;") && sheet.contains("color: #222") && sheet.contains("#ff0"), "{sheet}");
+    }
+
+    #[test]
+    fn a_body_with_nothing_to_leave_out_is_untouched() {
+        let html = "<div>Hi Jane,</div><div style=\"color: #333\">John</div>";
+        assert_eq!(without_page_backgrounds(html), html);
+    }
+
+    #[test]
+    fn links_take_the_windows_colours_in_each_style() {
+        let made = window_links("<html><head></head><body><a href=\"x\">x</a></body></html>", [0x1c, 0x71, 0xd8], [0x78, 0xae, 0xed]);
+        assert!(made.contains("--primary: #1c71d8 !important"), "{made}");
+        assert!(made.contains("@media (prefers-color-scheme: dark) { :root { --primary: #78aeed !important; }"), "{made}");
+        assert!(made.find("</style></head>").is_some(), "{made}");
     }
 
     #[test]

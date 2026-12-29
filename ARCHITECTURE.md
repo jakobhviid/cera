@@ -819,6 +819,12 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   the transformer's page and the sun or moon switch; any other (plain text, most replies) is given a transparent
   page (`on_window_background`), so the window's background and colours show through in either style. The quoted
   part is left out first (the SDK's `message_detector::strip_blockquote`), so a quote's newsletter does not count.
+  Such a body also loses the white and near-white backgrounds on its elements (inline, `bgcolor`, a style sheet's
+  rules) before the transformer reads it (`without_page_backgrounds`): the transformer's dark colours turn a white
+  background into its own page colour (`colors.rs`, `#191927`), which on the window's background is a band of
+  another shade. Cleaning the body Cera hands the transformer is the seam, not a patch to the SDK: the transformer
+  does right by a page of Proton's own colour, and only Cera draws on the window's. The window then puts its own link
+  colour, light and dark, on the body's links (`window_links`), as only it knows its accent.
 - **Sender pictures** are the core's (`cera_core::senders`, DESIGN.md, "Sender pictures"): it reads the message's
   flags from the store, so a picture shows only for mail that passed its domain's DMARC check (or came between
   Proton addresses) and that Proton has not flagged. It tries the contact's photo, then Proton's logo

@@ -52,7 +52,8 @@ usage:
                                 send a plain message, and wait until Proton has it
   cera-dev undo <account> <id>  take back a message sent moments ago, while Proton holds it
   cera-dev save-draft <account> <to> <subject> <body>
-                                save a plain draft, and wait until Proton has it
+                                save a draft, and wait until Proton has it: plain, or HTML
+                                as Proton keeps it when the body starts with <<
   cera-dev draft <account> <id> a draft's recipients, subject and body
   cera-dev send-draft <account> <id>
                                 send a saved draft
@@ -912,7 +913,13 @@ async fn undo(which: &str, id: u64) -> Result<(), String> {
 async fn save_draft(which: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
-    let body = cera_core::composer::Document::from_text(body);
+    // An HTML body as Proton's composer writes it (a signature's block with its own look) for a check of how a body
+    // shows; anything else is plain text.
+    let body = if body.trim_start().starts_with('<') {
+        cera_core::composer::Document::from_html(body)
+    } else {
+        cera_core::composer::Document::from_text(body)
+    };
     let fields =
         cera_core::drafts::DraftFields { to: vec![to.to_owned()], subject: subject.to_owned(), body, ..Default::default() };
     let saved = account.save_draft(&fields).await.map_err(|error| error.to_string())?;

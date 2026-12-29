@@ -713,7 +713,11 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   switched on, messages start dark and the button offers light. Nothing is asked of Proton: the body is read again from
   the store. **A body that sets no background of its own** (plain text, and HTML whose page and text sit on no
   colour: most replies) is drawn on the window's own background in both styles, its text in the window's colours,
-  never in a box of another shade (beta feedback, 2026-12-28); it has no sun or moon, and Light or Dark Message says
+  never in a box of another shade (beta feedback, 2026-12-28); nor any of its parts: a white or near-white background
+  on an element (a signature's lines carry `background-color: rgb(255, 255, 255)` as Proton's composer writes them)
+  is left out, as Proton would paint it in its own dark page colour, a violet-navy band on the grey card (maintainer's
+  report, 2026-12-29), and the body's links are in the window's link colour (libadwaita's accent on GNOME), not
+  Proton's violet; it has no sun or moon, and Light or Dark Message says
   "This message has no background of its own: it follows the window". Only a body that paints its page, or puts most
   of its text on a colour (a newsletter), keeps its background and the switch. The quoted part does not count.
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click

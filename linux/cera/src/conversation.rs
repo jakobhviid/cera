@@ -1097,7 +1097,10 @@ fn fill(
     // Said when the body crashes WebKit on the CPU; hidden until then.
     let crashed = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
     area.append(&crashed);
-    let (link_warnings, suspect, html) = (opened.link_warnings, opened.suspect, opened.html);
+    let (link_warnings, suspect) = (opened.link_warnings, opened.suspect);
+    // A body on the window's background has its links in the window's own link colour, in each style
+    // (`cera_core::backgrounds::window_links`).
+    let html = if opened.own_background { opened.html } else { window_links(&opened.html) };
     // The web view is made when the body is near the visible part of the pane, and at once when it was made before
     // (a reload): a long thread costs what is seen. Until then the card holds the body's height.
     let place = {
@@ -1158,6 +1161,13 @@ fn fill(
     }
     // The card's foot.
     area.append(&gtk::Box::builder().height_request(12).build());
+}
+
+/// `html`, a body drawn on the window's background, with its links in libadwaita's accent as text, light and dark.
+fn window_links(html: &str) -> String {
+    let accent = adw::StyleManager::default().accent_color();
+    let rgb = |colour: gtk::gdk::RGBA| [colour.red(), colour.green(), colour.blue()].map(|channel| (channel * 255.0).round() as u8);
+    cera_core::backgrounds::window_links(html, rgb(accent.to_standalone_rgba(false)), rgb(accent.to_standalone_rgba(true)))
 }
 
 /// Whether a body at `top` (its `height` tall) in the pane's content is within one screen of what `value` and `page`

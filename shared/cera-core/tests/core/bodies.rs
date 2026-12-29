@@ -207,6 +207,34 @@ async fn a_body_without_a_background_follows_the_window() {
     }
 }
 
+/// A plain mail whose signature lines carry a white background (as Proton's composer writes them) is drawn on the
+/// window's background whole: Proton's dark page colour is put on none of its elements, the words stay, and the window
+/// can put its own link colour on its links (seen 2026-12-29: a violet-navy band under the signature in the dark).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signatures_white_background_does_not_show_in_the_dark() {
+    let html = "<div>Thanks, see you on Monday.</div>\
+                <div class=\"protonmail_signature_block-user\"><span style=\"background-color: rgb(255, 255, 255);\">Sincerely,</span>\
+                <div style=\"background-color: rgb(255, 255, 255);\"><span>Phone:</span> <a style=\"color: blue;\">+45 00000000</a></div></div>";
+    let opened = opening(html, Showing::default()).await;
+    assert!(!opened.own_background, "a plain reply with a signature has no background of its own");
+    assert!(opened.html.contains("html, body { background: transparent !important; }"), "{}", opened.html);
+    assert!(!opened.html.contains("255, 255, 255"), "the white is left out: {}", opened.html);
+    assert!(!opened.html.contains("#191927 !important"), "no element gets Proton's page colour: {}", opened.html);
+    for words in ["see you on Monday.", "Sincerely,", "Phone:", "+45 00000000"] {
+        assert!(opened.html.contains(words), "{words}: {}", opened.html);
+    }
+    let linked = cera_core::backgrounds::window_links(&opened.html, [0x1c, 0x71, 0xd8], [0x78, 0xae, 0xed]);
+    let ours = linked.find("<style>:root { --primary: #1c71d8").expect("the window's link colours");
+    assert_eq!(linked.rfind("<style"), Some(ours), "after Proton's styles, so it wins a tie: {linked}");
+    assert!(linked[ours..].contains(":root a, :root a:link, :root a:visited { color: #78aeed !important; }"), "{linked}");
+
+    // A designed mail keeps its own backgrounds.
+    let designed = "<div style=\"background-color: #ffffff\"><p>All the words of the newsletter are in here.</p></div>";
+    let opened = opening(designed, Showing::default()).await;
+    assert!(opened.own_background);
+    assert!(opened.html.contains("#ffffff") || opened.html.contains("#fff"), "{}", opened.html);
+}
+
 /// A remote picture comes through Proton's image proxy when the person has it on, over `https`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_remote_picture_comes_through_protons_proxy() {
