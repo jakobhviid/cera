@@ -220,11 +220,24 @@ fn parts(overlay: &gtk::Overlay) -> Option<(adw::Avatar, gtk::Image)> {
     Some((avatar, mark))
 }
 
+/// What an avatar with no one to name draws its colour from: libadwaita gives an avatar with no text a colour at
+/// random each time, which would change as a list's rows are filled again.
+const NO_ONE: &str = "no one";
+
+/// Names the person in `avatar`: their initials, and the colour drawn from the name; with no name (a draft with no
+/// recipient), the generic person picture in one steady colour, never initials of a placeholder.
+fn name_avatar(avatar: &adw::Avatar, name: &str) {
+    let name = cera_core::initials::avatar_name(name);
+    let no_one = name.trim().is_empty();
+    avatar.set_show_initials(!no_one);
+    avatar.set_text(Some(if no_one { NO_ONE } else { &name }));
+}
+
 /// Shows only `name`'s initials in `overlay`.
 pub fn initials(overlay: &gtk::Overlay, name: &str) {
     let Some((avatar, mark)) = parts(overlay) else { return };
     overlay.set_widget_name("");
-    avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
+    name_avatar(&avatar, name);
     avatar.set_custom_image(None::<&gdk::Texture>);
     mark.set_visible(false);
 }
@@ -233,7 +246,7 @@ pub fn initials(overlay: &gtk::Overlay, name: &str) {
 /// shown kept.
 pub fn rename(overlay: &gtk::Overlay, name: &str) {
     if let Some((avatar, _)) = parts(overlay) {
-        avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
+        name_avatar(&avatar, name);
     }
 }
 
@@ -245,7 +258,7 @@ pub fn show(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow
 
 fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow, name: &str, then: Rc<dyn Fn(&Shown)>) {
     let Some((avatar, mark)) = parts(overlay) else { return };
-    avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
+    name_avatar(&avatar, name);
     let dark = adw::StyleManager::default().is_dark();
     let key = format!("{}/{}{}/{}/{dark}", account.user_id, if row.conversation { "c" } else { "m" }, row.id, row.from);
     // The overlay is reused for other rows as the list scrolls: a picture is put in only while it still shows this one.

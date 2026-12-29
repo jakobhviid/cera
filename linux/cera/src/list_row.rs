@@ -374,19 +374,22 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
     // gives, with the address beside it for the pointer; the address alone when the message names no one.
     let names = crate::card_names::get();
     let user_id = account.map(|account| account.user_id.as_str());
-    if recipients {
+    let person = if recipients {
         let to = names.recipients(user_id, row);
         parts.from.set_label(if to.is_empty() { "(No Recipients)" } else { &to });
         parts.from.set_tooltip_text(None);
+        to
     } else {
         let from_name = names.senders(user_id, row);
-        let from = [from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
-        parts.from.set_label(from.unwrap_or("(No Sender)"));
+        let from = [from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty()).unwrap_or_default().to_owned();
+        parts.from.set_label(if from.is_empty() { "(No Sender)" } else { &from });
         parts.from.set_tooltip_text((!from_name.is_empty()).then_some(row.from.as_str()));
-    }
+        from
+    };
     // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture
-    // where the rules allow one (none for recipients, whose mail this is not).
-    let first = parts.from.label().split(", ").next().unwrap_or_default().to_owned();
+    // where the rules allow one (none for recipients, whose mail this is not). A row with no one shows the generic
+    // person picture, never initials taken from "(No Recipients)".
+    let first = person.split(", ").next().unwrap_or_default().to_owned();
     match account.filter(|_| !recipients) {
         Some(account) => crate::pictures::show(&parts.avatar, account, row, &first, |_| {}),
         None => crate::pictures::initials(&parts.avatar, &first),
@@ -477,6 +480,29 @@ mod tests {
     /// A sender or recipient whose address is on a card is named by it, a card renamed names them anew, and with no card
     /// the name the message gives stays; the address is the tooltip whenever a name shows. Filling a row with the names
     /// in memory is timed over a few thousand rows, as a list scrolled through draws them.
+    #[test]
+    fn a_row_with_no_one_shows_the_generic_picture() {
+        crate::gtk_test::run("a_row_with_no_one_shows_the_generic_picture", || {
+            let mut feed = sample("", "Notes", false);
+            feed.row.from = String::new();
+            let row = new(Density::Comfortable);
+            let parts = RowParts::of(row.upcast_ref()).expect("the row's parts");
+            let avatar = parts.avatar.child().and_downcast::<adw::Avatar>().expect("the avatar");
+            fill(row.upcast_ref(), &feed, None, None, true);
+            assert_eq!(parts.from.label(), "(No Recipients)");
+            assert!(!avatar.shows_initials(), "no initials from the placeholder: the generic picture");
+            let colour = avatar.text();
+            fill(row.upcast_ref(), &feed, None, None, false);
+            assert_eq!(parts.from.label(), "(No Sender)");
+            assert!(!avatar.shows_initials());
+            assert_eq!(avatar.text(), colour, "one steady colour, not one at random");
+            feed.row.to = "Bob Lind".into();
+            fill(row.upcast_ref(), &feed, None, None, true);
+            assert!(avatar.shows_initials(), "a row filled again with someone names them");
+            assert_eq!(avatar.text().unwrap_or_default(), "Bob Lind");
+        });
+    }
+
     #[test]
     fn a_row_names_people_by_their_cards() {
         crate::gtk_test::run("a_row_names_people_by_their_cards", || {
