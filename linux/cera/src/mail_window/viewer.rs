@@ -300,7 +300,8 @@ impl MailWindow {
     /// The viewer's conversation read again as it now reads (Preferences changed its order or its colours).
     pub(super) fn reopen_viewer(&self) {
         let (Some((_, opening)), Some(toolbar)) = (self.opening.borrow().clone(), self.toasts.child().and_downcast::<adw::ToolbarView>()) else { return };
-        let view = ConversationView::new(self, opening, true);
+        // The same reading once its messages have shown: nothing more is marked read.
+        let view = ConversationView::new(self, opening, self.conversation_was_read());
         toolbar.set_content(Some(view.widget()));
         self.conversation.replace(Some(view));
     }

@@ -304,6 +304,26 @@ impl OpenAccount {
         Ok(Pending { finished, id, failed, undo, standing })
     }
 
+    /// Marks read the messages `ids` the window has shown as they were opened (Mark Messages as Read, by opening them):
+    /// only those the store has unread at this moment, so a message read meanwhile, here or elsewhere, asks Proton
+    /// nothing, and all of them in one request. Returns what was marked, with what waits for Proton's answer; none
+    /// when nothing was unread, and then Proton is not asked.
+    pub async fn read_as_opened(&self, ids: &[u64]) -> Result<Option<(Vec<u64>, Pending)>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let mut unread = Vec::new();
+        for &id in ids {
+            let message = Message::load(LocalMessageId::from(id), &tether).await.map_err(sdk)?;
+            if message.is_some_and(|message| !message.deleted && message.unread) && !unread.contains(&id) {
+                unread.push(id);
+            }
+        }
+        if unread.is_empty() {
+            return Ok(None);
+        }
+        let pending = self.act(Act::Read, &unread).await?;
+        Ok(Some((unread, pending)))
+    }
+
     /// Does `act` to the threads `ids` ([`crate::threads::ThreadRow::id`]) as shown in the place `shown_in` (reading
     /// a thread reads what of it that place shows): returns once the store has the change, with what waits for
     /// Proton's answer.

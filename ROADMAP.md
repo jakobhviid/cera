@@ -110,14 +110,10 @@ Findings, most serious first:
    scrolls and the focus jumps to the head. Breaks DESIGN.md's "nothing in a message needs the pointer". Certain.
    Fix: let Space and Return through to a focused button or card; Go To rows for the message in view (DESIGN.md, "What
    Go To is for, and its rules": each row says what Enter does).
-3. **A message unfolded later is never marked read** (`conversation.rs:382-384`, `881-906`; `toggle` at `943-949`):
-   read is marked once as the pane opens, from the opening row. A reply that arrives while the conversation is open
-   stays unread at Proton after it is read. Proton marks each message read as it is expanded and its body has loaded
-   (`MessageView.tsx`). Likely. Fix: mark a card read once when its body loads, following Mark Messages as Read's delay.
-4. **A reopen marks read again**, even after Mark as Unread (`mail_window.rs:1899-1909`, from Newest at the Top, Dark
-   Backgrounds and the remote content settings; `viewer.rs:123`): the row's `unread` is the one from when it was listed,
-   and a viewer opened with Ctrl+O sends a second Read. Likely. Fix: decide from the store at that moment, and skip the
-   read on a reopen.
+3. **Done (V3): each message is read as its body shows,** after Mark Messages as Read's delay, if it still shows then
+   (`conversation.rs`, `Reads`): one unfolded later or arrived while the conversation is open too.
+4. **Done (V3): a reopen marks nothing read,** and which are unread is the store's at that moment
+   (`OpenAccount::read_as_opened`; guard: `READ_AS_OPENED`), so a viewer of a conversation read asks Proton nothing.
 5. **The cap of three notices can drop the only Load or Show** (`conversation.rs:1574-1589`): Spam, a failed domain
    check and Auto-deleted leave remote content blocked with no button anywhere, and can drop Expires. Certain. Fix:
    never drop a notice with an action (one line for remote content and pictures with both buttons), and the actions in
@@ -175,8 +171,7 @@ Findings, most serious first:
 The plan, in order (each a package of its own, gated and merged alone):
 - **V1, safety and requests** (findings 6, 7, 9, 10, 12, 18, 19, 20): built on `fix/viewer-v1`, 20's titles with it.
 - **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): built on `fix/viewer-v2-v3`.
-- **V3, read state** (3, 4): read per card as it loads, from the store's state, none on a reopen. Touches
-  `conversation.rs`, `mail_window.rs`, `viewer.rs`; a guard test of the reads sent.
+- **V3, read state** (3, 4): built on `fix/viewer-v2-v3`.
 - **V4, keyboard and screen readers** (2, 5, 21, Show Quoted Text both ways): Space and Return to the
   focused control, notices never dropped with their actions, Go To rows for the message in view under Go To's rules.
   Touches `conversation.rs`, `areas.rs`, `attachments.rs`, `one_list.rs` and `cera_core::commands`; the people's
@@ -321,11 +316,16 @@ maintainer says; each with where it is and how it shows):
   and Add Account… alone: each account's **Blocked Senders** moves to that account's own page (behind its arrow), as
   the list is the account's at Proton, rather than one section per account on the overview. Go To's setting rows,
   DESIGN.md's Preferences table and the Mac's Settings order follow.
-- **A message is marked read as it is passed over.** Done (Settings frame): After 3 Seconds is Mark Messages as
+- **A message is marked read as it is passed over.** Done (Settings frame, V3): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
-  stays). To check with the viewer's timer (`conversation.rs` `mark_read`): that a message passed over within the
-  delay stays unread with the arrow keys and with Go To's Next, and V3's findings 3 and 4 (a message unfolded later, a
-  reopen after Mark as Unread), which follow the same setting.
+  stays), and each message is read once its body has shown for the delay. Checked on the VM (2026-12-29): a message
+  passed over within the delay stays unread with the arrow keys and with Go To's Next.
+- **Go To's Return can act on the list of what was typed before.** Go To fills its rows on the search field's
+  `search-changed` (`goto.rs`), which GTK sends 150 ms after the last key, while Return acts at once on the highlighted
+  row: a Return within 150 ms of typing acts on the rows of the text before, at first the empty field's top row. On the
+  VM, "next message" typed and Return pressed quickly moved the open conversation to Trash, the empty field's top row
+  then (found by the V3 build, 2026-12-29). To fix: Return fills the rows for the field's text first when they are
+  behind, then acts.
 - **To watch: one text wanted for two things in one view.** Go To's learning is keyed by the text alone (DESIGN.md,
   "One list, everywhere"), so with a message selected in the Inbox, "unread" meaning Mark as Unread or Show Unread
   Only is learned as one of them for both. Nothing to build unless it is met in use.

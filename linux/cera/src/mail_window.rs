@@ -1915,6 +1915,8 @@ impl MailWindow {
     }
 
     /// Opens the conversation shown again, as it now reads (Preferences changed its order, its colours, what loads).
+    /// Once its messages have shown it is the same reading, so it marks nothing read: a message marked unread stays so.
+    /// One that could not open (Try Again) is read as any opening is.
     pub fn reopen_conversation(&self) {
         if self.is_viewer() {
             self.reopen_viewer();
@@ -1923,6 +1925,7 @@ impl MailWindow {
         let shown = self.opening.borrow().clone();
         if let Some((account, opening)) = shown {
             self.showing.replace(None);
+            self.skip_read_on_open.set(self.conversation_was_read());
             self.open_conversation(account, opening);
         }
     }
@@ -2327,6 +2330,11 @@ impl MailWindow {
                 split.set_show_content(false);
             }
         }
+    }
+
+    /// Whether the conversation shown has shown its messages: opened again, it is the same reading.
+    fn conversation_was_read(&self) -> bool {
+        self.conversation.borrow().as_ref().is_some_and(|view| !view.messages().is_empty())
     }
 
     /// A row context menu click asks the next conversation opening not to mark itself read.

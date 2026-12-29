@@ -860,6 +860,15 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   nothing shown says so on a page, and its row leaving the list does not clear it (the window asks the store whether
   the selection emptied because of the person's own move, which clears as before, or because of a deletion elsewhere).
   A conversation moved elsewhere still exists in All Mail, so its pane stays as it is. Flatpak impact: none.
+- **Read as it is read, per message** (DESIGN.md, "The conversation"): a card whose body shows asks to be marked read
+  after Mark Messages as Read's delay, if it still shows then (the pane not left, the card open and mapped; the Linux
+  pane's `Reads`), as Proton's web app marks each message read as its body loads (`MessageView.tsx`,
+  `useInitializeMessage.tsx`), never the whole conversation at once, so folded unread messages keep their mark.
+  `OpenAccount::read_as_opened` reads which of them the store has unread at that moment and marks those in one request,
+  none when none is, so a reopen, a viewer of a conversation read in the pane, or a message read elsewhere asks Proton
+  nothing (`guard.rs`, `READ_AS_OPENED`: three shown, two unread, one request; again, none). A pane opened again on the
+  same reading (Preferences changed, the row put back at a start) leaves what its opening shows as it is. Flatpak
+  impact: none.
 - **A long thread opens a few bodies, and reads them a few at a time** (DESIGN.md, "The conversation"; the review
   `docs/design/review-mail-robustness.md`, R7, P4). `threads::first_open` says which messages open: the newest and
   the four newest unread (`UNREAD_OPENED`); the other unread ones are folded behind a row that opens them, and a

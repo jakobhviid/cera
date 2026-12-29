@@ -2,9 +2,9 @@
 //! Preferences' Show Newest Message at the Top off), the newest and the newest unread ones open (five at most; the
 //! rest of the unread ones behind a row "N more unread messages"), the others folded to their sender and date until
 //! clicked; each open message with its head, its notices (at most three, Proton's verdict
-//! first) and its body. Opening an unread conversation marks it read at Proton, as Proton's apps do, when Preferences'
-//! Mark Messages as Read says: as it opens, once shown for two seconds, or never by opening it. A message in
-//! single-message mode is shown the same way, alone.
+//! first) and its body. Each message whose body is shown is marked read at Proton, as Proton's web app marks each one
+//! as its body loads, when Preferences' Mark Messages as Read says: as it shows, once it has shown for three seconds,
+//! or never by opening it (`Reads`). A message in single-message mode is shown the same way, alone.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use cera_core::actions::Act;
 use cera_core::bodies::{Notice, Opened, Showing};
 use cera_core::core::OpenAccount;
 use cera_core::mail::{MailError, MessageRow};
@@ -90,6 +89,78 @@ struct Reading {
     /// What each message offers beside its text (`message_tools`).
     tools: Tools,
     things: Things,
+    reads: Rc<Reads>,
+}
+
+/// Marks messages read as the person reads them (Preferences' Mark Messages as Read; DESIGN.md, "The conversation"):
+/// a message whose body is shown is marked read once it has shown for the delay, if it still shows then (the pane not
+/// left for another message, its card still open, the window showing it), so one passed over on the way to another
+/// stays unread. Which are unread is the store's at that moment (`OpenAccount::read_as_opened`): a message read
+/// already, here or elsewhere, asks Proton nothing, and those due together go in one request.
+struct Reads {
+    /// How long a body shows before it is read; none when opening reads nothing.
+    delay: Option<std::time::Duration>,
+    /// The messages this opening itself showed are left as they are: the row put back at a start, a row opened from
+    /// its menu, the conversation opened again (Preferences changed, a viewer shown anew). One the person unfolds
+    /// after is read as any other.
+    leave_opening: bool,
+    closed: Rc<Cell<bool>>,
+    /// Each message once in this pane; one that stopped showing before its time is asked again when shown again.
+    asked: RefCell<std::collections::HashSet<u64>>,
+    due: RefCell<Vec<u64>>,
+    /// Marks read those due, of them the ones the store has unread (`Reads::marking`).
+    send: Box<dyn Fn(Vec<u64>)>,
+}
+
+/// How long the messages that came due together wait for each other, to go in one request.
+const READS_TOGETHER: std::time::Duration = std::time::Duration::from_millis(100);
+
+impl Reads {
+    /// Message `id`'s body shows in `area`; `by_opening` when the opening opened it rather than the person.
+    fn shown(self: &Rc<Self>, id: u64, area: &gtk::Box, by_opening: bool) {
+        let Some(delay) = self.delay else { return };
+        if (by_opening && self.leave_opening) || !self.asked.borrow_mut().insert(id) {
+            return;
+        }
+        let (reads, area) = (Rc::downgrade(self), area.downgrade());
+        glib::timeout_add_local_once(delay, move || {
+            let Some(reads) = reads.upgrade() else { return };
+            if reads.closed.get() || !area.upgrade().is_some_and(|area| area.is_mapped()) {
+                reads.asked.borrow_mut().remove(&id);
+                return;
+            }
+            reads.due.borrow_mut().push(id);
+            if reads.due.borrow().len() == 1 {
+                let reads = Rc::downgrade(&reads);
+                glib::timeout_add_local_once(READS_TOGETHER, move || {
+                    if let Some(reads) = reads.upgrade() {
+                        reads.send();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Sends those due together.
+    fn send(&self) {
+        let ids = std::mem::take(&mut *self.due.borrow_mut());
+        if !ids.is_empty() && !self.closed.get() {
+            (self.send)(ids);
+        }
+    }
+
+    /// What marks messages read for a pane of `account` in `window`: those the store has unread, in one request.
+    fn marking(window: &MailWindow, account: &Arc<OpenAccount>) -> Box<dyn Fn(Vec<u64>)> {
+        let (window, account) = (window.clone(), Arc::clone(account));
+        Box::new(move |ids| {
+            let (account, window) = (Arc::clone(&account), window.clone());
+            tasks::run(async move { account.read_as_opened(&ids).await.map(drop) }, move |marked| {
+                if let Err(error) = marked {
+                    window.toast(&format!("Could not mark as read: {error}"));
+                }
+            });
+        })
+    }
 }
 
 /// The pane's content; dropping it lets its views go, and ends its watch of the store.
@@ -167,6 +238,7 @@ struct Pane {
     cards: Vec<Card>,
     /// The first reading is done: what follows the store may change the cards.
     ready: bool,
+    reads: Rc<Reads>,
 }
 
 /// One message's card, and the parts of it that change in place.
@@ -190,6 +262,7 @@ impl Pane {
             fetching: self.fetching.clone(),
             tools: self.tools.clone(),
             things: Rc::clone(&self.things),
+            reads: Rc::clone(&self.reads),
         }
     }
 }
@@ -236,7 +309,8 @@ pub struct Opening {
 }
 
 impl ConversationView {
-    pub fn new(window: &MailWindow, opening: Opening, skip_read: bool) -> Self {
+    /// The pane for `opening`; `leave_read` leaves the messages it opens as they are (`Reads::leave_opening`).
+    pub fn new(window: &MailWindow, opening: Opening, leave_read: bool) -> Self {
         let widget = gtk::Stack::new();
         widget.add_named(&crate::states::waiting("Loading…"), Some("loading"));
         let column = gtk::Box::builder()
@@ -289,7 +363,7 @@ impl ConversationView {
             });
         }
 
-        let Opening { account, place, row, account_name, at } = opening;
+        let Opening { account, row, account_name, at, .. } = opening;
         let tools = Tools::new(window, &account);
         let preferences = crate::settings::get();
         let newest_first = preferences.newest_first;
@@ -297,10 +371,17 @@ impl ConversationView {
         let showing = Showing { light: !preferences.dark_backgrounds, ..Showing::default() };
         let conversation = row.conversation;
         let id = row.id;
-        let unread = row.unread;
         let alone = row.clone();
         let gone: Rc<Cell<bool>> = Rc::default();
         let closed: Rc<Cell<bool>> = Rc::default();
+        let reads = Rc::new(Reads {
+            delay: preferences.mark_read.delay(),
+            leave_opening: leave_read,
+            closed: Rc::clone(&closed),
+            asked: RefCell::default(),
+            due: RefCell::default(),
+            send: Reads::marking(window, &account),
+        });
         let pane = Rc::new(RefCell::new(Pane {
             window: window.clone(),
             account: Arc::clone(&account),
@@ -320,6 +401,7 @@ impl ConversationView {
             conversation,
             cards: Vec::new(),
             ready: false,
+            reads,
         }));
 
         take_keys(window, &scrolled, &viewport, &pane);
@@ -402,9 +484,6 @@ impl ConversationView {
                     shown.set_visible_child_name("messages");
                     if let Some(card) = target_card {
                         scroll_to(&first.borrow().viewport, &card);
-                    }
-                    if unread && !skip_read && let Some(delay) = preferences.mark_read.delay() {
-                        mark_read(&window, &shown, account, place, id, conversation, delay);
                     }
                     // What changed in the store since it was read.
                     let _ = ring.try_send(());
@@ -913,35 +992,6 @@ fn scroll_to(viewport: &gtk::Viewport, card: &gtk::Widget) {
     }
 }
 
-/// Marks the conversation (or message) read at Proton after `delay`, if it still shows then: one passed over on the
-/// way to another stays unread.
-fn mark_read(window: &MailWindow, shown: &gtk::Stack, account: Arc<OpenAccount>, place: u64, id: u64, conversation: bool, delay: std::time::Duration) {
-    if !delay.is_zero() {
-        let (window, shown) = (window.clone(), shown.downgrade());
-        glib::timeout_add_local_once(delay, move || {
-            if let Some(shown) = shown.upgrade().filter(|shown| shown.is_mapped()) {
-                mark_read(&window, &shown, account, place, id, conversation, std::time::Duration::ZERO);
-            }
-        });
-        return;
-    }
-    let window = window.clone();
-    tasks::run(
-        async move {
-            if conversation {
-                account.act_on_threads(Act::Read, place, &[id]).await.map(drop)
-            } else {
-                account.act(Act::Read, &[id]).await.map(drop)
-            }
-        },
-        move |marked| {
-            if let Err(error) = marked {
-                window.toast(&format!("Could not mark as read: {error}"));
-            }
-        },
-    );
-}
-
 /// One message: its head, and when open its notices and body; a click on the head opens or folds it.
 fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option<String>, showing: Showing) -> Card {
     let (window, account) = (&reading.window, &reading.account);
@@ -974,15 +1024,21 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
     }
 
     let loaded = Rc::new(Cell::new(false));
+    let shown = Shown::new(&body, open);
     let toggle = {
         let (reading, body, loaded) = (reading.clone(), body.clone(), Rc::clone(&loaded));
         let id = message.id;
         move || {
             let opening = !body.is_visible();
             body.set_visible(opening);
-            if opening && !loaded.get() {
-                loaded.set(true);
-                load(&reading, id, &Shown::new(&body), showing);
+            if !opening {
+                return;
+            }
+            if !loaded.replace(true) {
+                load(&reading, id, &shown, showing);
+            } else if shown.filled.get() {
+                // Shown again by the person: read as it shows, if it was not yet.
+                reading.reads.shown(id, &body, false);
             }
         }
     };
@@ -1296,11 +1352,15 @@ struct Shown {
     area: glib::WeakRef<gtk::Box>,
     slot: Slot,
     loads: Rc<Cell<u64>>,
+    /// A body has been shown in it.
+    filled: Rc<Cell<bool>>,
+    /// The opening opened it, not the person (`Reads::leave_opening`).
+    by_opening: bool,
 }
 
 impl Shown {
-    fn new(area: &gtk::Box) -> Self {
-        Self { area: area.downgrade(), slot: Slot::default(), loads: Rc::default() }
+    fn new(area: &gtk::Box, by_opening: bool) -> Self {
+        Self { area: area.downgrade(), slot: Slot::default(), loads: Rc::default(), filled: Rc::default(), by_opening }
     }
 
     /// A new load: its number, the latest from now on.
@@ -1350,6 +1410,8 @@ fn load(reading: &Reading, id: u64, shown: &Shown, showing: Showing) {
                     move || edit_scheduled(&window, &account, id)
                 };
                 fill(&reading, &area, &shown.slot, id, opened, showing, reload, edit);
+                shown.filled.set(true);
+                reading.reads.shown(id, &area, shown.by_opening);
                 // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2): read afresh the
                 // first time this pane shows the message, kept when its body is shown again.
                 let afresh = !std::mem::replace(&mut reading.things.borrow_mut().entry(id).or_default().calendar_read, true);
@@ -2195,7 +2257,7 @@ mod tests {
                 let view = BodyView::alone(&window);
                 put_body(&view, &frame, &crashed);
                 bodies.borrow_mut().push((at, view.clone()));
-                let shown = Shown::new(&area);
+                let shown = Shown::new(&area, true);
                 shown.slot.replace(Some(view.clone()));
                 let again = gtk::Button::with_label("Load");
                 again.connect_clicked(move |_| {
@@ -2269,7 +2331,7 @@ mod tests {
     fn only_the_latest_load_of_a_body_adds_to_it() {
         crate::gtk_test::run("only_the_latest_load_of_a_body_adds_to_it", || {
             let area = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let shown = Shown::new(&area);
+            let shown = Shown::new(&area, true);
             let first = shown.next();
             let first_still = shown.still(first);
             assert!(shown.latest(first) && first_still());
@@ -2280,6 +2342,93 @@ mod tests {
             let second_still = shown.still(second);
             drop(area);
             assert!(!second_still(), "the card gone: nothing is added");
+        });
+    }
+
+    /// What a test's reads sent, each send a list of messages.
+    type Sent = Rc<RefCell<Vec<Vec<u64>>>>;
+
+    /// Reads with `delay` that record what they send, and the pane's closed flag.
+    fn reads(delay: Option<std::time::Duration>, leave_opening: bool) -> (Rc<Reads>, Sent, Rc<Cell<bool>>) {
+        let sent: Sent = Rc::default();
+        let closed: Rc<Cell<bool>> = Rc::default();
+        let record = Rc::clone(&sent);
+        let reads = Rc::new(Reads {
+            delay,
+            leave_opening,
+            closed: Rc::clone(&closed),
+            asked: RefCell::default(),
+            due: RefCell::default(),
+            send: Box::new(move |ids| record.borrow_mut().push(ids)),
+        });
+        (reads, sent, closed)
+    }
+
+    /// A message is read once it has shown for the delay, and only if it still shows then (V3, and ROADMAP's "A message
+    /// is marked read as it is passed over"): one passed over, folded or left within the delay stays unread, and is
+    /// read when shown again for long enough; those due together go as one; once read, it is not asked again in the
+    /// pane (Mark as Unread while reading stays so); a reopen leaves what the opening showed, not what the person
+    /// unfolds; Manually reads nothing.
+    #[test]
+    fn a_message_is_read_once_it_has_shown_for_the_delay() {
+        crate::gtk_test::run("a_message_is_read_once_it_has_shown_for_the_delay", || {
+            let delay = std::time::Duration::from_millis(300);
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let window = gtk::Window::builder().default_width(400).default_height(300).child(&column).build();
+            let areas: Vec<gtk::Box> = (0..4).map(|_| gtk::Box::builder().height_request(20).build()).collect();
+            for area in &areas {
+                column.append(area);
+            }
+            window.present();
+            crate::gtk_test::spin(std::time::Duration::from_millis(200));
+            let wait = || crate::gtk_test::spin(delay + std::time::Duration::from_millis(250));
+
+            let (reading, sent, closed) = reads(Some(delay), false);
+            // Shown for the delay: read, two shown together in one request.
+            reading.shown(1, &areas[0], true);
+            reading.shown(2, &areas[1], false);
+            wait();
+            assert_eq!(*sent.borrow(), [vec![1, 2]], "both read, together");
+            // Shown again after being read (a reload, Mark as Unread then unfolded): not asked again.
+            reading.shown(1, &areas[0], false);
+            wait();
+            assert_eq!(sent.borrow().len(), 1);
+            // Folded within the delay: stays unread; unfolded again for long enough: read.
+            reading.shown(3, &areas[2], false);
+            areas[2].set_visible(false);
+            wait();
+            assert_eq!(sent.borrow().len(), 1, "folded before its time: not read");
+            areas[2].set_visible(true);
+            reading.shown(3, &areas[2], false);
+            wait();
+            assert_eq!(sent.borrow().last(), Some(&vec![3]), "shown again for long enough: read");
+            // Passed over: the pane left (the arrow keys, Go To's Next) within the delay.
+            reading.shown(4, &areas[3], true);
+            closed.set(true);
+            wait();
+            assert_eq!(sent.borrow().len(), 2, "passed over: not read");
+
+            // A reopen leaves what the opening showed; what the person unfolds is read.
+            let (reopened, sent, _) = reads(Some(delay), true);
+            reopened.shown(1, &areas[0], true);
+            reopened.shown(2, &areas[1], false);
+            wait();
+            assert_eq!(*sent.borrow(), [vec![2]]);
+
+            // The window not showing the pane (folded away to the list): not read.
+            let (hidden, sent, _) = reads(Some(delay), false);
+            hidden.shown(1, &areas[0], true);
+            column.set_visible(false);
+            wait();
+            assert!(sent.borrow().is_empty(), "the pane out of sight: not read");
+            column.set_visible(true);
+
+            // Manually: nothing, ever.
+            let (manual, sent, _) = reads(None, false);
+            manual.shown(1, &areas[0], true);
+            wait();
+            assert!(sent.borrow().is_empty());
+            window.close();
         });
     }
 

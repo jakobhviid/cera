@@ -715,6 +715,14 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   and an inline reply being typed stay. A draft the person is writing inline, or saved from another window, never
   appears as a message. None of this asks Proton anything: the pane reads the store, which Proton's events keep
   current.
+- **A message is read as it is read** (2026-12-29): each message whose body shows is marked read at Proton once it has
+  shown for Mark Messages as Read's delay (After 3 Seconds, the default; When Opened at once; Manually never), if it
+  still shows then. One passed over within the delay (the arrow keys in the list, Go To's Next Message), folded, or out
+  of sight stays unread; one unfolded later, or one that arrived while the conversation is open, is read the same way
+  once the person opens it, and the unread ones behind "12 more unread messages" stay unread until opened, as Proton's
+  web app marks each message read as its body loads. The conversation opened again as Preferences change, or put back
+  at a start, marks nothing read by opening, so a message marked unread stays so. Which are unread is the store's at
+  that moment, so a message read already asks Proton nothing; those due together go in one request.
 - **A long thread opens a few messages, not all** (2026-12-27). The newest message opens, and with it the four newest
   unread ones; the unread ones left, if any, stay folded (each keeps its dot) behind one row, "12 more unread
   messages", in the column where the first of them is; one click opens them all, and the row goes. Every open

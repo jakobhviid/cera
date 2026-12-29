@@ -79,6 +79,10 @@ const FILE_FETCHED: Budget = Budget { first: 1, again: 0 };
 const FILES_SAVED_ALL: Budget = Budget { first: 3, again: 0 };
 /// A message's headers, its original, and whether it expires: read from the body and the record the SDK holds, nothing.
 const MESSAGE_TEXT_READ: Budget = Budget { first: 0, again: 0 };
+/// Messages a conversation showed, marked read as opened (Mark Messages as Read): one request for those the store has
+/// unread, none for one read already, as Proton's web app marks each message read as its body loads but all of them at
+/// once. Shown again (a viewer of the same conversation, a message read elsewhere meanwhile): nothing.
+const READ_AS_OPENED: Budget = Budget { first: 1, again: 0 };
 /// A search typed, five pauses in the typing: one question each, nothing kept, so the same question asks again.
 const SEARCH_TYPED: Budget = Budget { first: 5, again: 1 };
 /// A search typed with each of the newer tokens (To, Subject, a folder by name): one question each pause, as a word's
@@ -6906,4 +6910,44 @@ async fn a_draft_deleted_forever_from_drafts_asks_proton_once() {
     let deleted = settled_count(&fake).await - before;
     within("a draft deleted forever", &DRAFT_DELETED_FOREVER, deleted, 0);
     assert_eq!(account.existing(false, &[local]).await.expect("the store"), Vec::<u64>::new(), "gone here too");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_read_as_opened_ask_once_and_only_for_the_unread() {
+    let messages: Vec<_> = [("m-2", true), ("m-1", false), ("m-0", true)]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, unread))| inbox_message(id, id, 1_700_000_400 - at as u64 * 100, unread))
+        .collect();
+    let fake = inbox_with(messages).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/read"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).expect("a body");
+            let responses: Vec<Value> =
+                body["IDs"].as_array().expect("IDs").iter().map(|id| json!({ "ID": id, "Response": { "Code": 1000 } })).collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    assert_eq!(inbox.len(), 3);
+    let ids: Vec<u64> = inbox.iter().map(|row| row.id).collect();
+    let before = settled_count(&fake).await;
+
+    let (marked, pending) = account.read_as_opened(&ids).await.expect("read").expect("two were unread");
+    assert_eq!(marked.len(), 2, "the one read already is not asked for");
+    pending.done(WAIT).await.expect("Proton has it");
+    let first = settled_count(&fake).await - before;
+    let sent = fake.requests("PUT", "/mail/v4/messages/read").await;
+    assert_eq!(sent.len(), 1, "one request for both");
+    let body: Value = serde_json::from_slice(&sent[0].body).expect("a body");
+    let mut asked: Vec<String> = body["IDs"].as_array().expect("IDs").iter().map(|id| id.as_str().expect("an ID").to_owned()).collect();
+    asked.sort();
+    assert_eq!(asked, ["m-0", "m-2"]);
+
+    assert!(account.read_as_opened(&ids).await.expect("read").is_none(), "all read now: nothing to mark");
+    let again = settled_count(&fake).await - before - first;
+    within("messages read as opened", &READ_AS_OPENED, first, again);
 }
