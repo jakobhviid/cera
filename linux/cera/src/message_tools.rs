@@ -199,11 +199,31 @@ impl Tools {
         }
     }
 
-    /// Opens message `id`'s shield (Show Trackers and Cleaned Links).
-    pub fn show_shield(&self, id: u64) {
-        let shield = self.entries.borrow().get(&id).map(|entry| entry.shield.clone());
-        if let Some(shield) = shield {
-            shield.popup();
+    /// What opens message `id`'s shield (Show Trackers and Cleaned Links), for its offer: holding the tools weakly, as
+    /// the tools keep it.
+    pub fn shield_opener(&self, id: u64) -> Rc<dyn Fn()> {
+        let entries = Rc::downgrade(&self.entries);
+        Rc::new(move || {
+            let shield = entries.upgrade().and_then(|entries| entries.borrow().get(&id).map(|entry| entry.shield.clone()));
+            if let Some(shield) = shield {
+                shield.popup();
+            }
+        })
+    }
+
+    /// What adds one offer to message `id`'s body as `act` (Some, in place of one it had as `act`) or takes it back
+    /// (None), beside those [`Tools::offer`] gave: the Try Again of a body whose web view crashed. It holds the tools
+    /// weakly, as the body view keeps it.
+    pub fn offering(&self, id: u64, act: BodyAct) -> impl Fn(Option<Rc<dyn Fn()>>) + 'static {
+        let entries = Rc::downgrade(&self.entries);
+        move |what| {
+            let Some(entries) = entries.upgrade() else { return };
+            if let Some(entry) = entries.borrow_mut().get_mut(&id) {
+                entry.offers.retain(|(offered, _)| *offered != act);
+                if let Some(what) = what {
+                    entry.offers.push((act, what));
+                }
+            }
         }
     }
 

@@ -759,7 +759,8 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   is the text as Proton has it." first among the notices, and under it the encrypted text as plain text (2026-12-27;
   Proton's apps show the same under their banner). Never a bare error, and never the SDK's own words.
 - **A body that crashes WebKit** on the CPU leaves its card with a line in the body's place, "This message could not
-  be shown." and **Try Again**, which loads it once more. If it crashes again the line says "This message could not
+  be shown." and **Try Again**, which loads it once more, offered in Go To and the "…" menu as "Open the Message
+  Again", as after a body that failed to open (2026-12-29). If it crashes again the line says "This message could not
   be shown, and trying again did not help." with nothing to press. The head and the actions stay; the log names the
   message's local ID, never its content. A crash on the GPU (an opt-in) moves the run to the CPU and loads the body
   again, as before.
@@ -3125,7 +3126,7 @@ messages, Contacts' contacts, Calendar's grid), so Tab goes on to the content an
   (Return on an open head folds it). The message's keys (Reply, Reply All, Forward, Archive, Trash, Move to, Label
   As) act on the current message, and **Go To** (Ctrl+K) in the message lists its actions first, the ⋮ menu's
   included, and **its attachments (Open, Save), its links ("Open Link example.com"), what its body offers (Load Remote
-  Content, Show Pictures in the Message, Show or Hide Quoted Text, Open the Message Again after it failed to open), an
+  Content, Show Pictures in the Message, Show or Hide Quoted Text, Open the Message Again after it failed to open or crashed), an
   invitation's answers but the one given (Accept Invitation, Answer Maybe to Invitation, Decline Invitation) and its
   people (the sender, then whom it went to, "To · address", each opening their actions)**, so nothing in a message
   needs the pointer. Each row says what Enter does to the message in view, and is there only while it can be done: a

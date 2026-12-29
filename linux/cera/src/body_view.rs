@@ -516,6 +516,15 @@ impl BodyView {
         }
     }
 
+    /// Says the web process crashed, as WebKit would, for a test of what a card does then.
+    #[cfg(test)]
+    pub fn crashed(&self, crash: Crash) {
+        let told = self.told.borrow().clone();
+        if let Some(told) = told {
+            told(crash);
+        }
+    }
+
     /// The web view, for a test that it is let go.
     #[cfg(test)]
     pub fn web_view(&self) -> &webkit6::WebView {

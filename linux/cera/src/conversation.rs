@@ -1719,10 +1719,7 @@ fn fill(
             });
         }
         // The shield's popover, which the tools follow from the store once the body shows.
-        {
-            let tools = reading.tools.clone();
-            offers.push((BodyAct::Trackers, Rc::new(move || tools.show_shield(id))));
-        }
+        offers.push((BodyAct::Trackers, reading.tools.shield_opener(id)));
         reading.tools.offer(id, area, offers);
     }
     let frame = crate::body_view::BodyHolder::new();
@@ -1761,7 +1758,7 @@ fn fill(
             });
             view.set_links(link_warnings, suspect);
             frame.set_height_request(-1);
-            put_body(&view, &frame, &crashed);
+            put_body(&view, &frame, &crashed, reading.tools.offering(id, BodyAct::TryAgain));
             let area = area.downgrade();
             view.show(html, move |why| {
                 if let Some(area) = area.upgrade() {
@@ -1793,26 +1790,31 @@ fn fill(
 }
 
 /// Puts the body `view` in `frame`, and says in `crashed` when its web process crashes, with Try Again where it may
-/// help. The view's own crash handler holds these weakly: the frame holds the view.
-fn put_body(view: &BodyView, frame: &crate::body_view::BodyHolder, crashed: &gtk::Box) {
+/// help, given to `offering` too while it shows, for Go To's row and the "…" menu ("Open the Message Again", as after
+/// a body that failed to load). The view's own crash handler holds these weakly: the frame holds the view.
+fn put_body(view: &BodyView, frame: &crate::body_view::BodyHolder, crashed: &gtk::Box, offering: impl Fn(Option<Rc<dyn Fn()>>) + 'static) {
     view.place_in(frame);
-    let (retry, frame, crashed) = (Rc::new(view.retrier()), frame.downgrade(), crashed.downgrade());
+    let (retry, frame, crashed, offering) = (Rc::new(view.retrier()), frame.downgrade(), crashed.downgrade(), Rc::new(offering));
     view.when_crashed(move |crash| {
         let (Some(frame), Some(crashed)) = (frame.upgrade(), crashed.upgrade()) else { return };
         while let Some(child) = crashed.first_child() {
             crashed.remove(&child);
         }
         frame.set_visible(false);
-        let again = {
-            let (retry, frame, crashed) = (Rc::clone(&retry), frame.downgrade(), crashed.downgrade());
-            move || {
+        let again: Rc<dyn Fn()> = {
+            let (retry, frame, crashed, offering) = (Rc::clone(&retry), frame.downgrade(), crashed.downgrade(), Rc::clone(&offering));
+            Rc::new(move || {
                 let (Some(frame), Some(crashed)) = (frame.upgrade(), crashed.upgrade()) else { return };
+                offering(None);
                 crashed.set_visible(false);
                 frame.set_visible(true);
                 retry();
-            }
+            })
         };
-        crashed.append(&crash_row(crash, again));
+        if crash_words(crash).1 {
+            offering(Some(Rc::clone(&again)));
+        }
+        crashed.append(&crash_row(crash, move || again()));
         crashed.set_visible(true);
     });
 }
@@ -2232,6 +2234,32 @@ mod tests {
         });
     }
 
+    /// A crash's Try Again is offered to Go To and the "…" menu as a failed load's is ("Open the Message Again"), and
+    /// taken back once used; a second crash offers nothing.
+    #[test]
+    fn a_crashs_try_again_is_offered_beyond_the_pointer() {
+        crate::gtk_test::run("a_crashs_try_again_is_offered_beyond_the_pointer", || {
+            let window = gtk::Window::new();
+            let (frame, crashed) = (crate::body_view::BodyHolder::new(), gtk::Box::new(gtk::Orientation::Vertical, 0));
+            let view = BodyView::alone(&window);
+            type Offered = Option<Rc<dyn Fn()>>;
+            let offered: Rc<RefCell<Offered>> = Rc::default();
+            let keeping = Rc::clone(&offered);
+            put_body(&view, &frame, &crashed, move |what| {
+                keeping.replace(what);
+            });
+            assert!(offered.borrow().is_none());
+            view.crashed(Crash::First);
+            let again = offered.borrow().clone().expect("Try Again offered");
+            assert!(crashed.is_visible() && !frame.is_visible());
+            again();
+            assert!(offered.borrow().is_none(), "taken back once used");
+            assert!(!crashed.is_visible() && frame.is_visible());
+            view.crashed(Crash::Again);
+            assert!(offered.borrow().is_none(), "a body that crashed twice offers no more");
+        });
+    }
+
     /// Whether a body gets its web view: within one screen above or below what is seen.
     #[test]
     fn a_body_gets_its_web_view_within_one_screen_of_what_is_seen() {
@@ -2520,7 +2548,7 @@ mod tests {
                 card.append(&area);
                 column.append(&card);
                 let view = BodyView::alone(&window);
-                put_body(&view, &frame, &crashed);
+                put_body(&view, &frame, &crashed, |_| {});
                 bodies.borrow_mut().push((at, view.clone()));
                 let shown = Shown::new(&area, true);
                 shown.slot.replace(Some(view.clone()));
