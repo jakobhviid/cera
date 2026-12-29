@@ -17,27 +17,30 @@ impl OpenAccount {
     /// changed occurrences (by its UID). Refused for an event the person organises, which Delete cancels for its
     /// attendees instead.
     pub async fn remove_cancelled(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
-        let bootstrap = self.bootstrap(calendar_id).await?;
-        let kept = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await?;
-        let raw = match kept {
-            Some(raw) => raw,
-            None => self.stored_event(calendar_id, event_id).await?,
-        };
-        if raw.get("IsOrganizer").and_then(Value::as_u64).is_some_and(|organizing| organizing != 0) {
-            return Err(MailError::Proton(Problem::Refused {
-                code: 0,
-                message: "You organise this event: delete it in the Calendar window, which tells its attendees".to_owned(),
-            }));
-        }
-        let mut items = vec![delete_item(event_id)];
-        let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !is_pending(event_id))
-            .then(|| raw["UID"].as_str().map(str::to_owned))
-            .flatten();
-        if let Some(uid) = series_uid {
-            let chain = self.chain(calendar_id, &uid).await?;
-            items.extend(chain.iter().filter(|linked| linked.id != event_id).map(|linked| delete_item(&linked.id)));
-        }
-        self.sync(calendar_id, &bootstrap, items, Offline::Wait).await?;
-        Ok(())
+        self.editing(async move {
+            let bootstrap = self.bootstrap(calendar_id).await?;
+            let kept = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await?;
+            let raw = match kept {
+                Some(raw) => raw,
+                None => self.stored_event(calendar_id, event_id).await?,
+            };
+            if raw.get("IsOrganizer").and_then(Value::as_u64).is_some_and(|organizing| organizing != 0) {
+                return Err(MailError::Proton(Problem::Refused {
+                    code: 0,
+                    message: "You organise this event: delete it in the Calendar window, which tells its attendees".to_owned(),
+                }));
+            }
+            let mut items = vec![delete_item(event_id)];
+            let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !is_pending(event_id))
+                .then(|| raw["UID"].as_str().map(str::to_owned))
+                .flatten();
+            if let Some(uid) = series_uid {
+                let chain = self.chain(calendar_id, &uid).await?;
+                items.extend(chain.iter().filter(|linked| linked.id != event_id).map(|linked| delete_item(&linked.id)));
+            }
+            self.sync(calendar_id, &bootstrap, items, Offline::Wait).await?;
+            Ok(())
+        })
+        .await
     }
 }

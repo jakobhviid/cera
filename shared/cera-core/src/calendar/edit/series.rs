@@ -74,7 +74,10 @@ impl OpenAccount {
         moment: Moment,
         which: Occurrences,
     ) -> Result<(), MailError> {
-        self.delete_occurrences_split(calendar_id, event_id, moment, which).await.map(drop)
+        self.editing(async move {
+            self.delete_occurrences_split(calendar_id, event_id, moment, which).await.map(drop)
+        })
+        .await
     }
 
     /// [`Self::delete_occurrences`], giving what a deletion from an occurrence on took from the series, for Undo.
@@ -161,7 +164,10 @@ impl OpenAccount {
         which: Occurrences,
         fields: &EventFields,
     ) -> Result<String, MailError> {
-        self.update_occurrences_split(calendar_id, event_id, moment, which, fields).await.map(|(id, _)| id)
+        self.editing(async move {
+            self.update_occurrences_split(calendar_id, event_id, moment, which, fields).await.map(|(id, _)| id)
+        })
+        .await
     }
 
     /// [`Self::update_occurrences`], giving also what a change from an occurrence on took from the series, for Undo.
@@ -260,32 +266,35 @@ impl OpenAccount {
     /// the single edits deleted from the cut on made again, all in one request. What undoes
     /// [`Self::update_occurrences`] and [`Self::delete_occurrences`] with [`Occurrences::ThisAndFollowing`].
     pub async fn rejoin(&self, calendar_id: &str, split: &Split, made: Option<&str>) -> Result<(), MailError> {
-        let series_id = &self.resolved(calendar_id, &split.series_id).await?;
-        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let bootstrap = self.bootstrap(calendar_id).await?;
-        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let raw = self.stored_event(calendar_id, series_id).await?;
-        let series = self.open_event(&pgp, &keys, &bootstrap, raw, WITH_ATTENDEES).await?;
-        let mut items = Vec::new();
-        if let Some(made) = made {
-            items.push(delete_item(&self.resolved(calendar_id, made).await?));
-        }
-        let mut event = series.vevent.clone();
-        event.rrule = Some(super::rule(&split.rule)?);
-        let sequence = event.sequence.as_ref().map_or(0, |sequence| sequence.value);
-        event.sequence = Some(ical::Sequence::from(sequence + 1));
-        event.dtstamp = Some(now_stamp()?);
-        let conference = series.conference.clone();
-        let notifications = notifications(&series.raw);
-        items.push(update_item(&pgp, &keys, series, &event, notifications)?);
-        let recurrence = Recurrence::new(&event, &floating()).map_err(sdk)?;
-        for (moment, fields) in &split.edits {
-            // An occurrence the series no longer has (taken out since) gets no edit back.
-            let Some(occurrence) = recurrence.occurrence_at(*moment).map_err(sdk)? else { continue };
-            items.push(edit_item(&pgp, &keys, &event, conference.as_ref(), *moment, &occurrence, fields)?);
-        }
-        self.sync_all(calendar_id, &bootstrap, items).await?;
-        Ok(())
+        self.editing(async move {
+            let series_id = &self.resolved(calendar_id, &split.series_id).await?;
+            let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+            let bootstrap = self.bootstrap(calendar_id).await?;
+            let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+            let raw = self.stored_event(calendar_id, series_id).await?;
+            let series = self.open_event(&pgp, &keys, &bootstrap, raw, WITH_ATTENDEES).await?;
+            let mut items = Vec::new();
+            if let Some(made) = made {
+                items.push(delete_item(&self.resolved(calendar_id, made).await?));
+            }
+            let mut event = series.vevent.clone();
+            event.rrule = Some(super::rule(&split.rule)?);
+            let sequence = event.sequence.as_ref().map_or(0, |sequence| sequence.value);
+            event.sequence = Some(ical::Sequence::from(sequence + 1));
+            event.dtstamp = Some(now_stamp()?);
+            let conference = series.conference.clone();
+            let notifications = notifications(&series.raw);
+            items.push(update_item(&pgp, &keys, series, &event, notifications)?);
+            let recurrence = Recurrence::new(&event, &floating()).map_err(sdk)?;
+            for (moment, fields) in &split.edits {
+                // An occurrence the series no longer has (taken out since) gets no edit back.
+                let Some(occurrence) = recurrence.occurrence_at(*moment).map_err(sdk)? else { continue };
+                items.push(edit_item(&pgp, &keys, &event, conference.as_ref(), *moment, &occurrence, fields)?);
+            }
+            self.sync_all(calendar_id, &bootstrap, items).await?;
+            Ok(())
+        })
+        .await
     }
 
     /// Who the occurrence at `moment` of the event `event_id` is, for putting it back once deleted alone: its
@@ -314,23 +323,26 @@ impl OpenAccount {
     /// with `edit` its single edit made again: what undoes [`Self::delete_occurrences`] with [`Occurrences::This`].
     /// An occurrence the series has already asks Proton nothing for the series.
     pub async fn restore_occurrence(&self, calendar_id: &str, uid: &str, moment: Moment, edit: Option<&EventFields>) -> Result<(), MailError> {
-        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let bootstrap = self.bootstrap(calendar_id).await?;
-        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let chain = self.chain(calendar_id, uid).await?;
-        let series = self.series_in(&pgp, &keys, &bootstrap, &chain).await?.ok_or_else(no_occurrence)?;
-        let series_id = series.raw["ID"].as_str().unwrap_or_default().to_owned();
-        let target = at_moment(&series.vevent, moment, &floating())?;
-        let mut event = series.vevent.clone();
-        if without(&mut event.exdates, &target) {
-            let notifications = notifications(&series.raw);
-            let item = update_item(&pgp, &keys, series, &event, notifications)?;
-            self.sync_all(calendar_id, &bootstrap, vec![item]).await?;
-        }
-        if let Some(edit) = edit {
-            self.update_occurrences(calendar_id, &series_id, moment, Occurrences::This, edit).await?;
-        }
-        Ok(())
+        self.editing(async move {
+            let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+            let bootstrap = self.bootstrap(calendar_id).await?;
+            let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+            let chain = self.chain(calendar_id, uid).await?;
+            let series = self.series_in(&pgp, &keys, &bootstrap, &chain).await?.ok_or_else(no_occurrence)?;
+            let series_id = series.raw["ID"].as_str().unwrap_or_default().to_owned();
+            let target = at_moment(&series.vevent, moment, &floating())?;
+            let mut event = series.vevent.clone();
+            if without(&mut event.exdates, &target) {
+                let notifications = notifications(&series.raw);
+                let item = update_item(&pgp, &keys, series, &event, notifications)?;
+                self.sync_all(calendar_id, &bootstrap, vec![item]).await?;
+            }
+            if let Some(edit) = edit {
+                self.update_occurrences(calendar_id, &series_id, moment, Occurrences::This, edit).await?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// A single edit made for the occurrence at `moment` of `series`, saying `fields`.

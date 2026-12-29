@@ -5977,11 +5977,9 @@ async fn a_dav_write_costs_what_the_windows_own_edit_costs() {
     let client_deleted = counted(start).await;
     assert!(events.kept.lock().expect("kept").values().all(|event| event["UID"] != "budget-1"), "deleted at Proton");
 
-    // A change with `If-Match` reads the event fresh first, one ask by its UID, so the client's condition is checked
-    // against Proton's copy rather than the store's: one more than the window, which edits what it shows.
-    for (what, window, dav, fresh) in [("made", window_made, client_made, 0), ("changed", window_changed, client_changed, 1), ("deleted", window_deleted, client_deleted, 0)] {
+    for (what, window, dav) in [("made", window_made, client_made), ("changed", window_changed, client_changed), ("deleted", window_deleted, client_deleted)] {
         eprintln!("an event {what}: the window {window}, a DAV client {dav}");
-        assert!(dav <= window + fresh, "an event {what} by a DAV client asked Proton {dav} times, the window {window}");
+        assert!(dav <= window, "an event {what} by a DAV client asked Proton {dav} times, the window {window}");
     }
 
     // Contacts, the same.

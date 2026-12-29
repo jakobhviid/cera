@@ -49,43 +49,46 @@ impl OpenAccount {
     /// Answers the invitation `event_id` in `calendar` (the person's own calendar the event is in, its address the
     /// one invited) as `answer`: see the module's notes. The event as Proton keeps it afterwards is kept in the store.
     pub async fn answer_event(&self, calendar: &CalendarInfo, event_id: &str, answer: Answer) -> Result<Answered, MailError> {
-        let calendar_id = calendar.id.as_str();
-        let event_id = &self.resolved(calendar_id, event_id).await?;
-        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
-        let bootstrap = self.calendar_bootstrap(calendar_id).await?;
-        let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
-        let raw = self.stored_event(calendar_id, event_id).await?;
-        let stored: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
-        let vevent = keys.decrypt(self, &pgp, &bootstrap, &stored).await?;
-        let (_, _, invited) = super::people(&vevent, &raw, Some(&calendar.email));
-        if let Some(why) = unanswerable(&vevent, invited.is_some()) {
-            return Err(MailError::Invitation(why));
-        }
-        if invited.is_some_and(|invited| invited.answer == Some(answer)) {
-            return Ok(Answered::Already);
-        }
-        if self.context().network_monitor_service().is_os_offline() {
-            return Err(MailError::Proton(Problem::Offline));
-        }
-        let mut event = self.rsvp_event(calendar, &bootstrap, &pgp, &vevent).await?;
-        if !event.can_be_answered() {
-            return Err(MailError::Invitation(match event.progress {
-                cal::RsvpProgress::Cancelled => "The organiser cancelled this event",
-                _ => "Proton cannot answer this invitation now",
-            }));
-        }
-        let context = self.context();
-        let rsvp_keys = AddressKeys(self);
-        let cache = Bootstraps(calendar_id, bootstrap.clone());
-        let mail = AnswerMail { account: self, bootstrap: &bootstrap, event: &vevent };
-        let now = Zoned::now();
-        event.answer(context.session(), &pgp, &rsvp_keys, &cache, mail, &now, answer.into()).await.map_err(|error| match error {
-            RsvpAnswerError::Keys(error) => sdk(error),
-            RsvpAnswerError::Mail(error) => error,
-            RsvpAnswerError::Rsvp(error) => sdk(error),
-        })?;
-        self.read_again(calendar_id, event_id).await?;
-        Ok(Answered::Sent)
+        self.editing(async move {
+            let calendar_id = calendar.id.as_str();
+            let event_id = &self.resolved(calendar_id, event_id).await?;
+            let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+            let bootstrap = self.calendar_bootstrap(calendar_id).await?;
+            let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
+            let raw = self.stored_event(calendar_id, event_id).await?;
+            let stored: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
+            let vevent = keys.decrypt(self, &pgp, &bootstrap, &stored).await?;
+            let (_, _, invited) = super::people(&vevent, &raw, Some(&calendar.email));
+            if let Some(why) = unanswerable(&vevent, invited.is_some()) {
+                return Err(MailError::Invitation(why));
+            }
+            if invited.is_some_and(|invited| invited.answer == Some(answer)) {
+                return Ok(Answered::Already);
+            }
+            if self.context().network_monitor_service().is_os_offline() {
+                return Err(MailError::Proton(Problem::Offline));
+            }
+            let mut event = self.rsvp_event(calendar, &bootstrap, &pgp, &vevent).await?;
+            if !event.can_be_answered() {
+                return Err(MailError::Invitation(match event.progress {
+                    cal::RsvpProgress::Cancelled => "The organiser cancelled this event",
+                    _ => "Proton cannot answer this invitation now",
+                }));
+            }
+            let context = self.context();
+            let rsvp_keys = AddressKeys(self);
+            let cache = Bootstraps(calendar_id, bootstrap.clone());
+            let mail = AnswerMail { account: self, bootstrap: &bootstrap, event: &vevent };
+            let now = Zoned::now();
+            event.answer(context.session(), &pgp, &rsvp_keys, &cache, mail, &now, answer.into()).await.map_err(|error| match error {
+                RsvpAnswerError::Keys(error) => sdk(error),
+                RsvpAnswerError::Mail(error) => error,
+                RsvpAnswerError::Rsvp(error) => sdk(error),
+            })?;
+            self.read_again(calendar_id, event_id).await?;
+            Ok(Answered::Sent)
+        })
+        .await
     }
 
     /// The invitation the event `vevent` (as kept in `calendar`) is, as the SDK reads one: fetched by its UID, as from

@@ -1722,14 +1722,16 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   account. A new series with dates taken out of it is made in one ask with its `EXDATE`s, as the web's import makes
   it; a write needing more than ten occurrence edits, each its own ask, is refused (`MOST_EDITS_MADE`). Budget:
   `a_dav_write_costs_what_the_windows_own_edit_costs`, a client's change asking no more than the window's (an event
-  made or deleted 1 each; a contact made 2, changed 3, deleted 1), but for the fresh read below (an event changed 2).
-- **A client's `If-Match` is checked against Proton's copy.** First against the store, so a stale condition is refused
-  with no ask (a client retrying one costs nothing); then, for an event, its chain is read fresh by its UID in one ask
-  (`getEventByUID`, `edit::chain_raw`) and kept, and the condition checked again, as a card's is after Contacts' own
-  fresh read: a change made on another device and not yet in the store is not overwritten, and the client reads it
-  next. The window's edit and the server share no lock, so the window's own change can still land between the read
-  and the write, as two devices' changes can at Proton; the fresh read, not a shared lock, was chosen since it also
-  covers the other devices, which are the likelier case.
+  made, changed or deleted 1 each; a contact made 2, changed 3, deleted 1).
+- **A client's `If-Match` is checked against the store**, so a stale condition is refused with no ask (a client
+  retrying one costs nothing). For an event the check and the write are made under the account's edit lock
+  (`OpenAccount::editing`), which the window's own edits take too (`update_event`, `delete_event`, `move_event`, the
+  occurrence edits, an answer, a reply applied), so the window's edit and a client's cannot come between each other's
+  read and write. A change made on another device and not yet in the store can be overwritten, as it can from the
+  window, which edits what the store shows; the event loop keeps the store fresh, so the time in which it can happen is short. Reading the
+  event fresh first would cost a request more than the window's edit, which a DAV client's edit, the person's own made
+  in another app, may not. A card is checked against the store first too, then again after Contacts' own fresh read,
+  which the window's contact edit makes as well.
 - **Writes are paced per account:** at most `dav::account::WRITES` (20) a minute, made or refused; past it a write is
   answered 503 with `Retry-After` and asks nothing, so a client looping its writes (re-sending what it read back, a
   retry of a refused change) cannot spend the request guard's budget. Budget: `a_dav_client_looping_writes_is_paced`.

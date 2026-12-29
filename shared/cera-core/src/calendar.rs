@@ -139,6 +139,24 @@ pub(crate) struct KeptList {
     changed: std::sync::OnceLock<tokio::sync::watch::Sender<u64>>,
 }
 
+tokio::task_local! {
+    /// The account whose edit lock this task holds, so an edit made inside another (a DAV client's write through the
+    /// window's own edits, a change through `update_event`) does not wait on itself.
+    static EDITING: String;
+}
+
+impl OpenAccount {
+    /// `work` under the account's edit lock: each change to its events, the window's or a DAV client's, one at a time,
+    /// what it reads of the store and what it writes together. An edit already holding it goes on.
+    pub(crate) async fn editing<T>(&self, work: impl Future<Output = T>) -> T {
+        if EDITING.try_with(|holding| *holding == self.user_id).unwrap_or(false) {
+            return work.await;
+        }
+        let _held = self.edit_lock().lock().await;
+        EDITING.scope(self.user_id.clone(), work).await
+    }
+}
+
 /// One lock per calendar, held while its ranges are read and fetched (`kept_events`).
 #[derive(Default)]
 pub(crate) struct RangeLocks {

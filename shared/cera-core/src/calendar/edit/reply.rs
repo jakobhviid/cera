@@ -70,22 +70,25 @@ impl OpenAccount {
     /// Reads the message `id` as an attendee's answer to an event the person organizes, and puts the answer into the
     /// event, as the web mail app does when the organizer opens the mail. None when the message holds no answer.
     pub async fn apply_reply(&self, id: u64) -> Result<Option<Reply>, MailError> {
-        let context = self.context();
-        let (sender, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
-        let Some(attachment) = body.metadata.attachments.iter().find(|found| found.mime_type.is_calendar()).and_then(|found| found.local_id)
-        else {
-            return Ok(None);
-        };
-        // Into memory: the file is kept encrypted (`third_party/patches/0017`).
-        let ics = {
-            let mut tether = context.user_stash().connection();
-            Attachment::sync(context, attachment, &mut tether).await.map_err(sdk)?.content_data(context, &mut tether).await.map_err(sdk)?
-        };
-        let Some(read) = read_reply(&ics, sender.as_clear_text_str()) else {
-            return Ok(None);
-        };
-        let state = self.applied(&read).await?;
-        Ok(Some(Reply { title: read.title, from: read.from, answer: read.answer, state }))
+        self.editing(async move {
+            let context = self.context();
+            let (sender, body) = Message::message_body_with_sender(context, LocalMessageId::from(id)).await.map_err(sdk)?;
+            let Some(attachment) = body.metadata.attachments.iter().find(|found| found.mime_type.is_calendar()).and_then(|found| found.local_id)
+            else {
+                return Ok(None);
+            };
+            // Into memory: the file is kept encrypted (`third_party/patches/0017`).
+            let ics = {
+                let mut tether = context.user_stash().connection();
+                Attachment::sync(context, attachment, &mut tether).await.map_err(sdk)?.content_data(context, &mut tether).await.map_err(sdk)?
+            };
+            let Some(read) = read_reply(&ics, sender.as_clear_text_str()) else {
+                return Ok(None);
+            };
+            let state = self.applied(&read).await?;
+            Ok(Some(Reply { title: read.title, from: read.from, answer: read.answer, state }))
+        })
+        .await
     }
 
     async fn applied(&self, read: &Read) -> Result<ReplyState, MailError> {

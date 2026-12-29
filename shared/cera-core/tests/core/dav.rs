@@ -110,7 +110,7 @@ pub(crate) async fn serving(account: &Arc<OpenAccount>) -> (DavServer, Arc<Regis
 }
 
 /// What the fake Proton keeps of the test calendar's events: each change synced is kept as Proton keeps it and
-/// answered whole, as Proton answers, so Cera keeps it at once; an ask by UID is answered from what it keeps.
+/// answered whole, as Proton answers, so Cera keeps it at once.
 #[derive(Clone, Default)]
 pub(crate) struct Events {
     pub kept: Arc<Mutex<BTreeMap<String, Value>>>,
@@ -120,11 +120,6 @@ pub(crate) struct Events {
 
 impl Respond for Events {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
-        if request.method == wiremock::http::Method::GET {
-            let uid = request.url.query_pairs().find(|(name, _)| name == "UID").map(|(_, uid)| uid.into_owned()).unwrap_or_default();
-            let chain: Vec<Value> = self.kept.lock().expect("kept").values().filter(|event| event["UID"] == uid.as_str()).cloned().collect();
-            return ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": chain, "More": 0 }));
-        }
         let body: Value = request.body_json().expect("JSON");
         let mut responses = Vec::new();
         for (index, item) in body["Events"].as_array().cloned().unwrap_or_default().iter().enumerate() {
@@ -152,19 +147,16 @@ impl Respond for Events {
     }
 }
 
-/// The calendar's changes and its asks by UID answered by [`Events`], which also keeps `first`, the event already
-/// there.
+/// The calendar's changes answered by [`Events`], which also keeps `first`, the event already there.
 pub(crate) async fn events_kept(fake: &FakeProton, first: &Value) -> Events {
     let events = Events::default();
     events.packets.lock().expect("packets").insert("ev1".to_owned(), first["SharedKeyPacket"].clone());
-    events.kept.lock().expect("kept").insert("ev1".to_owned(), first.clone());
     Mock::given(method("PUT"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
         .respond_with(events.clone())
         .with_priority(1)
         .mount(fake.server())
         .await;
-    Mock::given(method("GET")).and(path("/api/calendar/v1/events")).respond_with(events.clone()).with_priority(1).mount(fake.server()).await;
     events
 }
 
@@ -348,10 +340,12 @@ async fn a_client_finds_reads_and_changes_the_calendar() {
     assert!(read.body.contains("SUMMARY:Planning") && read.body.contains("TRIGGER:-PT15M"), "{}", read.body);
     assert!(read.body.contains("DTSTART;TZID=Europe/Copenhagen:20261230T140000"), "{}", read.body);
 
-    // Changed with a stale ETag: refused; with its own: Proton has the change.
+    // Changed with a stale ETag: refused from the store, nothing asked; with its own: Proton has the change.
     let renamed = thunderbird_event("b1c2-thunderbird", "Planning, moved", 15);
+    let asked = fake.settled_count().await;
     let stale = client.send("PUT", &new, &[("Content-Type", "text/calendar"), ("If-Match", &etag)], &renamed).await;
     assert_eq!(stale.status, 412);
+    assert_eq!(fake.settled_count().await, asked, "a stale If-Match asked Proton");
     let current = read.header("ETag").expect("an ETag").to_owned();
     let changed = client.send("PUT", &new, &[("Content-Type", "text/calendar"), ("If-Match", &current)], &renamed).await;
     assert_eq!(changed.status, 204, "{}", changed.body);
@@ -372,15 +366,6 @@ async fn a_client_finds_reads_and_changes_the_calendar() {
     assert_eq!(refused.status, 403);
     assert!(refused.body.contains("valid-calendar-object-resource") && refused.body.contains("Guests"), "{}", refused.body);
     assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len(), syncs, "nothing sent");
-
-    // Changed at Proton from another device, not yet in the store: the client's If-Match is checked against Proton's
-    // copy, so the change there is not overwritten; read again, the client has it.
-    let current = read.header("ETag").expect("an ETag").to_owned();
-    events.kept.lock().expect("kept").get_mut("dav1").expect("kept")["ModifyTime"] = json!(9_999_999);
-    let overwrite = client.send("PUT", &new, &[("Content-Type", "text/calendar"), ("If-Match", &current)], &thunderbird_event("b1c2-thunderbird", "Overwritten", 16)).await;
-    assert_eq!(overwrite.status, 412, "{}", overwrite.body);
-    let read = client.send("GET", &new, &[], "").await;
-    assert_ne!(read.header("ETag"), Some(current.as_str()), "the store has Proton's copy now");
 
     // Deleted, and gone from the next sync.
     let current = read.header("ETag").expect("an ETag").to_owned();

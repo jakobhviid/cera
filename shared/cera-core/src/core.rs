@@ -89,6 +89,9 @@ pub struct OpenAccount {
     /// are fetched, so two windows reading the same weeks at once ask Proton once.
     calendar_list: crate::calendar::KeptList,
     range_locks: crate::calendar::RangeLocks,
+    /// Held through each change to the account's events, the window's and a DAV client's alike (`calendar::editing`):
+    /// one at a time, so a client's `If-Match` checked against the store cannot have the window's edit come between.
+    edit_lock: tokio::sync::Mutex<()>,
     /// Each calendar's keys once unlocked, and each event once decrypted, for the account's life (`calendar`).
     calendar_unlocked: crate::calendar::Unlocked,
     /// The keys of the Proton Meet meetings made or opened, for renaming them with their events (`calendar::meet`).
@@ -132,6 +135,10 @@ impl OpenAccount {
 
     pub(crate) fn calendar_list(&self) -> &crate::calendar::KeptList {
         &self.calendar_list
+    }
+
+    pub(crate) fn edit_lock(&self) -> &tokio::sync::Mutex<()> {
+        &self.edit_lock
     }
 
     pub(crate) fn range_locks(&self) -> &crate::calendar::RangeLocks {
@@ -495,6 +502,7 @@ impl Core {
             settings_lock: tokio::sync::Mutex::new(()),
             calendar_list: Default::default(),
             range_locks: Default::default(),
+            edit_lock: Default::default(),
             calendar_unlocked: Default::default(),
             meetings: Default::default(),
             bookings: Default::default(),
