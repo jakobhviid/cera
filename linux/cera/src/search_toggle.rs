@@ -1,16 +1,16 @@
 //! The search button and the field it shows, the same in the Mail, Contacts and Calendar windows (DESIGN.md, "Search",
-//! maintainer 2026-12-29): the button is always at the window's top left, at the start of the sidebar's header (as GNOME
-//! Settings places its own), and moves to the start of the next header, after the sidebar's toggle, while the sidebar is
-//! hidden or the window folds, so it never goes with the sidebar. The field slides in under the header of what is
-//! searched on demand (a revealer, so the content under it moves down and nothing else does), and no window opens with
-//! the focus in the field.
+//! maintainer 2026-12-29): the button and the sidebar's toggle are one pair, search first, fixed in the window's top left:
+//! at the start of the sidebar's header while the sidebar is in sight, at the start of the next header while it is hidden
+//! (a folded window's overlay counts as in sight), the same place on screen either way, so the pair never goes with the sidebar. The field slides in
+//! under the header of what is searched on demand (a revealer, so the content under it moves down and nothing else does),
+//! and no window opens with the focus in the field.
 //!
 //! The button is a toggle that shows pressed while the field is shown, bound to the revealer both ways: pressing it
 //! shows the field with the focus in it, pressing it again (or Escape, or a search finishing) hides it.
 //!
 //! The main menu (the ☰ button) follows the sidebar the same way, to the other end of the next header (maintainer,
-//! 2026-12-29): in the sidebar's header while the sidebar is in sight, at the end of the next header while it is hidden
-//! or the window folds, so a header never loses its menu. Both cross-fade where they go, timed with the sidebar's slide,
+//! 2026-12-29): in the sidebar's header while the sidebar is in sight, at the end of the next header while it is hidden,
+//! so a header never loses its menu. Both cross-fade where they go, timed with the sidebar's slide,
 //! and move at once where animations are off.
 
 use adw::prelude::*;
@@ -24,8 +24,8 @@ const SLIDE_MS: u32 = 150;
 const FADE_OUT_MS: u32 = 90;
 const FADE_IN_MS: u32 = 110;
 
-/// The two places the button can be in, made before the headers are filled so each is packed where it belongs: the start
-/// of the sidebar's header, and the start of the next header, after the sidebar's toggle. An empty one takes no room.
+/// The two places the pair can be in, made before the headers are filled so each is packed where it belongs: the start of
+/// the sidebar's header, and the start of the next header, before what the window creates. An empty one takes no room.
 #[derive(Clone)]
 pub struct Slots {
     pub sidebar: gtk::Box,
@@ -131,6 +131,8 @@ fn fade_in(follower: &Follower) -> adw::TimedAnimation {
 #[derive(Clone)]
 pub struct SearchToggle {
     button: gtk::ToggleButton,
+    /// The search button, then the sidebar's toggle ([`SearchToggle::pair_with`]): what moves between the two slots.
+    pair: gtk::Box,
     revealer: gtk::Revealer,
     slots: Slots,
     search: Follower,
@@ -150,8 +152,11 @@ impl SearchToggle {
             .child(bar)
             .build();
         revealer.bind_property("reveal-child", &button, "active").bidirectional().sync_create().build();
-        let search = Follower::new(&button, &slots.sidebar, &slots.next);
-        let this = Self { button, revealer, slots, search, menu: std::rc::Rc::default() };
+        // The header bar's own spacing between its buttons.
+        let pair = gtk::Box::builder().spacing(6).build();
+        pair.append(&button);
+        let search = Follower::new(&pair, &slots.sidebar, &slots.next);
+        let this = Self { button, pair, revealer, slots, search, menu: std::rc::Rc::default() };
         this.set_in_sidebar(false);
         this
     }
@@ -161,10 +166,68 @@ impl SearchToggle {
         &self.button
     }
 
-    /// Which header the button is in: the sidebar's, or the next.
+    /// Puts the sidebar's `toggle` after the search button, so the two move together and are always in sight where the
+    /// window's top left is (an invisible one, as Contacts' with no groups, takes no room).
+    pub fn pair_with(&self, toggle: &gtk::ToggleButton) {
+        self.pair.append(toggle);
+    }
+
+    /// The pair's buttons in the order they are shown: the search button, then the sidebar's toggle.
+    #[cfg(test)]
+    pub fn pair_icons(&self) -> Vec<String> {
+        let mut icons = Vec::new();
+        let mut child = self.pair.first_child();
+        while let Some(widget) = child {
+            if let Some(button) = widget.downcast_ref::<gtk::ToggleButton>() {
+                icons.push(button.icon_name().map(|name| name.to_string()).unwrap_or_default());
+            }
+            child = widget.next_sibling();
+        }
+        icons
+    }
+
+    /// The pair is the first thing at the start of its header: its slot is the first one packed in the header's start
+    /// box, so what the window creates, packed after, comes next; the search button leads the pair, the sidebar's toggle
+    /// follows, and is in sight (`toggle_in_sight`) or not.
+    #[cfg(test)]
+    pub fn pair_leads(&self, toggle_in_sight: bool) -> bool {
+        let slot = self.pair.parent().expect("the pair is in a slot");
+        // The widgets' own visible flags: the window may not be shown (`is_visible` asks the ancestors too).
+        let flag = |widget: &gtk::Widget| widget.property::<bool>("visible");
+        assert!(flag(&slot), "the slot shows");
+        let start = slot.parent().expect("the slot is in a header's start box");
+        // The header bar's own widgets (window controls, a back button) come first in the box, and show nothing here.
+        let mut first = start.first_child();
+        while first.as_ref().is_some_and(|widget| widget != &slot && (widget.is::<gtk::WindowControls>() || !flag(widget))) {
+            first = first.and_then(|widget| widget.next_sibling());
+        }
+        assert!(first.as_ref() == Some(&slot), "the slot is the first thing in the start box, not {first:?}");
+        let icons = self.pair_icons();
+        assert_eq!(icons.first().map(String::as_str), Some("system-search-symbolic"), "the search button leads: {icons:?}");
+        assert_eq!(icons.get(1).map(String::as_str), Some("sidebar-show-symbolic"), "the sidebar's toggle follows: {icons:?}");
+        let toggle = self.pair.last_child().expect("the toggle");
+        assert_eq!(flag(&toggle), toggle_in_sight, "the toggle's being in sight");
+        assert!(flag(self.pair.upcast_ref()), "the pair shows");
+        true
+    }
+
+    /// Which header the pair is in: the sidebar's, or the next.
     #[cfg(test)]
     pub fn in_sidebar(&self) -> bool {
         self.search.in_sidebar()
+    }
+
+    /// The tooltip of the widget packed right after the pair's slot in its header: what the window creates.
+    #[cfg(test)]
+    pub fn after_pair_tooltip(&self) -> Option<String> {
+        let mut next = self.pair.parent()?.next_sibling();
+        while let Some(widget) = next {
+            if widget.property::<bool>("visible") {
+                return widget.tooltip_text().map(|tip| tip.to_string());
+            }
+            next = widget.next_sibling();
+        }
+        None
     }
 
     /// Makes `menu` (the main menu's button) follow the sidebar with the search button: at the end of the sidebar's

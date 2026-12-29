@@ -48,9 +48,9 @@ fn left(widget: &gtk::Widget, header: &gtk::Widget) -> f64 {
     widget.compute_point(header, &gtk::graphene::Point::new(0.0, 0.0)).map_or(f64::NAN, |point| f64::from(point.x()))
 }
 
-/// With the sidebar hidden the header reads, start to end: the sidebar's toggle, search, New Event, the linked previous,
-/// Today and next, the title, the views' toggle group, the main menu. With the sidebar in sight the search and the menu
-/// are in the sidebar's header and not in this one.
+/// With the sidebar hidden the header reads, start to end: search and the sidebar's toggle, New Event, the linked
+/// previous, Today and next, the title, the views' toggle group, the main menu. With the sidebar in sight the pair and
+/// the menu are in the sidebar's header and not in this one.
 #[test]
 fn the_header_reads_from_the_sidebar_toggle_to_the_menu() {
     crate::gtk_test::run("the_header_reads_from_the_sidebar_toggle_to_the_menu", || {
@@ -62,17 +62,20 @@ fn the_header_reads_from_the_sidebar_toggle_to_the_menu() {
         inner.split.set_show_sidebar(true);
         spin();
         assert!(button_with(&header, "system-search-symbolic").is_none(), "the search button is in the sidebar's header");
+        assert!(button_with(&header, "sidebar-show-symbolic").is_none(), "and the sidebar's toggle after it, a pair");
         assert!(button_with(&header, "open-menu-symbolic").is_none(), "and the main menu");
         assert!(button_with(&header, "list-add-symbolic").is_some(), "New Event stays in this header");
 
         inner.split.set_show_sidebar(false);
         spin();
         // The layout comes with the frame clock: wait for the moved button to have its place.
+        let at = |icon: &str| left(&button_with(&header, icon).unwrap_or_else(|| panic!("{icon} is in the header")), &header);
+        // The pair moves as one box, whose buttons keep their old places until it is laid out again: wait for New Event to
+        // have been moved after it.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while button_with(&header, "system-search-symbolic").is_none_or(|search| search.width() == 0) && std::time::Instant::now() < until {
+        while button_with(&header, "system-search-symbolic").is_none_or(|search| search.width() == 0 || at("list-add-symbolic") <= at("system-search-symbolic")) && std::time::Instant::now() < until {
             spin();
         }
-        let at = |icon: &str| left(&button_with(&header, icon).unwrap_or_else(|| panic!("{icon} is in the header")), &header);
         let sidebar = at("sidebar-show-symbolic");
         let search = at("system-search-symbolic");
         let add = at("list-add-symbolic");
@@ -82,8 +85,8 @@ fn the_header_reads_from_the_sidebar_toggle_to_the_menu() {
         let views = left(inner.toggle.upcast_ref(), &header);
         let menu = at("open-menu-symbolic");
         assert!(
-            sidebar < search && search < add && add < previous && previous < next,
-            "the start: toggle, search, New Event, previous, next ({sidebar} {search} {add} {previous} {next})"
+            search < sidebar && sidebar < add && add < previous && previous < next,
+            "the start: search, toggle, New Event, previous, next ({search} {sidebar} {add} {previous} {next})"
         );
         assert!(next < title && title < views && views < menu, "then the title, the views and the menu");
         window.window().destroy();

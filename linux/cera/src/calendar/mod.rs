@@ -534,8 +534,8 @@ impl CalendarWindow {
                 button.set_popover(Some(&popover));
             });
         }
-        // The search button's two places: the start of this header, the window's top left, and the start of the content's
-        // header while the sidebar is hidden or folded (`search`).
+        // The pair of the search button and the sidebar's toggle has two places: the start of this header, the window's top
+        // left, and the start of the content's header while the sidebar is hidden (`search`).
         let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_show_title(false);
@@ -575,11 +575,10 @@ impl CalendarWindow {
             inner.split.connect_collapsed_notify(move |_| this.place_sidebar_as_kept());
             self.place_sidebar_as_kept();
         }
-        // The header, start to end (DESIGN.md, "The Calendar window"): the sidebar's toggle, the search button while the
-        // sidebar is hidden (`slots`), New Event (what the header's window creates sits at its start), the linked
-        // previous, Today and next; the period, in full where there is room and in steps where there is not; the views'
+        // The header, start to end (DESIGN.md, "The Calendar window"): the search button and the sidebar's toggle, a pair
+        // in the window's top left that is here while the sidebar is hidden (`slots`), New Event (what the header's
+        // window creates sits at its start), the linked previous, Today and next; the period, in full where there is room and in steps where there is not; the views'
         // toggle group and the main menu while the sidebar is hidden.
-        inner.header.pack_start(&show_sidebar);
         inner.header.pack_start(&slots.next);
         quick::attach(self);
         let today_button = gtk::Button::builder()
@@ -623,7 +622,7 @@ impl CalendarWindow {
                 weak.upgrade().map(|inner| inner.accounts.borrow().iter().map(|calendars| Arc::clone(&calendars.open)).collect()).unwrap_or_default()
             });
         }
-        search::attach(self, slots, &menu_button);
+        search::attach(self, slots, &menu_button, &show_sidebar);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
         inner.host.add_overlay(&inner.ghost_layer);

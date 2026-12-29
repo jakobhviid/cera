@@ -958,6 +958,11 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   where the full bar overflowed the pane at the default width and cut off the close button; fixed 2026-12-29,
   `header_fit.rs`, `review/cera/kde-reading-header-fits.png`); the head's account name is shortened in its middle
   like the sender's, never pushing the date out. At most 500sp the main four move to a bottom bar. Previews in a dialog; links' hover in a tooltip.
+  **The header bar shows its three groups** (maintainer, 2026-12-29), the settled order (Reply; Archive, Trash; Move to,
+  Label As, Snooze) as GNOME's own apps space groups in a header bar: flat buttons, close together within a group, a
+  wider gap between the groups, no linked boxes. The gap stays when Move to, Label As and Snooze leave the bar, so Reply
+  and the pair after it are still two groups. In a pane narrower than 440 pixels (a folded window) the gaps close, the bar
+  having no room for them (`header_fit.rs`).
 - **On the Mac:** the toolbar's three groups in the header bar's own order (Reply, Reply All, Forward; Archive,
   Trash; Move To, Label As, Snooze), so the main actions come alike on both for a person who uses both (the
   maintainer, 2026-12-29; `docs/design/mac-process-model.md`, decision 7, until confirmed), customizable, with Move to
@@ -1062,14 +1067,17 @@ or list.
 - **On GNOME, search is seen through a button, and the field shows on demand (maintainer, 2026-12-29: "the search bar
   here is out of place, it's fine, but should not be constantly visible", for Calendar, then "same in contacts and same
   in mail").** Every window has a **search button** (`system-search-symbolic`, a flat toggle that shows pressed while
-  the field is open, its key in the tooltip) that is always visible, **in one place: the window's top-left corner, at
-  the start of the sidebar's header**, where the header is empty today, as GNOME Settings puts its search button
-  (search at the sidebar header's start, the menu at its end); the maintainer: "it seems blank now and somehow seems
-  like the gnome thing to do". It goes with the window's top left, never with the sidebar: while the sidebar is
-  hidden (F9) or the window folds so it overlays, the button is at the start of the next header, just after the
-  sidebar's toggle (Mail: before New Message; Calendar: before Today; Contacts: before New Contact; and in Contacts
-  with no groups, where there is no sidebar, the same). In a window folded to the reading page the list's header is
-  not on screen, and neither is the button, as the sidebar's toggle is not. Pressing it, or the window's key,
+  the field is open, its key in the tooltip) that is always visible, **and after it the sidebar's toggle
+  (`sidebar-show-symbolic`, always shown too): one pair, fixed in the window's top-left corner** (settled 2026-12-29,
+  the same in Mail, Calendar and Contacts): at the start of the sidebar's header while the sidebar is in sight, as
+  GNOME Settings puts its search button (search at the sidebar header's start, the menu at its end), and at the start
+  of the next header while the sidebar is hidden (F9), also in a folded window while the sidebar is away; a folded
+  window's sidebar, opened over the list, has the pair in its header, so the pair is at the same place on screen
+  either way and never goes with the sidebar (one `search_toggle` follower moves both together).
+  **What the window creates** (Mail's New Message, Calendar's New Event, Contacts' New Contact) is the first thing of
+  the content's own header, right after the pair when the pair is there, in both states. Contacts with no groups, where
+  there is no sidebar and so no toggle, has the search button alone at the list header's start. In a window folded to
+  the reading page the list's header is not on screen, and neither is the pair. Pressing the button, or the window's key,
   **shows the field** under the header of **what is searched**, in a revealer that slides down and pushes the list or
   the grid down (the headers' buttons and titles stay where they were, and the first row and the all-day row are never
   covered): the list pane's width with the pane's margins in Mail and Contacts, centred over the grid with its width
@@ -1082,22 +1090,22 @@ or list.
   "Search Mail" ("Add words" beside chips); the tokens as chips before the words; the suggestions in a popover under
   the field that leaves the focus in it, drawn by Go To's own list; the scope as an `AdwToggleGroup` over the results.
   Go To's message mode (Search Mail from Calendar and Contacts) keeps its field always shown, as a dialog's own.
-- **The main menu follows the sidebar too, and a window's create sits at the start of the header showing what it
-  creates (maintainer, 2026-12-29).** The ☰ main menu is at the end of the sidebar's header while the sidebar is in
-  sight, as Settings has it. While the sidebar is hidden (F9) or the window folds, the header's two buttons move to
-  the next header on the same sides: search to its **start**, just after the sidebar's toggle, the ☰ menu to its
-  **end**, the rightmost control, so that header never loses its menu: Contacts `[toggle] [search] [+] Contacts (443)
-  [☰]`, Mail `[toggle] [search] [compose] Inbox [sort] [☰]`, Calendar `[toggle] [search] [+] [‹ Today ›] period
-  [Day Week Month Year] [☰]`. The buttons **cross-fade** to their new place, out of the sidebar's header as it closes
-  and in at the new place (about 90 ms out, 110 ms in, timed with the sidebar's slide), and the other way when it opens;
-  with the system's animations off (`gtk-enable-animations`) they move at once, and the window's first drawing never
-  animates. **What a window creates** (New Message, New Event, New Contact) is a button at the **start** of the header
-  of the pane it creates in, after the search button, never at the end among the view controls. The sidebar's shown or
-  hidden state is kept per window in `windows.json` (Mail, Calendar and Contacts alike), as the person left it; the
-  window's own hiding of it when folded is not kept.
+- **The main menu follows the sidebar too (maintainer, 2026-12-29).** The ☰ main menu is at the end of the sidebar's
+  header while the sidebar is in sight, as Settings has it, and at the **end** of the next header while the sidebar is
+  hidden (F9), also in a folded window while the sidebar is away, the rightmost control, so that header never loses its menu. With the sidebar open
+  the headers read, left to right, `[search] [toggle] ··· [☰]` over the content's `[+] Contacts (443) …`; closed,
+  Contacts `[search] [toggle] [+] Contacts (443) [☰]`, Mail `[search] [toggle] [compose] Inbox [sort] [☰]`, Calendar
+  `[search] [toggle] [+] [‹ Today ›] period [Day Week Month Year] [☰]`. The pair and the menu **cross-fade** to their
+  new place, out of the sidebar's header as it closes and in at the new place (about 90 ms out, 110 ms in, timed with
+  the sidebar's slide), and the other way when it opens; with the system's animations off (`gtk-enable-animations`)
+  they move at once, and the window's first drawing never animates. The sidebar's shown or hidden state is kept per
+  window in `windows.json` (Mail, Calendar and Contacts alike), as the person left it; the window's own hiding of it
+  when folded is not kept.
 - **On the Mac:** Mail's permanent toolbar search field, with its suggestions and tokens under it and Mail's scope
-  bar over the results; Calendar.app's and Contacts.app's fields in the same place. The Mac keeps its toolbar field,
-  as Apple's three apps show it, unless the Mac's section says otherwise: the maintainer's 2026-12-29 rule is GNOME's.
+  bar over the results; Calendar.app's and Contacts.app's fields in the same place. The Mac keeps search at the
+  toolbar's trailing end, as Apple's three apps show it, and its sidebar button fixed where the system puts it; the
+  GNOME pair of search and the sidebar's toggle in the window's top-left corner is not built there (maintainer,
+  2026-12-29).
 
 ## The composer
 
@@ -1372,9 +1380,10 @@ dragging mail in.
   in the browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on
   GNOME: Show Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own), Import… (for one the
   person may write to), Export… (for one of the person's own or shared with them) and Delete Calendar….
-- **Header (GNOME, maintainer, 2026-12-29):** at the **start** the sidebar's toggle, the search button while the
-  sidebar is hidden, **New Event** (a "+", tooltip "New Event (Ctrl+N)": what the window creates sits at the start,
-  the rule under "Search"), and ‹ Today › as **one linked control** (previous, Today, next); in the **centre** the
+- **Header (GNOME, maintainer, 2026-12-29):** at the **start** the search button and the sidebar's toggle, the pair
+  of the window's top-left corner (here while the sidebar is hidden, in the sidebar's header otherwise, a folded window's overlay included: the
+  rule under "Search"), then **New Event** (a "+", tooltip "New Event (Ctrl+N)": what the window creates is the
+  content header's first thing, the rule under "Search"), and ‹ Today › as **one linked control** (previous, Today, next); in the **centre** the
   period's title, **in full** where there is room ("December 2026", "Week 53 · 28 Dec to 3 Jan 2027", "Tuesday 29
   December") and never cut by the view switcher; at the **end** Day, Week, Month, Year as a toggle group, then the
   ☰ main menu while the sidebar is hidden (the window's close button after it, the desktop's). **The title shortens
@@ -1386,9 +1395,10 @@ dragging mail in.
   Invitations with a count while any wait (the sidebar's row). **Against GNOME Calendar** (its source read, 2026-12-29):
   it puts the sidebar toggle and a sync indicator at the content header's start, the date as a button in the middle,
   ☰ and search at its end, the sidebar's header empty, and ‹ › Today and the view switcher with Add Event in a bottom
-  bar. Cera matches the date in the middle and the sidebar toggle at the start; it differs on purpose: search at the
-  sidebar's corner as Settings has it, New Event at the header's start (the create rule), the stepping controls and the
-  views in the header on a desktop-width window, the bottom bar kept for narrow widths.
+  bar. Cera matches the date in the middle; it differs on purpose: search and the sidebar's toggle as a pair in the
+  window's top-left corner, as Settings has its search (the toggle always shown, in the sidebar's header while that is
+  open), New Event at the content header's start (the create rule), the stepping controls and the views in the header
+  on a desktop-width window, the bottom bar kept for narrow widths.
 - **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
@@ -1498,8 +1508,8 @@ dragging mail in.
 
 - **Search, built on GNOME (2026-12-27; a button and a field on demand 2026-12-29):** a search button (`system-search-symbolic`,
   tooltip "Search Events (Ctrl+F)", a toggle shown pressed while the field is open) is always at the window's top
-  left, the start of the sidebar's header (the start of the content's header, after the sidebar's toggle, while the
-  sidebar is hidden or folded); it shows the field under the content's header (a revealer, the field centred and
+  left, the start of the sidebar's header, before the sidebar's toggle (the start of the content's header, in the same
+  place, while the sidebar is hidden); it shows the field under the content's header (a revealer, the field centred and
   capped at 560 pixels, pushing the grid down), with the focus in it. Ctrl+F and Go To's "Search Events" do the same.
   The maintainer, 2026-12-29: "the search bar here is out of place, it's fine, but should not be constantly visible."
   The window never opens with the focus in the field: the grid takes it. A field holding words stays shown; Escape
@@ -1841,7 +1851,7 @@ actions on each detail; a short history from the mail and calendar Cera holds, n
 
 **Layout:** groups sidebar, list, card. **The list's edge is dragged as Mail's is** (the same handle, `divider.rs`): the
 list is 320 wide until the person drags it, 260 to 480, and never so wide that the card keeps under 380; in a window too
-small for both the list holds 260. **The groups hide and show with F9**, the toggle in the list's header and Go To's
+small for both the list holds 260. **The groups hide and show with F9**, the toggle after the search button (the pair of the window's top-left corner) and Go To's
 Hide Sidebar and Show Sidebar (only while there is a sidebar); a hidden sidebar stays hidden when the groups come again
 (a second account, a first group) and across runs. Both are kept in `windows.json` with the window's size
 (`cera_core::windows::Layout`), one for the window, not per place; a window made narrow, where the groups overlay and
@@ -1919,7 +1929,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   (Ctrl+F) finds every word typed in a name or an address, Danish letters typed plainly. The main menu chooses Sort by
   First Name or Surname and Write Names as First Last or Last, First (kept for the window's life). It sits at the end
   of the Groups sidebar's header, as in Mail and Calendar, which shows no title (maintainer, 2026-12-28); the list pane's
-  header keeps the sidebar toggle and Add. The list pane's header reads "Contacts (N)", or "Contacts (shown of total)"
+  header keeps Add as its first thing, after the search button and the sidebar's toggle when the groups are hidden. The list pane's header reads "Contacts (N)", or "Contacts (shown of total)"
   while a search or group narrows the list (maintainer, 2026-12-28). **With no sidebar** (one account and no groups) the
   list pane's header also holds the main menu at its end, as it does whenever the groups are hidden or overlay. The sidebar (F9) shows with two accounts or more, or when any
   has a group: All Contacts, then each account's groups with their

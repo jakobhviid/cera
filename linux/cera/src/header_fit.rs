@@ -13,8 +13,12 @@ const LEAST: i32 = 360;
 
 /// `child`, whose top bar is `header`, in a bin that hides `optional` (buttons packed in `header`, each also reachable
 /// another way, as from the pane's menu) while the bin is narrower than the whole bar.
-pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>) -> adw::BreakpointBin {
-    fit_by(header, optional, child, LEAST, 0, false)
+///
+/// The bar's buttons are in `groups`, each with a gap before it: in a pane narrower than `close_below` pixels (the
+/// optional buttons gone by then) the gaps close, as the bar has no room for them. One breakpoint at a time applies in
+/// a bin, so that one hides the optional buttons too. No `groups`: no gaps to close.
+pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, groups: &[gtk::Box], close_below: f64) -> adw::BreakpointBin {
+    fit_by(header, optional, child, LEAST, 0, false, groups, close_below as i32)
 }
 
 /// The least width of a message's card in the reading pane.
@@ -26,18 +30,27 @@ const NAME_ROOM: i32 = 150;
 /// A message's `head` in a bin that hides `optional` (its answer buttons, also in the head's menu) while the head
 /// is narrower than it is with them, and a name's room beside them: measured as the pane's header is.
 pub fn fit_head(head: &impl IsA<gtk::Widget>, optional: &gtk::Box) -> adw::BreakpointBin {
-    fit_by(head, optional, head, LEAST_CARD, NAME_ROOM, true)
+    fit_by(head, optional, head, LEAST_CARD, NAME_ROOM, true, &[], 0)
 }
 
 /// `child` in a bin that hides `optional` while the bin is narrower than `measured`'s least width with `optional`
 /// shown, and `room` pixels more; `tall` makes the bin as high as `measured` is (a head, among other things in a
 /// column), not the one pixel its request starts with (a pane that fills its window needs no more).
-fn fit_by(measured: &impl IsA<gtk::Widget>, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, least_pane: i32, room: i32, tall: bool) -> adw::BreakpointBin {
+#[allow(clippy::too_many_arguments)]
+fn fit_by(measured: &impl IsA<gtk::Widget>, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, least_pane: i32, room: i32, tall: bool, groups: &[gtk::Box], close_below: i32) -> adw::BreakpointBin {
     let bin = adw::BreakpointBin::builder().width_request(least_pane).height_request(1).child(child).build();
     // Never applied until measured, in its window.
     let narrow = adw::Breakpoint::new(condition(0));
     narrow.add_setter(optional, "visible", Some(&false.to_value()));
     bin.add_breakpoint(narrow.clone());
+    if !groups.is_empty() {
+        let tight = adw::Breakpoint::new(condition(close_below));
+        tight.add_setter(optional, "visible", Some(&false.to_value()));
+        for group in groups {
+            tight.add_setter(group, "margin-start", Some(&0i32.to_value()));
+        }
+        bin.add_breakpoint(tight);
+    }
     // Measured whenever it is shown with every button, as a window's buttons can change between showings (the
     // bar reaching the window's corner or not, the desktop's layout), and when what holds the buttons is shown (a
     // message's head is measured folded, its buttons not there yet).
@@ -108,7 +121,7 @@ mod tests {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(&gtk::Label::new(Some("body"))));
-        let window = adw::Window::builder().default_width(width).default_height(400).content(&fit(&header, &optional, &toolbar)).build();
+        let window = adw::Window::builder().default_width(width).default_height(400).content(&fit(&header, &optional, &toolbar, &[], 0.0)).build();
         window.present();
         spin(Duration::from_millis(300));
         (window, header, optional)
@@ -129,6 +142,34 @@ mod tests {
             let (least, _, _, _) = header.measure(gtk::Orientation::Horizontal, -1);
             assert!(least <= narrow.width(), "the bar fits its pane: {least} in {}", narrow.width());
             narrow.close();
+        });
+    }
+
+    /// The gaps between a bar's groups are there while the pane has room for them, and close in a pane too narrow.
+    #[test]
+    fn the_gaps_between_groups_close_in_a_pane_too_narrow_for_them() {
+        crate::gtk_test::run("the_gaps_between_groups_close_in_a_pane_too_narrow_for_them", || {
+            let gaps = |width: i32| {
+                let header = adw::HeaderBar::new();
+                let group = || gtk::Box::builder().margin_start(16).build();
+                let (first, optional) = (group(), group());
+                first.append(&gtk::Button::from_icon_name("user-trash-symbolic"));
+                optional.append(&gtk::Button::from_icon_name("folder-symbolic"));
+                header.pack_start(&first);
+                header.pack_start(&optional);
+                let toolbar = adw::ToolbarView::new();
+                toolbar.add_top_bar(&header);
+                toolbar.set_content(Some(&gtk::Label::new(Some("body"))));
+                let window = adw::Window::builder().default_width(width).default_height(300).content(&fit(&header, &optional, &toolbar, &[first.clone(), optional.clone()], 440.0)).build();
+                window.present();
+                spin(Duration::from_millis(300));
+                let seen = (first.margin_start(), optional.is_visible());
+                window.close();
+                seen
+            };
+            assert_eq!(gaps(900), (16, true), "room: the gaps stay and every button shows");
+            let (gap, optional_shown) = gaps(400);
+            assert_eq!((gap, optional_shown), (0, false), "too narrow: the gaps close, the optional buttons are gone");
         });
     }
 

@@ -61,7 +61,7 @@ fn state() -> Option<Rc<State>> {
 
 /// The search button in the header and the field it shows under it (DESIGN.md, "Search"), for `window`. The grid gives
 /// its place to the finds while the field holds words, and back when it is empty.
-pub fn attach(window: &CalendarWindow, slots: Slots, menu: &gtk::MenuButton) {
+pub fn attach(window: &CalendarWindow, slots: Slots, menu: &gtk::MenuButton, sidebar_toggle: &gtk::ToggleButton) {
     let inner = window.inner();
     let entry = gtk::SearchEntry::builder().placeholder_text("Search events by title, place or notes").hexpand(true).build();
     entry.set_tooltip_text(Some("Search Events (Ctrl+F)"));
@@ -69,16 +69,17 @@ pub fn attach(window: &CalendarWindow, slots: Slots, menu: &gtk::MenuButton) {
     let clamp = adw::Clamp::builder().maximum_size(560).child(&entry).build();
     let bar = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
     bar.append(&clamp);
-    // The button is at the window's top left, the start of the sidebar's header, and moves to the start of the content's
-    // header while the sidebar is hidden or folded; the field slides in under the content's header and pushes the grid
+    // The button, with the sidebar's toggle after it, is at the window's top left, the start of the sidebar's header, and
+    // moves to the start of the content's header while the sidebar is hidden; the field slides in under the content's header and pushes the grid
     // down, nothing else moving.
     let toggle = SearchToggle::new(&crate::tooltips::calendar("find-events", "Search Events"), &bar, slots);
+    toggle.pair_with(sidebar_toggle);
     inner.content.add_top_bar(toggle.revealer());
     toggle.follow_menu(menu, true);
     {
         let sync = {
             let toggle = toggle.clone();
-            move |split: &adw::OverlaySplitView| toggle.set_in_sidebar(split.shows_sidebar() && !split.is_collapsed())
+            move |split: &adw::OverlaySplitView| toggle.set_in_sidebar(split.shows_sidebar())
         };
         sync(&inner.split);
         inner.split.connect_show_sidebar_notify(sync.clone());
@@ -419,14 +420,21 @@ mod tests {
             inner.split.set_show_sidebar(true);
             inner.split.set_collapsed(false);
             assert!(state.toggle.in_sidebar() && state.toggle.menu_in_sidebar(), "at the top left, the start of the sidebar's header, while the sidebar shows, and its menu at the end");
+            assert!(state.toggle.pair_leads(true), "search, then the sidebar's toggle, first in the sidebar's header");
             inner.split.set_show_sidebar(false);
             assert!(!state.toggle.in_sidebar() && state.toggle.button().is_ancestor(&inner.header), "the sidebar hidden (F9): the start of the next header");
+            assert!(state.toggle.pair_leads(true), "the same pair, first in the next header");
+            assert!(state.toggle.after_pair_tooltip().is_some_and(|tip| tip.starts_with("New Event")), "New Event is the next thing, the content header's own first");
             assert!(!state.toggle.menu_in_sidebar(), "and its menu at the next header's end");
-            inner.split.set_show_sidebar(true);
             inner.split.set_collapsed(true);
             assert!(!state.toggle.in_sidebar() && state.toggle.button().is_ancestor(&inner.header), "folded: the start of the next header");
+            assert!(state.toggle.pair_leads(true), "folded: the toggle is in sight to bring the sidebar over the grid");
             assert!(!state.toggle.menu_in_sidebar(), "folded: the menu at the next header's end");
+            inner.split.set_show_sidebar(true);
+            assert!(state.toggle.in_sidebar() && state.toggle.menu_in_sidebar() && state.toggle.pair_leads(true), "folded, the sidebar over the grid: the pair and the menu in its header, the same corner");
+            inner.split.set_show_sidebar(false);
             inner.split.set_collapsed(false);
+            inner.split.set_show_sidebar(true);
             assert!(state.toggle.in_sidebar() && state.toggle.menu_in_sidebar());
             assert_eq!(state.toggle.button().tooltip_text().as_deref(), Some("Search Events (Ctrl+F)"));
             assert!(!state.toggle.is_shown() && !state.toggle.button().is_active(), "no field at the start");

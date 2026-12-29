@@ -209,6 +209,12 @@ const TEXT_KEYS: [&str; 16] = [
 ];
 
 /// The Mail window's areas, in the order Tab goes through them (`areas`): the sidebar (0), the list and the message.
+/// The reading header's groups of buttons: the space between the buttons of one group, and the extra space before a
+/// group, on top of the header bar's own 6 pixels between its children.
+const GROUP_BUTTONS: i32 = 0;
+const GROUP_GAP: i32 = 16;
+/// The pane width below which the gaps close, since the bar has no room for them (a folded window, 360 to 440 wide).
+const GROUP_GAP_LEAST_PANE: f64 = 440.0;
 const LIST_AREA: usize = 1;
 const MESSAGE_AREA: usize = 2;
 
@@ -2518,8 +2524,9 @@ impl MailWindow {
             .primary(true)
             .tooltip_text("Main Menu")
             .build();
-        // The search button's two places: the start of this header, the window's top left, and the start of the list's
-        // header while the places are hidden or overlay (DESIGN.md, "Search"); the main menu's, the same at the ends.
+        // The pair of the search button and the places' toggle has two places: the start of this header, the window's top
+        // left, and the start of the list's header while the places are hidden (DESIGN.md, "Search"); the main
+        // menu's, the same at the ends.
         let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.pack_start(&slots.sidebar);
@@ -2533,9 +2540,9 @@ impl MailWindow {
 
         let title = adw::WindowTitle::new("", "");
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
-        // The places, when they overlay.
+        // The places' toggle, always in sight, in the pair with the search button (`search_toggle.pair_with`).
         let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text(crate::tooltips::mail("show-sidebar", "Show Mailboxes")).build();
-        content_header.pack_start(&show_places);
+        // What the window creates is the first thing of this header's own, after the pair.
         content_header.pack_start(&slots.next);
         let compose = gtk::Button::builder()
             .icon_name("list-add-symbolic")
@@ -2623,6 +2630,7 @@ impl MailWindow {
         // "Search").
         let search_toggle = SearchToggle::new(&crate::tooltips::mail("search-messages", "Search Mail"), field.widget(), slots);
         field.attach_toggle(search_toggle.clone());
+        search_toggle.pair_with(&show_places);
         search_toggle.follow_menu(&menu_button, true);
         content_header.pack_end(updating.widget());
         crate::refresh::show_in(&updating);
@@ -2669,8 +2677,12 @@ impl MailWindow {
         reading_header.pack_start(&reply);
         // The conversation's commands (DESIGN.md, "The conversation", on GNOME): Archive and Trash, the rest in the
         // menu, as are Move to… and Label As…; Reply before them. Move to…, Label As… and Snooze… are buttons too while
-        // the pane has room for them (`header_fit`), since the menu has them as well.
-        let optional = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        // the pane has room for them (`header_fit`), since the menu has them as well. The three groups of the settled
+        // order (Reply; Archive, Trash; Move to, Label As, Snooze) are told apart as GNOME's apps tell groups apart in a
+        // header bar: flat buttons close together, a wider gap between the groups, no linked boxes.
+        let group = || gtk::Box::builder().spacing(GROUP_BUTTONS).margin_start(GROUP_GAP).build();
+        let triage = group();
+        let optional = group();
         for (icon, command, title, action, optional) in [
             ("cera-archive-symbolic", "archive", "Archive", "win.archive", None),
             ("user-trash-symbolic", "trash", "Move to Trash", "win.trash", None),
@@ -2680,11 +2692,10 @@ impl MailWindow {
         ] {
             let tip = crate::tooltips::mail(command, title);
             let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).action_name(action).build();
-            match optional {
-                Some(optional) => optional.append(&button),
-                None => reading_header.pack_start(&button),
-            }
+            button.add_css_class("flat");
+            optional.unwrap_or(&triage).append(&button);
         }
+        reading_header.pack_start(&triage);
         reading_header.pack_start(&optional);
         let reading_menu = gio::Menu::new();
         self.fill_triage_menu(&reading_menu, &[], false);
@@ -2721,7 +2732,8 @@ impl MailWindow {
         }
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
-        let fitted = crate::header_fit::fit(&reading_header, &optional, &reading_toolbar);
+        // In a pane too narrow for the groups' gaps they close, the buttons keeping their order.
+        let fitted = crate::header_fit::fit(&reading_header, &optional, &reading_toolbar, &[triage.clone(), optional.clone()], GROUP_GAP_LEAST_PANE);
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&fitted).build();
         self.reading.replace(Some(Reading {
             toolbar: reading_toolbar,
@@ -2744,19 +2756,15 @@ impl MailWindow {
             .sidebar_width_fraction(0.22)
             .build();
         overlay.bind_property("show-sidebar", &show_places, "active").bidirectional().sync_create().build();
-        // The toggle shows where the places overlay, and where the person hid them: the way back is in sight (as in
-        // Calendar and Contacts), besides F9.
+        // The pair of the search button and the toggle stays at the window's top left: in the places' header while they
+        // are in sight (a folded window's overlay too), at the start of the list's header while they are hidden.
         {
-            let sync = |overlay: &adw::OverlaySplitView, toggle: &gtk::ToggleButton, search: &SearchToggle| {
-                toggle.set_visible(overlay.is_collapsed() || !overlay.shows_sidebar());
-                // The search button stays at the window's top left: with the places, or after their toggle.
-                search.set_in_sidebar(overlay.shows_sidebar() && !overlay.is_collapsed());
-            };
-            sync(&overlay, &show_places, &search_toggle);
-            let (toggle, search) = (show_places.clone(), search_toggle.clone());
-            overlay.connect_collapsed_notify(move |overlay| sync(overlay, &toggle, &search));
-            let (toggle, search) = (show_places.clone(), search_toggle.clone());
-            overlay.connect_show_sidebar_notify(move |overlay| sync(overlay, &toggle, &search));
+            let sync = |overlay: &adw::OverlaySplitView, search: &SearchToggle| search.set_in_sidebar(overlay.shows_sidebar());
+            sync(&overlay, &search_toggle);
+            let search = search_toggle.clone();
+            overlay.connect_collapsed_notify(move |overlay| sync(overlay, &search));
+            let search = search_toggle.clone();
+            overlay.connect_show_sidebar_notify(move |overlay| sync(overlay, &search));
         }
         self.overlay.replace(Some(overlay.clone()));
         self.keep_sidebar_of(&overlay);
@@ -3034,8 +3042,8 @@ mod tests {
         });
     }
 
-    /// The search button is at the window's top left: with the places while they show, after their toggle while they
-    /// are hidden or overlay; and the field it shows is hidden at the start.
+    /// The search button and the places' toggle, a pair, are at the window's top left: in the places' header while they
+    /// show, at the start of the list's header while they are hidden; and the field it shows is hidden at the start.
     #[test]
     fn the_search_button_stays_at_the_top_left_with_or_without_the_places() {
         crate::gtk_test::run("the_search_button_stays_at_the_top_left_with_or_without_the_places", || {
@@ -3048,13 +3056,20 @@ mod tests {
             overlay.set_collapsed(false);
             overlay.set_show_sidebar(true);
             assert!(content.search.in_sidebar() && content.search.menu_in_sidebar(), "with the places in sight: the start of their header, the menu at its end");
+            assert!(content.search.pair_leads(true), "search, then the places' toggle, first in the places' header");
             overlay.set_show_sidebar(false);
-            assert!(!content.search.in_sidebar(), "the places hidden (F9): after the places' toggle in the list's header");
+            assert!(!content.search.in_sidebar(), "the places hidden (F9): the pair at the start of the list's header");
             assert!(!content.search.menu_in_sidebar(), "and the menu at the end of the list's header");
-            overlay.set_show_sidebar(true);
+            assert!(content.search.pair_leads(true), "the same pair, the toggle in sight, first in the list's header");
+            assert!(content.search.after_pair_tooltip().is_some_and(|tip| tip.starts_with("New Message")), "New Message is the next thing, the list header's own first");
             overlay.set_collapsed(true);
-            assert!(!content.search.in_sidebar() && !content.search.menu_in_sidebar(), "folded: both in the list's header");
+            overlay.set_show_sidebar(true);
+            assert!(content.search.in_sidebar() && content.search.menu_in_sidebar() && content.search.pair_leads(true), "folded with the places over the list: the pair and the menu in their header, the same corner");
+            overlay.set_show_sidebar(false);
+            assert!(!content.search.in_sidebar() && !content.search.menu_in_sidebar(), "folded, the places away: both in the list's header");
+            assert!(content.search.pair_leads(true), "folded: the toggle is in sight, to bring the places over the list");
             overlay.set_collapsed(false);
+            overlay.set_show_sidebar(true);
             assert!(content.search.in_sidebar() && content.search.menu_in_sidebar());
             assert!(content.search.button().tooltip_text().is_some_and(|tip| tip.starts_with("Search Mail (")));
             let shown = content.search.revealer().reveals_child();

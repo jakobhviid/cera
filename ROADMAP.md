@@ -208,23 +208,13 @@ maintainer says; each with where it is and how it shows):
   offers them for the kind (`CalendarInfo::changeable`; DESIGN.md, "Get Info / Calendar Settings"). Left: "Show
   others when I'm busy", which the web calendar offers only on a plan with busy slots, waits for Cera to read the
   plan's entitlements.
-- **The headers' top-left: one shape for all three windows (settled by the maintainer, 2026-12-29).** Today the
-  sidebar's toggle and the search button change places as the sidebar opens and closes, the toggle comes before what
-  the window creates (Calendar's +, Contacts' +), and Mail has no toggle at all while its places are in view (only F9
-  and Go To hide them; `linux/cera/src/mail_window.rs`, `show_places`, visible only when
-  `is_collapsed() || !shows_sidebar()`), while Calendar and Contacts always show theirs (maintainer's reports). The
-  settled shape on GNOME, alike in Mail, Calendar and Contacts: **search, then the sidebar's toggle, as one pair fixed
-  in the window's top-left corner**, in the sidebar's header while it is open and at the start of the next header
-  while it is closed, in the same place either way (the Mac's fixed sidebar button, with search keeping the corner
-  the maintainer chose); **what the window creates is the first thing of the content's own header** in both states;
-  the ☰ menu as now (the sidebar header's end while open, the window's end while closed). The Mac keeps search at
-  the toolbar's trailing end, as Mac apps do. DESIGN.md's "Search" and "The main menu follows the sidebar" to be
-  rewritten to it.
-- **The reading pane's header bar shows no groups.** Its actions are in three groups by the settled order (DESIGN.md,
-  "On GNOME": Reply; Archive, Trash; Move to, Label As, Snooze; the Mac's toolbar has them as three groups), but on
-  GNOME all seven sit at one even spacing, so the groups cannot be seen (maintainer's report and agreement,
-  2026-12-29). To fix: a wider gap between the groups, as GNOME's apps space groups in a header bar (flat buttons, no
-  linked boxes), kept when `header_fit` moves Move to, Label As and Snooze to the menu; DESIGN.md to say so.
+- **The reading page's header bar overflows in a window narrower than about 420 pixels.** Folded to the reading page at
+  360 (the narrowest), the message menu and the window's close button are cut off at the right on GNOME; at 420 the bar
+  fits with about 4 pixels to spare (seen 2026-12-29 on `ind-cera-gnome-1`, with the groups' gaps closed: `header_fit`
+  hides only Move to, Label As and Snooze, and the back button, Reply with its arrow, Archive, Trash, the title, Next,
+  Previous, the menu and close still need more than 360). To fix: the least width the bar asks for at the narrowest
+  window, for example Next and Previous Message moved into the menu below a width, as the reading pane's other buttons
+  are.
 - **Done (Settings frame): Preferences comes up over the window it was asked from,** at its page, built on the core's
   accounts (DESIGN.md, "Settings and Preferences").
 - **The icon looks small where it is shown outside the desktop.** The shipped icon is drawn on GNOME's 128 grid with

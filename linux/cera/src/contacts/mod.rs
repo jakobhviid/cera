@@ -528,7 +528,7 @@ impl ContactsWindow {
         // The groups, as the sidebar of an overlay split view.
         // The header above the sidebar, as Mail's and Calendar's: no title, the main menu at its end.
         // The search button's two places: the start of this header, the window's top left, and the start of the list's
-        // header, after the groups' toggle, while the groups are hidden, overlay or there are none.
+        // header while the groups are hidden or there are none.
         let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_show_title(false);
@@ -563,7 +563,6 @@ impl ContactsWindow {
         // The list: a header with the sidebar toggle, Add and the title, the search field, and the contacts.
         // With no sidebar the list's header also holds the main menu (`loaded`).
         let list_header = &inner.list_header;
-        list_header.pack_start(&inner.toggle);
         list_header.pack_start(&slots.next);
         list_header.pack_start(&inner.buttons.new);
         list_header.set_title_widget(Some(&inner.title));
@@ -578,6 +577,7 @@ impl ContactsWindow {
         let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
         search_bar.append(&inner.search);
         let toggle = SearchToggle::new(&crate::tooltips::contacts("find-contacts", "Find Contacts"), &search_bar, slots);
+        toggle.pair_with(&inner.toggle);
         list_toolbar.add_top_bar(toggle.revealer());
         {
             let this = self.clone();
@@ -874,12 +874,12 @@ impl ContactsWindow {
         }
     }
 
-    /// The search button stays at the window's top left: at the start of the groups' header while the groups are in
-    /// sight, else at the start of the list's header, after the groups' toggle.
+    /// The search button and the groups' toggle, a pair, stay at the window's top left: at the start of the groups' header
+    /// while the groups are in sight (a folded window's overlay too), else at the start of the list's header.
     fn place_search_button(&self) {
         let inner = self.inner();
         if let Some(toggle) = inner.search_toggle.get() {
-            toggle.set_in_sidebar(inner.has_sidebar.get() && inner.split.shows_sidebar() && !inner.split.is_collapsed());
+            toggle.set_in_sidebar(inner.has_sidebar.get() && inner.split.shows_sidebar());
         }
     }
 
@@ -2469,19 +2469,30 @@ mod tests {
                 gtk::prelude::GtkWindowExt::focus(window.window()).is_some_and(|focus| focus == *inner.search.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&inner.search))
             };
             assert!(toggle.button().is_ancestor(&inner.list_header) && !toggle.in_sidebar(), "with no groups it is at the start of the list's header");
+            assert!(toggle.pair_leads(false), "with no groups, search alone, and no toggle");
             assert!(inner.menu.is_ancestor(&inner.list_header) && !toggle.menu_in_sidebar(), "and the main menu at its end");
             inner.has_sidebar.set(true);
             inner.split.set_collapsed(false);
             inner.split.set_show_sidebar(true);
+            inner.toggle.set_visible(true);
             assert!(toggle.in_sidebar() && toggle.menu_in_sidebar(), "with the groups in sight it is at the start of their header, the window's top left, the menu at its end");
+            assert!(toggle.pair_leads(true), "search, then the groups' toggle, first in the groups' header");
             inner.split.set_show_sidebar(false);
             assert!(!toggle.in_sidebar() && toggle.button().is_ancestor(&inner.list_header), "the groups hidden: the start of the list's header");
+            assert!(toggle.pair_leads(true), "the same pair, first in the list's header");
+            assert!(toggle.after_pair_tooltip().is_some_and(|tip| tip.starts_with("New Contact")), "New Contact is the next thing, the list header's own first");
             assert!(!toggle.menu_in_sidebar() && inner.menu.is_ancestor(&inner.list_header), "and the menu at its end");
-            inner.split.set_show_sidebar(true);
             inner.split.set_collapsed(true);
-            assert!(!toggle.in_sidebar() && !toggle.menu_in_sidebar(), "folded: both in the list's header");
+            inner.split.set_show_sidebar(true);
+            assert!(toggle.in_sidebar() && toggle.menu_in_sidebar() && toggle.pair_leads(true), "folded, the groups over the list: the pair and the menu in their header, the same corner");
+            inner.split.set_show_sidebar(false);
+            assert!(!toggle.in_sidebar() && !toggle.menu_in_sidebar(), "folded, the groups away: both in the list's header");
             inner.split.set_collapsed(false);
+            // The person's own choice, shown, is what the file keeps for the tests after this one.
+            inner.split.set_show_sidebar(false);
+            inner.split.set_show_sidebar(true);
             inner.has_sidebar.set(false);
+            inner.toggle.set_visible(false);
             window.place_search_button();
             assert_eq!(toggle.button().tooltip_text().as_deref(), Some("Find Contacts (Ctrl+F)"));
             assert!(!toggle.is_shown() && !in_field(), "hidden at the start, with no focus in it");
