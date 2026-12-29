@@ -77,6 +77,10 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
 - AGENTS.md's rules that bite: request budgets in `tests/core/guard.rs` matched to Proton's web app's own count for the
   same step, SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
   em-dashes, no AI attribution, Conventional Commits, commit on the branch and never push;
+- **agents never edit ROADMAP.md** (2026-12-29: every branch editing its wave list and "Found, to fix" made a
+  conflict on every merge): the report ends with "ROADMAP: remove ..." for each entry the work finishes and "ROADMAP:
+  add ..." for what was found and not fixed, and the orchestrator edits ROADMAP after the merge, under the merge lock.
+  DESIGN.md, ARCHITECTURE.md, docs/parity.md and docs/shortcuts.md still change with the code;
 - the gate (`tools/agents/gate.sh`), and for a live check the VM lock taken as its own command, acting only on TAKEN,
   with `CERA_VM_HOLDER` and the main checkout's lab scripts, released after; lab cleanup is the agent's;
 - "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
