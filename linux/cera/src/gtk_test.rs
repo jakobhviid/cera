@@ -81,3 +81,27 @@ impl Drop for Animations {
         }
     }
 }
+
+/// Presses `key` on `widget`: its key controllers hear it as the toolkit would hand it over (the capture ones first,
+/// as a window's are), and true says one of them took it. No display's input is used, so a test needs no focus on the
+/// screen, only the widgets.
+#[cfg(test)]
+pub fn press(widget: &impl gtk::prelude::IsA<gtk::Widget>, key: gtk::gdk::Key, state: gtk::gdk::ModifierType) -> bool {
+    use gtk::glib::translate::IntoGlib;
+    use gtk::prelude::*;
+    let controllers = widget.observe_controllers();
+    let mut keys: Vec<gtk::EventControllerKey> = (0..controllers.n_items()).filter_map(|at| controllers.item(at).and_downcast::<gtk::EventControllerKey>()).collect();
+    keys.sort_by_key(|keys| keys.propagation_phase() != gtk::PropagationPhase::Capture);
+    keys.iter().any(|controller| controller.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0u32, &state]))
+}
+
+/// Runs the main loop for `time`, so a window shown is mapped and laid out.
+#[cfg(test)]
+pub fn spin(time: std::time::Duration) {
+    let context = gtk::glib::MainContext::default();
+    let until = std::time::Instant::now() + time;
+    while std::time::Instant::now() < until {
+        context.iteration(false);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

@@ -49,9 +49,19 @@ struct Message {
     expires: Option<u64>,
 }
 
+/// Opens the attachment `file` of message `id` with the default app, as its card's Open does (Go To's row).
+pub fn open_file(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, file: &MessageFile) {
+    open(&Rc::new(Message { window: window.clone(), account: Arc::clone(account), id, expires: None }), file);
+}
+
+/// Asks where to save the attachment `file` of message `id`, as its card's Save… does (Go To's row).
+pub fn save_file(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, file: &MessageFile) {
+    save(&Rc::new(Message { window: window.clone(), account: Arc::clone(account), id, expires: None }), file);
+}
+
 /// Reads the files of message `id` (from the body the store holds, asking Proton nothing) and, if it has cards, puts
-/// them at the end of `area`.
-pub fn add(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Box) {
+/// them at the end of `area`; `known` is told the cards' files (their ids and names), for Go To to list.
+pub fn add(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk::Box, known: impl Fn(Vec<MessageFile>) + 'static) {
     let reading = Arc::clone(account);
     let (window, account, area) = (window.clone(), Arc::clone(account), area.clone());
     tasks::run(
@@ -66,6 +76,7 @@ pub fn add(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, area: &gtk:
             if cards.is_empty() {
                 return;
             }
+            known(cards.clone());
             area.append(&strip(&Rc::new(Message { window, account, id, expires }), &cards));
         },
     );

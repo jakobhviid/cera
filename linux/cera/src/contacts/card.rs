@@ -73,11 +73,13 @@ impl Card {
         let status = crate::states::page("avatar-default-symbolic", "No Contact Selected", None);
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(24).margin_bottom(24).build();
         let clamp = adw::Clamp::builder().maximum_size(520).tightening_threshold(400).margin_start(12).margin_end(12).child(&body).build();
-        let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+        // The card is an area of the window (`areas`): focused, it carries the ring and its arrows scroll it.
+        let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).focusable(true).css_classes(["cera-focus-ring"]).child(&clamp).build();
         let stack = gtk::Stack::new();
         stack.add_named(&status, Some("none"));
         stack.add_named(&scrolled, Some("card"));
-        let editing = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+        // Tab is the form's own while it shows (`areas`).
+        let editing = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).css_classes([crate::areas::KEEPS_TAB]).build();
         stack.add_named(&editing, Some("edit"));
         let many = crate::states::page("system-users-symbolic", "", None);
         stack.add_named(&many, Some("many"));
@@ -147,6 +149,12 @@ impl Card {
 
     pub fn widget(&self) -> &gtk::Stack {
         &self.stack
+    }
+
+    /// The keyboard's focus into the card shown, whose arrows then scroll it; false while there is none (no contact
+    /// selected, several, a form).
+    pub fn enter(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("card") && self.scrolled.grab_focus()
     }
 
     /// Nothing selected: `description` says what the list holds ("12 contacts").

@@ -82,7 +82,7 @@ means no key on purpose.
 | Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts, each showing the window's search field and focusing it; Mail's Find in Message is not built (Reading), so Mail's search keys are Ctrl+Shift+K and Ctrl+Alt+F | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs; they step through what Find in Message finds, which is not built | Mac verified; GNOME not built |
 | Keyboard areas 1 to 4 | Alt+1 to Alt+4 | ⌃1 to ⌃4 | Vox Nubis (section 4) | unverified |
-| Cycle areas | Tab, Shift+Tab | Tab, ⇧Tab (focus sections) | the Mac's focus sections; maintainer, 2026-12-29: no F-keys, which are media keys on laptops and Macs (DESIGN.md, "Moving between the areas") | not built |
+| Cycle areas | Tab, Shift+Tab | Tab, ⇧Tab (focus sections) | the Mac's focus sections; maintainer, 2026-12-29: no F-keys, which are media keys on laptops and Macs (DESIGN.md, "Moving between the areas"). Mail: sidebar, list, message; Calendar: sidebar, grid; Contacts: sidebar, list, card. Never a header's button; an area hidden or with nothing to show is skipped, and with none other Tab stays; each area keeps its place; Tab keeps its own meaning in text, the composer, forms, popovers and dialogs | GNOME verified (VM, 2026-12-29: Mail, Contacts and Calendar, light and dark); the Mac not built |
 | Print | Ctrl+P | ⌘P | both HIGs | verified |
 | Full screen | F11 | ⌃⌘F | GNOME's apps; Apple HIG | Mac verified |
 | Text bigger, smaller, normal | Ctrl+plus, Ctrl+minus, Ctrl+0 | ⌘+, ⌘−, ⌥⌘0 | GNOME HIG; Calendar.app's ⌘+ ⌘−; ⌥⌘0 as Vox | GNOME verified |
@@ -99,7 +99,11 @@ means no key on purpose.
 | The selection's context menu | Menu, Shift+F10, right click | Control-click, right click | GNOME HIG; secondary click | GNOME verified (VM, 2026-12-27) |
 | Next, previous message, from any area | Alt+Down, Alt+Up | ⌃⌘↓, ⌃⌘↑ | Vox Nubis's on GNOME (Geary's Ctrl+period is GTK's emoji key in text); on the Mac not Vox Nubis's ⌃Tab, which is the system's Show Next Tab in Mail's tabbed viewers | GNOME verified (VM, 2026-12-26) |
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | Vox Nubis | unverified |
-| Open into the conversation | Return | Return | narrow windows push the page | unverified |
+| Open into the conversation | Return, Tab | Return, Tab | narrow windows push the page; the focus goes to the current message's head | GNOME verified (VM, 2026-12-29); the Mac not built |
+| Choose a place and see its list; go to the list | Up, Down; Return, Tab | ↑, ↓; Return, Tab | the sidebar is the first area; a place's list shows at once | GNOME verified (VM, 2026-12-29); the Mac not built |
+| In the message: scroll a few lines; a screen; the top and the end | Up, Down; Space, Shift+Space; Home, End | ↑, ↓; Space, ⇧Space; Home, End | Mail's and Geary's reading pane. On GNOME Space no longer folds or unfolds a head (it scrolls); at the end of the scroll Up and Down go on to the next or previous message's head | GNOME verified (VM, 2026-12-29); the Mac not built |
+| Back to the list, on the same row | Escape, Shift+Tab | Escape, ⇧Tab | DESIGN.md, "Moving between the areas" | GNOME verified (VM, 2026-12-29); the Mac not built |
+| Unfold the current message; fold it | Return on its head | Return | the head carries the focus ring and follows the scrolling; a folded message scrolled onto is current | GNOME verified (VM, 2026-12-29); the Mac not built |
 | Open in New Window | Ctrl+O | ⌘O | GNOME HIG "Open"; Mail's Open Message | GNOME built and checked on the VM (2026-12-28: the list's key and the context menu; in a viewer it does nothing); Mac verified |
 | New viewer window | Ctrl+Alt+N | ⌥⌘N | Mail; GNOME the Mac's (Geary's Ctrl+Shift+N goes to New Folder, the container rule) | GNOME built and checked on the VM (2026-12-28: opens a second whole Mail window); Mac verified |
 | Get new mail | F5 | ⇧⌘N | GNOME Calendar's Synchronize (the HIG's Ctrl+R is Reply here); Mail. Cera has no such command: each account's event loop fetches what changed | Mac verified; GNOME not built |
@@ -139,8 +143,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Page down, up | Space, Shift+Space | Space, ⇧Space | Geary | GNOME verified |
-| Back to the list | Escape | Escape | DESIGN.md | unverified |
+| Page down, up | Space, Shift+Space | Space, ⇧Space | Geary | GNOME verified (VM, 2026-12-29: a screen of the message; Space no longer folds a head) |
+| Back to the list | Escape | Escape | DESIGN.md | GNOME verified (VM, 2026-12-29: on the same row) |
 | Find in message | Ctrl+F | ⌘F | Geary; Mail (Everywhere) | Mac verified; GNOME not built |
 | Show Headers | Ctrl+Shift+H | ⇧⌘H | Mail's All Headers; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
 | Show Original | Ctrl+Alt+U | ⌥⌘U | Mail's Raw Source; GNOME the Mac's | GNOME built (the menu on the VM, 2026-12-27); key unverified |
@@ -198,8 +202,8 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Today | Ctrl+T, Home | ⌘T | GNOME Calendar; Calendar.app. Home is the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Go to Date… | Ctrl+Shift+T | ⇧⌘T | Calendar.app; GNOME the Mac's | Mac verified |
 | Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ | GNOME Calendar and the HIG's navigation; Calendar.app. Page Up and Down are the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
-| Select next, previous event | Tab, Shift+Tab; arrows | Tab, ⇧Tab; arrows | Calendar.app | Mac verified |
-| Open the event's popover | Return | Return | DESIGN.md: each event a button, reached by Tab | GNOME verified (VM, 2026-12-27) |
+| Move between days and events | Arrows | Tab, ⇧Tab; arrows | Calendar.app on the Mac. On GNOME (maintainer, 2026-12-29) the arrows only, Tab going between the areas: in a time grid an arrow onto a time that comes over an event stops on the event (Down from an event goes to the time at its end, Up to half an hour before it, Left and Right to the same time a day away); in Month Down from a day goes through its events, then to the next week | Mac verified; GNOME verified (VM, 2026-12-29: Week and Month) |
+| Open the event's popover | Return | Return | DESIGN.md: each event a button, reached by the arrows | GNOME verified (VM, 2026-12-29) |
 | Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's. Opens the form for the event selected | verified (GNOME on the VM, 2026-12-27) |
 | Get Info (event or calendar) | Alt+Return | ⌘I | GNOME HIG "properties"; Calendar.app. On GNOME an event's popover opens on Return and a calendar's Calendar Settings… from its row's menu; no one command does both yet | Mac verified; GNOME not built |
 | Event inspector | none: the form is a dialog (Ctrl+E) | ⌥⌘I | Calendar.app | Mac verified |
@@ -234,6 +238,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Next, previous card | Alt+Down, Alt+Up | ⌘], ⌘[ | the GNOME stepping keys (brackets need AltGr on Danish layouts); Contacts.app | Mac verified |
 | Merge Selected Cards | Ctrl+Shift+L | ⇧⌘L | Contacts.app; GNOME the Mac's | Mac verified |
 | Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app. On GNOME Import Contacts…, from the main menu and Go To too | GNOME built and checked on the VM (2026-12-28); Mac verified |
+| Pick a contact; go into its card | Up, Down; Return, Tab | ↑, ↓; Return, Tab | DESIGN.md, "Moving between the areas"; the card takes the focus ring, Shift+Tab goes back to the list | GNOME verified (VM, 2026-12-29); the Mac not built |
 | Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key. On GNOME the list's own key (never a field's), acting on every contact selected and asking first | GNOME verified (VM, 2026-12-27, two contacts selected with Shift+Down) |
 | Undo the last change to a contact (an edit, a new contact, a group) | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, off while a form is open or the search field has the focus (their text's undo); a deletion is not undone | GNOME verified (VM, 2026-12-27: an edit) |
 | Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`): it shows the field under the list's header (the window's top-left search button does the same) and focuses it, Escape empties and hides it and gives the list the focus | verified (the key on the GNOME VM not yet read); field on demand 2026-12-29 |
@@ -255,6 +260,7 @@ rule 1): no modifier on Return, no Tab or arrow for a row's actions, no key that
 | Hand the text to the search field | Ctrl+Shift+K, or the last row | ⇧⌘K, or the last row | rule 11; in Mail the field is message mode | GNOME verified (VM, 2026-12-27) |
 | Move to…: pick a folder | type, Return; Escape | type, Return; Escape | maintainer | GNOME verified (VM, 2026-12-27) |
 | Label As…: add or take off a label | type, Return on "Label As Travel" or "Remove Label Travel"; Escape | the same | rule 5 | GNOME verified (VM, 2026-12-27) |
+| In a message: Open and Save an attachment, Open a link | type the file's or the site's name, Return ("Open invite.ics", "Save invite.ics…", "Open link example.com") | the same | rule 1: each row says what Return does; none by Tab | GNOME verified (VM, 2026-12-29) |
 | Snooze…: pick or type a time ("friday 9") | type, Return | type, Return | new, on the same engine | GNOME picker verified (VM, 2026-12-27); a typed time tested in the core |
 | The search field's suggestions: list every result; add a token; open a message | Return on the first row ("Search Mail for “…”"), on a token's row, on a message's row; the arrows above move the highlight | the same | rules 1, 7 and 11 | GNOME verified (VM, 2026-12-27) |
 | The search field: take the last token off; empty it and give the place back | BackSpace at the field's start; Escape (the focus goes to the list) | ⌫ at the field's start; Escape | Vox Nubis (a filter chip is taken off with Backspace at the start); DESIGN.md, "Search" | GNOME verified (VM, 2026-12-27) |

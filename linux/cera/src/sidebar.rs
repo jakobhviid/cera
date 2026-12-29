@@ -295,6 +295,8 @@ pub struct Sidebar {
     menus: Rc<Menus>,
     /// Each account's problem, by the account's place, as last told: kept to put back when the rows are made again.
     problems: Rc<RefCell<Vec<Option<String>>>>,
+    /// Told when Return is pressed on a place: its list takes the focus (`areas`).
+    entered: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl Sidebar {
@@ -313,11 +315,15 @@ impl Sidebar {
         list.add_css_class("navigation-sidebar");
         list.add_css_class("cera-places");
         list.update_property(&[gtk::accessible::Property::Label("Mailboxes")]);
-        // Return on a heading closes or opens its section.
-        list.connect_activate(|list, at| {
+        // Return on a heading closes or opens its section; on a place, its list takes the focus.
+        let entered: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+        let told = Rc::clone(&entered);
+        list.connect_activate(move |list, at| {
             let Some(row) = list.model().and_then(|model| model.item(at)).and_downcast::<gtk::TreeListRow>() else { return };
             if entry_of(&row).is_some_and(|entry| entry.places.is_empty()) {
                 row.set_expanded(!row.is_expanded());
+            } else if let Some(entered) = told.borrow().clone() {
+                entered();
             }
         });
         let widget = gtk::ScrolledWindow::builder()
@@ -337,6 +343,7 @@ impl Sidebar {
             restoring: Rc::default(),
             menus,
             problems: Rc::default(),
+            entered,
         };
         // The Menu key and Shift+F10 open the menu of the row selected.
         {
@@ -371,6 +378,18 @@ impl Sidebar {
 
     pub fn widget(&self) -> &gtk::ScrolledWindow {
         &self.widget
+    }
+
+    /// `entered` is called when Return is pressed on a place (a click is a selection, not this).
+    pub fn on_entered(&self, entered: impl Fn() + 'static) {
+        self.entered.replace(Some(Rc::new(entered)));
+    }
+
+    /// The keyboard's focus in the places, on the place whose list shows (`areas`, "Each area keeps its place").
+    pub fn focus(&self) -> bool {
+        let Some(list) = self.widget.child().and_downcast::<gtk::ListView>() else { return false };
+        let selected = self.selection.selected();
+        crate::areas::focus_list(&list, (selected != gtk::INVALID_LIST_POSITION).then_some(selected))
     }
 
     /// The rows take drops from now on, as `drops` says (`docs/design/drag-and-drop.md`, section 2).

@@ -221,6 +221,8 @@ pub struct Inner {
     searching: Cell<bool>,
     /// The grid has had the focus once: a window never opens with it in the search field (DESIGN.md, "Search").
     grid_focused: Cell<bool>,
+    /// Tab and Shift+Tab between the sidebar and the grid (`areas`).
+    areas: crate::areas::Areas,
     /// Says the period shows only what this computer holds, Proton out of reach (R3 of the robustness review).
     notice: crate::states::NoticeBanner,
     /// While offline: the check, every few seconds and asking nothing, for the account to be back, to read again.
@@ -432,6 +434,7 @@ impl CalendarWindow {
             invitations: RefCell::default(),
             searching: Cell::new(false),
             grid_focused: Cell::new(false),
+            areas: crate::areas::Areas::new(),
             notice: crate::states::NoticeBanner::new(cera_core::states::Window::Calendar),
             back_online: RefCell::default(),
             wanted: Arc::default(),
@@ -632,6 +635,7 @@ impl CalendarWindow {
         drag::attach(self);
         inner.split.set_content(Some(&inner.content));
         inner.toasts.set_child(Some(&inner.split));
+        self.set_areas();
 
         // Bare keys that a field or list may want are the content's, after them: Home for today, Page Up and Page
         // Down for the period.
@@ -1804,7 +1808,9 @@ impl CalendarWindow {
                 Some(button) => {
                     button.grab_focus();
                 }
-                None => built.focus_grid(),
+                None => {
+                    built.focus_grid();
+                }
             }
         }
         built.describe_slot(inner.slot.get());
@@ -1845,6 +1851,52 @@ impl CalendarWindow {
                 inner.open_after.take();
             }
             _ => {}
+        }
+    }
+
+    /// Tab's areas: the sidebar and the grid, each in sight only while it shows. The grid is entered on the event
+    /// last selected, else the empty time chosen (`views::Built::focus_grid`).
+    fn set_areas(&self) {
+        let inner = self.inner();
+        let sidebar = {
+            let (shown, held, enter) = (self.clone(), self.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.inner().sidebar.widget().is_mapped()),
+                holds: Box::new(move |focus| {
+                    let widget = held.inner().sidebar.widget().clone();
+                    focus == widget.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&widget)
+                }),
+                enter: Box::new(move || enter.inner().sidebar.enter()),
+            }
+        };
+        let grid = {
+            let (shown, held, enter) = (self.clone(), self.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.inner().host.is_mapped() && shown.inner().shown_view.borrow().is_some()),
+                holds: Box::new(move |focus| {
+                    let host = &held.inner().host;
+                    focus == host.upcast_ref::<gtk::Widget>() || focus.is_ancestor(host)
+                }),
+                enter: Box::new(move || enter.enter_grid()),
+            }
+        };
+        inner.areas.set(vec![sidebar, grid]);
+        inner.areas.install(&inner.window);
+    }
+
+    /// The keyboard's focus into the grid: on the event last selected, else the grid itself.
+    fn enter_grid(&self) -> bool {
+        let inner = self.inner();
+        let selected = inner.selected.borrow().clone();
+        if let Some(button) = selected.and_then(|key| inner.buttons.borrow().get(&key).cloned())
+            && button.is_mapped()
+            && button.grab_focus()
+        {
+            return true;
+        }
+        match &*inner.shown_view.borrow() {
+            Some(view) => view.focus_grid(),
+            None => false,
         }
     }
 
@@ -1909,6 +1961,21 @@ impl CalendarWindow {
     /// The occurrence shown as `key`.
     pub fn item(&self, key: &str) -> Option<Item> {
         self.inner().items.borrow().iter().find(|item| item.key() == key).cloned()
+    }
+
+    /// Every occurrence shown, as laid.
+    pub fn items_snapshot(&self) -> Vec<Item> {
+        self.inner().items.borrow().clone()
+    }
+
+    /// The button of the occurrence `key` in the grid shown.
+    pub fn inner_button(&self, key: &str) -> Option<gtk::Widget> {
+        self.inner().buttons.borrow().get(key).cloned()
+    }
+
+    /// Gives the grid shown the focus, for the keys (the arrows from an event go on over it).
+    pub fn focus_grid_for_keys(&self) -> bool {
+        self.shown_view().as_ref().is_some_and(|view| view.focus_grid())
     }
 
     /// A popover or the form edits an event, or stopped: the view waits to be drawn again until it stops.

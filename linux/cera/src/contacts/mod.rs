@@ -46,6 +46,9 @@ fn card_for<'a>(read: Option<&'a (String, CardRead)>, key: &str) -> Option<&'a C
 /// each one passed would otherwise ask Proton for its card (the cache rule, ARCHITECTURE.md, "Using the SDK").
 const SETTLE: std::time::Duration = cera_core::contacts::Reads::SETTLE;
 
+/// The Contacts window's areas, in the order Tab goes through them (`areas`): the groups (0), the list and the card.
+const CARD_AREA: usize = 2;
+
 /// When a card the store lacks is fetched for the contact a read is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fetch {
@@ -243,6 +246,9 @@ pub struct Inner {
     edit_next: Cell<bool>,
     /// The store is being filled by the window, not the person.
     quiet: Cell<bool>,
+    /// Tab and Shift+Tab between the groups, the list and the card (`areas`); the list has the focus once, as the window opens.
+    areas: crate::areas::Areas,
+    started: Cell<bool>,
     /// The window itself is showing or hiding the groups (a fold, the groups appearing), which is not the person's choice.
     placing: Cell<bool>,
     /// Counts the card reads, so an older one's answer is dropped.
@@ -458,6 +464,8 @@ impl ContactsWindow {
             restoring: RefCell::new(restored),
             edit_next: Cell::new(false),
             quiet: Cell::new(false),
+            areas: crate::areas::Areas::new(),
+            started: Cell::new(false),
             placing: Cell::new(false),
             reads: cera_core::contacts::Reads::default(),
             watching: RefCell::default(),
@@ -678,6 +686,7 @@ impl ContactsWindow {
         // The list's edge is the person's to drag, as Mail's is, and kept per window.
         inner.split.set_content(Some(&crate::divider::install(&inner.nav, cera_core::windows::Kind::Contacts)));
         inner.toasts.set_child(Some(&inner.split));
+        self.set_areas();
 
         // Narrow: the groups over the list at most 860sp, one pane at a time at most 560sp (DESIGN.md).
         for (condition, target) in [("max-width: 860sp", "split"), ("max-width: 560sp", "nav")] {
@@ -692,6 +701,51 @@ impl ContactsWindow {
             }
             inner.window.add_breakpoint(breakpoint);
         }
+    }
+
+    /// Tab's areas: the groups, the list and the card, each in sight only while it shows.
+    fn set_areas(&self) {
+        let inner = self.inner();
+        let groups = {
+            let (shown, held, enter) = (inner.groups.clone(), inner.groups.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.is_mapped()),
+                holds: Box::new(move |focus| focus == held.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&held)),
+                enter: Box::new(move || {
+                    let groups = &enter.inner().groups;
+                    let row = groups.selected_row().or_else(|| groups.row_at_index(0));
+                    row.is_some_and(|row| row.grab_focus())
+                }),
+            }
+        };
+        let list = {
+            let (shown, held, enter) = (self.clone(), self.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.inner().view.is_mapped()),
+                holds: Box::new(move |focus| {
+                    let view = &held.inner().view;
+                    focus == view.upcast_ref::<gtk::Widget>() || focus.is_ancestor(view)
+                }),
+                enter: Box::new(move || {
+                    let inner = enter.inner();
+                    let selected = inner.selection.selection();
+                    crate::areas::focus_list(&inner.view, (!selected.is_empty()).then(|| selected.minimum()))
+                }),
+            }
+        };
+        let card = {
+            let (shown, held, enter) = (self.clone(), self.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.inner().card.widget().is_mapped()),
+                holds: Box::new(move |focus| {
+                    let card = held.inner().card.widget().clone();
+                    focus == card.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&card)
+                }),
+                enter: Box::new(move || enter.inner().card.enter()),
+            }
+        };
+        inner.areas.set(vec![groups, list, card]);
+        inner.areas.install(&inner.window);
     }
 
     /// The list's rows and headings, drawn from the items.
@@ -776,7 +830,11 @@ impl ContactsWindow {
                 }
             });
             let this = self.clone();
-            inner.view.connect_activate(move |_, _| this.selection_changed(true));
+            inner.view.connect_activate(move |_, _| {
+                this.selection_changed(true);
+                // Return goes into the card, once it shows.
+                this.inner().areas.enter(CARD_AREA);
+            });
             // Delete is the list's, so it never deletes from a field.
             let delete = gtk::ShortcutController::new();
             delete.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string("Delete"), Some(gtk::NamedAction::new("win.delete-contacts"))));
@@ -1176,6 +1234,10 @@ impl ContactsWindow {
             self.form_changed(true);
         }
         self.update_commands();
+        // The window opens with the focus in its list, where the arrows pick and Tab goes on to the card.
+        if !inner.started.replace(true) && !self.is_editing() {
+            inner.view.grab_focus();
+        }
         crate::application::ready(crate::application::Opens::Contacts, true);
     }
 
@@ -2580,6 +2642,48 @@ mod tests {
             inner.entries.replace(Book::default());
             window.refresh();
             assert_eq!(page_of(&window).as_deref(), Some("No Contacts"));
+        });
+    }
+
+    /// Tab goes round the groups, the list and the card, and Shift+Tab the other way, never to a header's button; an area
+    /// not in sight (the groups hidden, no card drawn) is skipped.
+    #[test]
+    fn tab_goes_between_the_groups_and_the_list() {
+        crate::gtk_test::run("tab_goes_between_the_groups_and_the_list", || {
+            let window = quiet_window("tab-areas");
+            let inner = window.inner();
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")].into());
+            window.refresh();
+            window.present();
+            inner.window.set_default_size(1000, 600);
+            inner.split.set_collapsed(false);
+            inner.split.set_show_sidebar(true);
+            window.update_groups();
+            spin_a_while();
+            window.choose(vec!["u/2".to_owned()]);
+            spin_a_while();
+            let shown = || gtk::prelude::GtkWindowExt::focus(&inner.window);
+            let at = || shown().and_then(|focus| inner.areas.index_of(&focus));
+            let tab = |shift: bool| {
+                let (key, state) = if shift { (gtk::gdk::Key::ISO_Left_Tab, gtk::gdk::ModifierType::SHIFT_MASK) } else { (gtk::gdk::Key::Tab, gtk::gdk::ModifierType::empty()) };
+                crate::gtk_test::press(&inner.window, key, state);
+            };
+            inner.areas.enter(1);
+            assert_eq!(at(), Some(1), "the list");
+            tab(true);
+            assert_eq!(at(), Some(0), "Shift+Tab: the groups");
+            tab(false);
+            assert_eq!(at(), Some(1), "Tab: the list again, on its row");
+            tab(false);
+            // No contact's card is drawn here (it is read from the core): Tab goes past it, never to a header's button.
+            assert_eq!(at(), Some(0), "Tab: round to the groups, past the card that is not shown");
+            // The groups hidden (F9): skipped.
+            inner.split.set_show_sidebar(false);
+            spin_a_while();
+            inner.areas.enter(1);
+            tab(true);
+            assert_eq!(at(), Some(1), "with the groups hidden and no card, Shift+Tab stays in the list");
+            window.window().destroy();
         });
     }
 }

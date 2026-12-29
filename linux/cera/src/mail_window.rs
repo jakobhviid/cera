@@ -192,6 +192,10 @@ pub struct MailWindow {
     placed: Rc<Cell<bool>>,
     /// What a viewer knows of its message beyond the conversation shown (`viewer.rs`).
     viewed: Rc<RefCell<Option<viewer::Viewed>>>,
+    /// Tab and Shift+Tab between the sidebar, the list and the message (`areas`).
+    areas: crate::areas::Areas,
+    /// The list has been given the focus once, as the window opens (`put_list`).
+    started: Rc<Cell<bool>>,
 }
 
 /// The inline replies being written, each with its conversation.
@@ -203,6 +207,10 @@ const TEXT_KEYS: [&str; 16] = [
     "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
     "reply-all", "forward", "open-draft", "snooze",
 ];
+
+/// The Mail window's areas, in the order Tab goes through them (`areas`): the sidebar (0), the list and the message.
+const LIST_AREA: usize = 1;
+const MESSAGE_AREA: usize = 2;
 
 /// The window's commands that mean nothing without an open account: off while none is (the sign-in page shows).
 /// How long the sidebar waits after a change of the places for more of the same burst before it reads them.
@@ -331,7 +339,10 @@ impl MailWindow {
             restored_row: Rc::default(),
             placed: Rc::default(),
             viewed: Rc::default(),
+            areas: crate::areas::Areas::new(),
+            started: Rc::default(),
         };
+        this.areas.install(&this.window);
         let add_account = gio::ActionEntry::builder("add-account")
             .activate({
                 let this = this.clone();
@@ -881,6 +892,11 @@ impl MailWindow {
         }
         // The message in view: its actions, and its sender.
         let mut near = cera_core::one_list::message_actions(Platform::Linux, &context);
+        // What the message being read holds besides its text: each attachment's Open and Save, each link's Open (the keyboard
+        // reaches them here, never by Tab: DESIGN.md, "Moving between the areas").
+        if let Some(view) = self.conversation.borrow().as_ref() {
+            near.extend(view.thing_rows());
+        }
         // A conversation's row names everyone in it ("John Smith, Jane Doe"): its sender is the address the row has,
         // named as the people known name it.
         if let [one] = rows.as_slice()
@@ -930,6 +946,11 @@ impl MailWindow {
         let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
         match kind {
             "place" => self.go_to_place(rest),
+            cera_core::one_list::LINK_ROW | cera_core::one_list::FILE_OPEN_ROW | cera_core::one_list::FILE_SAVE_ROW => {
+                if let Some(view) = self.conversation.borrow().as_ref() {
+                    view.do_thing(kind, rest);
+                }
+            }
             "move" => pickers::move_by_key(self, rest),
             "add" | "remove" => pickers::label_by_row(self, &row.id),
             "cmd" => match rest {
@@ -1162,12 +1183,22 @@ impl MailWindow {
             glib::idle_add_local_once(move || typed.go_to(&text));
         });
         let activated = self.clone();
+        // Return (or a double click) on a row goes into it: a draft opens in the composer, any other message takes the
+        // focus in the pane (DESIGN.md, "Moving between the areas").
         list.on_activated(move || {
             if activated.kind() == Some(Kind::Drafts) {
                 activated.open_draft();
+            } else {
+                activated.areas.enter(MESSAGE_AREA);
             }
         });
         content.toolbar.set_content(Some(list.widget()));
+        // The window opens with the focus in its list, where the arrows pick and Tab goes on to the message; later lists
+        // (another place chosen in the sidebar) leave the focus where the person has it.
+        let first = !self.started.replace(true);
+        if first {
+            list.focus();
+        }
         self.list.replace(Some(list));
         if !keeps {
             self.clear_reading();
@@ -1437,6 +1468,37 @@ impl MailWindow {
         {
             split.set_show_content(false);
         }
+    }
+
+    /// The keyboard's focus to the list, on the row selected (Escape in the message).
+    pub fn focus_list_area(&self) {
+        self.areas.enter(LIST_AREA);
+    }
+
+    /// Tab's areas: the places, the list and the message, each in sight only while it shows (a places' pane the person
+    /// hid, or that overlays, a pane folded away, an empty reading pane are skipped).
+    fn set_areas(&self, places: &Sidebar) {
+        let (sidebar, entered) = (places.clone(), places.clone());
+        let list = {
+            let (shown, held, enter) = (self.clone(), self.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.with_list(|list| list.widget().is_mapped()).unwrap_or(false)),
+                holds: Box::new(move |focus| held.with_list(|list| list.holds(focus)).unwrap_or(false)),
+                enter: Box::new(move || enter.with_list(MessageList::focus).unwrap_or(false)),
+            }
+        };
+        let message = {
+            let (shown, held, enter) = (self.clone(), self.clone(), self.clone());
+            crate::areas::Area {
+                usable: Box::new(move || shown.conversation.borrow().as_ref().is_some_and(|view| view.widget().is_mapped())),
+                holds: Box::new(move |focus| held.conversation.borrow().as_ref().is_some_and(|view| view.holds(focus))),
+                enter: Box::new(move || enter.conversation.borrow().as_ref().is_some_and(ConversationView::enter)),
+            }
+        };
+        self.areas.set(vec![crate::areas::Area::of(places.widget(), move || sidebar.focus()), list, message]);
+        // Return on a place goes to its list.
+        let to_list = self.clone();
+        entered.on_entered(move || to_list.focus_list_area());
     }
 
     /// Back to the List, from a conversation that was deleted elsewhere: the pane is cleared, the list shown, and no
@@ -2696,6 +2758,7 @@ impl MailWindow {
         self.fold(self.folded.get());
         self.place_sidebar_as_kept();
         self.toasts.set_child(Some(&overlay));
+        self.set_areas(places);
     }
 }
 

@@ -3,6 +3,7 @@
 mod account_names;
 mod again;
 mod application;
+mod areas;
 mod attachments;
 mod background;
 mod body_view;

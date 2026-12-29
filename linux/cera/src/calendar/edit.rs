@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use cera_calendar::editing;
-use cera_calendar::layout::MINUTES_PER_DAY;
+use cera_calendar::layout::{MINUTES_PER_DAY, Minutes};
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
 use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, mailing, question};
@@ -792,7 +792,8 @@ fn commit(window: &CalendarWindow, waiting: Nudging) {
 
 /// The keys on a grid with the focus: the arrows choose an empty time (Up and Down half an hour, Left and Right a
 /// day; in Month a day or a week), Shift+Up and Shift+Down make it shorter or longer by 15 minutes, Return makes an
-/// event over it.
+/// event over it. The time chosen that comes over an event stops on the event, which Return then opens ([`land`]); in
+/// Month, Down from a day with events goes into them first ([`event_key`] goes on through them).
 pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
     if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
         return glib::Propagation::Proceed;
@@ -805,20 +806,38 @@ pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: g
         let day = if period.contains(today(&zone)) { today(&zone) } else { period.first };
         if month { (start_of(day), start_of(day)) } else { editing::hour_at(start_of(day) + 9 * 60) }
     });
-    let length = end - start;
-    let moved = match key {
-        gdk::Key::Return | gdk::Key::KP_Enter => {
-            let when = if month {
-                let day = editing::civil(start).date();
-                Ok(Times::AllDay { first: day, last: day })
-            } else {
-                editing::timed(start, end, &zone)
-            };
-            if let Ok(when) = when {
-                new_event(window, when);
-            }
-            return glib::Propagation::Stop;
+    if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
+        let when = if month {
+            let day = editing::civil(start).date();
+            Ok(Times::AllDay { first: day, last: day })
+        } else {
+            editing::timed(start, end, &zone)
+        };
+        if let Ok(when) = when {
+            new_event(window, when);
         }
+        return glib::Propagation::Stop;
+    }
+    // Month: Down from a day with events goes into them, the first one; Up and Down on from there are the events'.
+    if month && key == gdk::Key::Down && !shift && let Some(first) = day_events(window, editing::civil(start).date()).into_iter().next() {
+        focus_event(window, &first);
+        return glib::Propagation::Stop;
+    }
+    // Time grids: Up from the day's first time goes to the day's all-day events.
+    if !month && key == gdk::Key::Up && !shift && start == start_of(editing::civil(start).date()) && let Some(first) = day_events(window, editing::civil(start).date()).into_iter().next() {
+        focus_event(window, &first);
+        return glib::Propagation::Stop;
+    }
+    let Some(moved) = stepped(key, shift, month, start, end) else { return glib::Propagation::Proceed };
+    land(window, moved, month, shift);
+    glib::Propagation::Stop
+}
+
+/// Where the arrows take a time chosen: Up and Down half an hour, Left and Right a day (in Month a week and a day),
+/// Shift+Up and Shift+Down shorter and longer by 15 minutes; None for any other key.
+fn stepped(key: gdk::Key, shift: bool, month: bool, start: Minutes, end: Minutes) -> Option<(Minutes, Minutes)> {
+    let length = end - start;
+    Some(match key {
         gdk::Key::Up if shift && !month => (start, (end - editing::SNAP).max(start + editing::SNAP)),
         gdk::Key::Down if shift && !month => (start, (end + editing::SNAP).min(start_of(editing::civil(start).date()) + MINUTES_PER_DAY)),
         gdk::Key::Up if month => (start - 7 * MINUTES_PER_DAY, end - 7 * MINUTES_PER_DAY),
@@ -835,16 +854,233 @@ pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: g
         }
         gdk::Key::Left => (start - MINUTES_PER_DAY, end - MINUTES_PER_DAY),
         gdk::Key::Right => (start + MINUTES_PER_DAY, end + MINUTES_PER_DAY),
-        _ => return glib::Propagation::Proceed,
-    };
-    window.set_slot(Some(moved));
+        _ => return None,
+    })
+}
+
+/// The time chosen is now `moved`: shown (and its period shown, if it left it), the grid has the focus; or, in a time
+/// grid, if it begins over a timed event, the event has the focus instead (Return opens it, the arrows go on from it).
+fn land(window: &CalendarWindow, moved: (Minutes, Minutes), month: bool, shift: bool) {
+    let period = window.period();
     let date = editing::civil(moved.0).date();
+    // Over an event of the period shown (one of another period has no button before it is drawn).
+    let over = (!month && !shift && period.contains(date)).then(|| timed_at(window, moved.0)).flatten();
+    window.set_slot(if over.is_some() { None } else { Some(moved) });
+    if over.is_none() {
+        window.select(None);
+    }
     if !period.contains(date) {
         window.go_to_date(date);
     } else if let Some(view) = window.shown_view().as_ref() {
         view.reveal(moved.0, moved.1);
     }
+    if let Some(item) = over {
+        focus_event(window, &item);
+        return;
+    }
+    // Coming from an event, the focus goes back to the grid.
+    window.focus_grid_for_keys();
     let words = super::views::slot_words(moved, month);
+    // GTK's announce crashes where no accessibility bus is, as under the tests' broadway display.
+    #[cfg(not(test))]
     window.window().upcast_ref::<gtk::Widget>().announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
+    #[cfg(test)]
+    let _ = words;
+}
+
+/// The occurrences that cover `day` in the all-day row (or, in Month, every one that touches it), in the order the
+/// view lays them, each as its button.
+fn day_events(window: &CalendarWindow, day: jiff::civil::Date) -> Vec<Item> {
+    let (first, last) = (start_of(day), start_of(day) + MINUTES_PER_DAY);
+    let month = window.period().view == View::Month;
+    let mut found: Vec<Item> = window
+        .items_snapshot()
+        .into_iter()
+        .filter(|item| {
+            let laid = item.laid;
+            let spans = if laid.all_day { laid.start < last && laid.end >= first } else { laid.start < last && laid.end.max(laid.start + 1) > first };
+            spans && (month || laid.all_day || laid.all_part_day)
+        })
+        .collect();
+    found.sort_by_key(|item| (!item.laid.all_day, item.laid.start));
+    found
+}
+
+/// The timed occurrence that covers the minute `at`, if one does and it shows (the first by start).
+fn timed_at(window: &CalendarWindow, at: Minutes) -> Option<Item> {
+    window
+        .items_snapshot()
+        .into_iter()
+        .filter(|item| !item.laid.all_day && !item.laid.all_part_day && item.laid.start <= at && at < item.laid.end.max(item.laid.start + 1))
+        .min_by_key(|item| item.laid.start)
+}
+
+/// Gives `item`'s button the focus (it selects the event and shows it), and says what it is.
+fn focus_event(window: &CalendarWindow, item: &Item) {
+    let button = window.inner_button(&item.key());
+    if let Some(button) = button {
+        button.grab_focus();
+    }
+}
+
+/// The arrows on an event with the focus (DESIGN.md, "Moving between the areas"): they go on over the grid as from an
+/// empty time. Left and Right to the same time a day before or after, Up to half an hour before the event and Down to
+/// its end (the grid, or the event that is over that time); in Month Up and Down go through the day's events, then
+/// by the week. The arrows are no hidden key: they are the picking of this area, as in a list.
+pub fn event_key(window: &CalendarWindow, item: &Item, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+    if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK | gdk::ModifierType::SHIFT_MASK)
+        || !matches!(key, gdk::Key::Up | gdk::Key::Down | gdk::Key::Left | gdk::Key::Right)
+    {
+        return glib::Propagation::Proceed;
+    }
+    let month = window.period().view == View::Month;
+    let day = editing::civil(item.laid.start).date();
+    let first = start_of(day);
+    let all_day = item.laid.all_day || item.laid.all_part_day;
+    if month || all_day {
+        let events = day_events(window, day);
+        let at = events.iter().position(|other| other.key() == item.key());
+        match (key, at) {
+            (gdk::Key::Down, Some(at)) if at + 1 < events.len() => focus_event(window, &events[at + 1]),
+            (gdk::Key::Up, Some(at)) if at > 0 => focus_event(window, &events[at - 1]),
+            // Past the day's last event: the same day the week after in Month; in a time grid, the day's time grid.
+            (gdk::Key::Down, _) => {
+                let (start, end) = if month { (first + 7 * MINUTES_PER_DAY, first + 7 * MINUTES_PER_DAY) } else { editing::hour_at(first + 9 * 60) };
+                land(window, (start, end), month, false);
+            }
+            // Before the day's first event: the day itself, the first time of the day in a time grid.
+            (gdk::Key::Up, _) => {
+                if month {
+                    land(window, (first, first), true, false);
+                }
+            }
+            (gdk::Key::Left | gdk::Key::Right, _) => {
+                let by = if key == gdk::Key::Left { -MINUTES_PER_DAY } else { MINUTES_PER_DAY };
+                let (start, end) = if month { (first + by, first + by) } else { editing::hour_at(first + by + 9 * 60) };
+                land(window, (start, end), month, false);
+            }
+            _ => {}
+        }
+        return glib::Propagation::Stop;
+    }
+    let length = (item.laid.end - item.laid.start).max(editing::SNAP).min(60);
+    let (start, end) = (item.laid.start, item.laid.start + length);
+    let moved = match key {
+        gdk::Key::Up => {
+            let new_start = (start - 30).max(first);
+            if new_start == start {
+                return glib::Propagation::Stop;
+            }
+            (new_start, new_start + length)
+        }
+        gdk::Key::Down => {
+            let new_start = item.laid.end.min(first + MINUTES_PER_DAY - length);
+            (new_start, new_start + length)
+        }
+        _ => stepped(key, false, false, start, end).unwrap_or((start, end)),
+    };
+    land(window, moved, false, false);
     glib::Propagation::Stop
+}
+
+#[cfg(test)]
+mod arrow_tests {
+    use super::*;
+    use gtk::gio;
+
+    fn spin() {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn event(id: &str, day: jiff::civil::Date, from: i8, to: i8) -> Item {
+        let zone = jiff::tz::TimeZone::UTC;
+        let when = Times::Timed { start: day.at(from, 0, 0, 0).to_zoned(zone.clone()).expect("start"), end: day.at(to, 0, 0, 0).to_zoned(zone.clone()).expect("end") };
+        Item {
+            user_id: "u".into(),
+            calendar: cera_core::calendar::CalendarInfo {
+                id: "c".into(),
+                name: "Work".into(),
+                color: "#273EB2".into(),
+                kind: CalendarKind::Mine,
+                email: "me@proton.me".into(),
+                owner: "me@proton.me".into(),
+                shown_at_proton: true,
+                member_id: "m".into(),
+                description: String::new(),
+                writable: true,
+            },
+            whose: None,
+            occurrence: cera_core::calendar::EventOccurrence {
+                calendar_id: "c".into(),
+                event_id: id.into(),
+                summary: format!("Test {id}"),
+                location: None,
+                description: None,
+                recurring: false,
+                changed_occurrence: false,
+                cancelled: false,
+                occurrence: cera_calendar::recurrence::Occurrence { moment: cera_calendar::recurrence::Moment::Day(day), when: when.clone() },
+                organizer: None,
+                attendees: Vec::new(),
+                invited: None,
+                link: None,
+                conference: false,
+                waiting: false,
+                created: 0,
+                refused: None,
+                booked: None,
+            },
+            laid: event_of(&when, &zone),
+        }
+    }
+
+    /// The arrows go from an empty time onto an event and off it again, and Return (the button's own) opens it; an
+    /// event is no Tab stop but a stop of the arrows.
+    #[test]
+    fn the_arrows_move_between_empty_times_and_events() {
+        crate::gtk_test::run("the_arrows_move_between_empty_times_and_events", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.arrows").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            window.present();
+            spin();
+            window.show_day(window.period().first);
+            let day = window.period().first;
+            let next = day.tomorrow().expect("tomorrow");
+            window.inner().items.replace(vec![event("a", day, 10, 11), event("b", next, 10, 11)]);
+            // No spin from here: the window's own load (of no account) would replace the items with none.
+            window.redraw();
+            let focused = |window: &CalendarWindow| gtk::prelude::GtkWindowExt::focus(window.window());
+            let button = |window: &CalendarWindow, id: &str| window.inner_button(&format!("u/c/{id}/{}", start_of(day) + 10 * 60 + if id == "b" { MINUTES_PER_DAY } else { 0 })).expect("the event's button");
+            let none = gdk::ModifierType::empty();
+            let (a, tenth) = (button(&window, "a"), start_of(day) + 10 * 60);
+            // From 9:30 down: onto the event.
+            window.set_slot(Some((tenth - 30, tenth)));
+            assert_eq!(slot_key(&window, AreaKind::Time, gdk::Key::Down, none), glib::Propagation::Stop);
+            assert_eq!(focused(&window), Some(a.clone()), "the time chosen came over the event, which has the focus");
+            assert_eq!(window.slot().get(), None, "no empty time is chosen then");
+            // Down from the event: the time at its end, on the grid.
+            assert_eq!(event_key(&window, &window.item(&format!("u/c/a/{tenth}")).expect("item"), gdk::Key::Down, none), glib::Propagation::Stop);
+            assert_eq!(window.slot().get().map(|(start, _)| start), Some(tenth + 60), "the time at its end");
+            assert!(focused(&window).is_some_and(|focus| focus != a), "the grid has the focus again");
+            // Up from there: onto the event again (half an hour before 11:00 is inside it).
+            slot_key(&window, AreaKind::Time, gdk::Key::Up, none);
+            assert_eq!(focused(&window), Some(a), "back on the event");
+            // Right: the same time on the day after; in Day that is another period, so the time is chosen there, and the
+            // grid has the focus.
+            let item = window.item(&format!("u/c/a/{tenth}")).expect("item");
+            event_key(&window, &item, gdk::Key::Right, none);
+            assert!(window.period().contains(next), "the next day is shown");
+            assert_eq!(window.slot().get().map(|(start, _)| start), Some(tenth + MINUTES_PER_DAY), "the same time the day after");
+            // Other keys, and Shift or Ctrl with the arrows, are not the event's.
+            assert_eq!(event_key(&window, &item, gdk::Key::Return, none), glib::Propagation::Proceed);
+            assert_eq!(event_key(&window, &item, gdk::Key::Down, gdk::ModifierType::SHIFT_MASK), glib::Propagation::Proceed);
+            window.window().destroy();
+        });
+    }
 }

@@ -216,10 +216,12 @@ impl Built {
         }
     }
 
-    /// Gives the grid the focus, where the empty time chosen is worked by the keys.
-    pub fn focus_grid(&self) {
-        if let Some(area) = self.areas.iter().find(|area| area.kind != AreaKind::AllDay) {
-            area.canvas.grab_focus();
+    /// Gives the grid the focus, where the empty time chosen is worked by the keys; false where the view has no grid
+    /// (Agenda and Year are lists, which take the focus as they have it).
+    pub fn focus_grid(&self) -> bool {
+        match self.areas.iter().find(|area| area.kind != AreaKind::AllDay) {
+            Some(area) => area.canvas.grab_focus(),
+            None => false,
         }
     }
 
@@ -490,6 +492,17 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
         });
     }
     button.add_controller(focus);
+    // The arrows go on over the grid from an event (DESIGN.md, "Moving between the areas"): events are no Tab stops.
+    {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (window, key, item) = (window.clone(), item.key(), item.clone());
+        keys.connect_key_pressed(move |_, pressed, _, state| {
+            let item = window.item(&key).unwrap_or_else(|| item.clone());
+            super::edit::event_key(&window, &item, pressed, state)
+        });
+        button.add_controller(keys);
+    }
     // The event as the window holds it now: a button is used again while the event looks the same.
     let (window, key, item) = (window.clone(), item.key(), item.clone());
     button.connect_clicked(move |button| {

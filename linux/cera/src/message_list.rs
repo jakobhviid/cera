@@ -408,9 +408,18 @@ impl MessageList {
         self.view.connect_activate(move |_, _| activated());
     }
 
-    /// The keyboard's focus in the list, as after Go To opened its mailbox.
-    pub fn focus(&self) {
-        self.view.grab_focus();
+    /// The keyboard's focus in the list, as after Go To opened its mailbox: on the row selected, never the top
+    /// (`areas`, "Each area keeps its place"). False when the list has nothing to focus.
+    pub fn focus(&self) -> bool {
+        let selected = self.selection.selection();
+        let row = (!selected.is_empty()).then(|| selected.minimum());
+        crate::areas::focus_list(&self.view, row)
+    }
+
+    /// Whether `focus` is the list or in it.
+    pub fn holds(&self, focus: &gtk::Widget) -> bool {
+        let widget = self.widget();
+        focus == widget || focus.is_ancestor(widget)
     }
 
     /// No row selected.

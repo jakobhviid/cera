@@ -63,6 +63,19 @@ fn message_with_focus(cards: &[(u64, gtk::Widget)], focus: &gtk::Widget) -> Opti
     cards.iter().find(|(_, card)| focus == card || focus.is_ancestor(card)).map(|(id, _)| *id)
 }
 
+/// What a message holds besides its text, which Go To lists and does (DESIGN.md, "Moving between the areas"): its
+/// attachments, and the addresses of its links with the warnings the core gave them.
+#[derive(Default)]
+struct Thing {
+    files: Vec<cera_core::bodies::MessageFile>,
+    links: Vec<String>,
+    warnings: Vec<(String, cera_core::links::Warning)>,
+    suspect: bool,
+}
+
+/// Each message's [`Thing`], by the message's ID.
+type Things = Rc<RefCell<std::collections::HashMap<u64, Thing>>>;
+
 /// What a card needs to read and show its body.
 #[derive(Clone)]
 struct Reading {
@@ -73,6 +86,7 @@ struct Reading {
     fetching: Fetching,
     /// What each message offers beside its text (`message_tools`).
     tools: Tools,
+    things: Things,
 }
 
 /// The pane's content; dropping it lets its views go, and ends its watch of the store.
@@ -97,6 +111,7 @@ pub struct ConversationView {
     tools: Tools,
     /// Holds the column to its width, which grows with the person's text size.
     clamp: adw::Clamp,
+    things: Things,
 }
 
 impl Drop for ConversationView {
@@ -121,6 +136,7 @@ struct Pane {
     messages: Rc<RefCell<Vec<u64>>>,
     gone: Rc<Cell<bool>>,
     tools: Tools,
+    things: Things,
     showing: Showing,
     newest_first: bool,
     /// A conversation, or one message in single-message mode.
@@ -135,6 +151,8 @@ struct Pane {
 struct Card {
     row: MessageRow,
     widget: gtk::Widget,
+    /// The card's head, which carries the keyboard's focus while the message is the current one.
+    head: gtk::Widget,
     marks: Marks,
     /// Opens the card if it is folded (what "N more unread messages" does for each).
     unfold: Rc<dyn Fn()>,
@@ -149,6 +167,7 @@ impl Pane {
             viewport: self.viewport.clone(),
             fetching: self.fetching.clone(),
             tools: self.tools.clone(),
+            things: Rc::clone(&self.things),
         }
     }
 }
@@ -235,6 +254,7 @@ impl ConversationView {
         crate::mail_window::spinner_unless_answered(&widget, &answered);
 
         let bodies: Bodies = Rc::default();
+        let things: Things = Rc::default();
         let fetching = Fetching::new();
         let messages: Rc<RefCell<Vec<u64>>> = Rc::default();
         // A body re-wraps when the column's width changes, so it is measured again.
@@ -272,12 +292,15 @@ impl ConversationView {
             messages: Rc::clone(&messages),
             gone: Rc::clone(&gone),
             tools: tools.clone(),
+            things: Rc::clone(&things),
             showing,
             newest_first,
             conversation,
             cards: Vec::new(),
             ready: false,
         }));
+
+        take_keys(window, &scrolled, &viewport, &pane);
 
         // The store's rings, from before the first reading, so a change that comes while it is made is not missed;
         // each is a read of the store, never a request to Proton (`OpenAccount::watch_threads`).
@@ -379,7 +402,7 @@ impl ConversationView {
                 }
             },
         );
-        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane, tools, clamp }
+        Self { widget, column, messages, bodies, newest_first, gone, closed, fetching, watching, pane, tools, clamp, things }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -398,6 +421,58 @@ impl ConversationView {
         let pane = self.pane.borrow();
         let cards: Vec<(u64, gtk::Widget)> = pane.cards.iter().map(|card| (card.row.id, card.widget.clone())).collect();
         message_with_focus(&cards, &focus)
+    }
+
+    /// Whether `focus` is in the pane (a head, a body, the reply).
+    pub fn holds(&self, focus: &gtk::Widget) -> bool {
+        focus == &self.widget || focus.is_ancestor(&self.widget)
+    }
+
+    /// Gives the keyboard's focus to the current message's head, where the focus ring shows. False when no message
+    /// is shown yet.
+    pub fn enter(&self) -> bool {
+        let pane = self.pane.borrow();
+        let at = current_card(&pane);
+        let Some(at) = at else { return false };
+        pane.cards[at].head.grab_focus()
+    }
+
+    /// The message being read: the one whose head has the focus (or whose body has), else the one at the top of the
+    /// view (`reading_line`).
+    pub fn current_message(&self) -> Option<u64> {
+        let pane = self.pane.borrow();
+        current_card(&pane).map(|at| pane.cards[at].row.id)
+    }
+
+    /// What the current message holds besides its text, as Go To's rows (`cera_core::one_list::thing_rows`).
+    pub fn thing_rows(&self) -> Vec<cera_core::goto::Row> {
+        let Some(id) = self.current_message() else { return Vec::new() };
+        let things = self.things.borrow();
+        let Some(thing) = things.get(&id) else { return Vec::new() };
+        let files: Vec<(u64, String)> = thing.files.iter().map(|file| (file.id, file.name.clone())).collect();
+        cera_core::one_list::thing_rows(id, &files, &thing.links)
+    }
+
+    /// Does what Go To's row `kind` (`file-open`, `file-save`, `link`) with `rest` (the message's ID, a colon, the
+    /// file's ID or the address) says.
+    pub fn do_thing(&self, kind: &str, rest: &str) {
+        let Some((message, what)) = rest.split_once(':').and_then(|(message, what)| Some((message.parse::<u64>().ok()?, what))) else { return };
+        let (window, account) = {
+            let pane = self.pane.borrow();
+            (pane.window.clone(), Arc::clone(&pane.account))
+        };
+        let things = self.things.borrow();
+        let Some(thing) = things.get(&message) else { return };
+        if kind == cera_core::one_list::LINK_ROW {
+            crate::body_view::open_link_from(window.window().upcast_ref(), what, &thing.warnings, thing.suspect);
+            return;
+        }
+        let Some(file) = what.parse::<u64>().ok().and_then(|file| thing.files.iter().find(|candidate| candidate.id == file)) else { return };
+        if kind == cera_core::one_list::FILE_SAVE_ROW {
+            crate::attachments::save_file(&window, &account, message, file);
+        } else {
+            crate::attachments::open_file(&window, &account, message, file);
+        }
     }
 
     /// What each message offers beside its text: Show Headers, Show Original, Save as File, Print, light or dark.
@@ -451,6 +526,8 @@ impl ConversationView {
                 Err(_) => reply.unparent(),
             }
         }
+        // Tab is the reply's own: the composer's fields and format bar (`areas`).
+        reply.add_css_class(crate::areas::KEEPS_TAB);
         if self.newest_first {
             self.column.prepend(reply);
         } else {
@@ -461,6 +538,149 @@ impl ConversationView {
 
 /// Follows the store for the pane: each ring reads the thread from the store (no request to Proton) and changes the
 /// pane in place, so nothing is read again that is shown already, and an inline reply, the focus and the scroll stay.
+/// How far Up and Down scroll the message: a few lines.
+const LINE_STEP: f64 = 60.0;
+/// How much of a screen Space, Page Down and their opposites scroll, so the last lines stay in sight.
+const SCREEN: f64 = 0.9;
+/// Where the message being read is looked for, below the top of the view: a head that has passed the top is passed.
+const READING_LINE: f64 = 24.0;
+
+/// The card being read, given where each card is (top and height in the column's coordinates, in order) and the view
+/// (its scroll, its height and the column's): the first at the very top, the last at the very end, else the one the
+/// reading line (a little below the top) falls in, or the next when it falls between two. A head scrolled past makes
+/// the next message the current one.
+fn card_at_line(cards: &[(f64, f64)], value: f64, page: f64, upper: f64) -> Option<usize> {
+    if cards.is_empty() {
+        return None;
+    }
+    if value <= 1.0 {
+        return Some(0);
+    }
+    if value + page >= upper - 1.0 {
+        return Some(cards.len() - 1);
+    }
+    let line = value + READING_LINE;
+    Some(cards.iter().position(|(top, height)| line < top + height).unwrap_or(cards.len() - 1))
+}
+
+/// The cards of a pane, each with its head, in the column's order.
+type Heads = Rc<dyn Fn() -> Vec<(gtk::Widget, gtk::Widget)>>;
+
+/// The index of the current card among `cards` (each its widget and its head): the one whose head or body has the
+/// focus, else the one being read.
+fn current_in(viewport: &gtk::Viewport, cards: &[(gtk::Widget, gtk::Widget)]) -> Option<usize> {
+    let focus = viewport.root().and_then(|root| gtk::prelude::GtkWindowExt::focus(root.downcast_ref::<gtk::Window>()?));
+    if let Some(at) = focus.as_ref().and_then(|focus| cards.iter().position(|(card, _)| focus == card || focus.is_ancestor(card))) {
+        return Some(at);
+    }
+    reading(viewport, cards)
+}
+
+/// The index of the card being read ([`card_at_line`]), by where the cards are in the view.
+fn reading(viewport: &gtk::Viewport, cards: &[(gtk::Widget, gtk::Widget)]) -> Option<usize> {
+    let child = viewport.child()?;
+    let places: Vec<(f64, f64)> = cards
+        .iter()
+        .map(|(card, _)| {
+            let top = card.compute_point(&child, &gtk::graphene::Point::zero()).map_or(0.0, |point| f64::from(point.y()));
+            (top, f64::from(card.height()))
+        })
+        .collect();
+    let adjustment = viewport.vadjustment()?;
+    card_at_line(&places, adjustment.value(), adjustment.page_size(), adjustment.upper())
+}
+
+/// The index of the pane's current card.
+fn current_card(pane: &Pane) -> Option<usize> {
+    let cards: Vec<_> = pane.cards.iter().map(|card| (card.widget.clone(), card.head.clone())).collect();
+    current_in(&pane.viewport, &cards)
+}
+
+/// The message pane's keys on the window (`pane_keys`): Escape goes back to the list.
+fn take_keys(window: &MailWindow, scrolled: &gtk::ScrolledWindow, viewport: &gtk::Viewport, pane: &Rc<RefCell<Pane>>) {
+    let shown = Rc::clone(pane);
+    let heads: Heads = Rc::new(move || shown.try_borrow().map(|pane| pane.cards.iter().map(|card| (card.widget.clone(), card.head.clone())).collect()).unwrap_or_default());
+    let window = window.clone();
+    pane_keys(scrolled, viewport, heads, Rc::new(move || window.focus_list_area()));
+}
+
+/// The message pane's keys (DESIGN.md, "Moving between the areas"): Up and Down scroll a few lines, Space and Shift+Space
+/// a screen, Home and End go to the top and the end, Escape back to the list (`leave`); and the head with the focus is
+/// the message being read, so the focus ring follows the scrolling. The reply being written has its own keys.
+fn pane_keys(scrolled: &gtk::ScrolledWindow, viewport: &gtk::Viewport, heads: Heads, leave: Rc<dyn Fn()>) {
+    let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+    let (weak, view, cards) = (scrolled.downgrade(), viewport.downgrade(), Rc::clone(&heads));
+    keys.connect_key_pressed(move |_, key, _, state| {
+        use gtk::gdk::Key;
+        let held = gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK | gtk::gdk::ModifierType::SUPER_MASK;
+        let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        let (Some(scrolled), Some(viewport)) = (weak.upgrade(), view.upgrade()) else { return glib::Propagation::Proceed };
+        if state.intersects(held) || (shift && !matches!(key, Key::space)) {
+            return glib::Propagation::Proceed;
+        }
+        let focus = scrolled.root().and_then(|root| gtk::prelude::GtkWindowExt::focus(root.downcast_ref::<gtk::Window>()?));
+        if focus.as_ref().is_some_and(crate::areas::keeps_tab) {
+            return glib::Propagation::Proceed;
+        }
+        let adjustment = scrolled.vadjustment();
+        let page = adjustment.page_size();
+        let to = |value: f64| adjustment.set_value(value.clamp(adjustment.lower(), (adjustment.upper() - page).max(adjustment.lower())));
+        let value = adjustment.value();
+        match key {
+            Key::Up => to(value - LINE_STEP),
+            Key::Down => to(value + LINE_STEP),
+            Key::space if shift => to(value - page * SCREEN),
+            Key::space | Key::Page_Down => to(value + page * SCREEN),
+            Key::Page_Up => to(value - page * SCREEN),
+            Key::Home => to(adjustment.lower()),
+            Key::End => to(adjustment.upper()),
+            Key::Escape => {
+                leave();
+                return glib::Propagation::Stop;
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        // Nothing left to scroll that way (a short conversation, or its end): the arrows go on to the next message, or
+        // the one before, so a folded message that is in sight is reached too.
+        let cards = cards();
+        if matches!(key, Key::Up | Key::Down) && (adjustment.value() - value).abs() < 0.5 {
+            let at = current_in(&viewport, &cards);
+            let next = at.and_then(|at| if key == Key::Down { at.checked_add(1) } else { at.checked_sub(1) }).filter(|next| *next < cards.len());
+            if let Some(next) = next {
+                cards[next].1.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        // A body with the focus (the pointer put it there) gives it to the head of the message now being read.
+        if let Some(at) = current_in(&viewport, &cards)
+            && focus.as_ref().is_some_and(|focus| cards.iter().any(|(card, head)| focus.is_ancestor(card) && focus != head))
+        {
+            cards[at].1.grab_focus();
+        }
+        glib::Propagation::Stop
+    });
+    scrolled.add_controller(keys);
+    // The focus ring follows the reading, however the view moved (keys, wheel, scroll bar): while a head has it, the
+    // head of the message now being read has it.
+    let view = viewport.downgrade();
+    let seen = Cell::new(scrolled.vadjustment().value());
+    scrolled.vadjustment().connect_value_changed(move |adjustment| {
+        // A value that is only held to the range again (a message unfolded, the column changed) is no reading.
+        if (adjustment.value() - seen.replace(adjustment.value())).abs() < 0.5 {
+            return;
+        }
+        let Some(viewport) = view.upgrade() else { return };
+        let focus = viewport.root().and_then(|root| gtk::prelude::GtkWindowExt::focus(root.downcast_ref::<gtk::Window>()?));
+        let cards = heads();
+        let Some(focus) = focus.filter(|focus| cards.iter().any(|(_, head)| head == focus)) else { return };
+        if let Some(at) = reading(&viewport, &cards)
+            && cards[at].1 != focus
+        {
+            cards[at].1.grab_focus();
+        }
+    });
+}
+
 fn follow(pane: &Rc<RefCell<Pane>>, rings: async_channel::Receiver<()>, id: u64, closed: &Rc<Cell<bool>>) {
     let (pane, closed) = (Rc::clone(pane), Rc::clone(closed));
     glib::spawn_future_local(async move {
@@ -746,22 +966,28 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
     });
     head.add_controller(click);
     head.add_controller(reading.tools.drag_source(message.id));
+    head.add_css_class("cera-focus-ring");
+    head_keys(&head, toggle.clone());
+    if open {
+        toggle();
+    }
+    Card { row, widget: card.upcast(), head, marks, unfold }
+}
+
+/// Makes `head` a stop of the keyboard: Return unfolds a folded message and folds an open one (`toggle`); Space is the
+/// pane's (a screen down), as in a page, and the arrows are the pane's too.
+fn head_keys(head: &gtk::Widget, toggle: impl Fn() + 'static) {
     head.set_focusable(true);
     let key = gtk::EventControllerKey::new();
-    let keyed = toggle.clone();
     key.connect_key_pressed(move |_, key, _, _| {
-        if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::space) {
-            keyed();
+        if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter) {
+            toggle();
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
         }
     });
     head.add_controller(key);
-    if open {
-        toggle();
-    }
-    Card { row, widget: card.upcast(), marks, unfold }
 }
 
 /// The head: the sender's picture, the sender by name with the address dim, who it went to, and when. The sender and
@@ -1032,7 +1258,10 @@ fn load(reading: &Reading, id: u64, area: &gtk::Box, slot: &Slot, showing: Showi
                 // An invitation's card above the body (DESIGN.md, "Moving between the windows", 2).
                 crate::invitation_card::add(&reading.account, id, &area);
                 // Its files, as cards under the body (`attachments`).
-                crate::attachments::add(&reading.window, &reading.account, id, &area);
+                let things = Rc::clone(&reading.things);
+                crate::attachments::add(&reading.window, &reading.account, id, &area, move |files| {
+                    things.borrow_mut().entry(id).or_default().files = files;
+                });
             }
             Err(error) => {
                 reading.window.note(&reading.account, &error);
@@ -1145,6 +1374,14 @@ fn fill(
     let crashed = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
     area.append(&crashed);
     let (link_warnings, suspect) = (opened.link_warnings, opened.suspect);
+    // What Go To lists of this message: the addresses its body links to (the files come when they are read).
+    {
+        let mut things = reading.things.borrow_mut();
+        let thing = things.entry(id).or_default();
+        thing.links = cera_core::links::links_in(&opened.html).into_iter().map(|(href, _)| href).collect();
+        thing.warnings = link_warnings.clone();
+        thing.suspect = suspect;
+    }
     // A body on the window's background has its links in the window's own link colour, in each style
     // (`cera_core::backgrounds::window_links`).
     let html = if opened.own_background { opened.html } else { window_links(&opened.html) };
@@ -1620,6 +1857,121 @@ mod tests {
 
     /// Reply and its kin answer the message with focus (its head, or anything in its body), else the newest.
     #[test]
+    fn the_card_being_read_is_the_one_the_reading_line_falls_in() {
+        // Three cards of 100 each with 12 between: tops 0, 112, 224, the column 324 high, the view 150.
+        let cards = [(0.0, 100.0), (112.0, 100.0), (224.0, 100.0)];
+        assert_eq!(card_at_line(&cards, 0.0, 150.0, 324.0), Some(0), "at the top, the first");
+        assert_eq!(card_at_line(&cards, 60.0, 150.0, 324.0), Some(0), "its head still in sight near the top");
+        assert_eq!(card_at_line(&cards, 90.0, 150.0, 324.0), Some(1), "its end passed the line: the next message is current");
+        assert_eq!(card_at_line(&cards, 105.0, 150.0, 324.0), Some(1), "in the gap between two: the next");
+        assert_eq!(card_at_line(&cards, 174.0, 150.0, 324.0), Some(2), "the very end: the last, though it never reaches the top");
+        assert_eq!(card_at_line(&[], 0.0, 150.0, 0.0), None);
+    }
+
+    /// A pane as the window makes it: three messages, the first two open (a body 500 high) and the third folded, each a
+    /// head that takes the focus; the keys are the pane's. Returns what a test needs, and a count of Escapes heard.
+    fn pane() -> (gtk::Window, gtk::ScrolledWindow, Vec<(gtk::Widget, gtk::Widget, gtk::Widget)>, Rc<Cell<u32>>) {
+        let (window, scrolled, cards, left) = pane_of(500);
+        (window, scrolled, cards, left)
+    }
+
+    /// [`pane`] with bodies `body` high (none: a conversation that fits its view).
+    fn pane_of(body: i32) -> (gtk::Window, gtk::ScrolledWindow, Vec<(gtk::Widget, gtk::Widget, gtk::Widget)>, Rc<Cell<u32>>) {
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        let viewport = gtk::Viewport::builder().child(&column).scroll_to_focus(false).build();
+        let scrolled = gtk::ScrolledWindow::builder().child(&viewport).hscrollbar_policy(gtk::PolicyType::Never).build();
+        let cards: Vec<(gtk::Widget, gtk::Widget, gtk::Widget)> = (0..3)
+            .map(|at| {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let head = gtk::Box::builder().height_request(60).build();
+                head.append(&gtk::Label::new(Some(&format!("Message {at}"))));
+                let body = gtk::Box::builder().height_request(body).visible(at < 2 && body > 0).build();
+                card.append(&head);
+                card.append(&body);
+                column.append(&card);
+                let shown = body.clone();
+                head_keys(head.upcast_ref(), move || shown.set_visible(!shown.is_visible()));
+                (card.upcast::<gtk::Widget>(), head.upcast::<gtk::Widget>(), body.upcast::<gtk::Widget>())
+            })
+            .collect();
+        let window = gtk::Window::builder().default_width(500).default_height(400).child(&scrolled).build();
+        let heads: Heads = {
+            let cards = cards.clone();
+            Rc::new(move || cards.iter().map(|(card, head, _)| (card.clone(), head.clone())).collect())
+        };
+        let left = Rc::new(Cell::new(0));
+        let leaving = Rc::clone(&left);
+        pane_keys(&scrolled, &viewport, heads, Rc::new(move || leaving.set(leaving.get() + 1)));
+        window.present();
+        crate::gtk_test::spin(std::time::Duration::from_millis(300));
+        (window, scrolled, cards, left)
+    }
+
+    #[test]
+    fn the_keys_scroll_the_message_and_the_ring_follows_what_is_read() {
+        crate::gtk_test::run("the_keys_scroll_the_message_and_the_ring_follows_what_is_read", || {
+            use crate::gtk_test::press;
+            let none = gtk::gdk::ModifierType::empty();
+            let (window, scrolled, cards, left) = pane();
+            let focus = |window: &gtk::Window| gtk::prelude::GtkWindowExt::focus(window);
+            let adjustment = scrolled.vadjustment();
+            cards[0].1.grab_focus();
+            assert_eq!(focus(&window).as_ref(), Some(&cards[0].1), "the first head has the ring");
+            // Up and Down scroll a few lines; never past the top.
+            assert!(press(&scrolled, gtk::gdk::Key::Down, none));
+            assert!((adjustment.value() - LINE_STEP).abs() < 1.0, "a few lines: {}", adjustment.value());
+            assert!(press(&scrolled, gtk::gdk::Key::Up, none));
+            assert!(press(&scrolled, gtk::gdk::Key::Up, none));
+            assert!(adjustment.value().abs() < 1.0, "the top is the least");
+            // Space is a screen; Shift+Space a screen back.
+            assert!(press(&scrolled, gtk::gdk::Key::space, none));
+            assert!((adjustment.value() - adjustment.page_size() * SCREEN).abs() < 1.0, "a screen: {}", adjustment.value());
+            assert!(press(&scrolled, gtk::gdk::Key::space, gtk::gdk::ModifierType::SHIFT_MASK));
+            assert!(adjustment.value().abs() < 1.0);
+            // Scrolled past the first message's head, then past its body: the next message is current, with the ring.
+            while adjustment.value() < 560.0 {
+                assert!(press(&scrolled, gtk::gdk::Key::Down, none));
+            }
+            assert_eq!(focus(&window).as_ref(), Some(&cards[1].1), "the second message is being read, its head has the ring");
+            // End is the end of the conversation, the folded last message, current though it never reaches the top.
+            assert!(press(&scrolled, gtk::gdk::Key::End, none));
+            assert_eq!(focus(&window).as_ref(), Some(&cards[2].1), "the last message");
+            // Return unfolds the folded message, and folds the open one.
+            assert!(!cards[2].2.is_visible());
+            assert!(press(&cards[2].1, gtk::gdk::Key::Return, none), "Return on a head");
+            assert!(cards[2].2.is_visible(), "unfolded");
+            crate::gtk_test::spin(std::time::Duration::from_millis(200));
+            assert_eq!(focus(&window).as_ref(), Some(&cards[2].1), "unfolding changes the column's height, not what is being read: the ring stays");
+            assert!(press(&cards[2].1, gtk::gdk::Key::Return, none));
+            assert!(!cards[2].2.is_visible(), "folded again");
+            // Space is no key of a head (it scrolls), so a head's Space never folds it.
+            assert!(!press(&cards[2].1, gtk::gdk::Key::space, none));
+            assert!(!cards[2].2.is_visible());
+            // Home is the top, and Escape leaves for the list.
+            assert!(press(&scrolled, gtk::gdk::Key::Home, none));
+            assert_eq!(focus(&window).as_ref(), Some(&cards[0].1));
+            assert_eq!(left.get(), 0);
+            assert!(press(&scrolled, gtk::gdk::Key::Escape, none));
+            assert_eq!(left.get(), 1, "Escape goes back to the list");
+            // A short conversation has nothing to scroll: the arrows go from head to head instead.
+            let (short, _, few, _) = pane_of(0);
+            few[0].1.grab_focus();
+            assert!(press(&short.child().and_downcast::<gtk::ScrolledWindow>().expect("the pane"), gtk::gdk::Key::Down, none));
+            assert_eq!(focus(&short).as_ref(), Some(&few[1].1), "Down goes on to the next message");
+            assert!(press(&short.child().and_downcast::<gtk::ScrolledWindow>().expect("the pane"), gtk::gdk::Key::Down, none));
+            assert_eq!(focus(&short).as_ref(), Some(&few[2].1), "and to the folded one after it");
+            assert!(press(&short.child().and_downcast::<gtk::ScrolledWindow>().expect("the pane"), gtk::gdk::Key::Down, none));
+            assert_eq!(focus(&short).as_ref(), Some(&few[2].1), "the last stays");
+            assert!(press(&short.child().and_downcast::<gtk::ScrolledWindow>().expect("the pane"), gtk::gdk::Key::Up, none));
+            assert_eq!(focus(&short).as_ref(), Some(&few[1].1), "Up goes back");
+            short.close();
+            // Held keys are the window's (Alt+Down is the next message).
+            assert!(!press(&scrolled, gtk::gdk::Key::Down, gtk::gdk::ModifierType::ALT_MASK));
+            window.close();
+        });
+    }
+
+    #[test]
     fn the_message_with_focus_is_the_one_answered() {
         crate::gtk_test::run("the_message_with_focus_is_the_one_answered", || {
             let make = |inside: &gtk::Widget| {
@@ -1679,7 +2031,7 @@ mod tests {
     }
 
     fn plain_from(row: MessageRow) -> Card {
-        Card { marks: Marks::new(&row), widget: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(), row, unfold: Rc::new(|| {}) }
+        Card { marks: Marks::new(&row), widget: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(), head: gtk::Box::new(gtk::Orientation::Vertical, 0).upcast(), row, unfold: Rc::new(|| {}) }
     }
 
     #[test]

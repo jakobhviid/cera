@@ -674,6 +674,12 @@ fn fitting_zoom_with_person(zoom: f64, content: f64, inner: f64, person: f64) ->
     fit * person
 }
 
+/// Opens `uri`, a link of a message, as a click on it would (Go To's "Open link"): `warnings` and `suspect` are what the
+/// core said of that message's links.
+pub fn open_link_from(owner: &gtk::Widget, uri: &str, warnings: &[(String, Warning)], suspect: bool) {
+    open_link(owner, uri, &Links { warnings: warnings.iter().cloned().collect(), suspect });
+}
+
 /// Opens a clicked link in the person's browser, or asks first when there is a reason (DESIGN.md, "Links"): the
 /// core's warning for it, an address that hides where it goes, or a suspect message; or, where Preferences' Ask
 /// Before Opening Links says Always, every web link.

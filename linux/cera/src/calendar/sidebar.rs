@@ -205,6 +205,11 @@ impl Sidebar {
         &self.0.bookings
     }
 
+    /// The keyboard's focus into the sidebar, on its first stop: Tab's area (`areas`).
+    pub fn enter(&self) -> bool {
+        self.0.scrolled.child_focus(gtk::DirectionType::TabForward)
+    }
+
     pub fn widget(&self) -> &gtk::ScrolledWindow {
         &self.0.scrolled
     }

@@ -961,6 +961,9 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
    (DESIGN.md, \"The conversation\"). */
 .cera-message { transition: box-shadow 900ms ease-out; }
 .cera-message.cera-arrived { box-shadow: 0 0 0 2px @accent_color; }
+/* The keyboard's place in an area that is no list row or button (DESIGN.md, \"Moving between the areas\"): the head of the
+   message being read, and the contact's card, carry GTK's own focus ring, drawn inside their edge. */
+.cera-focus-ring:focus-visible { outline: 2px solid @accent_color; outline-offset: -2px; -gtk-outline-radius: 12px; }
 /* A conversation's count of messages, as a pill (DESIGN.md, \"The list\"). */
 .cera-count { background-color: alpha(currentColor, 0.1); border-radius: 999px; padding: 0 6px; min-width: 8px; }
 /* A row's hierarchy (DESIGN.md, \"The list\"): unread is bold on the sender and the time; the subject is never bold, at
