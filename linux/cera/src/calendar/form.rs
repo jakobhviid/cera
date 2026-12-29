@@ -391,6 +391,16 @@ impl ReminderRow {
 
 /// Opens the form for `item`'s event, read first; one that cannot be changed is said so instead.
 pub fn show(window: &CalendarWindow, item: &Item) {
+    show_at(window, item, false);
+}
+
+/// The form for `item`'s event opened at its attendees, in view and focused: the popover's Invite Attendees… and Edit
+/// Attendees….
+pub fn show_at_attendees(window: &CalendarWindow, item: &Item) {
+    show_at(window, item, true);
+}
+
+fn show_at(window: &CalendarWindow, item: &Item, at_attendees: bool) {
     if let Err(why) = edit::editable(item) {
         window.toast(why);
         return;
@@ -406,7 +416,7 @@ pub fn show(window: &CalendarWindow, item: &Item) {
             Ok::<_, cera_core::mail::MailError>((fields, suggestions))
         },
         move |read| match read {
-            Ok((fields, suggestions)) => build(&window, &item, fields, suggestions, false),
+            Ok((fields, suggestions)) => build(&window, &item, fields, suggestions, false, at_attendees),
             Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
         },
     );
@@ -453,11 +463,12 @@ pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo,
     };
     let window = window.clone();
     tasks::run(async move { open.recipient_suggestions().await.unwrap_or_default() }, move |suggestions| {
-        build(&window, &item, fields, suggestions, true);
+        build(&window, &item, fields, suggestions, true, false);
     });
 }
 
-fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions: Vec<cera_core::recipients::Suggestion>, making: bool) {
+/// The form; `at_attendees` opens it with the attendees' field in view and focused, else on the title.
+fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions: Vec<cera_core::recipients::Suggestion>, making: bool, at_attendees: bool) {
     let original = if making { EventFields { attendees: Vec::new(), ..fields.clone() } } else { fields.clone() };
     // The attendees' names, from the event as the calendar shows it.
     let attendee_names: std::collections::HashMap<String, String> = item
@@ -989,7 +1000,36 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     dialog.add_controller(keys);
     dialog.set_default_widget(Some(&save));
     dialog.present(Some(window.window()));
-    title.grab_focus();
+    if at_attendees {
+        focus_once_laid_out(attendees_group.upcast_ref(), attendees.clone());
+    } else {
+        title.grab_focus();
+    }
+}
+
+/// Focuses the attendees' field once the form is laid out, and scrolls the form so their `group` is in view: before
+/// its first frame the form has no size to scroll in.
+fn focus_once_laid_out(group: &gtk::Widget, attendees: crate::composer::recipients::Recipients) {
+    let frames = Cell::new(0);
+    group.add_tick_callback(move |group, _| {
+        frames.set(frames.get() + 1);
+        let scrolled = group.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+        let laid_out = group.height() > 0 && scrolled.as_ref().is_some_and(|scrolled| scrolled.height() > 0);
+        if !laid_out && frames.get() < 30 {
+            return glib::ControlFlow::Continue;
+        }
+        attendees.grab_focus();
+        if let Some(scrolled) = scrolled
+            && let Some(child) = scrolled.child()
+            && let Some(at) = group.compute_point(&child, &gtk::graphene::Point::new(0.0, 0.0))
+        {
+            // The group's heading a little below the top, its whole field shown where the page has the room.
+            let adjustment = scrolled.vadjustment();
+            let wanted = f64::from(at.y()) - 12.0;
+            adjustment.set_value(wanted.clamp(adjustment.lower(), (adjustment.upper() - adjustment.page_size()).max(adjustment.lower())));
+        }
+        glib::ControlFlow::Break
+    });
 }
 
 #[cfg(test)]

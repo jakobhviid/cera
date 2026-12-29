@@ -1641,7 +1641,10 @@ dragging mail in.
   makes the meeting at once, as the person asked for it (from the popover with the change itself, after "Send Update?"
   where invitees are told, so a question cancelled makes none), and puts its link into the event; the form then shows the
   link ("Proton Meet", the link without its password) with Join Meeting, Copy Link and Remove Meet Link, and the
-  popover Join and Remove Meet Link. Where Proton's Add Proton Meet Links Automatically is on, a new event given its
+  popover stays open, saying "Adding a Proton Meet link…", then shows the link the same way with Join Meeting and Remove
+  Meet Link (maintainer's report, 2026-12-29: it closed instead); a change that asks first ("Send Update?", an event with
+  invitees or one that repeats) closes it for the question, and one cancelled or refused offers Add Proton Meet Link
+  again. Where Proton's Add Proton Meet Links Automatically is on, a new event given its
   first invitees (in the form, a placeholder's Add Details… included) gets its link **when it is saved**, not as the first invitee is typed: the form says "A Proton Meet
   link will be added" with Turn Off (the setting, for every event) and Don't Add (this event only), so the person sees
   it before invitations go out, and a form cancelled leaves nothing at Proton, a spare meeting included (maintainer,
@@ -1796,7 +1799,8 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   web calendar sends it; the answer given already sends nothing. An event's "›" list in Go To has Accept, Maybe and
   Decline but the answer given, and Show Invitation in Mail; with an invitation selected in the window, Go To has
   "Accept “Lunch”" and the others (rule 4), with no keys. **The organiser** sees each attendee and their answer in the
-  popover ("Anna: going"; counted past six), and "Invite Attendees…" or "Edit Attendees…" there opens the form. **The
+  popover ("Anna: going"; counted past six), and "Invite Attendees…" or "Edit Attendees…" there opens the form at its attendees, the field in view and
+  focused (maintainer's report, 2026-12-29: it opened at the top). **The
   form's Attendees** are a token field completed from the account's contacts as the composer's recipients are (rule 6),
   each token with the attendee's answer ("Maybe going", "Invited when saved" for one added), removed as a token is.
   Saving asks what the change mails, as the core works it out: "Send Invitation to 1 Invitee?", "Send Update to 3

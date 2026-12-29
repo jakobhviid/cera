@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -177,7 +177,7 @@ pub fn change_then(
     change: impl FnOnce(&mut EventFields) + 'static,
     after: impl FnOnce(&Done) + 'static,
 ) {
-    change_with(window, item, (what, said), new_rule, change, after, false);
+    change_with(window, item, (what, said), new_rule, change, after, None);
 }
 
 /// [`change_then`] from the form, which said a Proton Meet link will be added (`add_meet`): made once the person
@@ -191,14 +191,57 @@ pub fn change_then_with_meet(
     after: impl FnOnce(&Done) + 'static,
     add_meet: bool,
 ) {
-    change_with(window, item, ("Change", said), new_rule, change, after, add_meet);
+    change_with(window, item, ("Change", said), new_rule, change, after, add_meet.then(MeetLink::default));
+}
+
+/// What the popover's Add Proton Meet Link hears of its change (`add_meet_link`).
+pub struct MeetHeard {
+    /// The change puts a question first ("Send Update?"): the popover gives way to it.
+    pub asking: Box<dyn FnOnce()>,
+    /// The event's link once Proton has the change; none where the question was cancelled, the event could not be
+    /// read or Proton refused the change. Called once, whichever way the change ends.
+    pub ended: Box<dyn FnOnce(Option<cera_core::calendar::Conference>)>,
+}
+
+/// A Proton Meet link made with a change (`change_with`): `made` holds the event's conference once saved, and
+/// `asking` runs as the change's question is put.
+#[derive(Default)]
+struct MeetLink {
+    made: Arc<Mutex<Option<cera_core::calendar::Conference>>>,
+    asking: Option<Box<dyn FnOnce()>>,
+}
+
+/// Calls its `ended` with none when dropped unused: a change that ends any other way than made (cancelled,
+/// refused, unreadable) drops what was to run after it.
+struct Ending(Option<Box<dyn FnOnce(Option<cera_core::calendar::Conference>)>>);
+
+impl Ending {
+    fn made(mut self, conference: Option<cera_core::calendar::Conference>) {
+        if let Some(ended) = self.0.take() {
+            ended(conference);
+        }
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        if let Some(ended) = self.0.take() {
+            ended(None);
+        }
+    }
 }
 
 /// Adds a new Proton Meet link to `item`'s event (the popover's Add Proton Meet Link): the meeting made once the
 /// person has answered the change's question, named for the event's title as it is then, and saved with it, so a
-/// question cancelled leaves no meeting at Proton.
-pub fn add_meet_link(window: &CalendarWindow, item: &Item) {
-    change_with(window, item, ("Add Meet Link", "Added a Proton Meet link".to_owned()), false, |_| {}, |_| {}, true);
+/// question cancelled leaves no meeting at Proton. `heard` hears of the question and of the link made.
+pub fn add_meet_link(window: &CalendarWindow, item: &Item, heard: MeetHeard) {
+    let link = MeetLink { made: Arc::default(), asking: Some(heard.asking) };
+    let (made, ending) = (Arc::clone(&link.made), Ending(Some(heard.ended)));
+    let after = move |_: &Done| {
+        let conference = made.lock().ok().and_then(|mut made| made.take());
+        ending.made(conference);
+    };
+    change_with(window, item, ("Add Meet Link", "Added a Proton Meet link".to_owned()), false, |_| {}, after, Some(link));
 }
 
 fn change_with(
@@ -208,8 +251,13 @@ fn change_with(
     new_rule: bool,
     change: impl FnOnce(&mut EventFields) + 'static,
     after: impl FnOnce(&Done) + 'static,
-    add_meet: bool,
+    meet: Option<MeetLink>,
 ) {
+    let add_meet = meet.is_some();
+    let (made, meet_asking) = match meet {
+        Some(MeetLink { made, asking }) => (Some(made), asking),
+        None => (None, None),
+    };
     if let Err(why) = editable(item) {
         window.toast(why);
         super::drag::release_ghost(window);
@@ -242,6 +290,11 @@ fn change_with(
                 // The title as the change leaves it, which the alert names.
                 let named = if fields.title.trim().is_empty() { title.clone() } else { fields.title.trim().to_owned() };
                 let asked = question(asking, &named);
+                if asked.is_some()
+                    && let Some(giving_way) = meet_asking
+                {
+                    giving_way();
+                }
                 let this = window.clone();
                 ask(&window, asked, move |which| {
                     let Some(which) = which else {
@@ -256,7 +309,14 @@ fn change_with(
                         if add_meet && fields.conference.is_none() {
                             fields.conference = Some(writing.create_meet_link(&target.calendar_id, &fields.title).await?);
                         }
-                        writing.change(&target, which, &fields).await
+                        let done = writing.change(&target, which, &fields).await?;
+                        // The link the event has now, for the popover that asked for it.
+                        if let Some(made) = made
+                            && let Ok(mut made) = made.lock()
+                        {
+                            made.clone_from(&fields.conference);
+                        }
+                        Ok(done)
                     };
                     run(&this, &open, what, said, changing, after);
                 });
@@ -1083,5 +1143,26 @@ mod arrow_tests {
             assert_eq!(event_key(&window, &item, gdk::Key::Down, gdk::ModifierType::SHIFT_MASK), glib::Propagation::Proceed);
             window.window().destroy();
         });
+    }
+}
+
+#[cfg(test)]
+mod meet_tests {
+    use super::*;
+
+    /// The popover hears once how its Add Proton Meet Link ended: the link where it was made, none where the change
+    /// was dropped (cancelled, refused, unreadable), so it offers Add Proton Meet Link again and never waits forever.
+    #[test]
+    fn a_meet_link_change_ends_once_whichever_way() {
+        let heard: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+        let ending = |heard: &Rc<RefCell<Vec<Option<String>>>>| {
+            let heard = Rc::clone(heard);
+            Ending(Some(Box::new(move |conference: Option<cera_core::calendar::Conference>| heard.borrow_mut().push(conference.map(|made| made.id)))))
+        };
+        ending(&heard).made(Some(cera_core::calendar::Conference::proton_meet("ABC123", "secret", "")));
+        assert_eq!(*heard.borrow(), [Some("ABC123".to_owned())], "made: the link, once");
+        drop(ending(&heard));
+        assert_eq!(heard.borrow().last(), Some(&None), "dropped unused: none");
+        assert_eq!(heard.borrow().len(), 2, "each change heard of once");
     }
 }

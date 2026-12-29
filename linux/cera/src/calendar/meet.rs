@@ -232,9 +232,93 @@ pub fn turn_off_automatic(window: &CalendarWindow, open: Arc<OpenAccount>) {
     });
 }
 
-/// Adds a new Proton Meet link to `item`'s event from its popover, made with the change (`edit::add_meet_link`).
-pub fn add_to(window: &CalendarWindow, item: &Item) {
-    edit::add_meet_link(window, item);
+/// The popover's Add Proton Meet Link, for an event the person organizes with no meeting link: the link is made with
+/// the change (`edit::add_meet_link`) while the popover stays, saying "Adding a Proton Meet link…", then shows it with
+/// Join Meeting and Remove Meet Link, as the form's group does. A change that asks first ("Send Update?", an event with
+/// invitees or one that repeats) closes the popover, the question taking its place; one cancelled or refused offers
+/// Add Proton Meet Link again. Gives the popover's line, under `icon`.
+pub fn popover_add(window: &CalendarWindow, item: &Item, icon: Option<gtk::Image>) -> gtk::Box {
+    let stack = gtk::Stack::builder().vhomogeneous(false).hhomogeneous(false).build();
+    let add = super::fields::action("Add Proton Meet Link");
+    stack.add_named(&add, Some("add"));
+    let adding = gtk::Box::builder().spacing(8).build();
+    adding.append(&adw::Spinner::new());
+    adding.append(&gtk::Label::builder().label("Adding a Proton Meet link…").xalign(0.0).build());
+    stack.add_named(&adding, Some("adding"));
+    let made = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    stack.add_named(&made, Some("made"));
+    stack.set_visible_child_name("add");
+    // The icon stands by the link's first line once it shows, as by a line of words.
+    if let Some(icon) = &icon {
+        let icon = icon.downgrade();
+        stack.connect_visible_child_name_notify(move |stack| {
+            if let Some(icon) = icon.upgrade() {
+                let made = stack.visible_child_name().as_deref() == Some("made");
+                icon.set_valign(if made { gtk::Align::Start } else { gtk::Align::Center });
+                icon.set_margin_top(if made { 2 } else { 0 });
+            }
+        });
+    }
+    let line = super::fields::row(icon, &stack);
+    let (window, item, showing) = (window.clone(), item.clone(), stack.downgrade());
+    add.connect_clicked(move |_| {
+        let Some(stack) = showing.upgrade() else { return };
+        stack.set_visible_child_name("adding");
+        // The focus stays in the popover while its button is hidden.
+        stack.grab_focus();
+        crate::drag::announce(window.window(), "Adding a Proton Meet link");
+        let (giving_way, ended, window_then, item_then) = (stack.downgrade(), stack.downgrade(), window.clone(), item.clone());
+        edit::add_meet_link(
+            &window,
+            &item,
+            edit::MeetHeard {
+                asking: Box::new(move || {
+                    if let Some(stack) = giving_way.upgrade() {
+                        super::popover::close_popover(&stack);
+                    }
+                }),
+                ended: Box::new(move |conference| {
+                    let Some(stack) = ended.upgrade() else { return };
+                    match conference {
+                        Some(conference) => show_made(&window_then, &item_then, &stack, &conference),
+                        None => stack.set_visible_child_name("add"),
+                    }
+                }),
+            },
+        );
+    });
+    line
+}
+
+/// The link just made, in the popover's `stack`: its service and the link without its password, Join Meeting (the
+/// whole link) and Remove Meet Link.
+fn show_made(window: &CalendarWindow, item: &Item, stack: &gtk::Stack, conference: &Conference) {
+    let Some(made) = stack.child_by_name("made").and_downcast::<gtk::Box>() else { return };
+    while let Some(child) = made.first_child() {
+        made.remove(&child);
+    }
+    made.append(&gtk::Label::builder().label(conference.service()).xalign(0.0).build());
+    let shown = gtk::Label::builder().label(conference.shown()).xalign(0.0).selectable(true).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["dimmed"]).build();
+    shown.set_tooltip_text(Some(&conference.shown()));
+    made.append(&shown);
+    let buttons = gtk::Box::builder().spacing(6).build();
+    let join = gtk::Button::builder().label("Join Meeting").css_classes(["suggested-action", "pill"]).build();
+    let remove = super::fields::action("Remove Meet Link");
+    buttons.append(&join);
+    buttons.append(&remove);
+    made.append(&buttons);
+    let (url, joining) = (conference.url.clone(), window.clone());
+    join.connect_clicked(move |button| {
+        super::popover::close_popover(button);
+        gtk::UriLauncher::new(&url).launch(Some(joining.window()), gio::Cancellable::NONE, |_| {});
+    });
+    let (window, item) = (window.clone(), item.clone());
+    remove.connect_clicked(move |button| {
+        super::popover::close_popover(button);
+        remove_from(&window, &item);
+    });
+    stack.set_visible_child_name("made");
+    join.grab_focus();
 }
 
 /// Takes the conference out of `item`'s event from its popover; Proton deletes its meeting itself.

@@ -1,8 +1,10 @@
 //! An event's popover (DESIGN.md, "Making and changing events"), opened by a click or Return: its title, time (with
 //! the event's own zone where it differs from the person's), calendar, place, Join when it has a meeting link (Add
-//! Proton Meet Link where it has none and the person organizes it, Remove Meet Link where it is its conference), the
+//! Proton Meet Link where it has none and the person organizes it, the link made while the popover waits and shown in
+//! it, `meet::popover_add`; Remove Meet Link where it is its conference), the
 //! person's answer when invited (Accept, Maybe, Decline, and Show Invitation in Mail), the invitees and their answers
-//! (each name listed, and the organiser's, opening the person popover), the notes, Show Message for one made from a
+//! (each name listed, and the organiser's, opening the person popover; Invite Attendees… and Edit Attendees… open the
+//! form at them), the notes, Show Message for one made from a
 //! message and Email Attendees… for one that invites anyone (`with_mail`). For an event the person may change, the
 //! simple fields edit in place: the title, All Day and the times, the calendar (within the account), the place and the
 //! notes, each saved through the core as one leaves it (Return in a line, the focus moving on). An event that
@@ -107,16 +109,15 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
             (Some(_), true) => (Some("Remove Meet Link"), false),
             (Some(_), false) => (None, false),
         };
-        if let Some(label) = label {
+        if adding {
+            // The link is made while the popover waits, and shown in it (`meet::popover_add`).
+            column.append(&super::meet::popover_add(window, item, camera.take()));
+        } else if let Some(label) = label {
             let button = fields::action(label);
             let (window, item) = (window.clone(), item.clone());
             button.connect_clicked(move |button| {
                 close_popover(button);
-                if adding {
-                    super::meet::add_to(&window, &item);
-                } else {
-                    super::meet::remove_from(&window, &item);
-                }
+                super::meet::remove_from(&window, &item);
             });
             column.append(&fields::row(camera.take(), &button));
         }
@@ -148,7 +149,7 @@ fn people_and_state(window: &CalendarWindow, item: &Item, column: &gtk::Box, edi
         let (window, item) = (window.clone(), item.clone());
         button.connect_clicked(move |button| {
             close_popover(button);
-            super::form::show(&window, &item);
+            super::form::show_at_attendees(&window, &item);
         });
         let users = occurrence.attendees.is_empty().then(|| fields::icon("system-users-symbolic", "Attendees"));
         column.append(&fields::row(users, &button));
@@ -231,7 +232,7 @@ fn short_answer(answer: Option<Answer>) -> &'static str {
 }
 
 /// The popover holding `widget`, closed.
-fn close_popover(widget: &impl IsA<gtk::Widget>) {
+pub(super) fn close_popover(widget: &impl IsA<gtk::Widget>) {
     if let Some(popover) = widget.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
         popover.popdown();
     }
