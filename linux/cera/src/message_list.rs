@@ -42,6 +42,16 @@ pub fn key_of(row: &FeedRow) -> RowKey {
 
 /// The row to select once rows leave the list (DESIGN.md, "Go To and the keyboard", the triage flow): `next` once
 /// none of `leaving` is listed any more and `next` is.
+/// The rows selected when the person acted on one message of the conversation shown, and when: if they leave the list
+/// soon after, it was the person's own act, and the list goes on as after rows moved ([`MessageList::may_leave`]).
+struct MayLeave {
+    keys: Vec<RowKey>,
+    at: std::time::Instant,
+}
+
+/// How long a [`MayLeave`] holds: a picker's or a question's answer comes within it.
+const MAY_LEAVE: std::time::Duration = std::time::Duration::from_secs(60);
+
 struct Follow {
     next: RowKey,
     leaving: Vec<RowKey>,
@@ -92,6 +102,9 @@ pub struct MessageList {
     keeping: Rc<RefCell<Option<Keeping>>>,
     /// The list's first answer has come (rows, or none to come).
     answered: Rc<Cell<bool>>,
+    /// The rows selected when the person acted on one message of the conversation shown ([`MessageList::may_leave`]),
+    /// and when.
+    may_leave: Rc<RefCell<Option<MayLeave>>>,
     _feed: Rc<std::cell::RefCell<Option<Feed>>>,
 }
 
@@ -234,6 +247,8 @@ impl MessageList {
         let places_failed = Rc::clone(&places);
         let feed: Rc<std::cell::RefCell<Option<Feed>>> = Rc::default();
         let follow: Rc<RefCell<Option<Follow>>> = Rc::default();
+        let may_leave: Rc<RefCell<Option<MayLeave>>> = Rc::default();
+        let leaves = Rc::clone(&may_leave);
         let keyboard: Rc<Keyboard> = Rc::default();
         watch_focus(&list, &keyboard);
         let keeping: Rc<RefCell<Option<Keeping>>> = Rc::default();
@@ -324,7 +339,11 @@ impl MessageList {
                             let focused = list_has_focus(&view);
                             // Rows in at the top: a row selected now is shown once they are laid out ([`place`]).
                             let fresh = at_top && !taken.changes.inserted.is_empty();
+                            let before = leaves.borrow().as_ref().filter(|pending| pending.at.elapsed() < MAY_LEAVE).map(|_| keys_of(&store));
                             let moved = apply_keeping_selection(&store, &selection_after, taken);
+                            if let Some(before) = before {
+                                went_by_own_act(&store, &before, &leaves, &following);
+                            }
                             if let (true, Some(at)) = (focused, moved) {
                                 // The row being read moved: the keyboard's focus goes with it.
                                 view.scroll_to(at, gtk::ListScrollFlags::FOCUS, None);
@@ -395,7 +414,7 @@ impl MessageList {
                 feed.more();
             }
         });
-        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keyboard, menus: menus_kept, keeping, answered: answered_kept, _feed: feed }
+        Self { widget, empty, store: store_kept, view: list, selection, places, follow, keyboard, menus: menus_kept, keeping, answered: answered_kept, may_leave, _feed: feed }
     }
 
     pub fn widget(&self) -> &gtk::Stack {
@@ -487,6 +506,15 @@ impl MessageList {
             self.unselect();
         }
         self.follow.replace(Some(follow));
+    }
+
+    /// The person acts on one message of the conversation shown, in the pane (its own Move to Trash, Archive, Move to…,
+    /// Delete Forever…): the conversation stays while other messages remain in this place. If its row leaves the list
+    /// within [`MAY_LEAVE`] (the message was its last here), the row After Archiving or Deleting names is selected, as
+    /// when the conversation itself moves, and never an empty pane.
+    pub fn may_leave(&self) {
+        let keys: Vec<RowKey> = selected_rows(&self.selection).iter().map(key_of).collect();
+        self.may_leave.replace((!keys.is_empty()).then(|| MayLeave { keys, at: std::time::Instant::now() }));
     }
 
     /// Whether one of `keys` is selected.
@@ -1010,13 +1038,33 @@ fn follow_for(keys: &[RowKey], leaving: &[RowKey], after: cera_core::preferences
     Some(Follow { next: keys[next], leaving: leaving.to_vec(), waited: 0, select })
 }
 
+/// Every row's key, in the list's order.
+fn keys_of(store: &gio::ListStore) -> Vec<RowKey> {
+    (0..store.n_items()).filter_map(|at| store.item(at).and_downcast::<RowObject>()).map(|object| key_of(&object.row())).collect()
+}
+
+/// The rows of a [`MayLeave`] have left the list (they were listed `before` this change and are not now): the row to
+/// select next is followed as after a move ([`follow_for`]).
+fn went_by_own_act(store: &gio::ListStore, before: &[RowKey], may_leave: &RefCell<Option<MayLeave>>, follow: &RefCell<Option<Follow>>) {
+    let now = keys_of(store);
+    let left = may_leave.borrow().as_ref().is_some_and(|pending| {
+        pending.keys.iter().any(|key| before.contains(key)) && !pending.keys.iter().any(|key| now.contains(key))
+    });
+    if !left {
+        return;
+    }
+    let Some(pending) = may_leave.take() else { return };
+    if let Some(next) = follow_for(before, &pending.keys, crate::settings::get().after_move) {
+        follow.replace(Some(next));
+    }
+}
+
 /// Selects the row a [`Follow`] waits for, once its time has come.
 /// `fresh`: the rows were just put in, at the list's top ([`place`]).
 fn follow_now(store: &gio::ListStore, view: &gtk::ListView, keyboard: &Rc<Keyboard>, follow: &RefCell<Option<Follow>>, fresh: bool) {
     let mut kept = follow.borrow_mut();
     let Some(waiting) = kept.as_mut() else { return };
-    let keys: Vec<RowKey> =
-        (0..store.n_items()).filter_map(|at| store.item(at).and_downcast::<RowObject>()).map(|object| key_of(&object.row())).collect();
+    let keys = keys_of(store);
     let gone = !keys.iter().any(|key| waiting.leaving.contains(key));
     let found = keys.iter().position(|key| *key == waiting.next);
     match (gone, found) {
@@ -1294,6 +1342,30 @@ mod tests {
                 addressees: Vec::new(),
             },
         }
+    }
+
+    /// A conversation whose last message here the person moved from the pane leaves its row as a conversation moved
+    /// does, the next row followed; one that stays (other messages remain here) is left as it is.
+    #[test]
+    fn a_conversation_left_by_its_last_message_here_goes_on_to_the_next() {
+        crate::gtk_test::run("a_conversation_left_by_its_last_message_here_goes_on_to_the_next", || {
+            let store = gio::ListStore::new::<RowObject>();
+            for at in 1..=4 {
+                store.append(&RowObject::new(row(at, "s")));
+            }
+            let (pending, follow) = (RefCell::new(None), RefCell::new(None));
+            let mine = (0, 2, false);
+            pending.replace(Some(MayLeave { keys: vec![mine], at: std::time::Instant::now() }));
+            // A change that leaves the row (its count here, say): nothing yet.
+            let before = keys_of(&store);
+            went_by_own_act(&store, &before, &pending, &follow);
+            assert!(follow.borrow().is_none() && pending.borrow().is_some());
+            // The row goes: the one after it is followed.
+            store.remove(1);
+            went_by_own_act(&store, &before, &pending, &follow);
+            assert_eq!(follow.borrow().as_ref().map(|follow| follow.next), Some((0, 3, false)));
+            assert!(pending.borrow().is_none(), "once only");
+        });
     }
 
     /// A card renamed, added or deleted tells every row of the list to draw again (only those bound to widgets draw),

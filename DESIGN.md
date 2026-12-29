@@ -1014,7 +1014,9 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   to Trash**; and **Delete Forever…** last, alone, on a message in Trash read in Trash. Each acts on that message
   alone, one request as Proton's web app makes it, with the toast and Undo a conversation's has ("Message moved to
   Trash", Undo); the list's selection stays, and the conversation stays while other messages remain: the message
-  leaves the pane as a message in Trash does ("A conversation shows the messages of its place"). Where the pane shows
+  leaves the pane as a message in Trash does ("A conversation shows the messages of its place"). Once it was the
+  conversation's last message in this place (the others in Sent, say), the row leaves the list as a moved
+  conversation's does, After Archiving or Deleting's row selected next, never an empty pane (2026-12-29). Where the pane shows
   that one message only, the actions are the conversation's own, as the header bar's, and it leaves the list as a
   conversation does. A draft has Move to Trash alone. Archive is not offered in Archive, nor Move to Trash on a
   message in Trash.

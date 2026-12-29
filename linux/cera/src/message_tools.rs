@@ -260,8 +260,9 @@ impl Tools {
 
     /// Does the message's own action `name` ([`OWN`]) to message `id` alone, as the window's command does to the rows
     /// selected (`triage`): Move to Trash and Archive with Undo, Move to… and Label As… in their lists, Delete Forever…
-    /// after asking. The conversation stays while other messages remain; where the pane shows this message alone, the
-    /// command is the conversation's own, as the header bar's, so it leaves the list as a conversation does.
+    /// after asking. The conversation stays while other messages remain in this place, and leaves the list as a
+    /// conversation does once this was its last here; where the pane shows this message alone, the command is the
+    /// conversation's own, as the header bar's.
     fn act(&self, id: u64, name: &'static str) {
         let (row, alone) = {
             let entries = self.entries.borrow();
@@ -281,6 +282,10 @@ impl Tools {
         };
         if alone {
             return run();
+        }
+        // The message may be the conversation's last in this place: then its row leaves as by the person's own act.
+        if matches!(name, "move-to" | "archive" | "trash" | "delete-forever") {
+            self.window.with_list(crate::message_list::MessageList::may_leave);
         }
         let Some(account) = self.window.account_index(&self.account) else { return };
         triage::on_message(cera_core::views::feed::FeedRow { account, row, found: None }, run);
