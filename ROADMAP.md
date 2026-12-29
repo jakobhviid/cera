@@ -215,6 +215,14 @@ The plan, in order (each a package of its own, gated and merged alone):
   with no Content-ID, the preview off the main thread, file names by bytes (an SDK patch). Touches `files.rs`,
   `attachments.rs`, `invitation_card.rs`, `message_mode.rs`, `message_tools.rs`, `backgrounds.rs`, `third_party/patches`.
 
+**Triage of Package V (the orchestrator, 2026-12-29).** All of V1 to V4 is worth building: V1 is safety and the
+request rule, V2 a leak that grows with use, V3 wrong read state at Proton, V4 a promise DESIGN.md makes (nothing in
+a message needs the pointer); finding 20's "…" on a row that will ask is the maintainer's to say under Go To's rules
+and waits for them. Of V5: findings 13 (an inline PDF unreachable), 14 (a photo freezes the window) and 17 (long
+names break Open) are kept; 11 keeps the count's fix and leaves the shield, a new feature, for later; 15's dark print
+is checked, not built, unless seen; of 22, the cheap ones are kept and "each body parsed four times" is left unless a
+measurement shows it matters.
+
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
 - **A calendar's own settings by kind.** A calendar shared with the person, a subscription or a holiday calendar shows its name, description and colour
@@ -299,23 +307,65 @@ maintainer says; each with where it is and how it shows):
   Proton's verified logo gets the check mark, as only it was verified by a system one can trust; a website icon for
   a domain one knows (a contact there, mail written to it or received from it) is trustworthy enough to be shown as
   a picture, plainly, but never marked.
+  Weight (maintainer, 2026-12-29): the pictures are how the person tells senders apart at a glance, so every known
+  sender left on initials is a defect; balolo.de is one example among the rest, not above them.
 - **A message with no background of its own is drawn on the dark window, though made for white.** An HTML mail that
   paints no page background but colours its own blocks (a navy banner, grey table cells; Hyundai's Bluelink receipt,
   the maintainer's screenshot, 2026-12-29) is shown on the window's dark background, where its blocks look wrong. The
   head's light or dark switch is offered only for a mail with its own background (`message_tools.rs`, `shown`:
   "the only kind the switch is for"; `bodies.rs`: `light = showing.light && own_background`), so there is no way to
   show this one on white. To fix: the switch on every HTML message (light: the body on a white page, as it was made;
-  dark: on the window, as now), remembered per sender as the switch is; and to decide with the maintainer whether
-  Preferences, Mail also has "Show Messages on White" for all, beside the existing dark-backgrounds choice, and
-  whether a mail that colours blocks but no page is shown on white by default.
+  dark: on the window, as now), remembered per sender as the switch is. The maintainer's shape (2026-12-29): a
+  switcher of three, **Standard, Light, Dark**: Standard as Cera judges the body today, Light on a white page, Dark on
+  the window; per message, remembered per sender, with Preferences, Mail choosing what Standard is for all.
 - **Go To's person rows say too little to tell similar names apart.** A person in Go To's list is a name (and
   address); with many similar names the person cannot see which one it is (maintainer, 2026-12-29). To show, from
   the store with no request: the picture (contact photo, else the sender's picture, else initials), the job title
   and organisation under the name, and the address the row is for; the same facts as the person card, in one or two
-  lines, within Go To's rules.
+  lines, within Go To's rules. The added lines never change the keyboard: the same rows, the same Enter, no new stop.
+  To consider for the other kinds by the same test (does the extra line tell two similar rows apart?): an event
+  (its time, calendar colour and place), a message (its sender's picture, date and account), a contact group (how
+  many), a calendar (its owner when shared), a folder or label with the same name in two accounts (the account),
+  an attachment (its size and type), a link (its site). Only where two rows can look alike.
+- **Opening a draft shows a page with Open Draft, not the draft.** A row in Drafts shows a pencil, the subject and
+  Open Draft in the reading pane (DESIGN.md, the composer: "A row of Drafts shows the draft with Open Draft in the
+  reading pane"; maintainer's screenshot, 2026-12-29). To fix: the reading pane shows the draft in the composer's view
+  built for replies inside a conversation (the card with its fields folded to one line, Pop Out to a window), so a
+  draft is edited where it is selected; Return or a double click still opens it in a window.
+- **No visible way to discard a draft.** Delete Draft… exists only in the composer footer's menu, "away from Send"
+  (`linux/cera/src/composer/mod.rs`, the footer's menu), so neither a composer window nor a reply inside a
+  conversation shows a way to throw the draft away (maintainer, 2026-12-29). Agreed shape: a Discard button (a trash
+  icon, tooltip "Discard Draft") in the composer's footer, in the window and in the inline reply, at the far end from
+  Send so it is never pressed by mistake; it asks only when Proton has the draft, as Delete Draft does now, and the
+  toast offers Undo. Closing a composer still saves without asking, as now.
 - **The person card in Go To shows only part of its actions.** Go To's dialog is 440 points tall, so under the card's
   64-point picture about four and a half of the seven actions show before scrolling (the person-card build,
   2026-12-29). To fix: a smaller picture in Go To's card (48), or the dialog's height following its content.
+
+### The found work in waves (planned 2026-12-29)
+
+Everything above, in waves of packages that touch different files, so the agents of one wave never meet in a file;
+the viewer's packages share `conversation.rs` and are one track, built by one agent one package after another.
+Each package is gated and merged alone; a beta after each wave.
+
+- **Wave 1** (4 agents):
+  - *Viewer V1, safety and requests* (Opus): findings 6, 7, 9, 10, 12, 18, 19 and 20's toast.
+  - *Pictures* (Opus): no contact photos, the website icons' search, the account's picture and its upload.
+    `senders.rs`, `pictures.rs`, `preferences/account.rs`, `avatars.rs`.
+  - *Headers* (Sonnet): the top-left pair in all three windows and the reading header's groups.
+    `mail_window.rs` (headers), `calendar/mod.rs`, `contacts/mod.rs`, `search_toggle.rs`, `header_fit.rs`.
+  - *Settings frame* (Opus): a calendar's own settings by kind, and Preferences from any window.
+    `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
+- **Wave 2** (3 agents):
+  - *Viewer V2 and V3, memory and read state* (the viewer's agent).
+  - *Go To's rows* (Opus): richer person rows, the other kinds where rows look alike, the card's height.
+    `one_list.rs`, `goto.rs`, `go_to_window.rs`, `cera_core::one_list`.
+  - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
+- **Wave 3** (2 agents):
+  - *Viewer: Standard, Light, Dark, then V4 keyboard and screen readers* (the viewer's agent).
+  - *Drafts* (Opus): a draft in the reading pane in the reply's composer view, and Discard in every composer.
+    `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
+- **Wave 4** (1 agent): *Viewer V5, files and the rest*.
 
 ## For the maintainer to check live, with the beta
 
