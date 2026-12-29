@@ -17,10 +17,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$(dirname "$LOCK")"
 
 merge_one() {
-    local W=$1 BR
+    local W=$1 EXPECT=$2 BR
     cd "$W" || { echo "MERGE-REFUSED: no worktree $W"; return 1; }
     BR=$(git branch --show-current)
     [ -n "$BR" ] || { echo "MERGE-REFUSED: $W is on no branch"; return 1; }
+    # The branch asked for, not one the agent moved to while this waited on the lock (2026-12-29: a queued merge took
+    # an agent's next branch, half done).
+    [ "$BR" = "$EXPECT" ] || { echo "MERGE-REFUSED: $W is on $BR now, not $EXPECT as when this was asked"; return 1; }
     [ -z "$(git status --porcelain)" ] || { echo "MERGE-REFUSED: $W has uncommitted changes"; return 1; }
     if ! git rebase -q develop >/dev/null 2>&1; then
         # Conflicts with a rule (tools/agents/resolve.py) are resolved and listed; any other stops the merge.
@@ -48,15 +51,23 @@ merge_one() {
     if ! "$HERE/gate.sh" "$W"; then echo "MERGE-REFUSED: the gate failed"; return 3; fi
     cd "$MAIN" || return 1
     [ "$(git branch --show-current)" = develop ] || { echo "MERGE-REFUSED: the main checkout is not on develop"; return 4; }
-    git merge -q --ff-only "$BR" || { echo "MERGE-REFUSED: develop cannot fast-forward to $BR"; return 5; }
+    if ! git merge -q --ff-only "$BR"; then
+        # develop moved during the gate (a docs commit on develop that did not wait for the lock): once more from the top.
+        if [ "${CERA_MERGE_AGAIN:-1}" = 1 ]; then
+            echo "develop moved during the gate: rebasing and gating once more"
+            CERA_MERGE_AGAIN=0 merge_one "$W" "$EXPECT"; return $?
+        fi
+        echo "MERGE-REFUSED: develop cannot fast-forward to $BR"; return 5
+    fi
     git push -q origin develop || { echo "MERGE-REFUSED: the push failed (develop is merged locally)"; return 6; }
     echo "MERGED $BR at $(git rev-parse --short HEAD)"
 }
 
 for W in "$@"; do
+    EXPECT=$(git -C "$W" branch --show-current 2>/dev/null)
     (
         exec 9>"$LOCK"
         flock 9
-        merge_one "$W" 2>&1 | tee "$(dirname "$LOCK")/merge-$(basename "$W").log" | grep -E '^(GATING|GATE-GREEN|MERGED|MERGE-REFUSED|AUTO-RESOLVED)|FAILED|panicked'
+        merge_one "$W" "$EXPECT" 2>&1 | tee "$(dirname "$LOCK")/merge-$(basename "$W").log" | grep -E '^(GATING|GATE-GREEN|MERGED|MERGE-REFUSED|AUTO-RESOLVED)|FAILED|panicked'
     )
 done

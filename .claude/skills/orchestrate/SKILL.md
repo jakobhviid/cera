@@ -39,6 +39,10 @@ A fresh agent per task, in a freed worktree; archive an agent once its work is m
   onto `develop`, gates it, and only when green fast-forwards `develop` in the main checkout and pushes. What merges
   is exactly what was gated, and merges never send each other back to gate. A refused rebase is left aborted:
   resolve by hand in the worktree (`git rebase develop`), then run it again.
+- **merge.sh merges the branch the worktree was on when it was asked,** and refuses if the agent has moved to another
+  while the merge waited on the lock. Still: tell an agent to stay on its branch until you say MERGED before giving it
+  a next task on a new branch, or put the next task on the same branch. If `develop` moved during the gate, it rebases
+  and gates once more by itself.
 - Commit on `develop` in the main checkout only under the merge lock (`flock ~/.local/state/cera-agents/merge.lock git commit ...`),
   so a commit lands between two merges and never under one that is gating (its fast-forward would be refused).
 - `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
