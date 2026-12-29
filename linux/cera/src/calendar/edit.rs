@@ -963,7 +963,7 @@ pub fn event_key(window: &CalendarWindow, item: &Item, key: gdk::Key, state: gdk
         }
         return glib::Propagation::Stop;
     }
-    let length = (item.laid.end - item.laid.start).max(editing::SNAP).min(60);
+    let length = (item.laid.end - item.laid.start).clamp(editing::SNAP, 60);
     let (start, end) = (item.laid.start, item.laid.start + length);
     let moved = match key {
         gdk::Key::Up => {
@@ -1012,6 +1012,7 @@ mod arrow_tests {
                 member_id: "m".into(),
                 description: String::new(),
                 writable: true,
+                disabled: false,
             },
             whose: None,
             occurrence: cera_core::calendar::EventOccurrence {

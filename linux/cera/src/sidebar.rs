@@ -273,6 +273,9 @@ fn sync(store: &gio::ListStore, entries: Vec<Entry>) {
     }
 }
 
+/// What is told when Return is pressed on a place.
+type Entered = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 /// The sidebar; cloning shares it.
 #[derive(Clone)]
 pub struct Sidebar {
@@ -296,7 +299,7 @@ pub struct Sidebar {
     /// Each account's problem, by the account's place, as last told: kept to put back when the rows are made again.
     problems: Rc<RefCell<Vec<Option<String>>>>,
     /// Told when Return is pressed on a place: its list takes the focus (`areas`).
-    entered: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    entered: Entered,
 }
 
 impl Sidebar {
@@ -316,7 +319,7 @@ impl Sidebar {
         list.add_css_class("cera-places");
         list.update_property(&[gtk::accessible::Property::Label("Mailboxes")]);
         // Return on a heading closes or opens its section; on a place, its list takes the focus.
-        let entered: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+        let entered: Entered = Rc::default();
         let told = Rc::clone(&entered);
         list.connect_activate(move |list, at| {
             let Some(row) = list.model().and_then(|model| model.item(at)).and_downcast::<gtk::TreeListRow>() else { return };

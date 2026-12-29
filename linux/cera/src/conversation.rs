@@ -1868,15 +1868,18 @@ mod tests {
         assert_eq!(card_at_line(&[], 0.0, 150.0, 0.0), None);
     }
 
+    /// The window, its scrolled view, each card's (head, body, card) and the count of leaves.
+    type TestPane = (gtk::Window, gtk::ScrolledWindow, Vec<(gtk::Widget, gtk::Widget, gtk::Widget)>, Rc<Cell<u32>>);
+
     /// A pane as the window makes it: three messages, the first two open (a body 500 high) and the third folded, each a
     /// head that takes the focus; the keys are the pane's. Returns what a test needs, and a count of Escapes heard.
-    fn pane() -> (gtk::Window, gtk::ScrolledWindow, Vec<(gtk::Widget, gtk::Widget, gtk::Widget)>, Rc<Cell<u32>>) {
+    fn pane() -> TestPane {
         let (window, scrolled, cards, left) = pane_of(500);
         (window, scrolled, cards, left)
     }
 
     /// [`pane`] with bodies `body` high (none: a conversation that fits its view).
-    fn pane_of(body: i32) -> (gtk::Window, gtk::ScrolledWindow, Vec<(gtk::Widget, gtk::Widget, gtk::Widget)>, Rc<Cell<u32>>) {
+    fn pane_of(body: i32) -> TestPane {
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         let viewport = gtk::Viewport::builder().child(&column).scroll_to_focus(false).build();
         let scrolled = gtk::ScrolledWindow::builder().child(&viewport).hscrollbar_policy(gtk::PolicyType::Never).build();
