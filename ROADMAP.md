@@ -282,7 +282,10 @@ maintainer says; each with where it is and how it shows):
   form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
   and interaction (Fantastical, Apple Calendar, Google Calendar, Notion Calendar, GNOME Calendar, Proton's own), then
   a design proposal in `docs/design/` for the maintainer's approval before anything is built. Planned for the wave
-  after this one.
+  after this one. **Proposal written (2026-12-29): `docs/design/events-overhaul.md`**, waiting on the maintainer's six
+  decisions there (the popover read first, an inspector beside the grid, one card to create, what the sentence may
+  say, invitees' busy times, a colour per event) before packages E1 to E6; E1 (Proton parity in today's form) needs
+  none.
 - **Preferences' pages in the order a person looks for them (SETTLED, maintainer, 2026-12-29).** Who, then the
   app as a whole, then each app in the windows' order, then trust, then the advanced: **Accounts, General,
   Appearance, Notifications, Mail, Calendar, Contacts, Privacy and Security, Shortcuts Outside Cera, AI Agents**,
@@ -349,7 +352,8 @@ Each package is gated and merged alone; a beta after each wave.
     composer view, and Discard in every composer; the "(No Recipients)" avatar if in its code.
     `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
 - **Wave 4** (1 agent): *Viewer V5, files and the rest*.
-- **Next wave:** *Events, a modern overhaul*: research and a design proposal first, for the maintainer's approval.
+- **Next wave:** *Events, a modern overhaul*: the proposal is `docs/design/events-overhaul.md`, for the maintainer's
+  approval.
 
 ## For the maintainer to check live, with the beta
 
