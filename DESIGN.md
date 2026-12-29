@@ -2582,6 +2582,27 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 Triage by keyboard is a first aim (maintainer, 2026-12-26). **No single-letter keys:** every command has a key with a
 modifier, and Go To finds each by name.
 
+### Moving between the areas (maintainer, 2026-12-29)
+
+**Tab and Shift+Tab move between a window's areas, the arrows pick inside one, and Return acts.** No F-keys: on
+laptops and Macs they are media keys. The same on GNOME and the Mac (the Mac's focus sections), in all three windows.
+
+- **Mail:** sidebar, list, the message, round again (Shift+Tab the other way); an area hidden or folded away is
+  skipped, and each keeps its place (the list its selected row). In the **sidebar** Up and Down move between the
+  places and show each one's list at once; Return or Tab goes to the list. In the **list** Up and Down pick a
+  message; Return (or Tab) goes into it. In the **message** Up and Down scroll a few lines, Space and Shift+Space a
+  screen, Home and End the top and the end of the conversation; Shift+Tab or Escape goes back to the list, on the same
+  row. The **current message** is the one being read, its head carrying the focus ring, and follows the scrolling:
+  scrolled past a head, the next message is current. A folded message scrolled onto is current, and Return unfolds it
+  (Return on an open head folds it). The message's keys (Reply, Reply All, Forward, Archive, Trash, Move to, Label
+  As) act on the current message, and **Go To** (Ctrl+K) in the message lists its actions first, the ⋮ menu's
+  included, and **its attachments (Open, Save) and its links ("Open link example.com")**, so nothing in a message needs
+  the pointer.
+- **Calendar:** sidebar and grid; in the grid the arrows move between days and events, Return opens an event's
+  popover (today each event is a button reached by Tab; that gives way to the arrows).
+- **Contacts:** sidebar, list, card; Up and Down pick a contact, Return or Tab goes into the card.
+- Tab keeps its own meaning inside the composer, forms and dialogs.
+
 ### What Go To is for, and its rules
 
 Settled with the maintainer on 2026-12-26, after Label As… was first built as a checklist with an Apply button and

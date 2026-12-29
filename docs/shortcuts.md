@@ -82,7 +82,7 @@ means no key on purpose.
 | Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts; Mail's Find in Message is not built (Reading) | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs; they step through what Find in Message finds, which is not built | Mac verified; GNOME not built |
 | Keyboard areas 1 to 4 | Alt+1 to Alt+4 | ⌃1 to ⌃4 | Vox Nubis (section 4) | unverified |
-| Cycle areas | F6, Shift+F6 | Tab, ⇧Tab (focus sections) | Vox Nubis; GNOME's convention | unverified |
+| Cycle areas | Tab, Shift+Tab | Tab, ⇧Tab (focus sections) | the Mac's focus sections; maintainer, 2026-12-29: no F-keys, which are media keys on laptops and Macs (DESIGN.md, "Moving between the areas") | not built |
 | Print | Ctrl+P | ⌘P | both HIGs | verified |
 | Full screen | F11 | ⌃⌘F | GNOME's apps; Apple HIG | Mac verified |
 | Text bigger, smaller, normal | Ctrl+plus, Ctrl+minus, Ctrl+0 | ⌘+, ⌘−, ⌥⌘0 | GNOME HIG; Calendar.app's ⌘+ ⌘−; ⌥⌘0 as Vox | GNOME verified |
@@ -272,7 +272,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | GNOME: Ctrl+Alt+Delete, Ctrl+Alt+Tab, Ctrl+Alt+Escape, Ctrl+Shift+Alt+R (screencast), Ctrl+Alt+F1 to F12 (sessions) | Not used. Cera's Ctrl+Alt keys are digits 1 to 3, the apostrophe and the letters B, C, F, I, J, N, S, U, Shift+C, none bound by GNOME or Plasma |
 | GNOME and Plasma: Super with anything (Super+1 to 9 launch apps, Super+Ctrl+1 to 9 new windows) | Cera binds no Super key |
 | GNOME: Alt+Tab, Alt+`, Alt+Escape, Alt+Space, Alt+F2 to F10; Plasma: Alt+Space and Alt+F2 (KRunner), Alt+F3, Alt+F4 | Cera uses Alt only with digits, arrows, Return and in Ctrl+Alt combinations; GTK's mnemonics keep Alt+letter |
-| Plasma: Ctrl+F1 to F4 (desktops), Ctrl+F7, F9, F10 (Present Windows), Ctrl+F12 (Peek at Desktop) | Cera's F-keys are bare (F5, F6, F9, F10, F11) |
+| Plasma: Ctrl+F1 to F4 (desktops), Ctrl+F7, F9, F10 (Present Windows), Ctrl+F12 (Peek at Desktop) | Cera's F-keys are bare (F5, F9, F10, F11) |
 | **Plasma 6.8.4, read from a running session (2026-12-28):** every global shortcut in `kglobalshortcutsrc` (127 keys: Alt+F1, Alt+F3, Alt+F4, Alt+Tab, Alt+\`, Alt+~, Ctrl+Alt+Delete, Ctrl+F1 to F4, Ctrl+F7, F9, F10, F12, Meta with anything, the media and volume keys; KRunner's Alt+Space and Alt+F2 come from its desktop file) against the 70 accelerators Cera's windows register (Alt and Alt+Shift with the arrows, Ctrl+0 to 4, Ctrl+Alt+1 to 3, Ctrl+Alt+B, C, F, J, L, S, U, ', Ctrl+Alt+Shift+C, Ctrl+Shift+F, H, K, M, N, R, S, T, X, Y, Ctrl+Shift+Delete, Shift+Delete, and the Ctrl letters) | **No clash found.** Ctrl+Alt+L (Lock Session on some desktops) is free in 6.8.4, where it is Meta+L; Ctrl+Alt+2 and Ctrl+Alt+3 opened Calendar and Contacts on the Plasma VM. Distributions' extras and users' own bindings are not checked (open point 8) |
 | The Danish map's Ctrl+< and Ctrl+> (section 7) | Bound by neither GNOME 50 nor Plasma 6.8.4; both reached Cera's composer on both VMs with the Danish layout (2026-12-28) |
 | macOS: ⌃1 to ⌃9 are Mission Control's "Switch to Desktop n" when switched on | Kept for the areas, as Vox Nubis ships them; to check on macOS 27 (open point 1) |
@@ -323,8 +323,8 @@ Plasma's sources, and Apple's pages; links at the end.
 | Sidebar, list, item, reply (Mail) | Alt+1, Alt+2, Alt+3, Alt+4 | ⌃1, ⌃2, ⌃3, ⌃4 | the same keys; Vox's 3 is its composer, 4 its details |
 | Sidebar, grid, the event's popover or inspector (Calendar) | Alt+1, Alt+2, Alt+3 | ⌃1, ⌃2, ⌃3 | none |
 | Groups, list, card (Contacts) | Alt+1, Alt+2, Alt+3 | ⌃1, ⌃2, ⌃3 | none |
-| Cycle the areas | F6, Shift+F6 | Tab, ⇧Tab, the system's ⌃F6 | F6; Tab on the Mac |
-| Inside an area | arrows, Home, End, Page Up, Page Down; Tab to its controls | the same | the same |
+| Cycle the areas | Tab, Shift+Tab (maintainer, 2026-12-29: no F-keys, media keys on laptops and Macs) | Tab, ⇧Tab, the system's ⌃F6 | F6; Tab on the Mac |
+| Inside an area | arrows, Home, End, Page Up, Page Down, Space; Return acts (DESIGN.md, "Moving between the areas") | the same | the same |
 | Next, previous message from any area | Alt+Down, Alt+Up | ⌃⌘↓, ⌃⌘↑ | Alt+Down, Alt+Up; ⌃Tab on the Mac, not taken (Show Next Tab) |
 | Next, previous unread | Alt+Shift+Down, Alt+Shift+Up | ⌥⌘↓, ⌥⌘↑ | the same |
 | Extend the selection; all; none | Shift+arrows, Ctrl+click; Ctrl+A; Escape | ⇧ arrows, ⌘-click; ⌘A; Escape | none |
