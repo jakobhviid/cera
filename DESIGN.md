@@ -1752,7 +1752,7 @@ dragging mail in.
   day of the mini month, a drag springs to the next period or that day and goes on; the hours scroll near their edge;
   Escape cancels it. One invited to (Only the organiser can change it), in a subscribed, holiday or see-only shared
   calendar does not drag: its click opens its popover, which reads only and says why. A press that does not move
-  is a click, opening the popover. The popover edits in place: the title, All Day, the start's and end's date (a
+  is a click, opening the popover, beside the event where there is room and below it (above near the window's foot) where the event spans the grid, as one does in Day. The popover edits in place: the title, All Day, the start's and end's date (a
   calendar) and time (typed as people type it: "14:30", "2pm"), the calendar (the account's that can be written), the
   place and the notes, each saved as one leaves it (Return, or the focus moving on); an event that repeats or has
   invitees keeps its changes until the popover closes and asks once. Its menu: Edit…, Duplicate, Delete (Delete… for

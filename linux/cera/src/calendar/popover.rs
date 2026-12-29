@@ -336,7 +336,7 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
         .max_content_height(560)
         .child(&column)
         .build();
-    let popover = gtk::Popover::builder().child(&scrolled).position(gtk::PositionType::Right).autohide(autohide).build();
+    let popover = gtk::Popover::builder().child(&scrolled).position(side_of(window, at)).autohide(autohide).build();
     popover.set_parent(at);
     window.set_editing(true);
     {
@@ -370,6 +370,30 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
         focus.grab_focus();
     }
     popover
+}
+
+/// Where the popover goes about `at`: to its right, else its left, where either has room for it; below it (GTK moves it
+/// above near the window's bottom) where the event spans the grid, as one does in Day, where neither side has room and
+/// a popover placed to a side was never shown.
+fn side_of(window: &CalendarWindow, at: &gtk::Widget) -> gtk::PositionType {
+    let root = window.window();
+    match at.compute_bounds(root) {
+        Some(bounds) => side(f64::from(bounds.x()), f64::from(root.width()) - f64::from(bounds.x() + bounds.width())),
+        None => gtk::PositionType::Right,
+    }
+}
+
+/// The side of an event the popover goes to, from the room left and right of the event in the window.
+fn side(left: f64, right: f64) -> gtk::PositionType {
+    // The popover's width, its margins and the arrow.
+    let needs = f64::from(fields::WIDTH) + 40.0;
+    if right >= needs {
+        gtk::PositionType::Right
+    } else if left >= needs {
+        gtk::PositionType::Left
+    } else {
+        gtk::PositionType::Bottom
+    }
 }
 
 /// A change to an event's fields, waiting for the popover to close.
@@ -595,5 +619,20 @@ fn read_only(window: &CalendarWindow, item: &Item, column: &gtk::Box, why: &str)
             edit::remove_invitation(&window, &item);
         });
         column.append(&fields::row(None, &remove));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A popover goes beside its event where there is room, and below it where the event spans the grid (Day's, and a
+    /// week-long event in Month), so it is never placed where no side has room.
+    #[test]
+    fn the_popover_goes_beside_its_event_or_below_a_wide_one() {
+        assert_eq!(side(200.0, 600.0), gtk::PositionType::Right);
+        assert_eq!(side(600.0, 100.0), gtk::PositionType::Left, "no room on the right");
+        assert_eq!(side(360.0, 2.0), gtk::PositionType::Bottom, "Day's event spans the window: 360 px of sidebar on the left is too little");
+        assert_eq!(side(0.0, 0.0), gtk::PositionType::Bottom);
     }
 }
