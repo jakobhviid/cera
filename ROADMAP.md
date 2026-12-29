@@ -326,11 +326,12 @@ maintainer says; each with where it is and how it shows):
   Send so it is never pressed by mistake; it asks only when Proton has the draft, as Delete Draft does now, and the
   toast offers Undo. Closing a composer still saves without asking, as now. SETTLED (maintainer, 2026-12-29).
 - **A draft cannot be deleted (severe).** In 2.2.0, neither the Delete key nor Move to Trash (the row's right click)
-  does anything to a draft in Drafts (maintainer's report, 2026-12-29). The command table allows it
+  removes a draft from Drafts: the toast says "Moved to Trash", yet the draft stays in the list (maintainer's report,
+  2026-12-29). The command table allows it
   (`cera_core::commands`, `trash`: any selection outside Trash), so the cause is further on: the act at Proton (a
-  draft moved to Trash, which Proton's web app allows), the SDK's move refusing or failing silently for a draft, or the
-  list's selection in Drafts. To reproduce on a lab account's draft first, then fix, with a test on the fake Proton
-  and an error that is shown, never swallowed. Built with the drafts package below, first in it.
+  draft moved to Trash, which Proton's web app allows), the SDK's move refusing or failing silently for a draft while
+  Cera reports success, or the list not dropping the row (the store or the Drafts place kept apart). To reproduce on a lab account's draft first, then fix, with a test on the fake Proton
+  and an error that is shown, never swallowed. Built with the drafts package below (wave 3), first in it.
 - **A message is marked read as it is passed over.** Moving down the list with the arrow keys marks each message read
   as it shows (maintainer, 2026-12-29), since Mark Messages as Read is When Opened by default, as in Proton's apps.
   After 2 Seconds exists (Preferences, Mail, Reading; `cera_core::preferences::MarkRead`, the timer in
