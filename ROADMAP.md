@@ -34,7 +34,7 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    only home. The table records each command's places (`cera_core::commands`) and a test fails a command with none,
    except its `KNOWN_GAPS`. To build: the sidebar's context menus; a calendar row's menu. Hover actions on rows
    are built (2A, GNOME); the Mac's wait for M3.
-2. **The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
+2. **Done (V4): The rest of the composer** (step 5; the window and its drafts, recipients as tokens, sending, the inline reply,
    attachments, Password, Expiration, Attach Public Key, Plain Text and Rich Text, tokens dragged between fields and
    Forward as Attachment are built, below): the maintainer's answer on Request Read Receipt (an SDK patch; "To
    decide"), and what is left of each part below once the window it waits for is built. Insert ▸ Free Times… comes
@@ -114,7 +114,7 @@ Findings, most serious first:
    (`conversation.rs`, `Reads`): one unfolded later or arrived while the conversation is open too.
 4. **Done (V3): a reopen marks nothing read,** and which are unread is the store's at that moment
    (`OpenAccount::read_as_opened`; guard: `READ_AS_OPENED`), so a viewer of a conversation read asks Proton nothing.
-5. **The cap of three notices can drop the only Load or Show** (`conversation.rs:1574-1589`): Spam, a failed domain
+5. **Done (V4): The cap of three notices can drop the only Load or Show** (`conversation.rs:1574-1589`): Spam, a failed domain
    check and Auto-deleted leave remote content blocked with no button anywhere, and can drop Expires. Certain. Fix:
    never drop a notice with an action (one line for remote content and pictures with both buttons), and the actions in
    the message's menu and Go To too.
@@ -155,10 +155,10 @@ Findings, most serious first:
     then by host for a warning of the site or the text).
 20. **Done (V1): Go To's link rows say "Open Link…" where Enter will ask** (`links::asks`, the click's own judgement)
     and "Open Link" elsewhere; a link the desktop cannot open says so in a toast with Copy Link.
-21. **A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
+21. **Done (V4): A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
     `979-991`): the focused widget has no label, role or expanded state. Possible (not tried with Orca). Fix: the label
     and the Button role on the focused widget, `State::Expanded` kept in `toggle`.
-22. Smaller, all low (done in V2: the first reading of a view already left shows and marks nothing): Show Quoted Text cannot hide it again (`conversation.rs:1453-1463`); Remove from Calendar leaves "Show in
+22. Smaller, all low (done in V2: the first reading of a view already left shows and marks nothing; in V4: Show Quoted Text hides it again): Remove from Calendar leaves "Show in
     Calendar" (`invitation_card.rs:393-397`); an answer from the card skips the calendar's edit queue
     (`invitation_card.rs:196-198`); an attachment with no local ID acts as ID 0 (`bodies.rs:128`); `message_mode::open`
     does nothing with no Mail window (`message_mode.rs:13-16`); the light or dark key on a body not loaded says it has
@@ -172,10 +172,7 @@ The plan, in order (each a package of its own, gated and merged alone):
 - **V1, safety and requests** (findings 6, 7, 9, 10, 12, 18, 19, 20): built on `fix/viewer-v1`, 20's titles with it.
 - **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): built on `fix/viewer-v2-v3`.
 - **V3, read state** (3, 4): built on `fix/viewer-v2-v3`.
-- **V4, keyboard and screen readers** (2, 5, 21, Show Quoted Text both ways): Space and Return to the
-  focused control, notices never dropped with their actions, Go To rows for the message in view under Go To's rules.
-  Touches `conversation.rs`, `areas.rs`, `attachments.rs`, `one_list.rs` and `cera_core::commands`; the people's
-  popovers once their rebuild is merged.
+- **V4, keyboard and screen readers** (2, 5, 21, Show Quoted Text both ways): built on `fix/viewer-next`.
 - **V5, files and the rest** (11, 13, 14, 17, and 22's remainder): the tracker count and the shield, inline files
   with no Content-ID, the preview off the main thread, file names by bytes (an SDK patch). Touches `files.rs`,
   `attachments.rs`, `invitation_card.rs`, `message_mode.rs`, `message_tools.rs`, `backgrounds.rs`, `third_party/patches`.
@@ -216,31 +213,9 @@ maintainer says; each with where it is and how it shows):
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
   registry (DESIGN.md, "Sender pictures", 4) is the way for a site that refuses every client but a browser.
-- **A message with no background of its own is drawn on the dark window, though made for white.** An HTML mail that
-  paints no page background but colours its own blocks (a navy banner, grey table cells; Hyundai's Bluelink receipt,
-  the maintainer's screenshot, 2026-12-29) is shown on the window's dark background, where its blocks look wrong. The
-  head's light or dark switch is offered only for a mail with its own background (`message_tools.rs`, `shown`:
-  "the only kind the switch is for"; `bodies.rs`: `light = showing.light && own_background`), so there is no way to
-  show this one on white. To fix: the switch on every HTML message (light: the body on a white page, as it was made;
-  dark: on the window, as now), remembered per sender as the switch is. The maintainer's shape (2026-12-29): a
-  switcher of three, **Standard, Light, Dark**: Standard as Cera judges the body today, Light on a white page, Dark on
-  the window; per message, remembered per sender, with Preferences, Mail choosing what Standard is for all.
-  SETTLED (maintainer, 2026-12-29).
 - **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
-  1. *Messages:* a choice that shows every message on white in the dark style, plain text and replies with no
-     background of their own included (today those always follow the window). It is the Standard choice of the
-     message background switch (Standard, Light, Dark) in Preferences, Mail: "Light" there means every message
-     light. Built with that switch (wave 3, the viewer's agent).
   2. *Colours:* **done on GNOME** (package Vivid colours): Preferences, Appearance, Colours, Soft or Vivid, in
      DESIGN.md, "The calendar's colours". Left: the Mac's (M3).
-- **One message of a conversation cannot be moved to Trash, only the whole conversation** (maintainer's report,
-  2026-12-29). A message's own "…" menu holds the message tools (Show Headers, Show Original, Save as File…,
-  Print…; DESIGN.md, "A message's own tools"), and the keys, the conversation's menu and Go To act on the
-  conversation. Proton's web app offers Move to Trash (and Archive, Move to…, Label As…, Mark as Unread) on each
-  message of a conversation, as Gmail's "Delete this message" does. To build: a message's "…" menu gains that
-  message's own actions, in the one order, acting on it alone (Move to Trash with Undo, as for a conversation); the
-  conversation stays when other messages remain. Built with the viewer's next package (wave 3, with the background
-  switch, which adds to the same menu).
 - **A sender cannot be added to an existing contact** (maintainer's report, 2026-12-29). A person in a message (the
   person popover, their card, Go To's person level) who is not a contact offers Add to Contacts… alone, which makes a
   new card (`person_card::add_from_message`); the address cannot join the card of someone already in Contacts (a
@@ -265,6 +240,11 @@ maintainer says; each with where it is and how it shows):
   contact, so one person looks the same on every row; a store read alone, no request.
 - **A row's picture cached on bind may miss a store change** (found by Pictures, second round, 2026-12-29): the
   Contacts list is fixed (rows redrawn as pictures are kept); the mail list, Go To and the people's lists to check.
+- **The Try Again after a WebKit crash has no Go To row** (found by the viewer's package, 2026-12-29); the Try
+  Again after a failed load has one. To build with V5: the same row for both.
+- **Trashing the last Inbox message of a conversation whose others are elsewhere** (Sent, say) takes the
+  conversation out of the list by a store change rather than by the person's own act (found by the viewer's package,
+  2026-12-29), so it leaves without the act's own animation and Undo placement. To look at with V5.
 - **Making and managing events, a modern overhaul (the maintainer, 2026-12-29: "for a bit later, not this wave, but
   the next").** The whole experience of creating, editing and managing events (the popover, the quick form, the full
   form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
@@ -310,9 +290,7 @@ Each package is gated and merged alone; a beta after each wave.
     Existing Contact… in the person popover, the card and Go To's person level; a contact's picture following its
     name across accounts, and the rows' pictures redrawn on a store change. `person_popover.rs`, `pictures.rs`,
     `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
-- **Wave 3** (1 agent; Drafts is merged):
-  - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
-    menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).
+- **Wave 3**: merged (Drafts, and the viewer: Standard, Light, Dark, a message's own actions, V4).
 - **Wave 4** (1 agent): *Viewer V5, files and the rest*.
 - **Next wave:** *Events, a modern overhaul*: the proposal is `docs/design/events-overhaul.md`, for the maintainer's
   approval.
