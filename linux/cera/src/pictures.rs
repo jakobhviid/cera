@@ -1,9 +1,11 @@
 //! Sender pictures in avatars (DESIGN.md, "Sender pictures"): the core says which picture a sender gets; this draws
 //! it in a libadwaita avatar, with the verified mark on its corner for Proton's logo, and keeps what it drew for the
 //! process so a row scrolled back into view does not ask again. Initials show until a picture comes, and stay when
-//! none is allowed. Each account's contacts are followed ([`follow_contacts`]): when they change (a contact's event,
-//! the fill's cards or the pictures on the web it keeps), every sender shown is asked for again from the store, so a
-//! contact's photo that arrives after its rows were drawn shows at once.
+//! none is allowed. A sender's contact photo is the card's that names them, in whichever open account has one (the mail's
+//! own account first), so one person looks the same on every row of a merged list. Each account's contacts are followed
+//! ([`follow_contacts`]): when they change (a contact's event, the fill's cards or the pictures on the web it keeps),
+//! every sender shown is asked for again from the store, so a contact's photo that arrives after its rows were drawn
+//! shows at once.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -265,7 +267,12 @@ fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRo
     let same = overlay.widget_name() == key;
     overlay.set_widget_name(&key);
     follow(overlay, &key, account, row, name, &then);
+    // The contacts of every open account: a card in another account gives the picture as it gives the name.
+    let among = crate::card_names::accounts();
     follow_contacts(account);
+    for other in &among {
+        follow_contacts(other);
+    }
     // Until the picture comes, the initials (a recycled avatar may still hold another sender's picture); the same
     // sender asked for again keeps what it shows until the answer, so nothing flickers.
     if !same {
@@ -302,7 +309,7 @@ fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRo
         Next::Wait => {}
         Next::Ask => {
             let (account, row) = (Arc::clone(account), row.clone());
-            tasks::run(async move { account.sender_picture(&row, dark).await }, move |picture| {
+            tasks::run(async move { account.sender_picture_among(&row, dark, &among).await }, move |picture| {
                 let shown = match picture {
                     Ok(Some(picture)) => shown_of(picture),
                     // Not in the store yet, or the store would not say: initials, asked again later.
@@ -441,7 +448,7 @@ fn follow_contacts(account: &Arc<OpenAccount>) {
 }
 
 /// Asks again for every sender shown a moment from now, once for a burst.
-fn refresh_soon() {
+pub(crate) fn refresh_soon() {
     if DUE.with(|due| due.replace(true)) {
         return;
     }

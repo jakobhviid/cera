@@ -39,6 +39,12 @@ pub fn get() -> Arc<CardNames> {
     NAMES.with(|names| Arc::clone(&names.borrow()))
 }
 
+/// The open accounts the names are read from, in the model's order: the accounts a sender's picture is looked for in,
+/// so the picture is the card's that names the person (`OpenAccount::sender_picture_among`).
+pub fn accounts() -> Vec<Arc<OpenAccount>> {
+    ACCOUNTS.with(|kept| kept.borrow().clone())
+}
+
 /// Calls `apply` now with the names, and again after each read while `object` lives: a label naming a person stays
 /// named by the card.
 pub fn follow<O: IsA<glib::Object>>(object: &O, apply: impl Fn(&O, &CardNames) + 'static) {
@@ -90,6 +96,8 @@ pub fn watch(accounts: Vec<Arc<OpenAccount>>) {
     }
     ACCOUNTS.with(|kept| kept.replace(accounts));
     read();
+    // An account added or signed out changes whose card gives a sender's picture: the pictures shown are asked again.
+    crate::pictures::refresh_soon();
 }
 
 /// Reads the names again a moment from now, once for a burst.

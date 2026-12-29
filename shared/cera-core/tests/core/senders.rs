@@ -208,3 +208,55 @@ async fn a_contacts_photo_kept_after_its_row_was_drawn_shows_once_the_contacts_c
     assert_eq!(shown.image.as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00][..]));
     assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "read from the store");
 }
+
+/// A contact of another open account gives a sender their photo as their card gives their name (the merged Inbox): the
+/// sender's mail came to an account that has no card for them, and the photo of the card in the other account shows,
+/// read from that account's store alone. Mail that failed its check gets none, as for an own contact; an account's
+/// own contact comes first, and a contact there with no photo keeps the other account's from giving one (the picture
+/// comes from the card that names them).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contacts_photo_in_another_account_shows_on_the_senders_mail_here() {
+    use mail_api::services::proton::response_data::MessageCount;
+    let jpeg = |address: &str| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Friend\r\nEMAIL:{address}\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AEA\r\nEND:VCARD\r\n");
+    // The account with the card, filled as the contacts' fill does.
+    let params = Params { message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 0, unread: 0 }], ..message_body_test_params() };
+    let with_card = crate::contacts::contacts_with_cards_in(params, vec![jpeg("friend@shop.dk"), jpeg("spoof@shop.dk")]).await;
+    // The account the mail came to: no card for the sender.
+    let fake = inbox_with(vec![
+        // Newest first, as Proton answers.
+        inbox_message("m-2", "spoof@shop.dk", 1_700_000_200, MessageFlags::RECEIVED),
+        inbox_message("m-1", "friend@shop.dk", 1_700_000_100, checked()),
+    ])
+    .await;
+    let (_core_a, a) = fake.sign_in().await;
+    let rows = a.inbox(10, WAIT).await.expect("the inbox");
+    let (_core_b, b) = with_card.sign_in().await;
+    b.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+    let passed = rows.iter().find(|row| row.time == 1_700_000_100).expect("the checked message");
+    let failed = rows.iter().find(|row| row.time == 1_700_000_200).expect("the unchecked message");
+    assert_eq!(a.sender_picture(passed, false).await.expect("a picture").expect("kept").source, Source::Initials, "alone, no card here");
+
+    let (asked_a, asked_b) = (fake.server().received_requests().await.expect("recorded").len(), with_card.server().received_requests().await.expect("recorded").len());
+    let shown = a.sender_picture_among(passed, false, &[&a, &b]).await.expect("a picture").expect("kept");
+    assert_eq!(shown.source, Source::Contact, "the card in the other account gives the picture");
+    assert_eq!(shown.image.as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00][..]));
+    let unchecked = a.sender_picture_among(failed, false, &[&a, &b]).await.expect("a picture").expect("kept");
+    assert_eq!(unchecked.source, Source::Initials, "mail that failed its check gets no contact's picture, whichever account");
+    assert_eq!(
+        (fake.server().received_requests().await.expect("recorded").len(), with_card.server().received_requests().await.expect("recorded").len()),
+        (asked_a, asked_b),
+        "read from the stores: neither Proton was asked"
+    );
+
+    // An account whose own card for the sender has no photo: that card names them, so no photo is taken from another.
+    let plain = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Friend\r\nEMAIL:friend@shop.dk\r\nEND:VCARD\r\n".to_owned();
+    let params = Params { message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }], ..message_body_test_params() };
+    let own_card = crate::contacts::contacts_with_cards_in(params, vec![plain, "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person 1\r\nEND:VCARD\r\n".to_owned()]).await;
+    own_card.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![inbox_message("m-1", "friend@shop.dk", 1_700_000_100, checked())]).await;
+    let (_core_c, c) = own_card.sign_in().await;
+    let rows = c.inbox(10, WAIT).await.expect("the inbox");
+    c.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+    c.contacts_changed();
+    let named = c.sender_picture_among(&rows[0], false, &[&c, &b]).await.expect("a picture").expect("kept");
+    assert_ne!(named.source, Source::Contact, "the card that names them has no photo, and the other account's is not taken");
+}

@@ -609,7 +609,13 @@ first of these that the rules below allow:
    one the card gives as a web address once the contacts' fill has fetched it through Proton's proxy (The Contacts
    window, "Pictures on the web", maintainer, 2026-12-29). A row drawn before the card or its photo reached the store
    is drawn again once the contacts change (a contact's event, the contacts' fill, a picture on the web kept), so a
-   photo shows without restarting Cera, and one removed goes.
+   photo shows without restarting Cera, and one removed goes. With several accounts open the picture comes from the
+   same contact as the name does ("A person's name"): the mail's own account's card first, then the other open
+   accounts' in their order, the first account with a card for the address deciding, so a contact saved in one account
+   gives the sender its photo on the other account's copies of the mail too, and one person looks the same on every
+   row of the merged Inbox (maintainer, 2026-12-29). A card with no photo gives none, whatever another account's card
+   has. Mail that failed its check gets no contact's photo, in whichever account the card is. Read from the stores, no
+   request.
 2. **Proton's logo** (its logo service, BIMI among its sources), with a **verified mark** on the avatar's corner: the
    one picture Proton vouches for.
 3. **The sender's own picture from Gravatar and Libravatar**, strictly opt-in (the maintainer's decision,

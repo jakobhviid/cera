@@ -8,6 +8,7 @@
 //! person knows a domain, asked again at most daily while the answer is no. Website icons are fetched and kept by
 //! their own fill (`crate::site_icons`); a row reads what is kept.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -553,8 +554,22 @@ impl OpenAccount {
     /// The picture for a list row's sender: a message's, or a conversation's first sender's (its newest message from
     /// that address). None while the message is not in the store yet: a window asks again later.
     pub async fn sender_picture(&self, row: &MessageRow, dark: bool) -> Result<Option<SenderPicture>, MailError> {
+        self.sender_picture_among::<&OpenAccount>(row, dark, &[]).await
+    }
+
+    /// [`Self::sender_picture`] for a person with several accounts open: the contact's photo is the photo of the card
+    /// that names the sender (`crate::card_names`), this account's first, then the others of `accounts` in their
+    /// order, the first with a card for the address deciding, so one person looks the same on every row of a merged
+    /// list. The mail must pass its check here as for a contact of this
+    /// account; the other accounts' contacts are read from their stores, never asked of Proton.
+    pub async fn sender_picture_among<A: Borrow<OpenAccount> + Sync>(
+        &self,
+        row: &MessageRow,
+        dark: bool,
+        accounts: &[A],
+    ) -> Result<Option<SenderPicture>, MailError> {
         let Some(message) = self.message_of(row).await? else { return Ok(None) };
-        self.picture_for(&message, dark).await.map(Some)
+        self.picture_for(&message, dark, accounts).await.map(Some)
     }
 
     /// Whether message `id`'s sender passes itself off as another: a domain the person does not know that nearly
@@ -628,7 +643,7 @@ impl OpenAccount {
             .max_by_key(|message| message.time.as_u64()))
     }
 
-    async fn picture_for(&self, message: &Message, dark: bool) -> Result<SenderPicture, MailError> {
+    async fn picture_for<A: Borrow<OpenAccount> + Sync>(&self, message: &Message, dark: bool, accounts: &[A]) -> Result<SenderPicture, MailError> {
         let sender = &message.sender;
         let address = sender.address.as_clear_text_str().to_lowercase();
         if !authenticated(message.flags, sender.is_proton, &message.label_ids) {
@@ -638,12 +653,16 @@ impl OpenAccount {
         let Some(domain) = domain_of(&address) else { return Ok(SenderPicture::INITIALS) };
         let Some(org) = org_domain(&domain) else { return Ok(SenderPicture::INITIALS) };
 
-        // 1. The contact's photo, for the exact address.
-        let contact = self.contacts_now().await.addresses.get(&address).copied();
-        if let Some(id) = contact
-            && let Some(photo) = self.photo(id).await
-        {
-            return Ok(SenderPicture { image: Some(photo), source: Source::Contact, lookalike: None });
+        // 1. The contact's photo, for the exact address, from the same card that names the person: this account's
+        // contact first, then another open account's in their order (`crate::card_names`). The first account with a
+        // contact for the address decides: a card with no photo gives none, whatever another account's card has.
+        let others = accounts.iter().map(Borrow::borrow).filter(|other| !std::ptr::eq(*other, self));
+        for account in std::iter::once(self).chain(others) {
+            match account.contact_photo(&address).await {
+                Some(Some(photo)) => return Ok(SenderPicture { image: Some(photo), source: Source::Contact, lookalike: None }),
+                Some(None) => break,
+                None => {}
+            }
         }
 
         // The person's "Show Sender Images" off leaves contacts' photos alone. Read before Proton's logo: the logo's
@@ -733,6 +752,13 @@ impl OpenAccount {
     pub(crate) async fn domain_known_here(&self, org: &str) -> bool {
         self.contacts_now().await.orgs.contains(org)
             || self.read_known(|known| known.domains.get(org).is_some_and(|asked| asked.known))
+    }
+
+    /// The photo of the contact with `address` (lowercase) as the store keeps it: none when there is no such contact,
+    /// and `Some(None)` when there is one whose card has no picture kept. No request.
+    async fn contact_photo(&self, address: &str) -> Option<Option<Vec<u8>>> {
+        let id = self.contacts_now().await.addresses.get(address).copied()?;
+        Some(self.photo(id).await)
     }
 
     /// Contact `id`'s photo as the store keeps it (its card's own, or the one on the web its card names, which the
