@@ -126,13 +126,64 @@ pub fn none_open() {
     change(Windows::none_open);
 }
 
-/// Makes `window` the size it had and maximized if it was; to be called before it is shown.
+/// Makes `window` the size it had and maximized if it was; to be called before it is shown. A window kept not
+/// maximized stays so: where the desktop maximizes it as it is shown, it is given back its size ([`stay_unmaximized`]).
 pub fn restore(window: &adw::ApplicationWindow, kind: Kind) {
     let frame = get().frame(kind);
     window.set_default_size(frame.width, frame.height);
     if frame.maximized {
         window.maximize();
     }
+    stay_unmaximized(window, kind);
+}
+
+/// How long after a window is shown a maximize is taken for the desktop's own rather than the person's.
+const OPENING: Duration = Duration::from_secs(1);
+
+/// How long after the desktop unmaximized a window the kept size is asked for: after the desktop's own size has come.
+const RESIZE_AFTER: Duration = Duration::from_millis(250);
+
+/// Each time `window` is shown with a size kept not maximized (`Windows::kept_unmaximized`), a maximize in its first
+/// moment is undone and the kept size asked for again. GNOME's compositor maximizes a new window that covers more than
+/// four fifths of the screen (mutter's `auto-maximize`, on by default), and unmaximizing it then gives a size of the
+/// compositor's own, a little smaller: a Mail window left at 1200 by 720 on a 1280 by 800 screen came back maximized at
+/// every start, and the person had to size it again (seen 2026-12-29). GTK 4 sizes a shown window again when its
+/// default size changes.
+fn stay_unmaximized(window: &adw::ApplicationWindow, kind: Kind) {
+    // When the window was shown, the size to give back, and whether the unmaximize was asked for.
+    let opening: std::rc::Rc<std::cell::Cell<Option<(std::time::Instant, cera_core::windows::Frame, bool)>>> = std::rc::Rc::default();
+    let undo = {
+        let opening = std::rc::Rc::clone(&opening);
+        move |window: &adw::ApplicationWindow| {
+            let Some((shown, frame, asked)) = opening.get() else { return };
+            if !asked && shown.elapsed() > OPENING {
+                opening.set(None);
+            } else if window.is_maximized() && !asked {
+                opening.set(Some((shown, frame, true)));
+                window.unmaximize();
+            } else if !window.is_maximized() && asked {
+                opening.set(None);
+                // The desktop's own size for the unmaximized window comes just after its state, and would be the
+                // one kept: the kept size is asked for once it has come.
+                let weak = window.downgrade();
+                glib::timeout_add_local_once(RESIZE_AFTER, move || {
+                    if let Some(window) = weak.upgrade()
+                        && !window.is_maximized()
+                    {
+                        window.set_default_size(frame.width, frame.height);
+                    }
+                });
+            }
+        }
+    };
+    window.connect_map({
+        let (opening, undo) = (std::rc::Rc::clone(&opening), undo.clone());
+        move |window| {
+            opening.set(get().kept_unmaximized(kind).map(|frame| (std::time::Instant::now(), frame, false)));
+            undo(window);
+        }
+    });
+    window.connect_notify_local(Some("maximized"), move |window, _| undo(window));
 }
 
 /// Keeps `window`'s size and whether it is maximized as they change, a moment after the last change, and when it closes.
@@ -167,6 +218,14 @@ pub fn follow(window: &adw::ApplicationWindow, kind: Kind) {
         flush();
         glib::Propagation::Proceed
     });
+    // Hidden or gone without a close (Quit, a signal, the restart after an update): a change still settling is kept
+    // now, as the process may end before it would have been.
+    window.connect_unmap(move |window| {
+        if let Some(source) = pending.borrow_mut().take() {
+            source.remove();
+            keep(window, kind);
+        }
+    });
 }
 
 /// Keeps `window`'s size now, when it is a size a person has (a hidden or minimized window has none worth keeping).
@@ -183,6 +242,41 @@ mod tests {
     fn window() -> adw::ApplicationWindow {
         let app = adw::Application::builder().application_id("dev.hviid.CeraTest").build();
         adw::ApplicationWindow::new(&app)
+    }
+
+    fn spin(wait: Duration) {
+        let context = glib::MainContext::default();
+        let until = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < until {
+            context.iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A window kept unmaximized that the desktop maximizes as it is shown (GNOME's auto-maximize, stood in for here)
+    /// is given back its size, and that size is what is kept; one the person maximizes later stays maximized.
+    #[test]
+    fn a_window_maximized_by_the_desktop_as_it_opens_gets_its_size_back() {
+        crate::gtk_test::run("a_window_maximized_by_the_desktop_as_it_opens_gets_its_size_back", || {
+            change(|windows| windows.set_frame(Kind::Calendar, 700, 500, false));
+            let window = window();
+            restore(&window, Kind::Calendar);
+            follow(&window, Kind::Calendar);
+            window.connect_map(|window| window.maximize());
+            window.present();
+            spin(RESIZE_AFTER + Duration::from_millis(400));
+            assert!(!window.is_maximized(), "unmaximized again");
+            assert_eq!(window.default_size(), (700, 500));
+            spin(SETTLE + Duration::from_millis(300));
+            assert_eq!(get().frame(Kind::Calendar), cera_core::windows::Frame { width: 700, height: 500, maximized: false });
+
+            spin(OPENING);
+            window.maximize();
+            spin(SETTLE + Duration::from_millis(300));
+            assert!(window.is_maximized(), "the person's own maximize stays");
+            assert!(get().frame(Kind::Calendar).maximized);
+            window.close();
+        });
     }
 
     /// A window opens at the size kept for its kind, and a resize and a maximize are kept for the next one.

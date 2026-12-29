@@ -196,7 +196,12 @@ General). A start at login opens none, as it always has, and what was kept is no
 window with Run in Background off quits Cera and counts as closing it. A viewer is never opened again: a message
 opened to be read is not what someone returns to. **On GNOME** the compositor places a window itself and GTK 4 cannot
 ask it where, so the size and the maximized state are what is kept; the Mac restores a window's place too, as its
-windows always do.
+windows always do. The size is kept a moment after each change and when a window closes or is hidden, so a quit, a
+logout or the restart after an update never loses it. **A window kept unmaximized stays so:** GNOME maximizes a new
+window that covers more than four fifths of the screen by itself (mutter's auto-maximize), and unmaximizing it then
+gives a size of its own, so a large Mail window came back maximized at every start and had to be sized again
+(maintainer's report, 2026-12-29); Cera undoes a maximize in a window's first moment when it was kept unmaximized,
+and asks for its kept size again. A window never resized is left to the desktop.
 
 **The place inside each window is kept too** (built on GNOME, 2026-12-28; read from that file, never from Proton: no
 request, and a start asks for no more than a start without it): **Mail** the mailbox or place whose list showed (a folder,

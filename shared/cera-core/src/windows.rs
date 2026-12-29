@@ -327,6 +327,14 @@ impl Windows {
         self.frames.get(&kind).copied().unwrap_or_else(|| Frame::default_of(kind))
     }
 
+    /// The frame kept for `kind` when it was kept not maximized: a window of the kind that the desktop maximizes by
+    /// itself as it opens is given back this size (GNOME's compositor maximizes a new window that covers most of the
+    /// screen; DESIGN.md, "Where the windows were is kept"). None for a kind never resized or kept maximized, whose
+    /// window the desktop may maximize as it likes.
+    pub fn kept_unmaximized(&self, kind: Kind) -> Option<Frame> {
+        self.frames.get(&kind).copied().filter(|frame| !frame.maximized)
+    }
+
     /// A window of `kind` is `width` by `height`, maximized or not. A maximized window keeps the size it had before,
     /// which is what it returns to; a size below the minimum or past the largest is not kept.
     pub fn set_frame(&mut self, kind: Kind, width: i32, height: i32, maximized: bool) {
@@ -443,6 +451,17 @@ mod tests {
         assert_eq!(windows.frame(Kind::Mail), Frame { width: 900, height: 600, maximized: true });
         windows.set_frame(Kind::Mail, 950, 620, false);
         assert_eq!(windows.frame(Kind::Mail), Frame { width: 950, height: 620, maximized: false });
+    }
+
+    #[test]
+    fn only_a_size_kept_unmaximized_is_given_back_after_the_desktop_maximizes() {
+        let mut windows = Windows::default();
+        assert_eq!(windows.kept_unmaximized(Kind::Mail), None, "never resized: the desktop decides");
+        windows.set_frame(Kind::Mail, 1200, 720, false);
+        assert_eq!(windows.kept_unmaximized(Kind::Mail), Some(Frame { width: 1200, height: 720, maximized: false }));
+        windows.set_frame(Kind::Mail, 1280, 768, true);
+        assert_eq!(windows.kept_unmaximized(Kind::Mail), None, "kept maximized: opened maximized");
+        assert_eq!(windows.kept_unmaximized(Kind::Calendar), None);
     }
 
     #[test]
