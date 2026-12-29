@@ -72,6 +72,40 @@ pub fn person_work(title: Option<&str>, organization: Option<&str>) -> Option<St
     (!said.is_empty()).then(|| said.join(" · "))
 }
 
+/// The contacts an address can be added to (Add to Existing Contact…, a list on Go To's engine: DESIGN.md, "What Go To
+/// is for, and its rules"): one row per contact, by name, the contact's name with its addresses on the second line (and
+/// the account's label when several are open), so two Annas are told apart by the addresses they have. Its ID is
+/// `into:` and the contact's key; Enter opens that contact's form with the address added. A contact with no name is
+/// called by its first address, and one with neither "No Name". Read from the store's list, never asked of Proton.
+pub fn existing_contact_rows(entries: &[crate::contacts::Entry]) -> Vec<Row> {
+    let mut rows: Vec<(String, Row)> = entries
+        .iter()
+        .map(|entry| {
+            let name = entry.name.trim();
+            let title = match (name, entry.emails.first()) {
+                ("", Some(first)) => first.as_str(),
+                ("", None) => "No Name",
+                (name, _) => name,
+            };
+            let addresses = (!entry.emails.is_empty()).then(|| entry.emails.join(", "));
+            let detail = match (addresses, entry.whose.as_deref()) {
+                (Some(addresses), Some(whose)) => Some(format!("{addresses} · {whose}")),
+                (Some(addresses), None) => Some(addresses),
+                (None, Some(whose)) => Some(format!("No address · {whose}")),
+                (None, None) => Some("No address".to_owned()),
+            };
+            (title.to_lowercase(), Row::new(format!("into:{}", entry.key()), RowKind::Person, title).detail(detail))
+        })
+        .collect();
+    rows.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.id.cmp(&right.1.id)));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// The key of the contact an `into:` row (Add to Existing Contact…) is for.
+pub fn existing_contact_key(id: &str) -> Option<&str> {
+    id.strip_prefix("into:").filter(|key| !key.is_empty())
+}
+
 /// The address of a `person:` row's ID.
 pub fn person_address(id: &str) -> Option<&str> {
     id.strip_prefix("person:").filter(|address| !address.is_empty())
@@ -104,6 +138,11 @@ pub fn person_actions(facts: PersonFacts) -> Vec<Row> {
         rows.push(Row::new("act:edit-contact", RowKind::Command, "Edit Contact").aliases(["change", "modify", "edit card"]));
     } else if facts.has_address {
         rows.push(Row::new("act:add-contact", RowKind::Command, "Add to Contacts…").aliases(["save contact", "new contact", "address book"]));
+        rows.push(
+            Row::new("act:add-existing-contact", RowKind::Command, "Add to Existing Contact…")
+                .aliases(["existing contact", "another address", "second address", "join contact"])
+                .opens(),
+        );
     }
     if facts.has_address {
         rows.push(Row::new("act:new-event-with", RowKind::Command, "New Event With…").aliases(["meeting", "invite", "calendar"]));
@@ -550,10 +589,10 @@ pub enum Needs {
 pub fn needs(here: Here, id: &str) -> Needs {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match (kind, rest) {
-        ("person" | "contact" | "event", _) | ("act", "events-with") => Needs::InPlace,
+        ("person" | "contact" | "event", _) | ("act", "events-with" | "add-existing-contact") => Needs::InPlace,
         ("cmd", "new-message") | ("act", "new-message" | "email-attendees") => Needs::Composer,
         ("cmd", "new-event") | ("cmd", "calendar-window") | ("act", "new-event-with" | "open-event" | "duplicate") => Needs::Calendar,
-        ("cmd", "new-contact") | ("cmd", "contacts-window") | ("act", "show-contact" | "edit-contact" | "add-contact") => Needs::Contacts,
+        ("cmd", "new-contact") | ("cmd", "contacts-window") | ("act", "show-contact" | "edit-contact" | "add-contact") | ("into", _) => Needs::Contacts,
         ("cmd", "preferences") | ("set", _) => Needs::Preferences,
         ("act", "show-message" | "show-invitation") if here == Here::Outside => Needs::Viewer,
         ("cmd", "mail-window") | ("place" | "search", _) | ("act", "show-mail" | "show-message" | "show-invitation") => Needs::Mail,
@@ -803,6 +842,8 @@ mod tests {
             ("contact:u/7", Needs::InPlace),
             ("event:u/c/e", Needs::InPlace),
             ("act:events-with", Needs::InPlace),
+            ("act:add-existing-contact", Needs::InPlace),
+            ("into:u/7", Needs::Contacts),
             ("act:copy-address", Needs::Nothing),
             ("act:accept", Needs::Nothing),
             ("act:join", Needs::Nothing),
@@ -860,7 +901,12 @@ mod tests {
         let contact = PersonFacts { has_address: true, in_contacts: true, events: 0 };
         assert_eq!(titles(&person_actions(contact)), ["Show Mail", "New Message", "Show Contact", "Edit Contact", "New Event With…", "Copy Address"]);
         let stranger = PersonFacts { in_contacts: false, ..contact };
-        assert_eq!(titles(&person_actions(stranger)), ["Show Mail", "New Message", "Add to Contacts…", "New Event With…", "Copy Address"]);
+        assert_eq!(
+            titles(&person_actions(stranger)),
+            ["Show Mail", "New Message", "Add to Contacts…", "Add to Existing Contact…", "New Event With…", "Copy Address"]
+        );
+        let existing = person_actions(stranger).into_iter().find(|row| row.id == "act:add-existing-contact").expect("Add to Existing Contact…");
+        assert!(existing.opens, "Enter opens the list of contacts in place");
         let card = PersonFacts { has_address: false, in_contacts: true, events: 0 };
         assert_eq!(titles(&person_actions(card)), ["Show Contact", "Edit Contact"], "without an address, the card alone");
         let met = person_actions(PersonFacts { events: 2, ..contact });
@@ -868,10 +914,37 @@ mod tests {
         let events = met.iter().find(|row| row.id == "act:events-with").expect("Events");
         assert!(events.opens && events.detail.as_deref() == Some("2 events"), "a list in place, saying how many");
         assert!(met.iter().filter(|row| row.id != "act:events-with").all(|row| !row.opens && row.key.is_none()));
+        assert!(person_actions(contact).iter().all(|row| row.id != "act:add-existing-contact"), "a contact already has a card");
         // In Contacts, with the contact in view, Edit Contact shows the window's key.
         let keyed_rows = keyed(person_actions(contact), Here::Contacts, Platform::Linux);
         assert_eq!(keyed_rows.iter().find(|row| row.id == "act:edit-contact").and_then(|row| row.key.as_deref()), Some("<Control>l"));
         assert_eq!(titles(&keyed_rows), titles(&person_actions(contact)));
+    }
+
+    #[test]
+    fn the_contacts_an_address_can_join_say_their_addresses() {
+        use crate::contacts::Entry;
+        let entry = |id: u64, name: &str, emails: &[&str], whose: Option<&str>| Entry {
+            user_id: "u".to_owned(),
+            id,
+            name: name.to_owned(),
+            emails: emails.iter().map(|email| (*email).to_owned()).collect(),
+            whose: whose.map(str::to_owned),
+        };
+        let rows = existing_contact_rows(&[
+            entry(3, "bob Berg", &["bob@example.org"], None),
+            entry(1, "Anna Berg", &["anna@example.org", "anna@acme.example"], Some("Work")),
+            entry(2, "", &["zed@example.org"], None),
+            entry(4, "", &[], None),
+            entry(5, "Anna Berg", &["anna@home.example"], Some("Home")),
+        ]);
+        assert_eq!(titles(&rows), ["Anna Berg", "Anna Berg", "bob Berg", "No Name", "zed@example.org"]);
+        assert_eq!(rows[0].detail.as_deref(), Some("anna@example.org, anna@acme.example · Work"), "the addresses tell two Annas apart");
+        assert_eq!(rows[1].detail.as_deref(), Some("anna@home.example · Home"));
+        assert_eq!(rows[3].detail.as_deref(), Some("No address"));
+        assert!(rows.iter().all(|row| row.kind == RowKind::Person && !row.opens && row.key.is_none() && !row.destructive && row.note.is_none()));
+        assert_eq!(existing_contact_key(&rows[0].id), Some("u/1"));
+        assert_eq!(existing_contact_key("person:a@example.org"), None);
     }
 
     #[test]

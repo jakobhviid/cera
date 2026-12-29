@@ -2576,6 +2576,57 @@ async fn changing_contacts_keeps_to_its_budget() {
     within("contacts deleted", &CONTACTS_DELETED, deleted - undone, 0);
 }
 
+/// Add to Existing Contact… (a sender's address joining a contact already in Contacts): the list of contacts to choose
+/// from is the store's and asks Proton nothing, however often it opens; Enter opens that contact's form, and Save is the
+/// form's own edit, a contact changed, with the address one more email. The web app's edit of a contact is the same
+/// (the contact read as it opens, the cards put, the contact fetched into the store), so no more is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_an_address_to_an_existing_contact_keeps_to_its_budget() {
+    use cera_core::contacts::{ContactFields, Entry};
+    use cera_core::one_list::{existing_contact_key, existing_contact_rows};
+    use wiremock::matchers::{method, path};
+    use wiremock::Mock;
+    let fake = crate::contacts::two_contacts().await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+    let ada = ContactFields { name: "Ada".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact(&ada).await.expect("made");
+
+    let list = || async {
+        let entries: Vec<Entry> = account
+            .contacts()
+            .await
+            .expect("the contacts")
+            .into_iter()
+            .map(|row| Entry { user_id: TEST_USER_ID.to_owned(), id: row.id, name: row.name, emails: row.emails, whose: None })
+            .collect();
+        existing_contact_rows(&entries)
+    };
+    let before = settled_count(&fake).await;
+    let rows = list().await;
+    let listed = settled_count(&fake).await;
+    list().await;
+    let again = settled_count(&fake).await;
+    assert_eq!(rows.len(), 3, "the contacts of the account, each a row");
+    let ada_row = rows.iter().find(|row| row.title == "Ada").expect("Ada's row");
+    assert_eq!(ada_row.detail.as_deref(), Some("ada@example.com"), "the addresses on the second line");
+    assert_eq!(existing_contact_key(&ada_row.id), Some(format!("{TEST_USER_ID}/{id}").as_str()));
+    assert_eq!((listed, again), (before, before), "the list of contacts asked Proton for nothing");
+
+    let more = ada.with_email_added("ada@work.example").expect("a new address");
+    account.update_contact(id, &ada, &more).await.expect("the address added");
+    let saved = settled_count(&fake).await;
+    assert_eq!(
+        account.contacts().await.expect("the contacts").into_iter().find(|row| row.id == id).map(|row| row.emails),
+        Some(vec!["ada@example.com".to_owned(), "ada@work.example".to_owned()]),
+        "the contact has both addresses"
+    );
+    within("an address added to a contact", &CONTACT_CHANGED, saved - again, 0);
+}
+
 /// A file of contacts is imported in batches of ten and what was made is kept from Proton's answer; the cards of the
 /// contacts exported are read from the store, fetched only where it lacks them, in pages when many are missing.
 #[tokio::test(flavor = "multi_thread")]

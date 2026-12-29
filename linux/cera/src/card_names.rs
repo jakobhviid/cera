@@ -111,6 +111,8 @@ fn read() {
             return;
         }
         set(names);
+        // The contacts changed: the people Go To and its lists are made from are read again with them.
+        crate::one_list::reread();
     });
 }
 

@@ -698,6 +698,11 @@ impl Form {
         }
     }
 
+    /// One more email row with `address`, as a change (Add to Existing Contact…): the row is returned for the focus.
+    pub fn add_email(&self, address: &str) -> adw::EntryRow {
+        self.emails.push(address)
+    }
+
     /// Puts a photo in the form (none: takes it out), as a change the person made.
     pub fn set_picture(&self, picture: Option<ContactPicture>) {
         // The initials of the name shown, else of the one the parts make.
@@ -896,6 +901,20 @@ impl Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Add to Existing Contact…: the card's form with the address one more email, changed from the card so Save is on.
+    #[test]
+    fn an_address_added_to_a_card_is_a_change_of_it() {
+        crate::gtk_test::run("an_address_added_to_a_card_is_a_change_of_it", || {
+            let form = Form::new();
+            form.fill(&ContactFields { name: "Anna Berg".to_owned(), emails: vec!["anna@acme.example".to_owned()], ..ContactFields::default() });
+            assert!(!form.is_changed());
+            let row = form.add_email("anna@home.example");
+            assert_eq!(row.text(), "anna@home.example");
+            assert!(form.is_changed(), "the new address is a change from the card");
+            assert_eq!(form.fields().expect("fields").emails, ["anna@acme.example", "anna@home.example"]);
+        });
+    }
 
     #[test]
     fn the_name_shown_follows_its_parts_until_it_is_typed() {

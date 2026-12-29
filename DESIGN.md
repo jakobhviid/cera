@@ -2299,8 +2299,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    Block Sender…; and **Recent Mail** (three newest) and **Upcoming** (next three events with them), each line
    opening its window there. The person pane is the same at full height. The actions are the core's `person_actions`
    (`cera_core::one_list`), so Go To's person list and the popover agree in rows and order (Go To rule 3): the titles
-   are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts…), New
-   Event With…, Events (Upcoming, as a list: it opens Go To at the events with them), Copy Address; the design's
+   are Show Mail (not "Search Mail From…"), New Message, Show Contact and Edit Contact (or Add to Contacts… and
+   Add to Existing Contact…), New Event With…, Events (Upcoming, as a list: it opens Go To at the events with them), Copy Address; the design's
    other rows are added to that list first, then here.
    **Built on GNOME (2026-12-27):** the sender's name and address in a message's head are one flat button, and each
    recipient of To, Cc and Bcc is one (the first three, then "and N more"), so the click on a name never folds the
@@ -2381,6 +2381,17 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    event's own account; Email Attendees… where the event has someone besides the person, and writes to the organiser
    and every attendee, never the person's own addresses, from the event's account, in a new draft with the title as
    its subject. Both read the store only: neither asks Proton for anything until the draft is saved or sent.
+4a. **An address joins a contact already in Contacts** (maintainer's report, 2026-12-29: a second or a new work
+   address of someone saved): **Add to Existing Contact…** ("›") beside Add to Contacts…, in the person popover and in
+   Go To's person list, from every window. It opens, in the same place, a list of the open accounts' contacts on Go
+   To's engine (the same list as Move to… and Label As…, with the person's name and the address being added at its
+   top): each row the contact's name, with its addresses on the second line (and the account when several are open),
+   so two Annas are told apart; typing filters. Enter on the lit row opens that contact's card in the Contacts window
+   as its form with the address added as one more email, and the keyboard on that row; the person saves it as any
+   edit (Save, or Cancel), so it is one change of a contact as the web app's edit is, and nothing happens before. A
+   card that has the address already is not changed: a note says so. A card that is not whole cannot be edited, as
+   with Edit Contact. The list is read from the store (no request); the card is the store's, fetched only where it
+   lacks it, as Edit Contact does. No checkbox, no Apply, no modifier on Enter (Go To's rule 6).
 4. **A sender becomes a contact in one step:** Add to Contacts… opens a new card filled with name and address in the
    account the message came to, offering the key the mail was signed with for pinning. Built on GNOME (2026-12-27) in a
    person's list in Mail's Go To, for a person who is not a contact, in the account chosen in the form (the first

@@ -201,8 +201,9 @@ fn act(host: &Host, button: &gtk::Widget, id: &str, person: &Person) {
         }
         Host::Elsewhere(elsewhere) => elsewhere,
     };
-    if id == "act:events-with" {
-        // Go To at the events with them, over the window the name is in, the person's actions behind it.
+    if id == "act:events-with" || id == "act:add-existing-contact" {
+        // Go To at the events with them, or at the contacts the address can join, over the window the name is in, the
+        // person's actions behind it.
         let learned = crate::goto::Learned::open("goto.json");
         let known = crate::one_list::person(name, address, user_id.as_deref());
         if let Some(events) = crate::one_list::act_on_person(&known, id, &learned)

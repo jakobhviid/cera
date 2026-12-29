@@ -171,6 +171,8 @@ enum Pending {
     /// Edit Contact: the card of this address, or of this key, in edit mode.
     EditAddress(String),
     EditKey(String),
+    /// Add to Existing Contact…: the card of this key, as a form with this address as one more email.
+    AddAddress { key: String, address: String },
     /// Add to Contacts…: a new contact with this name and address, and what the person's signature said where it was
     /// opened from their message.
     New { name: String, address: String, user_id: Option<String>, found: Option<Box<ContactFields>> },
@@ -250,6 +252,8 @@ pub struct Inner {
     restoring: RefCell<Option<cera_core::windows::ContactsPlace>>,
     /// The next card read is opened in edit mode (Edit Contact from another window).
     edit_next: Cell<bool>,
+    /// The address Add to Existing Contact… puts in the form Edit opens as the card is read (with `edit_next`).
+    add_next: RefCell<Option<String>>,
     /// The store is being filled by the window, not the person.
     quiet: Cell<bool>,
     /// Tab and Shift+Tab between the groups, the list and the card (`areas`); the list has the focus once, as the window opens.
@@ -370,6 +374,17 @@ pub fn edit_address(address: &str) {
     }
 }
 
+/// Opens the Contacts window with the contact `key` as a form with `address` added as one more email (Add to Existing
+/// Contact…), for the person to save as any edit: one change of a contact, as the form's Save is for any.
+pub fn add_address_to(key: &str, address: &str) {
+    if let Some(app) = gio::Application::default() {
+        app.activate_action("contacts", None);
+    }
+    if let Some(window) = open_window() {
+        window.add_address_to(key, address);
+    }
+}
+
 /// Opens the Contacts window with a new contact filled with `name` and `address` (Add to Contacts…), made in the account
 /// `user_id` unless the person chooses another.
 pub fn add_person(name: &str, address: &str, user_id: Option<&str>) {
@@ -486,6 +501,7 @@ impl ContactsWindow {
             pending: RefCell::default(),
             restoring: RefCell::new(restored),
             edit_next: Cell::new(false),
+            add_next: RefCell::new(None),
             quiet: Cell::new(false),
             areas: crate::areas::Areas::new(),
             started: Cell::new(false),
@@ -2005,6 +2021,11 @@ impl ContactsWindow {
         self.select_when_read(Pending::EditKey(key.to_owned()));
     }
 
+    /// Opens the card of the contact `key` as a form with `address` added to its emails (Add to Existing Contact…).
+    pub fn add_address_to(&self, key: &str, address: &str) {
+        self.select_when_read(Pending::AddAddress { key: key.to_owned(), address: address.to_owned() });
+    }
+
     /// Selects the contact with `address` (Show Contact from another window).
     pub fn show_address(&self, address: &str) {
         self.select_when_read(Pending::Address(address.to_owned()));
@@ -2047,7 +2068,7 @@ impl ContactsWindow {
         }
         inner.pending.replace(None);
         let entry = match &pending {
-            Pending::Key(key) | Pending::EditKey(key) => self.entry(key),
+            Pending::Key(key) | Pending::EditKey(key) | Pending::AddAddress { key, .. } => self.entry(key),
             Pending::Address(address) | Pending::EditAddress(address) => cera_core::contacts::with_address(&inner.entries.borrow(), address).cloned(),
             Pending::New { .. } => None,
         };
@@ -2065,7 +2086,11 @@ impl ContactsWindow {
         self.choose(vec![entry.key()]);
         self.enable_card_actions(!entry.emails.is_empty());
         self.refresh();
-        inner.edit_next.set(matches!(pending, Pending::EditAddress(_) | Pending::EditKey(_)));
+        inner.edit_next.set(matches!(pending, Pending::EditAddress(_) | Pending::EditKey(_) | Pending::AddAddress { .. }));
+        inner.add_next.replace(match pending {
+            Pending::AddAddress { address, .. } => Some(address),
+            _ => None,
+        });
         self.read_card_of(&entry, Fetch::Now);
         inner.nav.set_show_content(true);
         self.focus_card_row();
@@ -2118,10 +2143,17 @@ impl ContactsWindow {
     fn edit_when_read(&self, entry: &Entry) {
         let inner = self.inner();
         if inner.edit_next.replace(false) && inner.selected.borrow().as_deref() == Some(entry.key().as_str()) {
-            if self.editable_card().is_some() {
-                self.begin_edit();
-            } else {
+            let adding = inner.add_next.take();
+            let Some(card) = self.editable_card() else {
                 self.toast("This contact cannot be edited: its card is not whole");
+                return;
+            };
+            match adding {
+                // The card has the address already: nothing to add, the card shown says so.
+                Some(address) if ContactFields::from(card).has_email(&address) => {
+                    self.toast(&format!("{} has that address already", entry.title(self.inner().style.get())));
+                }
+                address => self.begin_edit_adding(address.as_deref()),
             }
         }
     }

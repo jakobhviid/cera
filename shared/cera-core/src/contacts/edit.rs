@@ -365,6 +365,24 @@ fn check(fields: &ContactFields) -> Result<(), MailError> {
 }
 
 impl ContactFields {
+    /// Whether the contact has `address` already (compared as mail compares: case aside).
+    pub fn has_email(&self, address: &str) -> bool {
+        let wanted = address.trim().to_lowercase();
+        self.emails.iter().any(|email| email.trim().to_lowercase() == wanted)
+    }
+
+    /// The fields with `address` as one more email (Add to Existing Contact…), the rest as it was; none where the
+    /// contact has it already or `address` is empty, since there is nothing to add.
+    pub fn with_email_added(&self, address: &str) -> Option<ContactFields> {
+        let address = address.trim();
+        if address.is_empty() || self.has_email(address) {
+            return None;
+        }
+        let mut fields = self.clone();
+        fields.emails.push(address.to_owned());
+        Some(fields)
+    }
+
     /// The name shown (FN) the fields give: the one typed, else the one the parts make ("Prof. Jane Doe, PhD").
     pub fn display_name(&self) -> String {
         match self.name.trim() {
@@ -555,6 +573,17 @@ mod tests {
 
     fn fields(emails: &[&str]) -> ContactFields {
         ContactFields { name: "Ada".to_owned(), emails: emails.iter().map(|&e| e.to_owned()).collect(), ..ContactFields::default() }
+    }
+
+    #[test]
+    fn an_address_is_added_once_and_the_rest_stays() {
+        let ada = fields(&["ada@example.com"]);
+        let more = ada.with_email_added(" ada@work.example ").expect("a new address");
+        assert_eq!(more.emails, ["ada@example.com", "ada@work.example"], "the new address last, trimmed");
+        assert_eq!(ContactFields { emails: ada.emails.clone(), ..more }, ada, "nothing else changes");
+        assert_eq!(ada.with_email_added("ADA@Example.com"), None, "the card has it already, in another case");
+        assert_eq!(ada.with_email_added("  "), None);
+        assert_eq!(fields(&[]).with_email_added("a@example.org").map(|fields| fields.emails), Some(vec!["a@example.org".to_owned()]));
     }
 
     /// What the person changed is theirs, even where Proton's card changed too; what they left takes Proton's.

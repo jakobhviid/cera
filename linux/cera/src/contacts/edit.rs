@@ -180,6 +180,12 @@ impl ContactsWindow {
 
     /// Edit Contact: the card of the contact shown, as a form.
     pub(super) fn begin_edit(&self) {
+        self.begin_edit_adding(None);
+    }
+
+    /// Edit Contact, with `address` (Add to Existing Contact…) added to the emails as a row the person did not type: the
+    /// form is changed from the card as it stands, so Save is on, and the row is where the keyboard goes.
+    pub(super) fn begin_edit_adding(&self, address: Option<&str>) {
         let inner = self.inner();
         if self.is_editing() {
             return;
@@ -195,7 +201,11 @@ impl ContactsWindow {
         inner.form.fill(&ContactFields::from(card));
         inner.form.elsewhere(None);
         inner.editing.replace(Some(Editing { id: Some(entry.id), user_id: entry.user_id, ..Editing::default() }));
+        let added = address.map(|address| inner.form.add_email(address));
         self.enter_editing("Edit Contact");
+        if let Some(row) = added {
+            row.grab_focus();
+        }
     }
 
     /// New Contact: an empty form, or one with `name` and `address` (Add to Contacts…), in the account chosen: with

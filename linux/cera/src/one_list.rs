@@ -67,7 +67,12 @@ thread_local! {
     static FACTS: RefCell<std::collections::HashMap<String, Facts>> = RefCell::default();
     /// The accounts open as last read, whose stores a person level's card reads (`crate::person_card`).
     static ACCOUNTS: RefCell<Vec<Arc<OpenAccount>>> = const { RefCell::new(Vec::new()) };
+    /// The accounts the last [`refresh`] read, with their labels, so a change of the contacts reads them again ([`reread`]).
+    static LAST: RefCell<Vec<Labelled>> = const { RefCell::new(Vec::new()) };
 }
+
+/// An account's user ID, its label when several are open, and the account.
+type Labelled = (String, Option<String>, Arc<OpenAccount>);
 
 /// Reads everyone known from the open accounts' stores in the background (no request): every contact, one row per
 /// address, and the senders of the mail on this computer who are none. The next opening of Go To finds them; `then`
@@ -75,10 +80,25 @@ thread_local! {
 pub fn refresh(accounts: Vec<(cera_core::core::Account, Arc<OpenAccount>)>, then: impl FnOnce(&[Known]) + 'static) {
     let several = accounts.len() > 1;
     ACCOUNTS.with(|kept| kept.replace(accounts.iter().map(|(_, open)| Arc::clone(open)).collect()));
-    let labelled: Vec<(String, Option<String>, Arc<OpenAccount>)> = accounts
+    let labelled: Vec<Labelled> = accounts
         .into_iter()
         .map(|(account, open)| (account.user_id.clone(), several.then(|| crate::model::label(&account)), open))
         .collect();
+    LAST.with(|kept| kept.replace(labelled.clone()));
+    read(labelled, then);
+}
+
+/// Reads everyone known again from the stores of the accounts the last [`refresh`] read: the contacts changed (a card
+/// made, renamed or kept at Proton), so a list made from them now (Add to Existing Contact…, from a popover that is not
+/// Go To's opening) is not behind the store. No request.
+pub fn reread() {
+    let labelled = LAST.with(|kept| kept.borrow().clone());
+    if !labelled.is_empty() {
+        read(labelled, |_| {});
+    }
+}
+
+fn read(labelled: Vec<Labelled>, then: impl FnOnce(&[Known]) + 'static) {
     crate::tasks::run(
         async move {
             let mut contacts: Vec<Known> = Vec::new();
@@ -329,9 +349,62 @@ pub fn act_on_person(known: &Known, id: &str, learned: &Rc<Learned>) -> Option<L
             crate::application::toast_in_front("Address copied");
         }
         "act:events-with" => return Some(events_level(&name, &address, learned)),
+        "act:add-existing-contact" => return Some(existing_contact_level(&name, &address, learned)),
         _ => {}
     }
     None
+}
+
+/// The contacts as last read, each once with all its addresses: what Add to Existing Contact… chooses from.
+fn contact_entries() -> Vec<cera_core::contacts::Entry> {
+    PEOPLE.with(|kept| {
+        let mut entries: Vec<cera_core::contacts::Entry> = Vec::new();
+        for known in kept.borrow().iter() {
+            let Some(card) = known.card.as_deref() else { continue };
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.key() == card) {
+                entry.emails.extend(known.address.clone());
+                continue;
+            }
+            // The card's key is the account's user ID, a slash, and the contact's local ID; a user ID may hold a slash.
+            let Some((user_id, id)) = card.rsplit_once('/').and_then(|(user_id, id)| Some((user_id.to_owned(), id.parse::<u64>().ok()?))) else { continue };
+            entries.push(cera_core::contacts::Entry {
+                user_id,
+                id,
+                name: known.name.clone(),
+                emails: known.address.clone().into_iter().collect(),
+                whose: known.whose.clone(),
+            });
+        }
+        entries
+    })
+}
+
+/// Add to Existing Contact… for `address` (met as `name`): a list of the contacts on Go To's engine, each its name with
+/// its addresses under it. Enter on the row lit opens that contact's form in the Contacts window with the address
+/// added as one more email, for the person to save as any edit; nothing is asked of Proton to show the list.
+pub fn existing_contact_level(name: &str, address: &str, learned: &Rc<Learned>) -> Level {
+    let rows = one_list::existing_contact_rows(&contact_entries());
+    let shown = if name.trim().is_empty() || name.contains('@') { address.to_owned() } else { name.to_owned() };
+    let address = address.to_owned();
+    Level {
+        title: "Add to Existing Contact…".to_owned(),
+        placeholder: format!("Add {address} to a contact"),
+        header: Some((shown, address.clone())),
+        person_card: None,
+        rows,
+        before: Before::All,
+        create: None,
+        reads: None,
+        search: None,
+        suggest: false,
+        learned: Rc::clone(learned),
+        act: Rc::new(move |row, _| {
+            if let Some(key) = one_list::existing_contact_key(&row.id) {
+                crate::contacts::add_address_to(key, &address);
+            }
+            None
+        }),
+    }
 }
 
 /// Shows (or edits) the card `card` in the Contacts window, raised.
@@ -488,7 +561,36 @@ mod tests {
             let stranger = one_list::sender_row("Bob", "b@x.org").expect("a sender");
             let Picked::Level(level) = picked(here, &stranger, "", &learned) else { panic!("a sender opens their actions") };
             assert!(titles(&level).contains(&"Add to Contacts…".to_owned()), "{here:?}");
+            assert!(
+                level.rows.iter().any(|row| row.title == "Add to Existing Contact…" && row.opens),
+                "beside it, Add to Existing Contact…, which opens a list: {here:?}"
+            );
         }
+        PEOPLE.with(|kept| kept.replace(Vec::new()));
+    }
+
+    /// Add to Existing Contact… is a list of the contacts as last read, each once with its addresses on the second line,
+    /// under the person's name and address; Enter on a row is the one act, and the list is made from what is held.
+    #[test]
+    fn add_to_existing_contact_lists_the_contacts_with_their_addresses() {
+        let at = |name: &str, address: &str, card: Option<&str>| Known { user_id: Some("u".to_owned()), ..known(name, Some(address), card) };
+        PEOPLE.with(|kept| {
+            kept.replace(vec![
+                at("Peter", "p@x.org", Some("u/1")),
+                at("Peter", "p2@x.org", Some("u/1")),
+                at("Anna", "a@x.org", Some("u/2")),
+                known("No Address", None, Some("u/3")),
+                at("Bob", "b@x.org", None),
+            ])
+        });
+        let learned = Learned::none();
+        let bob = person("Bob", "b@x.org", Some("u"));
+        let level = act_on_person(&bob, "act:add-existing-contact", &learned).expect("a list opens in place");
+        let rows: Vec<(&str, Option<&str>)> = level.rows.iter().map(|row| (row.title.as_str(), row.detail.as_deref())).collect();
+        assert_eq!(rows, [("Anna", Some("a@x.org")), ("No Address", Some("No address")), ("Peter", Some("p@x.org, p2@x.org"))]);
+        assert_eq!(level.header, Some(("Bob".to_owned(), "b@x.org".to_owned())), "which address is being added, at the top");
+        assert!(level.create.is_none() && level.rows.iter().all(|row| !row.opens && row.key.is_none()), "no mode, no mark, no key");
+        assert!((level.act)(&level.rows[0], "").is_none(), "Enter acts and goes back to the window");
         PEOPLE.with(|kept| kept.replace(Vec::new()));
     }
 
