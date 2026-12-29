@@ -322,6 +322,16 @@ maintainer says; each with where it is and how it shows):
   draft moved to Trash, which Proton's web app allows), the SDK's move refusing or failing silently for a draft while
   Cera reports success, or the list not dropping the row (the store or the Drafts place kept apart). To reproduce on a lab account's draft first, then fix, with a test on the fake Proton
   and an error that is shown, never swallowed. Built with the drafts package below (wave 3), first in it.
+- **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
+  1. *Messages:* a choice that shows every message on white in the dark style, plain text and replies with no
+     background of their own included (today those always follow the window). It is the Standard choice of the
+     message background switch (Standard, Light, Dark) in Preferences, Mail: "Light" there means every message
+     light. Built with that switch (wave 3, the viewer's agent).
+  2. *Colours:* calendars' and events' colours drawn vivid rather than soft: today an event is a 22% tint of its
+     calendar's colour with a 3-pixel edge (`linux/cera/src/calendar/style.rs`), which reads dim on the dark
+     window. A choice in Preferences, Appearance, **Colours: Soft, Vivid**: Vivid fills an event with its
+     calendar's colour and sets its text white or black, whichever reads (the check mark's rule already there), in
+     both styles; labels' chips and the sidebar's dots follow. Every text still meets WCAG AA on its fill.
 - **A message is marked read as it is passed over.** Moving down the list with the arrow keys marks each message read
   as it shows (maintainer, 2026-12-29), since Mark Messages as Read is When Opened by default, as in Proton's apps.
   After 2 Seconds exists (Preferences, Mail, Reading; `cera_core::preferences::MarkRead`, the timer in
@@ -370,9 +380,12 @@ Each package is gated and merged alone; a beta after each wave.
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
 - **Wave 2** (2 agents):
   - *Viewer V2 and V3, memory and read state, with mark read after a delay* (the viewer's agent).
+  - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
+    `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
 - **Wave 3** (2 agents):
-  - *Viewer: Standard, Light, Dark, then V4 keyboard and screen readers* (the viewer's agent).
+  - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), then V4 keyboard and screen readers*
+    (the viewer's agent).
   - *Drafts* (Opus): first a draft that cannot be deleted (severe), then a draft in the reading pane in the reply's
     composer view, and Discard in every composer.
     `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
