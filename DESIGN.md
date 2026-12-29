@@ -235,8 +235,10 @@ beside the inbox, and each can be its platform's own app.
   1000sp and its views give way to Day and Agenda at most 700sp; Contacts' groups overlay at most 860sp and its list
   and card become pages at most 560sp. **Mail's sidebar ends in the Next event row** ("Mail's sidebar", below), and a
   message may be **opened in a viewer window of its own** (Open in New Window).
-- **On the Mac:** Mail viewers are a `WindowGroup` that tabs as Mail's ("Prefer tabs", Merge All Windows);
-  Calendar and Contacts are single windows that do not tab. Window titles are the content ("Inbox", "December
+- **On the Mac:** three apps, Cera Mail, Cera Calendar and Cera Contacts, each with its own Dock icon, menus and
+  Settings, over one core process that owns the accounts and all fetching (maintainer, 2026-12-29;
+  `docs/design/mac-process-model.md`). Mail viewers are a `WindowGroup` that tabs as Mail's ("Prefer tabs", Merge All
+  Windows); Calendar and Contacts are single windows that do not tab. Window titles are the content ("Inbox", "December
   2026"), never "Cera". Minimum sizes for tiling: Mail 640 by 420, Calendar 640 by 480, Contacts 560 by 400.
 - **On KDE Plasma:** the same libadwaita windows (Mail, Calendar and Contacts, with the light and the dark style
   following Plasma's colour scheme at once, checked on Plasma 6.8 with Breeze and Breeze Dark, 2026-12-28). Adwaita's icons that Breeze (Plasma's theme,
@@ -1877,8 +1879,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    again for one by any route, the keys, the tray, the launcher or its own launcher, a notification or a
    link, presents the window that is open. The window titles stay "Cera Mail" and so on. The window switcher (three
    toggles in the sidebar header, 2026-12-27) was removed on GNOME (maintainer, 2026-12-28): the three launchers and
-   the dock's three icons make the windows visible. The Mac, with one Dock icon for the app, decides its own with the
-   Mac windows. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
+   the dock's three icons make the windows visible. The Mac has three Dock icons too, one per app
+   (`docs/design/mac-process-model.md`), and decides its switcher with the Mac windows. **The launcher's actions (built on GNOME, 2026-12-27):** the dash icon's right click and the app grid list
    New Message, New Event, New Contact, Mail, Calendar and Contacts (`cera --new-message`, `--new-event`, `--new-contact`,
    `--mail`, `--calendar`, `--contacts`; plain Cera opens Mail), and the categories (Network, Email, Calendar,
    ContactManagement) say it is more than a mail app. **The main entry is "Cera Mail"** (maintainer, 2026-12-28; generic
@@ -2069,9 +2071,10 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   row opens its message in Mail; a middle click shows Mail; Colour Icon keeps its colours there, the cream envelope
   with its red seal and the red dot on both panels (all seen with Cera on Plasma 6.8, 2026-12-29:
   `review/cera/kde-tray-menu-breeze.png`, `kde-tray-menu-breeze-dark.png`, `kde-tray-icons.png`).
-- **On the Mac:** `MenuBarExtra` with the menu style; the sign-in badge a key. The Dock icon stays by default with
-  the unread badge (Inbox Only, All Unread, None), as Mail's; "Stay in the Dock without a Window" can turn it off
-  (against ARCHITECTURE.md's current text; proposed there). The Dock menu mirrors the tray menu's commands. An
+- **On the Mac:** `MenuBarExtra` with the menu style, in the core process, so it stays with every app quit; each
+  row opens the app it belongs to (`docs/design/mac-process-model.md`, 6). The sign-in badge a key. Cera Mail's Dock
+  icon carries the unread badge (Inbox Only, All Unread, None), as Mail's; each app's Dock menu has the tray menu's
+  commands for that app. An
   option, off, shows the next event's title in the menu bar.
 
 ## Notifications
@@ -2298,7 +2301,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 
 | Group | Settings |
 |---|---|
-| General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
+| General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Calendars and Contacts for Other Apps (Cera's, off: the server's URL, the username and password, New Password…), Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |

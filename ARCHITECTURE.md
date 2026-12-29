@@ -21,11 +21,13 @@ native already.
 
 ## The process and its windows
 
-Cera is one app: one process, an icon in the menu bar (the top bar's tray on Linux), and a window each for Mail,
-Calendar and Contacts. "Cera Mail" and "Cera Calendar" name the windows (and, on GNOME, the launchers each shows
-under); they are not separate apps.
+Cera is one owner of the accounts: one process holds every session, the store and all fetching, with an icon in the
+menu bar (the top bar's tray on Linux) and a window each for Mail, Calendar and Contacts. On Linux that process is the
+app, and "Cera Mail", "Cera Calendar" and "Cera Contacts" name its windows and the three launchers they show under. On
+the Mac the three are apps of their own, each with its own Dock icon, over one background process that owns what the
+Linux app's process owns (maintainer, 2026-12-29; [docs/design/mac-process-model.md](docs/design/mac-process-model.md)).
 
-**Why one app, not two:**
+**Why one owner of the session, not two:**
 - **One sign-in, with no fighting over it.** Proton rotates the refresh token on each refresh, so two processes
   sharing one session sign each other out. One process owns each account's session outright.
 - **Calendar needs Mail.** Invitations and their answers travel as encrypted mail, and both need the contacts.
@@ -33,14 +35,16 @@ under); they are not separate apps.
 - **A Flatpak stays possible.** Two Flatpaks cannot share keyring items; one app has no such problem.
 
 **What it costs, and how each platform takes it:**
-- **One icon in the dock on the Mac, three on GNOME.** The Mac's Dock groups windows by the bundle, so Mail, Calendar
-  and Contacts share one icon. On GNOME each of the three is an app of its own to the desktop: `Cera Mail`
+- **Three icons in the dock on both.** The Mac gives one Dock icon to a process, so Cera Mail, Cera Calendar and Cera
+  Contacts are three app bundles there, clients of one core process (a launchd agent registered with `SMAppService`)
+  over XPC, holding no session (docs/design/mac-process-model.md). On GNOME each of the three is an app of its own to
+  the desktop: `Cera Mail`
   (`dev.hviid.Cera.desktop`), `Cera Calendar` and `Cera Contacts` (`dev.hviid.Cera.Calendar.desktop` and
   `.Contacts.desktop`, `Exec` `cera --calendar` and `--contacts`, no `StartupWMClass`), each with its own dock icon,
   running dot and pin, and its own entry in Alt+Tab. Still one process: a second is never started, the first one's
   `HANDLES_COMMAND_LINE` takes the argument, and each Calendar or Contacts window tells the desktop it is its launcher's
   app (`linux/cera/src/dock.rs`, "The app ID of each window" below). On GNOME, the `.desktop` file's actions (right-click on the icon) open Mail, Calendar or Contacts, as do the tray's
-  menu and the search provider. On the Mac, the menu bar extra, the Dock menu and the Window menu do.
+  menu and the search provider. On the Mac, the menu bar extra, the Dock menus and the Window menu do.
 - **GNOME has no tray of its own.** The tray icon is a StatusNotifierItem, shown where the desktop has a tray (KDE,
   or GNOME with the AppIndicator extension), as in Vox Nubis. Without one, Cera runs on in the background through the
   Background portal, and a notification or launching it again brings a window back.
@@ -2235,15 +2239,25 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 
 ## The Mac
 
+- **Three apps and one core process** (maintainer, 2026-12-29; docs/design/mac-process-model.md, with the options
+  not chosen): Cera Mail (`dev.hviid.Cera`), Cera Calendar and Cera Contacts, each its own Dock icon, menus and
+  Settings, and the core process "Cera" (`dev.hviid.Cera.Core`, no Dock icon), a per-user launchd agent registered
+  with `SMAppService.agent`, started on demand by the first app's XPC connection to its Mach service, which owns every
+  session, the Keychain item, the stores, the event loop and all fetching, the notifications, the menu bar item and
+  Sparkle. The apps hold no session, no key and no network entitlement. Calendar, Contacts and the core are nested in
+  Cera Mail.app, so one Sparkle update replaces all four as one build. Go To is served by the core and an act of
+  another app is routed to it.
 - SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing if SwiftUI's is
-  too slow). A `MenuBarExtra`, a `WindowGroup` for Mail (more than one Mail window, and composers in windows of their
-  own), and a single `Window` each for Calendar and Contacts. With every window closed Cera
-  runs on in the menu bar, and the Dock icon stays by default with Mail's unread badge, as Mail's does (maintainer,
-  2026-12-26); "Stay in the Dock without a Window" turned off makes it go (the activation policy turns to accessory),
-  as Vox Nubis does.
-- `cera-bridge` through UniFFI, built by `mac/build-rust.sh`, XcodeGen for the project, as Verso and Vox Nubis.
+  too slow). A `WindowGroup` for Mail (more than one Mail window, and composers in windows of their own) in Cera Mail,
+  and a single `Window` each for Calendar and Contacts in their apps; the `MenuBarExtra` in the core process. With
+  every app quit the core runs on (Keep Running in the Background, on by default), and each app stays in the Dock
+  with its last window closed, as Apple's do; Cera Mail's tile carries the unread badge.
+- `cera-bridge` through UniFFI for the core process, `cera-client` through UniFFI for the apps, and between them XPC
+  carrying `cera-wire`'s messages, served by `cera_core::remote` and tested end to end on the fake Proton; built by
+  `mac/build-rust.sh`, XcodeGen for the project, as Verso and Vox Nubis.
 - Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
-- The Keychain for the one session key; notifications through `UNUserNotificationCenter`; Spotlight later, opt-in
+- The Keychain for the one session key, the core process's alone; notifications through `UNUserNotificationCenter`,
+  posted by the core process; Spotlight later, opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
 - Signed and notarized, updated with Sparkle, as Vox Nubis.
 - The app icon (DESIGN.md, "The icon"): Square Tablet with its red seal, an Icon Composer document for macOS 26 and
@@ -2358,8 +2372,10 @@ app's to keep.
   built, by the same core rules (ROADMAP.md). Flatpak impact of this change: none, since nothing of it runs there,
   and nothing in it leaves a Flatpak impossible: the action is on the bus in a sandbox too, and `restart.json` is in
   the app's own data folder.
-- **The Mac** is Sparkle's update restarting the app by the same core rules, with the cask's `uninstall quit:` for
-  Homebrew's upgrades, as Vox Nubis does (`UpdateRestart` in its `Updates.swift`); not built, the Mac app is M3.
+- **The Mac** is Sparkle's update, in the core process, restarting by the same core rules: each app prepares and quits,
+  the core quits, and the new core opens again the apps that had a window shown (docs/design/mac-process-model.md,
+  7), with the cask's `uninstall quit:` for Homebrew's upgrades, as Vox Nubis does (`UpdateRestart` in its
+  `Updates.swift`); not built, the Mac app is M3.
 - **Tested:** the state machine's cases and the file of drafts (`cera_core::update_restart`), the postflight's call
   that finds nothing running, with no bus and with a private bus and no Cera on it (`linux/cera/tests/restart.rs`),
   the bus address under Homebrew's names, the types the action's activation carries, and on the lab VM (2026-12-28,
