@@ -78,6 +78,7 @@ fn item_id(lines: &[Line], index: usize) -> i32 {
             Command::Preferences => 11,
             Command::Quit => 12,
             Command::Event(place) => 20 + (*place).min(29) as i32,
+            Command::Message(place) => 95 + (*place).min(4) as i32,
             // One per account, in the order the menu lists them.
             Command::SignIn(_) => 50 + lines[..index].iter().filter(|line| matches!(line, Line::Action(_, Command::SignIn(_)))).count().min(40) as i32,
         },
@@ -106,10 +107,10 @@ fn layout(lines: &[Line]) -> Layout {
 /// Every property an item has, each said even where it is dbusmenu's default, so a tray that merges what it is told
 /// into what it knew is left nothing stale.
 fn properties(line: &Line) -> Properties {
-    let (kind, label, enabled) = match line {
-        Line::Text(label) => ("standard", label.as_str(), false),
-        Line::Separator => ("separator", "", true),
-        Line::Action(label, _) => ("standard", label.as_str(), true),
+    let (kind, label, enabled, icon) = match line {
+        Line::Text(label) => ("standard", label.as_str(), false, None),
+        Line::Separator => ("separator", "", true, None),
+        Line::Action(label, command) => ("standard", label.as_str(), true, command.icon()),
     };
     let mut properties = HashMap::new();
     properties.insert("type".to_owned(), owned(kind));
@@ -118,6 +119,8 @@ fn properties(line: &Line) -> Properties {
     properties.insert("visible".to_owned(), OwnedValue::from(true));
     properties.insert("toggle-type".to_owned(), owned(""));
     properties.insert("toggle-state".to_owned(), OwnedValue::from(-1));
+    // The alert's and Join's icon (`Command::icon`); every other row says none, so an id reused keeps no stale icon.
+    properties.insert("icon-name".to_owned(), owned(icon.unwrap_or("")));
     properties
 }
 
@@ -256,7 +259,10 @@ impl Item {
         *self.shared.activation.lock().expect("tray token lock") = Some((token, Instant::now()));
     }
 
-    fn secondary_activate(&self, _x: i32, _y: i32) {}
+    /// A middle click, as Plasma sends it: the Mail window, as a double click on GNOME.
+    fn secondary_activate(&self, _x: i32, _y: i32) {
+        self.shared.send(Command::Mail);
+    }
 
     fn context_menu(&self, _x: i32, _y: i32) {}
 
@@ -449,7 +455,7 @@ async fn register(connection: &zbus::Connection, shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cera_core::tray::{Event, SignIn, Summary};
+    use cera_core::tray::{Event, SignIn, Summary, Unread};
     use std::collections::HashSet;
 
     fn now() -> jiff::Zoned {
@@ -481,6 +487,10 @@ mod tests {
             invitations: 2,
             events: vec![event("Design review", "14:00", "15:00"), event("Dentist", "16:00", "16:30"), tomorrow],
             sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }, SignIn { key: "u2".into(), name: "John Smith".into() }],
+            messages: vec![
+                Unread { account: "u1".into(), id: 7, from: "Anna Berg".into(), subject: "Re: Budget".into(), time: 30, whose: Some("Work".into()) },
+                Unread { account: "u3".into(), id: 4, from: "Per Holm".into(), subject: "Lunch?".into(), time: 20, whose: Some("Home".into()) },
+            ],
             has_accounts: true,
             ..Summary::default()
         }
@@ -552,11 +562,34 @@ mod tests {
         assert!(asked.try_recv().is_err(), "a hover is not a click");
         menu.event(id(Command::NewEvent), "clicked", none(), 0);
         assert_eq!(asked.try_recv().ok(), Some(Command::NewEvent));
+        menu.event(id(Command::Message(1)), "clicked", none(), 0);
+        assert_eq!(asked.try_recv().ok(), Some(Command::Message(1)), "a message's row opens that message");
         menu.event(id(Command::SignIn("u2".into())), "clicked", none(), 0);
         assert_eq!(asked.try_recv().ok(), Some(Command::SignIn("u2".into())), "the second account's own item");
         let separator = ids.iter().find(|(_, line)| **line == Line::Separator).map(|(id, _)| *id).expect("a separator");
         menu.event(separator, "clicked", none(), 0);
         assert!(asked.try_recv().is_err(), "a separator does nothing");
+    }
+
+    #[test]
+    fn the_alert_and_join_carry_an_icon_and_no_other_row_does() {
+        let view = view_of(&busy());
+        let icon = |line: &Line| properties(line).get("icon-name").and_then(|value| <&str>::try_from(value).ok().map(str::to_owned)).unwrap_or_default();
+        let with: Vec<_> = view.lines.iter().filter(|line| !icon(line).is_empty()).cloned().collect();
+        assert_eq!(with.len(), 3, "two sign-in rows and Join: {with:?}");
+        assert!(with.iter().all(|line| matches!(line, Line::Action(_, Command::SignIn(_) | Command::Join(_)))));
+        assert!(view.lines.iter().all(|line| properties(line).contains_key("icon-name")), "every row says its icon, none included");
+    }
+
+    #[test]
+    fn a_middle_click_and_a_double_click_show_mail() {
+        let (commands, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let shared = Arc::new(Shared { view: Mutex::new(view_of(&busy())), revision: Mutex::new(1), commands, tray: AtomicU8::new(TRAY_UNKNOWN), activation: Mutex::new(None) });
+        let item = Item { shared };
+        item.secondary_activate(0, 0);
+        assert_eq!(asked.try_recv().ok(), Some(Command::Mail), "Plasma's middle click");
+        item.activate(0, 0);
+        assert_eq!(asked.try_recv().ok(), Some(Command::Mail), "GNOME's double click");
     }
 
     #[test]

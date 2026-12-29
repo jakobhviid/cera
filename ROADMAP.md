@@ -55,7 +55,9 @@ come from the commit subjects (Conventional Commits from 0.1.0 on).
    the leave to run with no window, the status line in Background Apps and Open at Login through the portal, seen
    in the Flatpak on the lab VM. Left, in this order: the Colour Icon's look on a light top bar and in KDE Plasma (the icons keep their colours there; Plasma's own are
    the symbolic ones), and to check: a real login start, the Invitations line live, the offline fade (the SDK's network monitor has been seen to say offline while reads worked),
-   KDE Plasma's tray.
+   KDE Plasma's tray with Cera itself running (its red dot and amber disc were seen there through a stand-in item, as
+   the KDE VM's wallet would not give Cera its key on 2026-12-29: "The length of the key is invalid"; the lab's
+   wallet wants looking at first), and the tray's sign-in and offline lines live.
 4. **The Mac** (M3: the bridge, SwiftUI, the signed disk image, Sparkle). The Flatpak is built beside the tarball
    (4D).
 
@@ -594,7 +596,6 @@ alongside, before any Mac code.
 | 6B | **App Icon for all three launchers**, Rounded Tablet among the looks (the sheet approved 2026-12-28; running) | Opus |
 | 6C | **Sender logos on a plate** when they would vanish on their ground (running) | Sonnet |
 | 6F | **Cera for AI agents (MCP)**: built (2026-12-28: the server, `cera --mcp`, the Read and Interface groups, Preferences, AI Agents); what is left is below, "Cera for AI agents (MCP)" | Opus |
-| 6I | **The tray**, a design review then the build (one click shows what matters; new mail at a glance); lower priority | Opus, then Sonnet |
 
 ### Order in one line
 

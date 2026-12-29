@@ -21,7 +21,8 @@ writes:
     dev.hviid.Cera.Dev[.Calendar|.Contacts][-<design>[-night]].svg   the Dev build's: the same drawings with a blue
                                        seal, which marks a build run from the checkout
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
-    dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a dot, an exclamation mark, faded
+    dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a red dot, an amber disc with an
+                                       exclamation mark (both in the desktop's own colours), faded
     dev.hviid.Cera-tray.svg, dev.hviid.Cera-tray-{unread,sign-in,offline}.svg   the same in colour, for Preferences,
                                        General: Colour Icon: the envelope with its red seal, a red dot, an amber disc
                                        with an exclamation mark, faded
@@ -684,19 +685,29 @@ def symbolic_icon(badge=None):
     flap = LineString([(1.55, 2.9), (8, 8.8), (14.45, 2.9)]).buffer(0.7, quad_segs=8).intersection(outer)
     shape = frame.union(flap).difference(clearing).union(wax).simplify(0.01)
     fill = "fill:currentColor"
+    # The badge is a path of its own in the desktop's own red or amber, the envelope in the bar's colour: GNOME's
+    # symbolic recolouring fills `.error` and `.warning` with the shell's error and warning colours, Plasma's
+    # `current-color-scheme` stylesheet fills `ColorScheme-NegativeText` and `NeutralText` with its scheme's. So new
+    # mail is a red dot on the one-colour icon too, seen at a glance (DESIGN.md, "The tray and the menu bar item").
+    badge_path = ""
     if badge == "unread":
-        spot = Point(13.0, 3.1)
-        shape = shape.difference(spot.buffer(3.5, quad_segs=12)).union(spot.buffer(2.6, quad_segs=12))
+        spot = Point(12.9, 3.2)
+        shape = shape.difference(spot.buffer(3.7, quad_segs=12))
+        dot = spot.buffer(2.8, quad_segs=12).simplify(0.01)
+        badge_path = f'\n  <path class="ColorScheme-NegativeText error" style="{fill}" d="{path_of(dot)}"/>'
     elif badge == "sign-in":
         spot = Point(12.5, 12.5)
         mark = box(11.9, 10.4, 13.1, 12.9).union(box(11.9, 13.6, 13.1, 14.8))
-        shape = shape.difference(spot.buffer(4.2, quad_segs=12)).union(spot.buffer(3.2, quad_segs=12)).difference(mark)
+        shape = shape.difference(spot.buffer(4.2, quad_segs=12))
+        disc = spot.buffer(3.2, quad_segs=12).difference(mark).simplify(0.01)
+        badge_path = f'\n  <path class="ColorScheme-NeutralText warning" style="{fill}" fill-rule="evenodd" d="{path_of(disc)}"/>'
     elif badge == "offline":
         fill += ";fill-opacity:0.45"
     shape = shape.simplify(0.01)
+    sheet = ".ColorScheme-Text { color:#2e3436; } .ColorScheme-NegativeText { color:#da4453; } .ColorScheme-NeutralText { color:#f67400; }"
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <style type="text/css" id="current-color-scheme">.ColorScheme-Text {{ color:#2e3436; }}</style>
-  <path class="ColorScheme-Text" style="{fill}" fill-rule="evenodd" d="{path_of(shape)}"/>
+  <style type="text/css" id="current-color-scheme">{sheet}</style>
+  <path class="ColorScheme-Text" style="{fill}" fill-rule="evenodd" d="{path_of(shape)}"/>{badge_path}
 </svg>
 '''
 

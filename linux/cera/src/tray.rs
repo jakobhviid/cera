@@ -3,7 +3,7 @@
 //! (`cera_core::tray::Summary`, read from the store alone) and does what its menu asks.
 //!
 //! **Nothing here asks Proton.** The summary is read from what the core holds (`OpenAccount::tray_reading`: the Inbox's
-//! count, and the calendar events the store has for the weeks a window read), on a change of the places' counts and
+//! count and its newest unread messages, and the calendar events the store has for the weeks a window read), on a change of the places' counts and
 //! once a minute; a read of the store never fetches, and the request-budget test says so
 //! (`tests/core/guard.rs`, `the_trays_reading_asks_nothing`). The calendar's events are shown whether or not the
 //! Calendar window is open: its timer keeps them current while it is, the background poll every five minutes while it
@@ -164,6 +164,14 @@ fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
         ..Summary::default()
     };
     summary.take_calendar(readings);
+    summary.take_mail(readings);
+    // A message's row names its account while two or more are open, as a notification does.
+    let open = model.open_accounts();
+    if open.len() > 1 {
+        for message in &mut summary.messages {
+            message.whose = open.iter().find(|(account, _)| account.user_id == message.account).map(|(account, _)| crate::model::label(account));
+        }
+    }
     LAST.with(|last| last.replace(summary.clone()));
     tell_next_row(&summary);
     summary
@@ -312,6 +320,13 @@ fn run(command: Command) {
     }
     // An event's row is its Open (the one list's first action on an event, `cera_core::one_list::event_actions`): the
     // Calendar window at the event, its popover open, as its notification and Mail's Next row open it.
+    // A message's row opens it in the Mail window, as its notification's click does (`notification-open`).
+    if let Command::Message(at) = command {
+        if let Some(message) = LAST.with(|last| last.borrow().messages.get(at).cloned()) {
+            app.activate_action("notification-open", Some(&(message.account, message.id).to_variant()));
+        }
+        return;
+    }
     let event = match command {
         Command::Event(at) => LAST.with(|last| last.borrow().events.get(at).cloned()),
         _ => None,
@@ -324,6 +339,7 @@ fn run(command: Command) {
     let (name, target): (&str, Option<glib::Variant>) = match command {
         Command::Mail => ("mail", None),
         Command::Calendar | Command::Tomorrow | Command::Event(_) => ("calendar", None),
+        Command::Message(_) => ("mail", None),
         Command::Contacts => ("contacts", None),
         Command::Inbox => ("inbox", None),
         Command::Invitations => ("invitations", None),

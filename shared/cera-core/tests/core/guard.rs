@@ -1691,6 +1691,92 @@ async fn the_trays_reading_asks_nothing() {
     assert_eq!(after, 0, "the tray's reading asked Proton for {after} requests");
 }
 
+/// The tray's whole menu with several accounts (DESIGN.md, "The tray and the menu bar item"): each account's Inbox's
+/// newest unread messages are read from the store, merged newest first and made rows with every other line of the
+/// menu, and none of it asks Proton anything, however often the menu is read again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_trays_menu_with_several_accounts_asks_nothing() {
+    let messages = |who: &str, later: u64| -> Vec<_> {
+        (0..5u64).map(|n| inbox_message(&format!("{who}{n}"), &format!("{who} {n}"), 1_700_000_000 + later - n * 60, n % 2 == 0)).collect()
+    };
+    let (jane, john) = (inbox_with(messages("j", 30)).await, inbox_with(messages("o", 0)).await);
+    let ((_jane_core, jane_account), (_john_core, john_account)) = tokio::join!(jane.sign_in(), john.sign_in());
+    // A window lists each Inbox, which puts its newest messages in the store; the tray only reads them.
+    for account in [&jane_account, &john_account] {
+        let mut view = inbox_view(account).await;
+        settled(&mut view, 5).await;
+    }
+    let before = (settled_count(&jane).await, settled_count(&john).await);
+    let now = at(9);
+    let clock = |time: &Zoned| format!("{:02}:{:02}", time.hour(), time.minute());
+    let menu = || async {
+        let readings = vec![jane_account.tray_reading(&now).await.expect("Jane's"), john_account.tray_reading(&now).await.expect("John's")];
+        let mut summary = cera_core::tray::Summary {
+            unread: readings.iter().map(|reading| reading.unread).sum(),
+            has_accounts: true,
+            sign_in: vec![cera_core::tray::SignIn { key: "gone".into(), name: "A third account".into() }],
+            offline: false,
+            ..Default::default()
+        };
+        summary.take_calendar(&readings);
+        summary.take_mail(&readings);
+        (readings, summary.lines(&now, &clock), summary)
+    };
+    let (readings, lines, summary) = menu().await;
+    for reading in &readings {
+        assert_eq!(reading.messages.len(), 3, "the Inbox's three unread, from the store: {:?}", reading.messages);
+    }
+    let merged: Vec<_> = summary.messages.iter().map(|message| message.subject.as_str()).collect();
+    assert_eq!(merged, ["j 0", "o 0", "j 2"], "newest first over both accounts, three at most");
+    let rows: Vec<_> = lines.iter().filter(|line| matches!(line, cera_core::tray::Line::Action(_, cera_core::tray::Command::Message(_)))).collect();
+    assert_eq!(rows.len(), 3, "a row for each: {lines:?}");
+    for _ in 0..3 {
+        assert_eq!(menu().await.1, lines, "read again, the same menu");
+    }
+    let after = (settled_count(&jane).await - before.0, settled_count(&john).await - before.1);
+    assert_eq!(after, (0, 0), "the tray's menu asked Proton for {after:?} requests");
+}
+
+/// A message opened from the tray's row costs exactly what opening it in Mail costs: the row names the message the
+/// store holds (`OpenAccount::message_row`, no request), and the Mail window opens it as it opens a row of its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_opened_from_the_tray_costs_what_opening_it_in_mail_costs() {
+    let mut message = crate::bodies::message_with("<p>Hello there.</p>");
+    message.metadata.unread = true;
+    let holding = || async {
+        let params = Params {
+            message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 1 }],
+            ..message_body_test_params()
+        };
+        let fake = FakeProton::with(params).await;
+        fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+        fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+        fake
+    };
+    // In Mail: the Inbox listed (which may fetch the newest unread's body ahead, as the store does), its row opened.
+    let mail = holding().await;
+    let (_mail_core, account) = mail.sign_in().await;
+    let before = settled_count(&mail).await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.open(inbox[0].id, Showing::default()).await.expect("opened in Mail");
+    let in_mail = settled_count(&mail).await - before;
+    // From the tray: the same Inbox listed once by a window, then the tray's row, its message found in the store and
+    // opened as Mail opens it.
+    let tray = holding().await;
+    let (_tray_core, account) = tray.sign_in().await;
+    let before = settled_count(&tray).await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let listed = settled_count(&tray).await;
+    let reading = account.tray_reading(&at(9)).await.expect("read");
+    let unread = reading.messages.first().expect("the unread message's row, from the store");
+    let row = account.message_row(unread.id).await.expect("the store").expect("the message");
+    assert_eq!(settled_count(&tray).await - listed, 0, "the row and its message are the store's");
+    account.open(row.id, Showing::default()).await.expect("opened from the tray");
+    let from_tray = settled_count(&tray).await - before;
+    eprintln!("a message opened: {in_mail} in Mail, {from_tray} from the tray");
+    assert_eq!(from_tray, in_mail, "the tray's open costs what Mail's costs");
+}
+
 /// A window's notices (offline, Proton waiting, version refused: `cera_core::states`) are read from what the core
 /// knows, and an error told to the account only changes what is said next: neither asks Proton for anything, however
 /// often a window looks (its banner looks every two seconds), and the mail list's "asking" state is the view's own.

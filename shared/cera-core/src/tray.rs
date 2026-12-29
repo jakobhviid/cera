@@ -20,6 +20,15 @@ pub const JOIN_BEFORE_MINUTES: i64 = 10;
 /// How many events of the rest of today the menu lists after the next.
 pub const REST_OF_TODAY: usize = 3;
 
+/// How many of the Inbox's newest unread messages the menu lists under its count, over every open account.
+pub const NEWEST_UNREAD: usize = 3;
+
+/// The longest a message's row says of its sender and subject before an ellipsis, the account's label left whole.
+pub const MESSAGE_WORDS_LONGEST: usize = 48;
+
+/// The grey line under the alerts while Proton cannot be reached, saying why the icon is faded.
+pub const OFFLINE_WORDS: &str = "Offline: Cera cannot reach Proton";
+
 /// The longest status line the Background portal keeps (DESIGN.md).
 pub const STATUS_LINE_LONGEST: usize = 96;
 
@@ -42,6 +51,21 @@ pub struct Event {
     pub account: String,
     pub calendar_id: String,
     pub event_id: String,
+}
+
+/// One of the Inbox's newest unread messages, as the store holds it: a row of the menu that opens it in Mail.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unread {
+    /// The account's key (`Account::user_id`) and the SDK's local ID of the message, which open it.
+    pub account: String,
+    pub id: u64,
+    /// The sender's name, else the address.
+    pub from: String,
+    pub subject: String,
+    /// Seconds since the Unix epoch, by which the accounts' messages are merged, newest first.
+    pub time: u64,
+    /// The account's label, said after the row while two or more accounts are open (the app sets it).
+    pub whose: Option<String>,
 }
 
 /// An account that must sign in again.
@@ -69,6 +93,8 @@ pub struct Summary {
     pub quiet_unread_all: u64,
     /// Invitations waiting for an answer.
     pub invitations: usize,
+    /// The Inbox's newest unread messages over every open account, newest first, [`NEWEST_UNREAD`] at most.
+    pub messages: Vec<Unread>,
     /// The events from now to the end of tomorrow, soonest first (the app has dropped what is over).
     pub events: Vec<Event>,
     /// The calendar's background poll is held back for an account (offline, a metered connection, the request
@@ -96,6 +122,9 @@ pub enum Command {
     Inbox,
     /// The Calendar window's Invitations row.
     Invitations,
+    /// A message of the menu (its place in [`Summary::messages`]): opened in the Mail window, as its notification's
+    /// click opens it.
+    Message(usize),
     NewMessage,
     NewEvent,
     NewContact,
@@ -109,6 +138,18 @@ pub enum Command {
     SignIn(String),
     Preferences,
     Quit,
+}
+
+impl Command {
+    /// The icon a row carries, by the desktop's icon theme: the alert's warning sign and Join's camera, so the two rows
+    /// a glance looks for are found first; none on the rest, as GNOME's menus have none.
+    pub fn icon(&self) -> Option<&'static str> {
+        match self {
+            Command::SignIn(_) => Some("dialog-warning-symbolic"),
+            Command::Join(_) => Some("camera-web-symbolic"),
+            _ => None,
+        }
+    }
 }
 
 /// One line of the menu.
@@ -198,6 +239,26 @@ fn tomorrow_words(count: usize) -> String {
     if count == 1 { "Tomorrow: 1 event".into() } else { format!("Tomorrow: {count} events") }
 }
 
+/// A message's row: "Anna Berg: Re: Budget for Q1", cut with an ellipsis at [`MESSAGE_WORDS_LONGEST`] characters,
+/// then " · Work" with the account's label while two or more are open.
+pub fn message_words(message: &Unread) -> String {
+    let subject = message.subject.trim();
+    let subject = if subject.is_empty() { "No Subject" } else { subject };
+    let from = message.from.trim();
+    let words = if from.is_empty() { subject.to_owned() } else { format!("{from}: {subject}") };
+    let mut words = if words.chars().count() <= MESSAGE_WORDS_LONGEST {
+        words
+    } else {
+        let cut: String = words.chars().take(MESSAGE_WORDS_LONGEST - 1).collect();
+        format!("{}…", cut.trim_end())
+    };
+    if let Some(whose) = message.whose.as_deref().filter(|whose| !whose.trim().is_empty()) {
+        words.push_str(" · ");
+        words.push_str(whose.trim());
+    }
+    words
+}
+
 /// "Not updated since 14:05", "Not updated since yesterday, 14:05", "Not updated since 26 December", or "Not
 /// updated" when no change log has answered since Cera started: what the menu says, dimmed, under events it keeps
 /// while the poll is held back.
@@ -244,6 +305,14 @@ impl Summary {
         } else {
             held.iter().filter_map(|reading| reading.calendar_updated).min()
         };
+    }
+
+    /// Takes the mail's part of `readings`: the Inbox's newest unread messages over every account, newest first,
+    /// [`NEWEST_UNREAD`] at most.
+    pub fn take_mail(&mut self, readings: &[Reading]) {
+        self.messages = readings.iter().flat_map(|reading| reading.messages.iter().cloned()).collect();
+        self.messages.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.account.cmp(&b.account)).then_with(|| b.id.cmp(&a.id)));
+        self.messages.truncate(NEWEST_UNREAD);
     }
 
     /// What the menu says under its events while they are not being updated: a poll held back, and no answer for
@@ -307,11 +376,29 @@ impl Summary {
         Some(NextRow { words: format!("{lead}: {}, {when}", event.title), lead, when, event: event.clone() })
     }
 
-    /// Every line of the menu, in order (DESIGN.md): the next event with its Join, the rest of today and tomorrow,
-    /// and, dimmed, since when they are not updated while the poll is held back; invitations and the Inbox; New Message, New Event, New Contact; each account that must sign in again; the three
-    /// windows; Preferences…, Quit Cera.
+    /// Every line of the menu, in order (DESIGN.md), a separator between groups and a group only when it has
+    /// something: the alerts (each account that must sign in again; a grey line while Proton cannot be reached); the
+    /// Inbox's count and its newest unread messages; the next event with its Join, the rest of today, tomorrow, the
+    /// invitations and, dimmed, since when they are not updated while the poll is held back; New Message, New Event,
+    /// New Contact; the three windows; Preferences…, Quit Cera.
     pub fn lines(&self, now: &Zoned, clock: Clock<'_>) -> Vec<Line> {
         let mut lines = Vec::new();
+        for account in &self.sign_in {
+            lines.push(Line::Action(sign_in_words(&account.name), Command::SignIn(account.key.clone())));
+        }
+        if self.offline {
+            lines.push(Line::Text(OFFLINE_WORDS.into()));
+        }
+        if !lines.is_empty() {
+            lines.push(Line::Separator);
+        }
+        if self.has_accounts {
+            lines.push(Line::Action(inbox_words(self.unread), Command::Inbox));
+            for (index, message) in self.messages.iter().enumerate().take(NEWEST_UNREAD) {
+                lines.push(Line::Action(message_words(message), Command::Message(index)));
+            }
+            lines.push(Line::Separator);
+        }
         let (today, tomorrow) = split_days(&self.events, now);
         let next = today.iter().position(|event| !event.all_day);
         let mut shown = 0;
@@ -333,6 +420,10 @@ impl Summary {
             lines.push(Line::Action(tomorrow_words(tomorrow), Command::Tomorrow));
             shown += 1;
         }
+        if self.has_accounts && self.invitations > 0 {
+            lines.push(Line::Action(invitations_words(self.invitations), Command::Invitations));
+            shown += 1;
+        }
         if shown > 0 {
             if let Some(words) = self.not_updated(now, clock) {
                 lines.push(Line::Text(words));
@@ -340,20 +431,9 @@ impl Summary {
             lines.push(Line::Separator);
         }
         if self.has_accounts {
-            if self.invitations > 0 {
-                lines.push(Line::Action(invitations_words(self.invitations), Command::Invitations));
-            }
-            lines.push(Line::Action(inbox_words(self.unread), Command::Inbox));
-            lines.push(Line::Separator);
             lines.push(Line::Action("New Message".into(), Command::NewMessage));
             lines.push(Line::Action("New Event".into(), Command::NewEvent));
             lines.push(Line::Action("New Contact".into(), Command::NewContact));
-            lines.push(Line::Separator);
-        }
-        if !self.sign_in.is_empty() {
-            for account in &self.sign_in {
-                lines.push(Line::Action(sign_in_words(&account.name), Command::SignIn(account.key.clone())));
-            }
             lines.push(Line::Separator);
         }
         lines.push(Line::Action("Mail".into(), Command::Mail));
@@ -404,6 +484,8 @@ pub struct Reading {
     /// The account's new mail notifies (its notification settings, `cera_core::notify::Choices`).
     pub notifies: bool,
     pub invitations: usize,
+    /// The Inbox's newest unread messages the store holds, newest first, [`NEWEST_UNREAD`] at most.
+    pub messages: Vec<Unread>,
     pub events: Vec<Event>,
     /// The SDK's network monitor says Proton cannot be reached (the monitor's own state, no request).
     pub offline: bool,
@@ -436,7 +518,12 @@ impl OpenAccount {
     /// events, so before the Calendar window has been opened the menu has none.
     pub async fn tray_reading(&self, now: &Zoned) -> Result<Reading, MailError> {
         let places = self.places().await?;
-        let unread = places.system.iter().find(|place| place.kind == Kind::Inbox).map_or(0, |place| place.count);
+        let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox);
+        let unread = inbox.map_or(0, |place| place.count);
+        let messages = match inbox {
+            Some(inbox) if unread > 0 => self.newest_unread(inbox.id).await?,
+            _ => Vec::new(),
+        };
         let unread_all = places.system.iter().find(|place| place.kind == Kind::AllMail).map_or(unread, |place| place.count).max(unread);
         let own: Vec<_> = self.kept_calendars().await.into_iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.shown_at_proton).collect();
         let loaded = self.loaded_occurrences(&own, now.time_zone()).await?;
@@ -462,11 +549,39 @@ impl OpenAccount {
             unread_all,
             notifies,
             invitations: invitations.len(),
+            messages,
             events,
             offline,
             calendar_held: self.calendar_held(),
             calendar_updated: self.calendar_updated(),
         })
+    }
+}
+
+impl OpenAccount {
+    /// The Inbox's newest unread messages the store holds, [`NEWEST_UNREAD`] at most, newest first: one read of the
+    /// SDK's store, no request to Proton (`tests/core/guard.rs`). The count beside them is Proton's place count, so a
+    /// store holding fewer pages than the Inbox has still says the right number.
+    async fn newest_unread(&self, inbox: u64) -> Result<Vec<Unread>, MailError> {
+        use mail_common::models::Message;
+        use mail_core_common::datatypes::LocalLabelId;
+        use mail_stash::orm::Model as _;
+        use mail_stash::rusqlite::ToSql;
+        let tether = self.context().user_stash().connection();
+        let query = "JOIN message_labels ON messages.local_id = message_labels.local_message_id \
+                     WHERE message_labels.local_label_id = ? AND messages.deleted = 0 AND messages.unread = 1 \
+                     ORDER BY messages.time DESC LIMIT ?";
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalLabelId::from(inbox)), Box::new(NEWEST_UNREAD as i64)];
+        let found = Message::find(query, params, &tether).await.map_err(crate::mail::sdk)?;
+        Ok(found
+            .into_iter()
+            .filter_map(|message| {
+                let id = message.local_id?.as_u64();
+                let name = message.sender.name.as_clear_text_str().trim().to_owned();
+                let from = if name.is_empty() { message.sender.address.as_clear_text_str().trim().to_owned() } else { name };
+                Some(Unread { account: self.user_id.clone(), id, from, subject: message.subject.clone(), time: message.time.as_u64(), whose: None })
+            })
+            .collect())
     }
 }
 
@@ -557,25 +672,33 @@ mod tests {
             invitations: 2,
             events: vec![meeting, event("Dentist", "16:00:00", "16:30:00"), event("Gym", "18:00:00", "19:00:00"), tomorrow.clone(), tomorrow],
             sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }],
+            offline: true,
+            messages: vec![
+                Unread { account: "u1".into(), id: 7, from: "Anna Berg".into(), subject: "Re: Budget for Q1".into(), time: 30, whose: None },
+                Unread { account: "u1".into(), id: 5, from: "Per Holm".into(), subject: "Lunch on Friday?".into(), time: 20, whose: None },
+            ],
             ..summary()
         };
         assert_eq!(
             texts(&all.lines(&now, &clock)),
             [
+                "Jane Doe Must Sign In Again…",
+                "Offline: Cera cannot reach Proton",
+                "-",
+                "Inbox: 12 Unread",
+                "Anna Berg: Re: Budget for Q1",
+                "Per Holm: Lunch on Friday?",
+                "-",
                 "Design review, 14:00 to 15:00, in 10 min",
                 "Join Meeting",
                 "Dentist, 16:00 to 16:30",
                 "Gym, 18:00 to 19:00",
                 "Tomorrow: 2 events",
-                "-",
                 "Invitations (2)…",
-                "Inbox: 12 Unread",
                 "-",
                 "New Message",
                 "New Event",
                 "New Contact",
-                "-",
-                "Jane Doe Must Sign In Again…",
                 "-",
                 "Mail",
                 "Calendar",
@@ -589,12 +712,49 @@ mod tests {
         assert_eq!(lines.last(), Some(&Line::Action("Quit Cera".into(), Command::Quit)), "Quit at the foot");
         assert!(lines.contains(&Line::Action("Join Meeting".into(), Command::Join("https://meet.proton.me/join/id-a#pwd-b".into()))));
         assert!(lines.contains(&Line::Action("Jane Doe Must Sign In Again…".into(), Command::SignIn("u1".into()))));
+        assert!(lines.contains(&Line::Action("Per Holm: Lunch on Friday?".into(), Command::Message(1))), "a message's row names its place");
+        assert_eq!(lines[1], Line::Text("Offline: Cera cannot reach Proton".into()), "the offline line is grey, no action");
+        let icons: Vec<_> = lines.iter().filter_map(|line| match line {
+            Line::Action(words, command) => command.icon().map(|icon| (words.as_str(), icon)),
+            _ => None,
+        }).collect();
+        assert_eq!(icons, [("Jane Doe Must Sign In Again…", "dialog-warning-symbolic"), ("Join Meeting", "camera-web-symbolic")]);
+    }
+
+    fn unread(account: &str, id: u64, from: &str, subject: &str, time: u64) -> Unread {
+        Unread { account: account.into(), id, from: from.into(), subject: subject.into(), time, whose: None }
+    }
+
+    #[test]
+    fn the_newest_unread_of_every_account_are_merged_and_three_at_most() {
+        let jane = Reading { messages: vec![unread("jane", 3, "A", "a", 50), unread("jane", 2, "B", "b", 30), unread("jane", 1, "C", "c", 10)], ..Reading::default() };
+        let john = Reading { messages: vec![unread("john", 9, "D", "d", 40), unread("john", 8, "E", "e", 20)], ..Reading::default() };
+        let mut merged = summary();
+        merged.take_mail(&[jane, john]);
+        let order: Vec<_> = merged.messages.iter().map(|message| (message.account.as_str(), message.id)).collect();
+        assert_eq!(order, [("jane", 3), ("john", 9), ("jane", 2)], "newest first over both, three at most");
+        let mut none = summary();
+        none.take_mail(&[Reading::default()]);
+        assert!(none.messages.is_empty());
+    }
+
+    #[test]
+    fn a_messages_row_is_cut_and_names_its_account_when_asked() {
+        assert_eq!(message_words(&unread("a", 1, "Anna Berg", "Re: Budget", 0)), "Anna Berg: Re: Budget");
+        assert_eq!(message_words(&unread("a", 1, "Anna Berg", "  ", 0)), "Anna Berg: No Subject");
+        assert_eq!(message_words(&unread("a", 1, "", "Hello", 0)), "Hello");
+        let long = message_words(&unread("a", 1, "Anna Berg", &"word ".repeat(20), 0));
+        assert_eq!(long.chars().count(), MESSAGE_WORDS_LONGEST);
+        assert!(long.ends_with('…'));
+        let named = Unread { whose: Some("Work".into()), ..unread("a", 1, "Proton", &"æøå ".repeat(30), 0) };
+        let words = message_words(&named);
+        assert!(words.ends_with("… · Work"), "the label is never cut: {words}");
     }
 
     #[test]
     fn a_quiet_day_has_only_what_is_there() {
         let lines = texts(&summary().lines(&at("09:00"), &clock));
-        assert_eq!(lines[..2], ["Inbox", "-"], "no events, no invitations, none unread");
+        assert_eq!(lines[..5], ["Inbox", "-", "New Message", "New Event", "New Contact"], "no alerts, no events, no invitations, none unread");
         assert!(!lines.iter().any(|line| line.contains("Sign In")), "no account to sign in again");
         let first_run = texts(&Summary::default().lines(&at("09:00"), &clock));
         assert_eq!(first_run, ["Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"], "no account, no mail or event to make");
@@ -627,12 +787,13 @@ mod tests {
 
     #[test]
     fn the_rest_of_today_is_three_and_an_all_day_event_is_never_the_next() {
+        // With no account's mail to say (`has_accounts` false) the menu begins with the events.
         let all_day = Event { all_day: true, ..event("Holiday", "00:00:00", "23:59:59") };
         let events = vec![all_day, event("A", "10:00:00", "11:00:00"), event("B", "11:00:00", "12:00:00"), event("C", "12:00:00", "13:00:00"), event("D", "13:00:00", "14:00:00"), event("E", "14:00:00", "15:00:00")];
-        let lines = texts(&Summary { events, ..summary() }.lines(&at("09:00"), &clock));
+        let lines = texts(&Summary { events, ..Summary::default() }.lines(&at("09:00"), &clock));
         assert_eq!(lines[..5], ["A, 10:00 to 11:00, in 1 h", "B, 11:00 to 12:00", "C, 12:00 to 13:00", "D, 13:00 to 14:00", "-"], "the next, then three, E left out");
         assert!(!lines.contains(&"Holiday, all day".to_string()), "past the three listed");
-        let only_all_day = texts(&Summary { events: vec![Event { all_day: true, ..event("Holiday", "00:00:00", "23:59:59") }], ..summary() }.lines(&at("09:00"), &clock));
+        let only_all_day = texts(&Summary { events: vec![Event { all_day: true, ..event("Holiday", "00:00:00", "23:59:59") }], ..Summary::default() }.lines(&at("09:00"), &clock));
         assert_eq!(only_all_day[0], "Holiday, all day");
     }
 
@@ -664,7 +825,7 @@ mod tests {
     #[test]
     fn a_menu_event_names_its_place_in_the_summary() {
         let events = vec![event("Later", "16:00:00", "17:00:00"), event("Sooner", "14:00:00", "15:00:00")];
-        let lines = Summary { events, ..summary() }.lines(&at("13:00"), &clock);
+        let lines = Summary { events, ..Summary::default() }.lines(&at("13:00"), &clock);
         assert_eq!(lines[0], Line::Action("Sooner, 14:00 to 15:00, in 1 h".into(), Command::Event(1)));
         assert_eq!(lines[1], Line::Action("Later, 16:00 to 17:00".into(), Command::Event(0)));
     }
@@ -845,7 +1006,7 @@ mod tests {
         let needs_sign_in = Summary { sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }], ..summary() };
         assert_eq!(
             texts(&needs_sign_in.lines(&now, &clock)),
-            ["Inbox", "-", "New Message", "New Event", "New Contact", "-", "Jane Doe Must Sign In Again…", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
+            ["Jane Doe Must Sign In Again…", "-", "Inbox", "-", "New Message", "New Event", "New Contact", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
         );
     }
 
@@ -857,13 +1018,13 @@ mod tests {
     fn the_events_are_kept_with_no_window_and_say_since_when_while_the_poll_is_held_back() {
         let now = at("15:00");
         // Kept current: the events, with no note, however long since a window was open.
-        let mut kept = summary();
+        let mut kept = Summary::default();
         kept.take_calendar(&[reading(vec![event("Gym", "18:00:00", "19:00:00")], false, Some("14:58"))]);
         assert_eq!(texts(&kept.lines(&now, &clock))[..2], ["Gym, 18:00 to 19:00, in 3 h", "-"]);
         assert_eq!(kept.not_updated(&now, &clock), None);
 
         // Held back since 14:05: the events stay, and a grey line says since when.
-        let mut held = summary();
+        let mut held = Summary::default();
         held.take_calendar(&[reading(vec![event("Gym", "18:00:00", "19:00:00")], true, Some("14:05"))]);
         let lines = held.lines(&now, &clock);
         assert_eq!(lines[0], Line::Action("Gym, 18:00 to 19:00, in 3 h".into(), Command::Event(0)));
