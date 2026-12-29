@@ -554,8 +554,17 @@ fn card_value(card: &ContactCard) -> Value {
             Birthday::Date { year: None, month, day } => format!("--{month:02}-{day:02}"),
             Birthday::Text(text) => text.clone(),
         }),
-        "organizations": card.organizations,
+        "namePrefix": card.name_parts.prefix,
+        "nameSuffix": card.name_parts.suffix,
+        "jobTitles": card.titles,
+        "roles": card.roles,
+        "organizations": card.organizations.iter().map(|organization| json!({
+            "name": organization.name,
+            "department": organization.department,
+        })).collect::<Vec<_>>(),
         "notes": card.notes,
+        "nicknames": card.nicknames,
+        "websites": card.websites,
         "hasPicture": card.picture.is_some(),
     })
 }

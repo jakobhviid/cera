@@ -7,9 +7,11 @@
 //! "Anna Berg <anna@example.com>" before the angle), email addresses, phone numbers (digits with `+`, spaces, dashes and
 //! brackets, six digits or more), a birthday after "born", "birthday", "bday" or "b.", a postal address (a line of a
 //! postal code and a town, the line before it the street, the line after it a country), an organisation (the first
-//! line of words that is nothing else, or the words after the data on the first line), and whatever is left as notes.
+//! line of words that is nothing else, or the words after the data on the first line), a job title (a signature's line
+//! between the name and the organisation), a website (a line that is a web address), and whatever is left as notes.
+//! Titles and degrees around the name stay in it ("Prof. Jane Doe, PhD"), which the form splits into the name's parts.
 
-use super::{Birthday, ContactFields, PostalAddress};
+use super::{Birthday, ContactFields, Organization, PostalAddress};
 
 /// The words that name a kind of number or address, taken out of the line they label.
 const LABELS: [&str; 17] =
@@ -38,7 +40,7 @@ pub fn parse_pasted(text: &str) -> ContactFields {
             if read.has_data {
                 name_words = read.before;
                 if !read.after.is_empty() {
-                    fields.organizations.push(read.after);
+                    fields.organizations.push(Organization::named(read.after));
                 }
                 plain.push(None);
             } else {
@@ -50,7 +52,7 @@ pub fn parse_pasted(text: &str) -> ContactFields {
                 fields.notes.push(line.to_string());
             } else if let Some(words) = Some(read.before.join(" ")).filter(|words| !words.is_empty()).or(Some(read.after).filter(|words| !words.is_empty())) {
                 if fields.organizations.is_empty() {
-                    fields.organizations.push(words);
+                    fields.organizations.push(Organization::named(words));
                 } else {
                     fields.notes.push(words);
                 }
@@ -68,7 +70,7 @@ pub fn parse_pasted(text: &str) -> ContactFields {
     {
         let (name, comma_rest) = split_name(&first);
         name_words = name.split_whitespace().map(str::to_owned).collect();
-        fields.organizations.extend(comma_rest);
+        fields.organizations.extend(comma_rest.map(Organization::named));
     }
     fields.name = tidy_name(&name_words.join(" "));
 
@@ -109,17 +111,23 @@ pub fn parse_pasted(text: &str) -> ContactFields {
             *line = None;
         }
     }
-    // A signature's lines after the name are the title, then the organisation ("Anna Berg", "Senior Engineer", "Acme"):
-    // when the two lines right after the name are both words, the second is the organisation and the title a note.
+    // A line that is a web address is a website.
+    for line in plain.iter_mut().skip(1) {
+        if line.as_deref().is_some_and(is_web_address) {
+            fields.websites.extend(line.take());
+        }
+    }
+    // A signature's lines after the name are the job title, then the organisation ("Anna Berg", "Senior Engineer",
+    // "Acme"): when the two lines right after the name are both words, the first is the title, the second the
+    // organisation.
     let words = |line: &Option<String>| line.as_deref().is_some_and(|text| !text.chars().any(|c| c.is_ascii_digit()));
     if fields.organizations.is_empty() && plain.len() > 2 && words(&plain[1]) && words(&plain[2]) {
-        let title = plain[1].take();
-        fields.organizations.extend(plain[2].take());
-        fields.notes.extend(title);
+        fields.titles.extend(plain[1].take());
+        fields.organizations.extend(plain[2].take().map(Organization::named));
     }
     for line in plain.into_iter().skip(1).flatten() {
         if fields.organizations.is_empty() && !line.chars().any(|c| c.is_ascii_digit()) {
-            fields.organizations.push(line);
+            fields.organizations.push(Organization::named(line));
         } else {
             fields.notes.push(line);
         }
@@ -297,6 +305,17 @@ fn us_town(line: &str) -> Option<(String, String)> {
 /// "Berg, Anna" turned to "Anna Berg"; a comma after more than that (or after a two-word name) ends the name and the
 /// rest is returned.
 fn split_name(first: &str) -> (String, Option<String>) {
+    // "Jane Doe, PhD, MD": degrees after the comma are the name's.
+    let degrees = first.split_once(',').is_some_and(|(_, after)| {
+        let words: Vec<&str> = after.split([',', ' ']).filter(|word| !word.is_empty()).collect();
+        !words.is_empty()
+            && words.iter().all(|word| {
+                crate::initials::is_one_of(word, &crate::initials::SUFFIXES) || crate::initials::is_one_of(word, &crate::initials::AFTER_A_COMMA)
+            })
+    });
+    if degrees {
+        return (first.trim().trim_end_matches(',').to_owned(), None);
+    }
     match first.split_once(',') {
         Some((before, after)) if !after.trim().is_empty() => {
             let (before, after) = (before.trim(), after.trim());
@@ -308,6 +327,12 @@ fn split_name(first: &str) -> (String, Option<String>) {
         }
         _ => (first.trim_end_matches(',').to_owned(), None),
     }
+}
+
+/// Whether `line` is a web address alone: `https://`, `http://` or `www.` and no spaces.
+fn is_web_address(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    !lower.contains(char::is_whitespace) && ["https://", "http://", "www."].iter().any(|start| lower.starts_with(start) && lower.len() > start.len())
 }
 
 /// A name with the stray punctuation of a signature taken off.
@@ -340,7 +365,7 @@ mod tests {
         assert_eq!(fields.name, "Anna Berg");
         assert_eq!(fields.emails, ["anna@example.com"]);
         assert_eq!(fields.phones, ["+45 1234 5678"]);
-        assert_eq!(fields.organizations, ["Acme"]);
+        assert_eq!(fields.organizations, [Organization::named("Acme")]);
         assert!(fields.notes.is_empty() && fields.addresses.is_empty());
     }
 
@@ -358,7 +383,7 @@ mod tests {
             "Berg, Anna\nAcme A/S\nVestergade 12\n5000 Odense C\nDenmark\nmobile +45 12 34 56 78\nwork: 65 12 34 56\nanna@acme.dk\nborn 1985-03-04",
         );
         assert_eq!(fields.name, "Anna Berg");
-        assert_eq!(fields.organizations, ["Acme A/S"]);
+        assert_eq!(fields.organizations, [Organization::named("Acme A/S")]);
         assert_eq!(
             fields.addresses,
             [PostalAddress {
@@ -418,8 +443,22 @@ mod tests {
         assert_eq!(fields.name, "Anna Berg");
         assert_eq!(fields.phones, ["+45 12 34 56 78"]);
         assert_eq!(fields.emails, ["anna@example.com"]);
-        assert_eq!(fields.organizations, ["Acme"]);
-        assert_eq!(fields.notes, ["Senior Engineer", "https://example.com"]);
+        assert_eq!(fields.organizations, [Organization::named("Acme")]);
+        assert_eq!(fields.titles, ["Senior Engineer"]);
+        assert_eq!(fields.websites, ["https://example.com"]);
+        assert!(fields.notes.is_empty(), "{:?}", fields.notes);
+    }
+
+    #[test]
+    fn titles_and_degrees_stay_in_the_name() {
+        let fields = parse_pasted("Prof. Jane Doe, PhD\nAssociate Professor\nUniversity of Southern Denmark\njane@example.com");
+        assert_eq!(fields.name, "Prof. Jane Doe, PhD");
+        assert!(fields.organizations.iter().all(|organization| organization.name != "PhD"), "{:?}", fields.organizations);
+        assert_eq!(fields.titles, ["Associate Professor"]);
+        assert_eq!(fields.organizations, [Organization::named("University of Southern Denmark")]);
+        assert_eq!(parse_pasted("Jakob Hviid, PhD jakob@example.com").name, "Jakob Hviid, PhD");
+        assert_eq!(parse_pasted("Jane Doe, PhD, MD").name, "Jane Doe, PhD, MD");
+        assert_eq!(parse_pasted("Berg, Anna").name, "Anna Berg", "a name turned round is still turned back");
     }
 
     #[test]

@@ -137,7 +137,6 @@ fn join(card: &mut ContactCard, more: ContactCard) {
     extend(&mut card.emails, more.emails);
     extend(&mut card.phones, more.phones);
     extend(&mut card.addresses, more.addresses);
-    extend(&mut card.organizations, more.organizations);
     extend(&mut card.notes, more.notes);
     if card.birthday.is_none() {
         card.birthday = more.birthday;
@@ -183,6 +182,33 @@ impl OpenAccount {
         self.read_stored_cards(id, Vec::new()).await.map(Some)
     }
 
+    /// The contact `id`'s cards as the store keeps them, each decrypted, beside its kind ("clear", "signed",
+    /// "encrypted", "encrypted and signed"): for `cera-dev` and the tests, to see which card Proton keeps a property
+    /// in. Never fetched; a card that does not decrypt is left out.
+    #[doc(hidden)]
+    pub async fn contact_vcards(&self, id: u64) -> Result<Vec<(&'static str, String)>, MailError> {
+        let tether = self.context().user_stash().connection();
+        let mut contact = Contact::load(LocalContactId::from(id), &tether)
+            .await
+            .map_err(sdk)?
+            .ok_or_else(|| MailError::Sdk(format!("no contact {id}")))?;
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let keys = self.user_keys(&pgp).await?;
+        let mut found = Vec::new();
+        for stored in contact.cards(&tether).await.map_err(sdk)? {
+            let kind = match stored.card_type() {
+                ContactCardType::ClearText => "clear",
+                ContactCardType::Signed => "signed",
+                ContactCardType::Encrypted => "encrypted",
+                ContactCardType::EncryptedAndSigned => "encrypted and signed",
+            };
+            if let Some(bytes) = unverified(&pgp, &keys, stored) {
+                found.push((kind, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
+        Ok(found)
+    }
+
     /// The card of the contact `id` from the cards in the store, each decrypted on its own, with `problems` so far.
     async fn read_stored_cards(&self, id: u64, mut problems: Vec<CardProblem>) -> Result<CardRead, MailError> {
         let user = self.context().user_context();
@@ -211,6 +237,8 @@ impl OpenAccount {
         // The picture by Cera's own reader, which knows every form a PHOTO is met in (the SDK's drops vCard 3's): the
         // first card's that has one.
         let picture = blobs.iter().find_map(|bytes| ContactPicture::of_card(&String::from_utf8_lossy(bytes)));
+        // The fields the SDK's reader drops or joins (the name's parts, the work fields, the rarer ones), by Cera's.
+        let written: Vec<super::vcard::Property> = blobs.iter().flat_map(|bytes| super::vcard::parse(&String::from_utf8_lossy(bytes))).collect();
         let mut card: Option<ContactCard> = None;
         for bytes in blobs {
             match parsed(&bytes) {
@@ -230,6 +258,7 @@ impl OpenAccount {
         let card = card.unwrap_or_else(|| super::card(id, InspectableContactDetails::get_from_contact_basic(contact.clone(), &[])));
         let mut card = self.named(id, card, &tether).await?;
         card.picture = picture;
+        super::fields::read_into(&mut card, &written);
         let picture = match &card.picture {
             Some(ContactPicture::Data { data, .. }) => Some(data.clone()),
             Some(ContactPicture::Remote(url)) => self.kept_web_picture(url).await,

@@ -7,7 +7,7 @@ use mail_stash::params;
 use quickpick::fold;
 use sqlite_watcher::watcher::TableObserver;
 
-use crate::contacts::ContactRow;
+use crate::contacts::{ContactRow, NameParts};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
@@ -58,8 +58,16 @@ pub enum Style {
     LastFirst,
 }
 
-/// A name's first and last parts: the last word is the surname, the rest the first names. One word is a first name.
+/// A name's first and last parts, which the list sorts by: the last name and the first and middle names of
+/// [`NameParts::split`], so a title before the name or a degree after it ("Prof. Jane Doe, PhD") is neither; a name it
+/// gives no last name for, by its words (the last word the surname, the rest the first names). One word is a first
+/// name.
 pub fn split_name(name: &str) -> (String, String) {
+    let parts = NameParts::split(name);
+    if !parts.last.is_empty() {
+        let first = [parts.first.as_str(), parts.middle.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+        return (first, parts.last);
+    }
     let words: Vec<&str> = name.split_whitespace().collect();
     match words.split_last() {
         Some((last, first)) if !first.is_empty() => (first.join(" "), (*last).to_owned()),
@@ -81,10 +89,19 @@ impl Entry {
         }
         match style {
             Style::FirstLast => self.name.split_whitespace().collect::<Vec<_>>().join(" "),
-            Style::LastFirst => match split_name(&self.name) {
-                (first, last) if !last.is_empty() => format!("{last}, {first}"),
-                (first, _) => first,
-            },
+            // The last name first, the title and the degree kept: "Doe, Prof. Jane, PhD".
+            Style::LastFirst => {
+                let parts = NameParts::split(&self.name);
+                match split_name(&self.name) {
+                    (first, last) if !last.is_empty() && !parts.last.is_empty() => {
+                        let given = [parts.prefix.as_str(), first.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+                        let turned = if given.is_empty() { last } else { format!("{last}, {given}") };
+                        if parts.suffix.is_empty() { turned } else { format!("{turned}, {}", parts.suffix) }
+                    }
+                    (first, last) if !last.is_empty() => format!("{last}, {first}"),
+                    (first, _) => first,
+                }
+            }
         }
     }
 
@@ -434,6 +451,11 @@ mod tests {
         let anna = merge(&[source("a", vec![row(1, "Anna Marie Berg", &[]), row(2, "Cher", &[]), row(3, "", &["x@example.org"]), row(4, " ", &[])])]);
         assert_eq!(anna[0].title(Style::FirstLast), "Anna Marie Berg");
         assert_eq!(anna[0].title(Style::LastFirst), "Berg, Anna Marie");
+        let professor = Entry { name: "Prof. Jane Doe, PhD".to_owned(), ..anna[0].clone() };
+        assert_eq!(professor.title(Style::LastFirst), "Doe, Prof. Jane, PhD", "the title and the degree kept");
+        assert_eq!(professor.title(Style::FirstLast), "Prof. Jane Doe, PhD");
+        assert_eq!(split_name("Prof. Jane Doe, PhD"), ("Jane".to_owned(), "Doe".to_owned()), "sorted by the name, not the title");
+        assert_eq!(split_name("Jane Mary Doe"), ("Jane Mary".to_owned(), "Doe".to_owned()));
         assert_eq!(anna[1].title(Style::LastFirst), "Cher", "one word is a first name");
         assert_eq!(anna[2].title(Style::LastFirst), "x@example.org");
         assert_eq!(anna[3].title(Style::FirstLast), "No Name");

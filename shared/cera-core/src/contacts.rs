@@ -16,11 +16,13 @@ use crate::mail::{MailError, sdk};
 mod book;
 pub(crate) mod dav;
 mod edit;
+mod fields;
 mod fill;
 mod follow;
 mod groups;
 mod keys;
 mod merge;
+mod name;
 mod pasted;
 mod photo;
 mod picture;
@@ -31,11 +33,13 @@ mod transfer;
 mod vcard;
 pub use book::{Book, ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::{ContactFields, UndoStanding};
+pub use fields::Organization;
 pub use fill::{CARDS_PAGE, FILL_GAP, Filled, read_cards_page};
 pub use follow::{NOT_THERE, Standing, is_gone};
 pub use groups::{AddressGroups, ContactGroupRow};
 pub use keys::{AddressEncryption, ContactEncryption, EncryptionChange, MAX_KEY_FILE, PinnedKey, Scheme};
 pub use merge::{MERGE_GAP, Merged, duplicates};
+pub use name::NameParts;
 pub use pasted::parse_pasted;
 pub use photo::{Crop, MAX_ZOOM, PHOTO_MAX_BYTES, PHOTO_MAX_SOURCE, PHOTO_QUALITY, PHOTO_SIDE, photo_from_jpeg};
 pub use picture::{PICTURE_RETRY, WEB_PICTURE_MAX};
@@ -53,19 +57,41 @@ pub struct ContactRow {
     pub emails: Vec<String>,
 }
 
-/// One contact's card, as far as the windows show it now.
+/// One contact's card: every field Proton keeps that a window shows (DESIGN.md, "The Contacts window").
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContactCard {
     pub id: u64,
+    /// The name shown (vCard FN), which Proton's server keeps as the contact's name.
     pub name: String,
+    /// The name in its parts (vCard N), all empty for a card without them.
+    pub name_parts: NameParts,
     pub emails: Vec<String>,
     pub phones: Vec<String>,
     /// In the order Proton's SDK sorts them, by street first.
     pub addresses: Vec<PostalAddress>,
     pub birthday: Option<Birthday>,
     pub picture: Option<ContactPicture>,
-    pub organizations: Vec<String>,
+    /// Job titles (TITLE), preferred first.
+    pub titles: Vec<String>,
+    /// Roles (ROLE): what the person does in the organisation.
+    pub roles: Vec<String>,
+    /// Organisations (ORG), each with its department.
+    pub organizations: Vec<Organization>,
     pub notes: Vec<String>,
+    pub nicknames: Vec<String>,
+    /// Web addresses (URL), as written.
+    pub websites: Vec<String>,
+    pub anniversary: Option<Birthday>,
+    /// The gender in words (GENDER).
+    pub gender: Option<String>,
+    /// Languages (LANG), as tags ("da", "en-GB").
+    pub languages: Vec<String>,
+    /// Time zones (TZ), as written ("Europe/Copenhagen", "-0500").
+    pub time_zones: Vec<String>,
+    /// Logos (LOGO): shown, never edited; a logo on the web is never loaded, as it would tell the site who looks.
+    pub logos: Vec<ContactPicture>,
+    /// The members of a group card (MEMBER), as written: shown, never edited.
+    pub members: Vec<String>,
 }
 
 /// A contact's picture, as the card holds it.
@@ -420,6 +446,8 @@ impl OpenAccount {
     }
 }
 
+/// The card the SDK reads of `details`: the fields Cera takes from it (the others are read from the card's text,
+/// `fields::read_into`).
 fn card(id: u64, details: InspectableContactDetails) -> ContactCard {
     let name = &details.extended_name;
     let name = [&name.prefix, &name.first, &name.additional, &name.last, &name.suffix]
@@ -445,7 +473,6 @@ fn card(id: u64, details: InspectableContactDetails) -> ContactCard {
             })),
             ContactField::Birthday(birthday) => card.birthday = Birthday::read(birthday),
             ContactField::Photos(photos) => card.picture = photos.first().and_then(ContactPicture::read),
-            ContactField::Organizations(organizations) => card.organizations.extend(organizations),
             ContactField::Notes(notes) => card.notes.extend(notes),
             _ => {}
         }

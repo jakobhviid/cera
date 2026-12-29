@@ -143,7 +143,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "read_contact",
         title: "Read a Contact",
-        description: "A contact's card by its id (from list_contacts): its name, addresses, phone numbers, postal addresses, birthday, organizations and notes. Costs nothing when Cera holds the card; else one click, as opening it in Cera, spent from the agents' budget for the account.",
+        description: "A contact's card by its id (from list_contacts): its name (with its prefix and suffix), addresses, phone numbers, postal addresses, birthday, job titles, roles, organizations with their departments, notes, nicknames and websites. Costs nothing when Cera holds the card; else one click, as opening it in Cera, spent from the agents' budget for the account.",
         arguments: r#"{"type":"object","properties":{"account":{"type":"string"},"id":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}"#,
         group: Group::Read,
         needs: Needs::Nothing,

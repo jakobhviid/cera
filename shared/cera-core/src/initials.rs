@@ -6,22 +6,25 @@
 //! libadwaita's avatar takes them.
 
 /// What may follow a name after a comma, or end it: degrees, generational suffixes and post-nominal letters, compared
-/// without dots and case. Only these go: what else follows a comma ("Doe, Jane") is part of the name.
-const SUFFIXES: [&str; 42] = [
+/// without dots and case. Only these go: what else follows a comma ("Doe, Jane") is part of the name. A contact's name
+/// is split into its parts by the same lists (`cera_core::contacts::NameParts::split`).
+pub(crate) const SUFFIXES: [&str; 42] = [
     "phd", "dphil", "md", "mbbs", "dds", "dmd", "dvm", "jd", "llm", "llb", "edd", "dsc", "mba", "msc", "mphil", "meng",
     "beng", "bsc", "mph", "rn", "np", "cpa", "cfa", "pmp", "esq", "jr", "sr", "ii", "iii", "iv", "ret", "retd", "obe",
     "mbe", "cbe", "kbe", "frcp", "frcs", "facs", "ceng", "bs", "pe",
 ];
 
 /// Degrees that are names too ("Minh Do", "Jack Ma"): left out only after a comma ("Jane Doe, MA").
-const AFTER_A_COMMA: [&str; 4] = ["do", "ma", "ba", "ms"];
+pub(crate) const AFTER_A_COMMA: [&str; 4] = ["do", "ma", "ba", "ms"];
 
-/// Titles before a name, left out when a name follows them.
-const TITLES: [&str; 7] = ["dr", "prof", "mr", "mrs", "ms", "mx", "rev"];
+/// Titles before a name, left out when a name follows them, one or several ("Prof. Dr.").
+pub(crate) const TITLES: [&str; 13] =
+    ["dr", "prof", "mr", "mrs", "ms", "mx", "rev", "professor", "doctor", "miss", "sir", "dame", "fr"];
 
 /// The name an avatar takes its initials from: `name` without what is in brackets (`(Work)`, `[Bot]`, `<address>`),
-/// without quotes around it, without a title before it ("Dr.") and without the degrees and suffixes after it, with or
-/// without a comma ("Jakob Hviid, PhD", "John Smith Jr."). A name that is nothing but those is kept as it is.
+/// without quotes around it, without the titles before it ("Dr.", "Prof. Dr.") and without the degrees and suffixes
+/// after it, with or without a comma ("Jakob Hviid, PhD", "John Smith Jr."). A name that is nothing but those is kept
+/// as it is.
 pub fn avatar_name(name: &str) -> String {
     let bare = without_brackets(name);
     let bare = bare.trim().trim_matches(['"', '\'']).trim();
@@ -35,7 +38,7 @@ pub fn avatar_name(name: &str) -> String {
     if let Some(last) = words.last_mut() {
         *last = last.trim_end_matches(',');
     }
-    if words.len() > 1 && is_one_of(words[0], &TITLES) {
+    while words.len() > 1 && is_one_of(words[0], &TITLES) {
         words.remove(0);
     }
     // A title alone is no name: "Dr. PhD" is kept as it is.
@@ -63,7 +66,7 @@ pub fn initials(name: &str) -> String {
 }
 
 /// Whether `word` (its dots and a trailing comma aside) is one of `list`.
-fn is_one_of(word: &str, list: &[&str]) -> bool {
+pub(crate) fn is_one_of(word: &str, list: &[&str]) -> bool {
     let bare: String = word.chars().filter(|character| !matches!(character, '.' | ',')).collect::<String>().to_lowercase();
     !bare.is_empty() && list.contains(&bare.as_str())
 }
@@ -110,6 +113,8 @@ mod tests {
         assert_eq!(initials("\"Jane Doe\" <jane@example.com>"), "JD");
         assert_eq!(initials("Dr. Jane Doe"), "JD");
         assert_eq!(initials("Prof Jane Doe, PhD"), "JD");
+        assert_eq!(initials("Prof. Dr. Jane Doe"), "JD", "every title before the name");
+        assert_eq!(initials("Professor Jane Doe"), "JD");
     }
 
     #[test]

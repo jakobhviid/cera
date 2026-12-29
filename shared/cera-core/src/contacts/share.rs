@@ -26,13 +26,16 @@ pub fn share_vcards(card: &ContactCard) -> Vec<String> {
 
 fn write(card: &ContactCard, notes: bool, addresses: bool, birthday: bool, most: usize) -> String {
     let mut lines = vec![Property::text(None, "FN", &card.name)];
-    // N: family; given. The card keeps only the name as written, so the last word is the family name.
-    let words: Vec<&str> = card.name.split_whitespace().collect();
-    if let Some((family, given)) = words.split_last() {
-        lines.push(Property::parts(None, "N", &[family, &given.join(" "), "", "", ""]));
+    // N: the card's parts, else the name split into them.
+    let parts = if card.name_parts.is_empty() { super::NameParts::split(&card.name) } else { card.name_parts.clone() };
+    if !parts.is_empty() {
+        lines.push(parts.property());
+    }
+    for title in card.titles.iter().take(most) {
+        lines.push(Property::text(None, "TITLE", title));
     }
     for organization in card.organizations.iter().take(most) {
-        lines.push(Property::part(None, "ORG", organization));
+        lines.push(organization.property());
     }
     for email in card.emails.iter().take(most) {
         lines.push(Property::text(None, "EMAIL", email));
@@ -73,7 +76,7 @@ mod tests {
             phones: vec!["+44 1".to_owned()],
             addresses: vec![PostalAddress { street: "12 Square".to_owned(), city: "London".to_owned(), ..PostalAddress::default() }],
             birthday: Some(Birthday::Date { year: Some(1815), month: 12, day: 10 }),
-            organizations: vec!["Analytical Engines".to_owned()],
+            organizations: vec![super::super::Organization::named("Analytical Engines")],
             notes: vec!["Met at the lab".to_owned()],
             picture: Some(crate::contacts::ContactPicture::Data { mime: "image/jpeg".to_owned(), data: vec![0xFF, 0xD8, 0xFF] }),
             ..ContactCard::default()

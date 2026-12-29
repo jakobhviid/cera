@@ -125,6 +125,13 @@ impl wiremock::Respond for Kept {
     }
 }
 
+/// The contact's name as Proton's server reads it from the signed card's FN: unescaped ("Jane Doe\\, PhD" is "Jane Doe,
+/// PhD").
+fn name_of(signed: &str) -> String {
+    let written = signed.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim();
+    written.replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+}
+
 /// Proton's answer for the contact: its name and addresses as its server reads them from the signed card.
 pub(crate) struct Serve(pub(crate) Kept);
 
@@ -133,7 +140,7 @@ impl wiremock::Respond for Serve {
         let cards = self.0 .0.lock().expect("kept").clone();
         let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
         let text = signed["Data"].as_str().expect("text").to_owned();
-        let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
+        let name = name_of(&text);
         let emails: Vec<Value> = text
             .lines()
             .filter(|line| line.contains(".EMAIL"))
@@ -177,8 +184,9 @@ async fn a_contact_is_made_and_changed() {
         birthday: Some(Birthday::Date { year: Some(1815), month: 12, day: 10 }),
         // Long enough that its line folds.
         picture: Some(cera_core::contacts::ContactPicture::Data { mime: "image/jpeg".to_owned(), data: (0..=255).collect() }),
-        organizations: vec!["Analytical Engines".to_owned()],
+        organizations: vec![cera_core::contacts::Organization::named("Analytical Engines")],
         notes: vec!["Met at the lab; likes numbers, mostly".to_owned()],
+        ..ContactFields::default()
     };
     let id = account.create_contact(&ada).await.expect("made");
     let sent = kept.0.lock().expect("kept").clone();
@@ -194,7 +202,7 @@ async fn a_contact_is_made_and_changed() {
     assert_eq!(card.name, "Ada Lovelace");
     assert_eq!(card.emails, ["ada@example.com"]);
     assert_eq!(card.phones, ["+44 20 7946 0000"]);
-    assert_eq!(card.organizations, ["Analytical Engines"]);
+    assert_eq!(card.organizations, [cera_core::contacts::Organization::named("Analytical Engines")]);
     assert_eq!(card.notes, ["Met at the lab; likes numbers, mostly"]);
     assert_eq!(card.addresses, ada.addresses);
     assert_eq!(card.birthday, ada.birthday);
@@ -224,6 +232,128 @@ async fn a_contact_is_made_and_changed() {
     let signed = sent[0]["Data"].as_str().expect("the signed card");
     assert!(signed.contains("UID:cera-"), "the UID kept: {signed}");
     assert!(signed.contains("ITEM2.EMAIL;PREF=2:countess@example.com\r\n"), "{signed}");
+}
+
+/// The properties of the contact `id`'s cards as the store keeps them, as `(kind, line)`, the lines unfolded.
+async fn card_lines(account: &cera_core::core::OpenAccount, id: u64) -> Vec<(&'static str, String)> {
+    let mut lines = Vec::new();
+    for (kind, text) in account.contact_vcards(id).await.expect("the cards") {
+        let unfolded = text.replace("\r\n ", "");
+        lines.extend(unfolded.lines().filter(|line| !line.starts_with("BEGIN") && !line.starts_with("END")).map(|line| (kind, line.to_owned())));
+    }
+    lines
+}
+
+/// A contact with its name in parts and its work fields, and every rarer field Proton keeps: the name shown made from
+/// the parts and signed for Proton's server, the parts and the rest in the encrypted card, all read back; a change of
+/// one part writes that alone anew and keeps what it did not change, and a property Cera does not know, as written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_in_parts_and_the_work_fields_are_written_where_the_web_writes_them_and_kept() {
+    use cera_core::contacts::{Birthday, ContactFields, NameParts, Organization};
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let jane = ContactFields {
+        name_parts: NameParts { prefix: "Prof.".to_owned(), first: "Jane".to_owned(), last: "Doe".to_owned(), suffix: "PhD".to_owned(), ..NameParts::default() },
+        emails: vec!["jane@example.com".to_owned()],
+        roles: vec!["Supervisor".to_owned()],
+        organizations: vec![Organization { name: "University of Southern Denmark".to_owned(), department: "Computer Science".to_owned() }],
+        nicknames: vec!["Janie".to_owned()],
+        websites: vec!["https://example.com/jane".to_owned()],
+        anniversary: Some(Birthday::Date { year: Some(2010), month: 6, day: 12 }),
+        gender: Some("Female".to_owned()),
+        languages: vec!["da".to_owned()],
+        time_zones: vec!["Europe/Copenhagen".to_owned()],
+        ..ContactFields::default()
+    };
+    // A job title with its type and a property of another client's, as another client writes them.
+    let id = account.create_contact_with(&jane, "TITLE;TYPE=work:Associate Professor\r\nX-OTHER-APP;X-WHY=1:keep me\r\n").await.expect("made");
+    let lines = card_lines(&account, id).await;
+    let signed: Vec<&str> = lines.iter().filter(|(kind, _)| *kind == "signed").map(|(_, line)| line.as_str()).collect();
+    assert!(signed.contains(&"FN:Prof. Jane Doe\\, PhD"), "the name shown, made from the parts: {signed:?}");
+    for private in ["N:", "TITLE", "ROLE", "ORG", "URL", "GENDER", "LANG", "TZ", "NICKNAME", "ANNIVERSARY", "X-OTHER-APP"] {
+        assert!(!signed.iter().any(|line| line.starts_with(private)), "{private} is not signed in the clear: {signed:?}");
+    }
+    let sent = kept.0.lock().expect("kept").to_string();
+    for private in ["Associate", "Southern", "Supervisor", "Copenhagen", "Janie", "example.com/jane"] {
+        assert!(!sent.contains(private), "{private} in the clear");
+    }
+    let encrypted: Vec<&str> = lines.iter().filter(|(kind, _)| *kind == "encrypted and signed").map(|(_, line)| line.as_str()).collect();
+    assert!(encrypted.contains(&"N:Doe;Jane;;Prof.;PhD"), "{encrypted:?}");
+    assert!(encrypted.contains(&"ORG:University of Southern Denmark;Computer Science"), "the department as ORG's unit: {encrypted:?}");
+
+    let card = account.contact(id).await.expect("read back");
+    assert_eq!(card.name, "Prof. Jane Doe, PhD");
+    assert_eq!(card.name_parts, jane.name_parts);
+    assert_eq!(card.titles, ["Associate Professor"]);
+    assert_eq!(card.roles, jane.roles);
+    assert_eq!(card.organizations, jane.organizations);
+    assert_eq!((card.nicknames.as_slice(), card.websites.as_slice()), (jane.nicknames.as_slice(), jane.websites.as_slice()));
+    assert_eq!((card.anniversary.as_ref(), card.gender.as_deref()), (jane.anniversary.as_ref(), Some("Female")));
+    assert_eq!((card.languages.as_slice(), card.time_zones.as_slice()), (jane.languages.as_slice(), jane.time_zones.as_slice()));
+    assert!(account.contacts().await.expect("the list").iter().any(|row| row.id == id && row.name == "Prof. Jane Doe, PhD"));
+
+    // A second degree and a department changed; the name shown, typed by no one, follows the parts.
+    let shown = ContactFields::from(card);
+    let parts = NameParts { suffix: "PhD, MD".to_owned(), ..shown.name_parts.clone() };
+    let name = NameParts::follow(&shown.name, &shown.name_parts, &parts).expect("the name follows the parts");
+    let organizations = vec![Organization { department: "Computer Science; Software".to_owned(), ..shown.organizations[0].clone() }];
+    let changed = ContactFields { name, name_parts: parts, organizations, ..shown.clone() };
+    account.update_contact(id, &shown, &changed).await.expect("changed");
+    let lines: Vec<String> = card_lines(&account, id).await.into_iter().map(|(_, line)| line).collect();
+    for line in [
+        "FN:Prof. Jane Doe\\, PhD\\, MD",
+        "N:Doe;Jane;;Prof.;PhD\\, MD",
+        "ORG:University of Southern Denmark;Computer Science;Software",
+        "TITLE;TYPE=work:Associate Professor",
+        "X-OTHER-APP;X-WHY=1:keep me",
+        "GENDER:F;Female",
+        "ANNIVERSARY:20100612",
+        "TZ:Europe/Copenhagen",
+    ] {
+        assert!(lines.iter().any(|kept| kept == line), "{line} in {lines:#?}");
+    }
+    let card = account.contact(id).await.expect("read back");
+    assert_eq!((card.name.as_str(), card.name_parts.suffix.as_str()), ("Prof. Jane Doe, PhD, MD", "PhD, MD"));
+    assert_eq!(card.organizations[0].department, "Computer Science; Software");
+}
+
+/// A card with only its name shown (FN), as Proton's web app and many clients make one: saved unchanged, or with
+/// another field changed, it gets no N; the name split into its parts and saved, it gets the parts, and the name shown
+/// stays as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_with_only_its_name_shown_gets_its_parts_only_when_they_are_saved() {
+    use cera_core::contacts::{ContactFields, NameParts};
+    let fake = two_contacts().await;
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let only = ContactFields { name: "Prof. Dr. Jane Doe, PhD".to_owned(), emails: vec!["jane@example.com".to_owned()], ..ContactFields::default() };
+    let id = account.create_contact(&only).await.expect("made");
+    let shown = ContactFields::from(account.contact(id).await.expect("read"));
+    assert!(shown.name_parts.is_empty(), "no N: {:?}", shown.name_parts);
+    let has_n = |lines: &[(&str, String)]| lines.iter().any(|(_, line)| line.starts_with("N:") || line.starts_with("N;"));
+    assert!(!has_n(&card_lines(&account, id).await));
+
+    let numbered = ContactFields { phones: vec!["+45 1234 5678".to_owned()], ..shown.clone() };
+    account.update_contact(id, &shown, &numbered).await.expect("changed");
+    assert!(!has_n(&card_lines(&account, id).await), "a change of another field writes no N");
+
+    let split = NameParts::split(&numbered.name);
+    assert_eq!(split, NameParts { prefix: "Prof. Dr.".to_owned(), first: "Jane".to_owned(), last: "Doe".to_owned(), suffix: "PhD".to_owned(), ..NameParts::default() });
+    let parted = ContactFields { name_parts: split.clone(), ..numbered.clone() };
+    account.update_contact(id, &numbered, &parted).await.expect("changed");
+    let lines = card_lines(&account, id).await;
+    assert!(lines.iter().any(|(_, line)| line == "N:Doe;Jane;;Prof. Dr.;PhD"), "{lines:#?}");
+    let card = account.contact(id).await.expect("read back");
+    assert_eq!((card.name.as_str(), &card.name_parts), ("Prof. Dr. Jane Doe, PhD", &split));
 }
 
 /// Proton's answer to a batch of contacts made (`POST contacts/v4/contacts` with several): each card set made a contact,
@@ -265,7 +395,7 @@ fn made_whole(contact: &Value) -> Option<Value> {
     let cards = contact["Cards"].clone();
     let signed = cards.as_array().expect("cards").iter().find(|card| card["Type"] == 2).expect("a signed card");
     let text = signed["Data"].as_str().expect("text").to_owned();
-    let name = text.lines().find_map(|line| line.strip_prefix("FN:")).unwrap_or_default().trim().to_owned();
+    let name = name_of(&text);
     if name == "Refused" {
         return None;
     }
@@ -705,7 +835,7 @@ async fn an_edit_is_taken_back_by_writing_the_card_as_it_was() {
     let grace = ContactFields {
         name: "Grace Hopper".to_owned(),
         emails: vec!["grace@example.com".to_owned()],
-        organizations: vec!["US Navy".to_owned()],
+        organizations: vec![cera_core::contacts::Organization::named("US Navy")],
         ..ContactFields::default()
     };
     let id = account.create_contact(&grace).await.expect("made");
@@ -715,7 +845,7 @@ async fn an_edit_is_taken_back_by_writing_the_card_as_it_was() {
 
     account.update_contact(id, &renamed, &grace).await.expect("taken back");
     let card = account.contact(id).await.expect("card");
-    assert_eq!((card.name.as_str(), card.phones.len(), card.organizations.as_slice()), ("Grace Hopper", 0, &["US Navy".to_owned()][..]));
+    assert_eq!((card.name.as_str(), card.phones.len(), card.organizations.as_slice()), ("Grace Hopper", 0, &[cera_core::contacts::Organization::named("US Navy")][..]));
     assert_eq!(ContactFields::from(card), grace);
 }
 

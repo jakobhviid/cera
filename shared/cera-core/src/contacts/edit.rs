@@ -3,8 +3,11 @@
 //! name, the UID, the addresses and their sending preferences), an encrypted and signed card for the rest, and a clear
 //! card for the contact's groups, all signed with the user's primary key, the private card encrypted to it.
 //!
-//! A change keeps every property Cera does not show (a picture, an address's sending preferences, its groups), and
-//! the UID; a phone number or a postal address left as it was keeps its type.
+//! The name's parts (N), the work fields and the rest go in the encrypted card, as the web app's `SIGNED_FIELDS` has
+//! only FN, UID, EMAIL and the keys' preferences signed in the clear.
+//!
+//! A change keeps every property Cera does not show (an address's sending preferences, its groups, a logo, a property
+//! of another client's), and the UID; a value left as it was keeps its property as written, its type and group with it.
 
 use mail_core_common::datatypes::LocalContactId;
 use mail_core_common::models::Contact;
@@ -18,24 +21,36 @@ use mail_vcard::values::date_and_or_time::MaybeDateAndOrTime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::fields::{self, Organization};
 use super::vcard::{self, Property};
-use super::{Birthday, ContactPicture, PostalAddress};
+use super::{Birthday, ContactPicture, NameParts, PostalAddress};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 use crate::problem::Problem;
 
-/// What the person writes about a contact.
+/// What the person writes about a contact: every field of [`super::ContactCard`] but its logos and members, which an
+/// edit keeps as they were.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContactFields {
-    /// The name shown (vCard FN). Required.
+    /// The name shown (vCard FN). Required: when empty, the one the parts make ([`ContactFields::display_name`]).
     pub name: String,
+    /// The name in its parts (vCard N); all empty writes none.
+    pub name_parts: NameParts,
     pub emails: Vec<String>,
     pub phones: Vec<String>,
     pub addresses: Vec<PostalAddress>,
     pub birthday: Option<Birthday>,
     pub picture: Option<ContactPicture>,
-    pub organizations: Vec<String>,
+    pub titles: Vec<String>,
+    pub roles: Vec<String>,
+    pub organizations: Vec<Organization>,
     pub notes: Vec<String>,
+    pub nicknames: Vec<String>,
+    pub websites: Vec<String>,
+    pub anniversary: Option<Birthday>,
+    pub gender: Option<String>,
+    pub languages: Vec<String>,
+    pub time_zones: Vec<String>,
 }
 
 /// Whether a contact is still as a change left it ([`OpenAccount::standing`]).
@@ -55,13 +70,22 @@ fn held_as(stored: &ContactFields, after: &ContactFields, before: &ContactFields
         after == before || stored == after
     }
     held(&stored.name, &after.name, &before.name)
+        && held(&stored.name_parts, &after.name_parts, &before.name_parts)
         && held(&stored.emails, &after.emails, &before.emails)
         && held(&stored.phones, &after.phones, &before.phones)
         && held(&stored.addresses, &after.addresses, &before.addresses)
         && held(&stored.birthday, &after.birthday, &before.birthday)
         && held(&stored.picture, &after.picture, &before.picture)
+        && held(&stored.titles, &after.titles, &before.titles)
+        && held(&stored.roles, &after.roles, &before.roles)
         && held(&stored.organizations, &after.organizations, &before.organizations)
         && held(&stored.notes, &after.notes, &before.notes)
+        && held(&stored.nicknames, &after.nicknames, &before.nicknames)
+        && held(&stored.websites, &after.websites, &before.websites)
+        && held(&stored.anniversary, &after.anniversary, &before.anniversary)
+        && held(&stored.gender, &after.gender, &before.gender)
+        && held(&stored.languages, &after.languages, &before.languages)
+        && held(&stored.time_zones, &after.time_zones, &before.time_zones)
 }
 
 /// The longest name Proton takes (the web app's `MAX_CONTACT_NAME_LENGTH` for FN).
@@ -74,7 +98,10 @@ const SIGNED: [&str; 11] =
     ["PRODID", "FN", "UID", "EMAIL", "KEY", "X-PM-MIMETYPE", "X-PM-ENCRYPT", "X-PM-ENCRYPT-UNTRUSTED", "X-PM-SIGN", "X-PM-SCHEME", "X-PM-TLS"];
 
 /// The properties a contact's fields set; every other property is kept as it was.
-const SHOWN: [&str; 8] = ["FN", "EMAIL", "TEL", "ADR", "BDAY", "PHOTO", "ORG", "NOTE"];
+const SHOWN: [&str; 17] = [
+    "FN", "N", "EMAIL", "TEL", "ADR", "BDAY", "PHOTO", "TITLE", "ROLE", "ORG", "NOTE", "NICKNAME", "URL", "ANNIVERSARY",
+    "GENDER", "LANG", "TZ",
+];
 
 impl OpenAccount {
     /// Creates a contact and gives its ID, once it is in the store.
@@ -259,8 +286,47 @@ struct Answer {
 
 impl From<super::ContactCard> for ContactFields {
     fn from(card: super::ContactCard) -> Self {
-        let super::ContactCard { id: _, name, emails, phones, addresses, birthday, picture, organizations, notes } = card;
-        Self { name, emails, phones, addresses, birthday, picture, organizations, notes }
+        let super::ContactCard {
+            id: _,
+            name,
+            name_parts,
+            emails,
+            phones,
+            addresses,
+            birthday,
+            picture,
+            titles,
+            roles,
+            organizations,
+            notes,
+            nicknames,
+            websites,
+            anniversary,
+            gender,
+            languages,
+            time_zones,
+            logos: _,
+            members: _,
+        } = card;
+        Self {
+            name,
+            name_parts,
+            emails,
+            phones,
+            addresses,
+            birthday,
+            picture,
+            titles,
+            roles,
+            organizations,
+            notes,
+            nicknames,
+            websites,
+            anniversary,
+            gender,
+            languages,
+            time_zones,
+        }
     }
 }
 
@@ -272,13 +338,22 @@ fn merged(shown: &ContactFields, mine: &ContactFields, theirs: ContactFields) ->
     }
     ContactFields {
         name: pick(&shown.name, &mine.name, theirs.name),
+        name_parts: pick(&shown.name_parts, &mine.name_parts, theirs.name_parts),
         emails: pick(&shown.emails, &mine.emails, theirs.emails),
         phones: pick(&shown.phones, &mine.phones, theirs.phones),
         addresses: pick(&shown.addresses, &mine.addresses, theirs.addresses),
         birthday: pick(&shown.birthday, &mine.birthday, theirs.birthday),
         picture: pick(&shown.picture, &mine.picture, theirs.picture),
+        titles: pick(&shown.titles, &mine.titles, theirs.titles),
+        roles: pick(&shown.roles, &mine.roles, theirs.roles),
         organizations: pick(&shown.organizations, &mine.organizations, theirs.organizations),
         notes: pick(&shown.notes, &mine.notes, theirs.notes),
+        nicknames: pick(&shown.nicknames, &mine.nicknames, theirs.nicknames),
+        websites: pick(&shown.websites, &mine.websites, theirs.websites),
+        anniversary: pick(&shown.anniversary, &mine.anniversary, theirs.anniversary),
+        gender: pick(&shown.gender, &mine.gender, theirs.gender),
+        languages: pick(&shown.languages, &mine.languages, theirs.languages),
+        time_zones: pick(&shown.time_zones, &mine.time_zones, theirs.time_zones),
     }
 }
 
@@ -290,21 +365,30 @@ fn check(fields: &ContactFields) -> Result<(), MailError> {
 }
 
 impl ContactFields {
+    /// The name shown (FN) the fields give: the one typed, else the one the parts make ("Prof. Jane Doe, PhD").
+    pub fn display_name(&self) -> String {
+        match self.name.trim() {
+            "" => self.name_parts.display(),
+            typed => typed.to_owned(),
+        }
+    }
+
     /// What is wrong with the fields, in words a form shows next to them, or none: Proton refuses a contact with no
     /// name (or one over [`MAX_NAME`]), an address with no `@` and a birthday that is not a day, so a window says so
     /// before it asks.
     pub fn problem(&self) -> Option<String> {
-        let name = self.name.trim();
+        let name = self.display_name();
         if name.is_empty() || name.chars().count() > MAX_NAME {
             return Some(format!("a contact needs a name of 1 to {MAX_NAME} characters"));
         }
         if let Some(bad) = self.emails.iter().find(|email| !email.trim().is_empty() && !email.trim().contains('@')) {
             return Some(format!("{bad} is not an email address"));
         }
-        match self.birthday {
-            Some(Birthday::Date { year, month, day }) if !Birthday::is_a_day(year, month, day) => Some("the birthday is not a day".to_owned()),
-            _ => None,
+        let not_a_day = |date: &Option<Birthday>| matches!(*date, Some(Birthday::Date { year, month, day }) if !Birthday::is_a_day(year, month, day));
+        if not_a_day(&self.birthday) {
+            return Some("the birthday is not a day".to_owned());
         }
+        not_a_day(&self.anniversary).then(|| "the anniversary is not a day".to_owned())
     }
 }
 
@@ -318,6 +402,10 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
     let old_addresses: Vec<Property> = kept.iter().filter(|property| property.name == "ADR").cloned().collect();
     let old_birthday = kept.iter().find(|property| property.name == "BDAY").cloned();
     let old_pictures: Vec<Property> = kept.iter().filter(|property| property.name == "PHOTO").cloned().collect();
+    let old_of = |name: &str| kept.iter().filter(|property| property.name == name).cloned().collect::<Vec<Property>>();
+    let (old_names, old_titles, old_roles, old_organizations) = (old_of("N"), old_of("TITLE"), old_of("ROLE"), old_of("ORG"));
+    let (old_nicknames, old_websites, old_anniversaries) = (old_of("NICKNAME"), old_of("URL"), old_of("ANNIVERSARY"));
+    let (old_genders, old_languages, old_time_zones) = (old_of("GENDER"), old_of("LANG"), old_of("TZ"));
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let new_emails: Vec<&str> = fields.emails.iter().map(|email| email.trim()).filter(|email| !email.is_empty()).collect();
     let gone_groups: Vec<String> = old_emails
@@ -334,7 +422,14 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
     let mut used: Vec<String> = properties.iter().filter_map(|property| property.group.clone()).collect();
     used.extend(old_emails.iter().filter_map(|old| old.group.clone()));
 
-    properties.insert(0, Property::text(None, "FN", fields.name.trim()));
+    properties.insert(0, Property::text(None, "FN", &fields.display_name()));
+    // The parts as the card had them stay as written; none are written for a name that has none.
+    let parts = fields.name_parts.trimmed();
+    if !parts.is_empty() {
+        let first = fields::preferred(&old_names, "N").first().copied().cloned();
+        let kept = first.filter(|old| NameParts::of_property(old) == parts);
+        properties.insert(1, kept.unwrap_or_else(|| parts.property()));
+    }
     for (n, email) in new_emails.iter().enumerate() {
         let property = match old_emails.iter().find(|old| same(email, &old.unescaped())) {
             Some(old) => Property { value: vcard::escape(email), ..old.clone() },
@@ -381,13 +476,46 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
             properties.push(Property { params: vec!["PREF=1".to_owned()], value: picture.uri(), ..Property::text(None, "PHOTO", "") });
         }
     }
-    for organization in fields.organizations.iter().filter(|text| !text.trim().is_empty()) {
-        properties.push(Property::part(None, "ORG", organization.trim()));
-    }
+    properties.extend(each(&old_titles, &fields.titles, fields::text_of, |title| Property::text(None, "TITLE", title)));
+    properties.extend(each(&old_roles, &fields.roles, fields::text_of, |role| Property::text(None, "ROLE", role)));
+    let organizations: Vec<Organization> = fields.organizations.iter().filter(|organization| !organization.is_empty()).map(Organization::trimmed).collect();
+    properties.extend(kept_or_new(&old_organizations, &organizations, Organization::of_property, Organization::property));
     for note in fields.notes.iter().filter(|text| !text.trim().is_empty()) {
         properties.push(Property::text(None, "NOTE", note.trim()));
     }
+    properties.extend(each(&old_nicknames, &fields.nicknames, fields::nickname_of, |nickname| Property::text(None, "NICKNAME", nickname)));
+    properties.extend(each(&old_websites, &fields.websites, fields::text_of, |website| Property::text(None, "URL", website)));
+    if let Some(anniversary) = fields.anniversary.as_ref().filter(words) {
+        let kept = old_anniversaries.iter().find(|old| fields::date_of(old).as_ref() == Some(anniversary)).cloned();
+        properties.push(kept.unwrap_or_else(|| Property { name: "ANNIVERSARY".to_owned(), ..birthday_property(anniversary) }));
+    }
+    if let Some(gender) = fields.gender.as_deref().map(str::trim).filter(|gender| !gender.is_empty()) {
+        let first = fields::preferred(&old_genders, "GENDER").first().copied().cloned();
+        let kept = first.as_ref().filter(|old| fields::gender_of(old) == gender).cloned();
+        properties.push(kept.unwrap_or_else(|| fields::gender_property(gender, first.as_ref())));
+    }
+    properties.extend(each(&old_languages, &fields.languages, fields::text_of, |language| Property::text(None, "LANG", language)));
+    properties.extend(each(&old_time_zones, &fields.time_zones, fields::text_of, |zone| Property::text(None, "TZ", zone)));
     properties
+}
+
+/// A property for each of `values` (trimmed, the empty left out): the old one that reads as it does, as written (its
+/// type, group and parameters with it), each old one taken once; else one made by `make`.
+fn each(old: &[Property], values: &[String], read: fn(&Property) -> String, make: impl Fn(&str) -> Property) -> Vec<Property> {
+    let values: Vec<String> = values.iter().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty()).collect();
+    kept_or_new(old, &values, read, |value: &String| make(value))
+}
+
+/// [`each`] for values of any kind: the old property that `read` reads as the value, else `make`'s.
+fn kept_or_new<T: PartialEq>(old: &[Property], values: &[T], read: impl Fn(&Property) -> T, make: impl Fn(&T) -> Property) -> Vec<Property> {
+    let mut left: Vec<&Property> = old.iter().collect();
+    values
+        .iter()
+        .map(|value| match left.iter().position(|old| read(old) == *value) {
+            Some(at) => left.remove(at).clone(),
+            None => make(value),
+        })
+        .collect()
 }
 
 /// An ADR property's parts as [`PostalAddress`] has them (post box; extended address; street; city; region; postal

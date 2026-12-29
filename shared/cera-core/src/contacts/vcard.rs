@@ -17,12 +17,7 @@ impl Property {
         Self { group, name: name.to_owned(), params: Vec::new(), value: escape(text) }
     }
 
-    /// A property whose value has parts (ORG, N, ADR), given one part: a semicolon in it is escaped too.
-    pub fn part(group: Option<String>, name: &str, text: &str) -> Self {
-        Self { group, name: name.to_owned(), params: Vec::new(), value: escape(text).replace(';', "\\;") }
-    }
-
-    /// A property whose value has `parts` (ADR), each part escaped, a semicolon in it too.
+    /// A property whose value has `parts` (ADR, N, ORG), each part escaped, a semicolon in it too.
     pub fn parts(group: Option<String>, name: &str, parts: &[&str]) -> Self {
         let value = parts.iter().map(|part| escape(part).replace(';', "\\;")).collect::<Vec<_>>().join(";");
         Self { group, name: name.to_owned(), params: Vec::new(), value }
@@ -36,10 +31,20 @@ impl Property {
     /// The value's parts (split at semicolons), each unescaped, a part's own list (split at commas) joined with
     /// `", "`, as Proton's SDK reads them.
     pub fn components(&self) -> Vec<String> {
-        split(&self.value, ';')
-            .into_iter()
-            .map(|part| split(part, ',').into_iter().map(unescape).collect::<Vec<_>>().join(", "))
-            .collect()
+        self.lists().into_iter().map(|values| values.join(", ")).collect()
+    }
+
+    /// The value's parts (split at semicolons), each a list of its values (split at commas), unescaped.
+    pub fn lists(&self) -> Vec<Vec<String>> {
+        split(&self.value, ';').into_iter().map(|part| split(part, ',').into_iter().map(unescape).collect()).collect()
+    }
+
+    /// The parameter `name`'s value (its quotes off), compared without case; none when the property lacks it.
+    pub fn param(&self, name: &str) -> Option<String> {
+        self.params.iter().find_map(|param| {
+            let (key, value) = param.split_once('=')?;
+            key.trim().eq_ignore_ascii_case(name).then(|| value.trim().trim_matches('"').to_owned())
+        })
     }
 
     /// Sets the `PREF` parameter to `pref`, dropping any it had.
@@ -51,7 +56,7 @@ impl Property {
 }
 
 /// Text escaped for a vCard value (RFC 6350, 3.4): a semicolon is escaped only in a value with parts
-/// ([`Property::part`]), and Proton's reader takes one elsewhere as it stands.
+/// ([`Property::parts`]), and Proton's reader takes one elsewhere as it stands.
 pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -268,7 +273,7 @@ mod tests {
     fn text_is_escaped_and_unescaped() {
         let property = Property::text(None, "NOTE", "one; two, three\\four\nfive");
         assert_eq!(property.value, "one; two\\, three\\\\four\\nfive");
-        assert_eq!(Property::part(None, "ORG", "A; B").value, "A\\; B");
+        assert_eq!(Property::parts(None, "ORG", &["A; B"]).value, "A\\; B");
         assert_eq!(property.unescaped(), "one; two, three\\four\nfive");
     }
 
@@ -357,7 +362,7 @@ mod tests {
             Property::text(Some("ITEM1".to_owned()), "FN", "Ægir Øster Århus 😀"),
             Property::text(None, "NOTE", &note),
             Property::text(None, "NOTE", "one,two;three"),
-            Property::part(None, "ORG", "A;B"),
+            Property::parts(None, "ORG", &["A;B"]),
         ];
         let written = write(&properties);
         let read = parse(&written);

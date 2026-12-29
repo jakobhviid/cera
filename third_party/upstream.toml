@@ -229,6 +229,35 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/contacts/fields.rs"
+source = "webclients"
+how = "follows"
+# The fields beyond the name and addresses as the web app reads, shows and writes them: ORG's units after its name
+# (`icalValueToOrgValue`, `ContactFieldOrg`), GENDER's words with its sex kept (`ContactFieldGender`), the "Other
+# information" fields (`OTHER_INFORMATION_FIELDS`, `ContactViewOthers`) and their labels (`getAllFieldLabels`), and
+# which card part holds them (`SIGNED_FIELDS`, `CLEAR_FIELDS`).
+paths = [
+    "packages/shared/lib/contacts/vcard.ts",
+    "packages/shared/lib/contacts/constants.ts",
+    "packages/shared/lib/helpers/contacts.ts",
+    "packages/contacts/edit/fields/ContactFieldOrg.tsx",
+    "packages/contacts/edit/fields/ContactFieldGender.tsx",
+    "packages/contacts/view/properties/ContactViewOthers.tsx",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/contacts/name.rs"
+source = "webclients"
+how = "follows"
+# The name's parts as the web app reads and writes N (`icalValueToNValue`, `internalValueToIcalValue`), and its rule
+# for a new contact's name shown (first and last names, `ContactEditModal`), which Cera widens to the prefix and suffix.
+paths = [
+    "packages/shared/lib/contacts/vcard.ts",
+    "packages/contacts/edit/ContactEditModal.tsx",
+    "packages/contacts/edit/fields/ContactFieldN.tsx",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/contacts/merge.rs"
 source = "webclients"
 how = "ported"

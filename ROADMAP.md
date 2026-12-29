@@ -1323,6 +1323,13 @@ Each passes alone and has failed in a gate while other agents built on the machi
   that says how many events it will load (one request for the count, then about one per hundred events, never
   automatic), after which a search finds events in weeks nobody has opened. Not built: it asks Proton more than the
   person's own looking would, so it needs the maintainer's word.
+- **A sender's and an attendee's name from their card (found 2026-12-29, with the name in parts).** Go To's people
+  and the Contacts window show the name as the card has it ("Prof. Jane Doe, PhD"); Mail's list and message head, the
+  person popover opened there, and Calendar's attendees show the name the message's header or the event's CN gives,
+  never the card's. Proton's web app shows a sender's contact name. Recommended: a core lookup from the store
+  (`OpenAccount::contacts`, one query, no request) applied where `mail::row`, `conversation_row` and the attendees are
+  made, a package of its own as it touches Mail's live views and every `MessageRow`; to decide whether the card's
+  name should replace the one a sender gives.
 - Whether Cera locks itself (drops keys) when the screen locks.
 - **The Mac plan (M3):** `docs/design/mac-process-model.md`, written 2026-12-29 on the maintainer's decision of three
   apps and reviewed the same day: one core process (an app with no Dock icon, started through Launch Services) owning

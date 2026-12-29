@@ -154,12 +154,18 @@ usage:
                                 the reminders of every calendar in the next hours (24 at most 47)
   cera-dev contact <account> <id>
                                 one contact's card, caught up on Proton's events first
+  cera-dev contact-cards <account> <id>
+                                the contact's cards as Proton keeps them, each decrypted, with its kind
+                                (signed, encrypted and signed, clear): which card holds which property
   cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> | photo-url:<url> | card:<file> ...]
                                 makes a contact; card: adds the file's vCard lines as written (a vCard 3
-                                PHOTO, as another client writes one); nophoto takes a change's picture away
+                                PHOTO, as another client writes one); nophoto takes a change's picture away;
+                                also n:prefix|first|middle|last|suffix, title:, role:, org:name|department,
+                                nick:, url:, anniv:YYYY-MM-DD, gender:, lang:, tz: (an empty name: the one the
+                                parts make)
   cera-dev update-contact <account> <id> <name> [the same...]
-                                changes a contact's name and email addresses (and its postal addresses or
-                                birthday, if given), keeping the rest and any change made elsewhere since
+                                changes a contact's name and email addresses (and the rest, if given),
+                                keeping the rest and any change made elsewhere since; the name - keeps it
   cera-dev delete-contact <account> <id>
                                 deletes a contact
   cera-dev groups <account>     the account's contact groups, and how many addresses each holds
@@ -385,6 +391,10 @@ fn command(args: &[&str]) -> ExitCode {
         ["reminders", account, hours] => run(reminders(account, hours)),
         ["contact", account, id] => match id.parse() {
             Ok(id) => run(contact(account, id)),
+            Err(_) => fail(format!("not a contact ID: {id}")),
+        },
+        ["contact-cards", account, id] => match id.parse() {
+            Ok(id) => run(contact_cards(account, id)),
             Err(_) => fail(format!("not a contact ID: {id}")),
         },
         ["create-contact", account, name, ref emails @ ..] => run(save_contact(account, None, name, emails)),
@@ -1616,11 +1626,23 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
     account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
     let card = account.contact(id).await.map_err(|error| error.to_string())?;
     println!("Name: {}", card.name);
+    let parts = &card.name_parts;
+    if !parts.is_empty() {
+        println!("Name parts: prefix {:?}, first {:?}, middle {:?}, last {:?}, suffix {:?}", parts.prefix, parts.first, parts.middle, parts.last, parts.suffix);
+    }
+    let organizations: Vec<String> = card.organizations.iter().map(cera_core::contacts::Organization::line).collect();
     for (label, values) in [
         ("Email", &card.emails),
         ("Phone", &card.phones),
-        ("Organization", &card.organizations),
+        ("Job Title", &card.titles),
+        ("Role", &card.roles),
+        ("Organization", &organizations),
         ("Note", &card.notes),
+        ("Nickname", &card.nicknames),
+        ("Website", &card.websites),
+        ("Language", &card.languages),
+        ("Time Zone", &card.time_zones),
+        ("Member", &card.members),
     ] {
         for value in values {
             println!("{label}: {value}");
@@ -1629,11 +1651,22 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
     for address in &card.addresses {
         println!("Address: {}", address.line());
     }
-    match &card.birthday {
-        Some(cera_core::contacts::Birthday::Date { year: Some(year), month, day }) => println!("Birthday: {year:04}-{month:02}-{day:02}"),
-        Some(cera_core::contacts::Birthday::Date { year: None, month, day }) => println!("Birthday: --{month:02}-{day:02}"),
-        Some(cera_core::contacts::Birthday::Text(text)) => println!("Birthday: {text}"),
+    let day = |label: &str, date: &Option<cera_core::contacts::Birthday>| match date {
+        Some(cera_core::contacts::Birthday::Date { year: Some(year), month, day }) => println!("{label}: {year:04}-{month:02}-{day:02}"),
+        Some(cera_core::contacts::Birthday::Date { year: None, month, day }) => println!("{label}: --{month:02}-{day:02}"),
+        Some(cera_core::contacts::Birthday::Text(text)) => println!("{label}: {text}"),
         None => {}
+    };
+    day("Birthday", &card.birthday);
+    day("Anniversary", &card.anniversary);
+    if let Some(gender) = &card.gender {
+        println!("Gender: {gender}");
+    }
+    for logo in &card.logos {
+        match logo {
+            cera_core::contacts::ContactPicture::Data { mime, data } => println!("Logo: {mime}, {} bytes", data.len()),
+            cera_core::contacts::ContactPicture::Remote(url) => println!("Logo: {url}"),
+        }
     }
     match &card.picture {
         Some(cera_core::contacts::ContactPicture::Data { mime, data }) => println!("Picture: {mime}, {} bytes", data.len()),
@@ -1648,14 +1681,97 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes a contact, or changes `id`'s name and addresses, keeping what else its card says.
-/// Saves a contact: each of `rest` an email address, `adr:street|postal code|city|region|country`, or
-/// `bday:1915-12-10` (`bday:--12-10` without a year, other words as they are). A change keeps the card's addresses
-/// and birthday unless new ones are given.
-async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -> Result<(), String> {
-    use cera_core::contacts::{Birthday, ContactFields, PostalAddress};
+/// The contact `id`'s cards as Proton keeps them, each decrypted, with its kind.
+async fn contact_cards(which: &str, id: u64) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    // Fetched the first time, as opening it in the window does.
+    account.read_contact(id).await.map_err(|error| error.to_string())?;
+    for (kind, text) in account.contact_vcards(id).await.map_err(|error| error.to_string())? {
+        println!("-- {kind}");
+        println!("{}", text.trim_end());
+    }
+    Ok(())
+}
+
+/// A date as cera-dev takes one: `1915-12-10`, `--12-10` without a year, other words as they are.
+fn dev_date(text: &str) -> Result<cera_core::contacts::Birthday, String> {
+    let date = |text: &str| {
+        let mut numbers = text.split('-').map(str::parse::<u16>);
+        match (numbers.next(), numbers.next(), numbers.next(), numbers.next()) {
+            (Some(Ok(year)), Some(Ok(month)), Some(Ok(day)), None) => Some((Some(year), month, day)),
+            _ => None,
+        }
+    };
+    let parsed = match text.strip_prefix("--") {
+        Some(rest) => date(&format!("0-{rest}")).map(|(_, month, day)| (None, month, day)),
+        None => date(text),
+    };
+    Ok(match parsed {
+        Some((year, month, day)) => cera_core::contacts::Birthday::Date {
+            year,
+            month: u8::try_from(month).map_err(|_| format!("not a month: {month}"))?,
+            day: u8::try_from(day).map_err(|_| format!("not a day: {day}"))?,
+        },
+        None => cera_core::contacts::Birthday::Text(text.to_owned()),
+    })
+}
+
+/// The fields beyond the name and addresses a `save_contact` argument gives (`n:`, `title:`, `role:`, `org:`, `nick:`,
+/// `url:`, `anniv:`, `gender:`, `lang:`, `tz:`), each list replacing the card's when given: whether `arg` was one.
+fn more_field(arg: &str, more: &mut cera_core::contacts::ContactFields, given: &mut Vec<&'static str>) -> Result<bool, String> {
+    use cera_core::contacts::{NameParts, Organization};
+    let Some((key, value)) = arg.split_once(':') else { return Ok(false) };
+    fn list(name: &'static str, value: &str, values: &mut Vec<String>, given: &mut Vec<&'static str>) {
+        if !given.contains(&name) {
+            values.clear();
+            given.push(name);
+        }
+        values.push(value.to_owned());
+    }
+    match key {
+        "n" => {
+            let mut parts = value.split('|').map(str::to_owned);
+            let mut part = || parts.next().unwrap_or_default();
+            more.name_parts = NameParts { prefix: part(), first: part(), middle: part(), last: part(), suffix: part() };
+            given.push("n");
+        }
+        "title" => list("title", value, &mut more.titles, given),
+        "role" => list("role", value, &mut more.roles, given),
+        "nick" => list("nick", value, &mut more.nicknames, given),
+        "url" => list("url", value, &mut more.websites, given),
+        "lang" => list("lang", value, &mut more.languages, given),
+        "tz" => list("tz", value, &mut more.time_zones, given),
+        "org" => {
+            if !given.contains(&"org") {
+                more.organizations.clear();
+                given.push("org");
+            }
+            let (name, department) = value.split_once('|').unwrap_or((value, ""));
+            more.organizations.push(Organization { name: name.to_owned(), department: department.to_owned() });
+        }
+        "anniv" => more.anniversary = Some(dev_date(value)?),
+        "gender" => more.gender = Some(value.to_owned()).filter(|gender| !gender.is_empty()),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Makes a contact, or changes `id`'s name and addresses, keeping what else its card says.
+/// Saves a contact: each of `rest` an email address, `adr:street|postal code|city|region|country`, or
+/// `bday:1915-12-10` (`bday:--12-10` without a year, other words as they are), or one of [`more_field`]'s. A change
+/// keeps the card's addresses, birthday and the rest unless new ones are given.
+async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -> Result<(), String> {
+    use cera_core::contacts::{ContactFields, PostalAddress};
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let shown: Option<ContactFields> = match id {
+        Some(id) => Some(account.contact(id).await.map_err(|error| error.to_string())?.into()),
+        None => None,
+    };
+    let mut more = shown.clone().unwrap_or_default();
+    let mut given = Vec::new();
     let mut fields = ContactFields { name: name.to_owned(), ..Default::default() };
     let mut addresses = Vec::new();
     let mut birthday = None;
@@ -1681,51 +1797,39 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
             picture = Some(cera_core::contacts::ContactPicture::Data { mime: "image/jpeg".to_owned(), data });
             continue;
         }
+        if more_field(arg, &mut more, &mut given)? {
+            continue;
+        }
         if let Some(address) = arg.strip_prefix("adr:") {
             let mut parts = address.split('|').map(str::to_owned);
             let mut part = || parts.next().unwrap_or_default();
             addresses.push(PostalAddress { street: part(), postal_code: part(), city: part(), region: part(), country: part() });
         } else if let Some(day) = arg.strip_prefix("bday:") {
-            let date = |text: &str| {
-                let mut numbers = text.split('-').map(str::parse::<u16>);
-                match (numbers.next(), numbers.next(), numbers.next(), numbers.next()) {
-                    (Some(Ok(year)), Some(Ok(month)), Some(Ok(day)), None) => Some((Some(year), month, day)),
-                    _ => None,
-                }
-            };
-            let parsed = match day.strip_prefix("--") {
-                Some(rest) => date(&format!("0-{rest}")).map(|(_, month, day)| (None, month, day)),
-                None => date(day),
-            };
-            birthday = Some(match parsed {
-                Some((year, month, day)) => Birthday::Date {
-                    year,
-                    month: u8::try_from(month).map_err(|_| format!("not a month: {month}"))?,
-                    day: u8::try_from(day).map_err(|_| format!("not a day: {day}"))?,
-                },
-                None => Birthday::Text(day.to_owned()),
-            });
+            birthday = Some(dev_date(day)?);
         } else {
             fields.emails.push(arg.to_owned());
         }
     }
-    match id {
-        None => {
-            fields.addresses = addresses;
-            fields.birthday = birthday;
-            fields.picture = picture;
-            println!("{}", account.create_contact_with(&fields, &card).await.map_err(|error| error.to_string())?);
-        }
-        Some(id) => {
+    let ContactFields { name_parts, titles, roles, organizations, nicknames, websites, anniversary, gender, languages, time_zones, .. } = more;
+    fields = ContactFields { name_parts, titles, roles, organizations, nicknames, websites, anniversary, gender, languages, time_zones, ..fields };
+    match (id, shown) {
+        (Some(id), Some(shown)) => {
             // As a window would: from the card as the store has it, which Cera checks against Proton's.
-            let shown: ContactFields = account.contact(id).await.map_err(|error| error.to_string())?.into();
+            if name == "-" {
+                fields.name.clone_from(&shown.name);
+            }
             fields.phones.clone_from(&shown.phones);
-            fields.organizations.clone_from(&shown.organizations);
             fields.notes.clone_from(&shown.notes);
             fields.addresses = if addresses.is_empty() { shown.addresses.clone() } else { addresses };
             fields.birthday = birthday.or_else(|| shown.birthday.clone());
             fields.picture = if no_photo { None } else { picture.or_else(|| shown.picture.clone()) };
             account.update_contact(id, &shown, &fields).await.map_err(|error| error.to_string())?;
+        }
+        _ => {
+            fields.addresses = addresses;
+            fields.birthday = birthday;
+            fields.picture = picture;
+            println!("{}", account.create_contact_with(&fields, &card).await.map_err(|error| error.to_string())?);
         }
     }
     Ok(())
