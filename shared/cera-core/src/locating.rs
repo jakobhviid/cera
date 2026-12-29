@@ -33,7 +33,7 @@ impl OpenAccount {
             Some(location) => location.local_id().as_u64(),
             None => self.all_mail().await?,
         };
-        let conversations = self.reading().await?.conversations;
+        let conversations = self.lists_conversations(place).await?;
         let thread = found.local_conversation_id.map(|thread| thread.as_u64()).filter(|_| conversations);
         Ok(Some(match thread {
             Some(thread) => Located { place, row: thread, conversation: true },

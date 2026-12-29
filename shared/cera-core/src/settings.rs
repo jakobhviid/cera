@@ -205,6 +205,21 @@ impl Reading {
 
 impl OpenAccount {
     /// How the account reads its mail at Proton, from the SDK's store: asks Proton nothing.
+    /// Whether the place `place` lists conversations: the account's setting, but Drafts, Sent, Scheduled and Outbox
+    /// list single messages whatever it says, as Proton's apps list them (the SDK's `MailLabel::view_mode`, the web
+    /// app's `isAlwaysMessageLabels`). In conversations there, Move to Trash on a reply's draft, or on a reply in Sent,
+    /// moved its whole conversation, the mail received in it too. The store alone, no request.
+    pub async fn lists_conversations(&self, place: u64) -> Result<bool, MailError> {
+        use mail_common::models::MailLabel as _;
+        use mail_core_common::models::Label;
+        let tether = self.context().user_stash().connection();
+        let conversations = self.reading().await?.conversations;
+        let Some(label) = Label::load(mail_core_common::datatypes::LocalLabelId::from(place), &tether).await.map_err(sdk)? else {
+            return Ok(conversations);
+        };
+        Ok(conversations && label.view_mode(&tether).await.map_err(sdk)? == ViewMode::Conversations)
+    }
+
     pub async fn reading(&self) -> Result<Reading, MailError> {
         let tether = self.context().user_stash().connection();
         let settings = MailSettings::get_or_default(&tether).await;

@@ -704,7 +704,9 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   there; the newest and the newest unread messages open, five at most, read ones folded to one line, a long thread's
   middle folded to "5 more messages". Reading's "Show Newest Message at the Top" ("Settings and Preferences"), on by default; off
   gives Proton's order, oldest at the top, the view going to the first unread.
-  Conversation or single-message mode follows Proton's setting (conversations by default).
+  Conversation or single-message mode follows Proton's setting (conversations by default); Drafts, Sent, Scheduled and
+  Outbox always list single messages, as Proton's apps do, so Move to Trash on a reply's draft or a reply in Sent moves
+  that message alone, never the conversation it belongs to (2026-12-29).
 - **It follows the store, in place** (2026-12-27): a message that arrives while the conversation is open is added at
   the newest end (the top, or the foot with Show Newest Message at the Top off), folded, outlined in the accent for a
   moment and not drawn over what is being read: with the view scrolled away from the top, the cards below do not move

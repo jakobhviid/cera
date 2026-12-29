@@ -375,3 +375,26 @@ async fn a_sent_message_moved_to_trash_leaves_sent_and_undo_puts_it_back() {
     assert!(after - before <= 3, "the move and its undo, nothing more: {} requests", after - before);
     assert!(cera_core::commands::DELETES_FOREVER.contains(&Kind::Sent) && cera_core::commands::DELETES_FOREVER.contains(&Kind::Drafts));
 }
+
+/// In an account that reads in conversations, Drafts and Sent list single messages, as Proton's apps list them: Move to
+/// Trash on a reply's draft moved its whole conversation, the mail received in it too. The Inbox lists conversations.
+#[tokio::test(flavor = "multi_thread")]
+async fn drafts_and_sent_list_single_messages_in_conversation_mode() {
+    use cera_core::places::Kind;
+    use mail_api::services::proton::response_data::{ShowMoved, ViewMode};
+    use mail_common::test_utils::init::Params;
+    use mail_common::test_utils::message_body::{message_body_test_mail_settings, message_body_test_params};
+
+    for show_moved in [ShowMoved::DoNotKeep, ShowMoved::KeepBoth] {
+        let mut settings = message_body_test_mail_settings();
+        settings.view_mode = ViewMode::Conversations;
+        settings.show_moved = show_moved;
+        let fake = FakeProton::with(Params { mail_settings: Some(settings), ..message_body_test_params() }).await;
+        let (_core, account) = fake.sign_in().await;
+        let places = account.places().await.expect("the places");
+        let id = |kind: Kind| places.system.iter().find(|place| place.kind == kind).expect("the place").id;
+        assert!(account.lists_conversations(id(Kind::Inbox)).await.expect("the store"), "the Inbox in conversations");
+        assert!(!account.lists_conversations(id(Kind::Drafts)).await.expect("the store"), "Drafts as messages");
+        assert!(!account.lists_conversations(id(Kind::Sent)).await.expect("the store"), "Sent as messages");
+    }
+}

@@ -271,7 +271,7 @@ impl OpenAccount {
     /// else read whole from the store and read again each time the store changes.
     pub async fn open_shaped(&self, place: u64, page: usize, shape: Shape) -> Result<PlaceView, MailError> {
         let context = Arc::downgrade(self.context());
-        let conversations = self.reading().await?.conversations;
+        let conversations = self.lists_conversations(place).await?;
         if !shape.paged() {
             let cost = Arc::new(StoredCost::default());
             let (updates, forwarder) =

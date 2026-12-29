@@ -872,7 +872,11 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   body opens (`OpenAccount::open` no longer fails on it; the cause goes to the log) with `Notice::UnableToDecrypt`, the
   SDK's text escaped as plain text under it (tested). Flatpak impact: none.
 - **Conversations or single messages,** as the person sets it in Proton (the SDK reads the setting;
-  `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it. A place's view takes
+  `OpenAccount::reading`). Proton's default is conversations, and both lab accounts have it. Drafts, Sent, Scheduled
+  and Outbox list single messages whatever the setting, as the SDK's `MailLabel::view_mode` and the web app's
+  `isAlwaysMessageLabels` say (`OpenAccount::lists_conversations`, read where a place opens and where a message is
+  located); before, Move to Trash on a reply's draft in Drafts moved its whole conversation, received mail too
+  (`tests/core/drafts.rs`, `drafts_and_sent_list_single_messages_in_conversation_mode`). A place's view takes
   either as the same row (`mail::MessageRow`, with `conversation` and `messages`), per account, so a merged list may
   hold an account of each.
 - **Checked in the SDK and against Proton on 2026-12-26:**
