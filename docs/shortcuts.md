@@ -181,7 +181,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's; the "…" menu's Rich Text and Plain Text show it | verified (GNOME on the VM, 2026-12-27) |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
 | Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27) |
-| Delete Draft… | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |
+| Discard Draft… (the footer's trash button too) | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |
 | In a recipient field: take the highlighted suggestion; make a token of an address typed | Return (a click too); a comma or a semicolon after an address | Return | Go To's rules (DESIGN.md, "What Go To is for, and its rules"); Mail, Geary | GNOME verified (VM, 2026-12-27) |
 | In a recipient field: move in the suggestions; close them | Up, Down, Page Up, Page Down; Escape (then the composer's Escape) | ↑, ↓; Escape | Go To's rules | GNOME verified (VM, 2026-12-27: Up, Down, Escape) |
 | Select the last token; remove a selected token | Backspace at the field's start; Backspace or Delete | ⌫; ⌫, ⌦ | Mail, Geary, Gmail | GNOME verified (VM, 2026-12-27: Backspace) |

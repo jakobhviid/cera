@@ -400,8 +400,9 @@ impl OpenDraft {
         &self.memory
     }
 
-    /// Writes `fields` into it without saving it: what a draft begun here begins with.
-    pub(crate) async fn write_fields_unsaved(&self, fields: &DraftFields) -> Result<(), MailError> {
+    /// Writes `fields` into it without saving it, with no request: what a draft begun here begins with, and what a
+    /// composer had written since the last save when its draft is discarded, so the discard's Undo opens it as it was.
+    pub async fn write_fields_unsaved(&self, fields: &DraftFields) -> Result<(), MailError> {
         write(&self.draft, &self.memory, fields).await
     }
 

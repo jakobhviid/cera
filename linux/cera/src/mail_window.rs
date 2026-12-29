@@ -1868,11 +1868,12 @@ impl MailWindow {
         self.opened.borrow().clone()
     }
 
-    /// A toast with a button that runs `pressed`.
-    pub fn toast_with(&self, text: &str, button: &str, pressed: impl Fn() + 'static) {
+    /// A toast with a button that runs `pressed`; given back, so a caller can hear it go.
+    pub fn toast_with(&self, text: &str, button: &str, pressed: impl Fn() + 'static) -> adw::Toast {
         let toast = adw::Toast::builder().title(text).button_label(button).priority(adw::ToastPriority::High).build();
         toast.connect_button_clicked(move |_| pressed());
-        self.toasts.add_toast(toast);
+        self.toasts.add_toast(toast.clone());
+        toast
     }
 
     pub fn present(&self) {

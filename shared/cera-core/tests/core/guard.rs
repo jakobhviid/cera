@@ -6812,3 +6812,35 @@ async fn an_accounts_picture_keeps_to_its_budget() {
     let again = settled_count(&fake).await - before - first;
     within("an account's picture", &ACCOUNT_PICTURE, first, again);
 }
+
+/// A draft thrown away (the composer's Discard, once its toast's Undo has gone): one request, Proton's delete, as
+/// Proton's web app's composer makes it (`packages/mail-composer/src/hooks/composer/useComposerContent.tsx`,
+/// `handleDiscard`). A draft never saved, nothing.
+const DRAFT_DISCARDED: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_discarded_asks_proton_once() {
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.to_string();
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Responses": [{"ID": id, "Response": {"Code": 1000}}]})))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+
+    let before = settled_count(&fake).await;
+    // What the composer had written since the last save, kept for Undo: nothing asked.
+    open.write_fields_unsaved(&crate::drafts::written("Notes, and more")).await.expect("written here");
+    open.discard().await.expect("queued").done(WAIT).await.expect("Proton dropped it");
+    let discarded = settled_count(&fake).await - before;
+
+    let never_saved = account.new_draft().await.expect("a draft");
+    let before = settled_count(&fake).await;
+    never_saved.discard().await.expect("queued").done(WAIT).await.expect("gone");
+    let again = settled_count(&fake).await - before;
+    within("a draft discarded", &DRAFT_DISCARDED, discarded, again);
+}

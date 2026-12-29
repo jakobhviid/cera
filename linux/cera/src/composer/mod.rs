@@ -3,7 +3,9 @@
 //! From (every address of every open account), To, Cc and Bcc, Subject, the body in a text view with its format bar
 //! behind "Aa"; the draft saved as one types, a second and a half after typing stops and on closing, its state in the
 //! footer beside Send. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with
-//! Open to open it again), and one with nothing written is thrown away. Delete Draft asks only for a draft Proton has.
+//! Open to open it again), and one with nothing written is thrown away. Discard (the footer's trash button, at the end
+//! away from Send, and the menu's Discard Draft…) asks only for a draft Proton has, and is held while the Mail window's
+//! "Draft discarded" toast offers Undo.
 //!
 //! The header bar holds only the title and the close button: everything about sending is in the view's bottom bar,
 //! so the view goes into another container (the inline reply) as it is. Recipients are tokens with Proton's
@@ -2881,7 +2883,7 @@ impl Composer {
         self.body.view().grab_focus();
     }
 
-    /// Delete Draft…: asks first only when Proton has the draft; then it goes, and the window closes.
+    /// Discard Draft…: asks first only when Proton has the draft; then the window closes and the draft goes.
     fn delete_draft(self: &Rc<Self>) {
         let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
         if !draft.at_proton() {
@@ -2889,11 +2891,11 @@ impl Composer {
             return;
         }
         let dialog = adw::AlertDialog::builder()
-            .heading("Delete Draft?")
+            .heading("Discard Draft?")
             .body("The draft will be removed from Drafts on all your devices.")
             .build();
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("delete", "Delete");
+        dialog.add_response("delete", "Discard");
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
@@ -2908,18 +2910,28 @@ impl Composer {
         dialog.present(Some(&self.root));
     }
 
+    /// The window closes at once. A new message with nothing written goes at once and says nothing; any other draft
+    /// is thrown away only once the Mail window's "Draft discarded" toast has gone, so its Undo opens the draft again
+    /// as it was, with what was written since the last save, and nothing was asked of Proton.
     fn discard_and_close(&self) {
+        let fields = (!self.loading.get()).then(|| self.fields());
+        let empty = fields.as_ref().is_none_or(|fields| self.nothing_written(fields));
         self.closing.set(true);
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.remove();
         }
         if let Some(held) = self.held.borrow_mut().take() {
-            let draft = held.draft;
-            tasks::runtime().spawn(async move {
-                if let Ok(pending) = draft.discard().await {
-                    let _ = pending.done(Duration::from_secs(60)).await;
+            match fields {
+                Some(fields) if !(held.began_here && empty) => discard_later(&self.mail, held, self.draft_id.get(), fields),
+                _ => {
+                    let draft = held.draft;
+                    tasks::runtime().spawn(async move {
+                        if let Ok(pending) = draft.discard().await {
+                            let _ = pending.done(Duration::from_secs(60)).await;
+                        }
+                    });
                 }
-            });
+            }
         }
         self.close();
     }
@@ -3096,7 +3108,58 @@ fn format_bar() -> adw::WrapBox {
     bar
 }
 
-/// The footer's menu: Attach Public Key, a check item showing the draft's state; Delete Draft, away from Send; folded
+/// How long the Mail window's "Draft discarded" toast offers Undo; the draft goes at the latest this long after, even
+/// if the toast has not been seen to go (its window closed first).
+const DISCARD_UNDO: Duration = Duration::from_secs(8);
+
+/// A draft discarded: "Draft discarded" with Undo in the Mail window, and the draft thrown away, at Proton too when it
+/// has it, only once the toast has gone. Undo opens it again in a window as it was: `fields`, what the composer held, are
+/// written into the SDK's copy first, asking Proton nothing. A discard Proton refuses says so; it is never reported done.
+fn discard_later(mail: &MailWindow, held: Held, id: Option<u64>, fields: DraftFields) {
+    let draft = Arc::clone(&held.draft);
+    let waiting = Rc::new(RefCell::new(Some(held)));
+    let mail = mail.clone();
+    tasks::run(
+        async move { draft.write_fields_unsaved(&fields).await.map_err(|error| error.to_string()) },
+        move |written| {
+            if let Err(problem) = written {
+                glib::g_warning!("cera", "What was written since the last save was not kept for Undo: {problem}");
+            }
+            let undo = {
+                let (waiting, mail) = (Rc::clone(&waiting), mail.clone());
+                move || {
+                    if let Some(held) = waiting.borrow_mut().take() {
+                        Composer::reopen(&mail, held.account, held.open, held.draft, held.began_here, id);
+                    }
+                }
+            };
+            let gone = {
+                let (waiting, mail) = (Rc::clone(&waiting), mail.clone());
+                move || {
+                    let Some(held) = waiting.borrow_mut().take() else { return };
+                    let mail = mail.clone();
+                    tasks::run(
+                        async move {
+                            let pending = held.draft.discard().await?;
+                            pending.done(Duration::from_secs(60)).await
+                        },
+                        move |done| match done {
+                            Ok(()) | Err(MailError::Timeout(_)) => {}
+                            Err(problem) => mail.toast(&format!("The draft was not discarded: {problem}")),
+                        },
+                    );
+                }
+            };
+            let toast = mail.toast_with("Draft discarded", "Undo", undo);
+            toast.set_timeout(DISCARD_UNDO.as_secs() as u32);
+            let on_dismissed = gone.clone();
+            toast.connect_dismissed(move |_| on_dismissed());
+            glib::timeout_add_local_once(DISCARD_UNDO + Duration::from_secs(2), gone);
+        },
+    );
+}
+
+/// The footer's menu: Attach Public Key, a check item showing the draft's state; Discard Draft, away from Send; folded
 /// in a narrow window, Password and Expiration first.
 fn message_menu(narrow: bool, expiry: Expiry, bookings: &[cera_core::booking::BookingPage]) -> gio::Menu {
     let menu = gio::Menu::new();
@@ -3131,7 +3194,7 @@ fn message_menu(narrow: bool, expiry: Expiry, bookings: &[cera_core::booking::Bo
     }
     menu.append_section(None, &message);
     let draft = gio::Menu::new();
-    let delete = gio::MenuItem::new(Some("Delete Draft…"), Some("composer.delete-draft"));
+    let delete = gio::MenuItem::new(Some("Discard Draft…"), Some("composer.delete-draft"));
     delete.set_attribute_value("accel", Some(&"<Control><Shift>Delete".to_variant()));
     draft.append_item(&delete);
     menu.append_section(None, &draft);
@@ -3231,8 +3294,9 @@ fn expiry_row_words(expiry: Expiry, reach: &ExpiryReach) -> String {
     said
 }
 
-/// The footer: at the start "Aa", Attach, Password, Expiration and the menu; at the end the draft's state and Send,
-/// with Schedule Send's choices on its arrow.
+/// The footer: at the start Discard (the trash, as far from Send as it can be, so it is never pressed for Send), "Aa",
+/// Attach, Password, Expiration and the menu; at the end the draft's state and Send, with Schedule Send's choices on its
+/// arrow.
 fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView, gtk::Box, adw::SplitButton) {
     let format_toggle = gtk::ToggleButton::builder().label("Aa").tooltip_text("Show Formatting").focus_on_click(false).build();
     format_toggle.add_css_class("flat");
@@ -3257,7 +3321,16 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     expiration.add_css_class("flat");
     let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&message_menu(false, Expiry::Never, &[])).tooltip_text("Message Menu").build();
     menu.add_css_class("flat");
+    let discard = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .action_name("composer.delete-draft")
+        .tooltip_text(crate::tooltips::composer("delete-draft", "Discard Draft"))
+        .build();
+    discard.add_css_class("flat");
+    discard.update_property(&[gtk::accessible::Property::Label("Discard Draft")]);
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    start.append(&discard);
+    start.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     start.append(&format_toggle);
     attach.set_tooltip_text(Some(&crate::tooltips::composer("attach", "Attach Files…")));
     start.append(&attach);

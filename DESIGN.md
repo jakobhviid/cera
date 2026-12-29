@@ -1170,8 +1170,13 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   sending save at once. The SDK's queue replaces a save waiting behind one in flight, and a save of what was saved last
   asks nothing. Budget tests: `tests/core/guard.rs`, a paragraph typed. Closing never asks: the draft is in Drafts, and one with nothing written is
   discarded. The draft's state shows dim: "Saved", "Saving…"; a failure ("Not saved: offline") with a warning icon in
-  the error colour, since not asking on close rests on the draft being safe. Delete Draft asks only if it was ever
-  saved to Proton.
+  the error colour, since not asking on close rests on the draft being safe. **Discard** (a trash button at the start
+  of the footer, as far from Send as it can be, tooltip "Discard Draft", in a window and in the inline reply alike;
+  Discard Draft… in the "…" menu and Ctrl+Shift+Delete) asks only if the draft was ever saved to Proton ("Discard
+  Draft?", Cancel and Discard). The composer closes at once and the Mail window says "Draft discarded" with Undo; the
+  draft goes, at Proton too, only once the toast has gone, so Undo opens it again in a window as it was, with what was
+  written since the last save (maintainer, 2026-12-29). A new message with nothing written goes at once, with no toast.
+  A discard Proton refuses says so in a toast.
 - **Signatures** per address from Proton, replaced when From changes; quoted and forwarded parts are opaque blocks
   shown with a quote bar, never rewritten.
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
@@ -1266,7 +1271,7 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   force is marked in the menu, a radio item each (1 Week stays marked in the window that chose it; opened again, its
   time is a time, and Custom… is marked).
 - **Attach Public Key, built on GNOME (2026-12-27):** in the "…" menu, a check item (GNOME's toggle in a menu: the
-  mark is the draft's state), above Delete Draft. A draft begins with the sender's public key attached when the
+  mark is the draft's state), above Discard Draft…. A draft begins with the sender's public key attached when the
   account's Proton setting says so (Attach Public Key in Composing), and without it otherwise; the item puts
   the key on this draft or takes it off. The key is a file of the message ("publickey - jane@proton.me -
   0x1A2B3C4D.asc"), so it shows as a chip like any file, its × the same as taking the check off, and it is kept with
@@ -1341,7 +1346,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Delete Draft stays in the "…" menu with its key, away from Send. **Built:** Attach, Password,
+  closing; (8) Discard Draft… stays in the "…" menu with its key, and the footer has a trash button for it at the far
+  end from Send (maintainer, 2026-12-29). **Built:** Attach, Password,
   Expiration and Attach Public Key (above).
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the

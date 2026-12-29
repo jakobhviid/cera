@@ -244,12 +244,6 @@ maintainer says; each with where it is and how it shows):
   reading pane"; maintainer's screenshot, 2026-12-29). To fix: the reading pane shows the draft in the composer's view
   built for replies inside a conversation (the card with its fields folded to one line, Pop Out to a window), so a
   draft is edited where it is selected; Return or a double click still opens it in a window.
-- **No visible way to discard a draft.** Delete Draft… exists only in the composer footer's menu, "away from Send"
-  (`linux/cera/src/composer/mod.rs`, the footer's menu), so neither a composer window nor a reply inside a
-  conversation shows a way to throw the draft away (maintainer, 2026-12-29). Agreed shape: a Discard button (a trash
-  icon, tooltip "Discard Draft") in the composer's footer, in the window and in the inline reply, at the far end from
-  Send so it is never pressed by mistake; it asks only when Proton has the draft, as Delete Draft does now, and the
-  toast offers Undo. Closing a composer still saves without asking, as now. SETTLED (maintainer, 2026-12-29).
 - **A draft cannot be deleted (severe).** In 2.2.0, neither the Delete key nor Move to Trash (the row's right click)
   removes a draft from Drafts: the toast says "Moved to Trash", yet the draft stays in the list (maintainer's report,
   2026-12-29). The command table allows it

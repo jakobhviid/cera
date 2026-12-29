@@ -2340,7 +2340,12 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   the first composer opens, as Vox Nubis does, so the tarball runs where the system lacks them, with GTK's own text
   view. GTK's undo puts text back without its tags, so the body keeps the marks of the text deleted lately and gives
   them back to text put back where it was; GTK's text views take Ctrl+Shift+Delete (delete to the line's end), so
-  Delete Draft's key is caught before them. The recipient fields are token fields (`composer/recipients.rs`): an
+  Discard Draft's key is caught before them. Discard (the footer's trash, or that key) closes the composer at once
+  and holds the discard until the Mail window's "Draft discarded" toast has gone (eight seconds, or two more if the
+  toast is never seen to go), so Undo opens the draft again as it was with no request: Proton deletes a draft for
+  good, and the SDK's queue runs an action at once, so a queued discard could not be taken back. What was written
+  since the last save goes into the SDK's copy first (`OpenDraft::write_fields_unsaved`), so Undo loses none of it.
+  Cera quitting while the toast shows leaves the draft in Drafts, never gone unasked. The recipient fields are token fields (`composer/recipients.rs`): an
   `AdwWrapBox` of tokens and an entry, the suggestions in a popover that never takes the focus, ranked by
   `quickpick`. The draft's work goes through one queue per window, in order: tokens put on the draft
   (`OpenDraft::set_recipients`), then each save of them, so a save never races the tokens it follows; the SDK's

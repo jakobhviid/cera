@@ -104,7 +104,7 @@ pub const COMMANDS: &[Definition] = &[
         aliases: &["delete draft", "discard draft"],
         linux: &["<Control><Shift>Delete"],
         mac: Some("⌘⌫"),
-        title: Some("Delete Draft…"),
+        title: Some("Discard Draft…"),
         places: &[Menu, Key],
     },
     Definition {
