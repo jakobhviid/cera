@@ -1237,6 +1237,17 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   not fixed): Mail made hidden by `cera --background` and shown later (`cera --mail`, the tray) at 1050 pixels kept
   Move to, Label As and Snooze in the bar, and Plasma's close button was cut off at the window's edge; a window shown
   at once fits (`header_fit.rs` measures the bar when it maps). Find why the narrow breakpoint does not apply there.
+- **Shortcuts Outside Cera on KDE Plasma 6.8** (seen 2026-12-29 on `ind-cera-kde-1`, not fixed; ARCHITECTURE.md,
+  "Shortcuts Outside Cera"): a key set works in that run, but once a portal session holding the action closes (a
+  later Set…, or Cera quitting), its key no longer fires though kglobalaccel lists it, and Cera binds it again at each
+  start. Find whether it is Plasma's (kglobalaccel not arming a key again after `setInactive`, then report it to KDE)
+  or the way Cera uses sessions (one kept open per run, never closed, is the first thing to try), and whether a real
+  keyboard behaves as KWin's fake input did (Meta+V fired that way). Also: whether a real Meta+K reaches Cera (the
+  first try opened KRunner).
+- Go To from anywhere and its shortcuts in a built Flatpak (the portal knows the app's ID there; not yet tried).
+- **One cold start of Cera on the GNOME VM stopped after its log's first line** (2026-12-29, once in five starts, not
+  seen again): the core waited before its keyring step and no window opened; `--go-to` and the key reached the app.
+  The keyring was unlocked. If it comes back, take a stack (the VM has no gdb).
 - Proton's rate limits for the event loop with several accounts.
 - **Proton Meet where an account may not use it** (maintainer, 2026-12-27: fine for now): the web calendar offers Add
   Proton Meet Link and the automatic link only where the account's organization allows Meet (its allowed products and

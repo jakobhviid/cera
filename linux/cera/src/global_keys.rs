@@ -3,8 +3,9 @@
 //! the rest. Nothing is bound until the person presses an action's Set… in Preferences, and Cera never records a key:
 //! the desktop's own dialog is where the key is chosen, and what the desktop bound is read back from it.
 //!
-//! One session at a time, opened at the start: it lists what an earlier run bound, binds those again (the desktop
-//! knows them and does not ask), and hears their keys. A session binds once (the portal's rule), so Set… opens a new
+//! One session at a time, opened at the start: it binds again what an earlier run set (kept in the data folder, since
+//! GNOME 50's portal lists nothing to a new session; with what the desktop lists, where it does), the desktop knowing
+//! them and asking nothing, and hears their keys. A session binds once (the portal's rule), so Set… opens a new
 //! session that binds every action bound already and the new one ([`cera_core::outside_shortcuts::to_bind`]), takes
 //! over and closes the old. Change… opens the desktop's own settings of the session (the portal's ConfigureShortcuts,
 //! version 2) where it has them, else binds again. What changes in the desktop's settings comes back as the portal's
@@ -89,7 +90,20 @@ fn tell() {
     });
 }
 
+/// The file the actions set are kept in between runs ([`outside_shortcuts::remembered`]).
+fn kept_file() -> Option<std::path::PathBuf> {
+    cera_linux::paths::paths().map(|paths| paths.data.join("outside-shortcuts"))
+}
+
+/// What the desktop bound, as it said: shown, and kept for the next start.
 fn set_bound(bound: Vec<Bound>) {
+    if let Some(file) = kept_file() {
+        let text = outside_shortcuts::to_remember(&bound);
+        let unchanged = std::fs::read_to_string(&file).is_ok_and(|kept| kept == text);
+        if !unchanged && let Err(error) = std::fs::write(&file, text) {
+            glib::g_warning!("cera", "The shortcuts set could not be kept: {error}");
+        }
+    }
     BOUND.with(|kept| kept.replace(bound));
     tell();
 }
@@ -107,21 +121,22 @@ pub fn start() {
         }
     });
     BUSY.with(|busy| busy.set(true));
+    let kept = kept_file().and_then(|file| std::fs::read_to_string(file).ok());
     tasks::run(
         async move {
             let session = GlobalShortcuts::open(cera_linux::APP_ID).await?;
-            let earlier = session.list().await.unwrap_or_default();
-            let bound = if earlier.is_empty() {
-                earlier
-            } else {
-                // Bound again in this session, so its keys reach it; the desktop knows them and asks nothing.
-                let wanted: Vec<_> = outside_shortcuts::ACTIONS
-                    .iter()
-                    .filter(|action| earlier.iter().any(|bound| bound.id == action.id))
-                    .map(|action| (action.id, action.description, None))
-                    .collect();
-                session.bind(&wanted, "").await.unwrap_or(earlier)
-            };
+            // What an earlier run set: kept by Cera, since GNOME lists nothing to a new session, and what the
+            // desktop lists where it does.
+            let kept = kept.map(|kept| outside_shortcuts::remembered(&kept)).unwrap_or_default();
+            let listed = session.list().await.unwrap_or_default();
+            let wanted: Vec<_> = outside_shortcuts::ACTIONS
+                .iter()
+                .filter(|action| kept.contains(&action.id) || listed.iter().any(|bound| bound.id == action.id))
+                .map(|action| (action.id, action.description, None))
+                .collect();
+            // Bound again in this session, so its keys reach it; the desktop knows them and asks nothing. Where it
+            // asks after all (its settings forgot them) and the person cancels, they are no longer set.
+            let bound = if wanted.is_empty() { Vec::new() } else { session.bind(&wanted, "").await.unwrap_or_default() };
             let configures = session.version() >= 2;
             take_over(Arc::new(session), sender);
             Ok::<_, String>((bound, configures))
@@ -171,14 +186,27 @@ pub fn set(id: &str, done: impl FnOnce(Result<(), String>) + 'static) {
     bind(wanted, done);
 }
 
-/// Change…: the desktop's own settings of Cera's shortcuts where the portal has them, else the bind again.
-pub fn change(id: &str, done: impl FnOnce(Result<(), String>) + 'static) {
+/// Change…: the desktop's own settings of Cera's shortcuts where the portal has them, else the bind again. A desktop
+/// that binds again what it knows without asking (GNOME 50) leaves the keys as they were: `done` is then told where
+/// the desktop keeps them, `Ok(Some(words))`.
+pub fn change(id: &str, done: impl FnOnce(Result<Option<String>, String>) + 'static) {
     let session = CURRENT.lock().ok().and_then(|current| current.as_ref().map(|current| Arc::clone(&current.session)));
     match (portal(), session) {
         (Portal::Present { configures: true }, Some(session)) => {
-            tasks::run(async move { session.configure("", None).await }, done);
+            tasks::run(async move { session.configure("", None).await }, move |answer| done(answer.map(|()| None)));
         }
-        _ => set(id, done),
+        _ => {
+            let before = bound();
+            set(id, move |answer| {
+                done(answer.map(|()| {
+                    (bound() == before).then(|| {
+                        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+                        // The name of Cera's app ID in its desktop file, as the desktop's settings list it.
+                        outside_shortcuts::change_where(&desktop, "Cera Mail")
+                    })
+                }))
+            });
+        }
     }
 }
 
@@ -216,7 +244,11 @@ pub fn refresh() {
     let session = CURRENT.lock().ok().and_then(|current| current.as_ref().map(|current| Arc::clone(&current.session)));
     let Some(session) = session else { return };
     tasks::run(async move { session.list().await }, |listed| {
-        if let Ok(bound) = listed {
+        // An empty list is not taken for "none set": GNOME may list nothing; a shortcut removed in the desktop's
+        // settings comes as ShortcutsChanged.
+        if let Ok(bound) = listed
+            && !bound.is_empty()
+        {
             set_bound(bound);
         }
     });

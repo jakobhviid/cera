@@ -31,7 +31,8 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
         .build();
     let mut rows = Vec::new();
     for action in ACTIONS {
-        let row = adw::ActionRow::builder().title(action.title).build();
+        // The desktop's words for a key are shown as they are, never read as markup ("<Super>k").
+        let row = adw::ActionRow::builder().title(action.title).use_markup(false).build();
         if action.id == "go-to" {
             // Go To finds it by name (Go To Shortcut), and opens the page at it.
             row.set_widget_name(SettingId::GoToShortcut.key());
@@ -42,12 +43,14 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
             button.set_sensitive(false);
             let done = {
                 let (button, mail) = (button.downgrade(), mail.clone());
-                move |answer: Result<(), String>| {
+                move |answer: Result<Option<String>, String>| {
                     if let Some(button) = button.upgrade() {
                         button.set_sensitive(true);
                     }
                     match answer {
-                        Ok(()) => {}
+                        Ok(None) => {}
+                        // Change… on a desktop that keeps the keys in its own settings: where they are.
+                        Ok(Some(words)) => toast(&mail, &words),
                         // The person closed the desktop's dialog: nothing to say.
                         Err(problem) if problem.ends_with("cancelled") => {}
                         Err(problem) => toast(&mail, &format!("The desktop did not set the shortcut ({problem})")),
@@ -57,7 +60,7 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
             if outside_shortcuts::button(&global_keys::bound(), id) == "Change…" {
                 global_keys::change(id, done);
             } else {
-                global_keys::set(id, done);
+                global_keys::set(id, move |answer| done(answer.map(|()| None)));
             }
         });
         row.add_suffix(&button);
@@ -95,7 +98,7 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
     let install = install();
     for action in ACTIONS {
         let command = outside_shortcuts::command(&install, action.option);
-        let row = adw::ActionRow::builder().title(action.title).subtitle(command.as_str()).subtitle_selectable(true).build();
+        let row = adw::ActionRow::builder().title(action.title).use_markup(false).subtitle(command.as_str()).subtitle_selectable(true).build();
         row.add_css_class("property");
         row.set_widget_name("own-shortcut-command");
         let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy Command").valign(gtk::Align::Center).css_classes(["flat"]).build();

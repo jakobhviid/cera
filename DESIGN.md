@@ -2966,7 +2966,7 @@ is done from either. Each list stays its own: nothing of one app is ranked among
 
 Decided with the maintainer on 2026-12-29: Go To can be opened from anywhere, with Cera's windows closed or behind
 others, by a key of the desktop's own. **Opt-in:** the key space is crowded, so nothing is bound until the person asks
-for it. Built on GNOME (2026-12-29).
+for it. Built on GNOME; tried on GNOME 50 and KDE Plasma 6.8 (2026-12-29, below).
 
 - **Go To's own window:** a small window, Go To's one list in it ("One list, everywhere": `cera_core::one_list`, the
   same engine, rows and learning, `Here::Outside`). With no window in front there is no thing in view, so its rows are
@@ -2977,7 +2977,10 @@ for it. Built on GNOME (2026-12-29).
   first: it is the same Go To. Cera runs in the background (Run in Background), so it opens at once; a cold start
   (`cera --go-to` with Cera not running) starts it as at a login, with no window, and shows Go To once the core is
   open. What it searches is read from the store alone: opening it never asks Proton anything (`GO_TO_FROM_ANYWHERE`,
-  first 0, again 0).
+  first 0, again 0). It opens in the middle of the screen, often under a resting pointer, so in every list on Go To's
+  engine a row takes the highlight from the pointer only once the pointer moves: a list that opens or fills under it
+  keeps its first row highlighted, what Enter does (rule 7; seen on GNOME 50, 2026-12-29, where the row under the
+  pointer took Enter).
 - **A row opens only what it needs** (`cera_core::one_list::needs`), never the other windows: New Message a composer
   alone, the Mail window left as it was (hidden behind it if it was not open); a message (an event's Show Message,
   Show Invitation in Mail) in a viewer window of its own; an event's Open the Calendar at the event; a contact's Show
@@ -2991,7 +2994,9 @@ for it. Built on GNOME (2026-12-29).
   action**, Go To, New Message, New Event, New Contact, Mail, Calendar and Contacts, each saying the key the desktop
   gave it, read back from the desktop ("Super+K"), or "Not Set", with **its own button**: **Set…** while it has none,
   which asks the desktop to bind it in the desktop's own dialog, and **Change…** once it has one, which opens the
-  desktop's own settings of Cera's shortcuts (or the dialog again where the desktop has no such settings). Not one
+  desktop's own settings of Cera's shortcuts where it has them (KDE Plasma: System Settings, Shortcuts, at Cera), and
+  elsewhere binds again, which GNOME 50 does without a word for a key it knows: Cera then says where GNOME keeps it
+  (Settings, Apps, Cera Mail, Global Shortcuts). Not one
   button for all, not a dropdown, and **no key recorder in Cera**: a global key is the desktop's, and its dialog is
   where a key is pressed and set (maintainer, 2026-12-29). A change made in the desktop's own settings shows in the
   rows (read again when the page opens, and as the desktop says). The ids are stable (`go-to`, `new-message`,
@@ -3008,6 +3013,13 @@ for it. Built on GNOME (2026-12-29).
   Settings, Keyboard, Shortcuts, Add New, Command or Script). Where the desktop has no Global Shortcuts portal the rows
   are hidden and these remain. The launch option `--go-to` sits beside `--mail`, `--calendar`, `--contacts`,
   `--new-message`, `--new-event` and `--new-contact`.
+- **What the desktops do** (seen on the lab VMs, 2026-12-29). GNOME 50: Set… opens "Add Keyboard Shortcuts", centred
+  on the screen, listing every action asked for, the ones set with their keys and the new one Disabled with a pencil
+  (Go To's with Super+K filled in); recording a key first asks "Allow inhibiting shortcuts", each time; the key comes
+  back as "Press <Super>k", which the row shows as "Super+K". The key opens Go To with the focus in its field.
+  KDE Plasma 6.8: Set… opens "Global Shortcuts Requested", listing only the new action (Meta+K filled in for Go To)
+  with See Other Shortcuts…; the key comes back as "Meta+K". On both, a key already set is bound again silently, and
+  a bind that leaves an action out removes its key, hence every bind carries the whole set.
 - **On the Mac** (planned): a global hotkey in Settings, off by default, as the Mac plan says (docs/parity.md).
 
 ## Keyboard shortcuts

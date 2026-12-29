@@ -172,6 +172,29 @@ impl RowList {
         view.update_property(&[gtk::accessible::Property::Label(label)]);
         let scrolled =
             gtk::ScrolledWindow::builder().child(&view).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        // A row takes the highlight from the pointer only once the pointer moves. A list that opens or fills under a
+        // resting pointer (Go To from anywhere opens in the middle of the screen, often where the pointer is) would
+        // otherwise highlight the row under it in place of the first (rule 7).
+        view.set_can_target(false);
+        let at = Rc::new(std::cell::Cell::new(None::<(f64, f64)>));
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_motion({
+            let (view, at) = (view.downgrade(), at.clone());
+            move |_, x, y| {
+                match at.get() {
+                    Some((from_x, from_y)) if (x - from_x).abs() + (y - from_y).abs() > 2.0 => {
+                        if let Some(view) = view.upgrade() {
+                            view.set_can_target(true);
+                        }
+                    }
+                    Some(_) => return,
+                    None => {}
+                }
+                at.set(Some((x, y)));
+            }
+        });
+        motion.connect_leave(move |_| at.set(None));
+        scrolled.add_controller(motion);
         RowList { store, selection, view, scrolled }
     }
 
@@ -183,6 +206,8 @@ impl RowList {
     pub fn set(&self, rows: Vec<Shown>) {
         let objects: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
         self.store.splice(0, self.store.n_items(), &objects);
+        // New rows under a resting pointer leave the first highlighted, until the pointer moves.
+        self.view.set_can_target(false);
         if self.store.n_items() > 0 {
             self.selection.set_selected(0);
             if self.view.is_mapped() {
@@ -484,6 +509,10 @@ impl GoTo {
             }
         };
 
+        // Go To's own window once it is closing: GTK must not be asked to close it again. A second close of a window
+        // GTK is destroying, or has destroyed, takes another window off GTK's list of windows (seen on GNOME 50: the
+        // window losing the focus as it closed, and the wait below, each closed it again, and Preferences went).
+        let closed = Rc::new(std::cell::Cell::new(false));
         let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(levels.into_iter().map(Open::new).collect()));
         let fill = {
             let (levels, list) = (Rc::clone(&levels), list.clone());
@@ -539,8 +568,8 @@ impl GoTo {
         };
         let go_back: Rc<dyn Fn()> = Rc::new(go_back);
         let choose = {
-            let (levels, list, entry, shell, fill, dress) =
-                (Rc::clone(&levels), list.clone(), entry.clone(), shell.clone(), Rc::clone(&fill), Rc::clone(&dress));
+            let (levels, list, entry, shell, fill, dress, closed) =
+                (Rc::clone(&levels), list.clone(), entry.clone(), shell.clone(), Rc::clone(&fill), Rc::clone(&dress), Rc::clone(&closed));
             move |at: u32| {
                 let Some(shown) = list.shown(at) else { return };
                 // A held row does nothing, never half (its note says why: an account at its plan's limit).
@@ -585,8 +614,11 @@ impl GoTo {
                             window.set_opacity(0.0);
                             window.set_sensitive(false);
                             let window = window.downgrade();
+                            let closed = Rc::clone(&closed);
                             glib::timeout_add_local_once(ALONE_LINGERS, move || {
-                                if let Some(window) = window.upgrade() {
+                                if let Some(window) = window.upgrade()
+                                    && !closed.get()
+                                {
                                     window.close();
                                 }
                             });
@@ -669,16 +701,20 @@ impl GoTo {
                 dialog.present(Some(parent));
             }
             (Shell::Window(window), Over::Alone { token, .. }) => {
-                window.connect_close_request(move |_| {
-                    forget();
-                    glib::Propagation::Proceed
-                });
+                {
+                    let closed = Rc::clone(&closed);
+                    window.connect_close_request(move |_| {
+                        closed.set(true);
+                        forget();
+                        glib::Propagation::Proceed
+                    });
+                }
                 // Losing the focus closes it, once it has had it: Go To is for the moment it was asked for.
                 let had = std::cell::Cell::new(false);
                 window.connect_is_active_notify(move |window| {
                     if window.is_active() {
                         had.set(true);
-                    } else if had.get() {
+                    } else if had.get() && !closed.get() {
                         window.close();
                     }
                 });

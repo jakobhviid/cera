@@ -55,14 +55,54 @@ pub struct Bound {
     pub trigger: Option<String>,
 }
 
+/// The actions set, as Cera keeps them between runs: one id a line, in its data folder. GNOME's portal keeps the
+/// keys but lists none to a new session, so Cera binds these again at its start (the desktop knows them and asks
+/// nothing); an id Cera does not know is left out.
+pub fn remembered(text: &str) -> Vec<&'static str> {
+    ACTIONS.iter().filter(|action| text.lines().any(|line| line.trim() == action.id)).map(|action| action.id).collect()
+}
+
+/// What [`remembered`] reads back: the ids of `bound`, in the page's order.
+pub fn to_remember(bound: &[Bound]) -> String {
+    ACTIONS
+        .iter()
+        .filter(|action| bound.iter().any(|bound| bound.id == action.id))
+        .map(|action| format!("{}\n", action.id))
+        .collect()
+}
+
 /// What an action's row says of its key: the desktop's own words for it, or "Not Set".
 pub fn key_words(bound: &[Bound], id: &str) -> String {
     match bound.iter().find(|bound| bound.id == id) {
-        Some(Bound { trigger: Some(trigger), .. }) if !trigger.trim().is_empty() => trigger.trim().to_owned(),
+        Some(Bound { trigger: Some(trigger), .. }) if !trigger.trim().is_empty() => plain_key(trigger),
         // Bound with no key the desktop names (KDE Plasma's dialog let the person leave it empty).
         Some(_) => "Set, with no key".to_owned(),
         None => "Not Set".to_owned(),
     }
+}
+
+/// A key as the desktop describes it, in the words Cera's windows use for keys. KDE Plasma says "Meta+K", which
+/// stays; GNOME 50 says "Press <Super>k", a GTK accelerator after a verb, which becomes "Super+K".
+pub fn plain_key(trigger: &str) -> String {
+    let trigger = trigger.trim();
+    let Some(start) = trigger.find('<') else { return trigger.to_owned() };
+    let mut parts = Vec::new();
+    let mut rest = &trigger[start..];
+    while let Some(after) = rest.strip_prefix('<') {
+        let Some(end) = after.find('>') else { return trigger.to_owned() };
+        parts.push(match &after[..end] {
+            "Control" | "Ctrl" | "Primary" => "Ctrl".to_owned(),
+            "Super" | "Meta" | "Logo" => "Super".to_owned(),
+            other => other.to_owned(),
+        });
+        rest = &after[end + 1..];
+    }
+    let key = rest.trim();
+    if key.is_empty() {
+        return trigger.to_owned();
+    }
+    parts.push(if key.chars().count() == 1 { key.to_uppercase() } else { key.to_owned() });
+    parts.join("+")
 }
 
 /// The row's button: "Set…" while the action has no shortcut, "Change…" once it has one. Both open the desktop's
@@ -132,9 +172,27 @@ pub const GNOME_STEPS: &str = "Settings, Keyboard, View and Customize Shortcuts,
 /// The steps on KDE Plasma.
 pub const KDE_STEPS: &str = "System Settings, Keyboard, Shortcuts, Add New, Command or Script: a command from above, then the key";
 
+/// What Change… says where the desktop's portal can neither open its settings of Cera's shortcuts (ConfigureShortcuts,
+/// version 2) nor asks again when they are bound again (GNOME 50's, version 1, binds a known shortcut silently):
+/// where the desktop keeps the keys. `desktop` is `XDG_CURRENT_DESKTOP`, `app` the name the desktop shows for Cera.
+pub fn change_where(desktop: &str, app: &str) -> String {
+    if desktop.split(':').any(|desktop| desktop.eq_ignore_ascii_case("GNOME")) {
+        format!("Change the key in Settings, Apps, {app}, Global Shortcuts")
+    } else {
+        "Change the key in your desktop's keyboard settings".to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn change_says_where_the_desktop_keeps_the_keys() {
+        assert_eq!(change_where("GNOME", "Cera Mail"), "Change the key in Settings, Apps, Cera Mail, Global Shortcuts");
+        assert_eq!(change_where("ubuntu:GNOME", "Cera"), "Change the key in Settings, Apps, Cera, Global Shortcuts");
+        assert_eq!(change_where("KDE", "Cera"), "Change the key in your desktop's keyboard settings");
+    }
 
     fn bound(id: &str, trigger: Option<&str>) -> Bound {
         Bound { id: id.to_owned(), trigger: trigger.map(str::to_owned) }
@@ -162,6 +220,27 @@ mod tests {
         assert_eq!(key_words(&set, "mail"), "Set, with no key");
         assert_eq!(button(&set, "go-to"), "Change…");
         assert_eq!(button(&set, "new-event"), "Set…");
+    }
+
+    #[test]
+    fn the_actions_set_are_kept_between_runs() {
+        let set = [bound("mail", None), bound("go-to", Some("Super+K")), bound("someone-else", None)];
+        assert_eq!(to_remember(&set), "go-to\nmail\n");
+        assert_eq!(remembered(&to_remember(&set)), ["go-to", "mail"]);
+        assert_eq!(remembered(" new-event \nunknown\n"), ["new-event"]);
+        assert!(remembered("").is_empty());
+    }
+
+    #[test]
+    fn gnome_s_and_kde_s_words_for_a_key_read_as_cera_s() {
+        // GNOME 50's portal, as seen on the lab VM on 2026-12-29.
+        assert_eq!(plain_key("Press <Super>k"), "Super+K");
+        assert_eq!(plain_key("Press <Control><Alt>Delete"), "Ctrl+Alt+Delete");
+        assert_eq!(plain_key("<Shift><Super>space"), "Shift+Super+space");
+        // KDE Plasma's words stay, as does anything Cera cannot read.
+        assert_eq!(plain_key("Meta+K"), "Meta+K");
+        assert_eq!(plain_key("Press <Super"), "Press <Super");
+        assert_eq!(key_words(&[bound("go-to", Some("Press <Super>k"))], "go-to"), "Super+K");
     }
 
     #[test]

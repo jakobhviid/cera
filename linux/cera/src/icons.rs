@@ -30,6 +30,8 @@ const ICONS: &[(&str, &str)] = &[
     ("cera-preferences-appearance-symbolic", include_str!("../icons/cera-preferences-appearance-symbolic.svg")),
     ("cera-preferences-notifications-symbolic", include_str!("../icons/cera-preferences-notifications-symbolic.svg")),
     ("cera-preferences-privacy-symbolic", include_str!("../icons/cera-preferences-privacy-symbolic.svg")),
+    // Adwaita's `input-keyboard-symbolic` (50.0): its keyboard-shortcuts glyph is only in `legacy`.
+    ("cera-preferences-shortcuts-symbolic", include_str!("../icons/cera-preferences-shortcuts-symbolic.svg")),
     // The tray's icon and its three states (`cera_core::tray::Badge`), under the app's icon name in every build: the
     // desktop's top bar looks them up by name, in the theme or in `tray_folder`.
     ("dev.hviid.Cera-symbolic", include_str!("../../packaging/icons/dev.hviid.Cera-symbolic.svg")),

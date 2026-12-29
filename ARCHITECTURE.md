@@ -2236,20 +2236,29 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   tray, notifications, the search provider (once on in Settings), Open at Login, `--background`, Background Apps'
   status line and the file chooser; the drag out to another app is built and not yet tried there.
 - **Shortcuts Outside Cera and Go To from anywhere** (DESIGN.md, "Go To from anywhere"): the desktop's Global
-  Shortcuts portal (`org.freedesktop.portal.GlobalShortcuts`, version 2 on GNOME 48 and newer and on KDE Plasma since
-  5.27; `cera_linux::portal::GlobalShortcuts`, `linux/cera/src/global_keys.rs`). Nothing is bound until the person
+  Shortcuts portal (`org.freedesktop.portal.GlobalShortcuts`: version 1 on GNOME 50, version 2 on KDE Plasma 6.8;
+  `cera_linux::portal::GlobalShortcuts`, `linux/cera/src/global_keys.rs`). Nothing is bound until the person
   presses an action's Set… in Preferences; Cera never records a key, the desktop's own dialog does. The pure parts (the
   seven actions and their stable ids, Go To's suggested `LOGO+k`, the whole set kept in each bind, the row's words,
   the command per install) are `cera_core::outside_shortcuts`. The portal's rules shape the code:
   - **A session binds once**, so each Set… opens a new session, binds every action bound already and the new one (never
-    fewer, so binding one cannot drop another, whatever the desktop does with a shorter list), hears its keys, and
-    closes the session before it (`Session.Close`). At the start Cera opens a session, lists what an earlier run bound
-    (the portal's ListShortcuts answers that for a session that has not bound yet) and binds exactly those again, with
-    no suggested key, which the desktop knows and does not ask about; with nothing bound before, it binds nothing.
-  - **Change…** is the portal's ConfigureShortcuts (version 2), the desktop's own settings of Cera's shortcuts; with
-    version 1 it binds again. ShortcutsChanged and a listing as the page opens bring a change made in the desktop's
-    settings into the rows.
-  - **The focus:** an `Activated` key brings `activation_token` in its options; it is handed to GDK
+    fewer: both desktops remove the key of an action a bind leaves out, GNOME 50 from its settings, Plasma 6.8 through
+    `removeAllShortcuts`), hears its keys, and closes the session before it (`Session.Close`). At the start Cera opens
+    a session and binds again, with no suggested key, the actions an earlier run set, which the desktop knows and binds
+    without asking; with none set, it binds nothing. Which those are Cera keeps itself, one id a line in
+    `outside-shortcuts` in its data folder (`outside_shortcuts::remembered`), since GNOME 50's ListShortcuts answers a
+    new session with nothing though it keeps the keys (`org.gnome.settings-daemon.global-shortcuts`); Plasma's lists
+    them, and Cera binds both.
+  - **Change…** is the portal's ConfigureShortcuts (version 2), which on Plasma opens System Settings, Shortcuts, at
+    Cera. With version 1 (GNOME 50) it binds again, and GNOME binds a key it knows without a dialog, so when the keys
+    come back unchanged Cera says where GNOME keeps them (Settings, Apps, Cera Mail, Global Shortcuts;
+    `outside_shortcuts::change_where`). ShortcutsChanged and a listing as the page opens bring a change made in the
+    desktop's settings into the rows; GNOME sends ShortcutsChanged twice for one change, empty first.
+  - **The desktop's words for a key** are shown as Cera's: GNOME 50 says "Press <Super>k" (a GTK accelerator after a
+    verb, which also broke the row as markup), Plasma "Meta+K"; `outside_shortcuts::plain_key` makes the first
+    "Super+K", and the rows take no markup.
+  - **The focus:** an `Activated` key brings `activation_token` in its options (GNOME 50 sends one; Plasma 6.8 sent
+    none when the shortcut was invoked through kglobalaccel, and Go To took the focus all the same); it is handed to GDK
     (`gdk_wayland_display_set_startup_notification_id`, the call `GtkApplication` makes with a launch's token) before
     the window the action opens is presented, so it takes the focus on Wayland. Go To's own window then acts on a row
     while it still has the focus and closes once the window the row opened has taken it, since Wayland grants the
@@ -2263,6 +2272,13 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
     page's commands remain: `cera --go-to` and the six launch options, for a shortcut of the person's own.
   - **No request to Proton:** Go To from anywhere reads the store alone (`OpenAccount::held_events`, the contacts and
     the senders on this computer; the budget `GO_TO_FROM_ANYWHERE` in `tests/core/guard.rs`, first 0, again 0).
+  - **Plasma 6.8 and keys bound again** (seen 2026-12-29 on the lab's Plasma 6.8.4, open: ROADMAP.md): a key set in
+    a session works (Meta+J opened New Contact), but once a session holding an action closes (a later Set…, or Cera
+    quitting), that action's key no longer fires, though kglobalaccel lists it as Cera's and active, System Settings
+    shows it, and invoking it through kglobalaccel still reaches Cera. The portal's calls are as for any app
+    (`setInactive` at the close; `doRegister` and `setShortcutKeys` with the saved keys at the next bind), and setting
+    the key again through kglobalaccel or System Settings did not bring it back. Plasma's own Meta+V fired in the same
+    session, the same way.
   **Flatpak impact:** none to the manifest. The portal is `org.freedesktop.portal.Desktop`, which the sandbox reaches
   with no `talk-name`, and it knows the app's ID there; the page's commands read `flatpak run dev.hviid.Cera --go-to`
   in the sandbox (`/.flatpak-info`). Not yet tried in a built Flatpak.

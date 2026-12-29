@@ -89,7 +89,7 @@ fn icon(page: Page) -> &'static str {
         Page::Notifications => "cera-preferences-notifications-symbolic",
         Page::Privacy => "cera-preferences-privacy-symbolic",
         Page::Appearance => "cera-preferences-appearance-symbolic",
-        Page::Shortcuts => "preferences-desktop-keyboard-shortcuts-symbolic",
+        Page::Shortcuts => "cera-preferences-shortcuts-symbolic",
         Page::Agents => "applications-science-symbolic",
     }
 }
