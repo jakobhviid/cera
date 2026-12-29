@@ -1198,7 +1198,6 @@ impl OpenAccount {
         Ok(synced)
     }
 
-    /// Notes the series `touched` as their parts now are, counting each the first time it is finished.
     /// The series of a batch about to go, `series`, read again from the store (no request unless one changed and the
     /// store has it by its times alone): one whose copy in Proton changed since the run planned, in the window or by
     /// another app, is a conflict as one found when planning (rule 2), taken out of `state` with nothing sent for it;
@@ -1290,6 +1289,7 @@ impl OpenAccount {
         }))
     }
 
+    /// Notes the series `touched` as their parts now are, counting each the first time it is finished.
     async fn note_touched(&self, source: &str, state: &mut HashMap<String, SeriesPlan>, touched: &BTreeSet<String>, synced: &mut Synced) -> Result<(), MailError> {
         let mut kept = Vec::new();
         let mut gone = Vec::new();
