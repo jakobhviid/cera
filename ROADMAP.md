@@ -93,13 +93,14 @@ here, and the package is built after the maintainer has seen them):
 - A link whose address cannot be parsed is opened with no question (`cera_core::links::judge` returns None,
   `body_view.rs` `open_link` launches it).
 
-**Package C: a calendar's own settings by kind**
-- A calendar shared with the person, a subscription or a holiday calendar shows its name, description and colour
+**The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
+maintainer says; each with where it is and how it shows):
+- **A calendar's own settings by kind.** A calendar shared with the person, a subscription or a holiday calendar shows its name, description and colour
   greyed out (`linux/cera/src/calendar/properties.rs` `build`, `CalendarInfo::settings_are_writable` in
   `shared/cera-core/src/calendar/own_settings.rs`, true only for the person's own). In Proton these are the member's
   own (`packages/calendar/calendar.ts` `updateCalendar`: `updateMember` with Name, Color, Description, Display), so
   every member may change them for themselves, read-only access or not (maintainer's report, 2026-12-29). To check
-  in the same package which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
+  in the same fix which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
   shared calendar, a subscription and a holiday calendar change, and match it.
 
 ## For the maintainer to check live, with the beta
