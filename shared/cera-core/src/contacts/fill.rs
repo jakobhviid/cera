@@ -2,7 +2,8 @@
 //! the store lacks are fetched once, in the background and paced, fifty to a request as Proton's web app exports
 //! them; the event loop keeps them fresh after, since a contact's event fetches the contact whole, its cards with it
 //! (the SDK's `ContactEventSourceV6::fetch_event_data`, saved by `Contact::handle_event`). A card then opens with no
-//! request, and the list shows each contact's own picture.
+//! request, and the list shows each contact's own picture: one in the card, or one the card names on the web, which
+//! the fill fetches after the cards through Proton's image proxy and keeps (`picture.rs`).
 
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ pub struct Filled {
     pub kept: usize,
     /// Contacts still without cards: Proton's pages did not hold them, and each is fetched when opened, as before.
     pub left: usize,
+    /// Pictures on the web that cards name, fetched through Proton's image proxy and kept (`picture.rs`).
+    pub pictures: usize,
 }
 
 /// How the cards the store lacks are fetched: whichever asks Proton less.
@@ -93,8 +96,9 @@ impl OpenAccount {
         Ok(missing.len())
     }
 
-    /// Fetches the cards of every contact the store has none for, `gap` between two requests, whichever way asks
-    /// Proton less: Proton's pages of fifty when more than a page's worth are missing (the first fill, and after a
+    /// Fetches the cards of every contact the store has none for, then each picture a card names on the web that the
+    /// store does not keep ([`OpenAccount::stored_contact_picture`]), `gap` between two requests; the cards whichever
+    /// way asks Proton less: Proton's pages of fifty when more than a page's worth are missing (the first fill, and after a
     /// refresh from Proton, which empties the cards), else each missing contact by itself. A contact whose cards the
     /// store gained meanwhile (an event, an opening) is left as it is, so nothing newer is written over. Nothing
     /// missing asks nothing. Stops at the first failure (offline, Proton refusing, the request guard), keeping what
@@ -137,6 +141,8 @@ impl OpenAccount {
             }
         }
         filled.left = self.contacts_without_cards().await?;
+        // Then the pictures the cards name on the web, at the same pace: one request each, once.
+        self.fill_web_pictures(gap, &mut filled).await?;
         Ok(filled)
     }
 

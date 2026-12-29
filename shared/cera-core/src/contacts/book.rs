@@ -290,7 +290,15 @@ pub fn with_address<'a>(entries: &'a [Entry], address: &str) -> Option<&'a Entry
 /// The tables a contact and its groups are kept in: the SDK's list watch's two (`ContactListWatcher`), the cards, and
 /// the groups (the group, and the links of its addresses and of its contacts), which the SDK's watch leaves out, so a
 /// group made, renamed, recoloured or deleted on another device would show only when a contact next changed.
-const TABLES: [&str; 6] = ["contacts", "contact_emails", "contact_cards", "contact_group", "contact_email_groups", "contact_contact_groups"];
+const TABLES: [&str; 7] = [
+    "contacts",
+    "contact_emails",
+    "contact_cards",
+    "contact_group",
+    "contact_email_groups",
+    "contact_contact_groups",
+    super::picture::PICTURES,
+];
 
 struct ContactTables {
     ring: Box<dyn Fn() + Send + Sync>,
@@ -322,9 +330,10 @@ impl ContactsChanged {
 impl OpenAccount {
     /// Watches the account's contacts, their addresses, their cards and their groups in the SDK's store: Proton's
     /// events (a contact or a group changed elsewhere, or Proton's refresh), Cera's own changes, the contacts' first
-    /// sync and the cards' fill ([`OpenAccount::fill_contact_cards`], so the list shows each picture as its card
-    /// arrives) all ring it. It asks Proton nothing.
+    /// sync and the cards' fill ([`OpenAccount::fill_contact_cards`], so the list shows each picture as its card, or
+    /// the picture it names on the web, arrives) all ring it. It asks Proton nothing.
     pub async fn watch_contacts(&self) -> Result<ContactsChanged, MailError> {
+        super::picture::tables(&mut self.context().user_stash().connection()).await?;
         let handle = self
             .context()
             .user_stash()

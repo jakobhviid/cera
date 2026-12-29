@@ -1519,7 +1519,8 @@ impl ContactsWindow {
     fn show_card(&self, entry: &Entry, read: Option<&CardRead>) {
         let inner = self.inner();
         let notice = read.and_then(|read| read.line().map(|line| card::Notice { line, retry: read.worth_retrying() }));
-        inner.card.show(entry, read.map(|read| &read.card), notice.as_ref(), &inner.card_groups.borrow(), &self.card_actions());
+        let picture = read.and_then(|read| read.picture.as_deref());
+        inner.card.show(entry, read.map(|read| &read.card), picture, notice.as_ref(), &inner.card_groups.borrow(), &self.card_actions());
     }
 
     fn focus_list(&self) {
@@ -2180,7 +2181,7 @@ mod tests {
     #[test]
     fn a_card_is_kept_with_its_account_and_its_id() {
         let card = ContactCard { id: 1, name: "Jane".to_owned(), ..ContactCard::default() };
-        let read = Some(("user-a/1".to_owned(), CardRead { card, problems: Vec::new() }));
+        let read = Some(("user-a/1".to_owned(), CardRead { card, ..CardRead::default() }));
         let entry = |user: &str| Entry { user_id: user.to_owned(), id: 1, name: String::new(), emails: Vec::new(), whose: None };
         assert_eq!(entry("user-a").key(), "user-a/1");
         assert_ne!(entry("user-a").key(), entry("user-b").key());
@@ -2331,7 +2332,7 @@ mod tests {
             window.choose(vec!["u/1".to_owned()]);
             inner.followed.replace(Some(followed(1)));
             let card = ContactCard { id: 1, name: "Anna".to_owned(), ..ContactCard::default() };
-            inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, problems: Vec::new() })));
+            inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, ..CardRead::default() })));
             assert_eq!(inner.selected.borrow().as_deref(), Some("u/1"));
 
             // The store rang without Anna: the window lets go of her, and says so.
@@ -2364,7 +2365,7 @@ mod tests {
             window.choose(vec!["u/1".to_owned()]);
             inner.followed.replace(Some(followed(1)));
             let card = ContactCard { id: 1, name: "Anna".to_owned(), ..ContactCard::default() };
-            inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, problems: Vec::new() })));
+            inner.read_card.replace(Some(("u/1".to_owned(), CardRead { card, ..CardRead::default() })));
             inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
             inner.undos.borrow_mut().push(edit::Kept { undo: edit::Undo::Made { user_id: "u".to_owned(), id: 1, fields: Box::default() }, at: std::time::Instant::now() });
             inner.undos.borrow_mut().push(edit::Kept { undo: edit::Undo::Made { user_id: "u".to_owned(), id: 2, fields: Box::default() }, at: std::time::Instant::now() });
@@ -2425,7 +2426,7 @@ mod tests {
             inner.form.fill(&cera_core::contacts::ContactFields::from(card.clone()));
             inner.editing.replace(Some(edit::Editing { id: Some(1), user_id: "u".to_owned(), ..edit::Editing::default() }));
             let entry = contact("u", 1, "Anna");
-            let read = |card: &ContactCard| CardRead { card: card.clone(), problems: Vec::new() };
+            let read = |card: &ContactCard| CardRead { card: card.clone(), ..CardRead::default() };
 
             window.changed_elsewhere(&entry, &read(&card));
             assert!(inner.form.elsewhere_shown().is_none(), "the card the form was filled from changes nothing");

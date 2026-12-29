@@ -292,6 +292,9 @@ fn draw(cut: &Cut, cr: &gtk::cairo::Context) -> Result<(), gtk::cairo::Error> {
     Ok(())
 }
 
+/// A picture on the web a card names, as the store keeps it: its address and bytes.
+pub type WebPicture = (String, Vec<u8>);
+
 /// The form's photo: the avatar as it will be, with Choose Photo… and Remove Photo.
 #[derive(Clone)]
 pub struct PhotoRow {
@@ -299,6 +302,8 @@ pub struct PhotoRow {
     avatar: adw::Avatar,
     remove: gtk::Button,
     note: gtk::Label,
+    /// The picture on the web the card names, as the store keeps it: its address and bytes.
+    web: Rc<RefCell<Option<WebPicture>>>,
     chosen: Rc<RefCell<Option<Chosen>>>,
     removed: Rc<RefCell<Option<Removed>>>,
 }
@@ -318,7 +323,7 @@ impl PhotoRow {
         let root = gtk::Box::builder().spacing(18).build();
         root.append(&avatar);
         root.append(&side);
-        let this = Self { root, avatar, remove, note, chosen: Rc::default(), removed: Rc::default() };
+        let this = Self { root, avatar, remove, note, web: Rc::default(), chosen: Rc::default(), removed: Rc::default() };
         let chosen = Rc::clone(&this.chosen);
         choose_button.connect_clicked(move |button| {
             let then = chosen.borrow().clone();
@@ -350,12 +355,21 @@ impl PhotoRow {
         &self.root
     }
 
+    /// The picture on the web the card being edited names, as the store keeps it (`CardRead::picture`), for the
+    /// avatar to show it as the card does.
+    pub fn set_web(&self, kept: Option<WebPicture>) {
+        self.web.replace(kept);
+    }
+
     /// Shows `picture` (none: initials of `name`).
     pub fn show(&self, picture: Option<&ContactPicture>, name: &str) {
         self.avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
         let texture = match picture {
             Some(ContactPicture::Data { data, .. }) => crate::pictures::texture_of(data),
-            _ => None,
+            Some(ContactPicture::Remote(url)) => {
+                self.web.borrow().as_ref().filter(|(kept, _)| kept == url).and_then(|(_, bytes)| crate::pictures::texture_of(bytes))
+            }
+            None => None,
         };
         self.avatar.set_custom_image(texture.as_ref());
         self.remove.set_sensitive(picture.is_some());

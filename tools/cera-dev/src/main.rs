@@ -145,19 +145,18 @@ usage:
                                 puts an attendee's answer by mail into the event you organize
   cera-dev senders <account>    the addresses a new draft can go from, its own first
   cera-dev contacts <account>   the account's contacts, caught up on Proton's events first
-  cera-dev fill-cards <account> fetches the cards of the contacts the store has none for, paced, as
-                                the app does at start-up, and says what it asked
+  cera-dev fill-cards <account> fetches the cards of the contacts the store has none for, then the
+                                pictures on the web the cards name (through Proton's image proxy), paced,
+                                as the app does at start-up, and says what it asked
   cera-dev poll <account>       brings the kept calendar ranges up to date from each calendar's
                                 change log, and says which changed
   cera-dev reminders <account> [hours]
                                 the reminders of every calendar in the next hours (24 at most 47)
-  cera-dev remote-picture <account> <url> [direct]
-                                a contact's picture on the web, through Proton's image proxy if
-                                the account has it on (or from the site with direct): its type and size
   cera-dev contact <account> <id>
                                 one contact's card, caught up on Proton's events first
-  cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> ...]
-                                makes a contact
+  cera-dev create-contact <account> <name> [email | adr:street|code|city|region|country | bday:YYYY-MM-DD | photo:<jpeg> | photo-url:<url> | card:<file> ...]
+                                makes a contact; card: adds the file's vCard lines as written (a vCard 3
+                                PHOTO, as another client writes one)
   cera-dev update-contact <account> <id> <name> [the same...]
                                 changes a contact's name and email addresses (and its postal addresses or
                                 birthday, if given), keeping the rest and any change made elsewhere since
@@ -384,8 +383,6 @@ fn command(args: &[&str]) -> ExitCode {
         ["alarms", account, calendar, from, to] => run(alarms(account, calendar, from, to)),
         ["reminders", account] => run(reminders(account, "24")),
         ["reminders", account, hours] => run(reminders(account, hours)),
-        ["remote-picture", account, url] => run(remote_picture(account, url, false)),
-        ["remote-picture", account, url, "direct"] => run(remote_picture(account, url, true)),
         ["contact", account, id] => match id.parse() {
             Ok(id) => run(contact(account, id)),
             Err(_) => fail(format!("not a contact ID: {id}")),
@@ -1563,19 +1560,6 @@ async fn move_event(which: &str, calendar: &str, event: &str, to: &str) -> Resul
     Ok(())
 }
 
-async fn remote_picture(which: &str, url: &str, direct: bool) -> Result<(), String> {
-    use cera_core::contacts::PictureLoad;
-    let core = open().await?;
-    let account = open_account(&core, which).await?;
-    println!("shown without asking: {}", account.shows_remote_pictures().await);
-    let how = if direct { PictureLoad::Direct } else { PictureLoad::AsSet };
-    match account.remote_contact_picture(url, how).await.map_err(|error| error.to_string())? {
-        Some(picture) => println!("{}, {} bytes", picture.mime, picture.data.len()),
-        None => println!("the proxy could not get it"),
-    }
-    Ok(())
-}
-
 async fn poll(which: &str) -> Result<(), String> {
     let core = open().await?;
     let account = open_account(&core, which).await?;
@@ -1619,7 +1603,10 @@ async fn fill_cards(which: &str) -> Result<(), String> {
     let missing = account.contacts_without_cards().await.map_err(|error| error.to_string())?;
     println!("{missing} contacts without cards");
     let filled = account.fill_contact_cards(cera_core::contacts::FILL_GAP).await.map_err(|error| error.to_string())?;
-    println!("{} requests, {} contacts given their cards, {} left", filled.asked, filled.kept, filled.left);
+    println!(
+        "{} requests, {} contacts given their cards, {} left, {} pictures on the web kept",
+        filled.asked, filled.kept, filled.left, filled.pictures
+    );
     Ok(())
 }
 
@@ -1653,6 +1640,11 @@ async fn contact(which: &str, id: u64) -> Result<(), String> {
         Some(cera_core::contacts::ContactPicture::Remote(url)) => println!("Picture: {url}"),
         None => {}
     }
+    match account.stored_contact_picture(id).await {
+        Some(bytes) => println!("Picture kept: {} bytes", bytes.len()),
+        None if card.picture.is_some() => println!("Picture kept: none yet (fill-cards fetches one on the web)"),
+        None => {}
+    }
     Ok(())
 }
 
@@ -1668,7 +1660,16 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
     let mut addresses = Vec::new();
     let mut birthday = None;
     let mut picture = None;
+    let mut card = String::new();
     for &arg in rest {
+        if let Some(url) = arg.strip_prefix("photo-url:") {
+            picture = Some(cera_core::contacts::ContactPicture::Remote(url.to_owned()));
+            continue;
+        }
+        if let Some(path) = arg.strip_prefix("card:") {
+            card = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+            continue;
+        }
         if let Some(path) = arg.strip_prefix("photo:") {
             // As given: a window shrinks it to 180 pixels a side first, as the web app does.
             let data = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
@@ -1708,7 +1709,7 @@ async fn save_contact(which: &str, id: Option<u64>, name: &str, rest: &[&str]) -
             fields.addresses = addresses;
             fields.birthday = birthday;
             fields.picture = picture;
-            println!("{}", account.create_contact(&fields).await.map_err(|error| error.to_string())?);
+            println!("{}", account.create_contact_with(&fields, &card).await.map_err(|error| error.to_string())?);
         }
         Some(id) => {
             // As a window would: from the card as the store has it, which Cera checks against Proton's.

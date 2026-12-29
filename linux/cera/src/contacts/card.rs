@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::contacts::{AddressEncryption, Birthday, ContactCard, ContactEncryption, ContactGroupRow, ContactPicture, EncryptionChange, Entry, PostalAddress, Scheme};
+use cera_core::contacts::{AddressEncryption, Birthday, ContactCard, ContactEncryption, ContactGroupRow, EncryptionChange, Entry, PostalAddress, Scheme};
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -156,13 +156,14 @@ impl Card {
     }
 
     /// The card of `entry` as the core read it (`card` is none while it is being read, which draws the name alone),
-    /// with the groups its addresses are in and the picture the list had.
+    /// with the picture the store keeps for it (`CardRead::picture`: the card's own, or the one it names on the web as
+    /// the contacts' fill fetched it) and the groups its addresses are in.
     ///
     /// The card is made of blocks (the head, the actions, each kind of field, the groups, the notes), each kept while
     /// what it shows is the same: drawing a card again after a change touches only the blocks that changed, so the
     /// scroll, the focus in the actions, a popover open and a selection in the notes stay. The view goes back to the
     /// top only for another contact than the one drawn.
-    pub fn show(&self, entry: &Entry, card: Option<&ContactCard>, notice: Option<&Notice>, groups: &Extras, actions: &Actions) {
+    pub fn show(&self, entry: &Entry, card: Option<&ContactCard>, picture: Option<&[u8]>, notice: Option<&Notice>, groups: &Extras, actions: &Actions) {
         self.stack.set_visible_child_name("card");
         let key = entry.key();
         let name = card.map(|card| card.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| entry.title(cera_core::contacts::Style::FirstLast));
@@ -200,12 +201,11 @@ impl Card {
             });
         }
 
-        let picture = card.and_then(|card| card.picture.as_ref());
         let organization = card.and_then(|card| card.organizations.first());
         block("head", format!("{name}\n{organization:?}\n{:?}\n{}", entry.whose, picture_sig(picture)), &|| {
             let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
             let avatar = adw::Avatar::builder().size(96).text(cera_core::initials::avatar_name(&name)).show_initials(true).halign(gtk::Align::Center).build();
-            if let Some(texture) = picture.and_then(texture_of) {
+            if let Some(texture) = picture.and_then(crate::pictures::texture_of) {
                 avatar.set_custom_image(Some(&texture));
             }
             head.append(&avatar);
@@ -311,15 +311,11 @@ struct Drawn {
     blocks: Vec<Block>,
 }
 
-/// What stands for a picture in a block's signature: its kind and a hash of its bytes.
-fn picture_sig(picture: Option<&ContactPicture>) -> String {
+/// What stands for a picture in a block's signature: a hash of its bytes.
+fn picture_sig(picture: Option<&[u8]>) -> String {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    match picture {
-        None => return String::new(),
-        Some(ContactPicture::Data { mime, data }) => (mime, data).hash(&mut hasher),
-        Some(ContactPicture::Remote(url)) => url.hash(&mut hasher),
-    }
+    picture.hash(&mut hasher);
     format!("{:x}", hasher.finish())
 }
 
@@ -508,13 +504,6 @@ fn group(title: &str, rows: Vec<adw::ActionRow>) -> Option<gtk::Widget> {
     Some(list.upcast())
 }
 
-fn texture_of(picture: &ContactPicture) -> Option<gdk::Texture> {
-    match picture {
-        ContactPicture::Data { data, .. } => crate::pictures::texture_of(data),
-        // A picture on the web is loaded through Proton's proxy only when the person lets it (a later part).
-        ContactPicture::Remote(_) => None,
-    }
-}
 
 fn plain_row(text: &str, kind: &str) -> adw::ActionRow {
     // The "property" look puts the value (the subtitle) large under its kind.
@@ -610,9 +599,9 @@ mod tests {
             };
             let groups = Extras::default();
             // Read: the name and addresses first.
-            card.show(&entry(1), None, None, &groups, &actions());
+            card.show(&entry(1), None, None, None, &groups, &actions());
             let placeholder = children(&card);
-            card.show(&entry(1), Some(&read), None, &groups, &actions());
+            card.show(&entry(1), Some(&read), None, None, &groups, &actions());
             let drawn = children(&card);
             assert_eq!(drawn.len(), 6, "head, actions, email, phone, groups, notes");
             assert!(drawn[1] == placeholder[1] && drawn[2] == placeholder[2], "the actions and the addresses were kept");
@@ -623,16 +612,16 @@ mod tests {
             adjustment.set_page_size(100.0);
             adjustment.set_value(80.0);
             let again = ContactCard { phones: vec!["+45 9999".to_owned()], ..read.clone() };
-            card.show(&entry(1), Some(&again), None, &groups, &actions());
+            card.show(&entry(1), Some(&again), None, None, &groups, &actions());
             let changed = children(&card);
             assert_eq!(changed.len(), 6);
             assert!(changed[0] == drawn[0] && changed[1] == drawn[1] && changed[2] == drawn[2] && changed[4] == drawn[4] && changed[5] == drawn[5], "the rest stays");
             assert!(changed[3] != drawn[3], "the phone changed");
             assert_eq!(adjustment.value(), 80.0, "the view stays");
 
-            card.show(&entry(1), Some(&again), None, &groups, &actions());
+            card.show(&entry(1), Some(&again), None, None, &groups, &actions());
             assert_eq!(children(&card), changed, "an unchanged card touches nothing");
-            card.show(&entry(2), Some(&again), None, &groups, &actions());
+            card.show(&entry(2), Some(&again), None, None, &groups, &actions());
             assert_eq!(adjustment.value(), 0.0, "another contact starts at the top");
         });
     }
@@ -646,7 +635,7 @@ mod tests {
             let entry = Entry { user_id: "u".to_owned(), id: 1, name: "Anna".to_owned(), emails: vec!["anna@example.com".to_owned()], whose: None };
             let groups = Extras::default();
             let notice = Notice { line: "This contact's details could not be fetched: Proton could not be reached.".to_owned(), retry: true };
-            card.show(&entry, None, Some(&notice), &groups, &actions());
+            card.show(&entry, None, None, Some(&notice), &groups, &actions());
             let first = card.body.first_child().expect("a first block");
             assert!(first.has_css_class("card"), "the notice is the first block");
             let label = |widget: &gtk::Widget| -> Vec<String> {
@@ -666,9 +655,9 @@ mod tests {
             let shown = label(&first);
             assert!(shown.iter().any(|text| text.contains("could not be fetched")) && shown.iter().any(|text| text == "Try Again"), "{shown:?}");
             let sure = Notice { retry: false, ..notice };
-            card.show(&entry, None, Some(&sure), &groups, &actions());
+            card.show(&entry, None, None, Some(&sure), &groups, &actions());
             assert!(!label(&card.body.first_child().expect("the notice")).iter().any(|text| text == "Try Again"), "no Try Again for what asking again does not mend");
-            card.show(&entry, None, None, &groups, &actions());
+            card.show(&entry, None, None, None, &groups, &actions());
             assert!(!card.body.first_child().expect("the head").has_css_class("card"), "the line goes with the problem");
         });
     }
@@ -695,7 +684,7 @@ mod tests {
             let mut acts = actions();
             let kept = Rc::clone(&asked);
             acts.encryption = Rc::new(move |email, change| kept.borrow_mut().push((email.to_owned(), change)));
-            card.show(&entry, Some(&read), None, &extras, &acts);
+            card.show(&entry, Some(&read), None, None, &extras, &acts);
 
             let all = |widget: &gtk::Widget| -> Vec<gtk::Widget> {
                 let mut found = Vec::new();

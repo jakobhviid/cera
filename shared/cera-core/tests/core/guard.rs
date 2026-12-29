@@ -192,6 +192,13 @@ const FOLLOWING_CHANGES_ELSEWHERE: Budget = Budget { first: 0, again: 0 };
 /// card opens and every picture shows with no request.
 const CARDS_FILLED: Budget = Budget { first: 3, again: 0 };
 
+/// Ten contacts, five of whose cards name a picture on the web and five hold their own: the fill's one page of cards,
+/// then each picture on the web once through Proton's image proxy, five; filled again with nothing changed, nothing.
+/// The web app asks its proxy for a card's picture each time the card is shown (`useLoadContactImage`); Cera once
+/// ever. After it the Contacts list's pictures and Mail's page of ten rows from those contacts ask nothing: every
+/// picture is read from the store.
+const WEB_PICTURES_FILLED: Budget = Budget { first: 1 + 5, again: 0 };
+
 /// An event dragged onto another account's calendar is copied there: its fields read from the store of the account it is
 /// in (nothing asked), and made in the other as any event is made, as the web calendar makes one.
 const EVENT_COPIED_ACROSS: Budget = Budget { first: 2, again: 1 };
@@ -2924,6 +2931,53 @@ async fn filling_the_contacts_cards_keeps_to_its_budget() {
         assert!(account.stored_contact_picture(row.id).await.is_some(), "a picture");
     }
     assert_eq!(settled_count(&fake).await - opened, 0, "a card or picture asked Proton after the fill");
+}
+
+/// The pictures the contacts' cards name on the web cost the fill one request each, once; the Contacts list and
+/// Mail's rows then draw every contact's picture from the store, asking nothing (maintainer, 2026-12-29).
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_on_the_web_keep_to_their_budget() {
+    use crate::senders::{checked, inbox_message};
+    use mail_api::services::proton::response_data::MessageCount;
+    let params = mail_common::test_utils::init::Params {
+        message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 10, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let cards = (0..10)
+        .map(|n| {
+            let photo = if n % 2 == 0 { format!("PHOTO:https://example.com/{n}.jpg") } else { "PHOTO:data:image/jpeg;base64,/9j/4AEA".to_owned() };
+            format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\n{photo}\r\nEND:VCARD\r\n")
+        })
+        .collect();
+    let fake = crate::contacts::contacts_with_cards_in(params, cards).await;
+    let messages = (0..10).map(|n| inbox_message(&format!("m-{n}"), &format!("person{n}@example.com"), 1_700_000_000 - n * 60, checked())).collect();
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(messages).await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "image/jpeg").set_body_bytes(b"\xff\xd8\xffjpeg".to_vec()))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    assert_eq!(rows.len(), 10);
+
+    let before = settled_count(&fake).await;
+    account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled");
+    let filled = settled_count(&fake).await;
+    account.fill_contact_cards(cera_core::contacts::FILL_GAP / 20).await.expect("filled again");
+    let again = settled_count(&fake).await - filled;
+    within("the pictures on the web filled", &WEB_PICTURES_FILLED, filled - before, again);
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), 5, "each picture on the web once");
+
+    let drawn = settled_count(&fake).await;
+    for row in account.contacts().await.expect("the contacts") {
+        assert!(account.stored_contact_picture(row.id).await.is_some(), "{} has a picture", row.name);
+    }
+    for row in &rows {
+        let picture = account.sender_picture(row, false).await.expect("a picture").expect("the message is kept");
+        assert_eq!(picture.source, cera_core::senders::Source::Contact, "{}", row.from);
+    }
+    assert_eq!(settled_count(&fake).await - drawn, 0, "a list's picture asked Proton");
 }
 
 /// A large account's first sync asks three pages of contacts and three of addresses. Opening the kept account

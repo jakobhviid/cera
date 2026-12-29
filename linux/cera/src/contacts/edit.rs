@@ -185,6 +185,11 @@ impl ContactsWindow {
         let (Some(entry), Some(card)) = (self.selected_entry(), self.editable_card()) else { return };
         let Some(account) = inner.held.borrow().iter().find(|held| held.account.user_id == entry.user_id).map(|held| label(&held.account)) else { return };
         inner.form.set_accounts(&[(entry.user_id.clone(), account)], 0);
+        let web = match (&card.picture, self.shown_read().and_then(|read| read.picture)) {
+            (Some(cera_core::contacts::ContactPicture::Remote(url)), Some(bytes)) => Some((url.clone(), bytes)),
+            _ => None,
+        };
+        inner.form.set_web_picture(web);
         inner.form.fill(&ContactFields::from(card));
         inner.form.elsewhere(None);
         inner.editing.replace(Some(Editing { id: Some(entry.id), user_id: entry.user_id, ..Editing::default() }));

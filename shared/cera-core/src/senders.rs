@@ -24,7 +24,6 @@ use serde::{Deserialize, Serialize};
 use sha1::Digest as _;
 use tokio::sync::Semaphore;
 
-use crate::contacts::ContactPicture;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, MessageRow, sdk};
 
@@ -484,6 +483,9 @@ struct Asked {
 /// A sender's address, and whether the logo is for a dark look.
 type LogoKey = (String, bool);
 
+/// Something read, and when.
+type Dated<T> = (Instant, T);
+
 /// The contacts' addresses, as last read.
 struct Contacts {
     read: Instant,
@@ -497,8 +499,9 @@ struct Contacts {
 pub(crate) struct Senders {
     known: Mutex<Option<Known>>,
     contacts: Mutex<Option<Contacts>>,
-    /// Each contact's photo, once read: a contact's card is fetched from Proton only the first time.
-    photos: Mutex<HashMap<u64, Option<Vec<u8>>>>,
+    /// Each contact's photo as the store gave it, and when: read again after a few minutes, so a picture the
+    /// contacts' fill kept since shows.
+    photos: Mutex<HashMap<u64, Dated<Option<Vec<u8>>>>>,
     /// Proton's logo for each sender address, light or dark, once answered.
     logos: Mutex<HashMap<LogoKey, Option<Vec<u8>>>>,
     /// One look-up per domain at a time, so many rows from one sender ask once.
@@ -702,18 +705,16 @@ impl OpenAccount {
         view
     }
 
-    /// Contact `id`'s photo; one on the web loads through Proton's image proxy or not at all.
+    /// Contact `id`'s photo as the store keeps it (its card's own, or the one on the web its card names, which the
+    /// contacts' fill fetched through Proton's image proxy): never a request, so a page of rows costs none.
     async fn photo(&self, id: u64) -> Option<Vec<u8>> {
-        if let Some(photo) = self.senders().photos.lock().expect("the photos").get(&id) {
+        if let Some((read, photo)) = self.senders().photos.lock().expect("the photos").get(&id)
+            && read.elapsed() < CONTACTS_LIFE
+        {
             return photo.clone();
         }
-        let card = self.contact(id).await.ok()?;
-        let photo = match card.picture {
-            Some(ContactPicture::Data { data, .. }) => Some(data),
-            Some(ContactPicture::Remote(address)) => self.through_proxy(&address).await.ok().flatten(),
-            None => None,
-        };
-        self.senders().photos.lock().expect("the photos").insert(id, photo.clone());
+        let photo = self.stored_contact_picture(id).await;
+        self.senders().photos.lock().expect("the photos").insert(id, (Instant::now(), photo.clone()));
         photo
     }
 

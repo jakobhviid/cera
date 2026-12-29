@@ -38,7 +38,7 @@ pub use keys::{AddressEncryption, ContactEncryption, EncryptionChange, MAX_KEY_F
 pub use merge::{MERGE_GAP, Merged, duplicates};
 pub use pasted::parse_pasted;
 pub use photo::{Crop, MAX_ZOOM, PHOTO_MAX_BYTES, PHOTO_MAX_SOURCE, PHOTO_QUALITY, PHOTO_SIDE, photo_from_jpeg};
-pub use picture::PictureLoad;
+pub use picture::{PICTURE_RETRY, WEB_PICTURE_MAX};
 pub use share::share_vcards;
 pub use sync::{BACKUPS, ChosenBook, Conflict, ConflictKind, LARGE_DELETION, MARK, Stop, SYNC_GAP, Synced, SystemCard, Take, proton_uid};
 pub use read::{CardProblem, CardRead, Reads};
@@ -90,6 +90,71 @@ impl ContactPicture {
         let payload = percent_decoded(payload);
         let data = base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()?;
         Some(Self::Data { mime: if mime.is_empty() { "image/jpeg".to_owned() } else { mime.to_owned() }, data })
+    }
+
+    /// The picture a card's PHOTO property holds, in any form it is met in: a `data:` URI or a web address (vCard 4,
+    /// `VALUE=uri` or not, as Proton's web app and Google write them), or the picture itself in base64 with its type
+    /// beside it (vCard 3's `ENCODING=b;TYPE=JPEG`, vCard 2.1's `ENCODING=BASE64`, as iCloud and older phones export),
+    /// which the SDK's reader drops without a word. A web address is taken only over `http` or `https`.
+    pub(crate) fn of_property(property: &vcard::Property) -> Option<Self> {
+        use base64::Engine as _;
+        let value = property.value.trim();
+        let param = |name: &str| {
+            property.params.iter().find_map(|param| {
+                let (key, value) = param.split_once('=')?;
+                key.trim().eq_ignore_ascii_case(name).then(|| value.trim().trim_matches('"').to_owned())
+            })
+        };
+        let inline = param("ENCODING").is_some_and(|encoding| encoding.eq_ignore_ascii_case("b") || encoding.eq_ignore_ascii_case("base64"));
+        if !inline {
+            let url = url::Url::parse(value).ok()?;
+            return match url.scheme().to_ascii_lowercase().as_str() {
+                "data" | "http" | "https" => Self::read(&url),
+                _ => None,
+            };
+        }
+        let payload: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+        // Padded or not, as writers differ.
+        let lenient = base64::engine::GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            base64::engine::GeneralPurposeConfig::new().with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+        );
+        let data = lenient.decode(payload).ok().filter(|data| !data.is_empty())?;
+        // The type as vCard 3 names it (`JPEG`), as a media type (`image/png`), or vCard 2.1's bare `;JPEG`.
+        let named = param("TYPE").or_else(|| property.params.iter().find(|param| !param.contains('=')).cloned()).unwrap_or_default();
+        let named = named.to_ascii_lowercase();
+        let mime = if named.contains('/') {
+            named
+        } else if !named.is_empty() {
+            format!("image/{}", if named == "jpg" { "jpeg" } else { named.as_str() })
+        } else if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+            "image/png".to_owned()
+        } else if data.starts_with(b"GIF8") {
+            "image/gif".to_owned()
+        } else {
+            "image/jpeg".to_owned()
+        };
+        Some(Self::Data { mime, data })
+    }
+
+    /// The picture a card shows: its PHOTO preferred first (the lowest `PREF`, then the first written) that reads,
+    /// from the card's text as decrypted.
+    pub(crate) fn of_card(text: &str) -> Option<Self> {
+        Self::shown_of(&vcard::parse(text))
+    }
+
+    /// The picture shown of a card's `properties`: its PHOTO preferred first that reads.
+    pub(crate) fn shown_of(properties: &[vcard::Property]) -> Option<Self> {
+        let mut photos: Vec<&vcard::Property> = properties.iter().filter(|property| property.name == "PHOTO").collect();
+        let pref = |property: &vcard::Property| {
+            property
+                .params
+                .iter()
+                .find_map(|param| param.split_once('=').filter(|(key, _)| key.trim().eq_ignore_ascii_case("PREF")).and_then(|(_, value)| value.trim().parse::<u32>().ok()))
+                .unwrap_or(u32::MAX)
+        };
+        photos.sort_by_key(|property| pref(property));
+        photos.into_iter().find_map(Self::of_property)
     }
 
     /// The picture as a card's PHOTO value.
@@ -335,17 +400,13 @@ impl OpenAccount {
         Ok(card)
     }
 
-    /// The contact `id`'s own picture, only when its card is in the store already (a card is fetched from Proton the
-    /// first time it is opened, never to draw a list): a list row shows it, else initials. A picture on the web is not
-    /// loaded here (it needs a request, and tells its site who looks).
+    /// The contact `id`'s own picture as the store keeps it, never fetched: the one in its card, or the one its card
+    /// names on the web, which the contacts' fill fetched through Proton's image proxy ([`OpenAccount::
+    /// fill_contact_cards`]); none while the store has no card for it, or the picture is not kept (yet). What the
+    /// Contacts list and card, and Mail's list and message head, draw (a card is fetched from Proton only by the fill
+    /// or the person opening it, never to draw a picture).
     pub async fn stored_contact_picture(&self, id: u64) -> Option<Vec<u8>> {
-        if !self.has_cards(id).await {
-            return None;
-        }
-        match self.contact(id).await.ok()?.picture {
-            Some(ContactPicture::Data { data, .. }) => Some(data),
-            _ => None,
-        }
+        self.stored_contact(id).await.ok().flatten()?.picture
     }
 
     /// Deletes the contacts `ids`, at once in the store and then at Proton.
@@ -395,6 +456,30 @@ fn card(id: u64, details: InspectableContactDetails) -> ContactCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn photo(line: &str) -> Option<ContactPicture> {
+        ContactPicture::of_card(&format!("BEGIN:VCARD\r\nVERSION:3.0\r\n{line}\r\nEND:VCARD\r\n"))
+    }
+
+    /// A PHOTO is taken in each form it is met in, its type read from what names it or else from its bytes; one at
+    /// an address that is not on the web, or that is not a picture at all, is not.
+    #[test]
+    fn a_photo_is_read_in_every_form_and_nothing_else_passes_for_one() {
+        let data = |mime: &str, data: &[u8]| Some(ContactPicture::Data { mime: mime.to_owned(), data: data.to_vec() });
+        let gif = *b"GIF89a";
+        assert_eq!(photo("PHOTO;ENCODING=b:R0lGODlh"), data("image/gif", &gif), "the type from the bytes");
+        assert_eq!(photo("PHOTO;JPEG;ENCODING=BASE64:R0lGODlh"), data("image/jpeg", &gif), "vCard 2.1's bare type");
+        assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPG:R0lG ODlh"), data("image/jpeg", &gif), "spaces left by a fold");
+        assert_eq!(photo("PHOTO;ENCODING=b;TYPE=\"image/png\":R0lGODlh"), data("image/png", &gif));
+        assert_eq!(photo("PHOTO;ENCODING=b;TYPE=GIF:R0lGODlh"), data("image/gif", &gif));
+        assert_eq!(photo("PHOTO;VALUE=URI:HTTPS://example.com/a.jpg"), Some(ContactPicture::Remote("https://example.com/a.jpg".to_owned())));
+        assert_eq!(photo("PHOTO:file:///etc/passwd"), None);
+        assert_eq!(photo("PHOTO:cid:part1"), None);
+        assert_eq!(photo("PHOTO:not a picture"), None);
+        assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:"), None, "nothing in it");
+        assert_eq!(photo("PHOTO;ENCODING=b;TYPE=JPEG:***"), None, "not base64");
+        assert_eq!(photo("LOGO:https://example.com/logo.png"), None, "a logo is not the contact's picture");
+    }
 
     #[test]
     fn a_birthday_typed_is_read_as_a_date_or_kept_as_words_and_a_wrong_day_is_refused() {

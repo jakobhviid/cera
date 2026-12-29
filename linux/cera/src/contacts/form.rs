@@ -363,6 +363,11 @@ impl Form {
         self.accounts.borrow().get(self.account.selected() as usize).cloned()
     }
 
+    /// The picture on the web the card being edited names, as the store keeps it: its address and bytes.
+    pub fn set_web_picture(&self, kept: Option<super::photo::WebPicture>) {
+        self.photo.set_web(kept);
+    }
+
     /// Fills the form with `fields`, which a change is held against.
     pub fn fill(self: &Rc<Self>, fields: &ContactFields) {
         self.loading.set(true);

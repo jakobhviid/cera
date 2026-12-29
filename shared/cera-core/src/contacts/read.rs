@@ -19,7 +19,7 @@ use mail_crypto_inbox::proton_crypto_account::keys::UnlockedUserKeys;
 use mail_stash::orm::Model as _;
 use mail_vcard::vcard::VCard;
 
-use super::ContactCard;
+use super::{ContactCard, ContactPicture};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, classify, sdk};
 use crate::problem::Problem;
@@ -58,12 +58,15 @@ impl CardProblem {
 }
 
 /// A card read, with what it lacks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CardRead {
     /// What there is: all of the card when `problems` is empty, else the name and addresses the store has and the
     /// parts of the card that could be read.
     pub card: ContactCard,
     pub problems: Vec<CardProblem>,
+    /// The picture to draw, as the store keeps it: the card's own, or the one it names on the web as the contacts'
+    /// fill fetched it through Proton's image proxy; none for initials.
+    pub picture: Option<Vec<u8>>,
 }
 
 impl CardRead {
@@ -102,7 +105,7 @@ fn note(problems: &mut Vec<CardProblem>, problem: CardProblem) {
 
 /// What a card holds when its signature failed: its data as it stands, decrypted if it is encrypted, for a window to
 /// show with the line that says it is not verified.
-fn unverified<P: PGPProviderSync>(pgp: &P, keys: &UnlockedUserKeys<P>, card: &StoredCard) -> Option<Vec<u8>> {
+pub(super) fn unverified<P: PGPProviderSync>(pgp: &P, keys: &UnlockedUserKeys<P>, card: &StoredCard) -> Option<Vec<u8>> {
     match card.card_type() {
         ContactCardType::ClearText | ContactCardType::Signed => Some(card.card_data().to_vec()),
         ContactCardType::Encrypted | ContactCardType::EncryptedAndSigned => {
@@ -205,6 +208,9 @@ impl OpenAccount {
                 Err(error) => note(&mut problems, CardProblem::Unreadable(error.to_string())),
             }
         }
+        // The picture by Cera's own reader, which knows every form a PHOTO is met in (the SDK's drops vCard 3's): the
+        // first card's that has one.
+        let picture = blobs.iter().find_map(|bytes| ContactPicture::of_card(&String::from_utf8_lossy(bytes)));
         let mut card: Option<ContactCard> = None;
         for bytes in blobs {
             match parsed(&bytes) {
@@ -222,8 +228,14 @@ impl OpenAccount {
         }
         // Nothing readable (or no card at all, as a contact Proton keeps with none): the name and addresses.
         let card = card.unwrap_or_else(|| super::card(id, InspectableContactDetails::get_from_contact_basic(contact.clone(), &[])));
-        let card = self.named(id, card, &tether).await?;
-        Ok(CardRead { card, problems })
+        let mut card = self.named(id, card, &tether).await?;
+        card.picture = picture;
+        let picture = match &card.picture {
+            Some(ContactPicture::Data { data, .. }) => Some(data.clone()),
+            Some(ContactPicture::Remote(url)) => self.kept_web_picture(url).await,
+            None => None,
+        };
+        Ok(CardRead { card, problems, picture })
     }
 }
 

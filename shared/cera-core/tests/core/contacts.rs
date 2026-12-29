@@ -597,44 +597,60 @@ async fn contact_groups_are_made_filled_and_deleted() {
     assert_eq!(groups(&account).await, [("Friends".to_owned(), 0)]);
 }
 
-/// A contact's picture on the web comes through Proton's image proxy when the person has it on, the proxy's empty
-/// answer saying it could not get it; only `http(s)` pictures load; and whether a window shows one at once follows
-/// the person's remote-content setting.
+/// A card's picture on the web is fetched once by the contacts' fill, through Proton's image proxy over `https`
+/// whatever the person's proxy and remote-content settings (maintainer, 2026-12-29), and kept: the list's picture
+/// and the card's then come from the store. One the proxy could not get is remembered, so a second fill asks for
+/// neither; one at an address that is not on the web is never asked for.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_remote_picture_comes_through_protons_proxy() {
-    use cera_core::contacts::PictureLoad;
+async fn a_picture_on_the_web_is_fetched_once_by_the_fill_and_kept() {
     use mail_common::test_utils::init::DEFAULT_MAIL_SETTINGS;
     let mut params = message_body_test_params();
     let mut settings = DEFAULT_MAIL_SETTINGS.clone();
-    settings.image_proxy = 2; // `ImageProxy::ENABLED`: with it off, the SDK would ask the site itself.
+    settings.image_proxy = 0; // The proxy off: the fill asks Proton's proxy all the same, never the site.
     settings.hide_remote_images = true;
     params.mail_settings = Some(settings);
-    let fake = FakeProton::with(params).await;
-    let (_core, account) = fake.sign_in().await;
-    assert!(!account.shows_remote_pictures().await, "remote content asked for first");
-
+    let card = |n: usize, photo: &str| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\n{photo}\r\nEND:VCARD\r\n");
+    let cards = vec![
+        card(0, "PHOTO;VALUE=uri:http://example.com/a.jpg"),
+        card(1, "PHOTO:https://example.com/gone.jpg"),
+        card(2, "PHOTO:data:image/jpeg;base64,/9j/4AEA"),
+        card(3, "PHOTO:file:///etc/passwd"),
+        card(4, "PHOTO;VALUE=uri:http://example.com/a.jpg"),
+    ];
+    let fake = contacts_with_cards_in(params, cards).await;
     Mock::given(method("GET"))
         .and(path("/api/core/v4/images"))
-        .and(wiremock::matchers::query_param("Url", "https://example.com/bob.jpg"))
-        .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "image/jpeg").set_body_bytes(b"jpeg".to_vec()))
+        .and(wiremock::matchers::query_param("Url", "https://example.com/a.jpg"))
+        .respond_with(ResponseTemplate::new(200).insert_header("Content-Type", "image/jpeg").set_body_bytes(b"\xff\xd8\xffjpeg".to_vec()))
         .expect(1)
         .mount(fake.server())
         .await;
-    let picture = account.remote_contact_picture("http://example.com/bob.jpg", PictureLoad::AsSet).await.expect("loaded");
-    let picture = picture.expect("through the proxy, over https");
-    assert_eq!((picture.data.as_slice(), picture.mime.as_str()), (&b"jpeg"[..], "image/jpeg"));
-
     Mock::given(method("GET"))
         .and(path("/api/core/v4/images"))
         .and(wiremock::matchers::query_param("Url", "https://example.com/gone.jpg"))
         .respond_with(ResponseTemplate::new(200))
+        .expect(1)
         .mount(fake.server())
         .await;
-    let gone = account.remote_contact_picture("https://example.com/gone.jpg", PictureLoad::AsSet).await.expect("asked");
-    assert_eq!(gone, None, "the proxy could not get it");
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.contacts().await.expect("the contacts");
+    let id = |n: usize| rows.iter().find(|row| row.name == format!("Person {n}")).expect("listed").id;
 
-    assert!(account.remote_contact_picture("file:///etc/passwd", PictureLoad::Direct).await.is_err());
-    assert!(account.remote_contact_picture("cid:part1", PictureLoad::AsSet).await.is_err());
+    let filled = account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    assert_eq!((filled.kept, filled.pictures), (5, 1), "{filled:?}");
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), 2, "each address once, two contacts sharing one");
+    assert_eq!(account.stored_contact_picture(id(0)).await.as_deref(), Some(&b"\xff\xd8\xffjpeg"[..]));
+    assert_eq!(account.stored_contact_picture(id(4)).await.as_deref(), Some(&b"\xff\xd8\xffjpeg"[..]), "the same picture");
+    assert_eq!(account.stored_contact_picture(id(1)).await, None, "the proxy could not get it");
+    assert_eq!(account.stored_contact_picture(id(2)).await.as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00][..]));
+    assert_eq!(account.stored_contact_picture(id(3)).await, None, "not on the web");
+    let read = account.read_contact(id(0)).await.expect("read");
+    assert_eq!(read.card.picture, Some(cera_core::contacts::ContactPicture::Remote("http://example.com/a.jpg".to_owned())));
+    assert_eq!(read.picture.as_deref(), Some(&b"\xff\xd8\xffjpeg"[..]), "the card draws the kept picture");
+
+    let before = fake.requests("GET", "/core/v4/images").await.len();
+    assert_eq!(account.fill_contact_cards(Duration::ZERO).await.expect("filled again"), cera_core::contacts::Filled::default());
+    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), before, "nothing asked again");
 }
 
 /// A contact made at Proton (on the web, say) arrives with Proton's next poll of the contacts' events, which rings the
@@ -747,7 +763,21 @@ async fn a_change_is_taken_back_only_while_the_contact_is_as_it_was_left() {
 /// a picture), which Proton serves fifty to a page from its export (`contacts/v4/contacts/export`) and one at a time
 /// by ID, as Proton's server does.
 pub(crate) async fn many_contacts(count: usize) -> FakeProton {
-    let mut params = message_body_test_params();
+    let card = |n: usize| {
+        format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\nTEL:+45 1000 {n:04}\r\nPHOTO:data:image/jpeg;base64,/9j/4AAQ\r\nEND:VCARD\r\n")
+    };
+    contacts_with_cards((0..count).map(card).collect()).await
+}
+
+/// An account with a contact for each of `cards` (`c-0000` on, named "Person N", at `personN@example.com`), each
+/// card given in the clear, by Proton's export and by the contact's own fetch.
+pub(crate) async fn contacts_with_cards(cards: Vec<String>) -> FakeProton {
+    contacts_with_cards_in(message_body_test_params(), cards).await
+}
+
+/// [`contacts_with_cards`] on an account made from `params` (its mail, its settings).
+pub(crate) async fn contacts_with_cards_in(mut params: mail_common::test_utils::init::Params, cards: Vec<String>) -> FakeProton {
+    let count = cards.len();
     let id = |n: usize| format!("c-{n:04}");
     let contacts: Vec<Value> = (0..count)
         .map(|n| json!({ "ID": id(n), "Name": format!("Person {n}"), "UID": format!("u-{n}"), "Size": 100, "CreateTime": 1, "ModifyTime": 1, "LabelIDs": [] }))
@@ -764,12 +794,7 @@ pub(crate) async fn many_contacts(count: usize) -> FakeProton {
     params.contacts = serde_json::from_value(Value::Array(contacts.clone())).expect("contacts");
     params.emails = serde_json::from_value(Value::Array(emails)).expect("emails");
     let fake = FakeProton::with(params).await;
-    let cards = move |n: usize| {
-        let text = format!(
-            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\nTEL:+45 1000 {n:04}\r\nPHOTO:data:image/jpeg;base64,/9j/4AAQ\r\nEND:VCARD\r\n"
-        );
-        json!([{ "Type": 0, "Data": text, "Signature": null }])
-    };
+    let cards = move |n: usize| json!([{ "Type": 0, "Data": cards[n], "Signature": null }]);
     let full: Vec<Value> = contacts
         .into_iter()
         .enumerate()
@@ -1436,4 +1461,48 @@ async fn a_key_is_pinned_for_an_address_and_removed() {
     let read = account.contact_encryption(id).await.expect("read").expect("whole");
     assert!(read.addresses[0].keys.is_empty() && read.addresses[0].encrypt.is_none());
     assert_eq!(account.contact(id).await.expect("the card").emails, ["ada@example.com"], "the rest of the card stays");
+}
+
+/// Every form a card's PHOTO is met in reads as the picture it is: vCard 4's data URI (as Proton's web app writes it,
+/// with or without its parameters), vCard 3's inline base64 (`ENCODING=b`, as iCloud and older phones export), a web
+/// address (as Google exports), a folded line, a PNG and a group's photo (`item1.PHOTO`).
+#[tokio::test(flavor = "multi_thread")]
+async fn every_form_of_photo_is_read() {
+    use cera_core::contacts::ContactPicture;
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00];
+    const PNG: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    let data = |mime: &str, bytes: &[u8]| ContactPicture::Data { mime: mime.to_owned(), data: bytes.to_vec() };
+    let forms: Vec<(&str, &str, ContactPicture)> = vec![
+        ("vCard 4", "PHOTO:data:image/jpeg;base64,/9j/4AEA", data("image/jpeg", JPEG)),
+        ("the web app's", "PHOTO;PREF=1:data:image/jpeg;base64,/9j/4AEA", data("image/jpeg", JPEG)),
+        ("a media type", "PHOTO;MEDIATYPE=image/png:data:image/png;base64,iVBORw0KGgo=", data("image/png", PNG)),
+        ("VALUE=uri", "PHOTO;VALUE=uri:data:image/png;base64,iVBORw0KGgo=", data("image/png", PNG)),
+        ("vCard 3", "PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AEA", data("image/jpeg", JPEG)),
+        ("vCard 3, PNG", "PHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgo=", data("image/png", PNG)),
+        ("vCard 2.1", "PHOTO;TYPE=JPEG;ENCODING=BASE64:/9j/4AEA", data("image/jpeg", JPEG)),
+        ("vCard 3, lower case", "photo;encoding=b;type=image/jpeg:/9j/4AEA", data("image/jpeg", JPEG)),
+        ("folded", "PHOTO:data:image/png;base64,iVBO\r\n Rw0KGgo=", data("image/png", PNG)),
+        ("a group's", "item1.PHOTO:data:image/jpeg;base64,/9j/4AEA", data("image/jpeg", JPEG)),
+        ("on the web", "PHOTO;VALUE=uri:https://example.com/a.jpg", ContactPicture::Remote("https://example.com/a.jpg".to_owned())),
+        ("on the web, bare", "PHOTO:https://example.com/a.jpg", ContactPicture::Remote("https://example.com/a.jpg".to_owned())),
+        ("vCard 3 on the web", "PHOTO;VALUE=URL;TYPE=JPEG:https://example.com/a.jpg", ContactPicture::Remote("https://example.com/a.jpg".to_owned())),
+    ];
+    let cards = forms
+        .iter()
+        .enumerate()
+        .map(|(n, (_, photo, _))| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person {n}\r\n{photo}\r\nEND:VCARD\r\n"))
+        .collect();
+    let fake = contacts_with_cards(cards).await;
+    let (_core, account) = fake.sign_in().await;
+    account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    let rows = account.contacts().await.expect("the contacts");
+    let mut wrong = Vec::new();
+    for (n, (form, _, want)) in forms.iter().enumerate() {
+        let row = rows.iter().find(|row| row.name == format!("Person {n}")).expect("listed");
+        let read = account.read_contact(row.id).await.expect("read");
+        if read.card.picture.as_ref() != Some(want) || !read.problems.is_empty() {
+            wrong.push(format!("{form}: {:?} {:?}", read.card.picture, read.problems));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

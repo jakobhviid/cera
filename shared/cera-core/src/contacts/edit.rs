@@ -79,10 +79,18 @@ const SHOWN: [&str; 8] = ["FN", "EMAIL", "TEL", "ADR", "BDAY", "PHOTO", "ORG", "
 impl OpenAccount {
     /// Creates a contact and gives its ID, once it is in the store.
     pub async fn create_contact(&self, fields: &ContactFields) -> Result<u64, MailError> {
+        self.create_contact_with(fields, "").await
+    }
+
+    /// [`OpenAccount::create_contact`] with the properties of `card` (vCard lines) added as written: for `cera-dev`
+    /// to make a lab contact as another client writes one (a vCard 3 PHOTO, say), which Cera itself never writes.
+    #[doc(hidden)]
+    pub async fn create_contact_with(&self, fields: &ContactFields, card: &str) -> Result<u64, MailError> {
         check(fields)?;
         self.needs_the_line()?;
         let uid = format!("cera-{}", uuid());
-        let properties = written(vec![Property::text(None, "UID", &uid)], fields);
+        let mut properties = written(vec![Property::text(None, "UID", &uid)], fields);
+        properties.extend(vcard::parse(card));
         let cards = self.sealed(&properties).await?;
         let body = json!({ "Contacts": [{ "Cards": cards }], "Overwrite": 0, "Labels": 0 });
         let request = HttpReq::new(Method::POST, "/contacts/v4/contacts").body_json(body).map_err(sdk)?;
@@ -365,7 +373,7 @@ fn written(kept: Vec<Property>, fields: &ContactFields) -> Vec<Property> {
     }
     // The picture shown is the card's first; left as it was, every picture the card has stays as written.
     if let Some(picture) = &fields.picture {
-        let first = old_pictures.first().and_then(|old| url::Url::parse(&old.value).ok()).and_then(|url| ContactPicture::read(&url));
+        let first = ContactPicture::shown_of(&old_pictures);
         if first.as_ref() == Some(picture) {
             properties.extend(old_pictures);
         } else {
@@ -513,6 +521,21 @@ mod tests {
         let new = ContactPicture::Data { mime: "image/jpeg".to_owned(), data: vec![0xFF, 0xD8, 0xFF] };
         assert_eq!(lines(&written(kept.clone(), &with(Some(new)))), ["FN:Ada", "PHOTO;PREF=1:data:image/jpeg;base64,/9j/"]);
         assert_eq!(lines(&written(kept, &with(None))), ["FN:Ada"]);
+    }
+
+    /// A vCard 3 picture (another client's) left as it was stays as written; the one shown is the preferred one.
+    #[test]
+    fn a_vcard_3_picture_left_alone_stays_as_written() {
+        let kept = vcard::parse(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada\r\nPHOTO;PREF=2:https://example.com/ada.jpg\r\n\
+             PHOTO;ENCODING=b;TYPE=JPEG;PREF=1:/9j/4AEA\r\nEND:VCARD",
+        );
+        let shown = ContactPicture::Data { mime: "image/jpeg".to_owned(), data: vec![0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00] };
+        assert_eq!(ContactPicture::shown_of(&kept), Some(shown.clone()), "the preferred picture");
+        assert_eq!(
+            lines(&written(kept, &ContactFields { picture: Some(shown), ..fields(&[]) })),
+            ["FN:Ada", "PHOTO;PREF=2:https://example.com/ada.jpg", "PHOTO;ENCODING=b;TYPE=JPEG;PREF=1:/9j/4AEA"]
+        );
     }
 
     #[test]
