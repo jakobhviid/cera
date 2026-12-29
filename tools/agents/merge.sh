@@ -72,12 +72,27 @@ rebase_onto() {
 # clean tree that passed): a tree that passed already is green at once, and one that differs from a passed tree in
 # Markdown alone (develop moved by docs commits only) needs only the checks that read the docs, since no code, build
 # script or test reads a .md file.
+# Whether tree $2 differs from tree $1 in Markdown alone (or the merge train's own scripts, which no build reads), $1 having passed the gate: from the branch before its
+# rebase (develop moved by docs commits only), or from develop's newest passed tree (a branch of docs alone, a
+# design proposal, on develop's docs commits).
+md_only() {
+    grep -qx "$1" "$GREEN" && [ -z "$(git diff --name-only "$1" "$2" | grep -v -e '\.md$' -e '^tools/agents/')" ]
+}
+
+# The tree of develop's newest commit that passed the gate (develop's docs commits since then pass none).
+green_develop() {
+    local c t
+    for c in $(git rev-list --first-parent -n 30 develop); do
+        t=$(git rev-parse "$c^{tree}"); grep -qx "$t" "$GREEN" && { echo "$t"; return; }
+    done
+}
+
 gate_here() {
     local before=$1 after
     after=$(git rev-parse 'HEAD^{tree}')
     if [ -f "$GREEN" ] && grep -qx "$after" "$GREEN"; then
         echo "GATE-GREEN (this tree passed the gate already)"
-    elif [ -f "$GREEN" ] && grep -qx "$before" "$GREEN" && [ -z "$(git diff --name-only "$before" "$after" | grep -v '\.md$')" ]; then
+    elif [ -f "$GREEN" ] && { md_only "$before" "$after" || md_only "$(green_develop)" "$after"; }; then
         echo "GATING the docs only: the tree differs from a passed one in Markdown alone"
         python3 tools/parity-count.py --check >/dev/null && python3 tools/shortcuts-check.py --check || return 1
         echo "GATE-GREEN (docs only)"; echo "$after" >> "$GREEN"
