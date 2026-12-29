@@ -1036,7 +1036,7 @@ fn write_backup(data: &Path, book: &str, text: &str) -> std::io::Result<PathBuf>
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
     }
     let clean: String = book.chars().map(|c| if matches!(c, '/' | '\\' | ':') || c.is_control() { ' ' } else { c }).collect();
-    let clean = clean.trim().trim_start_matches('.');
+    let clean = clean.trim().trim_start_matches('.').trim_start();
     let clean = if clean.is_empty() { "Address Book" } else { clean };
     let when = jiff::Timestamp::now().strftime("%Y-%m-%d %H.%M.%S");
     let mut path = folder.join(format!("{clean} {when}.vcf"));
