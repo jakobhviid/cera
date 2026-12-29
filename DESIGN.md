@@ -761,7 +761,9 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   and hands it to the portal (GTK does the same for an event's or a contact's file list); built, not yet tried with
   another app on the lab VM. Not yet: Quick Look's Space on the Mac.
 - **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
-  style, the sun or moon; the conversation's menu, the keys and Go To run the same on the newest message.
+  style, the sun or moon, at the far end of the recipients' line, under the date with their right edge at the date's,
+  at every width (on GNOME a grid of the head's two lines, 2026-12-29: the "…" had floated left of the date's edge);
+  the conversation's menu, the keys and Go To run the same on the newest message.
   **Show Headers** (Ctrl+Shift+H) opens a dialog with the message's headers as Proton keeps them; **Show Original**
   (Ctrl+Alt+U) the headers, a blank line and the body as it was sent (HTML or text, uncleaned, no file fetched; the
   first megabyte, said when cut), each with **Copy**; both read the store and ask Proton nothing. **Save as File…**

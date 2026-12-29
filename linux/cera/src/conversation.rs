@@ -798,20 +798,15 @@ fn head(
             }
         });
     }
-    let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    who.append(&sender_button);
-    // The recipients' line also holds the message's buttons (the light or dark switch and the "…" menu), so the sender's
-    // line keeps its room (`message_tools`).
-    let second = gtk::Box::builder().build();
-    recipients.set_hexpand(true);
-    second.append(&recipients);
+    // The recipients' line has the message's buttons (the light or dark switch and the "…" menu) at its far end,
+    // under the date (`message_tools`), so the sender's line keeps its room.
+    let buttons = gtk::Box::builder().build();
     for button in tools.head_buttons(message) {
-        second.append(&button);
+        buttons.append(&button);
     }
-    who.append(&second);
-    let line = gtk::Box::builder().spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
-    line.append(&avatar);
-    line.append(&who);
+    // The date's corner: the account's name where several show, the marks (a dot while unread, a star while starred,
+    // each changing in place), then the date.
+    let corner = gtk::Box::builder().spacing(12).build();
     if let Some(name) = account_name {
         // An account is often named by its address, as long as the sender's: shortened like the sender's when the
         // pane is narrow, so the line never asks for more than the pane has (the date and the window's own buttons
@@ -819,20 +814,41 @@ fn head(
         let account = gtk::Label::builder().label(name.as_str()).ellipsize(gtk::pango::EllipsizeMode::Middle).tooltip_text(name.as_str()).build();
         account.add_css_class("dimmed");
         account.add_css_class("caption");
-        line.append(&account);
+        corner.append(&account);
     }
-    // The marks sit before the date: a dot while unread, a star while starred, each changing in place.
     let flags = gtk::Box::builder().spacing(6).valign(gtk::Align::Start).build();
     flags.append(&marks.unread);
     flags.append(&marks.starred);
-    line.append(&flags);
+    corner.append(&flags);
     let when = gtk::Label::new(Some(&when(message.time)));
     when.add_css_class("dimmed");
     when.add_css_class("numeric");
-    when.set_valign(gtk::Align::Start);
-    line.append(&when);
+    corner.append(&when);
+    let line = lay_out_head(&avatar, &sender_button, &recipients, &corner, &buttons);
     line.update_property(&[gtk::accessible::Property::Label(&format!("From {name}, {}", when.label()))]);
     line.upcast()
+}
+
+/// The head's grid: the avatar beside two lines, the sender with the date's `corner` at its far end, and the
+/// `recipients` with the message's `buttons` at its far end, so the buttons sit under the date, their right edge at the
+/// date's, at every width (DESIGN.md, "The conversation": the "…" floated left of the date's edge while it ended the
+/// recipients' column, seen 2026-12-29).
+fn lay_out_head(avatar: &impl IsA<gtk::Widget>, sender: &impl IsA<gtk::Widget>, recipients: &impl IsA<gtk::Widget>, corner: &impl IsA<gtk::Widget>, buttons: &impl IsA<gtk::Widget>) -> gtk::Grid {
+    let grid = gtk::Grid::builder().column_spacing(12).row_spacing(2).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
+    avatar.set_valign(gtk::Align::Start);
+    grid.attach(avatar, 0, 0, 1, 2);
+    sender.set_hexpand(true);
+    grid.attach(sender, 1, 0, 1, 1);
+    recipients.set_hexpand(true);
+    recipients.set_valign(gtk::Align::Center);
+    grid.attach(recipients, 1, 1, 1, 1);
+    corner.set_halign(gtk::Align::End);
+    corner.set_valign(gtk::Align::Start);
+    grid.attach(corner, 2, 0, 1, 1);
+    buttons.set_halign(gtk::Align::End);
+    buttons.set_valign(gtk::Align::Center);
+    grid.attach(buttons, 2, 1, 1, 1);
+    grid
 }
 
 /// How many recipients a head names before "and N more".
@@ -1397,6 +1413,45 @@ mod tests {
 
     fn plain(id: u64) -> Card {
         plain_from(row(id))
+    }
+
+    /// The message head's "…" sits under the date, its right edge at the date's, whether the pane is narrow or wide,
+    /// the sender's line long or short (seen 2026-12-29: it ended the recipients' column, left of the date).
+    #[test]
+    fn the_heads_menu_sits_under_the_date_at_its_right_edge() {
+        crate::gtk_test::run("the_heads_menu_sits_under_the_date_at_its_right_edge", || {
+            for width in [360, 480, 700, 1000, 1400] {
+                for sender in ["Jakob Hviid, PhD jakob@example.org", "A"] {
+                    let avatar = adw::Avatar::new(40, Some("Jakob Hviid"), true);
+                    let sender = gtk::Label::builder().label(sender).ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).build();
+                    let recipients = gtk::Label::builder().label("to Jakob Hviid, PhD").ellipsize(gtk::pango::EllipsizeMode::End).xalign(0.0).build();
+                    let corner = gtk::Box::builder().spacing(12).build();
+                    let when = gtk::Label::new(Some("27 Nov, 17:51"));
+                    corner.append(&when);
+                    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                    let menu = gtk::MenuButton::builder().icon_name("view-more-symbolic").build();
+                    menu.add_css_class("flat");
+                    menu.add_css_class("circular");
+                    buttons.append(&menu);
+                    let head = lay_out_head(&avatar, &sender, &recipients, &corner, &buttons);
+                    let window = gtk::Window::builder().default_width(width).default_height(200).child(&head).build();
+                    window.present();
+                    let context = gtk::glib::MainContext::default();
+                    let until = std::time::Instant::now() + std::time::Duration::from_millis(150);
+                    while std::time::Instant::now() < until {
+                        context.iteration(false);
+                    }
+                    let date = when.compute_bounds(&head).expect("the date is laid out");
+                    let more = menu.compute_bounds(&head).expect("the menu is laid out");
+                    let right = |bounds: &gtk::graphene::Rect| bounds.x() + bounds.width();
+                    assert!((right(&date) - right(&more)).abs() < 1.0, "{width}: the menu ends at {} and the date at {}", right(&more), right(&date));
+                    assert!(more.y() >= date.y() + date.height() - 1.0, "{width}: the menu is under the date");
+                    let edge = head.width() as f32;
+                    assert!((right(&date) - edge).abs() < 1.0, "{width}: the date ends at the head's edge ({} of {edge})", right(&date));
+                    window.close();
+                }
+            }
+        });
     }
 
     fn children(column: &gtk::Box) -> Vec<gtk::Widget> {
