@@ -1016,10 +1016,12 @@ fn head(
     let address = gtk::Label::builder().label(message.from.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     address.add_css_class("dimmed");
     {
-        let (address, given, from, user_id) = (address.clone(), message.from_name.clone(), message.from.clone(), user_id.clone());
+        let (address, avatar, given, from, user_id) = (address.clone(), avatar.clone(), message.from_name.clone(), message.from.clone(), user_id.clone());
         crate::card_names::follow(&sender, move |sender, names| {
             let shown = names.name(Some(&user_id), &given, &from);
-            sender.set_label(if shown.is_empty() { &from } else { &shown });
+            let name = if shown.is_empty() { &from } else { &shown };
+            sender.set_label(name);
+            crate::pictures::rename(&avatar, name);
             address.set_visible(!shown.is_empty());
         });
     }

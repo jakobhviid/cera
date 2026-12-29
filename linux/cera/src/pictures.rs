@@ -219,6 +219,14 @@ pub fn initials(overlay: &gtk::Overlay, name: &str) {
     mark.set_visible(false);
 }
 
+/// Names the person in `overlay` anew (a card renamed): the initials and the colour drawn from the name, the picture
+/// shown kept.
+pub fn rename(overlay: &gtk::Overlay, name: &str) {
+    if let Some((avatar, _)) = parts(overlay) {
+        avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
+    }
+}
+
 /// Shows `row`'s sender in `overlay`: `name`'s initials at once, the picture when the core gives one. `then` is told
 /// what was shown, for a window to say a lookalike's warning beside it.
 pub fn show(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow, name: &str, then: impl Fn(&Shown) + 'static) {

@@ -81,11 +81,16 @@ pub fn button_in(
     child: &impl IsA<gtk::Widget>,
 ) -> gtk::Button {
     let button = gtk::Button::builder().child(child).css_classes(["flat", "person"]).valign(gtk::Align::Center).build();
-    // By the card's name where the address is on one (`cera_core::card_names`).
-    let shown = crate::card_names::get().name(user_id, name, address);
-    let who = if shown.is_empty() || shown == address { address.to_owned() } else { format!("{shown}, {address}") };
-    button.set_tooltip_text(Some(&format!("Actions for {who}")));
-    button.update_property(&[gtk::accessible::Property::Label(&format!("Actions for {who}"))]);
+    // By the card's name where the address is on one (`cera_core::card_names`), following a card renamed.
+    {
+        let (user_id, name, address) = (user_id.map(str::to_owned), name.to_owned(), address.to_owned());
+        crate::card_names::follow(&button, move |button, names| {
+            let shown = names.name(user_id.as_deref(), &name, &address);
+            let who = if shown.is_empty() || shown == address { address.clone() } else { format!("{shown}, {address}") };
+            button.set_tooltip_text(Some(&format!("Actions for {who}")));
+            button.update_property(&[gtk::accessible::Property::Label(&format!("Actions for {who}"))]);
+        });
+    }
     let person = Rc::new(Person {
         name: name.to_owned(),
         address: address.to_owned(),
@@ -404,6 +409,24 @@ mod tests {
                 context.iteration(false);
             }
             window.close();
+        });
+    }
+
+    /// A name's button says whom it is for by the card's name, and again when the card is renamed (a head built before
+    /// the names were first read is named once they are).
+    #[test]
+    fn a_names_button_follows_the_card() {
+        crate::gtk_test::run("a_names_button_follows_the_card", || {
+            use cera_core::card_names::CardNames;
+            let card = |name: &str| cera_core::contacts::ContactRow { id: 1, name: name.to_owned(), emails: vec!["anna@example.com".to_owned()] };
+            crate::card_names::set_for_test(CardNames::default());
+            let host = Host::elsewhere(Vec::new, |_| {});
+            let button = button_in(&host, Some("u"), None, "Anna B.", "anna@example.com", &gtk::Label::new(Some("Anna")));
+            assert_eq!(button.tooltip_text().as_deref(), Some("Actions for Anna B., anna@example.com"));
+            crate::card_names::set_for_test(CardNames::of([("u".to_owned(), vec![card("Dr. Anna Berg")])]));
+            assert_eq!(button.tooltip_text().as_deref(), Some("Actions for Dr. Anna Berg, anna@example.com"));
+            crate::card_names::set_for_test(CardNames::default());
+            assert_eq!(button.tooltip_text().as_deref(), Some("Actions for Anna B., anna@example.com"));
         });
     }
 
