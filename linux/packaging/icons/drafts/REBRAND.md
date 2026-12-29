@@ -68,7 +68,10 @@ redesign.
 
 Flatpak impact: none beyond the files' names; App Icon stays hidden in the Flatpak, which shows Ivory.
 
-## Open, for the maintainer (one at a time)
+## Decided since
 
-- **Whether the Mac keeps a day and a night drawing.** Suggested: Ivory in the light appearance and Ink in the dark,
-  the seal red in both.
+- **Dark mode keeps Ivory as the default** (the maintainer, 2026-12-29: "on dark mode, we still use the ivory version
+  there as default, the user can change it as wanted"), on Linux and on the Mac: no day and night drawing by default;
+  Ink is a choice under App Icon.
+- **Released as 2.0.0** with the fixes of the same days, as the rebrand is a new identity (the maintainer,
+  2026-12-29).
