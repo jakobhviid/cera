@@ -250,7 +250,8 @@ beside the inbox, and each can be its platform's own app.
 
 One small menu for a glance and for reaching the windows with none open: the next event with Join, waiting
 invitations, unread count, New Message, New Event, New Contact, the three windows, an account that must sign in
-again, Settings or Preferences, Quit. Details under "The tray and the menu bar item" below.
+again, Settings or Preferences, Quit. Details under "The tray and the menu bar item" below, where a redesign (6I:
+alerts, then the newest unread mail, the next meeting, today; a red dot on the icon) waits for the maintainer.
 
 ### How the windows link
 
@@ -1929,6 +1930,57 @@ Berg, 28 December 2026 (Message-ID: <…>). The line is plain text the person ma
 
 A menu, not a popover (the family's decision: it answers the keyboard and screen readers as menus do), on by default.
 Neither the tray nor the menu bar item is a drop target: neither protocol has drops.
+- **The redesign (package 6I, proposed 2026-12-29, waiting for the maintainer's word; the bullets below it are what is
+  built).** The maintainer's brief (2026-12-28): one click shows what matters, never a click, then a submenu, then a
+  window; new mail seen on the icon itself; the tray's jobs are unread mail, the next meeting to join, today's agenda
+  and alerts. A StatusNotifierItem gives GNOME and Plasma a menu and nothing else, so the design is the menu's rows.
+  Mock: `review/cera/tray-6i-proposal.png`.
+  - **One click on the icon opens the menu** (GNOME with the AppIndicator extension, Plasma), flat as now: no row has a
+    submenu, and every row does its one thing on one click. A double click (GNOME) or a middle click (Plasma) shows the
+    Mail window.
+  - **The icon, in four states, the most pressing shown:** plain (the envelope); **new mail**, a red dot at the top
+    right; **sign in again**, an amber disc with an exclamation mark at the bottom right (the item says it needs
+    attention); **offline**, the whole icon faded. The dot and the disc are coloured **in the symbolic icon too**: they
+    carry GNOME's `error` and `warning` classes and Plasma's `ColorScheme-NegativeText` and `NeutralText`, so the bar
+    draws the envelope in its own colour and the badge in the desktop's own red or amber, as GNOME's lock icon has its
+    amber. Today the dot is the bar's colour and hard to tell from the plain icon at 16 pixels; red is the one thing a
+    glance needs. Colour Icon keeps its red dot and amber disc. **No number on the icon:** at 16 pixels (GNOME's bar) to
+    22 (Plasma's) two digits are not readable, and the menu's first mail row and the tooltip say the count. The dot
+    still means unread mail that notifies, by Unread Count (Inbox Only, All Unread, None), unchanged.
+  - **The menu, top to bottom** (a group shows only when it has something; a separator between groups):
+    1. **Alerts:** "Jane Doe Must Sign In Again…" for each such account (that account's sign-in page), with the warning
+       icon on the row; while Proton cannot be reached, a grey "Offline: Cera cannot reach Proton", saying why the icon
+       is faded. First, since they are rare and the icon's badge points at them before the dot.
+    2. **Mail:** "Inbox: 12 Unread" (the Inbox in the Mail window; "Inbox" with none), then **the three newest unread
+       messages of the Inbox**, newest first over every open account, as "Anna Berg: Re: Budget for Q1" (the sender's
+       name, else the address; the subject; cut with an ellipsis at 48 characters), with the account's label after a
+       "·" when two or more are open. One click opens that message in the Mail window, as its notification's click does.
+    3. **The next meeting:** the next timed event of today, "Design review, 14:00 to 15:00, in 8 min" (its Open: the
+       Calendar window at the event with its popover), and under it "Join Meeting" with a camera icon, from ten minutes
+       before until it ends (the link, in the browser). As built.
+    4. **Today's agenda:** the rest of today (three at most, timed then all-day, each its Open), "Tomorrow: 2 events"
+       (Calendar at tomorrow), "Invitations (2)…" (moved here from the mail group: they are the calendar's), and,
+       dimmed, "Not updated since 14:05" while the poll is held back. As built otherwise.
+    5. **New Message, New Event.**
+    6. **Mail, Calendar, Contacts.**
+    7. **Preferences…, Quit Cera.**
+  - **Several accounts:** one icon for all of them; the dot is any account's unread mail that notifies; the Inbox row
+    sums them; the message rows and the events are merged by time, a message row naming its account when two or more
+    are open; a sign-in row for each account that needs one.
+  - **Left out:** a number on the icon (above); a submenu of any kind, per account included; **New Contact** (made
+    rarely, and Contacts and Go To have it; the desktop file's action stays); Mark All as Read and other changes to mail
+    from a menu that shows three messages of many; the next event's title in the bar (GNOME's tray shows icons only,
+    as before).
+  - **What changes from today, and why:** the dot is red and the sign-in disc amber in the symbolic icon (seen at a
+    glance); the newest unread messages are rows that open them (the click the dot invites shows who wrote); the
+    order is alerts, mail, meeting, agenda, rather than agenda first and the sign-in rows near the foot (the brief's
+    jobs, the rare and pressing first); Invitations moves to the agenda; an offline line explains the faded icon; New
+    Contact leaves; a middle click on Plasma shows Mail.
+  - **What it reads:** the store alone, as now. The message rows are one new read of the SDK's store (the Inbox's
+    newest unread messages it holds, no request), with a request-budget test in `tests/core/guard.rs`; the list's own
+    count stays Proton's place count, so a store holding fewer pages still says the right number. The words are the
+    core's (`cera_core::tray`), so the Mac's menu bar item takes the same rows later. **Flatpak impact:** none (the same
+    icon names, redrawn; no new portal or bus name).
 - **Icon:** Cera's symbolic icon, the envelope with its seal ("The icon"), in the bar's colour; a dot for unread
   mail that notifies; a sign-in badge while an
   account must sign in again; faded while Proton cannot be reached.
