@@ -884,13 +884,37 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   Proton addresses, or is the account's own sent mail) and that Proton has not flagged. It tries the contact's photo
   (from the store only: the card's own or the one it names on the web as the contacts' fill kept it, "Contacts"), then
   Proton's logo
-  (`image_for_sender`, which keeps the logo itself and honours "hide sender images"), then Cera's registry (empty for
+  (`image_for_sender`, which keeps the logo itself and honours "hide sender images"), then the sender's own picture
+  from Gravatar and Libravatar when the person turned them on (below), then Cera's registry (empty for
   now), then the domain's website icon, fetched through Proton's image proxy (`/core/v4/images`) only for a domain
   the person knows. Whether they know one comes from the contacts and two searches per domain (sent mail to it, and
   earlier mail from it), asked again at most daily while the answer is no. The caches sit under the cache folder:
   `sender-icons/` (a month, absences too) and `senders/<hash of the account>/known.json`. A look-up asks Proton at most
   twice at once, and one domain only once at a time. The window keeps what it drew for the process; "no picture" is
   asked again after ten minutes, in case Cera was offline.
+- **Pictures from Gravatar and Libravatar** (`cera_core::avatars`, DESIGN.md, "Sender pictures", 3) are off until the
+  person turns them on (Cera's own setting, `senderAvatars` in `settings.json`; the platform tells the core with
+  `Avatars::set_on`). What is sent: the SHA-256 of the sender's address, trimmed and lowercased, to
+  `https://seccdn.libravatar.org/avatar/HASH?s=192&d=404`, from the person's computer, with no cookie, no referrer and
+  the user agent "Cera". Libravatar takes SHA-256 (and MD5) and, for an address it has no picture of, asks Gravatar
+  itself through its own `/gravatarproxy/` on the same host before honouring `d=404` (seen 2026-12-29: a 302 to
+  `/gravatarproxy/HASH`, then a 404), so one request asks both services and Gravatar sees only Libravatar; a
+  redirect is followed on that host alone. Its federation (a domain's `_avatars-sec._tcp` SRV record naming the
+  domain's own server, wiki.libravatar.org/api) is not followed: the sender's server would learn who received its
+  mail and from where. Gravatar's profiles (job title, company) are not used: its REST API wants a key, and its
+  unauthenticated legacy access is discouraged (docs.gravatar.com/rest/authentication). **The fetch is its own step**
+  (`OpenAccount::fill_sender_avatars`), run by the platform a while after start, every 20 minutes after, and when
+  the switch is turned on, never on a metered connection: it reads the store's newest 400 messages, takes each sender
+  the rules give a picture (checked, not spam or phishing, not at one of Proton's domains, known by what this
+  computer keeps alone, so it never asks Proton anything) and asks for at most 30 addresses not kept, one at a time,
+  two seconds apart, one fill at a time across the accounts. The answer, a picture (at most 512 KB, PNG, JPEG, GIF or
+  WebP) or "none" for a 404, is kept in `sender-avatars/HASH.img` under the cache folder for a month, shared by the
+  accounts; anything else (offline, a 5xx, a 429) stops the fill and keeps nothing. A row reads only what is kept;
+  once a fill kept a picture, the window draws the avatars it shows again in place (`pictures::refresh`). Turning the
+  switch off stops the fill before its next request and removes the folder, an answer arriving meanwhile not kept.
+  These requests are not Proton's, so the request guard does not count them; `tests/core/avatars.rs` holds them to
+  one per address, none with the switch off, none for an unchecked, spam, Proton or new sender, and none for a row.
+  Flatpak: network only, which the app has already; the folder is in the app's own cache.
 - **A lookalike is judged from the store alone** (`cera_core::senders::lookalike`, DESIGN.md, "Sender pictures",
   rule 3; the reasons in `docs/design/review-lookalikes.md`): a pure function of the domain and the person's known
   domains (contacts' organisations, domains found known, those with Proton's logo), never a list of popular sites, so

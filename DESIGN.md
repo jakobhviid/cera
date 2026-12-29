@@ -562,10 +562,17 @@ first of these that the rules below allow:
    window, "Pictures on the web", maintainer, 2026-12-29).
 2. **Proton's logo** (its logo service, BIMI among its sources), with a **verified mark** on the avatar's corner: the
    one picture Proton vouches for.
-3. **Cera's registry**, a curated set shipped with the app, keyed by domain: prepared, empty until it is built (after
+3. **The sender's own picture from Gravatar and Libravatar**, strictly opt-in (the maintainer's decision,
+   2026-12-29): Preferences, Privacy and Security, Sender Pictures, "Pictures From Gravatar and Libravatar", off until
+   turned on, its subtitle saying the cost: "A sender's own picture, where they keep one. Cera sends a hash of each
+   sender's address to Libravatar, which asks Gravatar too, so the service can tell whom you correspond with." Never
+   for an address at one of Proton's own domains (proton.me, pm.me, protonmail.com and the like, and Proton's
+   aliases), where none is kept. No other service that finds pictures or profiles of people, in any form (the
+   maintainer, 2026-12-29).
+4. **Cera's registry**, a curated set shipped with the app, keyed by domain: prepared, empty until it is built (after
    the basics).
-4. **The domain's website icon**, so small companies one knows have theirs too.
-5. **Initials**, in libadwaita's colours. One rule for every avatar (the list, a message's head, Contacts, the
+5. **The domain's website icon**, so small companies one knows have theirs too.
+6. **Initials**, in libadwaita's colours. One rule for every avatar (the list, a message's head, Contacts, the
    sidebar's accounts; `cera_core::initials`): the first letter of the name's first word and of its last, after what
    is in brackets, a title before the name ("Dr.") and the degrees and suffixes after it ("Jakob Hviid, PhD", "John
    Smith Jr.") are left out, so "Jakob Hviid, PhD" is JH in the head as in the list (maintainer's report,
@@ -578,9 +585,13 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
 1. **Authenticated or nothing.** Any picture but initials needs the message to have passed its domain's DMARC check
    (or to be Proton-to-Proton mail, or the account's own sent mail, which Proton marks sent and no one outside can),
    and Proton not to have marked it phishing or spam.
-2. **Website icons and the registry only for domains one knows:** someone at the domain is a contact, one has
-   written to it, or it mailed one earlier (outside Spam). A company's first message shows initials, its later ones
-   its icon. A new domain never gets a picture, however good the icon it copied.
+2. **Website icons, the registry and pictures from Gravatar and Libravatar only for senders one knows:** someone at
+   the domain is a contact, one has written to it, or it mailed one earlier (outside Spam). A company's first message
+   shows initials, its later ones its icon. A new domain never gets a picture, however good the icon it copied. A
+   picture from Gravatar or Libravatar is whatever the address's holder chose, so at a shared mail provider (rule 5),
+   whose domain says nothing, the address itself must be one one knows: a contact has it, one wrote to it, or it
+   mailed one earlier with its check passed, outside Spam, as this computer holds that mail. A first message from a
+   Gmail address shows initials, its later ones the sender's picture.
 3. **A lookalike gets a warning, never a picture:** a domain one does not know that passes itself off as one one
    knows or one with a verified logo. It is held against those alone, never a list of popular sites, by four tests
    taken from prior work (Chromium's lookalike checks, Unicode's UTS #39, dnstwist's permutations, the studies of
@@ -601,10 +612,12 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
    "Its name differs by a single character.", "It adds “login” to the name." or "Its address is at evil.net, with
    paypal.com written in front." (Maintainer asked for a robust check, 2026-12-27, after `domain-name.com` was taken
    for `name.com`.)
-4. **Only the verified logo is marked.** Website icons, registry icons and contact photos show plainly. The lock and
+4. **Only the verified logo is marked.** Website icons, registry icons, pictures from Gravatar and Libravatar and
+   contact photos show plainly. The lock and
    Proton's verdict stay the trust signals; the picture never replaces the address.
 5. **Shared mail providers never give a domain icon** (gmail.com, outlook.com, proton.me and the like): their
-   senders are millions of people.
+   senders are millions of people. A sender's own picture from Gravatar and Libravatar is the address's, not the
+   domain's, and may show (rule 2).
 6. **The display name counts for nothing.** "PayPal <x@random.com>" is judged by random.com alone.
 7. **A domain is its organisation:** `mail.shop.dk` is `shop.dk`, by the public list of domain suffixes (so
    `amazon.co.uk` is one).
@@ -623,8 +636,15 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
 
 Fetching: through Proton's image proxy, never from the person's computer, so no sender learns who read its mail or
 from where; when a row first shows, kept for a month, and its absence kept as well, so a domain is asked about at
-most once a month. Proton's "hide sender images" setting (Show Sender Images in Reading) turns off every picture
-but contact photos, at once, Proton's logos included. Whether one
+most once a month. Pictures from Gravatar and Libravatar are the one exception, asked from the person's computer once
+they turn them on, and only of Libravatar's own server (`seccdn.libravatar.org`), which answers from Gravatar
+itself where it has none, so Gravatar never sees the computer; never of a server the sender's domain names for
+itself (Libravatar's federation), which would be the sender learning who received its mail. Asked by their own step,
+never when a row shows: a few at a time in the background, two seconds apart, for the senders of the newest mail on
+this computer that the rules give one, once per address, the answer (a picture, or none) kept for a month; turning
+the switch off stops all asking and removes what was fetched (`cera_core::avatars`). Proton's "hide sender images"
+setting (Show Sender Images in Reading) turns off every picture but contact photos, at once, Proton's logos and
+pictures from Gravatar and Libravatar included. Whether one
 knows a domain is answered from the contacts and two small questions to Proton per domain (its earliest message to
 one, and whether one wrote to it), kept on this computer and asked again at most daily while the answer is no. All
 of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself").
@@ -2561,7 +2581,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
-| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |

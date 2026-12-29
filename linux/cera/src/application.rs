@@ -834,6 +834,7 @@ fn open_into_mail(window: MailWindow, held: Rc<Held>) {
                 crate::search_provider::start(&model);
                 crate::mcp::start(&model);
                 crate::content_search::fill(&model);
+                crate::avatars::fill(&model);
                 crate::states::learn_auto_replies(&model);
             });
             held.model.replace(Some(Rc::clone(&model)));
@@ -846,6 +847,8 @@ fn open_into_mail(window: MailWindow, held: Rc<Held>) {
             crate::mcp::start(&model);
             // The content index's fill, for each account with Search Message Content on, after the first looks.
             crate::content_search::start(&model);
+            // Pictures from Gravatar and Libravatar, if turned on: asked after the first looks, then now and then.
+            crate::avatars::start(&model);
             // What Go To from anywhere searches, read from the store for its first opening.
             crate::go_to_window::warm(&model);
             let calendar = held.calendar.borrow().clone();

@@ -82,6 +82,8 @@ pub struct OpenAccount {
     context: Arc<MailUserContext>,
     paths: Paths,
     senders: crate::senders::Senders,
+    /// Pictures from Gravatar and Libravatar, the core's one for every account (`avatars`).
+    pub(crate) avatars: Arc<crate::avatars::Avatars>,
     /// Held while one of the account's settings at Proton changes (`settings::set_proton`): one at a time.
     settings_lock: tokio::sync::Mutex<()>,
     /// What the account's calendars are, kept a while (`calendar`), and one lock per calendar held while its ranges
@@ -260,6 +262,8 @@ pub struct Core {
     guard: Arc<crate::guard::Guard>,
     /// The pace of every account's content-search fill (`content_search`).
     content: Arc<crate::content_search::ContentPace>,
+    /// Pictures from Gravatar and Libravatar, off until the person turns them on, one for every account (`avatars`).
+    avatars: Arc<crate::avatars::Avatars>,
 }
 
 impl Drop for Core {
@@ -431,7 +435,8 @@ impl Core {
         .map_err(|error| CoreError::Sdk(error.to_string()))?;
         // Before any account opens, so every account's session asks it (ARCHITECTURE.md, "The request guard").
         mail.core_context().set_request_guard(Arc::clone(&guard) as Arc<dyn mail_api_session::session::RequestGuard>);
-        Ok(Self { mail, paths: paths.clone(), guard, content })
+        let avatars = Arc::new(crate::avatars::Avatars::new(&paths.cache));
+        Ok(Self { mail, paths: paths.clone(), guard, content, avatars })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
@@ -480,6 +485,12 @@ impl Core {
     /// holds the fills back (a metered connection, Power Saver).
     pub fn content_pace(&self) -> &Arc<crate::content_search::ContentPace> {
         &self.content
+    }
+
+    /// Pictures from Gravatar and Libravatar (`avatars`): the platform turns them on or off as Preferences says, and
+    /// starts each account's fill ([`OpenAccount::fill_sender_avatars`]).
+    pub fn avatars(&self) -> &Arc<crate::avatars::Avatars> {
+        &self.avatars
     }
 
     fn config(&self) -> &EventPollConfigService {
@@ -545,6 +556,7 @@ impl Core {
             context,
             paths: self.paths.clone(),
             senders: Default::default(),
+            avatars: Arc::clone(&self.avatars),
             settings_lock: tokio::sync::Mutex::new(()),
             calendar_list: Default::default(),
             range_locks: Default::default(),

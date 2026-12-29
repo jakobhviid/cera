@@ -27,6 +27,8 @@ core built on Proton's own Rust SDK, for several accounts. Betas between release
 - Write, reply, forward and save drafts; schedule or undo sending.
 - Attach files, protect recipients with a password, or set expiration.
 - Zoom a message's text, and get warned about lookalike senders and misleading links.
+- See who wrote at a glance: contacts' photos, Proton's verified logos, the website icons of senders you know, and,
+  only if you turn it on, senders' own pictures from Gravatar and Libravatar.
 
 **Calendar**
 - See your calendars by Day, Week, Month or Year, with week numbers if you like.

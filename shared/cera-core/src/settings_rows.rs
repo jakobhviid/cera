@@ -171,6 +171,7 @@ setting_ids! {
     AiAgents = "ai-agents",
     ForgetGoTo = "forget-go-to",
     SearchContent = "search-content",
+    SenderAvatars = "sender-avatars",
     WeekNumbers = "week-numbers",
     CalendarsOnEveryDevice = "calendars-on-every-device",
     ShowDeclined = "show-declined",
@@ -221,6 +222,7 @@ pub const LINKS: &str = "Links";
 pub const PROTON: &str = "Proton";
 pub const GO_TO: &str = "Go To";
 pub const MESSAGE_CONTENT: &str = "Message Content";
+pub const SENDER_PICTURES: &str = "Sender Pictures";
 pub const UPDATES: &str = "Updates";
 pub const VIEW: &str = "View";
 pub const CALENDARS: &str = "Calendars";
@@ -321,7 +323,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::Conversations, Page::Mail, READING, "Group Messages into Conversations", Owner::Proton)
     },
     SettingRow {
-        meaning: "Logos and website icons of senders checked as genuine; contacts' photos always show",
+        meaning: "Logos, website icons and pictures from Gravatar and Libravatar of senders checked as genuine; contacts' photos always show",
         keywords: "avatars, logos, pictures",
         ..row(SettingId::SenderImages, Page::Mail, READING, "Show Sender Images", Owner::Proton)
     },
@@ -493,6 +495,13 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "body, full text, index",
         platforms: LINUX,
         ..row(SettingId::SearchContent, Page::Privacy, MESSAGE_CONTENT, "Search Message Content", Owner::Cera)
+    },
+    SettingRow {
+        // Off until turned on (the maintainer's decision, 2026-12-29), its cost said plainly (`crate::avatars`).
+        meaning: "A sender's own picture, where they keep one. Cera sends a hash of each sender's address to Libravatar, which asks Gravatar too, so the service can tell whom you correspond with",
+        keywords: "profile photos, portraits, faces",
+        platforms: LINUX,
+        ..row(SettingId::SenderAvatars, Page::Privacy, SENDER_PICTURES, "Pictures From Gravatar and Libravatar", Owner::Cera)
     },
     SettingRow {
         meaning: "The window Cera opens when you start it and no window was open when it last quit; the windows that were open come back first, a start at login opens none, and starting it again raises the window last used",

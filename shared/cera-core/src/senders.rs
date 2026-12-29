@@ -1,7 +1,8 @@
 //! Sender pictures (DESIGN.md, "Sender pictures"): the picture a row or a message shows for who sent it, the first
-//! the rules allow of the contact's photo, Proton's logo (verified), Cera's registry, the domain's website icon and
-//! the initials. A picture never vouches for an identity nobody checked: any picture needs the message to have passed
-//! its domain's check, and a website or registry icon needs a domain the person knows.
+//! the rules allow of the contact's photo, Proton's logo (verified), the sender's own picture from Gravatar and
+//! Libravatar (opt-in, `crate::avatars`), Cera's registry, the domain's website icon and the initials. A picture
+//! never vouches for an identity nobody checked: any picture needs the message to have passed its domain's check, and
+//! any but the contact's photo and Proton's logo a sender the person knows.
 //!
 //! Everything kept here is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself"): website
 //! icons, and the absence of one, for a month; whether the person knows a domain, asked again at most daily while the
@@ -86,6 +87,8 @@ pub enum Source {
     Contact,
     /// Proton's logo for the sender: the one picture Proton vouches for, shown with a verified mark.
     Certified,
+    /// The sender's own picture from Gravatar and Libravatar, when the person turned them on (`crate::avatars`).
+    Avatar,
     /// Cera's own registry of icons, keyed by domain.
     Registry,
     /// The sender's domain's website icon.
@@ -661,10 +664,15 @@ impl OpenAccount {
             return Ok(SenderPicture { image: Some(logo), source: Source::Certified, lookalike: None });
         }
         if shared(&org) {
-            return Ok(SenderPicture::INITIALS);
+            // 3. At a shared provider, only the sender's own picture, for an address one knows.
+            return Ok(match self.kept_avatar(message, &address, &org, false).await {
+                Some(picture) => SenderPicture { image: Some(picture), source: Source::Avatar, lookalike: None },
+                None => SenderPicture::INITIALS,
+            });
         }
 
-        // 3 and 4. A known domain's registry or website icon; an unknown one's warning, if it passes for another.
+        // 3, 4 and 5. A known domain's sender's own picture, registry or website icon; an unknown one's warning, if it
+        // passes for another.
         let lock = {
             let mut domains = self.senders().domains.lock().expect("the domain locks");
             Arc::clone(domains.entry(org.clone()).or_default())
@@ -674,6 +682,9 @@ impl OpenAccount {
             let against = self.lookalike_targets().await;
             let lookalike = lookalike(&domain, against.iter().map(String::as_str));
             return Ok(SenderPicture { lookalike, ..SenderPicture::INITIALS });
+        }
+        if let Some(picture) = self.kept_avatar(message, &address, &org, true).await {
+            return Ok(SenderPicture { image: Some(picture), source: Source::Avatar, lookalike: None });
         }
         if let Some(icon) = registry(&org, dark) {
             return Ok(SenderPicture { image: Some(icon), source: Source::Registry, lookalike: None });
@@ -706,6 +717,18 @@ impl OpenAccount {
         let view = ContactsView { addresses: addresses.clone(), orgs: orgs.clone() };
         self.senders().contacts.lock().expect("the contacts").replace(Contacts { read: Instant::now(), addresses, orgs });
         view
+    }
+
+    /// Whether a contact has `address` (lowercase): no request.
+    pub(crate) async fn contacts_have(&self, address: &str) -> bool {
+        self.contacts_now().await.addresses.contains_key(address)
+    }
+
+    /// Whether the person knows the organisation `org` by what this computer keeps alone (a contact is at it, or Proton
+    /// said so before): never a question to Proton, for a fill in the background.
+    pub(crate) async fn domain_known_here(&self, org: &str) -> bool {
+        self.contacts_now().await.orgs.contains(org)
+            || self.read_known(|known| known.domains.get(org).is_some_and(|asked| asked.known))
     }
 
     /// Contact `id`'s photo as the store keeps it (its card's own, or the one on the web its card names, which the

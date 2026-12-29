@@ -74,6 +74,9 @@ http-body-util = { workspace = true }
 quick-xml = { workspace = true }
 subtle = { workspace = true }
 percent-encoding = { workspace = true }
+# Pictures from Gravatar and Libravatar (`avatars`), asked of Libravatar from this computer when the person turns them
+# on; the SDK builds the same client already (rustls, no default features).
+reqwest = { workspace = true }
 
 # Linux: SQLCipher on an OpenSSL built from source (openssl-src) and linked into the binary, so it needs no libcrypto
 # of the system's: Fedora 45 has OpenSSL 4 and no libcrypto.so.3 (ARCHITECTURE.md, "Linux"). The Mac keeps CommonCrypto.

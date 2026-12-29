@@ -5,6 +5,7 @@ mod again;
 mod application;
 mod areas;
 mod attachments;
+mod avatars;
 mod background;
 mod body_view;
 mod calendar;

@@ -14,6 +14,7 @@ pub mod account_pages;
 pub mod actions;
 pub mod agents;
 pub mod api;
+pub mod avatars;
 pub mod app_icon;
 pub mod backgrounds;
 pub mod bodies;

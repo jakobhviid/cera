@@ -5,6 +5,7 @@ mod common;
 
 mod accounts;
 mod attachments;
+mod avatars;
 mod actions;
 mod bodies;
 mod booking;

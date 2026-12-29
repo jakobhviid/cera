@@ -395,6 +395,11 @@ pub struct Preferences {
     /// apart, by account (`crate::mcp::accounts`).
     #[serde(default)]
     pub ai_agents: bool,
+    /// Pictures from Gravatar and Libravatar (Preferences, Privacy and Security): off until the person turns them on
+    /// (the maintainer's decision, 2026-12-29), since it sends a hash of each sender's address to Libravatar
+    /// (`crate::avatars`).
+    #[serde(default)]
+    pub sender_avatars: bool,
 }
 
 const fn on() -> bool {
@@ -440,6 +445,7 @@ impl Default for Preferences {
             seal_wax: Wax::default(),
             app_icon_frame: Frame::default(),
             ai_agents: false,
+            sender_avatars: false,
         }
     }
 }
@@ -487,6 +493,7 @@ impl Preferences {
             seal_wax: field(&kept, "sealWax", defaults.seal_wax),
             app_icon_frame: field(&kept, "appIconFrame", defaults.app_icon_frame),
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
+            sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
         }
         .sane()
     }
@@ -627,6 +634,7 @@ mod tests {
             seal_wax: Wax::Violet,
             app_icon_frame: Frame::Rounded,
             ai_agents: true,
+            sender_avatars: true,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);
@@ -642,6 +650,7 @@ mod tests {
     fn the_app_icon_is_ivory_until_chosen_and_an_old_or_bad_one_costs_itself_alone() {
         let defaults = Preferences::default();
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
+        assert!(!defaults.sender_avatars, "pictures from Gravatar and Libravatar are off until turned on");
         assert_eq!(defaults.launch_window, LaunchWindow::Mail);
         assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "ivory");
         assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "ivory", "Ivory in the dark style too (maintainer, 2026-12-29)");

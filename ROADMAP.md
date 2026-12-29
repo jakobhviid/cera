@@ -101,6 +101,12 @@ it off once it is checked.
 - **Reply All in a message's head** (built on GNOME, 2026-12-29): the button is live only where a message has someone besides
   its sender and the account's own addresses, which two lab accounts cannot make (a third person is needed); tested
   on the core's rule and the widgets, and seen dimmed on the VM. Check it on a message to several people.
+- **Pictures from Gravatar and Libravatar** (built on GNOME, 2026-12-29): with Preferences, Privacy and Security,
+  Pictures From Gravatar and Libravatar on, a second message from an outside sender who keeps a Gravatar (at Gmail,
+  say) shows their picture plainly, without the verified mark, a while after it arrives; the first shows initials;
+  turning it off brings the initials back. The lab's mail is all from Proton's domains, which ask nothing, so it was
+  seen on the VM only as the switch and its words, with no request to Libravatar; the picture is tested on a fake
+  Libravatar (`tests/core/avatars.rs`).
 - **Invitations from outside Proton** (1E): answered with a choice of calendar, and a reply from an outside attendee
   applied to the event.
 - **Content search on a large mailbox** (2E and the index by default): the fill's pace, Pause, a word in every message.

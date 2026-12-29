@@ -66,7 +66,19 @@ thread_local! {
     static INKS: RefCell<HashMap<usize, (gdk::Texture, Option<Ink>)>> = RefCell::default();
     /// A texture drawn on a plate, for each texture and plate.
     static PLATED: RefCell<HashMap<(usize, Plate), gdk::Texture>> = RefCell::default();
+    /// Each avatar showing a sender, by its overlay, and how to ask for its picture again ([`refresh`]).
+    static LIVE: RefCell<HashMap<usize, Live>> = RefCell::default();
 }
+
+/// An avatar showing a sender: the row it shows, and how to show it again.
+struct Live {
+    overlay: glib::WeakRef<gtk::Overlay>,
+    key: String,
+    again: Rc<dyn Fn()>,
+}
+
+/// How many avatars are followed before the gone ones are let go.
+const LIVE_MOST: usize = 512;
 
 /// An avatar that can carry a sender's picture: the avatar, with the verified mark over its corner. It redraws its
 /// picture when the style turns light or dark, its plate (DESIGN.md, "Sender pictures") chosen again.
@@ -210,12 +222,17 @@ pub fn initials(overlay: &gtk::Overlay, name: &str) {
 /// Shows `row`'s sender in `overlay`: `name`'s initials at once, the picture when the core gives one. `then` is told
 /// what was shown, for a window to say a lookalike's warning beside it.
 pub fn show(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow, name: &str, then: impl Fn(&Shown) + 'static) {
+    show_with(overlay, account, row, name, Rc::new(then));
+}
+
+fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRow, name: &str, then: Rc<dyn Fn(&Shown)>) {
     let Some((avatar, mark)) = parts(overlay) else { return };
     avatar.set_text(Some(&cera_core::initials::avatar_name(name)));
     let dark = adw::StyleManager::default().is_dark();
     let key = format!("{}/{}{}/{}/{dark}", account.user_id, if row.conversation { "c" } else { "m" }, row.id, row.from);
     // The overlay is reused for other rows as the list scrolls: a picture is put in only while it still shows this one.
     overlay.set_widget_name(&key);
+    follow(overlay, &key, account, row, name, &then);
     // Until the picture comes, the initials (a recycled avatar may still hold another sender's picture).
     avatar.set_custom_image(None::<&gdk::Texture>);
     mark.set_visible(false);
@@ -290,6 +307,38 @@ pub(crate) fn texture_of(bytes: &[u8]) -> Option<gdk::Texture> {
 /// under way keeps its rows waiting.
 pub fn forget() {
     KEPT.with_borrow_mut(|kept| kept.retain(|_, state| matches!(state, State::Asking(_))));
+}
+
+/// Follows `overlay` while it shows `key`, so [`refresh`] can show its sender again in place.
+fn follow(overlay: &gtk::Overlay, key: &str, account: &Arc<OpenAccount>, row: &MessageRow, name: &str, then: &Rc<dyn Fn(&Shown)>) {
+    let again: Rc<dyn Fn()> = {
+        let (weak, account, row, name, then) = (overlay.downgrade(), Arc::clone(account), row.clone(), name.to_owned(), Rc::clone(then));
+        Rc::new(move || {
+            if let Some(overlay) = weak.upgrade() {
+                show_with(&overlay, &account, &row, &name, Rc::clone(&then));
+            }
+        })
+    };
+    LIVE.with_borrow_mut(|live| {
+        if live.len() >= LIVE_MOST {
+            live.retain(|_, each| each.overlay.upgrade().is_some_and(|overlay| overlay.widget_name() == each.key));
+        }
+        let at = overlay.as_ptr() as usize;
+        live.insert(at, Live { overlay: overlay.downgrade(), key: key.to_owned(), again });
+    });
+}
+
+/// Asks the core again for every sender's picture shown now, and shows each in place: new pictures were kept (from
+/// Gravatar and Libravatar), or turned off. Reads what the core keeps; the list is not listed again.
+pub fn refresh() {
+    forget();
+    let again: Vec<Rc<dyn Fn()>> = LIVE.with_borrow_mut(|live| {
+        live.retain(|_, each| each.overlay.upgrade().is_some_and(|overlay| overlay.widget_name() == each.key));
+        live.values().map(|each| Rc::clone(&each.again)).collect()
+    });
+    for again in again {
+        again();
+    }
 }
 
 /// The words for a lookalike's warning: the core's, which say why.

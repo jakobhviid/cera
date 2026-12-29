@@ -27,7 +27,8 @@ use cera_core::hover::HoverAction;
 use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, LaunchWindow, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
-    CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SettingId, SettingRow, TIME_ZONE, VIEW, per_account,
+    CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SENDER_PICTURES, SettingId, SettingRow, TIME_ZONE, VIEW,
+    per_account,
 };
 use gtk::glib;
 
@@ -925,8 +926,8 @@ fn default_calendars(now: &ProtonSettings, calendars: &[(String, String)]) -> Ch
     Choices::of(calendars.to_vec(), current)
 }
 
-/// Privacy and Security: what a message loads (Proton's), links, Proton's usage diagnostics, and forgetting what Go To
-/// learned.
+/// Privacy and Security: what a message loads (Proton's), content search, pictures from Gravatar and Libravatar, links,
+/// Proton's usage diagnostics, and forgetting what Go To learned.
 fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     if !accounts.is_empty() {
@@ -939,6 +940,13 @@ fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage 
     if let Some(content) = index::group(mail, accounts) {
         page.add(&content);
     }
+    // Off until turned on, its cost in its subtitle (`cera_core::avatars`).
+    let pictures = adw::PreferencesGroup::builder().title(SENDER_PICTURES).build();
+    let avatars = own_switch(SettingId::SenderAvatars, |kept| kept.sender_avatars, |kept, on| kept.sender_avatars = on);
+    // Two sentences, ended as Search Message Content's are.
+    avatars.set_subtitle(&format!("{}.", SettingRow::of(SettingId::SenderAvatars).meaning));
+    pictures.add(&avatars);
+    page.add(&pictures);
     let links = adw::PreferencesGroup::builder().title(LINKS).build();
     links.add(&own_choice(SettingId::AskLinks, &AskLinks::ALL, AskLinks::title, |kept| kept.ask_links, |kept, choice| {
         kept.ask_links = choice;
