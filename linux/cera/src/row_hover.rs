@@ -30,7 +30,7 @@ fn icon_of(button: &Button) -> &'static str {
         HoverAction::Star => "non-starred-symbolic",
         HoverAction::Snooze => "alarm-symbolic",
         HoverAction::MoveTo => "folder-symbolic",
-        HoverAction::Archive => "package-x-generic-symbolic",
+        HoverAction::Archive => "cera-archive-symbolic",
         HoverAction::Trash => "user-trash-symbolic",
         HoverAction::Spam => "mail-mark-junk-symbolic",
     }

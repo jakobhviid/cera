@@ -23,6 +23,8 @@ writes:
     dev.hviid.Cera-symbolic.svg        the envelope's outline with the seal solid at the flap's point, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a red dot, an amber disc with an
                                        exclamation mark (both in the desktop's own colours), faded
+    cera-archive-symbolic.svg, cera-tag-symbolic.svg   Mail's Archive (a lidded box, an arrow down into it) and Label As
+                                       (a tag), in Adwaita's ink on the 16 pixel grid
     dev.hviid.Cera-tray.svg, dev.hviid.Cera-tray-{unread,sign-in,offline}.svg   the same in colour, for Preferences,
                                        General: Colour Icon: the envelope with its red seal, a red dot, an amber disc
                                        with an exclamation mark, faded
@@ -712,6 +714,46 @@ def symbolic_icon(badge=None):
 '''
 
 
+# ------------------------------------------------------------------------------------------------- Mail's action icons
+#
+# Cera's own symbolic icons for two Mail actions the icon themes draw badly or not at all (DESIGN.md, "Icons"): Archive,
+# a lidded box with a downward arrow as Proton, Gmail, Apple Mail and Thunderbird show it (Adwaita's own reads as a grid
+# or a calendar, Breeze has none that is not a package), and Label As, a tag as Proton's own icon for labels is (Adwaita
+# has none, and its bookmark reads as "save for later"). Drawn for the 16 pixel grid GNOME's and Breeze's symbolic icons
+# share: lines on whole pixels (Archive's two pixels), one evenodd path in Adwaita's #2e3436, which GTK recolours.
+
+ADWAITA_INK = "#2e3436"
+
+
+def symbolic_svg(shape):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">\n'
+            f'  <path fill="{ADWAITA_INK}" fill-rule="evenodd" d="{path_of(shape.simplify(0.01))}"/>\n</svg>\n')
+
+
+def archive_icon():
+    """A solid lid over a box with a pixel between them, an arrow pointing down into it; the lid is wider than the box by
+    a pixel each side. The lines are two pixels, on whole pixels, so the icon is crisp at 16."""
+    from shapely.geometry import box, Polygon
+
+    lid = box(2, 3, 14, 4).buffer(1, quad_segs=6)  # 1..15 by 2..5, corners rounded
+    drawer = box(2, 6, 14, 14).difference(box(4, 6, 12, 12))  # walls and floor two pixels thick, on whole pixels
+    arrow = box(7, 7, 9, 9).union(Polygon([(5, 9), (11, 9), (8, 11.6)]))
+    return symbolic_svg(lid.union(drawer).union(arrow))
+
+
+def tag_icon():
+    """A tag, its point at the top left and a hole beside it, as Proton draws a label."""
+    from shapely.affinity import rotate, translate
+    from shapely.geometry import Point, Polygon
+
+    body = Polygon([(0, 0), (3.6, -3.6), (13.2, -3.6), (13.2, 3.6), (3.6, 3.6)]).buffer(-0.5, join_style=1).buffer(0.5, quad_segs=8)
+    tag = body.difference(Point(4.3, 0).buffer(1.15, quad_segs=12))
+    tag = rotate(tag, 45, origin=(0, 0))
+    left, bottom, right, top = tag.bounds
+    tag = translate(tag, 8 - (left + right) / 2, 8 - (bottom + top) / 2)
+    return symbolic_svg(tag)
+
+
 def tray_colour_icon(badge=None):
     """The top bar icon in colour (Preferences, General: Colour Icon): the day envelope with its red seal, alone on the
     grid, as the Tablet's day drawing is the app icon; the tray's states as the symbolic icon has them, a badge cut clear
@@ -809,6 +851,8 @@ def main():
     (out / "dev.hviid.Cera-symbolic.svg").write_text(symbolic_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-{badge}-symbolic.svg").write_text(symbolic_icon(badge))
+    (out / "cera-archive-symbolic.svg").write_text(archive_icon())
+    (out / "cera-tag-symbolic.svg").write_text(tag_icon())
     (out / "dev.hviid.Cera-tray.svg").write_text(tray_colour_icon())
     for badge in BADGES:
         (out / f"dev.hviid.Cera-tray-{badge}.svg").write_text(tray_colour_icon(badge))

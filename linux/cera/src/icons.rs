@@ -1,10 +1,11 @@
 //! The interface's own icons, for what Adwaita draws no glyph for (the composer's quote level, link, Remove
 //! Formatting and Expiration) and what Breeze, the icon theme KDE Plasma gives GTK, lacks or keeps only in Adwaita's
-//! `legacy` folder (the lists, the Archive and picture glyphs, the Preferences pages): carried in the program and
+//! `legacy` folder (the lists, the picture glyph, the Preferences pages), and the two Mail actions the themes draw badly or
+//! not at all, Archive and Label As (`cera-archive`, `cera-tag`, drawn by `linux/packaging/icons/draw.py`): carried in the program and
 //! written to Cera's cache folder, which the icon theme searches, as Vox Nubis carries its own. Symbolic, so they take
 //! the theme's colours like Adwaita's. In a Flatpak the cache folder is the app's own.
 //!
-//! The copies of Adwaita's (`cera-image`, `-archive`, `-list-bullet`, `-list-ordered`, `-preferences-*`) are GNOME's
+//! The copies of Adwaita's (`cera-image`, `-list-bullet`, `-list-ordered`, `-preferences-*`) are GNOME's
 //! adwaita-icon-theme 51.0, LGPL-3.0-only OR CC-BY-SA-3.0, drawn under their own names for Cera's.
 
 use std::cell::RefCell;
@@ -22,7 +23,8 @@ const ICONS: &[(&str, &str)] = &[
     ("cera-format-clear-symbolic", include_str!("../icons/cera-format-clear-symbolic.svg")),
     ("cera-expiration-symbolic", include_str!("../icons/cera-expiration-symbolic.svg")),
     ("cera-image-symbolic", include_str!("../icons/cera-image-symbolic.svg")),
-    ("cera-archive-symbolic", include_str!("../icons/cera-archive-symbolic.svg")),
+    ("cera-archive-symbolic", include_str!("../../packaging/icons/cera-archive-symbolic.svg")),
+    ("cera-tag-symbolic", include_str!("../../packaging/icons/cera-tag-symbolic.svg")),
     ("cera-list-bullet-symbolic", include_str!("../icons/cera-list-bullet-symbolic.svg")),
     ("cera-list-ordered-symbolic", include_str!("../icons/cera-list-ordered-symbolic.svg")),
     ("cera-preferences-appearance-symbolic", include_str!("../icons/cera-preferences-appearance-symbolic.svg")),

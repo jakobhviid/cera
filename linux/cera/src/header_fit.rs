@@ -88,7 +88,7 @@ mod tests {
             header.pack_start(&gtk::Button::from_icon_name(icon));
         }
         let optional = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        for icon in ["folder-symbolic", "user-bookmarks-symbolic", "alarm-symbolic"] {
+        for icon in ["folder-symbolic", "cera-tag-symbolic", "alarm-symbolic"] {
             optional.append(&gtk::Button::from_icon_name(icon));
         }
         header.pack_start(&optional);

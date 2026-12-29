@@ -2401,7 +2401,7 @@ impl MailWindow {
         content_header.pack_start(&show_places);
         content_header.pack_start(&slots.next);
         let compose = gtk::Button::builder()
-            .icon_name("mail-message-new-symbolic")
+            .icon_name("list-add-symbolic")
             .tooltip_text(crate::tooltips::mail("new-message", "New Message"))
             .action_name("win.new-message")
             .build();
@@ -2469,7 +2469,7 @@ impl MailWindow {
         content_header.pack_start(&cancel);
         let bar = gtk::Box::builder().homogeneous(true).visible(false).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         for (icon, command, title, action) in [
-            ("package-x-generic-symbolic", "archive", "Archive", "win.archive"),
+            ("cera-archive-symbolic", "archive", "Archive", "win.archive"),
             ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
             ("mail-read-symbolic", "mark-read", "Mark as Read or Unread", "win.read"),
             ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
@@ -2537,7 +2537,7 @@ impl MailWindow {
             ("cera-archive-symbolic", "archive", "Archive", "win.archive", None),
             ("user-trash-symbolic", "trash", "Move to Trash", "win.trash", None),
             ("folder-symbolic", "move-to", "Move to…", "win.move-to", Some(&optional)),
-            ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as", Some(&optional)),
+            ("cera-tag-symbolic", "label-as", "Label As…", "win.label-as", Some(&optional)),
             ("alarm-symbolic", "snooze", "Snooze…", "win.snooze", Some(&optional)),
         ] {
             let tip = crate::tooltips::mail(command, title);

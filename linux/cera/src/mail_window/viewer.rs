@@ -106,7 +106,7 @@ impl MailWindow {
             ("cera-archive-symbolic", "archive", "Archive", "win.archive"),
             ("user-trash-symbolic", "trash", "Move to Trash", "win.trash"),
             ("folder-symbolic", "move-to", "Move to…", "win.move-to"),
-            ("user-bookmarks-symbolic", "label-as", "Label As…", "win.label-as"),
+            ("cera-tag-symbolic", "label-as", "Label As…", "win.label-as"),
             ("alarm-symbolic", "snooze", "Snooze…", "win.snooze"),
         ] {
             let tip = crate::tooltips::mail(command, title);

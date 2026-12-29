@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 170 | 0 |
+| Built | 171 | 0 |
 | Partly | 41 | 0 |
-| Designed | 18 | 193 |
+| Designed | 18 | 194 |
 | Not built | 4 | 34 |
 | N/A | 9 | 15 |
 
-Of the 242 rows, 187 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 243 rows, 187 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 39 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -125,7 +125,8 @@ Of the 242 rows, 187 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Top bar icon choice (Colour Icon: the envelope in colour, or the bar's own colour) | Built | N/A | on purpose: in Preferences, General beside Show in Top Bar on GNOME (not Appearance); on the Mac the menu bar item's template icon follows the system. In Plasma 6.8's panel its colours stay on Breeze and Breeze Dark, the switch changing the icon at once (2026-12-29) |
 | KDE Plasma: the same GTK window, no Plasma interface of its own | Built | N/A | on purpose: as Vox Nubis; a Kirigami frontend stays possible later; Mail, Calendar and Contacts checked on the Plasma VM (2026-12-28) |
 | KDE Plasma: tray icons in the panel's colours (KDE's `current-color-scheme`) | Built | N/A | on purpose: Plasma's tray; the Mac's template image follows the menu bar; checked on the Plasma VM (2026-12-28) |
-| KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks | Built | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols; checked on the Plasma VM (2026-12-28) |
+| KDE Plasma: Cera's own copies of the Adwaita icons Breeze lacks (and, on every desktop, Archive and Label As drawn by Cera) | Built | N/A | on purpose: Breeze is Plasma's theme; the Mac uses SF Symbols; checked on the Plasma VM (2026-12-28) |
+| One icon per action across Cera: a plus for New in all three windows, Cera's own Archive (a lidded box with an arrow down) and Label As (a tag) (maintainer, 2026-12-29) | Built | Designed | on purpose: the Mac keeps Apple's own symbols (`square.and.pencil` for Mail's compose, the plus in Calendar and Contacts, Mail's archivebox and tag); on GNOME `list-add-symbolic`, `cera-archive-symbolic` and `cera-tag-symbolic` (drawn by `draw.py`, written to the icon cache, so the same on GNOME and Breeze) everywhere the action shows: header bar, message head, hover buttons, touch bar, sidebar |
 | KDE Plasma: notifications through Plasma's own server, buttons included | Built | N/A | on purpose: outside a sandbox GLib talks to Plasma's server; the portal in the Flatpak (not yet checked); checked on the Plasma VM outside a sandbox (2026-12-28) |
 | KDE Plasma: a KRunner runner beside the search provider | Built | N/A | on purpose: KRunner is Plasma's search; Spotlight on the Mac; checked on the Plasma VM (2026-12-28) |
 

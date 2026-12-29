@@ -148,6 +148,20 @@ Contacts' and Rounded Tablet 2026-12-28); a change to the drawings needs the mai
   alone (its letter is a speck at 16 pixels and a sign in one colour, a plain one a dot), and not the tablet (drawn so,
   a board with the cord and the seal across its middle reads as a banknote). A squarer, heavier frame with the seal
   in its middle was read as a camera. One evenodd path with KDE's `current-color-scheme` stylesheet, as Vox Nubis's are.
+- **One icon per action, across Cera (maintainer, 2026-12-29):** an action wears the same icon wherever it shows: the
+  header bar, a message's head, menus, the sidebar, the list's hover buttons, the touch bar. On GNOME: **New**
+  (a message, an event, a contact; the create button of each window) is `list-add-symbolic`, the plus, and Mail's
+  tooltip is "New Message (Ctrl+N)"; **Archive** is `cera-archive-symbolic`, Cera's own, a lidded box with an arrow
+  down into it as Proton, Gmail, Apple Mail and Thunderbird draw it (Adwaita's read as a grid or a calendar, and
+  `package-x-generic-symbolic`, a package, had crept into the list's hover buttons and the touch bar); **Label As** is
+  `cera-tag-symbolic`, Cera's own tag, Proton's icon for labels (Adwaita has none, and its bookmark reads as "save for
+  later"); **Move to** the folder, **Trash** the bin, **Snooze** the alarm clock, **Spam** the junk mark, **Star** the
+  star, **Reply**, **Reply All** and **Forward** the three mail arrows. Both own icons are drawn by
+  `linux/packaging/icons/draw.py` on the 16 pixel grid GNOME's and Breeze's symbolic icons share (two pixel lines on whole
+  pixels, one evenodd path in Adwaita's ink, which GTK recolours) and written to the icon cache with the others (`icons.rs`).
+  Two icons are not one action's: Mark as Read or Unread shows the state it will make (open or closed envelope), and
+  Contacts' New Message beside a person is "write to this one", an envelope with a pencil. **On the Mac** each action
+  keeps Apple's own symbol: Mail's compose is `square.and.pencil`, Calendar and Contacts' create buttons the plus.
 
 ## Information architecture
 
@@ -256,8 +270,8 @@ beside the inbox, and each can be its platform's own app.
   following Plasma's colour scheme at once, checked on Plasma 6.8 with Breeze and Breeze Dark, 2026-12-28). Adwaita's icons that Breeze (Plasma's theme,
   which GTK takes there) lacks or keeps only in Adwaita's `legacy` folder come with Cera from GNOME's adwaita-icon-theme
   under `cera-*-symbolic` names, embedded in the program as Vox Nubis's are, so every desktop draws the same icons: the
-  composer's quote level, link, Remove Formatting, expiration and the two lists, the picture glyph, the sidebar's
-  Archive and the Preferences pages' (Appearance, Notifications, Privacy). The window's buttons are libadwaita's, as
+  composer's quote level, link, Remove Formatting, expiration and the two lists, the picture glyph and the Preferences
+  pages' (Appearance, Notifications, Privacy); Archive and Label As are Cera's own drawings ("One icon per action"). The window's buttons are libadwaita's, as
   on GNOME, with no Plasma title bar of their own.
 
 ### The tray and the menu bar item
