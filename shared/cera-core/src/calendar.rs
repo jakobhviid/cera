@@ -30,6 +30,7 @@ mod draft;
 mod edit;
 mod exporting;
 mod follow;
+pub mod from_system;
 mod importing;
 mod meet;
 mod messages;

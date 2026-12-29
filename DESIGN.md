@@ -2169,13 +2169,47 @@ buttons. A click opens the right window at the message, event or account.
   CardDAV books), read only. **On KDE Plasma:** Akonadi, not built. **On the Mac:** the Contacts framework (iCloud's
   contacts among them), not built. **Built on GNOME (2026-12-28), checked on the GNOME VM the same day** (a test book
   synced into a lab account: made, changed, deleted with its backup, and emptied with nothing changed in Proton).
-- **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book,
-  calendars into Proton from the system's, each in Settings beside the above, off by default, saying what leaves
+- **Calendars from the system** (opt-in, off by default; the rules for recurring events are
+  `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, pending the maintainer): Settings,
+  Accounts, "Calendars from the System", beside Contacts from the System, one row per calendar of this computer's
+  (Cera's own copies of the events mirror left out), each off or synced into one Proton calendar of one account, a
+  choice of Off or "Into Personal" (with several accounts "Into Work · Personal") among the calendars the person may
+  write to; one way, the system's calendar the truth for what it holds: an event added, changed or deleted there is
+  added, changed or deleted in Proton, and an event that is only in Proton is never touched. Choosing a calendar says
+  first what it does: "Sync “Birthdays” into Proton?", "Its events are copied into your Proton calendar Personal and
+  kept in step: an event changed or deleted in this calendar is changed or deleted in Proton, and Cera asks first when
+  more than a few would be deleted at once. A change made in Proton is kept until you choose. Events that are only in
+  Proton are never touched. Turn it off to stop; the copies then stay in Proton.", with Sync Events and Cancel (Cancel
+  puts the choice back). The row's second line says where the calendar lives and its last sync ("On This Computer · 26
+  events added", "In step: 2,000 events", "Syncing: 12 of 211 steps"), the progress moving as each request is answered,
+  so a first run over a large calendar is a few minutes of steady progress with the windows free; opened, it holds
+  what waits for the person:
+  - **More than five deletions at once** (an event, or an occurrence of a repeating one, each counts) wait, the events
+    still in Proton: "8 events or occurrences were deleted from this calendar", their names, and Delete…, which asks
+    "Delete 8 Events from Proton?" ("They were deleted from “Work”. Cera first saves them in an iCalendar file, in its
+    own folder's system-calendars/backups, then deletes them from Proton.", Delete and Cancel). Whatever is replaced
+    or deleted in Proton, a few or many, is saved first, and a line names the file.
+  - **A conflict**, for a whole repeating event: changed in Proton since it was copied (any of its occurrences), deleted
+    in Proton while still in this calendar, or deleted from this calendar after a change in Proton; its name, what
+    happened and which parts ("Changed in Proton since it was copied: the occurrence of 18 January 2027"), and Use This
+    Computer's or Keep Proton's. Until the person chooses it stays as Proton has it; Keep Proton's holds until the
+    system's event changes again.
+  - **Events not copied in full**: "2 events not copied in full", each name with why (a rule Proton cannot keep, extra
+    dates, a reminder Proton cannot keep, an unreadable part; Proton refused it, and why), tried again once the event
+    changes.
+  A calendar that suddenly shows no events, or cannot be read, changes nothing in Proton. A repeating event's
+  occurrence deleted on the system becomes one of Proton's exceptions; "this and following" changed on the system is
+  shown as Proton splits a series. Reminders Proton can keep come along as its notifications; the organizer and the
+  attendees are left out, so a copy is never an invitation. The sync runs in the background, a while after start and
+  every quarter of an hour, and at once on a choice; quitting while it runs asks "Quit While Syncing Calendars?"
+  ("Cera is still syncing calendars from this computer into Proton. The rest is synced at the next start.", Quit and
+  Cancel; with contacts syncing too, the contacts' words). **On GNOME:** Evolution Data Server's calendars (GNOME
+  Calendar, Evolution, the online accounts' Google and CalDAV calendars), read only. **On KDE Plasma:** Akonadi, not
+  built. **On the Mac:** EventKit, not built. **Built on GNOME (2026-12-29).**
+- **Later: the rest of syncing with the system's own.** Contacts out from Proton into the system's address book, and
+  calendars out from Proton into the system's, each in Settings beside the above, off by default, saying what leaves
   Cera's encrypted store as the events mirror does. Two-way follows only if a change made in the system's store can be
-  sent to Proton as the person's own action. Calendars into Proton from the system's follow Contacts from the system,
-  with the rules for recurring events of `docs/design/system-calendars.md` (a series is the unit of a conflict, a
-  change in Proton to any of its occurrences is asked, an occurrence deleted becomes Proton's `EXDATE`, anything taken
-  away is backed up first, "this and following" shown as Proton splits a series); not built yet.
+  sent to Proton as the person's own action.
 
 ## Settings and Preferences
 
@@ -2184,7 +2218,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Group | Settings |
 |---|---|
 | General | Open at Login · Run in Background (GNOME) / Stay in the Dock without a Window (Mac) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
-| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) |
+| Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |

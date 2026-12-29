@@ -560,6 +560,20 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/from_system.rs"
+source = "webclients"
+how = "follows"
+# Calendars into Proton from the system's: a series and its changed occurrences sent as the import sends them (through
+# importing.rs), and "this and following" written on the system as RANGE=THISANDFUTURE made the web calendar's split:
+# the old series ended at 23:59:59 of the day before in its zone, or its COUNT cut to the occurrences before, and the
+# new series under the old UID with the _R<date> suffix of getFutureRecurrenceUID.
+paths = [
+    "applications/calendar/src/app/containers/calendar/recurrence/createFutureRecurrence.ts",
+    "applications/calendar/src/app/containers/calendar/recurrence/deleteFutureRecurrence.ts",
+    "packages/calendar/import/encryptAndSubmit.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/sharing.rs"
 source = "webclients"
 how = "ported"

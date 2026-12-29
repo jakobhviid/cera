@@ -1444,10 +1444,10 @@ Cera's data stays in Cera's encrypted stores. Three ways out, each the person's 
   it; built, below), the clock's calendar on KDE Plasma (its events come through Akonadi, the PIM events plugin; not
   built), and EventKit on the Mac (not built). The setting says plainly that it copies decrypted events out of Cera's
   encrypted store.
-- **Syncing contacts and calendars with the system's own.** Contacts in from an address book that is the person's
-  source of truth is built on GNOME ("Contacts in from the system", below); the rest is later: the same for the Mac's
-  Contacts framework (iCloud's contacts) and Akonadi, contacts out from Proton, calendars either way, and two-way once
-  that is designed. Cera only carries content between stores that each keep it ("What Cera may keep itself").
+- **Syncing contacts and calendars with the system's own.** Contacts and calendars in from an address book or a
+  calendar that is the person's source of truth are built on GNOME ("Contacts in from the system" and "Calendars in
+  from the system", below); the rest is later: the same for the Mac's Contacts framework and EventKit (iCloud's) and
+  Akonadi, contacts and calendars out from Proton, and two-way once that is designed. Cera only carries content between stores that each keep it ("What Cera may keep itself").
 
 The guards every sync has, against the ways a sync loses content on its own:
 
@@ -1590,6 +1590,67 @@ changed, none; one added, one changed and one deleted in one run, 3 (the fresh c
 deleted contact saved first); the book emptied, the run stopped and nothing deleted. **Flatpak impact:**
 `--talk-name=org.gnome.evolution.dataserver.Sources5` and `--talk-name=org.gnome.evolution.dataserver.AddressBook10`
 (the backend answers on a name the factory gives, as the answer to the app's call); the backups sit in the sandbox's
+data folder.
+
+**Calendars in from the system** (GNOME, 2026-12-29; DESIGN.md, "Calendars from the system"; the rules for repeating
+events in `docs/design/system-calendars.md`, the orchestrator's choice of 2026-12-29, pending the maintainer). The twin
+of the contacts' sync: one way, from a calendar of this computer's into one chosen Proton calendar of one account, the
+system's calendar the truth for what it holds, with every guard above. `cera_linux::eds_calendars` lists EDS's
+calendars (the registry's sources with a `[Calendar]` section, switched on, less the events mirror's own `cera-`
+sources) and reads one whole (the calendar factory `org.gnome.evolution.dataserver.Calendar8`'s `OpenCalendar`, then
+the backend's `Open`, `GetObjectList("#t")`, `Close`), never writing to it. `OpenAccount::sync_calendar_from_system`
+(`calendar/from_system.rs`) does the rest from the iCalendar texts, asking Proton nothing to plan:
+
+- **A series is the unit.** The texts are unfolded and grouped by UID (rule 1): the series and its changed occurrences,
+  a cancelled occurrence made an `EXDATE` (rule 5), a `RANGE=THISANDFUTURE` occurrence made Proton's split (rule 7:
+  the old series ended with an `UNTIL` at the end of the day before in its zone, a new one under `<uid>_R<RECURRENCE-ID>`),
+  an occurrence with no series an event of its own (rule 10). Each series is read by the import's own `prepare`, so a
+  series reaches Proton exactly as an imported file's would (zones, rules within Proton's limits, reminders by
+  `getSupportedAlarms`); what it leaves out (a rule, `RDATE`s, a reminder) is named, never dropped in silence.
+- **Cera's mark.** A copy's UID is `cera-system-<calendar>-<event>` (two SHA-256 tags, `proton_uid`); a split's keeps
+  its series' mark with the same `_R` suffix. Only events with the calendar's mark are read, changed or deleted.
+  Finding them needs the event's UID, which the calendar's store did not keep apart: `cera_calendar_uids` (calendar, event,
+  UID) is written beside each event the store keeps (`store::keep_uid`), with the event's raw JSON read for one kept
+  before it.
+- **What was last in step** is the record in the account's store (`cera_calendars_from_system_chosen`, the calendars
+  chosen and into which; `cera_calendars_from_system`, per system series its name, a key of the system's texts as
+  written less `DTSTAMP`, `SEQUENCE`, `LAST-MODIFIED`, `CREATED` and EDS's and libical's `X-` fields, and per part its
+  Proton ID, a key of what was written and Proton's `ModifyTime`). A part's key is SHA-256 of its fields as Proton's
+  signed and encrypted parts give them back, with its notifications, so a part read back has the key of what was sent.
+  Lost (the calendar chosen again, or into another), the next run only adds (rule 11).
+- **Sent as the import sends.** New and changed parts go through the import's own sender (`importing::Sender`, `PUT
+  calendar/v1/{id}/events/sync`, ten to a request with `Overwrite` and `IsImport`, the series before their changed
+  occurrences, linked as `link_edit` links them); a run stopped between Proton's answer and the record is put in place
+  of on the next run, never made twice. Each answer is noted in the record as it comes. An answer under a new ID has the
+  old one forgotten in the store, so the store never shows the event twice. Deletions go ten to a request
+  (`{ID, DeletionReason: 0}`, the edit path's `sync_answer`). A refusal says Proton's reason (the import's sender now
+  gives each part's error, where it gave a bare failure).
+- **Conflicts for the series.** A part whose `ModifyTime` moved is read (the store, else one `GET` of the event, as
+  opening it would) and its key compared; a changed part, a part of the mark that the record lacks, or one Proton no
+  longer has, holds the whole series as a `Conflict` naming its parts until the person takes the system's or
+  Proton's (`resolve_calendar_from_system`, which writes the record only; the next run acts).
+- **Backed up first, asked first.** Whatever part Proton has that is about to be put in place of or deleted is written
+  first as one `.ics` (the export's writer, with its reminders) into `system-calendars/backups`, 0700 and 0600; a series
+  that cannot be read whole is left as it is, and a backup that cannot be written stops every replacement and deletion.
+  More than `LARGE_DELETION` (5) deletions at once, each `EXDATE` counting as one, wait for the person's Delete….
+- **Every account is a key:** the choice and the record are one account's; Preferences lets go of a calendar in one
+  account before choosing it in another, and choosing another Proton calendar forgets the record.
+- **Paced, in the background, with its progress.** `crate::system_calendars` runs each account's chosen calendars one
+  after another on the core's runtime, 55 seconds after the accounts open (after the contacts' first run), every 15
+  minutes, and at once on a choice in Preferences; two runs never overlap, nor run while the request guard has stopped
+  anything or on a metered connection unless the person asked. Requests are the import's pause (`SYNC_GAP`, 300 ms)
+  apart, and each answered request moves Preferences' "Syncing: N of M steps".
+
+The tests are `tests/core/calendars_from_system.rs`, against a fake calendar that keeps its events: series before
+occurrences, an empty or unreadable calendar, one occurrence sent alone and a series whole, `EXDATE`s asking past
+five, changes in Proton to the series or one occurrence, deletions on either side, the split, what Proton cannot hold,
+the record lost, and the progress. What it costs Proton (`guard.rs`, `calendars_from_the_system_keep_to_their_budget`):
+a first sync of 2,000 events (1,800 events, 200 weekly series, 100 of them with a changed occurrence) 211 requests, the
+calendar's keys and 210 batches, as the web app's import of them; an occurrence changed 1; a series' rule changed 2 (the
+series, then its changed occurrence); three events deleted 1; each again with nothing changed, nothing. Not yet seen
+against Proton itself: whether `Overwrite` of a series keeps its ID and its changed occurrences (the code takes either),
+and how EDS's backends write "this and following". **Flatpak impact:**
+`--talk-name=org.gnome.evolution.dataserver.Calendar8` beside the contacts' two names; the backups sit in the sandbox's
 data folder.
 
 ## How state reaches the windows

@@ -97,6 +97,14 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            // Each kept event's UID, from its whole event or the change log's times, so the events of one UID are
+            // found with no request, one the store holds only by its times among them (`calendar::from_system`).
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_uids (calendar_id TEXT NOT NULL, event_id TEXT NOT NULL, \
+                 uid TEXT NOT NULL, PRIMARY KEY (calendar_id, event_id))",
+                vec![],
+            )
+            .await?;
             Ok(())
         })
         .await
@@ -296,6 +304,7 @@ pub(crate) async fn keep_event(tether: &mut Tether, calendar_id: &str, event: &V
     tables(tether).await?;
     let (Some((start, end)), Some(id)) = (span(event), event["ID"].as_str()) else { return Ok(()) };
     let row = (calendar_id.to_owned(), id.to_owned(), event["ModifyTime"].as_i64().unwrap_or(0), event.to_string());
+    let uid = event["UID"].as_str().map(str::to_owned);
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id, modified, raw) = row;
@@ -303,9 +312,10 @@ pub(crate) async fn keep_event(tether: &mut Tether, calendar_id: &str, event: &V
                 "INSERT INTO cera_calendar_events (calendar_id, event_id, start, end, modified, raw) \
                  VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (calendar_id, event_id) DO UPDATE SET \
                  start = excluded.start, end = excluded.end, modified = excluded.modified, raw = excluded.raw",
-                params(vec![Box::new(calendar), Box::new(id), Box::new(start), Box::new(end), Box::new(modified), Box::new(raw)]),
+                params(vec![Box::new(calendar.clone()), Box::new(id.clone()), Box::new(start), Box::new(end), Box::new(modified), Box::new(raw)]),
             )
             .await?;
+            keep_uid(tx, calendar, id, uid).await?;
             Ok(())
         })
         .await
@@ -318,6 +328,7 @@ pub(crate) async fn keep_times(tether: &mut Tether, calendar_id: &str, event: &V
     tables(tether).await?;
     let (Some((start, end)), Some(id)) = (span(event), event["ID"].as_str()) else { return Ok(()) };
     let row = (calendar_id.to_owned(), id.to_owned(), event["ModifyTime"].as_i64().unwrap_or(0));
+    let uid = event["UID"].as_str().map(str::to_owned);
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id, modified) = row;
@@ -326,13 +337,26 @@ pub(crate) async fn keep_times(tether: &mut Tether, calendar_id: &str, event: &V
                  VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (calendar_id, event_id) DO UPDATE SET \
                  start = excluded.start, end = excluded.end, modified = excluded.modified, raw = NULL \
                  WHERE cera_calendar_events.raw IS NULL OR cera_calendar_events.modified < excluded.modified",
-                params(vec![Box::new(calendar), Box::new(id), Box::new(start), Box::new(end), Box::new(modified)]),
+                params(vec![Box::new(calendar.clone()), Box::new(id.clone()), Box::new(start), Box::new(end), Box::new(modified)]),
             )
             .await?;
+            keep_uid(tx, calendar, id, uid).await?;
             Ok(())
         })
         .await
         .map_err(sdk)
+}
+
+/// Keeps the UID `uid` of the event `id`, when Proton gave it.
+async fn keep_uid(tx: &mail_stash::stash::WriteTx<'_>, calendar: String, id: String, uid: Option<String>) -> Result<(), StashError> {
+    let Some(uid) = uid else { return Ok(()) };
+    tx.execute(
+        "INSERT INTO cera_calendar_uids (calendar_id, event_id, uid) VALUES (?, ?, ?) \
+         ON CONFLICT (calendar_id, event_id) DO UPDATE SET uid = excluded.uid",
+        params(vec![Box::new(calendar), Box::new(id), Box::new(uid)]),
+    )
+    .await?;
+    Ok(())
 }
 
 /// Forgets an event Proton deleted, and its reminders: Proton's change log does not delete those with it.
@@ -342,7 +366,7 @@ pub(crate) async fn forget_event(tether: &mut Tether, calendar_id: &str, event_i
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id) = key;
-            for table in ["cera_calendar_events", "cera_calendar_alarms"] {
+            for table in ["cera_calendar_events", "cera_calendar_alarms", "cera_calendar_uids"] {
                 tx.execute(
                     format!("DELETE FROM {table} WHERE calendar_id = ? AND event_id = ?"),
                     params(vec![Box::new(calendar.clone()), Box::new(id.clone())]),
@@ -371,6 +395,7 @@ pub(crate) async fn forget_calendar(tether: &mut Tether, calendar_id: &str) -> R
                 "cera_calendar_alarms",
                 "cera_calendar_alarm_windows",
                 "cera_calendar_whole",
+                "cera_calendar_uids",
             ]
             {
                 tx.execute(format!("DELETE FROM {table} WHERE calendar_id = ?"), params(vec![Box::new(calendar.clone())]))
@@ -973,6 +998,50 @@ pub(crate) struct KeptRow {
     pub start: i64,
     pub end: i64,
     pub raw: Option<String>,
+}
+
+/// One kept event of a calendar with its UID, for the calendars from the system (`calendar::from_system`).
+pub(crate) struct UidRow {
+    pub id: String,
+    pub uid: String,
+    pub modified: i64,
+    pub raw: Option<String>,
+}
+
+/// Every event kept for `calendar_id` whose UID starts with `prefix`: the UID from the index the change log and the
+/// fetches keep, else from the event as kept.
+pub(crate) async fn uid_rows(tether: &mut Tether, calendar_id: &str, prefix: &str) -> Result<Vec<UidRow>, MailError> {
+    tables(tether).await?;
+    let rows: Vec<(String, Option<String>, i64, Option<String>)> = tether
+        .do_query(
+            "SELECT e.event_id, u.uid, e.modified, e.raw FROM cera_calendar_events e LEFT JOIN cera_calendar_uids u \
+             ON u.calendar_id = e.calendar_id AND u.event_id = e.event_id WHERE e.calendar_id = ?",
+            params(vec![Box::new(calendar_id.to_owned())]),
+            |mut rows| {
+                let mut found = Vec::new();
+                while let Ok(Some(row)) = rows.next() {
+                    let (Ok(id), Ok(modified)) = (row.get::<_, String>(0), row.get::<_, i64>(2)) else { continue };
+                    found.push((id, row.get::<_, Option<String>>(1).ok().flatten(), modified, row.get::<_, Option<String>>(3).ok().flatten()));
+                }
+                found
+            },
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, uid, modified, raw)| {
+            let uid = uid.or_else(|| {
+                let raw = raw.as_deref()?;
+                // Only an event that could be one of the prefix's is read whole.
+                if !raw.contains(prefix) {
+                    return None;
+                }
+                serde_json::from_str::<Value>(raw).ok()?["UID"].as_str().map(str::to_owned)
+            })?;
+            uid.starts_with(prefix).then_some(UidRow { id, uid, modified, raw })
+        })
+        .collect())
 }
 
 /// Every event kept for `calendar_id`, its text unread, in the order of their IDs.

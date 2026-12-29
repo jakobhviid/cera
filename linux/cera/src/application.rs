@@ -782,8 +782,10 @@ fn present_mail_with(app: &adw::Application, held: &Rc<Held>, visible: bool) {
                             crate::contacts::fill(&model);
                         }
                     });
-                    // The system's address books chosen to sync into Proton, after the first looks, then on their pace.
+                    // The system's address books and calendars chosen to sync into Proton, after the first looks, then on
+                    // their pace.
                     crate::system_contacts::start(&model);
+                    crate::system_calendars::start(&model);
                     window.show(model);
                 }
                 Err(problem) => window.cannot_open(&problem),

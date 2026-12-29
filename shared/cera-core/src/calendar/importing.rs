@@ -31,9 +31,9 @@ use crate::problem::Problem as Refusal;
 pub use cera_calendar::import::{ABOUT as IMPORT_ABOUT, FileError as ImportFileError, Prepared as ImportFile};
 
 /// How many events go in one request, as the web calendar sends them (`BATCH_SIZE`).
-const AT_ONCE: usize = 10;
+pub(super) const AT_ONCE: usize = 10;
 /// The pause after each request, as the web calendar's (`relaxTime`), and how much longer it grows after a 429.
-const PAUSE: Duration = Duration::from_millis(300);
+pub(super) const PAUSE: Duration = Duration::from_millis(300);
 const SLOWER: f64 = 1.5;
 /// How many 429s in a row one request takes before it fails.
 const SLOWED_MOST: u32 = 5;
@@ -125,7 +125,7 @@ impl OpenAccount {
 
         let events: Vec<(Ready, Value)> = file.events.into_iter().map(|ready| { let notes = notifications(&ready); (ready, notes) }).collect();
         for (ready, answer) in sender.send(&pgp, &keys, events, &mut failed).await? {
-            if answer.is_some()
+            if answer.is_ok()
                 && let Some(uid) = ready.event.uid.as_ref().map(|uid| uid.value.as_str().to_owned())
             {
                 series.insert(uid, ready.event);
@@ -185,24 +185,24 @@ impl OpenAccount {
 }
 
 /// Sends events ten at a time with a pause after each answer, slower after a 429.
-struct Sender<'a> {
-    account: &'a OpenAccount,
-    calendar_id: &'a str,
-    bootstrap: &'a CalendarBootstrap,
-    pause: Duration,
-    progress: &'a ImportProgress,
+pub(super) struct Sender<'a> {
+    pub(super) account: &'a OpenAccount,
+    pub(super) calendar_id: &'a str,
+    pub(super) bootstrap: &'a CalendarBootstrap,
+    pub(super) pause: Duration,
+    pub(super) progress: &'a ImportProgress,
 }
 
 impl Sender<'_> {
-    /// Sends `events`, each with its notifications, and gives each with Proton's event when it took it. One it refused,
-    /// or that did not seal, is named in `failed`. Stops when the import is cancelled.
-    async fn send<P: PGPProviderSync>(
+    /// Sends `events`, each with its notifications, and gives each with Proton's event when it took it, else why not.
+    /// One it refused, or that did not seal, is named in `failed` too. Stops when the import is cancelled.
+    pub(super) async fn send<P: PGPProviderSync>(
         &mut self,
         pgp: &P,
         keys: &Keys<P>,
         events: Vec<(Ready, Value)>,
         failed: &mut Vec<String>,
-    ) -> Result<Vec<(Ready, Option<Value>)>, MailError> {
+    ) -> Result<Vec<(Ready, Result<Value, String>)>, MailError> {
         let mut out = Vec::new();
         let mut events = events.into_iter().peekable();
         while events.peek().is_some() {
@@ -216,7 +216,7 @@ impl Sender<'_> {
                     Err(error) => {
                         tracing::warn!("an event to import did not seal: {error}");
                         failed.push(Problem { kind: PartKind::Event, id: ready.id.clone(), error: PartError::Encryption }.text());
-                        out.push((ready, None));
+                        out.push((ready, Err(PartError::Encryption.message().to_owned())));
                     }
                 }
             }
@@ -248,7 +248,7 @@ impl Sender<'_> {
                     let message = error.to_string();
                     for (ready, _) in batch {
                         failed.push(Problem { kind: PartKind::Event, id: ready.id.clone(), error: PartError::External(message.clone()) }.text());
-                        out.push((ready, None));
+                        out.push((ready, Err(message.clone())));
                     }
                     tokio::time::sleep(self.pause).await;
                     continue;
@@ -264,11 +264,11 @@ impl Sender<'_> {
                         store::keep_event(&mut tether, self.calendar_id, &event).await?;
                     }
                     self.progress.imported.fetch_add(1, Ordering::Relaxed);
-                    out.push((ready, Some(event)));
+                    out.push((ready, Ok(event)));
                 } else {
                     let message = response["Error"].as_str().unwrap_or("The event could not be added").to_owned();
-                    failed.push(Problem { kind: PartKind::Event, id: ready.id.clone(), error: PartError::External(message) }.text());
-                    out.push((ready, None));
+                    failed.push(Problem { kind: PartKind::Event, id: ready.id.clone(), error: PartError::External(message.clone()) }.text());
+                    out.push((ready, Err(message)));
                 }
             }
             tokio::time::sleep(self.pause).await;

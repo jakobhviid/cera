@@ -14,8 +14,15 @@
 //! could not copy. The choices are kept in each account's store (`cera_core::contacts::sync`); the runs are
 //! `crate::system_contacts`.
 //!
-//! Nothing here asks Proton: the calendars are those the account last listed, the books the system's registry's, the
-//! choices the store's.
+//! **Calendars from the System** (Accounts page; DESIGN.md, "Calendars from the system"): each calendar of this
+//! computer's (Evolution Data Server's, less Cera's own copies), off until chosen, synced into one calendar of one
+//! account, a choice of Off or "Into" each calendar the person may write to. Choosing one says first what it does. Under
+//! each its last run or its progress, what it holds back (deletions to allow, with Delete…; conflicts, with Use This
+//! Computer's and Keep Proton's) and what Proton could not hold. The choices are kept in each account's store
+//! (`cera_core::calendar::from_system`); the runs are `crate::system_calendars`.
+//!
+//! Nothing here asks Proton: the calendars are those the account last listed, the books and calendars the system's
+//! registry's, the choices the store's.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -26,13 +33,13 @@ use adw::prelude::*;
 use cera_core::calendar::CalendarInfo;
 use cera_core::contacts::{ChosenBook, Take};
 use cera_core::core::OpenAccount;
-use cera_core::settings_rows::{CONTACTS_FROM_THE_SYSTEM, SYSTEM_CALENDAR, SettingId, SettingRow};
+use cera_core::settings_rows::{CALENDARS_FROM_THE_SYSTEM, CONTACTS_FROM_THE_SYSTEM, SYSTEM_CALENDAR, SettingId, SettingRow};
 use cera_linux::eds_contacts::Book;
 use gtk::glib;
 
 use super::{Accounts, searchable};
 use crate::system_contacts::{self, State};
-use crate::{system_calendar, tasks};
+use crate::{system_calendar, system_calendars, tasks};
 
 /// What turning the setting on says before it starts (DESIGN.md).
 pub const COPIES_OUT: &str = "This copies your decrypted events out of Cera’s encrypted store into the system’s calendar, \
@@ -544,9 +551,299 @@ fn deletions_row(rows: &Rc<BookRows>, open: &Arc<OpenAccount>, state: &State) ->
     row
 }
 
+/// What the group of Calendars from the System says under its title.
+const CALENDARS_ABOUT: &str = "Copies the events of a calendar on this computer (GNOME Calendar, Evolution, your online \
+     accounts) into a Proton calendar, and keeps them in step: an event changed or deleted there is changed or deleted in \
+     Proton. Events that are only in Proton are never touched.";
+
+/// A Proton calendar a system calendar may sync into: the account's place among the accounts, the calendar's ID, and
+/// its name as the choice says it.
+#[derive(Clone)]
+struct Into {
+    account: usize,
+    calendar_id: String,
+    label: String,
+}
+
+/// The group of Calendars from the System, for the Accounts page: filled once the system's calendars, each account's
+/// calendars and its choices are read (the system's registry and the stores, no request to Proton).
+pub fn calendars_group(accounts: &Accounts) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title(CALENDARS_FROM_THE_SYSTEM).description(CALENDARS_ABOUT).build();
+    if accounts.is_empty() {
+        group.set_visible(false);
+        return group;
+    }
+    let held: Vec<(String, Arc<OpenAccount>)> = accounts.iter().map(|held| (held.label.clone(), Arc::clone(&held.account))).collect();
+    let reading: Vec<Arc<OpenAccount>> = held.iter().map(|(_, open)| Arc::clone(open)).collect();
+    let weak = group.downgrade();
+    tasks::run(
+        async move {
+            let eds = system_calendars::eds();
+            let calendars = if eds.available().await { Some(eds.calendars().await) } else { None };
+            let mut each = Vec::new();
+            for open in reading {
+                let writable: Vec<CalendarInfo> = open.kept_calendars().await.into_iter().filter(|calendar| calendar.writable).collect();
+                each.push((writable, open.calendars_from_system().await.unwrap_or_default()));
+            }
+            (calendars, each)
+        },
+        move |(calendars, each)| {
+            let Some(group) = weak.upgrade() else { return };
+            let several = held.len() > 1;
+            let mut into = Vec::new();
+            let mut chosen = Vec::new();
+            for (at, (writable, picked)) in each.into_iter().enumerate() {
+                for calendar in writable {
+                    let label = if several { format!("Into {} · {}", held[at].0, calendar.name) } else { format!("Into {}", calendar.name) };
+                    into.push(Into { account: at, calendar_id: calendar.id, label });
+                }
+                chosen.push(picked);
+            }
+            fill_calendars(&group, Rc::new(held), Rc::new(into), calendars, chosen);
+        },
+    );
+    group
+}
+
+/// One system calendar's rows: its own, and what it holds back inside it.
+struct CalendarRows {
+    calendar: Book,
+    row: adw::ExpanderRow,
+    added: RefCell<Vec<gtk::Widget>>,
+    /// Where it syncs into, by its place among the choices, if anywhere.
+    into: RefCell<Option<usize>>,
+}
+
+fn fill_calendars(
+    group: &adw::PreferencesGroup,
+    held: Rc<Vec<(String, Arc<OpenAccount>)>>,
+    into: Rc<Vec<Into>>,
+    calendars: Option<Result<Vec<Book>, String>>,
+    chosen: Vec<Vec<cera_core::calendar::from_system::ChosenCalendar>>,
+) {
+    let calendars = match calendars {
+        None => return calendars_note(group, NOT_THERE),
+        Some(Err(why)) => return calendars_note(group, &why),
+        Some(Ok(calendars)) if calendars.is_empty() => return calendars_note(group, "There are no calendars on this computer"),
+        Some(Ok(calendars)) => calendars,
+    };
+    if into.is_empty() {
+        return calendars_note(group, "Open the Calendar window once, for your Proton calendars to be listed here");
+    }
+    let rows: Rc<Vec<Rc<CalendarRows>>> = Rc::new(
+        calendars
+            .into_iter()
+            .enumerate()
+            .map(|(at, calendar)| {
+                let row = adw::ExpanderRow::builder().title(&calendar.name).enable_expansion(false).build();
+                if at == 0 {
+                    // Go To lands on the first calendar.
+                    row.set_widget_name(SettingId::SystemCalendars.key());
+                }
+                group.add(&row);
+                let picked = chosen.iter().enumerate().find_map(|(account, list)| {
+                    let one = list.iter().find(|chosen| chosen.id == calendar.id)?;
+                    into.iter().position(|each| each.account == account && each.calendar_id == one.calendar_id)
+                });
+                Rc::new(CalendarRows { calendar, row, added: RefCell::new(Vec::new()), into: RefCell::new(picked) })
+            })
+            .collect(),
+    );
+    for rows in rows.iter() {
+        calendar_chooser(rows, &held, &into);
+        calendar_shown(rows, &held, &into);
+    }
+    let (weak, listened, listened_held, listened_into) = (group.downgrade(), Rc::clone(&rows), Rc::clone(&held), Rc::clone(&into));
+    system_calendars::listen(Some(Box::new(move || {
+        if weak.upgrade().is_none() {
+            return;
+        }
+        for rows in listened.iter() {
+            calendar_shown(rows, &listened_held, &listened_into);
+        }
+    })));
+    group.connect_destroy(|_| system_calendars::listen(None));
+}
+
+/// A line in place of the calendars, named for Go To.
+fn calendars_note(group: &adw::PreferencesGroup, words: &str) {
+    let row = adw::ActionRow::builder().title("Sync Calendars from the System").subtitle(words).build();
+    row.set_widget_name(SettingId::SystemCalendars.key());
+    group.add(&row);
+}
+
+/// The calendar's choice of Off or a Proton calendar.
+fn calendar_chooser(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, into: &Rc<Vec<Into>>) {
+    let mut names = vec!["Off".to_owned()];
+    names.extend(into.iter().map(|each| each.label.clone()));
+    let list = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let choice = gtk::DropDown::builder().model(&list).valign(gtk::Align::Center).build();
+    let shown = |at: Option<usize>| at.map_or(0, |at| u32::try_from(at + 1).unwrap_or(0));
+    choice.set_selected(shown(*rows.into.borrow()));
+    choice.update_property(&[gtk::accessible::Property::Label(&format!("Sync {} into", rows.calendar.name))]);
+    rows.row.add_suffix(&choice);
+    let (rows, held, into) = (Rc::clone(rows), Rc::clone(held), Rc::clone(into));
+    choice.connect_selected_notify(move |choice| {
+        let picked = usize::try_from(choice.selected()).ok().and_then(|at| at.checked_sub(1));
+        if picked == *rows.into.borrow() {
+            return;
+        }
+        match picked {
+            None => calendar_to(&rows, &held, &into, None),
+            Some(at) => {
+                let before = shown(*rows.into.borrow());
+                let dialog = adw::AlertDialog::new(
+                    Some(&format!("Sync “{}” into Proton?", rows.calendar.name)),
+                    Some(&format!(
+                        "Its events are copied into your Proton calendar {} and kept in step: an event changed or deleted in \
+                         this calendar is changed or deleted in Proton, and Cera asks first when more than a few would be \
+                         deleted at once. A change made in Proton is kept until you choose. Events that are only in Proton \
+                         are never touched. Turn it off to stop; the copies then stay in Proton.",
+                        into[at].label.trim_start_matches("Into ")
+                    )),
+                );
+                dialog.add_responses(&[("cancel", "_Cancel"), ("sync", "_Sync Events")]);
+                dialog.set_response_appearance("sync", adw::ResponseAppearance::Suggested);
+                dialog.set_close_response("cancel");
+                let (rows_sync, held_sync, into_sync, weak) = (Rc::clone(&rows), Rc::clone(&held), Rc::clone(&into), choice.downgrade());
+                dialog.connect_response(None, move |_, response| {
+                    if response == "sync" {
+                        calendar_to(&rows_sync, &held_sync, &into_sync, Some(at));
+                    } else if let Some(choice) = weak.upgrade() {
+                        choice.set_selected(before);
+                    }
+                });
+                dialog.present(Some(&rows.row));
+            }
+        }
+    });
+}
+
+/// Syncs the calendar into the choice `at`, or into none: one account at a time, the one before let go first.
+fn calendar_to(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, into: &Rc<Vec<Into>>, at: Option<usize>) {
+    let before = rows.into.replace(at);
+    let (id, name) = (rows.calendar.id.clone(), rows.calendar.name.clone());
+    if let Some(before) = before
+        && at.is_none_or(|at| into[at].account != into[before].account)
+    {
+        system_calendars::choose(&held[into[before].account].1, &id, &name, None);
+    }
+    if let Some(at) = at {
+        system_calendars::choose(&held[into[at].account].1, &id, &name, Some(into[at].calendar_id.clone()));
+    }
+    calendar_shown(rows, held, into);
+}
+
+/// The calendar's second line and what it holds back, as its account's runs say.
+fn calendar_shown(rows: &Rc<CalendarRows>, held: &Rc<Vec<(String, Arc<OpenAccount>)>>, into: &Rc<Vec<Into>>) {
+    for widget in rows.added.take() {
+        rows.row.remove(&widget);
+    }
+    let place = rows.calendar.place.clone();
+    let with_place = |line: &str| if place.is_empty() { line.to_owned() } else { format!("{place} · {line}") };
+    let Some(at) = *rows.into.borrow() else {
+        rows.row.set_subtitle(&with_place("Off"));
+        rows.row.set_enable_expansion(false);
+        return;
+    };
+    let open = &held[into[at].account].1;
+    let state = system_calendars::state(&open.user_id, &rows.calendar.id);
+    rows.row.set_subtitle(&with_place(&calendar_line(&state)));
+    let mut added: Vec<gtk::Widget> = Vec::new();
+    if !state.held.is_empty() {
+        added.push(calendar_deletions_row(rows, open, &state).upcast());
+    }
+    for conflict in &state.conflicts {
+        let row = adw::ActionRow::builder().title(&conflict.name).subtitle(conflict.words()).subtitle_lines(3).build();
+        for (label, take) in [("Use This Computer’s", cera_core::calendar::from_system::Take::System), ("Keep Proton’s", cera_core::calendar::from_system::Take::Proton)] {
+            let button = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
+            let (open, source, conflict) = (Arc::clone(open), rows.calendar.id.clone(), conflict.clone());
+            button.connect_clicked(move |_| system_calendars::resolve(&open, &source, conflict.clone(), take));
+            row.add_suffix(&button);
+        }
+        added.push(row.upcast());
+    }
+    if !state.skipped.is_empty() {
+        let names: Vec<String> = state
+            .skipped
+            .iter()
+            .take(3)
+            .map(|(name, why)| if name.is_empty() { why.clone() } else { format!("{name}: {why}") })
+            .collect();
+        let more = state.skipped.len().saturating_sub(3);
+        let subtitle = if more > 0 { format!("{}; and {more} more", names.join("; ")) } else { names.join("; ") };
+        let title = if state.skipped.len() == 1 { "1 event not copied in full".to_owned() } else { format!("{} events not copied in full", state.skipped.len()) };
+        added.push(adw::ActionRow::builder().title(title).subtitle(subtitle).subtitle_lines(3).build().upcast());
+    }
+    if let Some(backup) = &state.backup {
+        added.push(
+            adw::ActionRow::builder()
+                .title("What was replaced or deleted was saved first")
+                .subtitle(backup.display().to_string())
+                .subtitle_selectable(true)
+                .build()
+                .upcast(),
+        );
+    }
+    rows.row.set_enable_expansion(!added.is_empty());
+    rows.row.set_expanded(!state.held.is_empty() || !state.conflicts.is_empty());
+    for widget in &added {
+        rows.row.add_row(widget);
+    }
+    rows.added.replace(added);
+}
+
+/// The calendar's line: its run's progress, or what its last run said.
+fn calendar_line(state: &system_calendars::State) -> String {
+    match (state.running, &state.line) {
+        (Some((_, 0)), _) => "Syncing…".to_owned(),
+        (Some((done, total)), _) => format!("Syncing: {done} of {total} steps"),
+        (None, Some(line)) => line.clone(),
+        (None, None) => "Waiting for the first sync".to_owned(),
+    }
+}
+
+/// The deletions waiting for the person, with Delete….
+fn calendar_deletions_row(rows: &Rc<CalendarRows>, open: &Arc<OpenAccount>, state: &system_calendars::State) -> adw::ActionRow {
+    let count: usize = state.held.iter().map(|(_, _, count)| count).sum();
+    let names: Vec<&str> = state.held.iter().take(3).map(|(_, name, _)| name.as_str()).collect();
+    let row = adw::ActionRow::builder()
+        .title(format!("{count} events or occurrences were deleted from this calendar"))
+        .subtitle(format!("{}{}: still in Proton until you choose", names.join(", "), if state.held.len() > 3 { ", …" } else { "" }))
+        .build();
+    let delete = gtk::Button::builder().label("Delete…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
+    let series: BTreeSet<String> = state.held.iter().map(|(uid, _, _)| uid.clone()).collect();
+    let (open, source, name, weak) = (Arc::clone(open), rows.calendar.id.clone(), rows.calendar.name.clone(), rows.row.downgrade());
+    delete.connect_clicked(move |_| {
+        let dialog = adw::AlertDialog::new(
+            Some(&format!("Delete {count} Events from Proton?")),
+            Some(&format!(
+                "They were deleted from “{name}”. Cera first saves them in an iCalendar file, in its own folder’s \
+                 system-calendars/backups, then deletes them from Proton."
+            )),
+        );
+        dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_close_response("cancel");
+        let (open, source, series) = (Arc::clone(&open), source.clone(), series.clone());
+        dialog.connect_response(Some("delete"), move |_, _| system_calendars::allow_deletions(&open, &source, series.clone()));
+        if let Some(row) = weak.upgrade() {
+            dialog.present(Some(&row));
+        }
+    });
+    row.add_suffix(&delete);
+    row
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_calendars_line_says_its_progress_or_its_last_run() {
+        assert_eq!(calendar_line(&system_calendars::State::default()), "Waiting for the first sync");
+        assert_eq!(calendar_line(&system_calendars::State { running: Some((12, 211)), ..Default::default() }), "Syncing: 12 of 211 steps");
+    }
 
     #[test]
     fn a_books_line_says_its_progress_or_its_last_run() {

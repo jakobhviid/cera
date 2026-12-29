@@ -77,23 +77,7 @@ impl EdsContacts {
     /// The system's address books that are switched on, by name.
     pub async fn books(&self) -> Result<Vec<Book>, String> {
         let bus = self.bus().await?;
-        let manager = zbus::fdo::ObjectManagerProxy::builder(bus)
-            .destination(SOURCES)
-            .and_then(|builder| builder.path(MANAGER_PATH))
-            .map_err(eds)?
-            .cache_properties(zbus::proxy::CacheProperties::No)
-            .build()
-            .await
-            .map_err(eds)?;
-        let objects = manager.get_managed_objects().await.map_err(eds)?;
-        let mut sources: Vec<(String, KeyFile)> = Vec::new();
-        for interfaces in objects.into_values() {
-            let Some(properties) = interfaces.iter().find(|(name, _)| name.as_str() == SOURCE).map(|(_, properties)| properties) else { continue };
-            let text = |name: &str| properties.get(name).and_then(|value: &OwnedValue| String::try_from(value.clone()).ok());
-            let (Some(uid), Some(data)) = (text("UID"), text("Data")) else { continue };
-            sources.push((uid, KeyFile::read(&data)));
-        }
-        Ok(books_of(&sources))
+        Ok(books_of(&sources(bus).await?))
     }
 
     /// Every card of the book `id`, or why it cannot be read (EDS not there, the book removed or not answering).
@@ -119,17 +103,44 @@ impl EdsContacts {
     }
 }
 
-fn eds(error: impl std::fmt::Display) -> String {
+pub(crate) fn eds(error: impl std::fmt::Display) -> String {
     format!("{NOT_THERE}: {error}")
+}
+
+/// Every source of the system's registry: its UID and its key file.
+pub(crate) async fn sources(bus: &zbus::Connection) -> Result<Vec<(String, KeyFile)>, String> {
+    let manager = zbus::fdo::ObjectManagerProxy::builder(bus)
+        .destination(SOURCES)
+        .and_then(|builder| builder.path(MANAGER_PATH))
+        .map_err(eds)?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .map_err(eds)?;
+    let objects = manager.get_managed_objects().await.map_err(eds)?;
+    let mut sources: Vec<(String, KeyFile)> = Vec::new();
+    for interfaces in objects.into_values() {
+        let Some(properties) = interfaces.iter().find(|(name, _)| name.as_str() == SOURCE).map(|(_, properties)| properties) else { continue };
+        let text = |name: &str| properties.get(name).and_then(|value: &OwnedValue| String::try_from(value.clone()).ok());
+        let (Some(uid), Some(data)) = (text("UID"), text("Data")) else { continue };
+        sources.push((uid, KeyFile::read(&data)));
+    }
+    Ok(sources)
 }
 
 /// The address books among the registry's `sources` (each its UID and its key file): those with an `[Address Book]`
 /// section and not switched off, named, with their parent's name as their place, by place and name.
 fn books_of(sources: &[(String, KeyFile)]) -> Vec<Book> {
+    with_section(sources, "Address Book")
+}
+
+/// The sources among `sources` with the section `section` (`Address Book`, `Calendar`) and not switched off, named,
+/// with their parent's name as their place, by place and name.
+pub(crate) fn with_section(sources: &[(String, KeyFile)], section: &str) -> Vec<Book> {
     let names: HashMap<&str, String> = sources.iter().map(|(uid, file)| (uid.as_str(), file.get("Data Source", "DisplayName").unwrap_or_default())).collect();
     let mut books: Vec<Book> = sources
         .iter()
-        .filter(|(_, file)| file.has("Address Book"))
+        .filter(|(_, file)| file.has(section))
         .filter(|(_, file)| file.get("Data Source", "Enabled").is_none_or(|on| on != "false"))
         .map(|(uid, file)| {
             let parent = file.get("Data Source", "Parent").unwrap_or_default();
@@ -144,12 +155,12 @@ fn books_of(sources: &[(String, KeyFile)]) -> Vec<Book> {
 
 /// Just enough of a GLib key file for a source's data: its sections, and each key's value unescaped.
 #[derive(Clone, Debug, Default)]
-struct KeyFile {
+pub(crate) struct KeyFile {
     sections: HashMap<String, HashMap<String, String>>,
 }
 
 impl KeyFile {
-    fn read(text: &str) -> Self {
+    pub(crate) fn read(text: &str) -> Self {
         let mut file = Self::default();
         let mut section = String::new();
         for line in text.lines().map(str::trim) {

@@ -500,7 +500,7 @@ impl OpenAccount {
     }
 
     /// Proton's answer to changes sent in one request, as it came.
-    async fn sync_answer(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: Vec<Value>) -> Result<Value, MailError> {
+    pub(super) async fn sync_answer(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: Vec<Value>) -> Result<Value, MailError> {
         let body = json!({ "MemberID": bootstrap.member().id.to_string(), "Events": items });
         let request =
             HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/events/sync")).body_json(body).map_err(sdk)?;

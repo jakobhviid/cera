@@ -171,6 +171,7 @@ setting_ids! {
     SystemCalendar = "system-calendar",
     BlockedSenders = "blocked-senders",
     SystemContacts = "system-contacts",
+    SystemCalendars = "system-calendars",
     NewMailNotifies = "new-mail-notifies",
     RemindersNotify = "reminders-notify",
     InvitationsNotify = "invitations-notify",
@@ -219,6 +220,7 @@ pub const APP_ICON: &str = "App Icon";
 pub const ACCESS: &str = "Access";
 pub const CALENDAR: &str = "Calendar";
 pub const CONTACTS_FROM_THE_SYSTEM: &str = "Contacts from the System";
+pub const CALENDARS_FROM_THE_SYSTEM: &str = "Calendars from the System";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
     SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH, unsandboxed_only: false }
@@ -412,6 +414,12 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "gnome contacts, carddav, icloud",
         platforms: LINUX,
         ..row(SettingId::SystemContacts, Page::Accounts, CONTACTS_FROM_THE_SYSTEM, "Sync Contacts from the System", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Copies the events of a calendar on this computer into a Proton calendar and keeps them in step",
+        keywords: "caldav, google calendar, sync events",
+        platforms: LINUX,
+        ..row(SettingId::SystemCalendars, Page::Accounts, CALENDARS_FROM_THE_SYSTEM, "Sync Calendars from the System", Owner::Cera)
     },
     SettingRow {
         meaning: "Which new mail shows a notification: the Inbox's, the Inbox's and chosen folders', or none",

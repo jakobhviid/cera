@@ -185,6 +185,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
                 Page::Accounts => {
                     let page = account::page(mail);
                     page.add(&system::contacts_group(&accounts));
+                    page.add(&system::calendars_group(&accounts));
                     page
                 }
                 Page::General => general_page(mail),

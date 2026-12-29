@@ -233,6 +233,15 @@ const CONTACTS_EXPORTED_FEW: Budget = Budget { first: 3, again: 0 };
 const SYSTEM_BOOK_SYNCED: Budget = Budget { first: 12, again: 0 };
 const SYSTEM_CONTACT_CHANGED: Budget = Budget { first: 2, again: 0 };
 const SYSTEM_CONTACTS_DELETED: Budget = Budget { first: 1, again: 0 };
+/// Calendars from the system, at the web calendar's import counts for the same events (`encryptAndSubmit.ts`, ten to a
+/// request, the series before their changed occurrences): a first sync of 2,000 events (1,800 events and 200 weekly
+/// series, 100 of them with a changed occurrence), the calendar's keys and 210 requests; again with nothing changed,
+/// nothing. One occurrence changed, 1; a series' rule changed, 2 (the series, then its changed occurrence, as an
+/// import of the two); three events deleted, 1.
+const SYSTEM_CALENDAR_SYNCED: Budget = Budget { first: 211, again: 0 };
+const SYSTEM_OCCURRENCE_CHANGED: Budget = Budget { first: 1, again: 0 };
+const SYSTEM_SERIES_CHANGED: Budget = Budget { first: 2, again: 0 };
+const SYSTEM_EVENTS_DELETED: Budget = Budget { first: 1, again: 0 };
 /// What Proton's next poll then costs for contacts synced from the system: the SDK's event source asks for each the events
 /// name as made, as the web app's loop does for up to six (ARCHITECTURE.md, "Using the SDK"): three contacts synced,
 /// three requests; polled again with nothing new, nothing.
@@ -5841,4 +5850,50 @@ async fn an_agent_held_back_by_its_budget_asks_proton_nothing() {
     assert!(refused.contains("Try again in"), "{refused}");
     let again = settled_count(&fake).await - before - first;
     within("an agent held back by its budget", &AGENT_HELD_BACK, first, again);
+}
+
+/// Calendars from the system keep to the web calendar's import counts, a large first run among them. Counted are the
+/// calendar's requests: a run of two thousand events takes long enough for the SDK's event loop to poll meanwhile, as it
+/// does whatever Cera is doing.
+#[tokio::test(flavor = "multi_thread")]
+async fn calendars_from_the_system_keep_to_their_budget() {
+    use crate::calendars_from_system::{moved, single, sync, synced_account, weekly};
+    let (fake, _core, account, _events) = synced_account().await;
+    account.calendars().await.expect("listed");
+    let asked = || async {
+        settled_count(&fake).await;
+        fake.server().received_requests().await.expect("recorded").iter().filter(|request| request.url.path().starts_with("/api/calendar/")).count()
+    };
+    let mut texts: Vec<String> = (0..1800).map(|n| single(n, 1 + n % 28)).collect();
+    texts.extend((0..200).map(|n| weekly(n, "")));
+    texts.extend((0..100).map(|n| moved(n, 11, "Test moved")));
+
+    let before = asked().await;
+    let first = sync(&account, &texts).await;
+    assert_eq!(first.made, 2000, "{:?}", first.skipped.first());
+    let made = asked().await;
+    assert_eq!(sync(&account, &texts).await.unchanged, 2000);
+    within("a first sync of 2,000 events from the system", &SYSTEM_CALENDAR_SYNCED, made - before, asked().await - made);
+
+    let at = texts.len() - 95;
+    texts[at] = moved(5, 11, "Test moved again");
+    let before = asked().await;
+    assert_eq!(sync(&account, &texts).await.changed, 1);
+    let changed = asked().await;
+    assert_eq!(sync(&account, &texts).await.unchanged, 2000);
+    within("an occurrence changed in the system", &SYSTEM_OCCURRENCE_CHANGED, changed - before, asked().await - changed);
+
+    texts[1807] = weekly(7, "").replace("COUNT=10", "COUNT=8");
+    let before = asked().await;
+    assert_eq!(sync(&account, &texts).await.changed, 1);
+    let changed = asked().await;
+    assert_eq!(sync(&account, &texts).await.unchanged, 2000);
+    within("a series' rule changed in the system", &SYSTEM_SERIES_CHANGED, changed - before, asked().await - changed);
+
+    texts.drain(0..3);
+    let before = asked().await;
+    assert_eq!(sync(&account, &texts).await.deleted, 3);
+    let deleted = asked().await;
+    assert_eq!(sync(&account, &texts).await.unchanged, 1997);
+    within("events deleted from the system", &SYSTEM_EVENTS_DELETED, deleted - before, asked().await - deleted);
 }

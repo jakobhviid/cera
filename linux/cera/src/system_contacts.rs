@@ -271,17 +271,21 @@ pub fn choose(open: &Arc<OpenAccount>, book: &str, name: &str, on: bool, then: i
     );
 }
 
-/// Asks before quitting while a run is under way, on `window`: quits at once when none is.
+/// Asks before quitting while a run is under way (of the contacts or the calendars from the system), on `window`: quits at
+/// once when none is.
 pub fn quit_asking(app: &adw::Application) {
     let window = app.active_window();
-    let (true, Some(window)) = (running(), window) else {
+    let calendars = crate::system_calendars::running();
+    let (true, Some(window)) = (running() || calendars, window) else {
         app.quit();
         return;
     };
-    let dialog = adw::AlertDialog::new(
-        Some("Quit While Syncing Contacts?"),
-        Some("Cera is still syncing contacts from this computer into Proton. The rest is synced at the next start."),
-    );
+    let (title, words) = if calendars && !running() {
+        ("Quit While Syncing Calendars?", "Cera is still syncing calendars from this computer into Proton. The rest is synced at the next start.")
+    } else {
+        ("Quit While Syncing Contacts?", "Cera is still syncing contacts from this computer into Proton. The rest is synced at the next start.")
+    };
+    let dialog = adw::AlertDialog::new(Some(title), Some(words));
     dialog.add_responses(&[("cancel", "_Cancel"), ("quit", "_Quit")]);
     dialog.set_close_response("cancel");
     let app = app.clone();

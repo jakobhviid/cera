@@ -113,7 +113,7 @@ pub(super) fn vevent_with(calendar: &str, alarms: &str) -> Option<String> {
 
 /// An event's alarms as VALARMs, as the web calendar writes them on export (`withMandatoryPublishFields`): each says
 /// the title, and an email one is addressed to the calendar's own address.
-fn alarms(reminders: &[Value], title: &str, email: &str) -> String {
+pub(super) fn alarms(reminders: &[Value], title: &str, email: &str) -> String {
     let title = if title.is_empty() { "(no title)" } else { title };
     let mut out = String::new();
     for reminder in reminders {

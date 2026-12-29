@@ -8,6 +8,10 @@ deletion backed up first, a change made in Proton kept as a conflict with Use Th
 Keep Proton's holding until the system's side changes again). This note settles only what a recurring event adds.
 The guiding rule is the maintainer's: never lose a person's change; ask rather than guess.
 
+**Decided:** the twelve rules below, and the two additions after them (alarms; a large first run), are the
+orchestrator's choice of 2026-12-29, pending the maintainer. Built on GNOME the same day (ARCHITECTURE.md, "Calendars
+in from the system"; DESIGN.md, "Calendars from the system").
+
 ## How each side holds a recurring event
 
 - **Proton** (the web calendar, `applications/calendar/src/app/containers/calendar/recurrence/` and
@@ -59,17 +63,21 @@ The guiding rule is the maintainer's: never lose a person's change; ask rather t
    counts toward "more than five deletions" as a whole series does. *Why:* that is Proton's own form for a deleted
    occurrence, and losing eight Mondays of a meeting is as much a loss as losing eight events.
 
-6. **Anything that takes away from Proton is backed up first**, not only deletions: before a series is deleted, or
-   changed in a way that takes occurrences away (an `EXDATE` added, the rule changed, shortened or ended, a changed
-   occurrence deleted), the series as Proton has it is written from the store to the run's `.ics` in
-   `system-calendars/backups` (the export's writer, 0700 and 0600, as the contacts'). A series the store cannot give
-   whole is not changed in that run. *Why:* a series' change can delete occurrences, which a contact's change cannot.
+6. **Anything that takes away from Proton is backed up first**, not only deletions: before any part Proton has is put
+   in place of or deleted (which covers every change that takes occurrences away: an `EXDATE` added, the rule changed,
+   shortened or ended, a changed occurrence deleted), the series as Proton has it is written to the run's `.ics` in
+   `system-calendars/backups` (the export's writer, with its reminders; 0700 and 0600, as the contacts'). A series
+   whose parts cannot be read whole is not changed in that run, and a backup that cannot be written stops every
+   replacement and deletion of the run. *Why:* a series' change can delete occurrences, which a contact's change
+   cannot.
 
 7. **"This and following" on the system is shown in Proton as Proton makes it.** Ended as a new UID: the old series is
    a series changed (rule 3: its rule now ends, and changed occurrences after the end are deleted, backed up first),
    the new one a series made under its own mark. Written as `RANGE=THISANDFUTURE`, which Proton cannot hold: Cera
-   sends Proton's own split, the old series ended the day before with an `UNTIL` and a new series from that occurrence
-   under the old mark with Proton's `_R<date>` suffix; should that leave no occurrence, or Proton refuse it, the series
+   sends Proton's own split, the old series ended with an `UNTIL` at the end of the day before (in the series' zone;
+   a `COUNT` becomes the occurrences left before it) and a new series from that occurrence under the old mark with
+   Proton's `_R<date>` suffix (the `RECURRENCE-ID`'s date and time, as `_R20270118T090000`), the changed occurrences
+   and `EXDATE`s from it on moved to the new series; should that leave no occurrence, or Proton refuse it, the series
    is named as not copied and Proton's copy stays as it was. A split made in Proton shows to Cera as a change in Proton
    (rule 2) and a series with a mark Cera did not make, which is Proton's own and never touched. *Why:* Proton shows
    what the system shows, in the form the web calendar already reads and edits.
@@ -115,3 +123,18 @@ The guiding rule is the maintainer's: never lose a person's change; ask rather t
     `RECURRENCE-ID` that cannot be linked) leaves that series as it is in Proton for the run, named with why, and is
     never taken for a deletion; an empty or unreadable calendar stops the run before anything is planned. *Why:* a
     series sent without one of its parts deletes that part in Proton.
+
+## Two additions
+
+- **Alarms follow Proton's import.** A `VALARM` Proton can hold is kept as one of the event's notifications, as the
+  web import keeps it (`getSupportedAlarms`: a display or email alarm before the start, at most ten); one it cannot
+  (after the start, from the end, a sound, past the tenth) is named under "Events not copied in full" by rule 10
+  ("1 reminder Proton cannot keep was left out"), never dropped in silence. A reminder is part of a part's key, so a
+  reminder changed on the system is a change, and one changed in Proton a conflict.
+- **A large first run is paced and shown.** The first run over a large calendar goes at the import's pace, ten events
+  to a request with the import's pause between, the series before their changed occurrences; 2,000 events (200 of
+  them weekly series, 100 with a changed occurrence) are 211 requests, the web app's import of them
+  (`tests/core/guard.rs`, `calendars_from_the_system_keep_to_their_budget`). The run is on the core's runtime, never
+  the window's thread, and Preferences shows its progress ("Syncing: 12 of 211 steps"); each request's answer is
+  recorded as it comes, so a quit part way loses nothing and the next start goes on.
+
