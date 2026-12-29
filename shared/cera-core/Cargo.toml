@@ -23,6 +23,8 @@ serde = { workspace = true }
 mail-common = { workspace = true }
 mail-action-queue = { workspace = true }
 mail-stash = { workspace = true }
+# The SDK's watchers hand over a `flume` receiver (`contacts::ContactsChanged`).
+flume = { workspace = true }
 libsqlite3-sys = { workspace = true }
 mail-core-common = { workspace = true }
 mail-core-api = { workspace = true }

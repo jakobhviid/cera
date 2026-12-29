@@ -336,12 +336,21 @@ impl TableObserver for ContactTables {
 pub struct ContactsChanged(mail_stash::stash::WatcherHandle);
 
 impl ContactsChanged {
-    /// Waits for the next change; changes in a burst ring once.
-    pub async fn next(&mut self) {
-        // The watcher lives as long as the store; it does not hang up while this holds it.
-        let _ = self.0.receiver.recv_async().await;
-        while self.0.receiver.try_recv().is_ok() {}
+    /// Waits for the next change; changes in a burst ring once. `false` when the store's channel has closed (the
+    /// store went away): nothing will ring again, and a loop that waits here must end, for a closed channel answers
+    /// at once, every time, and the loop would spin.
+    pub async fn next(&mut self) -> bool {
+        rang(&self.0.receiver).await
     }
+}
+
+/// One wait on a watcher's channel: the next ring, with a burst's others taken with it; `false` once it is closed.
+async fn rang(receiver: &flume::Receiver<()>) -> bool {
+    if receiver.recv_async().await.is_err() {
+        return false;
+    }
+    while receiver.try_recv().is_ok() {}
+    true
 }
 
 impl OpenAccount {
@@ -384,6 +393,21 @@ impl OpenAccount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The SDK's watcher channel closing (its store dropped) answers every wait at once: `rang` says so, where the
+    /// loops that wait on it would otherwise take each answer for a ring and spin.
+    #[tokio::test]
+    async fn a_closed_channel_ends_the_wait_and_a_burst_rings_once() {
+        let (sender, receiver) = flume::unbounded();
+        for _ in 0..3 {
+            sender.send(()).expect("sent");
+        }
+        assert!(rang(&receiver).await, "a burst is one ring");
+        assert!(receiver.try_recv().is_err(), "and the rest of it is taken");
+        drop(sender);
+        assert!(!rang(&receiver).await, "closed: no more rings");
+        assert!(!rang(&receiver).await, "and it stays so");
+    }
 
     fn row(id: u64, name: &str, emails: &[&str]) -> ContactRow {
         ContactRow { id, name: name.to_owned(), emails: emails.iter().map(|email| (*email).to_owned()).collect() }

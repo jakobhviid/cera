@@ -660,6 +660,7 @@ dependencies = [
  "cera-calendar",
  "chrono",
  "core-event-loop",
+ "flume",
  "futures",
  "hex",
  "html5ever 0.26.0",

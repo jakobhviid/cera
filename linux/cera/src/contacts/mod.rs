@@ -2227,8 +2227,7 @@ impl ContactsWindow {
         let task = tasks::runtime().spawn(async move {
             let Ok(mut watch) = open.watch_contacts().await else { return };
             loop {
-                watch.next().await;
-                if sender.send(()).await.is_err() {
+                if !watch.next().await || sender.send(()).await.is_err() {
                     break;
                 }
             }

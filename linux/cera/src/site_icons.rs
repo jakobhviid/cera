@@ -4,7 +4,8 @@
 //! opened. Once a fill kept an icon, or the switch went off, the avatars shown are drawn again in place
 //! (`crate::pictures::refresh`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -19,7 +20,8 @@ pub const EVERY: Duration = Duration::from_secs(20 * 60);
 
 thread_local! {
     static MODEL: RefCell<Weak<Model>> = const { RefCell::new(Weak::new()) };
-    static FILLING: Cell<bool> = const { Cell::new(false) };
+    /// The accounts whose fill is running.
+    static FILLING: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 /// Turns the core's icons on or off as Preferences says, and starts the fills.
@@ -60,33 +62,38 @@ pub fn settings_changed(before: &cera_core::preferences::Preferences, after: &ce
     });
 }
 
-/// Each open account's fill, one after another, unless off, offline, on a metered connection, or one is running.
+/// Each open account's fill, its own task: one that fails or is slow (an account offline, a site that hangs) holds
+/// back no other's, and the core's one lock keeps their requests one at a time. Nothing when off, offline or on a
+/// metered connection; an account's next fill waits for its running one.
 pub fn fill(model: &Model) {
     let network = gio::NetworkMonitor::default();
-    if !model.core.site_icons().on() || FILLING.get() || network.is_network_metered() || !network.is_network_available() {
+    if !model.core.site_icons().on() || network.is_network_metered() || !network.is_network_available() {
         return;
     }
-    FILLING.set(true);
-    let accounts = model.open_accounts();
-    tasks::run(
-        async move {
-            let mut icons = 0;
-            for (_, open) in accounts {
+    for (account, open) in model.open_accounts() {
+        let user_id = account.user_id;
+        if !FILLING.with_borrow_mut(|filling| filling.insert(user_id.clone())) {
+            continue;
+        }
+        tasks::run(
+            async move {
                 match open.fill_website_icons(cera_core::site_icons::GAP).await {
                     Ok(filled) => {
                         tracing::info!(searched = filled.searched, icons = filled.icons, "website icons filled");
-                        icons += filled.icons;
+                        filled.icons
                     }
-                    Err(error) => tracing::info!(%error, "an account's senders could not be read for their website icons"),
+                    Err(error) => {
+                        tracing::info!(%error, "an account's senders could not be read for their website icons");
+                        0
+                    }
                 }
-            }
-            icons
-        },
-        |icons| {
-            FILLING.set(false);
-            if icons > 0 {
-                crate::pictures::refresh();
-            }
-        },
-    );
+            },
+            move |icons| {
+                FILLING.with_borrow_mut(|filling| filling.remove(&user_id));
+                if icons > 0 {
+                    crate::pictures::refresh();
+                }
+            },
+        );
+    }
 }

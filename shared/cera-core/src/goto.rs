@@ -428,13 +428,35 @@ pub fn search_row(typed: &str, key: Option<String>) -> Option<Row> {
 }
 
 /// A calendar as Go To offers it in the Calendar window: its key (its account's and its own ID), its name, whose it
-/// is in a list of several accounts, and whether it is shown.
+/// is in a list of several accounts, who shared it where another of its account has its name, and whether it is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarPlace {
     pub key: String,
     pub name: String,
     pub whose: Option<String>,
+    /// The one who shared it ("Anna Berg"), given only where it tells it from another calendar of the account of the
+    /// same name ([`alike`]).
+    pub shared_by: Option<String>,
     pub shown: bool,
+}
+
+impl CalendarPlace {
+    /// The row's second line: the account in a list of several, then "Shared by Anna Berg" where it is given.
+    pub fn detail(&self) -> Option<String> {
+        let shared = self.shared_by.as_ref().map(|owner| format!("Shared by {owner}"));
+        match (&self.whose, shared) {
+            (Some(whose), Some(shared)) => Some(format!("{whose} · {shared}")),
+            (Some(whose), None) => Some(whose.clone()),
+            (None, shared) => shared,
+        }
+    }
+}
+
+/// Which of the calendars, each given as its account and its name, have the name of another of the same account
+/// (without regard to case): the ones whose rows would otherwise look alike in Go To.
+pub fn alike<'a>(calendars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<bool> {
+    let all: Vec<(&str, String)> = calendars.into_iter().map(|(account, name)| (account, name.trim().to_lowercase())).collect();
+    all.iter().map(|one| all.iter().filter(|other| *other == one).count() > 1).collect()
 }
 
 /// The Calendar window's rows for the calendars (rule 5: the way that applies, said): "Hide Work" for one shown,
@@ -449,20 +471,20 @@ pub fn calendar_rows(calendars: &[CalendarPlace]) -> Vec<Row> {
         rows.push(
             Row::new(format!("calendar-{way}:{}", calendar.key), RowKind::Calendar, format!("{title} {}", calendar.name))
                 .name(calendar.name.clone())
-                .detail(calendar.whose.clone()),
+                .detail(calendar.detail()),
         );
         if calendars.len() > 1 && !(calendar.shown && shown == 1) {
             rows.push(
                 Row::new(format!("calendar-only:{}", calendar.key), RowKind::Calendar, format!("Show Only {}", calendar.name))
                     .name(calendar.name.clone())
-                    .detail(calendar.whose.clone())
+                    .detail(calendar.detail())
                     .aliases(["only", "just"]),
             );
         }
         rows.push(
             Row::new(format!("calendar-settings:{}", calendar.key), RowKind::Calendar, format!("Calendar Settings for {}", calendar.name))
                 .name(calendar.name.clone())
-                .detail(calendar.whose.clone())
+                .detail(calendar.detail())
                 .aliases(["settings", "rename", "colour", "color", "description", "reminders", "event length", "info"]),
         );
     }
@@ -630,7 +652,7 @@ mod tests {
 
     #[test]
     fn calendar_rows_say_which_way_and_show_only_where_it_changes_something() {
-        let place = |key: &str, name: &str, shown: bool| CalendarPlace { key: key.into(), name: name.into(), whose: None, shown };
+        let place = |key: &str, name: &str, shown: bool| CalendarPlace { key: key.into(), name: name.into(), whose: None, shared_by: None, shown };
         let rows = calendar_rows(&[place("a/work", "Work", true), place("a/home", "Home", false)]);
         let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
         assert_eq!(
@@ -691,12 +713,33 @@ mod tests {
         assert!(label_rows(&[target("Travel", 0)], 0, &[]).is_empty());
     }
 
+    /// Two calendars of one account with one name are told apart on the second line, by who shared the one that is
+    /// not the person's own; calendars of one name in different accounts, or of different names, are not.
+    #[test]
+    fn calendars_of_one_name_in_one_account_say_who_shared_them() {
+        assert_eq!(alike([("a", "Family"), ("a", "family "), ("a", "Work"), ("b", "Work")]), [true, true, false, false]);
+        let shared = CalendarPlace { key: "a/2".into(), name: "Family".into(), whose: Some("Jane".into()), shared_by: Some("Anna Berg".into()), shown: true };
+        let own = CalendarPlace { shared_by: None, key: "a/1".into(), ..shared.clone() };
+        let rows = calendar_rows(&[own, shared]);
+        let lines: Vec<Option<&str>> = rows.iter().map(|row| row.detail.as_deref()).collect();
+        assert_eq!(lines[0], Some("Jane"));
+        assert_eq!(lines[3], Some("Jane · Shared by Anna Berg"));
+        assert!(rows[3..].iter().all(|row| row.detail.as_deref() == Some("Jane · Shared by Anna Berg")), "every row of the shared one says so");
+        let alone = CalendarPlace { whose: None, ..rows_place() };
+        assert_eq!(alone.detail().as_deref(), Some("Shared by Anna Berg"));
+    }
+
+    fn rows_place() -> CalendarPlace {
+        CalendarPlace { key: "a/2".into(), name: "Family".into(), whose: None, shared_by: Some("Anna Berg".into()), shown: true }
+    }
+
     #[test]
     fn calendar_rows_cover_one_several_and_mixed_calendars() {
         let place = |key: &str, name: &str, shown: bool| CalendarPlace {
             key: key.into(),
             name: name.into(),
             whose: None,
+            shared_by: None,
             shown,
         };
         let check = |calendars: &[CalendarPlace], expected: &[&str]| {

@@ -326,6 +326,40 @@ pub(crate) fn texture_of(bytes: &[u8]) -> Option<gdk::Texture> {
     Some(texture)
 }
 
+/// Whether the key of a kept picture (account, message, sender, style: see [`show_with`]) is `address`'s in the style
+/// `dark`.
+fn key_is(key: &str, address: &str, dark: bool) -> bool {
+    let mut parts = key.rsplitn(3, '/');
+    let (Some(style), Some(from)) = (parts.next(), parts.next()) else { return false };
+    style == dark.to_string() && !from.is_empty() && from.eq_ignore_ascii_case(address.trim())
+}
+
+/// The picture already kept for the sender `address` (the newest, in the style now): what a list or a head drew for
+/// them, with a picture. Reads this process's memory alone and asks the core nothing, so a window that must not ask
+/// (Go To's rows and its person card) shows a sender's logo or picture only once somewhere else has drawn it.
+pub fn held(address: &str) -> Option<Shown> {
+    let dark = adw::StyleManager::default().is_dark();
+    KEPT.with_borrow(|kept| {
+        kept.iter()
+            .filter_map(|(key, state)| match state {
+                State::Done(shown, at) if shown.texture.is_some() && key_is(key, address, dark) => Some((*at, shown)),
+                _ => None,
+            })
+            .max_by_key(|(at, _)| *at)
+            .map(|(_, shown)| shown.clone())
+    })
+}
+
+/// Puts in `overlay` what is kept for `address` ([`held`]), asking nothing; whether there was a picture. The avatar
+/// keeps its initials otherwise.
+pub fn show_held(overlay: &gtk::Overlay, address: &str) -> bool {
+    let (Some((avatar, mark)), Some(shown)) = (parts(overlay), held(address)) else { return false };
+    let Some(texture) = &shown.texture else { return false };
+    avatar.set_custom_image(Some(&fitted(texture, ground(overlay))));
+    mark.set_visible(shown.verified);
+    true
+}
+
 /// Forgets the pictures shown, so each is asked of the core again: Show Sender Images changed (Preferences). A look-up
 /// under way keeps its rows waiting.
 pub fn forget() {
@@ -377,8 +411,7 @@ fn follow_contacts(account: &Arc<OpenAccount>) {
         let Ok(mut watch) = watching.watch_contacts().await else { return };
         drop(watching);
         loop {
-            watch.next().await;
-            if sender.send(()).await.is_err() {
+            if !watch.next().await || sender.send(()).await.is_err() {
                 break;
             }
         }
@@ -442,6 +475,39 @@ mod tests {
                 let shown = drawn(overlay.upcast_ref()).unwrap_or_default();
                 assert_eq!(shown, cera_core::initials::initials(name), "{name}");
             }
+        });
+    }
+
+    /// A kept picture is found by the sender's address in the style now, the key's account and message parts being
+    /// anything (an account's ID may hold a slash), and never by another sender's or the other style's.
+    #[test]
+    fn a_kept_picture_is_found_by_its_senders_address() {
+        assert!(key_is("user/m12/Anna@Example.org/false", "anna@example.org", false));
+        assert!(key_is("us/er/c7/anna@example.org/true", " anna@example.org ", true));
+        assert!(!key_is("user/m12/anna@example.org/true", "anna@example.org", false), "the other style");
+        assert!(!key_is("user/m12/bo@example.org/false", "anna@example.org", false));
+        assert!(!key_is("false", "", false));
+    }
+
+    /// Go To asks nothing: what it shows of a sender is what the lists kept, found by their address.
+    #[test]
+    fn the_kept_picture_for_an_address_is_shown_with_no_question() {
+        crate::gtk_test::run("the_kept_picture_for_an_address_is_shown_with_no_question", || {
+            let dark = adw::StyleManager::default().is_dark();
+            let overlay = avatar(32, Ground::List);
+            initials(&overlay, "Shop");
+            assert!(!show_held(&overlay, "news@shop.dk"), "nothing kept: initials");
+            let blue = logo([0x35, 0x84, 0xe4]);
+            KEPT.with_borrow_mut(|kept| {
+                kept.insert(format!("u/m1/news@shop.dk/{dark}"), State::Done(Shown { texture: Some(blue.clone()), verified: true, lookalike: None }, Instant::now()));
+                kept.insert(format!("u/m2/none@shop.dk/{dark}"), State::Done(Shown { texture: None, verified: false, lookalike: None }, Instant::now()));
+            });
+            assert!(show_held(&overlay, "NEWS@shop.dk"));
+            let (picture, mark) = parts(&overlay).expect("the avatar");
+            assert!(picture.custom_image().is_some());
+            assert!(mark.is_visible(), "Proton's mark goes with its logo");
+            assert!(!show_held(&overlay, "none@shop.dk"), "a sender with no picture shows initials");
+            KEPT.with_borrow_mut(|kept| kept.clear());
         });
     }
 

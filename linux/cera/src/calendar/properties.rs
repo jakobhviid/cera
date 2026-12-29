@@ -151,8 +151,8 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
             row
         };
         about.add(&row("Kind", kind));
-        if !calendar.owner.is_empty() {
-            about.add(&row("Owner", &calendar.owner));
+        if let Some(owner) = calendar.owner_shown() {
+            about.add(&row("Owner", owner));
         }
         if matches!(calendar.kind, CalendarKind::Shared) {
             about.add(&row("Your Access", access(calendar)));

@@ -172,7 +172,7 @@ fn name_group(here: &Rc<Page>) -> adw::PreferencesGroup {
             Ok(()) => {
                 row.remove_css_class("error");
                 page.dialog.set_title(&label(&page.account));
-                renamed();
+                renamed(&page.mail);
             }
             Err(NameError::Taken) => {
                 row.add_css_class("error");
@@ -215,9 +215,10 @@ fn plan_group(plan: Plan) -> adw::PreferencesGroup {
     group
 }
 
-/// The windows draw the accounts' labels again.
-fn renamed() {
-    if let Some(model) = crate::application::mail().and_then(|mail| mail.model()) {
+/// Every open window draws the accounts' labels again: the model tells Calendar and Contacts, and Mail's if it is
+/// open. Through the model Preferences works on, so no Mail window needs to be open for it.
+fn renamed(host: &MailWindow) {
+    if let Some(model) = host.model() {
         model.renamed();
     }
 }
@@ -249,7 +250,7 @@ fn tints(here: &Rc<Page>) -> gtk::Box {
         button.connect_toggled(move |button| {
             if button.is_active() {
                 account_names::set_tint(&page.account.user_id, choice);
-                renamed();
+                renamed(&page.mail);
             }
         });
         row.append(&button);

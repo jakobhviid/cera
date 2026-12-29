@@ -2172,17 +2172,22 @@ impl CalendarWindow {
         let inner = self.inner();
         let shown = inner.shown.borrow();
         let several = inner.accounts.borrow().len() > 1;
-        inner
-            .accounts
-            .borrow()
-            .iter()
-            .flat_map(|calendars| {
-                calendars.calendars.iter().map(|calendar| cera_core::goto::CalendarPlace {
-                    key: format!("{}/{}", calendars.account.user_id, calendar.id),
-                    name: calendar.name.clone(),
-                    whose: several.then(|| label(&calendars.account)),
-                    shown: shown.shows(&calendars.account.user_id, calendar, everywhere()),
-                })
+        let accounts = inner.accounts.borrow();
+        let all: Vec<(&Calendars, &CalendarInfo)> = accounts.iter().flat_map(|calendars| calendars.calendars.iter().map(move |calendar| (calendars, calendar))).collect();
+        // Where another calendar of the account has the name, the one who shared it is said (from the store's cards,
+        // else the address Proton gives), as the first of the two is the person's own.
+        let alike = cera_core::goto::alike(all.iter().map(|(calendars, calendar)| (calendars.account.user_id.as_str(), calendar.name.as_str())));
+        let names = crate::card_names::get();
+        all.iter()
+            .zip(alike)
+            .map(|((calendars, calendar), alike)| cera_core::goto::CalendarPlace {
+                key: format!("{}/{}", calendars.account.user_id, calendar.id),
+                name: calendar.name.clone(),
+                whose: several.then(|| label(&calendars.account)),
+                shared_by: (alike && calendar.kind == cera_core::calendar::CalendarKind::Shared && !calendar.owner.is_empty())
+                    .then(|| names.name(Some(&calendars.account.user_id), "", &calendar.owner))
+                    .map(|name| if name.is_empty() { calendar.owner.clone() } else { name }),
+                shown: shown.shows(&calendars.account.user_id, calendar, everywhere()),
             })
             .collect()
     }

@@ -1863,11 +1863,6 @@ impl MailWindow {
         Composer::new_message(self, account.unwrap_or(0), to.to_vec());
     }
 
-    /// The model the window shows, once it has one.
-    pub fn model(&self) -> Option<Rc<Model>> {
-        self.model.borrow().clone()
-    }
-
     /// The open accounts the mail shows, in the core's order.
     pub fn opened(&self) -> Vec<(Account, Arc<OpenAccount>)> {
         self.opened.borrow().clone()

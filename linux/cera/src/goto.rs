@@ -28,11 +28,21 @@ pub struct Learned {
     store: RefCell<Option<FileStore>>,
 }
 
+thread_local! {
+    /// The copy of each file's learning the whole app shares, by file name.
+    static SHARED: RefCell<HashMap<String, Rc<Learned>>> = RefCell::new(HashMap::new());
+}
+
 impl Learned {
-    /// `file` in the data folder: `goto.json`, `pickers.json`.
+    /// `file` in the data folder: `goto.json`, `pickers.json`. One copy for the app: every window that opens the same
+    /// file holds the same learning, so what one learns or forgets is what all of them have.
     pub fn open(file: &str) -> Rc<Self> {
-        let path: Option<PathBuf> = cera_linux::paths::paths().map(|paths| paths.data.join(file));
-        Rc::new(Self { store: RefCell::new(path.map(FileStore::open)) })
+        SHARED.with_borrow_mut(|shared| {
+            Rc::clone(shared.entry(file.to_owned()).or_insert_with(|| {
+                let path: Option<PathBuf> = cera_linux::paths::paths().map(|paths| paths.data.join(file));
+                Rc::new(Self { store: RefCell::new(path.map(FileStore::open)) })
+            }))
+        })
     }
 
     /// Nothing learned and nothing kept, for a test.
@@ -939,6 +949,10 @@ fn factory() -> gtk::SignalListItemFactory {
         child.set_widget_name(&row.id);
         if person {
             crate::pictures::initials(&picture, &row.title);
+            // A sender's logo or picture the lists kept, asked of no one; a contact's photo replaces it below.
+            if let Some(address) = crate::one_list::address_of(row) {
+                crate::pictures::show_held(&picture, &address);
+            }
             let (child, id) = (child.downgrade(), row.id.clone());
             crate::one_list::row_facts(row, move |facts| {
                 let Some(child) = child.upgrade().filter(|child| child.widget_name() == id) else { return };
@@ -982,6 +996,15 @@ mod tests {
 
     fn ids(shown: &[Shown]) -> Vec<&str> {
         shown.iter().map(|shown| shown.row.id.as_str()).collect()
+    }
+
+    /// Every window opens the same learning: Forget What Go To Has Learned, done once, is done in Mail, Calendar and
+    /// Contacts, and Move to… keeps its own file.
+    #[test]
+    fn one_copy_of_what_go_to_learned_serves_every_window() {
+        let (mail, calendar) = (Learned::open("goto.json"), Learned::open("goto.json"));
+        assert!(Rc::ptr_eq(&mail, &calendar), "the windows hold one copy");
+        assert!(!Rc::ptr_eq(&mail, &Learned::open("pickers.json")), "the pickers' learning is its own file");
     }
 
     /// The thing in view's few show first before anything is typed, then what shows there otherwise; typed, they come

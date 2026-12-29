@@ -145,8 +145,8 @@ pub fn people_rows() -> Vec<Row> {
 
 /// What `row`, a person's, adds from the store: `put` is told at once where it was read, else once it is. Read from
 /// the contact's card in the store, decrypted on this computer, never asked of Proton (rule 7 and "Never more requests
-/// than the person's own use"): the sender's picture, which may ask Proton for a logo, is left to the list and the
-/// card. Nothing for a sender who is no contact, or a row of no one known.
+/// than the person's own use"): a sender's logo or picture is only what the lists kept (`crate::pictures::held`, put in by the row itself),
+/// since a question to Proton for it is the list's and the head's, never Go To's. Nothing for a sender who is no contact, or a row of no one known.
 pub fn row_facts(row: &Row, put: impl FnOnce(&RowFacts) + 'static) {
     let Some(card) = known_of(row).and_then(|known| known.card) else { return };
     // The card's key is the account's user ID, a slash, and the contact's local ID; a user ID may hold a slash.
@@ -188,6 +188,11 @@ pub fn row_facts(row: &Row, put: impl FnOnce(&RowFacts) + 'static) {
             },
         ),
     }
+}
+
+/// The address a person's row is for, as last read.
+pub fn address_of(row: &Row) -> Option<String> {
+    known_of(row).and_then(|known| known.address)
 }
 
 /// Whether `address` is a contact's, as last read.
@@ -269,7 +274,7 @@ pub fn person_level_met(known: Known, met: Option<(Arc<OpenAccount>, cera_core::
             let card = crate::person_card::card(&whom);
             let accounts = ACCOUNTS.with(|kept| kept.borrow().clone());
             let (user_id, address, filling) = (whom.user_id.clone(), whom.address.clone(), card.clone());
-            crate::tasks::run(crate::person_card::read(accounts, user_id, address, met.clone()), move |facts| filling.fill(&facts));
+            crate::tasks::run(crate::person_card::read(accounts, user_id, address, met.clone()), move |facts| filling.fill_held(&facts));
             card.widget.upcast()
         }) as Rc<dyn Fn() -> gtk::Widget>
     });

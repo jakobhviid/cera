@@ -126,6 +126,13 @@ impl CalendarInfo {
         }
     }
 
+    /// The owner the settings page names: for a calendar shared with the person, who shared it. A subscription's or a
+    /// holiday calendar's owner at Proton is the person's own address, which says nothing of where it comes from, so
+    /// there is none (the web calendar names none either).
+    pub fn owner_shown(&self) -> Option<&str> {
+        (self.kind == CalendarKind::Shared && !self.owner.is_empty()).then_some(self.owner.as_str())
+    }
+
     /// What the person should know about whose settings these are, in words for the person: none for a calendar of
     /// their own.
     pub fn settings_note(&self) -> Option<String> {
@@ -314,5 +321,31 @@ mod tests {
         assert!(!is_colour("273EB2"));
         assert!(!is_colour("#273EB"));
         assert!(!is_colour("#27 EB2"));
+    }
+
+    fn calendar(kind: CalendarKind, owner: &str) -> CalendarInfo {
+        CalendarInfo {
+            id: "c".into(),
+            name: "Family".into(),
+            color: "#273eb2".into(),
+            kind,
+            email: "jane@proton.me".into(),
+            owner: owner.into(),
+            shown_at_proton: true,
+            member_id: "m".into(),
+            description: String::new(),
+            writable: false,
+            disabled: false,
+        }
+    }
+
+    /// A subscription's owner at Proton is the person, so its page names no owner; a shared calendar names who shared it.
+    #[test]
+    fn only_a_shared_calendar_names_an_owner() {
+        assert_eq!(calendar(CalendarKind::Shared, "anna@proton.me").owner_shown(), Some("anna@proton.me"));
+        assert_eq!(calendar(CalendarKind::Shared, "").owner_shown(), None);
+        assert_eq!(calendar(CalendarKind::Subscribed, "jane@proton.me").owner_shown(), None);
+        assert_eq!(calendar(CalendarKind::Holidays, "jane@proton.me").owner_shown(), None);
+        assert_eq!(calendar(CalendarKind::Mine, "jane@proton.me").owner_shown(), None);
     }
 }

@@ -47,6 +47,7 @@ gio = { version = "0.22", features = ["v2_70"] }
 webkit6 = { version = "0.6", features = ["v2_50"] }
 libc = "0.2"
 async-channel = "2"
+flume = "0.12"
 # Share a card as a QR code (GNOME): the code's modules only, no image encoders. Pure Rust, MIT or Apache-2.0.
 qrcode = { version = "0.14", default-features = false }
 # Joining a calendar's reads and its four kinds of event (cera-core, "calendar.rs"); the lock already has it for the SDK.

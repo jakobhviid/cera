@@ -174,8 +174,19 @@ pub fn given_words(given: &str) -> String {
 }
 
 impl Card {
-    /// Puts in what the stores said: the title and organisation, the lock and badge, the picture.
+    /// Puts in what the stores said: the title and organisation, the lock and badge, the picture (which the core may
+    /// ask Proton for, as the list's does).
     pub fn fill(&self, facts: &Facts) {
+        self.fill_with(facts, true);
+    }
+
+    /// [`Card::fill`] for a window that must ask nothing (Go To's person card): the picture is the contact's photo
+    /// from the store, else what the lists kept for the address ([`crate::pictures::held`]), else initials.
+    pub fn fill_held(&self, facts: &Facts) {
+        self.fill_with(facts, false);
+    }
+
+    fn fill_with(&self, facts: &Facts, asking: bool) {
         let said = |label: &gtk::Label, text: Option<&str>| {
             label.set_label(text.unwrap_or_default());
             label.set_visible(text.is_some_and(|text| !text.is_empty()));
@@ -187,7 +198,10 @@ impl Card {
         let names = crate::card_names::get();
         let named = names.name(self.whom.user_id.as_deref(), &self.whom.name, &self.whom.address);
         let shown = if named.is_empty() { self.whom.address.clone() } else { named };
-        if let Some((account, row)) = &facts.picture {
+        if !asking {
+            crate::pictures::show_held(&self.avatar, &self.whom.address);
+        }
+        if asking && let Some((account, row)) = &facts.picture {
             // The list's picture for that message, from its cache when the list or the head drew it.
             crate::pictures::show(&self.avatar, account, row, &shown, |_| {});
         } else if let Some((account, id)) = &facts.photo {

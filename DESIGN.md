@@ -1489,7 +1489,9 @@ dragging mail in.
   any of Cera's windows is open, Mail, Contacts or a message as well as Calendar: every calendar's change log is
   asked at Proton's own interval, as the web calendar asks each while its tab is open, and every five minutes with no
   window open, for the reminders and the tray (maintainer, 2026-12-29). Go To in the window: each calendar as "Hide Work" or "Show Work" and "Show Only Work" (kind
-  Calendar), "Calendar Settings for Work" (kind Calendar), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
+  Calendar), "Calendar Settings for Work" (kind Calendar; where two calendars of one account share a name, one's own
+  and one shared with the person, the shared one's rows say "Shared by Anna Berg" on the second line, after the account
+  where several are open, the name the card gives the owner's address, from the store), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
 - **Year, built on GNOME (2026-12-27):** the year's twelve months as mini months in a flow of two to four columns (a
   month's weeks from the person's week start, week numbers beside them where Show Week Numbers is on, the days of
@@ -1753,8 +1755,9 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   calendar's `getShowDuration`: an owned calendar's only); a **holiday calendar** its colour and its notifications
   (all-day, so titled just Notifications), its name and description shown dimmed, as Proton names them. A calendar
   not the person's own also shows This Calendar: a line on whose it is ("This calendar was shared with you by Anna.
-  Its name, colour, description and notifications here are yours alone."), the kind, the owner and, for a shared
-  one, what the person may do with its events. "Show others when I'm busy" (`MakesUserBusy`), which the web calendar
+  Its name, colour, description and notifications here are yours alone."), the kind, for a shared one the owner and
+  what the person may do with its events (a subscription's owner at Proton is the person's own address, so it names
+  none, as the web calendar names none). "Show others when I'm busy" (`MakesUserBusy`), which the web calendar
   offers only on a plan with busy slots, waits for Cera to read the plan's entitlements.
 - **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
   and **Links** (Full view or Limited view, Copy Link, Delete Link). **Built on GNOME (2026-12-28):** an `AdwDialog`
@@ -2167,7 +2170,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    card and every one of the person's actions, its 440 points the least it takes, and keeps that height while typing
    filters them, so no action waits below the fold: a 48-point picture would have saved too little, 2026-12-29): a large picture (64 points; the list's
    picture by the list's rules, "Sender pictures", from the message the name sits on or else the newest from the
-   address, so the same cache and no new question; with no message held, the contact's own photo; else initials),
+   address, so the same cache and no new question; in Go To's person level it asks nothing at all: the contact's own
+   photo, else the picture the lists kept for the address, else initials),
    the name in full (the card's, "A person's name"; wrapped, never cut), the job title and the organisation (with its
    department) under it when a card has them, then the address with a lock and a quiet "Proton" badge where mail to it
    is end to end encrypted (a Proton address, by the contact's address record or by a message from it that passed its
@@ -2770,7 +2774,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Top Bar; Show Newest
   Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default
   Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
-  To, Move to… and Label As… list their rows as on the first run). A change shows at once: the conversation shown
+  To, Move to… and Label As… list their rows as on the first run, in Mail, Calendar and Contacts alike: the windows share one copy of what was learned). A change shows at once: the conversation shown
   opens again in its new order or colours, the Reply button takes its new default, and the rest applies the next
   time it is used. **Proton's settings** follow in the same groups, each read from the account's store as the window
   opens and written to Proton as it changes, Proton's answer kept: Group Messages into Conversations and Show Sender
@@ -3002,8 +3006,8 @@ one row per address, then the senders of the mail on this computer who are none)
 the window's own commands, the app's commands (New Message, New Event, New Contact, Go to Mail, Go to Calendar, Go to
 Contacts, Preferences…, the same titles and order everywhere) and the settings; the search row last. **A person's
 row tells two of one name apart** (maintainer, 2026-12-29): a small picture (32 points: their card's photo, else
-their initials; a sender's picture by the list's rules is left to the list and the card, since one not drawn yet may
-ask Proton), the name, and under it their work from their card (job title · organisation) before the address the
+their initials; a sender's logo or picture only as the lists and heads kept it for the address, found by the address in
+memory and never asked of Proton, so one not drawn anywhere yet shows initials), the name, and under it their work from their card (job title · organisation) before the address the
 row is for and the account; read from the store as the row shows, never asked of Proton, the second line there from
 the start so nothing moves as it fills (rule 7). The keyboard is the same: the same rows, the same Enter, no new
 stop. The other kinds say what tells two alike apart: an event its time and calendar, a message found its sender, its
