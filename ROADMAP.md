@@ -102,18 +102,40 @@ maintainer says; each with where it is and how it shows):
   every member may change them for themselves, read-only access or not (maintainer's report, 2026-12-29). To check
   in the same fix which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
   shared calendar, a subscription and a holiday calendar change, and match it.
-- **Mail's sidebar cannot be hidden by a button.** Calendar and Contacts keep the sidebar's toggle in the header at all
-  times, so a click hides the sidebar and another brings it back. Mail shows its toggle only while the places are
-  hidden or overlay a narrow window (`linux/cera/src/mail_window.rs`, the `show_places` toggle and its `sync`, which
-  sets it visible only when `is_collapsed() || !shows_sidebar()`), so with the folders and labels in view the only
-  ways to hide them are F9 and Go To (maintainer's report, 2026-12-29: asked for, built in Calendar and Contacts, not
-  in Mail). To fix: Mail's toggle always in the header as Calendar's and Contacts' are, with its place in the header
-  as DESIGN.md's Mail header gives it, and its tooltip saying Hide or Show.
+- **The headers' top-left: one shape for all three windows, to settle with the maintainer.** Today the sidebar's toggle
+  and the search button change places as the sidebar opens and closes (search at the sidebar header's start while it
+  is open, after the toggle once it is closed), the toggle comes before what the window creates (Calendar's +,
+  Contacts' +), and Mail has no toggle at all while its places are in view (only F9 and Go To hide them;
+  `linux/cera/src/mail_window.rs`, `show_places`, visible only when `is_collapsed() || !shows_sidebar()`), while
+  Calendar and Contacts always show theirs (maintainer's reports, 2026-12-29). Precedent found: Apple (Mail, Notes,
+  Contacts, Finder) keeps the sidebar button fixed by the window's controls, never moving as the sidebar collapses,
+  and puts search at the toolbar's trailing end or at the top of the list column; GNOME Files and Calendar keep the
+  toggle at the start of the content's header and search at its end; GNOME Settings has search at the sidebar
+  header's start but no hideable sidebar. The conflict comes from search in the corner together with a sidebar that
+  hides. Candidates: the toggle and search as one fixed pair in the top-left corner, open or closed; or the toggle
+  fixed at the left and search at the trailing end beside the menu, as Apple and GNOME Files do. In either, what the
+  window creates is the first thing of the content's own header, and the three windows are alike. Built once the
+  maintainer settles the shape.
 - **The reading pane's header bar shows no groups.** Its actions are in three groups by the settled order (DESIGN.md,
   "On GNOME": Reply; Archive, Trash; Move to, Label As, Snooze; the Mac's toolbar has them as three groups), but on
   GNOME all seven sit at one even spacing, so the groups cannot be seen (maintainer's report and agreement,
   2026-12-29). To fix: a wider gap between the groups, as GNOME's apps space groups in a header bar (flat buttons, no
   linked boxes), kept when `header_fit` moves Move to, Label As and Snooze to the menu; DESIGN.md to say so.
+- **Preferences always comes up through Mail.** From Calendar or Contacts (their menu, Ctrl+,), Preferences opens and
+  the Mail window is brought up with it, as the `app.preferences` action presents Mail and runs Mail's
+  `win.preferences` (`linux/cera/src/application.rs`, `preferences.rs`: `show(mail: &MailWindow)`), so the person is
+  taken out of the window they were in (maintainer's report, 2026-12-29). To fix: Preferences opens over the window
+  it was asked from, never raising another, and at that window's page (Calendar's page from Calendar; from Contacts
+  the page nearest it, Accounts or General, until it has one); a Preferences already open moves to the front over
+  the asking window; built on the model rather than on the Mail window, so it opens with no Mail window at all.
+- **The icon looks small where it is shown outside the desktop.** The shipped icon is drawn on GNOME's 128 grid with
+  the empty margin GNOME's frame keeps, so where it is shown as a picture (the website, jakob.hviid.phd/software, the
+  release page, the tap's listing) it sits small inside its square beside the family's other icons, which fill
+  theirs as the Mac's icons do (maintainer's report, 2026-12-29). To fix, on the principle the tap applies to other
+  apps' icons (not its implementation): `linux/packaging/icons/draw.py` also writes a copy cut to the drawing's own
+  bounds (and the rounded square, which fills its frame, where it sits beside Mac-style icons), and every place that
+  shows the icon as a picture uses that; the desktop's own icon keeps GNOME's grid. Also to check in GNOME's dash
+  and app grid beside GNOME's own icons that the drawing fills the grid as theirs do.
 
 ## For the maintainer to check live, with the beta
 
