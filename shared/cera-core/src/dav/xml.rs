@@ -19,6 +19,8 @@ pub const CERA: &str = "urn:cera:dav";
 pub const MAX_DEPTH: usize = 32;
 /// The most elements a body may have: a multiget of a few thousand items.
 pub const MAX_ELEMENTS: usize = 20_000;
+/// The most properties a request names, each named once: every answer gives each for every item it lists.
+pub const MAX_PROPS: usize = 200;
 
 /// An element's name: its namespace and local name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -73,6 +75,8 @@ pub enum XmlError {
     TooDeep,
     #[error("the body has more than {MAX_ELEMENTS} elements")]
     TooMany,
+    #[error("the body names more than {MAX_PROPS} properties")]
+    TooManyProps,
     #[error("the entity &{0}; is not XML's own")]
     Entity(String),
     #[error("the body is not XML: {0}")]
@@ -211,17 +215,24 @@ pub enum Props {
     Named(Vec<Name>),
 }
 
-fn props_in(element: &Element) -> Props {
+fn props_in(element: &Element) -> Result<Props, XmlError> {
     if element.child(DAV, "allprop").is_some() {
-        return Props::All;
+        return Ok(Props::All);
     }
     if element.child(DAV, "propname").is_some() {
-        return Props::Names;
+        return Ok(Props::Names);
     }
-    match element.child(DAV, "prop") {
-        Some(prop) => Props::Named(prop.children.iter().map(|child| child.name.clone()).collect()),
-        None => Props::All,
+    let Some(prop) = element.child(DAV, "prop") else { return Ok(Props::All) };
+    let mut names: Vec<Name> = Vec::new();
+    for name in prop.children.iter().map(|child| &child.name) {
+        if !names.contains(name) {
+            if names.len() == MAX_PROPS {
+                return Err(XmlError::TooManyProps);
+            }
+            names.push(name.clone());
+        }
     }
+    Ok(Props::Named(names))
 }
 
 /// A PROPFIND's body: an empty one asks for every property.
@@ -233,7 +244,7 @@ pub fn propfind(body: &[u8]) -> Result<Props, XmlError> {
     if !root.is(DAV, "propfind") {
         return Err(XmlError::Unexpected("propfind"));
     }
-    Ok(props_in(&root))
+    props_in(&root)
 }
 
 /// A PROPPATCH's body: the names of the properties it would set or remove (Cera refuses each).
@@ -379,7 +390,7 @@ fn card_filter(root: &Element) -> CardFilter {
 /// A REPORT's body.
 pub fn report(body: &[u8]) -> Result<Report, XmlError> {
     let root = parse(body)?;
-    let props = props_in(&root);
+    let props = props_in(&root)?;
     Ok(if root.is(CALDAV, "calendar-query") {
         Report::CalendarQuery { filter: calendar_filter(&root)?, props }
     } else if root.is(CALDAV, "calendar-multiget") {

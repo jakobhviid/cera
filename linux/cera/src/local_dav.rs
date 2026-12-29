@@ -10,7 +10,7 @@
 //! **Nothing here asks Proton.** Reading answers from the store; writing goes through the windows' own edits
 //! (`tests/core/guard.rs`, `a_dav_client_polling_and_syncing_asks_proton_nothing`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
@@ -24,6 +24,10 @@ use crate::tasks;
 
 thread_local! {
     static SERVER: RefCell<Option<DavServer>> = const { RefCell::new(None) };
+    /// A start under way: another waits for it, so two never run at once (each would take a port).
+    static STARTING: Cell<bool> = const { Cell::new(false) };
+    /// The port used before, held now by another program: nothing is served until it is free again.
+    static HELD: Cell<Option<u16>> = const { Cell::new(None) };
     /// The sections an account's page shows, filled again when the server starts or stops; each kept until its page
     /// closes.
     static SECTIONS: RefCell<Vec<Rc<Section>>> = const { RefCell::new(Vec::new()) };
@@ -90,8 +94,13 @@ pub fn start(model: &Rc<Model>) {
 
 /// The server listening while an account is served, and stopped once none is.
 fn listen_as_needed() {
+    if STARTING.get() {
+        // The start under way looks again when it is done.
+        return;
+    }
     let running = SERVER.with(|server| server.borrow().is_some());
     if registry().is_empty() {
+        HELD.set(None);
         if running {
             SERVER.with(|server| server.borrow_mut().take());
             tracing::info!("the local DAV server stopped: no account is served");
@@ -103,27 +112,43 @@ fn listen_as_needed() {
         return;
     }
     let remembered = remembered_port();
-    tasks::run(DavServer::start(Arc::clone(registry()), remembered), move |started| match started {
-        Ok(server) => {
-            if Some(server.port()) != remembered
-                && let Some(file) = port_file()
-                && let Err(error) = std::fs::write(&file, server.port().to_string())
-            {
-                tracing::warn!("the local DAV server's port was not kept: {}", error.kind());
-            }
-            // Turned off while it started: it stops again.
-            let empty = registry().is_empty();
-            SERVER.with(|kept| kept.borrow_mut().replace(server));
-            if empty {
+    STARTING.set(true);
+    tasks::run(DavServer::start(Arc::clone(registry()), remembered), move |started| {
+        STARTING.set(false);
+        match started {
+            Ok(server) => {
+                HELD.set(None);
+                // The first port is kept, and the only one from then on (`DavServer::start`).
+                if remembered.is_none()
+                    && let Some(file) = port_file()
+                    && let Err(error) = std::fs::write(&file, server.port().to_string())
+                {
+                    tracing::warn!("the local DAV server's port was not kept: {}", error.kind());
+                }
+                SERVER.with(|kept| kept.borrow_mut().replace(server));
+                // Turned off while it started: stopped again.
                 listen_as_needed();
             }
-            told();
+            Err(error) => {
+                // Not tried again by itself: turning an account off and on again tries once more.
+                HELD.set(remembered.filter(|_| error.kind() == std::io::ErrorKind::AddrInUse && !registry().is_empty()));
+                tracing::warn!("the local DAV server could not listen: {}", error.kind());
+            }
         }
-        Err(error) => {
-            tracing::warn!("the local DAV server could not listen: {}", error.kind());
-            told();
-        }
+        told();
     });
+}
+
+/// What the Server row says while nothing listens, though an account is turned on.
+fn not_listening() -> String {
+    match HELD.get() {
+        Some(port) => format!(
+            "Another program holds port {port}, which apps set up for Cera use, and may be taking their username and \
+             password: make a new password. Once the program has let go of the port, turn this off and on again."
+        ),
+        None if STARTING.get() => "Starting…".to_owned(),
+        None => "Not running. Turn this off and on again to try once more.".to_owned(),
+    }
 }
 
 /// The URL a client is given, while the server listens.
@@ -197,7 +222,7 @@ impl Section {
             row.set_visible(on);
         }
         self.regenerate.set_visible(on);
-        self.server.set_subtitle(&url.clone().unwrap_or_else(|| if on { "Starting…".to_owned() } else { String::new() }));
+        self.server.set_subtitle(&url.clone().unwrap_or_else(|| if on { not_listening() } else { String::new() }));
         match credentials {
             Some((username, password)) => {
                 self.username.set_subtitle(&username);
@@ -400,5 +425,17 @@ mod tests {
     fn nothing_listens_while_no_account_is_served() {
         assert!(registry().is_empty());
         assert_eq!(url(), None);
+    }
+
+    /// The port used before, held by another program: said, with what to do, never moved from in silence.
+    #[test]
+    fn a_port_held_by_another_program_is_said() {
+        HELD.set(Some(8232));
+        let said = not_listening();
+        assert!(said.contains("port 8232") && said.contains("make a new password"), "{said}");
+        HELD.set(None);
+        listen_as_needed();
+        assert_eq!(HELD.get(), None, "no account served: nothing held, nothing started");
+        assert!(!STARTING.get());
     }
 }

@@ -121,7 +121,7 @@ impl OpenAccount {
         for (local_id, uid, remote, modified, count, size) in rows {
             let key = if uid.is_empty() || cards.contains_key(&uid) { format!("{uid}-{local_id}") } else { uid };
             let etag = (count > 0).then(|| format!("\"{}\"", crate::dav::tag("card", &format!("{remote}\n{modified}\n{count}\n{size}"))));
-            cards.insert(key, Card { local_id, current: Current { etag, span: None } });
+            cards.insert(key, Card { local_id, current: Current { etag, span: None, read_only: false } });
         }
         Ok(cards)
     }
@@ -144,8 +144,8 @@ impl OpenAccount {
                     properties.retain(|property| !property.name.starts_with("X-PM-") && property.name != "PRODID");
                     out.push(Ok(Body { etag, content_type: "text/vcard; charset=utf-8", data: format!("{}\r\n", vcard::write(&properties)) }));
                 }
-                Err(why) => {
-                    tracing::warn!("a card for another app could not be read: {why}");
+                Err(_) => {
+                    tracing::warn!("a card for another app could not be read");
                     out.push(Err(DavError::Internal("the card could not be read".to_owned())));
                 }
             }
@@ -160,6 +160,10 @@ impl OpenAccount {
         match existing {
             Some(stored) => {
                 let local = stored.local_id;
+                // Against the store first: a client retrying a stale ETag asks Proton nothing.
+                if !condition.holds(stored.current.etag.as_deref()) {
+                    return Err(DavError::PreconditionFailed);
+                }
                 self.needs_the_line()?;
                 let remote = self.contact_remote_id(local).await.ok_or(DavError::NotFound)?;
                 // Proton's copy fresh, as the editor reads it: a change another device made since is not written over.

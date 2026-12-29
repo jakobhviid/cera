@@ -2218,7 +2218,10 @@ buttons. A click opens the right window at the message, event or account.
   for Other Apps" after Mail Rules: its description ("Thunderbird, Evolution and other apps on this computer can read
   and change this account's calendars and contacts through Cera. Only apps on this computer can reach it, with this
   username and password."), then "Serve to Other Apps", a switch, off. Turned on, the rows below it show: **Server**,
-  the URL to give the app (`http://localhost:8232/dav/`, its port the one last used, else the next free), **Username**
+  the URL to give the app (`http://localhost:8232/dav/`: the first start takes the first free port from 8232 and keeps
+it from then on; while another program holds it, the row says "Another program holds port 8232, which apps set up for
+Cera use, and may be taking their username and password: make a new password. Once the program has let go of the
+port, turn this off and on again." and Cera serves nowhere else; "Starting…" while it starts), **Username**
   and **Password** (hidden as dots in its groups of four until the eye button shows it), each with a copy button that
   says so in a toast, and **New Password…**, which asks "Make a New Password?" ("Apps signed in with the old password
   stop reaching this account until they are given the new one.", New Password and Cancel, no default). The username
@@ -2228,7 +2231,10 @@ buttons. A click opens the right window at the message, event or account.
   What it changes reaches Proton as the same change made in Cera would, and what it reads costs Proton nothing.
   What Proton cannot keep is refused with the reason the app shows (an event with guests: "Guests are invited in Cera,
   which mails them"; a to-do; a card that changes its groups), never dropped in silence; a subscribed or holiday
-  calendar is read-only there. Only apps on this computer reach it: it listens on the loopback interface alone and a
+  calendar is read-only there, and so is an event with guests or an invitation, whose change or deletion is refused
+  ("An event with guests, or an invitation, is changed or deleted in Cera, which mails its guests") since Cera would
+  mail its guests. An app that writes too much at once is asked to wait a moment ("Too many changes from other apps at
+  once; Cera takes them again shortly"). Only apps on this computer reach it: it listens on the loopback interface alone and a
   web page cannot use it. **On GNOME:** built (2026-12-29; tested against the fake Proton with requests as Thunderbird,
   Evolution and DAVx5 send them). **On the Mac:** the same server through the bridge, in Settings, Accounts; not
   built.

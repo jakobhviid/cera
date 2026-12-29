@@ -110,7 +110,7 @@ pub(crate) async fn serving(account: &Arc<OpenAccount>) -> (DavServer, Arc<Regis
 }
 
 /// What the fake Proton keeps of the test calendar's events: each change synced is kept as Proton keeps it and
-/// answered whole, as Proton answers, so Cera keeps it at once.
+/// answered whole, as Proton answers, so Cera keeps it at once; an ask by UID is answered from what it keeps.
 #[derive(Clone, Default)]
 pub(crate) struct Events {
     pub kept: Arc<Mutex<BTreeMap<String, Value>>>,
@@ -120,6 +120,11 @@ pub(crate) struct Events {
 
 impl Respond for Events {
     fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        if request.method == wiremock::http::Method::GET {
+            let uid = request.url.query_pairs().find(|(name, _)| name == "UID").map(|(_, uid)| uid.into_owned()).unwrap_or_default();
+            let chain: Vec<Value> = self.kept.lock().expect("kept").values().filter(|event| event["UID"] == uid.as_str()).cloned().collect();
+            return ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": chain, "More": 0 }));
+        }
         let body: Value = request.body_json().expect("JSON");
         let mut responses = Vec::new();
         for (index, item) in body["Events"].as_array().cloned().unwrap_or_default().iter().enumerate() {
@@ -147,16 +152,19 @@ impl Respond for Events {
     }
 }
 
-/// The calendar's changes answered by [`Events`], which also keeps `first`, the event already there.
+/// The calendar's changes and its asks by UID answered by [`Events`], which also keeps `first`, the event already
+/// there.
 pub(crate) async fn events_kept(fake: &FakeProton, first: &Value) -> Events {
     let events = Events::default();
     events.packets.lock().expect("packets").insert("ev1".to_owned(), first["SharedKeyPacket"].clone());
+    events.kept.lock().expect("kept").insert("ev1".to_owned(), first.clone());
     Mock::given(method("PUT"))
         .and(path(format!("/api/calendar/v1/{CALENDAR}/events/sync")))
         .respond_with(events.clone())
         .with_priority(1)
         .mount(fake.server())
         .await;
+    Mock::given(method("GET")).and(path("/api/calendar/v1/events")).respond_with(events.clone()).with_priority(1).mount(fake.server()).await;
     events
 }
 
@@ -365,6 +373,15 @@ async fn a_client_finds_reads_and_changes_the_calendar() {
     assert!(refused.body.contains("valid-calendar-object-resource") && refused.body.contains("Guests"), "{}", refused.body);
     assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len(), syncs, "nothing sent");
 
+    // Changed at Proton from another device, not yet in the store: the client's If-Match is checked against Proton's
+    // copy, so the change there is not overwritten; read again, the client has it.
+    let current = read.header("ETag").expect("an ETag").to_owned();
+    events.kept.lock().expect("kept").get_mut("dav1").expect("kept")["ModifyTime"] = json!(9_999_999);
+    let overwrite = client.send("PUT", &new, &[("Content-Type", "text/calendar"), ("If-Match", &current)], &thunderbird_event("b1c2-thunderbird", "Overwritten", 16)).await;
+    assert_eq!(overwrite.status, 412, "{}", overwrite.body);
+    let read = client.send("GET", &new, &[], "").await;
+    assert_ne!(read.header("ETag"), Some(current.as_str()), "the store has Proton's copy now");
+
     // Deleted, and gone from the next sync.
     let current = read.header("ETag").expect("an ETag").to_owned();
     let deleted = client.send("DELETE", &new, &[("If-Match", &current)], "").await;
@@ -434,7 +451,7 @@ async fn a_client_makes_changes_and_deletes_a_card() {
 }
 
 /// The server's guards over the wire: wrong credentials, a browser's page, a name that is not this computer's,
-/// another account's path, a body too large, and too many wrong passwords.
+/// another account's path, a body too large, and wrong passwords.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_lets_in_only_its_clients() {
     let fake = calendar().await;
@@ -461,14 +478,19 @@ async fn the_server_lets_in_only_its_clients() {
     );
     assert_eq!(raw(port, &declared).await.status, 413, "a body larger than the server takes, refused by its size");
 
-    // Too many wrong passwords: every request with credentials waits, the right ones too, for a while.
+    // Wrong passwords: each one waits before its 401, a few at once, while the right ones are served at once.
     let wrong = Client { port, username: client.username.clone(), password: "wrong".to_owned() };
-    for _ in 0..cera_core::dav::server::FAILURES {
-        assert_eq!(wrong.propfind("/dav/", "0", FIND).await.status, 401);
-    }
-    let waited = client.propfind("/dav/", "0", FIND).await;
-    assert_eq!(waited.status, 429);
-    assert!(waited.header("Retry-After").is_some());
+    let began = std::time::Instant::now();
+    let tries = (0..cera_core::dav::server::WRONG_AT_ONCE + 2).map(|_| wrong.propfind("/dav/", "0", FIND));
+    let (answers, right) = tokio::join!(futures::future::join_all(tries), async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let asked = std::time::Instant::now();
+        (client.propfind("/dav/", "0", FIND).await, asked.elapsed())
+    });
+    assert!(answers.iter().all(|answer| answer.status == 401), "{answers:?}");
+    assert!(began.elapsed() >= cera_core::dav::server::WRONG_WAIT * 2, "more wrong ones than may wait at once wait their turn");
+    assert_eq!(right.0.status, 207, "the right password is served while wrong ones wait");
+    assert!(right.1 < cera_core::dav::server::WRONG_WAIT, "served at once: {:?}", right.1);
 
     // Turned off: the account's credentials no longer sign in, and stopped, the server ends a connection still open.
     registry.stop_serving(&account.user_id);
@@ -480,4 +502,50 @@ async fn the_server_lets_in_only_its_clients() {
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), open.read(&mut byte)).await;
     assert!(matches!(ended, Ok(Ok(0) | Err(_))), "the connection ended with the server: {ended:?}");
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "nothing listens");
+}
+
+/// An event with guests (or an invitation): listed read only, and a change or a deletion refused before anything is
+/// sent, since either would mail its guests from Cera.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_with_guests_is_read_only_to_clients() {
+    use crate::calendar::{at, fields, kept, listing, sent};
+    use jiff::ToSpan as _;
+    let fake = calendar().await;
+    crate::system_calendar::listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let mut event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    event["Attendees"] = json!([{ "ID": "att0", "Token": "t0", "Status": 0 }]);
+    listing(&fake, &event, 4).await;
+    let calendars = account.calendars().await.expect("listed");
+    account.period(&calendars, &at(0), &at(0).checked_add(7.days()).expect("a week")).await.expect("the week");
+    let account = Arc::new(account);
+    let (_server, _registry, client, principal) = serving(&account).await;
+    let at = calendar_at(&principal);
+
+    let listed = client.propfind(&at, "1", r#"<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:current-user-privilege-set/></d:prop></d:propfind>"#).await;
+    let items = listed.responses();
+    let (href, item) = items.iter().find(|(href, _)| href.ends_with(".ics")).unwrap_or_else(|| panic!("the event listed: {}", listed.body));
+    assert!(item.contains("<d:read/>") && !item.contains("<d:write/>"), "{item}");
+    let etag = client.send("GET", href, &[], "").await.header("ETag").expect("an ETag").to_owned();
+
+    let asked = fake.settled_count().await;
+    let deleted = client.send("DELETE", href, &[("If-Match", &etag)], "").await;
+    assert_eq!(deleted.status, 403, "{}", deleted.body);
+    assert!(deleted.body.contains("need-privileges"), "{}", deleted.body);
+    let uid = event["UID"].as_str().expect("a UID");
+    let changed = client.send("PUT", href, &[("Content-Type", "text/calendar"), ("If-Match", &etag)], &thunderbird_event(uid, "Lab review, moved", 12)).await;
+    assert_eq!(changed.status, 403, "{}", changed.body);
+    assert!(changed.body.contains("need-privileges"), "{}", changed.body);
+    assert_eq!(fake.settled_count().await, asked, "nothing sent to Proton, no mail to the guests");
+}
+
+/// A port remembered is the only one tried: held by another program, the server does not start elsewhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_port_held_elsewhere_is_not_left() {
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let port = held.local_addr().expect("its address").port();
+    let started = DavServer::start(Registry::new(), Some(port)).await;
+    assert!(matches!(&started, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse), "{:?}", started.as_ref().map(DavServer::port));
 }

@@ -1681,11 +1681,13 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   `/dav/<account>/contacts/`, the one address book `default/` with its cards as `<uid>.vcf`. `<account>` and
   `<calendar>` are tags of Proton's IDs that name nothing; another account's path is not found. An item a client
   made keeps the name it gave.
-- **Supported:** `OPTIONS` (`DAV: 1, 3, calendar-access, addressbook`); `PROPFIND` at Depth 0 or 1 (Infinity is
-  refused, `propfind-finite-depth`) with `current-user-principal`, `calendar-home-set`, `addressbook-home-set`,
+- **Supported:** `OPTIONS` (`DAV: 1, 3, calendar-access, addressbook`); `PROPFIND` at Depth 0 or 1 (a missing
+  Depth and Infinity are taken as 1, as SabreDAV takes them), naming at most 200 properties (`xml::MAX_PROPS`, each
+  once however often it is named), with `current-user-principal`, `calendar-home-set`, `addressbook-home-set`,
   `calendar-user-address-set`, `displayname`, `resourcetype`, `calendar-color`, `calendar-description`, `getctag`,
   `sync-token`, `getetag`, `getcontenttype`, `supported-calendar-component-set` (VEVENT), `supported-report-set`,
-  `current-user-privilege-set` (read-only for a subscribed or holiday calendar), `max-resource-size` and the items'
+  `current-user-privilege-set` (read-only for a subscribed or holiday calendar, and for an event with guests or an
+  invitation), `max-resource-size` and the items'
   data; `REPORT` `calendar-query` (by component, UID and time range), `calendar-multiget`, `addressbook-query` (text
   matches on a property), `addressbook-multiget` and `sync-collection`; `GET` and `HEAD`; `PUT` and `DELETE` with
   `If-Match` and `If-None-Match: *`. `PROPPATCH` answers each property refused (a calendar's name and colour are
@@ -1700,7 +1702,10 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   them), extra dates (`RDATE`), `CATEGORIES`, `ATTACH`, `URL`, a status other than confirmed, a class other than
   public, a change of "this and following" (`RANGE`), a reminder Proton would drop (after the start, from the end,
   repeating, or past ten), a `METHOD`, and words longer than Proton keeps (`valid-calendar-object-resource`). An
-  event with guests, or an invitation, is read-only here. A client's own properties and its stamps (`X-`, `DTSTAMP`,
+  event with guests, or an invitation, is read-only here: listed so, and a change or a deletion refused
+  (`need-privileges`, 403) before anything is sent, since Cera's own change or deletion of it mails its guests (an
+  update, a cancellation, a reply) and a client does not know that it would. It is known by Proton's list of its
+  attendees, and by the event itself (an organizer) for a deletion. A client's own properties and its stamps (`X-`, `DTSTAMP`,
   `CREATED`, `LAST-MODIFIED`, `SEQUENCE`, `TRANSP`) are not the person's and are left out. A card's groups
   (`CATEGORIES`) and pinned keys (`KEY`) are set in Cera, and a card that changes them is refused
   (`valid-address-data`), as is a group card (`KIND:group`) and a picture kept as a file elsewhere; Proton's own
@@ -1714,23 +1719,46 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
 - **Writes are the window's own.** An event is made, changed or deleted through `create_event`, `update_event`,
   `delete_event` and the occurrence edits, a contact through Contacts' own requests (Proton's copy read fresh, the card
   put in place, then kept), each through the request guard and the pace as the window's; one write at a time per
-  account. Budget: `a_dav_write_costs_what_the_windows_own_edit_costs`, a client's change asking no more than the
-  window's (an event made, changed or deleted 1 each; a contact made 2, changed 3, deleted 1).
+  account. A new series with dates taken out of it is made in one ask with its `EXDATE`s, as the web's import makes
+  it; a write needing more than ten occurrence edits, each its own ask, is refused (`MOST_EDITS_MADE`). Budget:
+  `a_dav_write_costs_what_the_windows_own_edit_costs`, a client's change asking no more than the window's (an event
+  made or deleted 1 each; a contact made 2, changed 3, deleted 1), but for the fresh read below (an event changed 2).
+- **A client's `If-Match` is checked against Proton's copy.** First against the store, so a stale condition is refused
+  with no ask (a client retrying one costs nothing); then, for an event, its chain is read fresh by its UID in one ask
+  (`getEventByUID`, `edit::chain_raw`) and kept, and the condition checked again, as a card's is after Contacts' own
+  fresh read: a change made on another device and not yet in the store is not overwritten, and the client reads it
+  next. The window's edit and the server share no lock, so the window's own change can still land between the read
+  and the write, as two devices' changes can at Proton; the fresh read, not a shared lock, was chosen since it also
+  covers the other devices, which are the likelier case.
+- **Writes are paced per account:** at most `dav::account::WRITES` (20) a minute, made or refused; past it a write is
+  answered 503 with `Retry-After` and asks nothing, so a client looping its writes (re-sending what it read back, a
+  retry of a refused change) cannot spend the request guard's budget. Budget: `a_dav_client_looping_writes_is_paced`.
 
 **The security model.** Any process on this computer could otherwise read the decrypted calendars and contacts, so:
 
 - **Loopback only.** The server binds `127.0.0.1` and `[::1]` and no other address (IPv4 alone where the computer has
-  no IPv6), and closes a connection from any other peer at once. Its port is `DEFAULT_PORT` (8232), else one of the
-  nine after it, the one last used first so a client's URL keeps working; Preferences shows the URL. Nothing listens
-  while no account is served.
+  no IPv6), and closes a connection from any other peer at once. Nothing listens while no account is served.
+- **The port, once used, is kept.** The first start takes `DEFAULT_PORT` (8232), else the first free of the nine after
+  it, and remembers it (the `dav-port` setting); from then on only that port is tried, so a client's URL keeps
+  working. If another program holds it, Cera does not serve elsewhere: Preferences says that another program holds
+  port N, that apps set up for Cera use it and may be giving it their username and password, and offers New
+  Password…; turned off and on again once the port is free, Cera serves there again. **This assumes one person per
+  computer.** Loopback is open to every user of the computer and to every program of the person's own: the
+  credentials keep them from the data, but a program that takes the port while Cera is not listening can read what a
+  client sends it, its username and password among them. Cera cannot prevent that with TCP on loopback (as Proton
+  Bridge cannot); it never moves silently, so a client is never left talking to whatever holds the port, and says so
+  when it happens.
 - **Each account's own credentials.** A username (`cera-` and ten letters) and a password (32 letters, 160 bits, in
   groups of four) made from a CSPRNG (`rand`'s thread generator through Proton's crypto, as Cera's other random
   tokens), kept in the keyring through the same `Keyring` the session's key uses (`dav-<user ID>`), found again in
   Preferences whenever the person looks, made anew there (New Password…), and forgotten at sign-out. HTTP Basic,
   over loopback only. The server keeps only a SHA-256 of each, compares a request's with every account's in constant
   time (`subtle`), whichever matches, and serves only the account they belong to.
-- **Failed sign-ins are slowed:** ten wrong in a minute and every request with credentials is answered 429 with
-  `Retry-After` until the minute has passed, the right ones too, so a guess cannot be told right from wrong.
+- **Wrong credentials are slowed, right ones never.** A request's credentials are checked first and the right ones
+  are served at once, always; a wrong one waits `WRONG_WAIT` (1 second) before its 401, at most `WRONG_AT_ONCE` (4)
+  waiting at a time and the rest in turn behind them, and a request with none is answered 401 at once. There is no
+  lockout: a 160-bit password cannot be guessed, and a lockout would let any local program, or a client still on the
+  old password after New Password…, keep every client out.
 - **No browser.** DNS rebinding is refused by the `Host`, which must be a loopback name or address on the server's
   port (421 otherwise), and a page's script by its `Origin` (any) or a `Sec-Fetch-Site` other than `none` (403); no
   DAV client sends them.
@@ -1738,7 +1766,8 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   connections at once. The XML is read with no DTD (a `DOCTYPE` is refused), no entity but XML's five and character
   references, at most 32 deep and 20,000 elements.
 - **Nothing of a request is logged:** not its credentials, path, names, contents or tokens; the log says a method
-  and the status answered, and that a wrong password was refused.
+  and the status answered, and that a wrong password was refused. An error inside Cera is logged by its kind, never
+  its text, which may name an event or a contact.
 
 **Flatpak impact:** none to ask for. The sandbox shares the network (`--share=network`, which Proton needs), and with
 it the host's loopback, so a client outside the sandbox or in one of its own reaches the server; the credentials go

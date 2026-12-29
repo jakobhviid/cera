@@ -165,6 +165,12 @@ impl OpenAccount {
     /// [`Self::create_event`] with the UID `uid` rather than a new one: an event another app made keeps the UID it
     /// gave it (the local DAV server, `calendar::dav`).
     pub(super) async fn create_event_as(&self, calendar_id: &str, fields: &EventFields, uid: Option<&str>) -> Result<String, MailError> {
+        self.create_event_with(calendar_id, fields, uid, &[]).await
+    }
+
+    /// [`Self::create_event_as`] with the occurrences `exdates` left out of its series from the start, in the one
+    /// request, as the web calendar's import writes a series' EXDATEs into the event it makes.
+    pub(super) async fn create_event_with(&self, calendar_id: &str, fields: &EventFields, uid: Option<&str>, exdates: &[ical::ExDate]) -> Result<String, MailError> {
         let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
         let bootstrap = self.bootstrap(calendar_id).await?;
         let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
@@ -172,6 +178,9 @@ impl OpenAccount {
         event.status = Some(ical::Status::Confirmed);
         event.sequence = Some(ical::Sequence::from(0));
         written(&mut event, fields)?;
+        if fields.repeat.is_some() {
+            event.exdates = exdates.to_vec();
+        }
         if !fields.attendees.is_empty() {
             return self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields).await;
         }
@@ -567,6 +576,16 @@ impl OpenAccount {
     /// The events of one chain (a series and its changed occurrences, by their UID) in the calendar `calendar_id`,
     /// in one ask (`getEventByUID`).
     async fn chain(&self, calendar_id: &str, uid: &str) -> Result<Vec<Linked>, MailError> {
+        self.chain_of(calendar_id, uid).await
+    }
+
+    /// The events of the chain `uid` in `calendar_id` as Proton has them now, in one ask: for a DAV client's
+    /// `If-Match`, checked against Proton's copy rather than the store's (`calendar::dav`).
+    pub(super) async fn chain_raw(&self, calendar_id: &str, uid: &str) -> Result<Vec<Value>, MailError> {
+        Ok(self.chain_of(calendar_id, uid).await?.into_iter().map(|linked| linked.raw).collect())
+    }
+
+    async fn chain_of(&self, calendar_id: &str, uid: &str) -> Result<Vec<Linked>, MailError> {
         let mut found = Vec::new();
         let mut page = 0u32;
         loop {

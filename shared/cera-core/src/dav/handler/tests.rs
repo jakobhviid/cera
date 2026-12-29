@@ -68,6 +68,7 @@ impl Fake {
                 etag: item.etag.clone(),
                 key: name.trim_end_matches(".ics").trim_end_matches(".vcf").to_owned(),
                 span: item.span,
+                read_only: false,
             })
             .collect()
     }
@@ -215,11 +216,21 @@ async fn what_is_not_this_accounts_or_unbounded_is_refused() {
     let fake = Fake::new();
     let elsewhere = send(&fake, request("PROPFIND", "/dav/someone-else/", Some("0"), "")).await;
     assert_eq!(elsewhere.status, 404, "another account's principal is not found");
+    // Infinity, or no Depth, is taken as 1, as SabreDAV takes it.
     let infinite = send(&fake, request("PROPFIND", "/dav/a1b2c3/calendars/", Some("infinity"), "")).await;
-    assert_eq!(infinite.status, 403);
-    assert!(infinite.body.contains("<d:propfind-finite-depth/>"), "{}", infinite.body);
+    assert_eq!(infinite.status, 207);
+    assert_eq!(responses(&infinite.body).len(), 3, "the home and its two calendars: {}", infinite.body);
     let unbounded = send(&fake, request("PROPFIND", PRINCIPAL, None, "")).await;
-    assert_eq!(unbounded.status, 403, "no Depth is infinity");
+    assert_eq!(unbounded.status, 207);
+    // Many properties named, the same again and again: each answered once; past the most, refused.
+    let named = |count: usize, each: &dyn Fn(usize) -> String| {
+        format!(r#"<d:propfind xmlns:d="DAV:" xmlns:x="urn:x"><d:prop>{}</d:prop></d:propfind>"#, (0..count).map(each).collect::<String>())
+    };
+    let repeated = send(&fake, request("PROPFIND", PRINCIPAL, Some("0"), &named(5000, &|_| "<d:displayname/>".to_owned()))).await;
+    assert_eq!(repeated.status, 207);
+    assert_eq!(repeated.body.matches("<d:displayname>").count(), 1, "named once: {}", repeated.body);
+    let many = send(&fake, request("PROPFIND", PRINCIPAL, Some("0"), &named(201, &|n| format!("<x:p{n}/>")))).await;
+    assert_eq!(many.status, 400, "more than the most properties");
     let entity = r#"<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x "y">]><d:propfind xmlns:d="DAV:"><d:prop>&x;</d:prop></d:propfind>"#;
     assert_eq!(send(&fake, request("PROPFIND", PRINCIPAL, Some("0"), entity)).await.status, 400);
     assert_eq!(send(&fake, request("PROPFIND", "/dav/a1b2c3/calendars/../contacts/", Some("0"), "")).await.status, 404);

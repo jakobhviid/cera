@@ -60,6 +60,9 @@ pub struct Entry {
     pub key: String,
     /// When it is, in seconds, for `calendar-query`'s time range: from its start to its end, a series to no end.
     pub span: Option<(i64, i64)>,
+    /// Whether a client may only read it (an event with guests, or an invitation): its `current-user-privilege-set`
+    /// says so, and a write or a deletion is refused (`need-privileges`).
+    pub read_only: bool,
 }
 
 /// A collection's items now, and the token of this state.
@@ -151,6 +154,10 @@ pub enum DavError {
     /// Proton could not be asked now (offline, Proton busy, Cera's request guard): worth trying again after a while.
     #[error("unavailable: {0}")]
     Unavailable(String),
+    /// The account's writes from other apps are over their budget ([`account::WRITES`] a minute): tried again after
+    /// the seconds given, nothing asked of Proton meanwhile.
+    #[error("too many writes; again in {0} s")]
+    Paced(u64),
     #[error("internal: {0}")]
     Internal(String),
 }

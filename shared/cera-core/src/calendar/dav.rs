@@ -44,6 +44,21 @@ struct Member {
     raw: Option<Value>,
 }
 
+impl Member {
+    /// Whether the event has guests or is an invitation, as Proton's own fields say (no decryption): its attendees'
+    /// tokens or their parts. Deleting one would mail its guests (a cancellation, or a reply declining), so a client
+    /// may only read it.
+    fn has_guests(&self) -> bool {
+        let listed = |field: &str| self.raw.as_ref().and_then(|raw| raw.get(field)).and_then(Value::as_array).is_some_and(|all| !all.is_empty());
+        listed("Attendees") || listed("AttendeesEvents")
+    }
+}
+
+/// The refusal of a write or a deletion of an event with guests: Cera's windows change it, and mail its guests.
+fn guests_refusal() -> DavError {
+    DavError::refused(crate::dav::xml::DAV, "need-privileges", "An event with guests, or an invitation, is changed or deleted in Cera, which mails its guests")
+}
+
 fn uid_of(raw: &Value, id: &str) -> String {
     raw["UID"].as_str().filter(|uid| !uid.is_empty()).unwrap_or(id).to_owned()
 }
@@ -121,6 +136,10 @@ async fn keep_keys(tether: &mut Tether, calendar_id: &str, keys: Vec<(String, St
         .await
         .map_err(sdk)
 }
+
+/// The most changed occurrences a write makes or changes (a new series' changed occurrences, or a series' occurrences
+/// left out, taken back or changed): each is a request of its own.
+const MOST_EDITS_MADE: usize = 10;
 
 /// A refusal of what an iCalendar object asks.
 fn refused(why: impl Into<String>) -> DavError {
@@ -412,6 +431,40 @@ fn fields_from(ready: &Ready, old: Option<&Opened>) -> Result<EventFields, DavEr
 }
 
 impl OpenAccount {
+    /// The item `key` read fresh from Proton, in one request, and kept in the store as Proton has it now: an event
+    /// changed or deleted elsewhere since the store last heard.
+    async fn dav_fresh(&self, calendar_id: &str, key: &str) -> Result<(), DavError> {
+        let now = self.chain_raw(calendar_id, key).await?;
+        let kept: BTreeSet<String> = now.iter().filter_map(|raw| raw["ID"].as_str().map(str::to_owned)).collect();
+        let mut tether = self.context().user_stash().connection();
+        for raw in &now {
+            store::keep_event(&mut tether, calendar_id, raw).await?;
+        }
+        let before = self.dav_members(calendar_id).await?.remove(key).unwrap_or_default();
+        for member in before.iter().filter(|member| !kept.contains(&member.id)) {
+            store::forget_event(&mut tether, calendar_id, &member.id).await?;
+        }
+        Ok(())
+    }
+
+    /// Whether any of `members` has guests or an organizer, read from the events themselves (the store's, no
+    /// request): an invitation names its organizer though Proton may list no attendee of it.
+    async fn dav_guests(&self, calendar_id: &str, members: &[Member]) -> Result<bool, DavError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let Some((bootstrap, keys)) = self.unlocked_kept(&pgp, calendar_id).await? else {
+            return Err(DavError::Unavailable("The calendar has not been read on this computer yet".to_owned()));
+        };
+        for member in members {
+            let Some(raw) = &member.raw else { continue };
+            let event: CalendarEvent = serde_json::from_value(raw.clone()).map_err(|_| DavError::Internal("an event could not be read".to_owned()))?;
+            let vevent = keys.decrypt(self, &pgp, &bootstrap, &event).await?;
+            if !vevent.attendees.is_empty() || vevent.organizer.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The events of `calendar_id` the store keeps, by UID, with the store's times. No request.
     async fn dav_members(&self, calendar_id: &str) -> Result<BTreeMap<String, Vec<Member>>, MailError> {
         let mut tether = self.context().user_stash().connection();
@@ -456,7 +509,7 @@ impl OpenAccount {
                 let start = members.iter().map(|member| member.start).min();
                 let end = members.iter().map(|member| member.end).max();
                 let span = start.zip(end);
-                (key, Current { etag: etag_of(&members), span })
+                (key, Current { etag: etag_of(&members), span, read_only: members.iter().any(Member::has_guests) })
             })
             .collect())
     }
@@ -529,7 +582,7 @@ impl OpenAccount {
             let fields = edit::fields_of(&vevent, &raw, &texts)?;
             let has_guests = !vevent.attendees.is_empty() || vevent.organizer.is_some() || raw["Attendees"].as_array().is_some_and(|all| !all.is_empty());
             if has_guests {
-                return Err(DavError::refused(CALDAV, "valid-calendar-object-resource", "An event with guests, or an invitation, is changed in Cera"));
+                return Err(guests_refusal());
             }
             let opened = Opened { id: member.id, fields, vevent, raw };
             match opened.vevent.recurrence_id.as_ref().and_then(|id| moment_of(&id.value)) {
@@ -543,7 +596,22 @@ impl OpenAccount {
     /// Writes a client's object `incoming` as the item `key` (none for a new one), if `condition` holds; gives what it
     /// did. Each change is the window's own, one request as the web calendar's.
     pub(crate) async fn dav_write_event(&self, calendar: &CalendarInfo, incoming: Incoming, condition: &Condition) -> Result<Written, DavError> {
-        let current = self.dav_events(&calendar.id).await?;
+        let mut current = self.dav_events(&calendar.id).await?;
+        if current.get(&incoming.uid).is_some_and(|now| now.read_only) {
+            return Err(guests_refusal());
+        }
+        if condition.if_match.is_some() && current.contains_key(&incoming.uid) {
+            // Checked against Proton's copy: a change another device made that the store has not brought yet is not
+            // written over (as Contacts' editor reads the card fresh). Only when the client asks for it.
+            if !condition.holds(current.get(&incoming.uid).and_then(|now| now.etag.as_deref())) {
+                return Err(DavError::PreconditionFailed);
+            }
+            self.dav_fresh(&calendar.id, &incoming.uid).await?;
+            current = self.dav_events(&calendar.id).await?;
+            if current.get(&incoming.uid).is_some_and(|now| now.read_only) {
+                return Err(guests_refusal());
+            }
+        }
         let etag = match current.get(&incoming.uid) {
             Some(Current { etag: None, .. }) => return Err(DavError::Unavailable("The event is still on its way from Proton".to_owned())),
             Some(Current { etag: Some(etag), .. }) => Some(etag.clone()),
@@ -562,11 +630,12 @@ impl OpenAccount {
 
     async fn dav_create(&self, calendar_id: &str, incoming: Incoming) -> Result<(), DavError> {
         let master = incoming.master.ok_or_else(|| refused("A changed occurrence cannot be made without its event"))?;
-        let fields = fields_from(&master, None)?;
-        let id = self.create_event_as(calendar_id, &fields, Some(&incoming.uid)).await?;
-        for moment in exdate_moments(&master.event).into_values() {
-            self.delete_occurrences(calendar_id, &id, moment, Occurrences::This).await?;
+        if incoming.edits.len() > MOST_EDITS_MADE {
+            return Err(refused(format!("A new series is made with {MOST_EDITS_MADE} changed occurrences at most; make it, then change the others")));
         }
+        let fields = fields_from(&master, None)?;
+        // Its EXDATEs in the event made, one request as the web calendar's import, never one each.
+        let id = self.create_event_with(calendar_id, &fields, Some(&incoming.uid), &master.event.exdates).await?;
         for edit in &incoming.edits {
             let Some(moment) = edit.event.recurrence_id.as_ref().and_then(|id| moment_of(&id.value)) else { continue };
             self.update_occurrences(calendar_id, &id, moment, Occurrences::This, &fields_from(edit, None)?).await?;
@@ -591,6 +660,14 @@ impl OpenAccount {
         let old_edits: BTreeMap<String, (Moment, Opened)> = old_edits.into_iter().map(|(moment, opened)| (moment_key(moment), (moment, opened))).collect();
         if moved && (!new_edits.is_empty() || new_exdates != old_exdates && !new_exdates.is_empty()) {
             return Err(refused("A series given a new time or rule loses its changed occurrences: change the series alone, then its occurrences"));
+        }
+        // Each occurrence left out, taken back or changed is a request of its own: a few to a write.
+        let steps = new_exdates.keys().filter(|key| !old_exdates.contains_key(*key)).count()
+            + old_exdates.keys().filter(|key| !new_exdates.contains_key(*key)).count()
+            + new_edits.len()
+            + old_edits.keys().filter(|key| !new_edits.contains_key(*key)).count();
+        if steps > MOST_EDITS_MADE {
+            return Err(refused(format!("{MOST_EDITS_MADE} occurrences at most are changed in one write")));
         }
         if fields != old.fields {
             self.update_event(calendar_id, &old.id, &fields).await?;
@@ -637,10 +714,24 @@ impl OpenAccount {
     /// window deletes all of a series.
     pub(crate) async fn dav_remove_event(&self, calendar_id: &str, key: &str, condition: &Condition) -> Result<(), DavError> {
         let mut groups = self.dav_members(calendar_id).await?;
-        let members = groups.remove(key).ok_or(DavError::NotFound)?;
+        let mut members = groups.remove(key).ok_or(DavError::NotFound)?;
+        // Deleting one with guests would mail them (`before_delete`): never from another app.
+        if members.iter().any(Member::has_guests) || self.dav_guests(calendar_id, &members).await? {
+            return Err(guests_refusal());
+        }
         let Some(etag) = etag_of(&members) else { return Err(DavError::Unavailable("The event is still on its way from Proton".to_owned())) };
         if !condition.holds(Some(&etag)) {
             return Err(DavError::PreconditionFailed);
+        }
+        if condition.if_match.is_some() {
+            self.dav_fresh(calendar_id, key).await?;
+            members = self.dav_members(calendar_id).await?.remove(key).ok_or(DavError::NotFound)?;
+            if members.iter().any(Member::has_guests) || self.dav_guests(calendar_id, &members).await? {
+                return Err(guests_refusal());
+            }
+            if !condition.holds(etag_of(&members).as_deref()) {
+                return Err(DavError::PreconditionFailed);
+            }
         }
         let master = members.iter().find(|member| member.raw.as_ref().is_some_and(|raw| !is_edit(raw)));
         match master {

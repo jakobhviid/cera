@@ -576,7 +576,8 @@ asked-for link between mail and calendar and needs 1E's form and 2D's composer s
 
 **Left of the local CalDAV and CardDAV server** (built on GNOME, ARCHITECTURE.md, "The local CalDAV and CardDAV
 server"): a look with Thunderbird, Evolution and DAVx5 themselves on the GNOME VM with a lab account (tested so far
-with their requests against the fake Proton), making and deleting a test event and card; a security review; the Mac
+with their requests against the fake Proton), making and deleting a test event and card; TbSync-style add-on clients (which send `Origin: moz-extension://`,
+refused now as a browser's) checked on the VM; the Mac
 (the core's server through the bridge, in Settings, Accounts); a Go To row for the setting, which lives on each
 account's own page; a changed occurrence alone, or a series moved with its changed occurrences in one write, is
 refused for now and could be taken apart into the window's edits.

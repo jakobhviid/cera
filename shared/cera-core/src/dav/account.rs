@@ -23,6 +23,34 @@ use crate::mail::{MailError, sdk};
 /// The address book's path segment: an account has one.
 pub const ADDRESS_BOOK: &str = "default";
 
+/// How many writes (a `PUT` or a `DELETE`) other apps may make to an account in [`WRITES_WINDOW`]: more than a person
+/// makes by hand, few enough that a client caught in a loop costs Proton little. Past it a write is answered 503 with
+/// `Retry-After`, and asks Proton nothing.
+pub const WRITES: usize = 20;
+pub const WRITES_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The writes of the last [`WRITES_WINDOW`].
+#[derive(Default)]
+struct Writes {
+    at: std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>,
+}
+
+impl Writes {
+    /// One more write, or how many seconds until one may be made.
+    fn take(&self) -> Result<(), DavError> {
+        let mut at = self.at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        while at.front().is_some_and(|first| first.elapsed() >= WRITES_WINDOW) {
+            at.pop_front();
+        }
+        if at.len() >= WRITES {
+            let wait = at.front().map_or(WRITES_WINDOW, |first| WRITES_WINDOW.saturating_sub(first.elapsed()));
+            return Err(DavError::Paced(wait.as_secs().max(1)));
+        }
+        at.push_back(std::time::Instant::now());
+        Ok(())
+    }
+}
+
 /// One account as the DAV server serves it.
 pub struct AccountDav {
     account: Arc<OpenAccount>,
@@ -30,6 +58,7 @@ pub struct AccountDav {
     /// Held while a collection's record is read or written, and through every write: one client's change at a time
     /// per account, as one person's edits are.
     lock: tokio::sync::Mutex<()>,
+    writes: Writes,
 }
 
 /// The record's name of a collection, kind and all.
@@ -53,7 +82,7 @@ fn calendar_tag(calendar: &CalendarInfo) -> String {
 
 impl AccountDav {
     pub fn new(account: Arc<OpenAccount>, principal: Principal) -> Self {
-        AccountDav { account, principal, lock: tokio::sync::Mutex::new(()) }
+        AccountDav { account, principal, lock: tokio::sync::Mutex::new(()), writes: Writes::default() }
     }
 
     pub fn account(&self) -> &Arc<OpenAccount> {
@@ -162,6 +191,7 @@ impl Backend for AccountDav {
     async fn write(&self, collection: &str, name: &str, body: &str, condition: &Condition) -> Result<Written, DavError> {
         let (kind, calendar) = self.kind_of(collection).await?;
         let _held = self.lock.lock().await;
+        self.writes.take()?;
         let record = record(kind, collection);
         let mut tether = self.account.context().user_stash().connection();
         // Brought in step first, so a name and a UID are as the store has them now.
@@ -201,6 +231,7 @@ impl Backend for AccountDav {
     async fn remove(&self, collection: &str, name: &str, condition: &Condition) -> Result<(), DavError> {
         let (kind, calendar) = self.kind_of(collection).await?;
         let _held = self.lock.lock().await;
+        self.writes.take()?;
         let record = record(kind, collection);
         let mut tether = self.account.context().user_stash().connection();
         let current = self.current(calendar.as_ref()).await?;

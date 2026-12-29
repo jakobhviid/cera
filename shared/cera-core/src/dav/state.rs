@@ -24,6 +24,8 @@ pub(crate) struct Current {
     /// whose card has not come yet): it stays as last listed until it is whole again.
     pub etag: Option<String>,
     pub span: Option<(i64, i64)>,
+    /// Whether a client may only read it: an event with guests or an invitation, which Cera's own windows change.
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -210,7 +212,10 @@ pub(crate) async fn listing(tether: &mut Tether, collection: &str, current: &BTr
     let entries = by_name
         .into_values()
         .filter(|row| !row.gone)
-        .map(|row| Entry { span: current.get(&row.key).and_then(|now| now.span), name: row.name, etag: row.etag, key: row.key })
+        .map(|row| {
+            let now = current.get(&row.key);
+            Entry { span: now.and_then(|now| now.span), read_only: now.is_some_and(|now| now.read_only), name: row.name, etag: row.etag, key: row.key }
+        })
         .collect();
     Ok(Listing { token: token(&generation, seq_now), entries })
 }
@@ -296,7 +301,7 @@ mod tests {
     use super::*;
 
     fn now(entries: &[(&str, Option<&str>)]) -> BTreeMap<String, Current> {
-        entries.iter().map(|(key, etag)| ((*key).to_owned(), Current { etag: etag.map(str::to_owned), span: None })).collect()
+        entries.iter().map(|(key, etag)| ((*key).to_owned(), Current { etag: etag.map(str::to_owned), span: None, read_only: false })).collect()
     }
 
     #[test]

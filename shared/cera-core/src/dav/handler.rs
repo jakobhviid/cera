@@ -75,6 +75,10 @@ impl Response {
             DavError::TooLarge => Self::xml(413, super::write::error(Some((CALDAV, "max-resource-size")), "")),
             DavError::UnsupportedMediaType => Self::new(415),
             DavError::Unavailable(why) => Self::xml(503, super::write::error(None, why)).header("Retry-After", "60"),
+            DavError::Paced(after) => {
+                Self::xml(503, super::write::error(None, "Too many changes from other apps at once; Cera takes them again shortly"))
+                    .header("Retry-After", after.to_string())
+            }
             DavError::Internal(_) => Self::new(500),
         }
     }
@@ -169,12 +173,12 @@ fn href_path(href: &str) -> &str {
     }
 }
 
-/// A `Depth` header's levels: 0 or 1. Infinity, or none (which means infinity), is refused.
-fn depth(request: &Request) -> Result<u8, DavError> {
+/// A `Depth` header's levels: 0, else 1. Infinity, or none (which means infinity), is taken as 1, as SabreDAV takes
+/// it: the tree is never deeper than a collection's items, so 1 is all of it below a collection.
+fn depth(request: &Request) -> u8 {
     match request.depth.as_deref().map(str::trim) {
-        Some("0") => Ok(0),
-        Some("1") => Ok(1),
-        _ => Err(DavError::refused(DAV, "propfind-finite-depth", "Depth must be 0 or 1")),
+        Some("0") => 0,
+        _ => 1,
     }
 }
 
@@ -263,8 +267,12 @@ fn names_of(place: &Place) -> Vec<Name> {
             (CARDDAV, "supported-address-data"),
             (CARDDAV, "max-resource-size"),
         ],
-        Place::Item(Kind::Calendar, ..) => &[(DAV, "resourcetype"), (DAV, "getetag"), (DAV, "getcontenttype"), (CALDAV, "calendar-data")],
-        Place::Item(Kind::AddressBook, ..) => &[(DAV, "resourcetype"), (DAV, "getetag"), (DAV, "getcontenttype"), (CARDDAV, "address-data")],
+        Place::Item(Kind::Calendar, ..) => {
+            &[(DAV, "resourcetype"), (DAV, "getetag"), (DAV, "getcontenttype"), (DAV, "current-user-privilege-set"), (CALDAV, "calendar-data")]
+        }
+        Place::Item(Kind::AddressBook, ..) => {
+            &[(DAV, "resourcetype"), (DAV, "getetag"), (DAV, "getcontenttype"), (DAV, "current-user-privilege-set"), (CARDDAV, "address-data")]
+        }
     };
     names.iter().map(|(ns, local)| Name::new(ns, local)).collect()
 }
@@ -319,7 +327,8 @@ fn value_of(place: &Place, name: &Name, context: &Context<'_>) -> Option<Value> 
             Place::Collection(kind, _) => Value::Xml(reports(*kind)),
             _ => return None,
         },
-        (DAV, "current-user-privilege-set") => Value::Xml(privileges(context.collection?.writable)),
+        // An item with guests is read-only in a writable calendar (`Entry::read_only`).
+        (DAV, "current-user-privilege-set") => Value::Xml(privileges(context.collection?.writable && !context.entry.is_some_and(|entry| entry.read_only))),
         (APPLE, "calendar-color") => Value::Text(context.collection?.color.clone()?),
         (CALDAV, "calendar-description") | (CARDDAV, "addressbook-description") => Value::Text(context.collection?.description.clone()),
         (CALDAV, "supported-calendar-component-set") => Value::Xml("<c:comp name=\"VEVENT\"/>".to_owned()),
@@ -381,8 +390,9 @@ impl Handler<'_> {
         match self.answer(&request).await {
             Ok(response) => response,
             Err(error) => {
+                // Its kind alone: the words of an inner error may quote what a client sent.
                 if matches!(error, DavError::Internal(_)) {
-                    tracing::warn!(method = %request.method, %error, "a DAV request failed");
+                    tracing::warn!(method = %request.method, "a DAV request failed inside Cera");
                 }
                 Response::from_error(&error, self.account)
             }
@@ -409,7 +419,7 @@ impl Handler<'_> {
     }
 
     async fn propfind(&self, request: &Request, place: &Place) -> Result<Response, DavError> {
-        let depth = depth(request)?;
+        let depth = depth(request);
         let props = xml::propfind(&request.body).map_err(bad_xml)?;
         let principal = self.backend.principal();
         let account = self.account;

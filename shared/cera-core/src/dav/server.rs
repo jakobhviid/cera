@@ -3,22 +3,21 @@
 //! the security model this follows).
 //!
 //! - **Loopback only**: bound to `127.0.0.1` and `[::1]` and no other address, and a peer from elsewhere is closed
-//!   at once all the same. A fixed port ([`DEFAULT_PORT`], else the next free of a few), the one last used first, so
-//!   a client's URL keeps working.
+//!   at once all the same. A fixed port: once one has been used it is the only one (something else on it is said,
+//!   never moved from in silence); the first time, [`DEFAULT_PORT`] or the next free of a few.
 //! - **A browser cannot reach it**: the `Host` must be a loopback name (DNS rebinding), and a request with an
 //!   `Origin` or a cross-site `Sec-Fetch-Site` is refused (a page's script; no DAV client sends them).
-//! - **Each account's own credentials**, HTTP Basic, compared with every account's in constant time; too many
-//!   failures in a minute and every request with credentials waits ([`FAILURES`]).
+//! - **Each account's own credentials**, HTTP Basic, compared with every account's in constant time; right ones are
+//!   always served, and each wrong one waits [`WRONG_WAIT`] for its 401, a few at a time ([`WRONG_AT_ONCE`]).
 //! - **Limits**: a request's head, its body ([`super::handler::MAX_ITEM`] for an item, less for XML), how long each
 //!   may take, and how many connections at once.
 //! - **Nothing of a request in the log**: not its credentials, path, names, contents or tokens; only its method and
 //!   the status answered.
 
-use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -46,9 +45,11 @@ const HEAD_TIME: Duration = Duration::from_secs(10);
 const BODY_TIME: Duration = Duration::from_secs(30);
 /// How many connections at once: DAV clients open one or two each.
 const CONNECTIONS: usize = 32;
-/// How many failed sign-ins in [`FAILURE_WINDOW`] before every request with credentials is told to wait.
-pub const FAILURES: usize = 10;
-const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+/// How long a request with wrong credentials waits for its 401: a guess a second, whatever a client sends. Right ones
+/// never wait, so a client left on an old password slows no other.
+pub const WRONG_WAIT: Duration = Duration::from_secs(1);
+/// How many requests with wrong credentials wait at once; others wait their turn.
+pub const WRONG_AT_ONCE: usize = 4;
 
 /// The URL to give a client, for Preferences: discovery leads from it to the account's calendars and contacts.
 pub fn url(port: u16) -> String {
@@ -116,35 +117,10 @@ pub fn account_tag(user_id: &str) -> String {
     super::tag("account", user_id)
 }
 
-/// The failed sign-ins of the last minute.
-#[derive(Default)]
-struct Failures {
-    at: Mutex<VecDeque<Instant>>,
-}
-
-impl Failures {
-    fn note(&self) {
-        let mut at = self.at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        at.push_back(Instant::now());
-        while at.len() > FAILURES {
-            at.pop_front();
-        }
-    }
-
-    /// How long until a sign-in may be tried again, if too many failed.
-    fn wait(&self) -> Option<Duration> {
-        let mut at = self.at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        while at.front().is_some_and(|first| first.elapsed() >= FAILURE_WINDOW) {
-            at.pop_front();
-        }
-        (at.len() >= FAILURES).then(|| at.front().map_or(FAILURE_WINDOW, |first| FAILURE_WINDOW.saturating_sub(first.elapsed())))
-    }
-}
-
 struct Shared {
     registry: Arc<Registry>,
     port: u16,
-    failures: Failures,
+    wrong: Semaphore,
 }
 
 /// The server running: it stops when dropped.
@@ -174,12 +150,14 @@ async fn bind(port: u16) -> std::io::Result<Vec<TcpListener>> {
 }
 
 impl DavServer {
-    /// Starts serving `registry` on the loopback interface: on `remembered` (the port last used) if it is free, else
-    /// [`DEFAULT_PORT`] or one of the few after it.
+    /// Starts serving `registry` on the loopback interface: on `remembered`, the port used before, and no other (apps
+    /// are set up for it: another program holding it now may be one listening for their credentials, and moving on
+    /// in silence would leave it them); with none remembered, on [`DEFAULT_PORT`] or one of the few after it.
     pub async fn start(registry: Arc<Registry>, remembered: Option<u16>) -> std::io::Result<Self> {
-        let mut ports: Vec<u16> = remembered.into_iter().filter(|port| *port != 0).collect();
-        ports.extend((0..=FALLBACKS).map(|step| DEFAULT_PORT + step));
-        Self::start_on(registry, &ports).await
+        match remembered.filter(|port| *port != 0) {
+            Some(port) => Self::start_on(registry, &[port]).await,
+            None => Self::start_on(registry, &(0..=FALLBACKS).map(|step| DEFAULT_PORT + step).collect::<Vec<_>>()).await,
+        }
     }
 
     /// Starts on the first of `ports` free on both loopback addresses (`0` for any, in tests).
@@ -200,7 +178,7 @@ impl DavServer {
     fn serve(registry: Arc<Registry>, listeners: Vec<TcpListener>) -> std::io::Result<Self> {
         let addresses = listeners.iter().map(TcpListener::local_addr).collect::<std::io::Result<Vec<_>>>()?;
         let port = addresses[0].port();
-        let shared = Arc::new(Shared { registry, port, failures: Failures::default() });
+        let shared = Arc::new(Shared { registry, port, wrong: Semaphore::new(WRONG_AT_ONCE) });
         let connections = Arc::new(Semaphore::new(CONNECTIONS));
         let tasks = listeners.into_iter().map(|listener| tokio::spawn(accept(listener, shared.clone(), connections.clone()))).collect();
         tracing::info!(port, "the local DAV server listens on the loopback interface");
@@ -332,17 +310,12 @@ impl Shared {
             return handler::options();
         }
         let given = header(&parts.headers, "authorization").and_then(|value| basic(&value));
-        if given.is_some()
-            && let Some(wait) = self.failures.wait()
-        {
-            let mut answer = plain(429, "Too many wrong passwords; try again in a minute");
-            answer.headers.push(("Retry-After", wait.as_secs().max(1).to_string()));
-            return answer;
-        }
         let account = given.as_ref().and_then(|(username, password)| self.registry.signed_in(username, password));
         let Some(account) = account else {
             if given.is_some() {
-                self.failures.note();
+                // Wrong: answered after a while, a few at a time, so guessing goes at a guess a second.
+                let _turn = self.wrong.acquire().await;
+                tokio::time::sleep(WRONG_WAIT).await;
                 tracing::info!("the local DAV server refused a wrong username or password");
             }
             let mut answer = plain(401, "Sign in with the username and password Cera's Preferences give");
@@ -418,16 +391,5 @@ mod tests {
         rebound.insert("host", HeaderValue::from_static("attacker.example:8232"));
         assert_eq!(refused_before(&rebound, 8232).map(|(status, _)| status), Some(421));
         assert_eq!(refused_before(&HeaderMap::new(), 8232).map(|(status, _)| status), Some(421));
-    }
-
-    #[test]
-    fn failures_past_the_limit_make_a_wait() {
-        let failures = Failures::default();
-        for _ in 0..FAILURES - 1 {
-            failures.note();
-        }
-        assert_eq!(failures.wait(), None);
-        failures.note();
-        assert!(failures.wait().is_some_and(|wait| wait <= FAILURE_WINDOW));
     }
 }

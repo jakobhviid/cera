@@ -5977,9 +5977,11 @@ async fn a_dav_write_costs_what_the_windows_own_edit_costs() {
     let client_deleted = counted(start).await;
     assert!(events.kept.lock().expect("kept").values().all(|event| event["UID"] != "budget-1"), "deleted at Proton");
 
-    for (what, window, dav) in [("made", window_made, client_made), ("changed", window_changed, client_changed), ("deleted", window_deleted, client_deleted)] {
+    // A change with `If-Match` reads the event fresh first, one ask by its UID, so the client's condition is checked
+    // against Proton's copy rather than the store's: one more than the window, which edits what it shows.
+    for (what, window, dav, fresh) in [("made", window_made, client_made, 0), ("changed", window_changed, client_changed, 1), ("deleted", window_deleted, client_deleted, 0)] {
         eprintln!("an event {what}: the window {window}, a DAV client {dav}");
-        assert!(dav <= window, "an event {what} by a DAV client asked Proton {dav} times, the window {window}");
+        assert!(dav <= window + fresh, "an event {what} by a DAV client asked Proton {dav} times, the window {window}");
     }
 
     // Contacts, the same.
@@ -6015,4 +6017,63 @@ async fn a_dav_write_costs_what_the_windows_own_edit_costs() {
         eprintln!("a contact {what}: the window {window}, a DAV client {dav}");
         assert!(dav <= window, "a contact {what} by a DAV client asked Proton {dav} times, the window {window}");
     }
+}
+
+/// A DAV client looping its writes is paced: past `cera_core::dav::account::WRITES` a minute an account's writes are
+/// answered 503 with `Retry-After` and ask Proton nothing. A card's stale `If-Match` is refused from the store, with no
+/// ask; and a new series with dates taken out of it is made in one ask, as the web's import makes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dav_client_looping_writes_is_paced() {
+    use crate::dav::{calendar_at, contacts_kept, davx5_card, events_kept, serving, thunderbird_event};
+    let fake = calendar().await;
+    let (_core, account, first) = crate::system_calendar::with_an_event(&fake).await;
+    let events = events_kept(&fake, &first).await;
+    let _kept = contacts_kept(&fake).await;
+    let (_server, _registry, client, principal) = serving(&account).await;
+    let at = calendar_at(&principal);
+    let book = format!("{principal}contacts/default/");
+    let mut writes = 0;
+
+    let card = format!("{book}loop-card.vcf");
+    let made = client.send("PUT", &card, &[("Content-Type", "text/vcard"), ("If-None-Match", "*")], &davx5_card("loop-card", "Bo", "bo@example.com")).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    writes += 1;
+    let start = settled_count(&fake).await;
+    let stale = client.send("PUT", &card, &[("Content-Type", "text/vcard"), ("If-Match", "\"stale\"")], &davx5_card("loop-card", "Bo Holm", "bo@example.com")).await;
+    assert_eq!(stale.status, 412, "{}", stale.body);
+    writes += 1;
+    assert_eq!(settled_count(&fake).await - start, 0, "a stale If-Match on a card asked Proton");
+
+    let series = thunderbird_event("loop-series", "Weekly", 9).replace(
+        "TRANSP:OPAQUE\r\n",
+        "RRULE:FREQ=WEEKLY\r\nEXDATE;TZID=Europe/Copenhagen:20270106T090000,20270113T090000,20270120T090000\r\nTRANSP:OPAQUE\r\n",
+    );
+    let start = settled_count(&fake).await;
+    let made = client.send("PUT", &format!("{at}loop-series.ics"), &[("Content-Type", "text/calendar"), ("If-None-Match", "*")], &series).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    writes += 1;
+    assert_eq!(settled_count(&fake).await - start, 1, "a new series with three dates out of it is made in one ask");
+    let sent = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.last().expect("sent").body_json::<serde_json::Value>().expect("JSON");
+    assert!(sent.to_string().contains("EXDATE"), "the dates out of it are in the event made: {sent}");
+    assert!(events.kept.lock().expect("kept").values().any(|event| event["UID"] == "loop-series"));
+
+    // A client writing the same item again and again, as one re-sending what it read back.
+    let item = format!("{at}loop-1.ics");
+    let mut paced = 0;
+    for round in 0..cera_core::dav::account::WRITES + 3 {
+        let start = settled_count(&fake).await;
+        let put = client.send("PUT", &item, &[("Content-Type", "text/calendar")], &thunderbird_event("loop-1", &format!("Round {round}"), 12)).await;
+        if writes < cera_core::dav::account::WRITES {
+            assert!(matches!(put.status, 201 | 204), "{}", put.body);
+            writes += 1;
+        } else {
+            assert_eq!(put.status, 503, "{}", put.body);
+            assert!(put.header("Retry-After").is_some_and(|after| after.parse::<u64>().is_ok_and(|after| after >= 1)), "{put:?}");
+            assert_eq!(settled_count(&fake).await - start, 0, "a paced write asked Proton");
+            paced += 1;
+        }
+    }
+    assert!(paced > 0);
+    let removed = client.send("DELETE", &item, &[], "").await;
+    assert_eq!(removed.status, 503, "a deletion is a write too");
 }
