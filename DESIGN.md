@@ -504,8 +504,10 @@ Who sent a message, at a glance, for big companies and small ones alike (maintai
 first of these that the rules below allow:
 
 1. **The contact's photo**, when a contact with that exact address has one: the person's own data at Proton, and the
-   way to fix any sender, since it shows in Proton's apps too. A photo given as a web address loads through Proton's
-   proxy or not at all.
+   way to fix any sender, since it shows in Proton's apps too. It is read from this computer's store, never fetched
+   for a row: a photo in the card in any form a card holds it (vCard 4's `data:` URI, vCard 3's inline base64), and
+   one the card gives as a web address once the contacts' fill has fetched it through Proton's proxy (The Contacts
+   window, "Pictures on the web", maintainer, 2026-12-29).
 2. **Proton's logo** (its logo service, BIMI among its sources), with a **verified mark** on the avatar's corner: the
    one picture Proton vouches for.
 3. **Cera's registry**, a curated set shipped with the app, keyed by domain: prepared, empty until it is built (after
@@ -522,7 +524,8 @@ that the mail comes from its domain, which Proton checks (DMARC), and that the d
 which only a certificate (Proton's logo) or one's own history with it shows. So:
 
 1. **Authenticated or nothing.** Any picture but initials needs the message to have passed its domain's DMARC check
-   (or to be Proton-to-Proton mail), and Proton not to have marked it phishing or spam.
+   (or to be Proton-to-Proton mail, or the account's own sent mail, which Proton marks sent and no one outside can),
+   and Proton not to have marked it phishing or spam.
 2. **Website icons and the registry only for domains one knows:** someone at the domain is a contact, one has
    written to it, or it mailed one earlier (outside Spam). A company's first message shows initials, its later ones
    its icon. A new domain never gets a picture, however good the icon it copied.
@@ -1610,6 +1613,22 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
 - **New Contact** has a field that takes pasted text ("Anna Berg anna@example.com +45 1234 5678 Acme") and fills the
   fields, shown before saving; parsing is the core's.
 - **Photos:** drop a picture on the avatar or choose one; cropped; kept in the card at Proton.
+- **Pictures on the web (maintainer, 2026-12-29):** "if its web links then we download them to the database (that is
+  local) as a part of the download. the images should be used on both contacts, and the mail overview." A card whose
+  PHOTO is a web address (as Google and other clients write it) has its picture fetched once, by the contacts' fill
+  after the cards, through Proton's image proxy whatever the person's proxy setting (the site never sees who looks,
+  and nothing is asked of it from the person's computer), and kept in the account's store; the list, the card, the
+  form, Mail's rows and the message head all read it from there and never fetch it. It is fetched again only when the
+  card names another address; one the proxy could not get stays initials and is asked again after a week. So Load
+  Remote Content ("Ask before loading") does not gate a contact's own picture, as it does in Proton's web app
+  (`useLoadContactImage`): Proton fetches it, not the person's computer, and only once. A card's picture is read in
+  every form cards hold it: vCard 4's `data:` URI with or without `VALUE=uri`, vCard 3's and 2.1's inline base64
+  (`ENCODING=b;TYPE=JPEG`, which the SDK's reader drops), a web address, folded lines and a group's `item1.PHOTO`;
+  the preferred one (`PREF`) first.
+- **The person's own picture (maintainer, 2026-12-29):** Proton accounts have no profile picture, so wherever Cera
+  draws the account itself (Preferences, Accounts, and the top of each account's page) it shows the picture of the
+  person's own contact, the one at one of the account's addresses (the default first), as the store keeps it; else
+  initials. No request beyond the contacts' fill.
 - **Duplicates,** within one account: Look for Duplicates… and Merge… for the contacts selected.
 - **vCard import and export, a basic:** Import… (or a dropped `.vcf`; asks which account when several, and shows how
   many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. The system's address
@@ -1623,7 +1642,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
   raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
-  from its card, else initials; drawing the list never asks Proton, and every card is kept on this computer once the
+  from its card, or the one it names on the web as the fill kept it, else initials; drawing the list never asks Proton, and every card is kept on this computer once the
   background fill after start-up has fetched it, so the pictures appear as it goes and a card opens at once,
   docs/design/caching.md), the name, the first address under it and the account's label with two accounts or
   more; letter headings (Danish letters after Z, a name with no letter under "#"); the search field above the list
@@ -1673,7 +1692,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   Group; on a free plan both are dimmed with "Contact groups need a paid Proton plan" beside them (not tried live: the
   lab accounts are free). An edit, a new contact and a group change are each taken back by Ctrl+Z or the toast's Undo
   (an edit by writing the card as it was, so a change made elsewhere meanwhile stays; a new contact by deleting it),
-  and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's parts and each address's and number's type, a card's pictures from the web, Add
+  and each shows in the list at once, since the core keeps the store current. Left for the next parts: the name's parts and each address's and number's type, Add
   Field…, Recent Mail and Upcoming Events, and groups as Go To rows. Photos, import and export, drags and New Contact
   from pasted text are built (the next point); groups, merging and the Encryption section after it.
 - **Photos, files and pasted text (GNOME, 2026-12-28).** **A photo** is set in the form: its top has the avatar as it
@@ -1683,7 +1702,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   **Use Photo** cuts the square and shrinks it as Proton's web app does (`CONTACT_IMG_SIZE`): a JPEG of at most 180
   pixels a side, quality 95, never enlarged, at most 150 KB, kept in the card as a `data:` URI (`cera_core::contacts::
   photo` holds the numbers and the crop's geometry). A contact's picture on the web, another client's, is kept as it
-  is until a photo replaces it or Remove Photo takes it away. A picture file dropped on a card that is shown is cropped
+  is (and shown as the fill kept it, "Pictures on the web" above) until a photo replaces it or Remove Photo takes it
+  away. A picture file dropped on a card that is shown is cropped
   and saved as a change Undo takes back ("Photo changed"); dropped while the form is open, it is the form's photo.
   **Import Contacts…** (Ctrl+O, the main menu, Go To; or `.vcf` files dropped on the list) reads the files (each at most
   10 MB, vCard 3.0 or 4.0, version 3 upgraded; a card with no name takes one from its name parts, its address or its
@@ -2337,8 +2357,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   Icon in General; Filters as Mail's Rules pane.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
-  so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name, one
-  that must sign in again marked so, and Add Account…; an account opens its own page, "Accounts, built on GNOME
+  so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name and its
+  own picture, its own contact's, else initials (The Contacts window, "The person's own picture"), one that must sign
+  in again marked so, and Add Account…; an account opens its own page, "Accounts, built on GNOME
   (2026-12-28)" below), **Mail**
   (Reading and Composing), **Calendar** and **Privacy and Security**. **Calendar** (built 2026-12-27) holds, in View:
   Week Starts On (Proton's: System Default, Monday, Saturday or Sunday, the days Proton's SDK knows; `core/v4/settings/
@@ -2404,7 +2425,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."
 - **Accounts, built on GNOME (2026-12-28):** an account's page is an `AdwPreferencesDialog` over Preferences, titled with
-  the account's label: **Name** (an entry with an apply button; Return applies; a taken or too long name says so and is
+  the account's label: the account's own picture at the top, centred (its own contact's, else initials; signed-in
+  accounts only), then **Name** (an entry with an apply button; Return applies; a taken or too long name says so and is
   not kept) and **Tint** (None and six colours), **Display Name** and **Address** as Proton has them; **Signatures**,
   one row per address the account sends from with the first line of its signature, opening a page with the lines to
   write and Save (enabled once something changed; Proton answers, the SDK's store follows at once, and the next draft

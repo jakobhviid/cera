@@ -429,13 +429,12 @@ attachments are cleared when the core opens and closes.
   store at once; `can_edit_contact_groups` says whether the plan allows them, as the web app's `hasPaidMail`):
   tested against the fake; Proton refuses them for lab account A's free plan (2027, "Cannot edit contact groups"),
   so not tried live (To check). A contact's picture the same day (`ContactPicture`: in the card as a `data:` URI,
-  written as the web app writes it, a JPEG the window has shrunk to 180 pixels a side; a remote one only named,
-  never loaded by a window; the picture left as it was keeps every PHOTO as written): tested, and made, kept
-  through a change and deleted for lab account A. A remote picture the same day (`remote_contact_picture`,
-  `PictureLoad`, `shows_remote_pictures`, as the web app's `useLoadContactImage`: shown at once only when remote
-  content loads in mail, through Proton's image proxy when the person has it on and over `https`, from the site
-  only when the proxy could not get it and the person asked; only `http(s)`): tested against the fake, and loaded
-  through the proxy for lab account A with `cera-dev remote-picture`. Proton's web app shows and edits a contact
+  written as the web app writes it, a JPEG the window has shrunk to 180 pixels a side; a web one never loaded by a
+  window; the picture left as it was keeps every PHOTO as written): tested, and made, kept through a change and
+  deleted for lab account A. Pictures on the web (maintainer, 2026-12-29): fetched once by the contacts' fill through
+  Proton's image proxy and kept in the store, read by every window from there, with vCard 3's inline pictures read
+  too and the person's own picture in Preferences: tested against the fake, and checked on the VM for lab account A
+  (2026-12-29). Proton's web app shows and edits a contact
   Cera made (2026-12-26, lab account A: its address, postal address and birthday; its edit form shows the first and
   last names empty, as Cera writes FN alone, which the web app reads and saves as its own, `prepareForEdition`). A
   change made on another device kept the same day: a change the web made was lost when Cera wrote its older card
