@@ -585,4 +585,15 @@ fn read_only(window: &CalendarWindow, item: &Item, column: &gtk::Box, why: &str)
     people_and_state(window, item, column, false);
     let why = gtk::Label::builder().label(why).xalign(0.0).wrap(true).margin_top(GAP).css_classes(["dimmed", "caption"]).build();
     column.append(&fields::row(None, &why));
+    // An invitation the person may take off their calendar: Remove from Calendar…, alone at the end, asking first.
+    if edit::removable(item).is_ok() {
+        let remove = fields::action("Remove from Calendar…");
+        remove.add_css_class("error");
+        let (window, item) = (window.clone(), item.clone());
+        remove.connect_clicked(move |button| {
+            close_popover(button);
+            edit::remove_invitation(&window, &item);
+        });
+        column.append(&fields::row(None, &remove));
+    }
 }

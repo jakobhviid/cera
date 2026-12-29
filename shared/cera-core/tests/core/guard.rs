@@ -156,6 +156,11 @@ const EVENT_DRAGGED_OUT: Budget = Budget { first: 0, again: 0 };
 /// Remove from Calendar on a cancelled invitation the grid shows: the one sync that deletes it, no mail, no answer;
 /// asked for an event the person organises (`again`), refused before anything is asked.
 const CANCELLED_REMOVED: Budget = Budget { first: 1, again: 0 };
+/// Remove from Calendar… on an invitation the person said yes to, in the Calendar window: what the web calendar's Delete
+/// asks for an attendee (`getDeleteEventActions`): the reply to the organiser (the organiser's keys, one send), the
+/// attendee's answer put (`PUT .../attendees/ID`) and the one sync that deletes the event, run together. `again`: one
+/// not yet answered, which has no one to tell and asks only the sync.
+const INVITATION_REMOVED: Budget = Budget { first: 4, again: 1 };
 /// Preferences' Proton settings: mail's from the SDK's store, the calendar's settings asked once and kept.
 const PREFERENCES_READ: Budget = Budget { first: 1, again: 0 };
 
@@ -3730,6 +3735,104 @@ async fn removing_a_cancelled_invitation_is_one_request_and_mails_no_one() {
     assert!(fake.requests("POST", "/mail/v4/messages").await.is_empty(), "no one mailed");
     assert!(fake.requests("PUT", "/attendees/ev5").await.is_empty(), "no answer given");
     within("a cancelled invitation removed", &CANCELLED_REMOVED, removed, refused);
+}
+
+/// Remove from Calendar… on an invitation takes it off the person's calendar as the web calendar's Delete does for an
+/// attendee: an invitation answered yes or maybe is declined first (the reply mailed to the organiser, the answer put
+/// at Proton), then deleted in the one sync; one not yet answered is only deleted, mailing no one and answering
+/// nothing. An event the person organises is refused, asking nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_an_invitation_declines_it_first_only_if_it_was_accepted() {
+    use cera_core::calendar::{CalendarInfo, CalendarKind, Invitee};
+    use crate::calendar::{invitations, kept_event};
+    use mail_core_common::test_utils::addresses_public::testdata_address_keys_other_user;
+    use serde_json::json;
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    fake.proton.core_test_context().mock_get_keys_all(&email, testdata_address_keys_other_user()).await;
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [{
+            "ID": CALENDAR, "Type": 0,
+            "Members": [{ "ID": "member1", "Name": "My calendar", "Color": "#273EB2", "Email": email, "Display": 1, "Permissions": 127 }],
+        }] })))
+        .mount(fake.server())
+        .await;
+    let packet = invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let invited = cera_core::calendar::EventFields { attendees: vec![Invitee::new(&email)], ..fields("Cera test: invitation", 10, 11) };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let made = sent(&fake, 1).await;
+    let key = packet.lock().expect("the packet").clone();
+    // The person's copy of an event someone else organises: they are an attendee, and said yes.
+    let mut accepted = kept_event(&made["Events"][0]["Event"], &key);
+    accepted["ID"] = json!("ev5");
+    accepted["IsOrganizer"] = json!(0);
+    accepted["Attendees"][0]["Status"] = json!(3);
+    let attendee = accepted["Attendees"][0]["ID"].as_str().expect("an attendee ID").to_owned();
+    let mut waiting = accepted.clone();
+    waiting["ID"] = json!("ev7");
+    waiting["UID"] = json!("waiting-uid");
+    waiting["Attendees"][0]["Status"] = json!(0);
+    let mut own = accepted.clone();
+    own["ID"] = json!("ev6");
+    own["UID"] = json!("own-uid");
+    own["IsOrganizer"] = json!(1);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [accepted, waiting, own], "More": 0 })))
+        .up_to_n_times(4)
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let attendee_path = format!("/calendar/v1/{CALENDAR}/events/ev5/attendees/{attendee}");
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/{}", attendee_path.trim_start_matches('/'))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    let info = CalendarInfo {
+        id: CALENDAR.to_owned(),
+        name: "My calendar".to_owned(),
+        color: "#273EB2".to_owned(),
+        kind: CalendarKind::Mine,
+        email: email.clone(),
+        owner: email.clone(),
+        shown_at_proton: true,
+        member_id: "member1".to_owned(),
+        description: String::new(),
+        writable: true,
+        disabled: false,
+    };
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    account.period(&[info], &week.0, &week.1).await.expect("shown");
+    account.calendars().await.expect("listed");
+
+    let before = settled_count(&fake).await;
+    assert!(account.remove_invitation(CALENDAR, "ev6").await.is_err(), "the organiser's own is refused");
+    let refused = settled_count(&fake).await - before;
+    assert_eq!(refused, 0, "refused before anything is asked");
+    let mails_before = fake.requests("POST", "/mail/v4/messages/send/direct").await.len();
+    let before = settled_count(&fake).await;
+    account.remove_invitation(CALENDAR, "ev5").await.expect("removed");
+    let declined = settled_count(&fake).await - before;
+    let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await;
+    assert_eq!(mails.len(), mails_before + 1, "the organiser is told once");
+    let puts = fake.requests("PUT", &attendee_path).await;
+    assert_eq!(puts.len(), 1, "the answer is put at Proton once");
+    assert_eq!(puts[0].body_json::<Value>().expect("JSON")["Status"], 2, "Declined");
+    let syncs = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await;
+    let deleted: Value = syncs.last().expect("a sync").body_json().expect("JSON");
+    assert_eq!(deleted["Events"], json!([{ "ID": "ev5", "DeletionReason": 0 }]), "deleted, nothing else");
+
+    let mails_before = fake.requests("POST", "/mail/v4/messages/send/direct").await.len();
+    let before = settled_count(&fake).await;
+    account.remove_invitation(CALENDAR, "ev7").await.expect("removed");
+    let quiet = settled_count(&fake).await - before;
+    assert_eq!(fake.requests("POST", "/mail/v4/messages/send/direct").await.len(), mails_before, "nothing to tell: no one mailed");
+    assert_eq!(fake.requests("PUT", &attendee_path).await.len(), 1, "and no answer put");
+    within("an invitation removed", &INVITATION_REMOVED, declined, quiet);
 }
 
 /// Messages asked for from Proton as lists (not one message's body): the pages a list asks.

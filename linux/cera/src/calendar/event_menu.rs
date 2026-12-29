@@ -13,7 +13,7 @@ use super::{CalendarWindow, Item, answers, edit, form, with_mail};
 
 /// Every action the menu can hold, by the name after `act:`.
 const ACTIONS: &[&str] =
-    &["open-event", "join", "edit", "duplicate", "copy", "accept", "maybe", "decline", "show-invitation", "show-message", "email-attendees", "delete"];
+    &["open-event", "join", "edit", "duplicate", "copy", "accept", "maybe", "decline", "show-invitation", "show-message", "email-attendees", "delete", "remove"];
 
 /// Gives `widget`, the button or row of the event `item`, its menu. The event is read from the window as the menu
 /// opens, `item` (as it was drawn) only where the window no longer holds it: a button is used again while its event
@@ -135,6 +135,7 @@ fn run(window: &CalendarWindow, item: &Item, name: &str, widget: Option<gtk::Wid
             }
         }
         "delete" => edit::delete(window, item),
+        "remove" => edit::remove_invitation(window, item),
         _ => {}
     }
 }
@@ -146,7 +147,7 @@ mod tests {
     /// Every entry the core can give has an action here, and the keys that open it are the Menu key and Shift+F10.
     #[test]
     fn every_entry_has_its_action_and_the_keys_open_it() {
-        let all = cera_core::one_list::EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, attendees: true, from_message: true };
+        let all = cera_core::one_list::EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, can_remove: false, attendees: true, from_message: true };
         for (id, _) in cera_core::one_list::event_menu(all, true).into_iter().flatten() {
             assert!(ACTIONS.contains(&id.trim_start_matches("act:")), "{id} has no action");
         }

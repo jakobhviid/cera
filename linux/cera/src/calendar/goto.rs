@@ -60,6 +60,7 @@ struct Found {
     /// The occurrence as the window shows it, which Duplicate copies, and whether its calendar can take the copy.
     item: Item,
     can_change: bool,
+    can_remove: bool,
 }
 
 thread_local! {
@@ -104,6 +105,7 @@ fn found_of(item: &Item) -> Found {
         organizer: item.occurrence.organizer.as_ref().map(|organizer| organizer.email.clone()),
         item: item.clone(),
         can_change: super::edit::editable(item).is_ok(),
+        can_remove: super::edit::removable(item).is_ok(),
     }
 }
 
@@ -223,6 +225,7 @@ fn facts_of(found: &Found) -> EventFacts {
         invited: found.invited,
         cancelled: found.cancelled,
         can_change: found.can_change,
+        can_remove: found.can_remove,
         attendees: super::with_mail::has_others(&found.item),
         from_message: super::with_mail::from_message(&found.item),
     }

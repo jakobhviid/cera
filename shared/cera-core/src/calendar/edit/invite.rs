@@ -346,6 +346,18 @@ impl OpenAccount {
         self.send_mail(&pgp, bootstrap, preferences, Kind::Cancellation, &event, None, &ics).await
     }
 
+    /// The decline an invitation the person had said yes or maybe to is given before it is taken off their calendar
+    /// (`decline_invited`), whoever the event's ICS names as organiser: Proton's own `IsOrganizer` has said the person
+    /// does not organise `raw`. Nothing is mailed or answered for one cancelled, declined or not yet answered.
+    pub(super) async fn decline_before_removal(&self, bootstrap: &CalendarBootstrap, raw: Value) -> Result<(), MailError> {
+        let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+        let keys = Keys::unlock(self, &pgp, bootstrap).await?;
+        let organizer = self.organizer(bootstrap).await?;
+        let stored: CalendarEvent = serde_json::from_value(raw.clone()).map_err(sdk)?;
+        let event = keys.decrypt(self, &pgp, bootstrap, &stored).await?;
+        self.decline_invited(&pgp, bootstrap, &organizer, &stored, &raw, event).await
+    }
+
     /// Declines an invitation the person had said yes or maybe to, before it is removed: a reply to its organizer
     /// (`METHOD:REPLY`, `PARTSTAT=DECLINED`), then the answer at Proton, as the web calendar does both.
     async fn decline_invited<P: PGPProviderSync>(

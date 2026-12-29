@@ -136,6 +136,9 @@ pub struct EventFacts {
     pub cancelled: bool,
     /// The person can change it (its calendar is theirs to write to), so it can be duplicated.
     pub can_change: bool,
+    /// The person was invited to it, did not organise it, and its calendar is theirs to write to: Remove from
+    /// Calendar… takes it off (the web calendar lets an invitee delete their own copy). Never with `can_change`.
+    pub can_remove: bool,
     /// It invites someone besides the person (an organiser or attendees), whom Email Attendees… writes to.
     pub attendees: bool,
     /// Its notes name the message it was made from (`cera_core::calendar::named_message`), which Show Message opens.
@@ -185,7 +188,8 @@ pub fn event_actions(facts: EventFacts) -> Vec<Row> {
 /// Edit…, Duplicate and Copy where the calendar takes them (Copy always: what is copied is pasted elsewhere); an
 /// invitation's answers, each but the one given; the mail about it (Show Invitation in Mail, Show Message, Email
 /// Attendees…); Delete last in a group of its own, "Delete…" where it asks which occurrences first (`asks_first`: the
-/// event repeats), as the popover's. Each entry is its ID (the one list's `act:` IDs, and `act:edit`, `act:copy`,
+/// event repeats), as the popover's; for an invitation the person may take off their calendar, Remove from Calendar…
+/// takes its place, alone at the end (`act:remove`, always asked first). Each entry is its ID (the one list's `act:` IDs, and `act:edit`, `act:copy`,
 /// `act:delete`) and its title.
 pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, String)>> {
     const GROUPS: &[&[&str]] = &[
@@ -193,12 +197,15 @@ pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, Strin
         &["act:edit", "act:duplicate", "act:copy"],
         &["act:accept", "act:maybe", "act:decline"],
         &["act:show-invitation", "act:show-message", "act:email-attendees"],
-        &["act:delete"],
+        &["act:delete", "act:remove"],
     ];
     let mut entries: Vec<(String, String)> = event_actions(facts).into_iter().map(|row| (row.id, row.title)).collect();
     if facts.can_change {
         entries.push(("act:edit".to_owned(), "Edit…".to_owned()));
         entries.push(("act:delete".to_owned(), if asks_first { "Delete…" } else { "Delete" }.to_owned()));
+    }
+    if facts.can_remove && !facts.can_change {
+        entries.push(("act:remove".to_owned(), "Remove from Calendar…".to_owned()));
     }
     entries.push(("act:copy".to_owned(), "Copy".to_owned()));
     GROUPS
@@ -923,8 +930,17 @@ mod tests {
             [vec!["Open", "Join Meeting"], vec!["Copy"], vec!["Maybe", "Decline"], vec!["Show Invitation in Mail", "Email Attendees…"]],
             "an invitation: its answers but the one given, no Edit… or Delete, which only the organiser has"
         );
+        // An invitee may take the invitation off their calendar: Remove from Calendar… alone at the end, where Delete
+        // is the organiser's; never both, and never where the calendar is read-only.
+        let removable = EventFacts { can_remove: true, ..invited };
+        assert_eq!(
+            titles(removable, false),
+            [vec!["Open", "Join Meeting"], vec!["Copy"], vec!["Maybe", "Decline"], vec!["Show Invitation in Mail", "Email Attendees…"], vec!["Remove from Calendar…"]]
+        );
+        assert_eq!(titles(removable, true).last(), Some(&vec!["Remove from Calendar…".to_owned()]), "asked first, repeating or not");
+        assert!(!event_menu(EventFacts { can_change: true, can_remove: true, ..invited }, false).iter().flatten().any(|(id, _)| id == "act:remove"), "the organiser deletes");
         // Every action of the one list is in the menu.
-        let all = EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, attendees: true, from_message: true };
+        let all = EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, can_remove: false, attendees: true, from_message: true };
         let menu: Vec<String> = event_menu(all, true).into_iter().flatten().map(|(id, _)| id).collect();
         assert!(event_actions(all).iter().all(|row| menu.contains(&row.id)), "{menu:?}");
     }
@@ -1111,7 +1127,7 @@ mod tests {
     fn no_alias_is_the_start_of_another_row_s_title() {
         let person = person_actions(PersonFacts { has_address: true, in_contacts: true, events: 2 });
         let stranger = person_actions(PersonFacts { has_address: true, in_contacts: false, events: 0 });
-        let event = event_actions(EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, attendees: true, from_message: true });
+        let event = event_actions(EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, can_remove: false, attendees: true, from_message: true });
         let settings = crate::settings_rows::goto_rows(Platform::Linux);
         let things = thing_rows(1, &[(2, "notes.pdf".to_owned())], &["https://example.org/a".to_owned()], |_| false);
         // The verbs on a selection and the places, whose titles go on with a name.

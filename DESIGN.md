@@ -1666,7 +1666,9 @@ dragging mail in.
   has a link; Edit…, Duplicate and Copy (Edit… and Duplicate where the calendar takes them, Copy always); for an
   invitation Accept, Maybe and Decline, each but the answer given; Show Invitation in Mail, Show Message (for one made
   from a message), Email Attendees… (where it invites anyone); Delete, or "Delete…" for a repeating event, which asks
-  which occurrences as the popover's does (where the person may change the event). The event's one list
+  which occurrences as the popover's does (where the person may change the event); for an invitation the person may
+  take off their calendar (one they did not organise, in a calendar they can write to), **Remove from Calendar…**
+  in Delete's place, alone at the end (below). The event's one list
   ("One list, everywhere") with the window's Edit…, Copy and Delete (`cera_core::one_list::event_menu`); each does what
   the popover's, Go To's or the key's does, and asks Proton nothing more.
 - **The full form,** for long edits and many invitees: title and place; Add Proton Meet Link (or Proton's automatic
@@ -1839,7 +1841,14 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   Show Invitation in Mail (the mail icon); an answer takes the row off, and a row chosen (a click, Return) shows the
   event in the grid with its popover. **The popover** of an invitation reads only ("Only the organiser can change
   this event") and has the person's answer in words, Accept, Maybe and Decline as one toggle group with the answer
-  given chosen (choosing another sends it and closes the popover), and Show Invitation in Mail. Each answer goes to
+  given chosen (choosing another sends it and closes the popover), and Show Invitation in Mail, then alone at its end
+  **Remove from Calendar…** (decided 2026-12-29, as Proton's web calendar lets an invitee delete their own copy).
+  It always asks first ("Remove from Calendar?"), whether or not the event repeats: an invitee cannot take out
+  one occurrence of the organiser's series, so the whole series goes with its changed occurrences. Where they had said
+  yes or maybe (and it was not cancelled) the alert says that the organiser is told by mail that they decline, and
+  Remove declines first as the web calendar does (the reply mailed, the answer put at Proton) and then deletes in the
+  one sync; otherwise it says no one is told and only deletes. There is no Undo, which the toast says
+  ("Removed “Lunch” from your calendar. This change cannot be undone"). Each answer goes to
   Proton at once and is said in a toast ("Answered Maybe to “Lunch”"); the organiser gets Proton's reply mail, as the
   web calendar sends it; the answer given already sends nothing. An event's "›" list in Go To has Accept, Maybe and
   Decline but the answer given, and Show Invitation in Mail; with an invitation selected in the window, Go To has

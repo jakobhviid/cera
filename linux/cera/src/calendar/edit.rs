@@ -74,6 +74,18 @@ pub fn editable(item: &Item) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether the person may take `item`'s event off their calendar: an invitation they did not organise, in a calendar
+/// they can write to (the web calendar lets an invitee delete their own copy), else why not.
+pub fn removable(item: &Item) -> Result<(), &'static str> {
+    if item.occurrence.invited.is_none() {
+        return Err("You organise this event");
+    }
+    if !item.calendar.writable {
+        return Err("This calendar is shared with you to see only");
+    }
+    Ok(())
+}
+
 thread_local! {
     /// A change is on its way; the changes asked for meanwhile wait their turn.
     static BUSY: Cell<bool> = const { Cell::new(false) };
@@ -112,7 +124,7 @@ pub fn ask(window: &CalendarWindow, question: Option<Question>, then: impl FnOnc
         dialog.add_response(&at.to_string(), words);
     }
     if let Some((at, _)) = question.answers.iter().enumerate().next_back() {
-        let destructive = question.heading.starts_with("Delete");
+        let destructive = question.heading.starts_with("Delete") || question.heading.starts_with("Remove");
         dialog.set_response_appearance(&at.to_string(), if destructive { adw::ResponseAppearance::Destructive } else { adw::ResponseAppearance::Suggested });
     }
     dialog.set_default_response(Some("cancel"));
@@ -589,6 +601,32 @@ pub fn delete(window: &CalendarWindow, item: &Item) {
                     run(&this, &open, "Delete", said, async move { writing.remove(&target, which).await }, |_| {});
                 });
             }
+        });
+    });
+}
+
+/// Takes the invitation `item` shows off the person's calendar, after asking (Remove from Calendar…): the whole
+/// series where it repeats, the organiser told that the person declines where they had said yes or maybe
+/// (`cera_core::calendar::removal_question`). There is nothing to undo, so the toast says so.
+pub fn remove_invitation(window: &CalendarWindow, item: &Item) {
+    if let Err(why) = removable(item) {
+        window.toast(why);
+        return;
+    }
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, title) = (target(item), title_of(item));
+    let asked = cera_core::calendar::removal_question(item.occurrence.invited.and_then(|invited| invited.answer), item.occurrence.cancelled, &title);
+    let this = window.clone();
+    queued(move || {
+        ask(&this.clone(), Some(asked), move |which| {
+            if which.is_none() {
+                next();
+                return;
+            }
+            let writing = Arc::clone(&open);
+            let said = format!("Removed {} from your calendar", quoted(&title));
+            this.select(None);
+            run(&this, &open, "Remove from Calendar", said, async move { writing.remove_from_calendar(&target).await }, |_| {});
         });
     });
 }

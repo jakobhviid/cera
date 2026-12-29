@@ -170,6 +170,15 @@ impl OpenAccount {
         Ok(done(Some(Undo::Restore { calendar_id: calendar_id.clone(), uid, moment: own, edit })))
     }
 
+    /// Takes the invitation `target` names off the person's calendar, the whole series where it repeats (an invitee
+    /// cannot remove one occurrence from the organiser's series, as the web calendar offers them no choice): declined
+    /// first where they had said yes or maybe, then deleted (`OpenAccount::remove_invitation`). Nothing to undo: the
+    /// organiser may have been told.
+    pub async fn remove_from_calendar(&self, target: &Target) -> Result<Done, MailError> {
+        self.remove_invitation(&target.calendar_id, &target.event_id).await?;
+        Ok(Done { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), undo: None })
+    }
+
     /// Puts a change back as `undo` says.
     pub async fn undo(&self, undo: &Undo) -> Result<(), MailError> {
         match undo {
@@ -372,6 +381,24 @@ pub fn question(asking: Asking, title: &str) -> Option<Question> {
     }
 }
 
+/// The question Remove from Calendar… asks for an invitation titled `title`, as the web calendar's delete alert words
+/// it for an attendee: the organiser is told that the person declines where they had said yes or maybe (and it was not
+/// cancelled), and no one is told otherwise. One answer, Remove, besides Cancel; never a choice of occurrences.
+pub fn removal_question(answer: Option<crate::invitations::Answer>, cancelled: bool, title: &str) -> Question {
+    use crate::invitations::Answer;
+    let named = if title.trim().is_empty() { "The event".to_owned() } else { format!("“{}”", title.trim()) };
+    let tells = !cancelled && matches!(answer, Some(Answer::Yes | Answer::Maybe));
+    Question {
+        heading: "Remove from Calendar?".to_owned(),
+        body: if tells {
+            format!("{named} is taken off your calendar, and its organiser is told by mail that you decline.")
+        } else {
+            format!("{named} is taken off your calendar. No one is told.")
+        },
+        answers: vec![(Occurrences::All, "Remove".to_owned())],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,6 +409,19 @@ mod tests {
 
     fn answers(question: &Option<Question>) -> Vec<Occurrences> {
         question.as_ref().map(|question| question.answers.iter().map(|(which, _)| *which).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn removing_an_invitation_says_whether_the_organiser_is_told() {
+        use crate::invitations::Answer;
+        let yes = removal_question(Some(Answer::Yes), false, "Lunch");
+        assert_eq!(yes.heading, "Remove from Calendar?");
+        assert!(yes.body.contains("organiser is told"), "{}", yes.body);
+        assert_eq!(yes.answers, [(Occurrences::All, "Remove".to_owned())], "one answer: an invitee never picks occurrences");
+        assert!(removal_question(Some(Answer::Maybe), false, "Lunch").body.contains("organiser is told"));
+        for quiet in [removal_question(None, false, "Lunch"), removal_question(Some(Answer::No), false, "Lunch"), removal_question(Some(Answer::Yes), true, "Lunch")] {
+            assert!(quiet.body.ends_with("No one is told."), "{}", quiet.body);
+        }
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! Remove from Calendar, on an invitation's card in Mail once its organiser cancelled it (DESIGN.md, "Moving between
 //! the windows", 2): the event taken out of the person's calendar, with every changed occurrence of a series, and
-//! nothing mailed to anyone, as the web mail app removes a cancelled invitation. A delete from the grid declines an
-//! invitation answered yes or maybe first (`before_delete`); a cancelled one has no one left to tell.
+//! nothing mailed to anyone, as the web mail app removes a cancelled invitation. An invitation still standing is
+//! removed from the Calendar window the way the web calendar's popover deletes one (`getDeleteEventActions`): one
+//! answered yes or maybe is declined first, its organiser mailed the reply and the answer put at Proton; one not yet
+//! answered, or declined already, has no one to tell, and is deleted alone.
 
 use serde_json::Value;
 
@@ -19,7 +21,21 @@ impl OpenAccount {
     pub async fn remove_cancelled(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
         // The invitation's card read again says the event is gone (`invitations::Kept`).
         self.messages_read_for_calendar().forget_event(calendar_id, event_id);
+        self.removed(calendar_id, event_id, false).await
+    }
+
+    /// Takes the invitation `event_id`, one the person did not organise, off their calendar `calendar_id`, as the web
+    /// calendar's Delete does for an attendee: declined first where they had said yes or maybe (the reply mailed to
+    /// the organiser, the answer put at Proton), then deleted with every changed occurrence of its series. Refused
+    /// for an event the person organises.
+    pub async fn remove_invitation(&self, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+        self.messages_read_for_calendar().forget_event(calendar_id, event_id);
+        self.removed(calendar_id, event_id, true).await
+    }
+
+    async fn removed(&self, calendar_id: &str, event_id: &str, declining: bool) -> Result<(), MailError> {
         self.editing(async move {
+            let event_id = &self.resolved(calendar_id, event_id).await?;
             let bootstrap = self.bootstrap(calendar_id).await?;
             let kept = store::kept_event(&mut self.context().user_stash().connection(), calendar_id, event_id).await?;
             let raw = match kept {
@@ -32,13 +48,16 @@ impl OpenAccount {
                     message: "You organise this event: delete it in the Calendar window, which tells its attendees".to_owned(),
                 }));
             }
+            if declining {
+                self.decline_before_removal(&bootstrap, raw.clone()).await?;
+            }
             let mut items = vec![delete_item(event_id)];
             let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !is_pending(event_id))
                 .then(|| raw["UID"].as_str().map(str::to_owned))
                 .flatten();
             if let Some(uid) = series_uid {
                 let chain = self.chain(calendar_id, &uid).await?;
-                items.extend(chain.iter().filter(|linked| linked.id != event_id).map(|linked| delete_item(&linked.id)));
+                items.extend(chain.iter().filter(|linked| linked.id != *event_id).map(|linked| delete_item(&linked.id)));
             }
             self.sync(calendar_id, &bootstrap, items, Offline::Wait).await?;
             Ok(())
