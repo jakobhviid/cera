@@ -784,7 +784,8 @@ pub(crate) async fn contacts_with_cards_in(mut params: mail_common::test_utils::
         .collect();
     let emails: Vec<Value> = (0..count)
         .map(|n| {
-            let address = format!("person{n}@example.com");
+            // The card's own address when it gives one, else `personN@example.com`.
+            let address = cards[n].lines().find_map(|line| line.trim().strip_prefix("EMAIL:")).map_or_else(|| format!("person{n}@example.com"), str::to_owned);
             json!({
                 "ID": format!("e-{n:04}"), "ContactID": id(n), "Email": address, "CanonicalEmail": address,
                 "Name": format!("Person {n}"), "Type": [], "Defaults": 1, "IsProton": 0, "LabelIDs": [], "LastUsedTime": 0, "Order": 1,
@@ -1505,4 +1506,21 @@ async fn every_form_of_photo_is_read() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The person's own picture is their own contact's, the one at one of the account's addresses, read from the store:
+/// none before the contacts' fill kept its card, initials when it has none, and never a request.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_persons_own_picture_is_their_own_contacts() {
+    let cards = vec![
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person 0\r\nPHOTO:data:image/png;base64,iVBORw0KGgo=\r\nEND:VCARD\r\n".to_owned(),
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person 1\r\nEMAIL:Rust_Test@proton.ch\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AEA\r\nEND:VCARD\r\n".to_owned(),
+    ];
+    let fake = contacts_with_cards(cards).await;
+    let (_core, account) = fake.sign_in().await;
+    assert_eq!(account.own_picture().await, None, "no card kept yet, and none fetched for it");
+    account.fill_contact_cards(Duration::ZERO).await.expect("filled");
+    let before = fake.server().received_requests().await.expect("recorded").len();
+    assert_eq!(account.own_picture().await.as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00][..]), "the account's own contact's, its case aside");
+    assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "read from the store");
 }

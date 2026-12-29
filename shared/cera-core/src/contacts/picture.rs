@@ -85,6 +85,23 @@ impl OpenAccount {
             .flatten()
     }
 
+    /// The person's own picture, for wherever Cera draws the account itself (Proton accounts have none): the picture of
+    /// their own contact, the one with one of the account's addresses (the default first, then Proton's order), as
+    /// the store keeps it ([`OpenAccount::stored_contact_picture`]). Never a request; none for initials.
+    pub async fn own_picture(&self) -> Option<Vec<u8>> {
+        let own = self.sending_addresses().await.ok()?;
+        let contacts = self.contacts().await.ok()?;
+        for address in own {
+            let address = address.email.trim().to_lowercase();
+            for contact in contacts.iter().filter(|contact| contact.emails.iter().any(|email| email.trim().to_lowercase() == address)) {
+                if let Some(picture) = self.stored_contact_picture(contact.id).await {
+                    return Some(picture);
+                }
+            }
+        }
+        None
+    }
+
     /// The web addresses of the pictures the contacts' cards show, read from the cards the store keeps: no request.
     async fn web_pictures_shown(&self) -> Result<HashSet<String>, MailError> {
         let tether = self.context().user_stash().connection();

@@ -27,7 +27,8 @@ use crate::{account_names, tasks};
 pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
-    let row = |account: &Account, closed: bool| {
+    let row = |account: &Account, held: Option<&Arc<OpenAccount>>| {
+        let closed = held.is_none();
         let named = account_names::get().name(&account.user_id).is_some();
         let who = if named { format!("{} · {}", shown_name(account), cera_core::account_names::address_label(account)) } else { shown_name(account) };
         let subtitle = if closed { format!("{who} · Must sign in again") } else { who };
@@ -36,17 +37,20 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
             .subtitle(glib::markup_escape_text(&subtitle))
             .activatable(true)
             .build();
-        row.add_prefix(&gtk::Image::from_icon_name(if closed { "dialog-warning-symbolic" } else { "avatar-default-symbolic" }));
+        match held {
+            Some(held) => row.add_prefix(&own_avatar(held, &label(account), 32)),
+            None => row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic")),
+        }
         row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
         let (window, user_id) = (mail.clone(), account.user_id.clone());
         row.connect_activated(move |_| open(&window, &user_id));
         row
     };
-    for (account, _) in mail.opened() {
-        group.add(&row(&account, false));
+    for (account, open) in mail.opened() {
+        group.add(&row(&account, Some(&open)));
     }
     for (account, _) in mail.closed_accounts() {
-        group.add(&row(&account, true));
+        group.add(&row(&account, None));
     }
     let add = adw::ButtonRow::builder().title("Add Account…").start_icon_name("list-add-symbolic").build();
     let window = mail.clone();
@@ -64,6 +68,19 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
         page.add(&blocked);
     }
     page
+}
+
+/// The account's avatar: the person's own picture, their own contact's as the store keeps it
+/// (`OpenAccount::own_picture`, no request), else the initials of `name`.
+fn own_avatar(open: &Arc<OpenAccount>, name: &str, size: i32) -> adw::Avatar {
+    let avatar = adw::Avatar::builder().size(size).text(name).show_initials(true).valign(gtk::Align::Center).build();
+    let (held, shown) = (Arc::clone(open), avatar.downgrade());
+    tasks::run(async move { held.own_picture().await }, move |picture| {
+        if let (Some(avatar), Some(texture)) = (shown.upgrade(), picture.as_deref().and_then(crate::pictures::texture_of)) {
+            avatar.set_custom_image(Some(&texture));
+        }
+    });
+    avatar
 }
 
 /// An account's page, over Preferences: for the account `user_id`, open or signed out by Proton.
@@ -95,6 +112,14 @@ fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccou
     let dialog = adw::PreferencesDialog::builder().title(label(&account)).search_enabled(false).build();
     let here = Rc::new(Page { mail: mail.clone(), dialog: dialog.clone(), account: account.clone() });
     let page = adw::PreferencesPage::new();
+    if let Some((open, _)) = &signed_in {
+        // The account's own picture at the top, as GNOME's Settings shows a user's.
+        let top = adw::PreferencesGroup::new();
+        let avatar = own_avatar(open, &label(&account), 64);
+        avatar.set_halign(gtk::Align::Center);
+        top.add(&avatar);
+        page.add(&top);
+    }
     page.add(&name_group(&here));
     if let Some(plan) = plan {
         page.add(&plan_group(plan));
