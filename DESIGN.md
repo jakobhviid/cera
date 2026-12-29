@@ -383,7 +383,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   and All Mail or Almost All Mail as the account's Proton setting names it. Snoozed, Scheduled and Outbox show while an
   account holds mail in them, as in Proton's apps (Outbox: a message queued to send, or refused; built 2026-12-28). Named in Cera's words by kind: Proton's stored
   names follow its "show moved" setting ("All Drafts", "All Sent"), which in a merged sidebar read as every
-  account's. With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
+  account's. Drafts is always Proton's Drafts folder, never All Drafts: under Proton's "Keep messages in Drafts" a
+  draft moved to Trash stayed listed in Drafts, so Move to Trash (the Delete key) seemed to do nothing (2.2.0). A draft
+  moved to Trash, Spam, Archive or a folder leaves Drafts, and Undo puts it back (2026-12-29). Sent follows the setting. With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
   disclosure shows on hover and focus and while open, so the icons never shift (maintainer, 2026-12-26). Inbox ▸
   Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in

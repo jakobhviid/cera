@@ -244,13 +244,6 @@ maintainer says; each with where it is and how it shows):
   reading pane"; maintainer's screenshot, 2026-12-29). To fix: the reading pane shows the draft in the composer's view
   built for replies inside a conversation (the card with its fields folded to one line, Pop Out to a window), so a
   draft is edited where it is selected; Return or a double click still opens it in a window.
-- **A draft cannot be deleted (severe).** In 2.2.0, neither the Delete key nor Move to Trash (the row's right click)
-  removes a draft from Drafts: the toast says "Moved to Trash", yet the draft stays in the list (maintainer's report,
-  2026-12-29). The command table allows it
-  (`cera_core::commands`, `trash`: any selection outside Trash), so the cause is further on: the act at Proton (a
-  draft moved to Trash, which Proton's web app allows), the SDK's move refusing or failing silently for a draft while
-  Cera reports success, or the list not dropping the row (the store or the Drafts place kept apart). To reproduce on a lab account's draft first, then fix, with a test on the fake Proton
-  and an error that is shown, never swallowed. Built with the drafts package below (wave 3), first in it.
 - **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
   1. *Messages:* a choice that shows every message on white in the dark style, plain text and replies with no
      background of their own included (today those always follow the window). It is the Standard choice of the

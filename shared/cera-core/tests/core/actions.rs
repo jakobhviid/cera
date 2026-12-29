@@ -149,7 +149,7 @@ async fn moving_a_thread_to_the_trash_reaches_proton() {
 }
 
 /// Waits until Proton was asked `PUT path` `times` times.
-async fn asked(fake: &FakeProton, path: &str, times: usize) {
+pub(crate) async fn asked(fake: &FakeProton, path: &str, times: usize) {
     let started = std::time::Instant::now();
     while fake.requests("PUT", path).await.len() < times {
         assert!(started.elapsed() < WAIT, "Proton was not asked PUT {path}");

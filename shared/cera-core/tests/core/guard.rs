@@ -6844,3 +6844,39 @@ async fn a_draft_discarded_asks_proton_once() {
     let again = settled_count(&fake).await - before;
     within("a draft discarded", &DRAFT_DISCARDED, discarded, again);
 }
+
+/// A draft moved to Trash from Drafts (the Delete key, Move to Trash): one request, Proton's move to Trash, as Proton's
+/// web app moves it (`applications/mail/src/app/hooks/actions/move/useMoveToFolder.ts`). Undo is the SDK's take back of
+/// any move: Trash's label taken off and Drafts' put back, two.
+const DRAFT_TRASHED: Budget = Budget { first: 1, again: 0 };
+const DRAFT_TRASH_UNDONE: Budget = Budget { first: 2, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_moved_to_trash_and_back_keeps_to_its_budget() {
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.clone();
+    fake.proton.mock_label_messages(&LabelId::trash(), vec![id.clone()]).await;
+    fake.proton.mock_unlabel_messages(&LabelId::trash(), vec![id.clone()], vec![]).await;
+    fake.proton.mock_label_messages(&LabelId::drafts(), vec![id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+    let local = open.id().await.expect("its ID");
+    let trash = crate::sender::place_id(&account, Kind::Trash).await;
+
+    let before = settled_count(&fake).await;
+    let mut moved = account.act(Act::MoveTo(trash), &[local]).await.expect("moved");
+    let back = moved.take_back().expect("a move can be taken back");
+    moved.done(WAIT).await.expect("Proton has it");
+    let trashed = settled_count(&fake).await - before;
+    within("a draft moved to Trash", &DRAFT_TRASHED, trashed, 0);
+
+    let before = settled_count(&fake).await;
+    account.undoable(&back).await.expect("still in Trash");
+    account.take_back(back).await.expect("taken back");
+    // Trash's label off, then Drafts' on: the second label request is the move's undo.
+    crate::actions::asked(&fake, "/mail/v4/messages/label", 2).await;
+    let undone = settled_count(&fake).await - before;
+    within("a draft's move to Trash undone", &DRAFT_TRASH_UNDONE, undone, 0);
+}

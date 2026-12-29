@@ -280,3 +280,45 @@ async fn a_new_draft_follows_the_accounts_format() {
     assert!(now.plain_text);
     assert!(account.new_draft().await.expect("a draft").writes_plain().await.expect("its format"), "begins as plain text");
 }
+
+/// Proton's "Keep messages in Drafts" (on for new accounts) makes the SDK list All Drafts as Drafts, a label Proton
+/// keeps on a draft moved to Trash, so the draft stayed in Drafts after "Moved to Trash" (the 2.2.0 report). Cera's
+/// Drafts is Proton's Drafts folder: a draft moved to Trash leaves it, is in Trash, and Undo puts it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_moved_to_trash_leaves_drafts_and_undo_puts_it_back() {
+    use cera_core::actions::Act;
+    use cera_core::places::Kind;
+    use mail_api::services::proton::response_data::ShowMoved;
+    use mail_common::test_utils::init::Params;
+    use mail_common::test_utils::message_body::{message_body_test_mail_settings, message_body_test_params};
+
+    let mut settings = message_body_test_mail_settings();
+    settings.show_moved = ShowMoved::KeepBoth;
+    let fake = FakeProton::with(Params { mail_settings: Some(settings), ..message_body_test_params() }).await;
+    let draft = proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.clone();
+    fake.proton.mock_label_messages(&LabelId::trash(), vec![id.clone()]).await;
+    fake.proton.mock_unlabel_messages(&LabelId::trash(), vec![id.clone()], vec![]).await;
+    fake.proton.mock_label_messages(&LabelId::drafts(), vec![id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+    let local = open.id().await.expect("its ID");
+
+    let places = account.places().await.expect("the places");
+    let drafts = places.system.iter().find(|place| place.kind == Kind::Drafts).expect("Drafts");
+    assert_eq!(drafts.name, "Drafts", "Proton's Drafts folder, not All Drafts");
+    let trash = places.system.iter().find(|place| place.kind == Kind::Trash).expect("Trash").id;
+    let kinds = |kept: Vec<cera_core::actions::Kept>| kept.into_iter().map(|kept| kept.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Drafts]);
+
+    let mut moved = account.act(Act::MoveTo(trash), &[local]).await.expect("moved");
+    let back = moved.take_back().expect("a move can be taken back");
+    moved.done(WAIT).await.expect("Proton has it");
+    assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Trash], "out of Drafts");
+
+    account.undoable(&back).await.expect("still in Trash");
+    account.take_back(back).await.expect("taken back");
+    crate::actions::asked(&fake, "/mail/v4/messages/label", 2).await;
+    assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Drafts], "back in Drafts");
+}
