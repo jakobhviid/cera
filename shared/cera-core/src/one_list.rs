@@ -354,6 +354,114 @@ pub fn sender_row(name: &str, address: &str) -> Option<Row> {
     Some(person_row(name, Some(address), None, None).detail(Some(format!("From · {address}"))))
 }
 
+/// The people a message in view went to, as person rows after its sender: "John Smith", "To · john@example.org", and
+/// "›", Enter opening their actions in place (what a person's popover in the head offers, by the keyboard). Each once,
+/// at most [`PEOPLE_SHOWN`], the account's own addresses (`own`) and the sender left out. `people` are `(name, address)`.
+pub fn recipient_rows(people: &[(&str, &str)], sender: &str, own: &[String]) -> Vec<Row> {
+    let mut seen: Vec<String> = vec![sender.trim().to_lowercase()];
+    let mut rows = Vec::new();
+    for (name, address) in people {
+        let folded = address.trim().to_lowercase();
+        if folded.is_empty() || seen.contains(&folded) || own.iter().any(|own| own.eq_ignore_ascii_case(address.trim())) {
+            continue;
+        }
+        seen.push(folded);
+        rows.push(person_row(name, Some(address), None, None).detail(Some(format!("To · {}", address.trim()))));
+        if rows.len() == PEOPLE_SHOWN {
+            break;
+        }
+    }
+    rows
+}
+
+/// The row id's kind for what a message's body offers besides its links and files; the rest of the id is the message's
+/// id, a colon and the [`BodyAct`]'s key.
+pub const BODY_ROW: &str = "body";
+
+/// What a message's body offers in Go To besides its files and links (DESIGN.md, "Moving between the areas"): what its
+/// notices' and its own buttons do, so none of them needs the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyAct {
+    LoadRemote,
+    ShowPictures,
+    ShowQuote,
+    HideQuote,
+    /// The body could not be read; open it again.
+    TryAgain,
+    Accept,
+    Maybe,
+    Decline,
+}
+
+impl BodyAct {
+    const ALL: [BodyAct; 8] = [
+        BodyAct::LoadRemote,
+        BodyAct::ShowPictures,
+        BodyAct::ShowQuote,
+        BodyAct::HideQuote,
+        BodyAct::TryAgain,
+        BodyAct::Accept,
+        BodyAct::Maybe,
+        BodyAct::Decline,
+    ];
+
+    /// Its row's words, each saying what Enter does (rule 1).
+    pub fn title(self) -> &'static str {
+        match self {
+            BodyAct::LoadRemote => "Load Remote Content",
+            BodyAct::ShowPictures => "Show Pictures in the Message",
+            BodyAct::ShowQuote => "Show Quoted Text",
+            BodyAct::HideQuote => "Hide Quoted Text",
+            BodyAct::TryAgain => "Open the Message Again",
+            BodyAct::Accept => "Accept Invitation",
+            BodyAct::Maybe => "Answer Maybe to Invitation",
+            BodyAct::Decline => "Decline Invitation",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            BodyAct::LoadRemote => "load-remote",
+            BodyAct::ShowPictures => "show-pictures",
+            BodyAct::ShowQuote => "show-quote",
+            BodyAct::HideQuote => "hide-quote",
+            BodyAct::TryAgain => "try-again",
+            BodyAct::Accept => "accept",
+            BodyAct::Maybe => "maybe",
+            BodyAct::Decline => "decline",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<BodyAct> {
+        BodyAct::ALL.into_iter().find(|act| act.key() == key)
+    }
+
+    fn aliases(self) -> &'static [&'static str] {
+        match self {
+            BodyAct::LoadRemote => &["images", "pictures", "remote images", "blocked"],
+            BodyAct::ShowPictures => &["images", "embedded", "inline"],
+            BodyAct::ShowQuote | BodyAct::HideQuote => &["quote", "earlier messages", "history"],
+            BodyAct::TryAgain => &["retry", "reload"],
+            BodyAct::Accept => &["yes", "going", "attend"],
+            BodyAct::Maybe => &["tentative", "perhaps"],
+            BodyAct::Decline => &["no", "not going"],
+        }
+    }
+}
+
+/// The rows of what message `message`'s body offers now (`acts`, in the order given), after its files and links.
+pub fn body_rows(message: u64, acts: &[BodyAct]) -> Vec<Row> {
+    acts.iter()
+        .map(|act| Row::new(format!("{BODY_ROW}:{message}:{}", act.key()), RowKind::Command, act.title()).aliases(act.aliases().iter().copied()))
+        .collect()
+}
+
+/// The [`BodyAct`] and message of a [`BODY_ROW`] row's id, after its kind.
+pub fn body_pick(rest: &str) -> Option<(u64, BodyAct)> {
+    let (message, act) = rest.split_once(':')?;
+    Some((message.parse().ok()?, BodyAct::parse(act)?))
+}
+
 // The app's commands ---------------------------------------------------------------------------------------------
 
 /// The commands that are the app's, not one window's: offered the same in every window, in this order, with these
@@ -585,6 +693,28 @@ mod tests {
     use quickpick::{Candidate, Query, Ranker, Store};
 
     use super::*;
+
+    /// What a body offers is a row each, saying what Enter does, read back from its id; the people it went to are
+    /// person rows, each once, without the sender or the account's own addresses.
+    #[test]
+    fn a_bodys_own_buttons_and_its_people_are_rows() {
+        let rows = body_rows(7, &[BodyAct::LoadRemote, BodyAct::HideQuote, BodyAct::Decline]);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Load Remote Content", "Hide Quoted Text", "Decline Invitation"]);
+        assert!(rows.iter().all(|row| !row.opens && row.kind == RowKind::Command), "Enter does it, nothing more to ask");
+        let rest = rows[1].id.strip_prefix(&format!("{BODY_ROW}:")).expect("a body row");
+        assert_eq!(body_pick(rest), Some((7, BodyAct::HideQuote)));
+        assert_eq!(body_pick("7:nothing"), None);
+        for act in BodyAct::ALL {
+            assert_eq!(BodyAct::parse(act.key()), Some(act));
+        }
+        let people = [("John Smith", "john@example.org"), ("", "Anna@example.org"), ("Me", "me@example.org"), ("John", "JOHN@example.org")];
+        let rows = recipient_rows(&people, "anna@example.org", &["me@example.org".to_owned()]);
+        assert_eq!(rows.len(), 1, "the sender, the account and a second John left out: {rows:?}");
+        assert_eq!(rows[0].title, "John Smith");
+        assert_eq!(rows[0].detail.as_deref(), Some("To · john@example.org"));
+        assert!(rows[0].opens);
+    }
     use crate::goto::{event_row, place_row};
 
     fn titles(rows: &[Row]) -> Vec<&str> {

@@ -850,14 +850,20 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
     carry the meaning;
   - **the Proton badge** for verified mail from Proton; **the shield** with trackers removed and links cleaned, its
     popover listing them.
-- **Notices between head and body,** one line each with its button, at most three, in this order: Proton's phishing
+- **Notices between head and body,** one line each with its button, in this order: Proton's phishing
   or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
   Proton's proxy, each picture once a run: kept in memory, a body shown again asks nothing); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.
+  **A notice with a button is never left out**: those without one (Expires, Auto-deleted, the sender not verified)
+  fill what is left of three lines, so Spam, a failed check and Auto-deleted never take Load away. Remote content and
+  pictures both hidden are one line, "Remote content and pictures in this message are hidden", with Load and Show.
+  What the notices' buttons do is in the message's "…" menu (Load Remote Content, Show Pictures in the Message, beside
+  Show Headers) and in Go To too ("Moving between the areas").
 - **An invitation** shows a calendar card above the body ("Moving between the windows", 2), read when the
   conversation opens; a body shown again (Load, Show Quoted Text, the background's switcher) shows the card as it was
   read, with any answer given from it, asking Proton nothing.
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
-  folded. **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,
+  folded, Show Quoted Text under the body showing it and Hide Quoted Text folding it again (in the "…" menu and Go To
+  too). **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,
   80%, 90%, 100%, 110%, 120%, 133%, 150%, 170%, 200%, 240% and 300%. Ctrl+plus or Ctrl+equal, and ⌘+, zoom in;
   Ctrl+minus and ⌘− zoom out; Ctrl+0 and ⌘0 restore 100% ("Actual Size"). The conversation's "…" menu has a
   "− 100% +" row: minus, the current percentage as a reset button, and plus, each with its key in the tooltip.
@@ -3092,8 +3098,14 @@ messages, Contacts' contacts, Calendar's grid), so Tab goes on to the content an
   scrolled past a head, the next message is current. A folded message scrolled onto is current, and Return unfolds it
   (Return on an open head folds it). The message's keys (Reply, Reply All, Forward, Archive, Trash, Move to, Label
   As) act on the current message, and **Go To** (Ctrl+K) in the message lists its actions first, the ⋮ menu's
-  included, and **its attachments (Open, Save) and its links ("Open Link example.com")**, so nothing in a message needs
-  the pointer.
+  included, and **its attachments (Open, Save), its links ("Open Link example.com"), what its body offers (Load Remote
+  Content, Show Pictures in the Message, Show or Hide Quoted Text, Open the Message Again after it failed to open), an
+  invitation's answers but the one given (Accept Invitation, Answer Maybe to Invitation, Decline Invitation) and its
+  people (the sender, then whom it went to, "To · address", each opening their actions)**, so nothing in a message
+  needs the pointer. Each row says what Enter does to the message in view, and is there only while it can be done: a
+  folded message offers none of its body's. A control the pointer put the focus on (a notice's button, an attachment's
+  card, an answer) takes Space and Return itself; the pane scrolls on Space only from a head or the body. **A
+  screen reader hears a head as a button**, "From Anna Berg, Lunch, 12:00", expanded or not as the message is open.
 - **Calendar:** sidebar and grid; in the grid the arrows move between days and events, Return opens an event's
   popover. Each event is a button the arrows reach, no longer a stop for Tab.
 - **Contacts:** sidebar, list, card; Up and Down pick a contact, Return or Tab goes into the card.

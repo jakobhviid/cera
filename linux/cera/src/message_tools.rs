@@ -17,6 +17,7 @@ use std::sync::Arc;
 use adw::prelude::*;
 use cera_core::bodies::{Background, BySender, Showing};
 use cera_core::core::OpenAccount;
+use cera_core::one_list::BodyAct;
 use cera_core::mail::MessageRow;
 use gtk::{gio, glib};
 
@@ -61,6 +62,10 @@ struct Entry {
     reload: Option<Rc<dyn Fn(Showing)>>,
     /// Told when the body is shown again, for the switch's look.
     watchers: Vec<Rc<dyn Fn()>>,
+    /// What the body offers now besides its files and links, each with what it does ([`Tools::offer`]).
+    offers: Vec<(BodyAct, Rc<dyn Fn()>)>,
+    /// The body's box, which shows while the message is open: only then are its offers offered.
+    body: glib::WeakRef<gtk::Box>,
 }
 
 /// The tools of one conversation's messages; cloning shares them.
@@ -109,6 +114,11 @@ impl Tools {
             });
         }
         Self { window: window.clone(), account: Arc::clone(account), entries: Rc::default(), own }
+    }
+
+    /// The account's own addresses, once read (none before).
+    pub fn own_now(&self) -> Vec<String> {
+        self.own.borrow().read.clone().unwrap_or_default()
     }
 
     /// Runs `then` with the account's own addresses: now when they are read, else when they are.
@@ -173,6 +183,40 @@ impl Tools {
     /// The background chosen on message `id`: None before its body is shown.
     fn background(&self, id: u64) -> Option<Background> {
         self.entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.background)
+    }
+
+    /// What message `id`'s body in `body` offers now besides its files and links (its notices' Load and Show, Show or
+    /// Hide Quoted Text, Open the Message Again), each with what it does: its "…" menu and Go To's rows offer them
+    /// while the body shows, so none needs the pointer (DESIGN.md, "Notices between head and body").
+    pub fn offer(&self, id: u64, body: &gtk::Box, offers: Vec<(BodyAct, Rc<dyn Fn()>)>) {
+        if let Some(entry) = self.entries.borrow_mut().get_mut(&id) {
+            entry.offers = offers;
+            entry.body.set(Some(body));
+        }
+    }
+
+    /// The body of message `id`, while it shows (the message is open).
+    pub fn open_body(&self, id: u64) -> Option<gtk::Box> {
+        self.entries.borrow().get(&id).and_then(|entry| entry.body.upgrade()).filter(WidgetExt::is_visible)
+    }
+
+    /// What message `id`'s body offers now ([`Tools::offer`]), in order; none while it is folded.
+    pub fn offers(&self, id: u64) -> Vec<BodyAct> {
+        if self.open_body(id).is_none() {
+            return Vec::new();
+        }
+        self.entries.borrow().get(&id).map(|entry| entry.offers.iter().map(|(act, _)| *act).collect()).unwrap_or_default()
+    }
+
+    /// Does what message `id`'s body offers as `act`, if it offers it now.
+    pub fn do_offer(&self, id: u64, act: BodyAct) {
+        if self.open_body(id).is_none() {
+            return;
+        }
+        let what = self.entries.borrow().get(&id).and_then(|entry| entry.offers.iter().find(|(offered, _)| *offered == act).map(|(_, what)| Rc::clone(what)));
+        if let Some(what) = what {
+            what();
+        }
     }
 
     /// Message `row`'s row changed in the store (read, starred, moved): its menu says what it now does.
@@ -294,7 +338,16 @@ impl Tools {
     /// the sun or moon switch, then the "…" menu. The switch shows only in the dark style, once the body is shown.
     pub fn head_buttons(&self, row: &MessageRow) -> HeadButtons {
         let id = row.id;
-        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, light: false, reload: None, watchers: Vec::new() });
+        self.entries.borrow_mut().insert(id, Entry {
+                row: row.clone(),
+                expires: None,
+                showing: None,
+                light: false,
+                reload: None,
+                watchers: Vec::new(),
+                offers: Vec::new(),
+                body: glib::WeakRef::new(),
+            });
         {
             let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
             tasks::run(async move { account.message_expires(id).await.ok().flatten() }, move |expires| {
@@ -368,6 +421,16 @@ impl Tools {
         }
         {
             let tools = self.clone();
+            let body = gio::SimpleAction::new("body", Some(glib::VariantTy::STRING));
+            body.connect_activate(move |_, target| {
+                if let Some(act) = target.and_then(|target| target.str()).and_then(BodyAct::parse) {
+                    tools.do_offer(id, act);
+                }
+            });
+            group.add_action(&body);
+        }
+        {
+            let tools = self.clone();
             chosen.connect_activate(move |_, target| {
                 if let Some(background) = target.and_then(|target| target.str()).and_then(Background::parse) {
                     tools.choose(id, background);
@@ -412,6 +475,17 @@ impl Tools {
                     if made.n_items() > 0 {
                         model.append_section(None, &made);
                     }
+                }
+                // What the body offers (Load Remote Content, Show Pictures in the Message, Show or Hide Quoted Text),
+                // beside the message's tools.
+                let body = gio::Menu::new();
+                for act in tools.offers(id) {
+                    let item = gio::MenuItem::new(Some(act.title()), None);
+                    item.set_action_and_target_value(Some("message.body"), Some(&act.key().to_variant()));
+                    body.append_item(&item);
+                }
+                if body.n_items() > 0 {
+                    model.append_section(None, &body);
                 }
                 let words = gio::Menu::new();
                 words.append(Some("Show Headers"), Some("message.show-headers"));

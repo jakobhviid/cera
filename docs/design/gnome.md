@@ -214,8 +214,8 @@ mailboxes are the better answer for several accounts):
   "Sent by Proton with TLS, stored encrypted", "Signature could not be verified" (warning). Shape and words carry
   the meaning; colour only adds. The popover shows the sender's key fingerprint and "Trust This Key" for PGP
   senders, as Proton's web app does.
-- **Inline notices**, between head and body, one line each with an icon and a flat button, at most three, in this
-  order: phishing or spam warning (from Proton's verdict, `.warning`, "Not Spam" button); the message expires
+- **Inline notices**, between head and body, one line each with an icon and a flat button, never one with a button
+  left out and at most three lines of the others, in this order: phishing or spam warning (from Proton's verdict, `.warning`, "Not Spam" button); the message expires
   ("Expires in 2 days"); remote content hidden ("Pictures from the web are hidden", Load Pictures, with "Always for
   this sender" in its menu; Ctrl+I as Geary binds Show Images); trackers removed ("2 trackers removed", a popover
   listing them, Proton's tracker protection).

@@ -934,6 +934,14 @@ impl MailWindow {
                 near.push(sender);
             }
         }
+        // Then the people the message being read went to, each once.
+        if let Some(view) = self.conversation.borrow().as_ref() {
+            for person in view.people_rows() {
+                if !near.iter().any(|row| row.id.eq_ignore_ascii_case(&person.id)) {
+                    near.push(person);
+                }
+            }
+        }
         parts.in_view = cera_core::one_list::in_view(near, None);
         parts.verbs = move_rows(&moves, Platform::Linux, &pickers::account_names(self));
         parts.verbs.extend(labels);
@@ -986,7 +994,7 @@ impl MailWindow {
         let (kind, rest) = row.id.split_once(':').unwrap_or((row.id.as_str(), ""));
         match kind {
             "place" => self.go_to_place(rest),
-            cera_core::one_list::LINK_ROW | cera_core::one_list::FILE_OPEN_ROW | cera_core::one_list::FILE_SAVE_ROW => {
+            cera_core::one_list::LINK_ROW | cera_core::one_list::FILE_OPEN_ROW | cera_core::one_list::FILE_SAVE_ROW | cera_core::one_list::BODY_ROW => {
                 if let Some(view) = self.conversation.borrow().as_ref() {
                     view.do_thing(kind, rest);
                 }

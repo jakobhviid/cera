@@ -174,8 +174,13 @@ async fn a_quote_is_left_out_until_asked_for() {
     assert!(hidden.quote_hidden);
     assert!(!hidden.html.contains("Earlier words."), "{}", hidden.html);
 
+    assert!(hidden.quote, "it has a quote, to show");
     let shown = opening(html, Showing { quote: true, ..Showing::default() }).await;
     assert!(!shown.quote_hidden);
+    assert!(shown.quote, "it has a quote, to hide again");
+    assert!(!opening("<p>No quote here.</p>", Showing::default()).await.quote);
+    let hidden_again = opening(html, Showing::default()).await;
+    assert!(hidden_again.quote_hidden && hidden_again.quote, "Hide Quoted Text leaves it out again");
     assert!(shown.html.contains("Earlier words."), "{}", shown.html);
 }
 

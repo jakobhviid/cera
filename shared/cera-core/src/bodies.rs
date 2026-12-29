@@ -149,6 +149,9 @@ pub struct Opened {
     pub html: String,
     /// Whether a quote was left out ([`Showing::quote`]), so the window offers to show it.
     pub quote_hidden: bool,
+    /// The body quotes earlier messages, shown or left out: the window offers Show Quoted Text or Hide Quoted Text. A
+    /// body asked for with its quote shown ([`Showing::quote`]) is taken to have one, as the window asks only then.
+    pub quote: bool,
     /// How many tracking parameters were taken out of the body's links.
     pub trackers_removed: usize,
     pub notices: Vec<Notice>,
@@ -214,6 +217,80 @@ impl From<MessageBanner> for Notice {
             MessageBanner::DomainAuthFail => Self::SenderNotAuthenticated,
         }
     }
+}
+
+impl Notice {
+    /// The notice has a button that does something (Load, Show, Not Spam, Unsubscribe, a scheduled message's Edit…):
+    /// such a notice is never left out ([`notice_lines`]).
+    pub fn acts(&self) -> bool {
+        matches!(
+            self,
+            Self::Phishing { .. }
+                | Self::Spam { .. }
+                | Self::Unsubscribe { already: false }
+                | Self::ScheduledSend(_)
+                | Self::RemoteContentHidden
+                | Self::EmbeddedImagesHidden
+        )
+    }
+
+    /// Where it stands among the lines: Proton's verdict first, then the sender, the clock, what is hidden, the list.
+    fn rank(&self) -> i32 {
+        match self {
+            Self::UnableToDecrypt => -1,
+            Self::Phishing { .. } | Self::Spam { .. } | Self::SenderNotAuthenticated => 0,
+            Self::BlockedSender => 1,
+            Self::Expires(_) | Self::AutoDeleted(_) | Self::ScheduledSend(_) | Self::Snoozed(_) => 2,
+            Self::RemoteContentHidden | Self::EmbeddedImagesHidden => 3,
+            Self::Unsubscribe { .. } => 4,
+        }
+    }
+}
+
+/// One line of notices above a body (DESIGN.md, "Notices between head and body").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoticeLine {
+    One(Notice),
+    /// Remote content and the pictures inside both hidden: one line, with Load and Show.
+    Hidden,
+}
+
+/// How many lines of notices a body has above it at most, besides those with a button, which are never left out.
+pub const NOTICE_LINES: usize = 3;
+
+/// The lines a window shows above a body for its `notices`, in order: Proton's verdict first, then the sender, the
+/// clock, what is hidden and the mailing list. Every notice with a button stays ([`Notice::acts`]), so Load, Show, Not
+/// Spam and Unsubscribe are never lost to the cap; the others fill the lines left of [`NOTICE_LINES`]. Remote content
+/// and pictures both hidden are one line, with both buttons.
+pub fn notice_lines(notices: &[Notice]) -> Vec<NoticeLine> {
+    let mut sorted: Vec<&Notice> = notices.iter().collect();
+    sorted.sort_by_key(|notice| notice.rank());
+    let both = notices.contains(&Notice::RemoteContentHidden) && notices.contains(&Notice::EmbeddedImagesHidden);
+    let mut lines: Vec<(NoticeLine, bool)> = Vec::new();
+    for notice in sorted {
+        match notice {
+            Notice::RemoteContentHidden | Notice::EmbeddedImagesHidden if both => {
+                if !lines.iter().any(|(line, _)| *line == NoticeLine::Hidden) {
+                    lines.push((NoticeLine::Hidden, true));
+                }
+            }
+            notice => lines.push((NoticeLine::One(notice.clone()), notice.acts())),
+        }
+    }
+    let acting = lines.iter().filter(|(_, acts)| *acts).count();
+    let mut room = NOTICE_LINES.saturating_sub(acting);
+    lines
+        .into_iter()
+        .filter(|(_, acts)| {
+            if *acts {
+                return true;
+            }
+            let kept = room > 0;
+            room = room.saturating_sub(1);
+            kept
+        })
+        .map(|(line, _)| line)
+        .collect()
 }
 
 /// A picture in a body, for the window's own URL scheme: its bytes and type.
@@ -464,6 +541,8 @@ impl OpenAccount {
             from: from.as_clear_text_str().to_owned(),
             html,
             quote_hidden: !showing.quote && output.had_blockquote,
+            // The transformer finds a quote only when it leaves it out; one asked for shown was offered as there.
+            quote: output.had_blockquote || showing.quote,
             trackers_removed: output.utm_stripped.len(),
             notices,
             link_warnings,
@@ -478,6 +557,32 @@ impl OpenAccount {
 mod tests {
     use super::{Background, BySender, KeptPictures, Picture, Showing};
     use crate::preferences::MessageBackgrounds;
+
+    /// No notice with a button is lost to the cap; the rest fill what is left of three; remote content and pictures
+    /// hidden together are one line (V4, finding 5: Spam, a failed domain check and Auto-deleted dropped the only Load).
+    #[test]
+    fn a_notice_with_a_button_is_never_left_out() {
+        use super::{Notice, NoticeLine, notice_lines};
+        let one = |notice: Notice| NoticeLine::One(notice);
+        let notices = [
+            Notice::RemoteContentHidden,
+            Notice::Unsubscribe { already: false },
+            Notice::Expires(1),
+            Notice::EmbeddedImagesHidden,
+            Notice::Spam { auto: true },
+        ];
+        assert_eq!(notice_lines(&notices), [one(Notice::Spam { auto: true }), NoticeLine::Hidden, one(Notice::Unsubscribe { already: false })]);
+        let crowded = [Notice::Spam { auto: true }, Notice::SenderNotAuthenticated, Notice::AutoDeleted(1), Notice::RemoteContentHidden, Notice::Expires(2)];
+        assert_eq!(
+            notice_lines(&crowded),
+            [one(Notice::Spam { auto: true }), one(Notice::SenderNotAuthenticated), one(Notice::RemoteContentHidden)],
+            "the Load stays; quiet ones fill what is left"
+        );
+        let quiet = [Notice::Expires(1), Notice::BlockedSender, Notice::SenderNotAuthenticated, Notice::Snoozed(2)];
+        assert_eq!(notice_lines(&quiet).len(), 3, "three at most without a button");
+        assert_eq!(notice_lines(&[Notice::EmbeddedImagesHidden]), [one(Notice::EmbeddedImagesHidden)]);
+        assert_eq!(notice_lines(&[Notice::Spam { auto: true }, Notice::UnableToDecrypt])[0], one(Notice::UnableToDecrypt));
+    }
 
     /// Standard is what Preferences say; Light and Dark are the message's own, whatever they say.
     #[test]

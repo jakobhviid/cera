@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use cera_core::bodies::{Notice, Opened, Showing};
+use cera_core::bodies::{Notice, NoticeLine, Opened, Showing};
+use cera_core::one_list::BodyAct;
 use cera_core::core::OpenAccount;
 use cera_core::mail::{MailError, MessageRow};
 use cera_core::places::Kind;
@@ -73,6 +74,28 @@ struct Thing {
     suspect: bool,
     /// The message was read for the calendar in this pane: a body shown again shows what was read then.
     calendar_read: bool,
+}
+
+/// An invitation's answers as Go To's rows, by the names of their toggles in the invitation's card
+/// (`invitation_card`).
+const ANSWER_ACTS: [(BodyAct, &str); 3] = [(BodyAct::Accept, "yes"), (BodyAct::Maybe, "maybe"), (BodyAct::Decline, "no")];
+
+/// The answers of an invitation in a message's `body` (its card's "Your answer"), while they can be given.
+fn answers_in(body: &gtk::Box) -> Option<adw::ToggleGroup> {
+    fn find(widget: &gtk::Widget) -> Option<adw::ToggleGroup> {
+        if let Some(group) = widget.downcast_ref::<adw::ToggleGroup>() {
+            return group.is_sensitive().then(|| group.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(at) = child {
+            if let Some(found) = find(&at) {
+                return Some(found);
+            }
+            child = at.next_sibling();
+        }
+        None
+    }
+    find(body.upcast_ref())
 }
 
 /// Each message's [`Thing`], by the message's ID.
@@ -578,27 +601,71 @@ impl ConversationView {
         current_card(&pane).map(|at| pane.cards[at].row.id)
     }
 
-    /// What the current message holds besides its text, as Go To's rows (`cera_core::one_list::thing_rows`).
+    /// What the current message holds besides its text, as Go To's rows (`cera_core::one_list::thing_rows` and
+    /// `body_rows`).
     pub fn thing_rows(&self) -> Vec<cera_core::goto::Row> {
         let Some(id) = self.current_message() else { return Vec::new() };
         let things = self.things.borrow();
-        let Some(thing) = things.get(&id) else { return Vec::new() };
-        let files: Vec<(u64, String)> = thing.files.iter().map(|file| (file.id, file.name.clone())).collect();
-        // A row says "…" where its Enter will ask first, as the link opens (`body_view::open_link`).
-        let asking = crate::settings::get().ask_links;
-        cera_core::one_list::thing_rows(id, &files, &thing.links, |href| {
-            cera_core::links::asks(href, &thing.warnings, thing.suspect, asking)
-        })
+        let mut rows = match things.get(&id) {
+            Some(thing) => {
+                let files: Vec<(u64, String)> = thing.files.iter().map(|file| (file.id, file.name.clone())).collect();
+                // A row says "…" where its Enter will ask first, as the link opens (`body_view::open_link`).
+                let asking = crate::settings::get().ask_links;
+                cera_core::one_list::thing_rows(id, &files, &thing.links, |href| {
+                    cera_core::links::asks(href, &thing.warnings, thing.suspect, asking)
+                })
+            }
+            None => Vec::new(),
+        };
+        // What its body offers (a notice's Load or Show, the quote, Open the Message Again) and an invitation's answers
+        // but the one given, while it shows.
+        let mut acts = self.tools.offers(id);
+        if let Some(group) = self.tools.open_body(id).as_ref().and_then(answers_in) {
+            let given = group.active_name();
+            acts.extend(ANSWER_ACTS.into_iter().filter(|(_, name)| given.as_deref() != Some(*name)).map(|(act, _)| act));
+        }
+        rows.extend(cera_core::one_list::body_rows(id, &acts));
+        rows
     }
 
-    /// Does what Go To's row `kind` (`file-open`, `file-save`, `link`) with `rest` (the message's ID, a colon, the
-    /// file's ID or the address) says.
+    /// The people the current message went to, as person rows (`cera_core::one_list::recipient_rows`), the account's
+    /// own addresses and its sender left out: Enter opens their actions, as their popovers in the head do.
+    pub fn people_rows(&self) -> Vec<cera_core::goto::Row> {
+        let pane = self.pane.borrow();
+        let Some(at) = current_card(&pane) else { return Vec::new() };
+        let row = &pane.cards[at].row;
+        let names = crate::card_names::get();
+        let user_id = pane.account.user_id.clone();
+        let people: Vec<(String, String)> = row
+            .addressees
+            .iter()
+            .map(|person| (names.name(Some(&user_id), &person.name, &person.address), person.address.clone()))
+            .collect();
+        let people: Vec<(&str, &str)> = people.iter().map(|(name, address)| (name.as_str(), address.as_str())).collect();
+        cera_core::one_list::recipient_rows(&people, &row.from, &self.tools.own_now())
+    }
+
+    /// Does what Go To's row `kind` (`file-open`, `file-save`, `link`, `body`) with `rest` (the message's ID, a colon,
+    /// the file's ID, the address or what the body offers) says.
     pub fn do_thing(&self, kind: &str, rest: &str) {
         let Some((message, what)) = rest.split_once(':').and_then(|(message, what)| Some((message.parse::<u64>().ok()?, what))) else { return };
         let (window, account) = {
             let pane = self.pane.borrow();
             (pane.window.clone(), Arc::clone(&pane.account))
         };
+        if kind == cera_core::one_list::BODY_ROW {
+            let Some((_, act)) = cera_core::one_list::body_pick(rest) else { return };
+            match ANSWER_ACTS.into_iter().find(|(answer, _)| *answer == act) {
+                // The answer's toggle, as the person would press it: the invitation's card sends it.
+                Some((_, name)) => {
+                    if let Some(group) = self.tools.open_body(message).as_ref().and_then(answers_in) {
+                        group.set_active_name(Some(name));
+                    }
+                }
+                None => self.tools.do_offer(message, act),
+            }
+            return;
+        }
         let things = self.things.borrow();
         let Some(thing) = things.get(&message) else { return };
         if kind == cera_core::one_list::LINK_ROW {
@@ -764,6 +831,11 @@ fn pane_keys(scrolled: &gtk::ScrolledWindow, viewport: &gtk::Viewport, heads: He
         if focus.as_ref().is_some_and(crate::areas::keeps_tab) {
             return glib::Propagation::Proceed;
         }
+        // Space is a focused control's own (a notice's button, an attachment's card, an invitation's answer), as Return
+        // is: it presses what has the focus, never scrolls from under it.
+        if key == Key::space && focus.as_ref().is_some_and(takes_space) {
+            return glib::Propagation::Proceed;
+        }
         let adjustment = scrolled.vadjustment();
         let page = adjustment.page_size();
         let to = |value: f64| adjustment.set_value(value.clamp(adjustment.lower(), (adjustment.upper() - page).max(adjustment.lower())));
@@ -821,6 +893,12 @@ fn pane_keys(scrolled: &gtk::ScrolledWindow, viewport: &gtk::Viewport, heads: He
             cards[at].1.grab_focus();
         }
     });
+}
+
+/// Whether Space presses `focus`: a button of any kind (an attachment's card, a toggle, a menu's button), a check or a
+/// switch. A message's head is none of these: Space there is the pane's, a screen down.
+fn takes_space(focus: &gtk::Widget) -> bool {
+    focus.is::<gtk::Button>() || focus.is::<gtk::CheckButton>() || focus.is::<gtk::Switch>()
 }
 
 fn follow(pane: &Rc<RefCell<Pane>>, rings: async_channel::Receiver<()>, id: u64, closed: &Rc<Cell<bool>>) {
@@ -1094,11 +1172,14 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
     let loaded = Rc::new(Cell::new(false));
     let shown = Shown::new(&body, open);
     let toggle = {
-        let (reading, body, loaded) = (reading.clone(), body.clone(), Rc::clone(&loaded));
+        let (reading, body, loaded, said) = (reading.clone(), body.clone(), Rc::clone(&loaded), head.downgrade());
         let id = message.id;
         move || {
             let opening = !body.is_visible();
             body.set_visible(opening);
+            if let Some(head) = said.upgrade() {
+                head.update_state(&[gtk::accessible::State::Expanded(Some(opening))]);
+            }
             if !opening {
                 return;
             }
@@ -1249,15 +1330,23 @@ fn head(
     when.add_css_class("numeric");
     corner.append(&when);
     let line = lay_out_head(&avatar, &sender_button, &recipients, &corner, &buttons);
-    line.update_property(&[gtk::accessible::Property::Label(&format!("From {name}, {}", when.label()))]);
     // A card too narrow for the answers lets them go: the "…" menu holds the same three.
     let fitted = crate::header_fit::fit_head(&line, &answers.fold);
     // Where several accounts show, the account's tint is a bar at the head's leading edge, the list rows' bar, and
-    // never the colour of any text of the head (DESIGN.md, "Accounts").
-    let marked = gtk::Overlay::builder().child(&fitted).build();
+    // never the colour of any text of the head (DESIGN.md, "Accounts"). The head is what has the focus, so a screen
+    // reader hears it as a button that opens and folds the message, by its sender, subject and time (`head_keys`
+    // keeps its expanded state).
+    let marked = gtk::Overlay::builder().child(&fitted).accessible_role(gtk::AccessibleRole::Button).build();
+    marked.update_property(&[gtk::accessible::Property::Label(&head_words(&name, &message.subject, &when.label()))]);
+    marked.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
     let mark = crate::list_row::head_mark(&marked);
     crate::list_row::show_mark(&mark, account_label.as_deref().and_then(crate::account_names::tint_of_label));
     (marked.upcast(), answers)
+}
+
+/// What a screen reader hears on a head: who it is from, its subject where it has one, and when.
+fn head_words(name: &str, subject: &str, when: &str) -> String {
+    if subject.trim().is_empty() { format!("From {name}, {when}") } else { format!("From {name}, {subject}, {when}") }
 }
 
 /// The head's grid: the avatar beside two lines, the sender with the date's `corner` at its far end, and the
@@ -1501,12 +1590,23 @@ fn load(reading: &Reading, id: u64, shown: &Shown, showing: Showing) {
                     .margin_bottom(12)
                     .build();
                 area.append(&label);
-                // Where trying again can help (offline, Proton busy or stopped by the guard), the way to.
+                // Where trying again can help (offline, Proton busy or stopped by the guard), the way to, in Go To and
+                // the "…" menu too ("Open the Message Again").
+                reading.tools.offer(id, &area, Vec::new());
                 if retry_helps(&error) {
                     let again = gtk::Button::builder().label("Try Again").halign(gtk::Align::Start).margin_start(12).margin_bottom(12).build();
                     {
                         let (reading, shown) = (reading.clone(), shown.clone());
                         again.connect_clicked(move |_| load(&reading, id, &shown, showing));
+                    }
+                    {
+                        let (try_again, weak) = (again.downgrade(), reading.tools.clone());
+                        let retry: Rc<dyn Fn()> = Rc::new(move || {
+                            if let Some(again) = try_again.upgrade() {
+                                again.emit_clicked();
+                            }
+                        });
+                        weak.offer(id, &area, vec![(BodyAct::TryAgain, retry)]);
                     }
                     area.append(&again);
                     // Offline, once the account is back, still shown: it tries by itself, once.
@@ -1560,39 +1660,65 @@ fn fill(
     // A message that offers Unsubscribe makes the command, its menu entry and Go To's row appear, whatever notices
     // are shown; once unsubscribed they go.
     reading.window.offer_unsubscribe(id, opened.notices.iter().any(|notice| matches!(notice, Notice::Unsubscribe { already: false })));
-    for notice in shown_notices(&opened.notices) {
-        let (text, button) = words(notice);
+    for line in cera_core::bodies::notice_lines(&opened.notices) {
+        let (text, buttons) = line_words(&line);
         let row = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_bottom(6).build();
         let label = gtk::Label::builder().label(text).xalign(0.0).hexpand(true).wrap(true).build();
         label.add_css_class("dimmed");
         row.append(&label);
-        // A scheduled message of one's own: Edit takes it out of Scheduled into the composer (DESIGN.md, "The composer").
-        if matches!(notice, Notice::ScheduledSend(_)) {
-            let button = gtk::Button::with_label("Edit…");
-            button.add_css_class("flat");
-            let edit = edit.clone();
-            button.connect_clicked(move |_| edit());
-            row.append(&button);
+        if let NoticeLine::One(notice) = &line {
+            // A scheduled message of one's own: Edit takes it out of Scheduled into the composer (DESIGN.md, "The
+            // composer").
+            if matches!(notice, Notice::ScheduledSend(_)) {
+                let button = gtk::Button::with_label("Edit…");
+                button.add_css_class("flat");
+                let edit = edit.clone();
+                button.connect_clicked(move |_| edit());
+                row.append(&button);
+            }
+            // What the notice does at Proton (Not Spam, Unsubscribe): `crate::sender`.
+            if let Some((name, act)) = crate::sender::notice_button(notice) {
+                let button = gtk::Button::with_label(name);
+                button.add_css_class("flat");
+                let (window, account, reload) = (reading.window.clone(), Arc::clone(&reading.account), reload.clone());
+                button.connect_clicked(move |_| {
+                    let reload = reload.clone();
+                    act(&window, &account, id, Rc::new(move || reload(showing)));
+                });
+                row.append(&button);
+            }
         }
-        // What the notice does at Proton (Not Spam, Unsubscribe): `crate::sender`.
-        if let Some((name, act)) = crate::sender::notice_button(notice) {
+        for (name, change) in buttons {
             let button = gtk::Button::with_label(name);
             button.add_css_class("flat");
-            let (window, account, reload) = (reading.window.clone(), Arc::clone(&reading.account), reload.clone());
-            button.connect_clicked(move |_| {
-                let reload = reload.clone();
-                act(&window, &account, id, Rc::new(move || reload(showing)));
-            });
-            row.append(&button);
-        }
-        if let Some((name, next)) = button.map(|(name, change)| (name, change(showing))) {
-            let button = gtk::Button::with_label(name);
-            button.add_css_class("flat");
-            let reload = reload.clone();
+            let (reload, next) = (reload.clone(), change(showing));
             button.connect_clicked(move |_| reload(next));
             row.append(&button);
         }
         area.append(&row);
+    }
+    // What the body offers besides its files and links, for its "…" menu and Go To's rows (`message_tools`): the
+    // notices' Load and Show, and Show or Hide Quoted Text.
+    {
+        let offer = |act: BodyAct, next: Showing| -> (BodyAct, Rc<dyn Fn()>) {
+            let reload = reload.clone();
+            (act, Rc::new(move || reload(next)))
+        };
+        let mut offers = Vec::new();
+        if opened.notices.contains(&Notice::RemoteContentHidden) {
+            offers.push(offer(BodyAct::LoadRemote, LOAD_REMOTE(showing)));
+        }
+        if opened.notices.contains(&Notice::EmbeddedImagesHidden) {
+            offers.push(offer(BodyAct::ShowPictures, SHOW_PICTURES(showing)));
+        }
+        if opened.quote {
+            offers.push(if opened.quote_hidden {
+                offer(BodyAct::ShowQuote, Showing { quote: true, ..showing })
+            } else {
+                offer(BodyAct::HideQuote, Showing { quote: false, ..showing })
+            });
+        }
+        reading.tools.offer(id, area, offers);
     }
     let frame = crate::body_view::BodyHolder::new();
     frame.set_margin_start(12);
@@ -1648,15 +1774,13 @@ fn fill(
         }
         when_near(&reading.viewport, frame.upcast_ref(), &reading.fetching.closed, place);
     }
-    if opened.quote_hidden {
-        let button = gtk::Button::builder()
-            .label("Show Quoted Text")
-            .halign(gtk::Align::Start)
-            .margin_start(12)
-            .margin_top(6)
-            .build();
+    // The quoted text of earlier messages, left out until asked for, and left out again on Hide Quoted Text.
+    if opened.quote {
+        let shown = !opened.quote_hidden;
+        let label = if shown { "Hide Quoted Text" } else { "Show Quoted Text" };
+        let button = gtk::Button::builder().label(label).halign(gtk::Align::Start).margin_start(12).margin_top(6).build();
         button.add_css_class("flat");
-        button.connect_clicked(move |_| reload(Showing { quote: true, ..showing }));
+        button.connect_clicked(move |_| reload(Showing { quote: !shown, ..showing }));
         area.append(&button);
     }
     // The card's foot.
@@ -1798,23 +1922,25 @@ fn edit_scheduled(window: &MailWindow, account: &Arc<OpenAccount>, id: u64) {
     dialog.present(Some(&parent));
 }
 
-/// At most three notices, in DESIGN.md's order: Proton's verdict first, then what expires, then hidden content.
-fn shown_notices(notices: &[Notice]) -> Vec<&Notice> {
-    let rank = |notice: &Notice| match notice {
-        Notice::UnableToDecrypt => -1,
-        Notice::Phishing { .. } | Notice::Spam { .. } | Notice::SenderNotAuthenticated => 0,
-        Notice::BlockedSender => 1,
-        Notice::Expires(_) | Notice::AutoDeleted(_) | Notice::ScheduledSend(_) | Notice::Snoozed(_) => 2,
-        Notice::RemoteContentHidden | Notice::EmbeddedImagesHidden => 3,
-        Notice::Unsubscribe { .. } => 4,
-    };
-    let mut shown: Vec<&Notice> = notices
-        .iter()
-        .collect();
-    shown.sort_by_key(|notice| rank(notice));
-    shown.truncate(3);
-    shown
+/// A line of notices' words, and its buttons with what each changes: remote content and pictures hidden together are
+/// one line with Load and Show (`cera_core::bodies::notice_lines`).
+fn line_words(line: &NoticeLine) -> (String, Vec<(&'static str, Change)>) {
+    match line {
+        NoticeLine::One(notice) => {
+            let (text, button) = words(notice);
+            (text, button.into_iter().collect())
+        }
+        NoticeLine::Hidden => (
+            "Remote content and pictures in this message are hidden".into(),
+            vec![("Load", LOAD_REMOTE), ("Show", SHOW_PICTURES)],
+        ),
+    }
 }
+
+/// What Load does: the remote content shown.
+const LOAD_REMOTE: Change = |showing| Showing { remote_content: Some(true), ..showing };
+/// What Show does: the pictures inside the message shown.
+const SHOW_PICTURES: Change = |showing| Showing { embedded_images: Some(true), ..showing };
 
 type Change = fn(Showing) -> Showing;
 
@@ -1833,14 +1959,8 @@ fn words(notice: &Notice) -> (String, Option<(&'static str, Change)>) {
         Notice::Unsubscribe { already: false } => ("This message is from a mailing list".into(), None),
         Notice::ScheduledSend(seconds) => (format!("Scheduled to send on {}", at(seconds)), None),
         Notice::Snoozed(seconds) => (format!("Snoozed until {}", at(seconds)), None),
-        Notice::EmbeddedImagesHidden => (
-            "Pictures in this message are hidden".into(),
-            Some(("Show", |showing| Showing { embedded_images: Some(true), ..showing })),
-        ),
-        Notice::RemoteContentHidden => (
-            "Remote content is blocked".into(),
-            Some(("Load", |showing| Showing { remote_content: Some(true), ..showing })),
-        ),
+        Notice::EmbeddedImagesHidden => ("Pictures in this message are hidden".into(), Some(("Show", SHOW_PICTURES))),
+        Notice::RemoteContentHidden => ("Remote content is blocked".into(), Some(("Load", LOAD_REMOTE))),
         Notice::UnableToDecrypt => (
             "This message could not be decrypted: Cera does not have the key it was sealed with. What shows is the text as Proton has it.".into(),
             None,
@@ -1892,17 +2012,17 @@ mod tests {
         assert_eq!(column_width(cera_core::preferences::MIN_MESSAGE_ZOOM), (900, 700), "a smaller text keeps the width");
     }
 
+    /// Remote content and pictures hidden together are one line with both buttons, after Proton's verdict.
     #[test]
-    fn at_most_three_notices_with_protons_verdict_first() {
-        let notices = [
-            Notice::RemoteContentHidden,
-            Notice::Unsubscribe { already: false },
-            Notice::Expires(1),
-            Notice::EmbeddedImagesHidden,
-            Notice::Spam { auto: true },
-        ];
-        let shown = shown_notices(&notices);
-        assert_eq!(shown, [&Notice::Spam { auto: true }, &Notice::Expires(1), &Notice::RemoteContentHidden]);
+    fn hidden_content_is_one_line_with_both_buttons() {
+        let notices = [Notice::RemoteContentHidden, Notice::EmbeddedImagesHidden, Notice::Spam { auto: true }];
+        let lines = cera_core::bodies::notice_lines(&notices);
+        assert_eq!(lines, [NoticeLine::One(Notice::Spam { auto: true }), NoticeLine::Hidden]);
+        let (_, buttons) = line_words(&lines[1]);
+        let names: Vec<&str> = buttons.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["Load", "Show"]);
+        let shown = buttons.iter().fold(Showing::default(), |showing, (_, change)| change(showing));
+        assert_eq!((shown.remote_content, shown.embedded_images), (Some(true), Some(true)));
     }
 
     fn row(id: u64) -> MessageRow {
@@ -2123,7 +2243,7 @@ mod tests {
     #[test]
     fn the_undecryptable_notice_comes_first_in_words() {
         let notices = [Notice::Spam { auto: true }, Notice::UnableToDecrypt, Notice::RemoteContentHidden];
-        assert_eq!(shown_notices(&notices)[0], &Notice::UnableToDecrypt);
+        assert_eq!(cera_core::bodies::notice_lines(&notices)[0], NoticeLine::One(Notice::UnableToDecrypt));
         assert!(words(&Notice::UnableToDecrypt).0.contains("could not be decrypted"));
     }
 
@@ -2243,6 +2363,53 @@ mod tests {
             // Held keys are the window's (Alt+Down is the next message).
             assert!(!press(&scrolled, gtk::gdk::Key::Down, gtk::gdk::ModifierType::ALT_MASK));
             window.close();
+        });
+    }
+
+    /// Space on a control in a message (a notice's button, an attachment's card) is the control's: the pane neither
+    /// scrolls nor takes the focus from it. On a head it is still the pane's.
+    #[test]
+    fn space_on_a_focused_button_is_the_buttons() {
+        crate::gtk_test::run("space_on_a_focused_button_is_the_buttons", || {
+            use crate::gtk_test::press;
+            let none = gtk::gdk::ModifierType::empty();
+            let (window, scrolled, cards, _) = pane();
+            let button = gtk::Button::with_label("Load");
+            cards[0].2.downcast_ref::<gtk::Box>().expect("a body").append(&button);
+            crate::gtk_test::spin(std::time::Duration::from_millis(100));
+            assert!(button.grab_focus());
+            let adjustment = scrolled.vadjustment();
+            assert!(!press(&scrolled, gtk::gdk::Key::space, none), "Space goes on to the button");
+            assert!(adjustment.value().abs() < 1.0, "nothing scrolled");
+            assert_eq!(gtk::prelude::GtkWindowExt::focus(&window).as_ref(), Some(button.upcast_ref()), "the focus stays");
+            assert!(press(&scrolled, gtk::gdk::Key::Down, none), "the arrows still scroll");
+            cards[0].1.grab_focus();
+            assert!(press(&scrolled, gtk::gdk::Key::space, none), "on a head, Space scrolls");
+            window.close();
+        });
+    }
+
+    /// A screen reader hears a head as who it is from, its subject and when.
+    #[test]
+    fn a_head_is_heard_by_sender_subject_and_time() {
+        assert_eq!(head_words("Anna", "Lunch", "12:00"), "From Anna, Lunch, 12:00");
+        assert_eq!(head_words("Anna", " ", "12:00"), "From Anna, 12:00", "no subject, none said");
+    }
+
+    /// An invitation's answers are found in its body while they can be given, and not while one is being sent.
+    #[test]
+    fn an_invitations_answers_are_found_while_they_can_be_given() {
+        crate::gtk_test::run("an_invitations_answers_are_found_while_they_can_be_given", || {
+            let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            assert!(answers_in(&body).is_none());
+            let card = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let group = adw::ToggleGroup::new();
+            card.append(&gtk::Label::new(Some("Attending?")));
+            card.append(&group);
+            body.append(&card);
+            assert_eq!(answers_in(&body).as_ref(), Some(&group));
+            group.set_sensitive(false);
+            assert!(answers_in(&body).is_none(), "an answer being sent: none to give");
         });
     }
 
