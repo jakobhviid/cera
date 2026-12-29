@@ -107,9 +107,14 @@ impl ContactsWindow {
             gesture.set_state(gtk::EventSequenceState::Claimed);
             // The group is shown first, so the menu's commands act on the one under the pointer.
             groups.select_row(Some(&row));
+            // Delete Group… last in a group of its own (the menus' rule, maintainer, 2026-12-29).
             let menu = gio::Menu::new();
-            menu.append(Some("Rename…"), Some("win.rename-group"));
-            menu.append(Some("Delete Group…"), Some("win.delete-group"));
+            let naming = gio::Menu::new();
+            naming.append(Some("Rename…"), Some("win.rename-group"));
+            menu.append_section(None, &naming);
+            let deleting = gio::Menu::new();
+            deleting.append(Some("Delete Group…"), Some("win.delete-group"));
+            menu.append_section(None, &deleting);
             let popover = gtk::PopoverMenu::from_model(Some(&menu));
             popover.set_parent(groups);
             popover.set_has_arrow(false);

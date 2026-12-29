@@ -13,6 +13,7 @@ mod canvas;
 mod drag;
 pub(crate) mod drag_out;
 mod edit;
+mod event_menu;
 mod export;
 mod fields;
 mod import;

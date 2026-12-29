@@ -180,6 +180,34 @@ pub fn event_actions(facts: EventFacts) -> Vec<Row> {
     rows
 }
 
+/// An event's right click, in groups (each a menu section), by the menus' rule (maintainer, 2026-12-29): the one
+/// list's actions ([`event_actions`]) with the window's Edit…, Copy and Delete. Open and Join Meeting first; then
+/// Edit…, Duplicate and Copy where the calendar takes them (Copy always: what is copied is pasted elsewhere); an
+/// invitation's answers, each but the one given; the mail about it (Show Invitation in Mail, Show Message, Email
+/// Attendees…); Delete last in a group of its own, "Delete…" where it asks which occurrences first (`asks_first`: the
+/// event repeats), as the popover's. Each entry is its ID (the one list's `act:` IDs, and `act:edit`, `act:copy`,
+/// `act:delete`) and its title.
+pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, String)>> {
+    const GROUPS: &[&[&str]] = &[
+        &["act:open-event", "act:join"],
+        &["act:edit", "act:duplicate", "act:copy"],
+        &["act:accept", "act:maybe", "act:decline"],
+        &["act:show-invitation", "act:show-message", "act:email-attendees"],
+        &["act:delete"],
+    ];
+    let mut entries: Vec<(String, String)> = event_actions(facts).into_iter().map(|row| (row.id, row.title)).collect();
+    if facts.can_change {
+        entries.push(("act:edit".to_owned(), "Edit…".to_owned()));
+        entries.push(("act:delete".to_owned(), if asks_first { "Delete…" } else { "Delete" }.to_owned()));
+    }
+    entries.push(("act:copy".to_owned(), "Copy".to_owned()));
+    GROUPS
+        .iter()
+        .map(|group| group.iter().filter_map(|id| entries.iter().find(|(known, _)| known == id).cloned()).collect::<Vec<_>>())
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
 /// How many of an event's people get a row: a list shows about seven (rule 3), and Email Attendees… writes to all.
 pub const PEOPLE_SHOWN: usize = 5;
 
@@ -208,20 +236,22 @@ pub fn event_people(organiser: Option<(&str, &str)>, attendees: &[(&str, &str)],
 
 // Messages -------------------------------------------------------------------------------------------------------
 
-/// **A message's actions, in the one order** every surface offers them in (Go To with the message in view, the
-/// conversation's menu, a row's context menu, the hover buttons' order): groups, each a menu section. Mark as Read or
-/// Unread before Star, Snooze, Move to…, Archive, Trash and Spam keeps the hover buttons' order (`crate::hover`,
-/// maintainer 2026-12-28). The names are the commands' (`crate::commands`).
+/// **A message's actions, in the one order** every menu offers them in (Go To with the message in view, the
+/// conversation's menu, a row's context menu): groups, each a menu section, ordered for a menu (maintainer,
+/// 2026-12-29). A menu opens at the pointer, so its top costs least: what is done most goes first, and what destroys
+/// goes last in a group of its own. Move to Spam goes with the sender's actions ("I do not want this sender"); Archive
+/// and Move to Trash, the two ways of "done with this", end it, and Delete Forever… comes after them where it applies.
+/// The reading header and the hover buttons are toolbars, read left to right, and keep their own order
+/// (`crate::hover`). The names are the commands' (`crate::commands`).
 pub const MESSAGE_ACTIONS: &[&[&str]] = &[
     &["open-in-window"],
     &["reply", "reply-all", "forward", "forward-as-attachment"],
     &["mark-read", "mark-unread", "star", "unstar"],
-    &["snooze", "unsnooze"],
-    &["move-to", "label-as"],
-    &["archive", "trash", "spam", "not-spam"],
+    &["move-to", "label-as", "snooze", "unsnooze"],
     &["new-event-from-message"],
-    &["block-sender", "report-phishing", "unsubscribe"],
     &["show-headers", "show-original", "save-as-file", "print", "light-or-dark"],
+    &["spam", "not-spam", "block-sender", "report-phishing", "unsubscribe"],
+    &["archive", "trash"],
     &["delete-forever"],
 ];
 
@@ -748,6 +778,27 @@ mod tests {
         assert!(rows.iter().any(|row| row.id == "act:events-with" && row.opens));
     }
 
+    /// An event's right click: the one list's actions and the window's, the frequent first, Delete alone at the end.
+    #[test]
+    fn an_event_s_right_click_is_ordered_for_a_menu() {
+        let titles = |facts: EventFacts, asks: bool| -> Vec<Vec<String>> {
+            event_menu(facts, asks).into_iter().map(|group| group.into_iter().map(|(_, title)| title).collect()).collect()
+        };
+        let own = EventFacts { can_change: true, ..EventFacts::default() };
+        assert_eq!(titles(own, false), [vec!["Open"], vec!["Edit…", "Duplicate", "Copy"], vec!["Delete"]]);
+        assert_eq!(titles(own, true).last(), Some(&vec!["Delete…".to_owned()]), "a repeating event asks which first");
+        let invited = EventFacts { link: true, invited: Some(Some(crate::invitations::Answer::Yes)), attendees: true, ..EventFacts::default() };
+        assert_eq!(
+            titles(invited, false),
+            [vec!["Open", "Join Meeting"], vec!["Copy"], vec!["Maybe", "Decline"], vec!["Show Invitation in Mail", "Email Attendees…"]],
+            "an invitation: its answers but the one given, no Edit… or Delete, which only the organiser has"
+        );
+        // Every action of the one list is in the menu.
+        let all = EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, attendees: true, from_message: true };
+        let menu: Vec<String> = event_menu(all, true).into_iter().flatten().map(|(id, _)| id).collect();
+        assert!(event_actions(all).iter().all(|row| menu.contains(&row.id)), "{menu:?}");
+    }
+
     #[test]
     fn an_event_s_actions_are_one_list() {
         let titles_of = |facts: EventFacts| event_actions(facts).into_iter().map(|row| row.title).collect::<Vec<_>>();
@@ -770,22 +821,19 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|row| row.id.strip_prefix("cmd:").unwrap_or_default()).collect();
         assert_eq!(&ids[..6], ["open-in-window", "reply", "reply-all", "forward", "forward-as-attachment", "mark-read"]);
         assert!(rows.iter().all(|row| !row.in_view), "marked only once put at Go To's top level");
-        // The hover buttons' one order is the list's.
-        let hover: Vec<&str> = crate::hover::HoverAction::ALL
-            .iter()
-            .map(|action| match action {
-                crate::hover::HoverAction::Read => "mark-read",
-                crate::hover::HoverAction::Star => "star",
-                crate::hover::HoverAction::Snooze => "snooze",
-                crate::hover::HoverAction::MoveTo => "move-to",
-                crate::hover::HoverAction::Archive => "archive",
-                crate::hover::HoverAction::Trash => "trash",
-                crate::hover::HoverAction::Spam => "spam",
-            })
-            .collect();
+        // Ordered for a menu (maintainer, 2026-12-29): the frequent first, the sender's actions with Move to Spam, the
+        // two exits after them, Delete Forever… last of all, alone.
         let order: Vec<&str> = MESSAGE_ACTIONS.iter().flat_map(|group| group.iter().copied()).collect();
-        let at: Vec<usize> = hover.iter().map(|name| order.iter().position(|known| known == name).expect("a message action")).collect();
-        assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "hover's order {hover:?} is the list's");
+        let at = |name: &str| order.iter().position(|known| *known == name).expect(name);
+        assert!(at("star") < at("move-to") && at("label-as") < at("snooze") && at("snooze") < at("new-event-from-message"));
+        assert!(at("new-event-from-message") < at("spam") && at("spam") < at("block-sender") && at("unsubscribe") < at("archive"));
+        assert!(at("archive") < at("trash") && order.last() == Some(&"delete-forever"));
+        assert_eq!(MESSAGE_ACTIONS.last().map(|group| group.len()), Some(1), "Delete Forever… in a group of its own");
+        let exits = MESSAGE_ACTIONS.iter().find(|group| group.contains(&"archive")).expect("the exits");
+        assert_eq!(*exits, ["archive", "trash"], "the two ways of done with this, together");
+        // The table's message commands are in the same order, which `>` lists and Go To's ties follow.
+        let table: Vec<&str> = commands::COMMANDS.iter().map(|definition| definition.name).filter(|name| order.contains(name)).collect();
+        assert_eq!(table, order, "the table's order is the menus'");
         // Every name is a command of Mail's table.
         assert!(order.iter().all(|name| commands::definition(name).is_some()), "{order:?}");
         // A viewer offers what its table has; nothing selected, nothing.

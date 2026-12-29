@@ -211,6 +211,11 @@ pub fn event_rows() -> Vec<Row> {
     found.iter().map(|(key, found)| event_row(key, &found.title, &found.when, &found.calendar)).collect()
 }
 
+/// What `item`'s actions are decided over, as Go To decides them (its right click, `event_menu`).
+pub(super) fn item_facts(item: &Item) -> EventFacts {
+    facts_of(&found_of(item))
+}
+
 /// What `found`'s actions are decided over.
 fn facts_of(found: &Found) -> EventFacts {
     EventFacts {

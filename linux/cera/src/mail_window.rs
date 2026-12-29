@@ -1571,9 +1571,9 @@ impl MailWindow {
     }
 
     /// Fills the conversation's menu or a row's context menu from the message's one list (`cera_core::one_list::
-    /// MESSAGE_ACTIONS`): its groups as sections, in its order, with Go To's titles; a verb with an opposite as one entry
-    /// saying the way it goes. What reads the message shown (its tools), the steps through the list and the zoom are
-    /// the conversation's menu's alone.
+    /// MESSAGE_ACTIONS`): its groups as sections, in its order (the frequent first, the destructive last), with Go To's
+    /// titles; a verb with an opposite as one entry saying the way it goes. What reads the message shown (its tools),
+    /// the steps through the list and the zoom are the conversation's menu's alone, after the tools.
     fn fill_triage_menu(&self, menu: &gio::Menu, rows: &[FeedRow], row_context: bool) {
         menu.remove_all();
         let [read, star, spam] = triage::menu_words(rows, self.kind());
@@ -1597,8 +1597,12 @@ impl MailWindow {
                 };
                 section.append(Some(title), Some(&format!("win.{action}")));
             }
-            if group.contains(&"delete-forever") && !row_context {
-                // The steps go through a list, which a viewer has none of; then the zoom, before Delete Forever….
+            if section.n_items() > 0 {
+                menu.append_section(None, &section);
+            }
+            if group.contains(&"show-headers") && !row_context {
+                // After the message's tools, before what is done about the sender and the exits: the steps, which go
+                // through a list (a viewer has none), then the zoom.
                 if !self.is_viewer() {
                     let steps = gio::Menu::new();
                     steps.append(Some("Next Unread Message"), Some("win.next-unread"));
@@ -1610,9 +1614,6 @@ impl MailWindow {
                 item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
                 zoom.append_item(&item);
                 menu.append_section(None, &zoom);
-            }
-            if section.n_items() > 0 {
-                menu.append_section(None, &section);
             }
         }
     }

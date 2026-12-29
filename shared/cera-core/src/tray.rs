@@ -399,7 +399,7 @@ impl Summary {
     /// something: the alerts (each account that must sign in again; a grey line while Proton cannot be reached); the
     /// Inbox's count and its newest unread messages; the next event with its Join, the rest of today, tomorrow, the
     /// invitations and, dimmed, since when they are not updated while the poll is held back; New Message, New Event,
-    /// New Contact; the three windows; Preferences…, Quit Cera.
+    /// New Contact; the three windows; Preferences…; Quit Cera alone.
     pub fn lines(&self, now: &Zoned, clock: Clock<'_>) -> Vec<Line> {
         let mut lines = Vec::new();
         for account in &self.sign_in {
@@ -460,6 +460,9 @@ impl Summary {
         lines.push(Line::Action("Contacts".into(), Command::Contacts));
         lines.push(Line::Separator);
         lines.push(Line::Action("Preferences…".into(), Command::Preferences));
+        // Quit ends every window and the notifications with them: last, in a group of its own (the menus' rule,
+        // maintainer, 2026-12-29), so it is never reached for Preferences….
+        lines.push(Line::Separator);
         lines.push(Line::Action("Quit Cera".into(), Command::Quit));
         lines
     }
@@ -726,6 +729,7 @@ mod tests {
                 "Contacts",
                 "-",
                 "Preferences…",
+                "-",
                 "Quit Cera",
             ]
         );
@@ -796,7 +800,7 @@ mod tests {
         assert_eq!(lines[..5], ["Inbox", "-", "New Message", "New Event", "New Contact"], "no alerts, no events, no invitations, none unread");
         assert!(!lines.iter().any(|line| line.contains("Sign In")), "no account to sign in again");
         let first_run = texts(&Summary::default().lines(&at("09:00"), &clock));
-        assert_eq!(first_run, ["Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"], "no account, no mail or event to make");
+        assert_eq!(first_run, ["Mail", "Calendar", "Contacts", "-", "Preferences…", "-", "Quit Cera"], "no account, no mail or event to make");
     }
 
     #[test]
@@ -1037,15 +1041,15 @@ mod tests {
     #[test]
     fn menu_lines_keep_account_sections_in_order() {
         let now = at("09:00");
-        assert_eq!(texts(&Summary::default().lines(&now, &clock)), ["Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]);
+        assert_eq!(texts(&Summary::default().lines(&now, &clock)), ["Mail", "Calendar", "Contacts", "-", "Preferences…", "-", "Quit Cera"]);
         assert_eq!(
             texts(&summary().lines(&now, &clock)),
-            ["Inbox", "-", "New Message", "New Event", "New Contact", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
+            ["Inbox", "-", "New Message", "New Event", "New Contact", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "-", "Quit Cera"]
         );
         let needs_sign_in = Summary { sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }], ..summary() };
         assert_eq!(
             texts(&needs_sign_in.lines(&now, &clock)),
-            ["Jane Doe Must Sign In Again…", "-", "Inbox", "-", "New Message", "New Event", "New Contact", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "Quit Cera"]
+            ["Jane Doe Must Sign In Again…", "-", "Inbox", "-", "New Message", "New Event", "New Contact", "-", "Mail", "Calendar", "Contacts", "-", "Preferences…", "-", "Quit Cera"]
         );
     }
 

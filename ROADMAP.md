@@ -246,20 +246,6 @@ maintainer says; each with where it is and how it shows):
   message's own actions, in the one order, acting on it alone (Move to Trash with Undo, as for a conversation); the
   conversation stays when other messages remain. Built with the viewer's next package (wave 3, with the background
   switch, which adds to the same menu).
-- **Menus ordered for a menu: the frequent first, the destructive last (SETTLED, maintainer, 2026-12-29).** A
-  context menu opens at the pointer, so its top costs least and its bottom most: what is done most goes first, and
-  what destroys goes last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird
-  do. Two exits that answer one question ("done with this") sit together at the end. A message's right click (and the
-  one order of `cera_core::commands`, which the conversation's "…" menu and Go To's ties follow):
-  Open in New Window | Reply, Reply All, Forward, Forward as Attachment | Mark as Unread, Star | Move to…, Label As…,
-  Snooze… | New Event from Message… | Move to Spam, Block Sender…, Report Phishing…, Unsubscribe | Archive, Move to
-  Trash (Delete Forever… last of all, in Trash and Spam). Move to Spam goes with the sender's actions ("I do not want
-  this sender"), not between Archive and Trash. The reading header keeps its order (Reply | Archive, Trash | Move to,
-  Label As, Snooze): a toolbar is read left to right, the most used first; the groups are the same.
-  **Every other right click in Cera by the same logic** (maintainer, 2026-12-29): the list's rows, a folder's and a
-  label's, an account's, a calendar's, an event's, a contact's and a group's, an attachment's, a person's token and
-  popover, the tray's: frequent first, related actions grouped, destructive last in their own group. DESIGN.md's
-  "One list, everywhere" and each window's menu rewritten to it; the table's tests to the new order.
 - **Contact photos still missing in 2.3.0, where Proton's web app shows them** (maintainer's report with
   screenshots, 2026-12-29: in Proton's contacts the list's small pictures are blank but the open card shows the
   photo; in Cera's Contacts the card shows initials). Likely cause: the photo is kept in the card as a web address
@@ -292,11 +278,6 @@ maintainer says; each with where it is and how it shows):
   contact").
 - **A "(No Recipients)" draft shows "(R" in its avatar** (found by the Drafts package, 2026-12-29). To fix: a row with
   no person shows the generic person picture, never initials taken from a placeholder.
-- **A calendar event has no right click** (maintainer's report, 2026-12-29). An event in the day, week, month and
-  agenda views opens its popover on a click, but the right click (and the Menu key, Shift+F10 on a focused event)
-  shows nothing, where its actions belong (Open, Edit, Duplicate, Copy, Show in Mail for an invitation, the answers
-  for an invitation, Email Attendees…, Delete… last). To build with the Menus package, by the settled rule (frequent
-  first, destructive last in its own group).
 - **The event popover's Add Proton Meet Link closes the popover** instead of waiting for the link and showing it
   there (maintainer's report, 2026-12-29; DESIGN.md: "Add Proton Meet Link, in the form under title and place and in
   the popover of an event the person organizes"). To fix: the popover stays, shows "Adding a Proton Meet link…", then
@@ -322,12 +303,6 @@ maintainer says; each with where it is and how it shows):
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays), and each message is read once its body has shown for the delay. Checked on the VM (2026-12-29): a message
   passed over within the delay stays unread with the arrow keys and with Go To's Next.
-- **Go To's Return can act on the list of what was typed before.** Go To fills its rows on the search field's
-  `search-changed` (`goto.rs`), which GTK sends 150 ms after the last key, while Return acts at once on the highlighted
-  row: a Return within 150 ms of typing acts on the rows of the text before, at first the empty field's top row. On the
-  VM, "next message" typed and Return pressed quickly moved the open conversation to Trash, the empty field's top row
-  then (found by the V3 build, 2026-12-29). To fix: Return fills the rows for the field's text first when they are
-  behind, then acts.
 - **To watch: one text wanted for two things in one view.** Go To's learning is keyed by the text alone (DESIGN.md,
   "One list, everywhere"), so with a message selected in the Inbox, "unread" meaning Mark as Unread or Show Unread
   Only is learned as one of them for both. Nothing to build unless it is met in use.
@@ -372,8 +347,8 @@ Each package is gated and merged alone; a beta after each wave.
   - *Add to an existing contact* (Sonnet, after Pictures, second round, which works on the person popover): Add to
     Existing Contact… in the person popover, the card and Go To's person level. `person_popover.rs`,
     `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
-  - *Menus* (Opus, before the viewer's next package, which adds a message's own actions to its "…" menu): the one
-    order and every right click by the settled rule. `cera_core::commands`, the menus' builders in each window.
+  - *Menus* (Opus, built): Go To's Return on the rows of the text typed, the one order and every right click by the
+    settled rule, an event's right click. `cera_core::commands`, `cera_core::one_list`, the menus' builders.
 - **Wave 3** (2 agents):
   - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
     menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).

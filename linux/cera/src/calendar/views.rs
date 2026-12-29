@@ -503,6 +503,8 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
         });
         button.add_controller(keys);
     }
+    // Its right click, the Menu key and Shift+F10.
+    super::event_menu::attach(window, &button, item);
     // The event as the window holds it now: a button is used again while the event looks the same.
     let (window, key, item) = (window.clone(), item.key(), item.clone());
     button.connect_clicked(move |button| {
@@ -1287,6 +1289,7 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
         for at in found {
             let item = &items[at];
             let row = event_row(item, &zone, false);
+            super::event_menu::attach(window, &row, item);
             let (window, item) = (window.clone(), item.clone());
             row.connect_activated(move |row| window.open_item(&item, row.upcast_ref()));
             buttons.entry(items[at].key()).or_insert_with(|| row.clone().upcast());

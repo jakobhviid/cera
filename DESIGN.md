@@ -577,13 +577,16 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   more: their rows show, a line under the list names the late account ("Still loading the mail of …"), and its rows
   come in where they belong when they come, never taking a row shown away.
 - **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
-- **Context menu:** rows have the selection's commands in sections (Reply, Reply All, Forward, Forward as Attachment;
-  Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;
-  Delete Forever… in Trash, Spam, Drafts and Sent, as Proton's web app offers its Delete, asking first), opened by a right click, the Menu key or Shift+F10. A right click on an
-  unselected row selects it alone first. A right click never marks mail read. Snooze… (and Unsnooze in Snoozed),
-  Block Sender…, Report Phishing… and Unsubscribe follow where they apply, one section each; **Open in New Window**
-  (Ctrl+O, first section; built on GNOME 2026-12-28, "Viewer windows" below) is one row, offered where one
-  conversation or message is selected that is not a draft or a scheduled message.
+- **Context menu:** rows have the selection's commands in sections, in the message's one order, ordered for a menu
+  (maintainer, 2026-12-29: a menu opens at the pointer, so its top costs least; the frequent first, the destructive
+  last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird have it): **Open in
+  New Window** (Ctrl+O; built on GNOME 2026-12-28, "Viewer windows" below, offered where one conversation or message
+  is selected that is not a draft or a scheduled message); Reply, Reply All, Forward, Forward as Attachment; Mark as
+  Read or Unread, Star or Unstar; Move to…, Label As…, Snooze… (Unsnooze in Snoozed); New Event from Message…; Move
+  to Spam or Not Spam, Block Sender…, Report Phishing…, Unsubscribe ("I do not want this sender"); Archive, Move to
+  Trash, the two ways of "done with this", together at the end; and where it applies (Trash, Spam, Drafts and Sent,
+  as Proton's web app offers its Delete, asking first) Delete Forever… last of all. Each where it applies. Opened by a right click, the Menu key or Shift+F10. A right click on
+  an unselected row selects it alone first. A right click never marks mail read.
 - **On GNOME:** unread is bold on the sender and the time, no dot (GNOME's mail and chat apps, Vox Nubis). **Touch
   selection has no check buttons** (maintainer, 2026-12-28; a checkbox column is the same kind of mode-in-a-list the
   Go To rules forbid, and libadwaita's selection colour says "selected" without one): a long press on a row enters
@@ -770,8 +773,9 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   window: the same conversation (cards, bodies, attachments, the person popover, message tools), a header with Reply
   (and Reply All, Forward, Forward as Attachment on its arrow, as Preferences' Default Reply puts them; the replies
   are the inline ones, or composer windows with Reply in a New Window), the conversation's buttons for Archive, Move
-  to Trash, Move to…, Label As… and Snooze, and a "…" menu with the same sections as the conversation's menu (marks,
-  Move to Spam, Block Sender…, Unsubscribe, the message's own tools, the text size; no steps, which need a list).
+  to Trash, Move to…, Label As… and Snooze, and a "…" menu with the same sections as the conversation's menu (the replies,
+  the marks, Move to…, Label As…, Snooze…, the message's own tools, the text size, Move to Spam, Block Sender…,
+  Unsubscribe, Archive, Move to Trash; no steps, which need a list).
   **Inside a viewer** the commands, their keys and their words are the Mail window's, over the one message it shows
   (`cera_core::commands`, one table; the viewer's rows are `VIEWER_COMMANDS`): Archive (Ctrl+E), Move to Trash, Move to
   Spam, Mark as Read or Unread (Ctrl+U), Star (Ctrl+D), Move to… (Ctrl+Shift+M), Label As… (Ctrl+B), Snooze… (Ctrl+H),
@@ -1611,6 +1615,15 @@ dragging mail in.
 - **The popover** (click, Return): title, time with its zone where it differs, calendar (grouped by account, with
   colours), place, Join, the person's answer when invited, invitees summarised, notes; simple fields edit in place and
   save as one leaves them. Its menu: Edit…, Duplicate, Delete.
+- **An event's menu** (maintainer, 2026-12-29; built on GNOME 2026-12-29): a right click on an event in Day, Week,
+  Month and the agenda, or the Menu key or Shift+F10 on the event with the focus, selects it and opens its menu, by
+  the menus' rule (the frequent first, Delete last in a group of its own): Open (its popover), Join Meeting where it
+  has a link; Edit…, Duplicate and Copy (Edit… and Duplicate where the calendar takes them, Copy always); for an
+  invitation Accept, Maybe and Decline, each but the answer given; Show Invitation in Mail, Show Message (for one made
+  from a message), Email Attendees… (where it invites anyone); Delete, or "Delete…" for a repeating event, which asks
+  which occurrences as the popover's does (where the person may change the event). The event's one list
+  ("One list, everywhere") with the window's Edit…, Copy and Delete (`cera_core::one_list::event_menu`); each does what
+  the popover's, Go To's or the key's does, and asks Proton nothing more.
 - **The full form,** for long edits and many invitees: title and place; Add Proton Meet Link (or Proton's automatic
   link, as its setting says); All Day, Starts, Ends, a time zone per end where the event has one or the person asks;
   Repeat with Custom…; Calendar (moving between accounts is not offered, as Proton cannot; a copy is, for events without invitees); Reminders (notification or
@@ -1922,7 +1935,10 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   joined to the group in one more; Undo deletes the copies. A `.vcf` dropped on a heading or a group imports there,
   asking the count first. Flatpak impact: none.
 - **List:** avatar, name, the account label when merged; letter headings; sort by first name or surname, name
-  order First Last or Last, First. Several selected: Add to Group…, Export…, Merge…, Delete….
+  order First Last or Last, First. Several selected: Add to Group…, Export…, Merge…, Delete…. **A row's right
+  click** (built on GNOME, ordered for a menu, maintainer 2026-12-29): with one contact the person's order (Show Mail,
+  New Message, Edit Contact, New Event With…, Copy Address); Add to Group…, Merge…; Share as QR Code… (one contact)
+  and Export…, which send the card on; Delete… last in a group of its own.
 - **Card:** picture, name (with its prefix and suffix, as the card has it), job title and organisation; actions New
   Message, New Event (with this person invited), Copy Address; then the fields (each row with Copy and its own action:
   New Message, Open Map, Open Website): Email, Phone, Address, Work, Birthday, Other; Notes; Groups; then
@@ -2110,7 +2126,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   with a **New Group…** row, also in the main menu, the sidebar's right click and Go To (Ctrl+Shift+N, the key of
   Mail's New Folder): a dialog asks the Group Name and a colour of the web app's palette, and with two paid accounts
   the account (the group's or the card's first); a name that is empty or another group's in the account is said
-  under it and Save waits. A group's right click has **Rename…** (the same dialog) and **Delete Group…**, which asks
+  under it and Save waits. A group's right click has **Rename…** (the same dialog) and, in a group of its own below
+  it, **Delete Group…**, which asks
   first ("Its contacts stay, in no group") and is not taken back. **Add to Group…** (the row's menu with one or
   several selected, the page of several, Go To) lists the account's groups with their counts, and Enter or a click
   on one puts every address of the contacts selected in it; contacts of two accounts are refused in words, and a
@@ -2408,7 +2425,9 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
      dimmed, "Not updated since 14:05" while the calendar's poll is held back.
   4. **New Message, New Event, New Contact.**
   5. **Mail, Calendar, Contacts.**
-  6. **Settings… or Preferences…, Quit Cera.**
+  6. **Settings… or Preferences….**
+  7. **Quit Cera,** alone at the foot (the menus' rule, maintainer, 2026-12-29: what ends the app last, in a group of
+     its own, so it is never reached for Preferences…).
 - **Several accounts:** one icon for all of them; the dot is any account's unread mail that notifies; the Inbox row
   sums them; the message rows and the events are merged by time, a message row naming its account while two or more
   are open; a sign-in row for each account that needs one.
@@ -3072,10 +3091,14 @@ day and its account (two receipts from one sender), a place its account when sev
 unique within an account), a link its site and, where two go to one site, its path. A thing's
 actions are one list wherever it is met: a person's (rule 3) the same from Mail, Calendar, Contacts, a message's
 sender, an event's attendee and the person popover; an event's the same from every window and the tray; a message's
-in one order (Open in New Window; Reply, Reply All, Forward, Forward as Attachment; Mark as Read or Unread, Star;
-Snooze; Move to…, Label As…; Archive, Move to Trash, Move to Spam; New Event from Message…; Block Sender…, Report
-Phishing…, Unsubscribe; the message tools; Delete Forever…), which Go To, the conversation's menu and a row's context
-menu follow, as the hover buttons' order does. **What is in view comes first**: the open or selected message's actions
+in one order, ordered for a menu (maintainer, 2026-12-29: the frequent first, the destructive last in a group of its
+own): Open in New Window; Reply, Reply All, Forward, Forward as Attachment; Mark as Read or Unread, Star; Move to…,
+Label As…, Snooze…; New Event from Message…; the message tools; Move to Spam, Block Sender…, Report Phishing…,
+Unsubscribe; Archive, Move to Trash; Delete Forever… (`cera_core::one_list::MESSAGE_ACTIONS`, and the commands'
+table in the same order, which Go To's ties follow). Go To, the conversation's menu and a row's context menu follow
+it. The reading header and the hover buttons are toolbars, read left to right with the most used first, and keep
+their own order (Reply | Archive, Trash | Move to, Label As, Snooze; the hover buttons Read, Star, Snooze, Move to,
+Archive, Trash, Spam). **What is in view comes first**: the open or selected message's actions
 and its sender, the selected event's actions and the people on it, the selected contact's actions (all but Show
 Contact, which is shown); before anything is typed its five used most lately (else its first five) head the list,
 then what is used most lately of everything. Typed, a row learned for the text comes first; then the rows by how

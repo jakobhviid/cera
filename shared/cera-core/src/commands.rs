@@ -252,81 +252,41 @@ const fn pair(way: Way, held: fn(&Context) -> Held, changes: fn(usize) -> String
     Some(Pair { way, held, changes })
 }
 
-/// Every command, in the order `>` lists them before any is used.
+/// Every command, in the order `>` lists them before any is used and Go To breaks its ties by: a message's first, in
+/// the one order of its menus (`one_list::MESSAGE_ACTIONS`: the frequent first, the destructive last), then the rest.
 pub const COMMANDS: &[Definition] = &[
     Definition {
-        aliases: "put away, done",
-        linux: &["<Control>e"],
-        mac: Some("⌃⌘A"),
-        places: &[HeaderBar, ContextMenu, Key],
-        ..command("archive", "Archive", |context| some(context) && !in_place(context, &[PlaceKind::Archive]))
-    },
-    Definition {
-        aliases: "delete, bin",
-        linux: &["Delete", "BackSpace"],
-        mac: Some("⌫"),
-        places: &[HeaderBar, ContextMenu, Key],
-        ..command("trash", "Move to Trash", |context| some(context) && !in_place(context, &[PlaceKind::Trash]))
-    },
-    Definition {
-        aliases: "junk",
-        linux: &["<Control>j"],
-        mac: Some("⇧⌘J"),
+        aliases: "own window, separate window, viewer",
+        linux: &["<Control>o"],
+        mac: Some("⌘O"),
         places: &[Menu, ContextMenu, Key],
-        ..command("spam", "Move to Spam", |context| some(context) && !in_place(context, &[PlaceKind::Spam]))
+        ..command("open-in-window", "Open in New Window", answerable)
     },
     Definition {
-        aliases: "not junk, ham",
-        linux: &["<Control>j"],
-        mac: Some("⇧⌘J"),
-        places: &[Menu, ContextMenu, Key],
-        ..command("not-spam", "Not Spam", |context| some(context) && in_place(context, &[PlaceKind::Spam]))
-    },
-    Definition {
-        aliases: "later, postpone, remind me",
-        linux: &["<Control>h"],
-        mac: Some("⌃⌘H"),
-        opens: true,
+        aliases: "answer, respond",
+        linux: &["<Control>r"],
+        mac: Some("⌘R"),
         places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("snooze", "Snooze…", snoozable)
+        ..command("reply", "Reply", answerable)
     },
     Definition {
-        aliases: "wake, back to inbox",
-        places: &[Menu, ContextMenu],
-        ..command("unsnooze", "Unsnooze", |context| snoozable(context) && in_place(context, &[PlaceKind::Snoozed]))
-    },
-    Definition {
-        aliases: "scam, fraud, report",
-        destructive: true,
-        places: &[Menu, ContextMenu],
-        ..command("report-phishing", "Report Phishing…", received)
-    },
-    Definition {
-        aliases: "block, ban, never again",
-        destructive: true,
-        places: &[Menu, ContextMenu],
-        ..command("block-sender", "Block Sender…", received)
-    },
-    Definition {
-        aliases: "leave list, newsletter, mailing list",
-        places: &[Menu],
-        ..command("unsubscribe", "Unsubscribe", |context| received(context) && context.unsubscribable)
-    },
-    Definition {
-        aliases: "file, folder",
-        linux: &["<Control><Shift>m"],
-        mac: Some("⇧⌘M"),
-        opens: true,
+        aliases: "answer all, respond all",
+        linux: &["<Control><Shift>r"],
+        mac: Some("⇧⌘R"),
         places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("move-to", "Move to…", some)
+        ..command("reply-all", "Reply All", answerable)
     },
     Definition {
-        aliases: "tag",
-        linux: &["<Control>b"],
-        mac: Some("⌃⌘L"),
-        opens: true,
+        aliases: "fwd, send on",
+        linux: &["<Control><Shift>f"],
+        mac: Some("⇧⌘F"),
         places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("label-as", "Label As…", some)
+        ..command("forward", "Forward", answerable)
+    },
+    Definition {
+        aliases: "eml, whole message",
+        places: &[HeaderBar, Menu, ContextMenu],
+        ..command("forward-as-attachment", "Forward as Attachment", answerable)
     },
     Definition {
         aliases: "seen",
@@ -361,6 +321,121 @@ pub const COMMANDS: &[Definition] = &[
         ..command("unstar", "Unstar", |context| some(context) && context.starred > 0)
     },
     Definition {
+        aliases: "file, folder",
+        linux: &["<Control><Shift>m"],
+        mac: Some("⇧⌘M"),
+        opens: true,
+        places: &[HeaderBar, Menu, ContextMenu, Key],
+        ..command("move-to", "Move to…", some)
+    },
+    Definition {
+        aliases: "tag",
+        linux: &["<Control>b"],
+        mac: Some("⌃⌘L"),
+        opens: true,
+        places: &[HeaderBar, Menu, ContextMenu, Key],
+        ..command("label-as", "Label As…", some)
+    },
+    Definition {
+        aliases: "later, postpone, remind me",
+        linux: &["<Control>h"],
+        mac: Some("⌃⌘H"),
+        opens: true,
+        places: &[HeaderBar, Menu, ContextMenu, Key],
+        ..command("snooze", "Snooze…", snoozable)
+    },
+    Definition {
+        aliases: "wake, back to inbox",
+        places: &[Menu, ContextMenu],
+        ..command("unsnooze", "Unsnooze", |context| snoozable(context) && in_place(context, &[PlaceKind::Snoozed]))
+    },
+    Definition {
+        aliases: "event, meeting, calendar",
+        opens: false,
+        places: &[Menu],
+        ..command("new-event-from-message", "New Event from Message…", answerable)
+    },
+    Definition {
+        aliases: "all headers, raw headers",
+        linux: &["<Control><Shift>h"],
+        mac: Some("⇧⌘H"),
+        places: &[Menu, Key],
+        ..command("show-headers", "Show Headers", conversation)
+    },
+    Definition {
+        aliases: "source, raw, raw source",
+        linux: &["<Control><Alt>u"],
+        mac: Some("⌥⌘U"),
+        places: &[Menu, Key],
+        ..command("show-original", "Show Original", conversation)
+    },
+    Definition {
+        aliases: "export, download",
+        linux: &["<Control><Shift>s"],
+        mac: Some("⇧⌘S"),
+        places: &[Menu, Key],
+        ..command("save-as-file", "Save as File…", conversation)
+    },
+    Definition {
+        aliases: "printer, paper",
+        linux: &["<Control>p"],
+        mac: Some("⌘P"),
+        places: &[Menu, Key],
+        ..command("print", "Print…", conversation)
+    },
+    Definition {
+        aliases: "sun, moon, invert",
+        linux: &["<Control><Alt>l"],
+        mac: Some("⌥⌘L"),
+        places: &[HeaderBar, Menu, Key],
+        ..command("light-or-dark", "Light or Dark Message", |context| context.conversation && context.dark)
+    },
+    Definition {
+        aliases: "junk",
+        linux: &["<Control>j"],
+        mac: Some("⇧⌘J"),
+        places: &[Menu, ContextMenu, Key],
+        ..command("spam", "Move to Spam", |context| some(context) && !in_place(context, &[PlaceKind::Spam]))
+    },
+    Definition {
+        aliases: "not junk, ham",
+        linux: &["<Control>j"],
+        mac: Some("⇧⌘J"),
+        places: &[Menu, ContextMenu, Key],
+        ..command("not-spam", "Not Spam", |context| some(context) && in_place(context, &[PlaceKind::Spam]))
+    },
+    Definition {
+        aliases: "block, ban, never again",
+        destructive: true,
+        places: &[Menu, ContextMenu],
+        ..command("block-sender", "Block Sender…", received)
+    },
+    Definition {
+        aliases: "scam, fraud, report",
+        destructive: true,
+        places: &[Menu, ContextMenu],
+        ..command("report-phishing", "Report Phishing…", received)
+    },
+    Definition {
+        aliases: "leave list, newsletter, mailing list",
+        places: &[Menu],
+        ..command("unsubscribe", "Unsubscribe", |context| received(context) && context.unsubscribable)
+    },
+    Definition {
+        aliases: "put away, done",
+        linux: &["<Control>e"],
+        mac: Some("⌃⌘A"),
+        places: &[HeaderBar, ContextMenu, Key],
+        ..command("archive", "Archive", |context| some(context) && !in_place(context, &[PlaceKind::Archive]))
+    },
+    Definition {
+        aliases: "delete, bin",
+        linux: &["Delete", "BackSpace"],
+        mac: Some("⌫"),
+        places: &[HeaderBar, ContextMenu, Key],
+        ..command("trash", "Move to Trash", |context| some(context) && !in_place(context, &[PlaceKind::Trash]))
+    },
+    Definition {
         aliases: "erase, destroy",
         linux: &["<Shift>Delete"],
         mac: Some("⌥⌘⌫"),
@@ -370,39 +445,6 @@ pub const COMMANDS: &[Definition] = &[
             // Where Proton's web app offers its Delete: Trash and Spam, and Drafts and Sent (`useLabelActions`).
             some(context) && in_place(context, &DELETES_FOREVER)
         })
-    },
-    Definition {
-        aliases: "answer, respond",
-        linux: &["<Control>r"],
-        mac: Some("⌘R"),
-        places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("reply", "Reply", answerable)
-    },
-    Definition {
-        aliases: "answer all, respond all",
-        linux: &["<Control><Shift>r"],
-        mac: Some("⇧⌘R"),
-        places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("reply-all", "Reply All", answerable)
-    },
-    Definition {
-        aliases: "fwd, send on",
-        linux: &["<Control><Shift>f"],
-        mac: Some("⇧⌘F"),
-        places: &[HeaderBar, Menu, ContextMenu, Key],
-        ..command("forward", "Forward", answerable)
-    },
-    Definition {
-        aliases: "eml, whole message",
-        places: &[HeaderBar, Menu, ContextMenu],
-        ..command("forward-as-attachment", "Forward as Attachment", answerable)
-    },
-    Definition {
-        aliases: "own window, separate window, viewer",
-        linux: &["<Control>o"],
-        mac: Some("⌘O"),
-        places: &[Menu, ContextMenu, Key],
-        ..command("open-in-window", "Open in New Window", answerable)
     },
     Definition {
         aliases: "second window, another window, new mail window",
@@ -458,47 +500,6 @@ pub const COMMANDS: &[Definition] = &[
         mac: Some("⌘0"),
         places: &[Menu, Key],
         ..command("zoom-reset", "Actual Size", conversation)
-    },
-    Definition {
-        aliases: "all headers, raw headers",
-        linux: &["<Control><Shift>h"],
-        mac: Some("⇧⌘H"),
-        places: &[Menu, Key],
-        ..command("show-headers", "Show Headers", conversation)
-    },
-    Definition {
-        aliases: "source, raw, raw source",
-        linux: &["<Control><Alt>u"],
-        mac: Some("⌥⌘U"),
-        places: &[Menu, Key],
-        ..command("show-original", "Show Original", conversation)
-    },
-    Definition {
-        aliases: "export, download",
-        linux: &["<Control><Shift>s"],
-        mac: Some("⇧⌘S"),
-        places: &[Menu, Key],
-        ..command("save-as-file", "Save as File…", conversation)
-    },
-    Definition {
-        aliases: "printer, paper",
-        linux: &["<Control>p"],
-        mac: Some("⌘P"),
-        places: &[Menu, Key],
-        ..command("print", "Print…", conversation)
-    },
-    Definition {
-        aliases: "sun, moon, invert",
-        linux: &["<Control><Alt>l"],
-        mac: Some("⌥⌘L"),
-        places: &[HeaderBar, Menu, Key],
-        ..command("light-or-dark", "Light or Dark Message", |context| context.conversation && context.dark)
-    },
-    Definition {
-        aliases: "event, meeting, calendar",
-        opens: false,
-        places: &[Menu],
-        ..command("new-event-from-message", "New Event from Message…", answerable)
     },
     Definition {
         aliases: "find",

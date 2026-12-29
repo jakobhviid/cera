@@ -2164,7 +2164,6 @@ impl ContactsWindow {
                 menu.append(Some("New Event With…"), Some("win.new-event-with"));
                 menu.append(Some("Copy Address"), Some("win.copy-address"));
             }
-            menu.append(Some("Share as QR Code…"), Some("win.share-contact"));
         }
         let grouping = gio::Menu::new();
         let grouped = self.grouping();
@@ -2175,10 +2174,16 @@ impl ContactsWindow {
             grouping.append(Some("Merge…"), Some("win.merge-contacts"));
         }
         menu.append_section(None, &grouping);
+        // Sending the card on, then Delete… last in a group of its own (the menus' rule, maintainer, 2026-12-29).
         let files = gio::Menu::new();
+        if inner.chosen.borrow().len() == 1 {
+            files.append(Some("Share as QR Code…"), Some("win.share-contact"));
+        }
         files.append(Some("Export…"), Some("win.export-contacts"));
-        files.append(Some("Delete…"), Some("win.delete-contacts"));
         menu.append_section(None, &files);
+        let deleting = gio::Menu::new();
+        deleting.append(Some("Delete…"), Some("win.delete-contacts"));
+        menu.append_section(None, &deleting);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.set_parent(row);
         popover.set_has_arrow(false);
