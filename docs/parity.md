@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 179 | 0 |
+| Built | 181 | 0 |
 | Partly | 41 | 0 |
-| Designed | 18 | 202 |
-| Not built | 4 | 34 |
+| Designed | 18 | 203 |
+| Not built | 4 | 35 |
 | N/A | 9 | 15 |
 
-Of the 251 rows, 194 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 253 rows, 196 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 40 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -182,7 +182,8 @@ Of the 251 rows, 194 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Proton badge; trackers shield with its list | Designed | Designed | |
 | Notices above the body: phishing verdict, expiry, remote content, unsubscribe | Partly | Designed | not yet: up to three shown on GNOME, Proton's verdict first, with Load and Show; Not Spam on a verdict or in Spam and Unsubscribe's button (only for a list with a web link) built on GNOME; the verdict and Unsubscribe not yet seen on live mail (the lab's mail has none; Not Spam checked on the VM) |
 | Remote content blocked, loaded through Proton's proxy | Built (unchecked) | Not built | not yet (M3); built on GNOME, not yet seen on live mail with blocked content; Load Remote Content, Load Embedded Images and Block Email Trackers in Preferences, Privacy and Security on GNOME |
-| Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed | Built | Designed | not yet: the Mac's in M3; on GNOME the reasons the core's, and Preferences, Privacy and Security, Ask Before Opening Links (Only When Suspicious, Always) |
+| Links open at once; asked only with a reason (misleading text, lookalike, hidden address, another app, suspect message), the reason said; Proton's confirmation setting not followed; a link whose address cannot be read refused | Built | Designed | not yet: the Mac's in M3; on GNOME the reasons the core's (`links::opening`), and Preferences, Privacy and Security, Ask Before Opening Links (Only When Suspicious, Always); the refusal a toast with Copy Link |
+| Addresses written out in a message (`https:` and email) are links, as in Proton's web app; `http:`, `ftp:` and bare site names stay text | Built | Designed | not yet: the Mac (M3), whose reading takes it from the core (`cera_core::linkify`); on GNOME in HTML and plain-text mail, the links asking and opening as any link, Go To listing them |
 | A message's body sandboxed: no scripts, nothing loaded but its own pictures; a wide body shrunk to fit | Built | Not built | not yet (M3); on purpose: WebKitGTK with a content filter on GNOME, WKWebView on the Mac; on GNOME drawn on the GPU where it works and on the CPU where WebKit's GPU path would paint it blank (`CERA_WEBKIT_GPU`), which the Mac's WKWebView does not need |
 | Link address on hover | Designed | Designed | on purpose: a tooltip on GNOME; Safari's status bubble on the Mac |
 | Attachments: preview, open, save, save all, drag out | Built | Designed | on purpose: a preview dialog on GNOME; Quick Look on the Mac. On GNOME cards under the body (icon, name, size; no file fetched to draw one), a click or Space previews (a picture, or text, in a dialog with Open and Save…), the card's menu has Preview, Open and Save…, Save All… asks for a folder; save writes from memory to the chosen place, open uses the private folder of decrypted files; drag out in the row below. Not yet: thumbnails |
@@ -200,6 +201,7 @@ Of the 251 rows, 194 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Create a Hide-My-Email alias from From, if the SDK offers it | Designed | Designed | on both, what the SDK does not give: Proton makes the alias through Proton Pass, which needs Pass's vault and item encryption ported; postponed until Proton's SDK can make one (the maintainer, 2026-12-28) |
 | Recipient tokens with encryption state and a menu | Built | Designed | not yet (M3): on GNOME To, Cc and Bcc as tokens completed from every open account's contacts and groups (Go To's engine and rules), the SDK's lock, warning or error on each, a menu with Edit, Copy Address, Move to the other fields and Remove, tokens dragged between fields (their row below); Show Contact in the menu of a token that is a contact (built 2026-12-28); a token named by the contact card's name, the writing account's first (2026-12-29); the person popover on a token later |
 | Schedule Send: Tomorrow at 08:00, Monday at 08:00 (each with its date), Custom… on a paid plan; Edit… on a scheduled message | Built | Designed | not yet: the Mac (M3); on purpose: a split button on GNOME; Send's menu and the Message menu on the Mac. Custom… seen only in code and tests (the lab accounts are free) |
+| The composer makes an `https:` or email address typed (once finished) or pasted a link, as Proton's composer does; Ctrl+Z straight after takes it off | Built | Not built | not yet: the Mac (M3); on GNOME by the reading's rules (`cera_core::linkify`), in rich text only, with GTK's text view |
 | Format bar behind "Aa", keys work without it | Built | Designed | not yet: the Mac (M3); on GNOME a flat bar that wraps above the bottom bar, its state kept across composers and runs (checked on the VM 2026-12-28) |
 | Password protection for outside recipients | Built | Designed | not yet: the Mac (M3); on purpose: a footer button and popover on GNOME (Password, Repeat, Hint, the 28 days stated), the line above the body and "Password protected" on outside tokens; a toolbar item and sheet on the Mac |
 | Expiration | Built | Designed | not yet: the Mac (M3); on GNOME 1 hour, 1 day, 3 days, 1 week and Custom… each with its time, the choice in force marked, "Expires in 1 day" on the button, the line above the body naming recipients it cannot reach, Send asking first; on purpose: as Password |

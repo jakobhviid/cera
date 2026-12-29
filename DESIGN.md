@@ -846,7 +846,13 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   is not suspect by that alone. `mailto:` opens Cera's composer. Privacy's "Ask Before Opening Links": Only When
   Suspicious (the default) or Always, which asks before every web link with "You chose to be asked before any link
   opens." Proton's own confirmation setting is not followed, being on for everyone who never chose it
-  (`docs/parity.md`).
+  (`docs/parity.md`). A link whose address Cera cannot read is not opened at all, since nothing can be said of where
+  it goes: a toast says "This link was not opened: its address cannot be read" with Copy Link (2026-12-29).
+  **Addresses written out** in a message's text are links, as in Proton's web app (maintainer's report, 2026-12-29):
+  an `https:` address and an email address, in HTML and plain-text mail alike, a sentence's full stop or a closing
+  bracket left outside; never a bare site name (`example.com`), nor an `http:` or `ftp:` address, which Proton leaves
+  as text on purpose (the maintainer accepts following Proton here), nor text in code or preformatted blocks. Such a
+  link asks or opens as any link does, and Go To lists it.
 - **Attachments** as cards: icon or thumbnail, name, size; preview on a click or Space, open with the default app,
   Save…, Save All…; dragging a card out gives the file. Decrypted files live in a private cache, cleared.
 - **Attachments, built on GNOME (2026-12-27):** under the body, a strip of cards, one for each file that is not a
@@ -1308,7 +1314,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   a list item and take it out; Ctrl+Shift+7 and Ctrl+Shift+8 make a numbered and a bulleted list, and Ctrl+Shift+Y
   removes formatting (`docs/shortcuts.md`); Return on an empty item ends the list; BackSpace at the start of an item
   or a quoted line takes it out a step; a link takes `http`, `https` or `mailto` (an address with "@" becomes
-  `mailto:`, anything else `https://`). Kept parts show as their text, dimmed, a quote with its bar; the signature
+  `mailto:`, anything else `https://`). An `https:` address or an email address typed becomes a link once a space
+  or a line's end finishes it, and each one in text pasted, as Proton's composer links them, by the reading's rules
+  (2026-12-29); Ctrl+Z straight after takes the link off and leaves the text, and Link… edits or removes it as any
+  link. A plain-text message stays plain text. Kept parts show as their text, dimmed, a quote with its bar; the signature
   undimmed; none can be edited. Spelling where the system has libspelling.
 - **On the Mac:** Mail's window and toolbar (Send with its menu; Attach, Format; Password, Expiration); Undo Send at
   the sidebar's foot and on ⌘Z; the draft's state in the window's subtitle. The text view keeps spelling,

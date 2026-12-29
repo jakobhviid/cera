@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::OpenAccount;
-use cera_core::links::Warning;
+use cera_core::links::{Opening, Warning};
 use gtk::{gio, glib};
 use webkit6::prelude::*;
 
@@ -682,7 +682,7 @@ pub fn open_link_from(owner: &gtk::Widget, uri: &str, warnings: &[(String, Warni
 
 /// Opens a clicked link in the person's browser, or asks first when there is a reason (DESIGN.md, "Links"): the
 /// core's warning for it, an address that hides where it goes, or a suspect message; or, where Preferences' Ask
-/// Before Opening Links says Always, every web link.
+/// Before Opening Links says Always, every web link. A link whose address cannot be read is not opened at all.
 fn open_link(owner: &gtk::Widget, uri: &str, links: &Links) {
     // A `mailto:` link is Cera's own composer (DESIGN.md, "Links"), whatever the desktop's default mail app is: read as a
     // link from outside is, so its subject and text come too, and a link that is not one is said and not opened.
@@ -701,13 +701,29 @@ fn open_link(owner: &gtk::Widget, uri: &str, links: &Links) {
         .cloned()
         .or_else(|| cera_core::links::judge(uri, None, std::iter::empty::<&str>()))
         .or_else(|| links.suspect.then_some(Warning::SuspectMessage));
-    let warning = cera_core::links::asks(uri, found, crate::settings::get().ask_links);
     let parent = owner.root().and_downcast::<gtk::Window>();
-    match warning {
-        None => gtk::UriLauncher::new(uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),
-        Some(warning) => ask_link(owner, uri, &warning),
+    match cera_core::links::opening(uri, found, crate::settings::get().ask_links) {
+        Opening::Open => gtk::UriLauncher::new(uri).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {}),
+        Opening::Ask(warning) => ask_link(owner, uri, &warning),
+        Opening::Refuse => refuse_link(owner, uri),
     }
 }
+
+/// What a link whose address Cera cannot read says, in the Mail window it was clicked in: it is not opened, as where
+/// it goes cannot be said or checked; Copy Link gives the address as it is written.
+fn refuse_link(owner: &gtk::Widget, uri: &str) {
+    let root = owner.root().and_downcast::<gtk::Window>();
+    let window = crate::application::mail_windows()
+        .into_iter()
+        .find(|mail| root.as_ref().is_some_and(|root| mail.window().upcast_ref::<gtk::Window>() == root))
+        .or_else(crate::application::mail);
+    let Some(window) = window else { return };
+    let (uri, clipboard) = (uri.to_owned(), owner.clipboard());
+    window.toast_with(REFUSED, "Copy Link", move || clipboard.set_text(&uri));
+}
+
+/// The words for a link whose address cannot be read ([`refuse_link`]).
+const REFUSED: &str = "This link was not opened: its address cannot be read";
 
 /// The question for a link with a reason not to trust it: the reason, then the whole address with its site in
 /// bold; Cancel is the default, opening it the destructive choice.

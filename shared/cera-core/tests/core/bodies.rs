@@ -281,3 +281,42 @@ async fn a_body_that_cannot_be_decrypted_opens_as_text_with_its_notice() {
     assert!(opened.html.contains("PGP MESSAGE"), "{}", opened.html);
     assert!(!opened.html.contains("<script"), "{}", opened.html);
 }
+
+/// Addresses written out in an HTML body become links as Proton's web app makes them, before the SDK's transformer
+/// reads it: so a new link is cleaned of its trackers and judged as any link is (`cera_core::linkify`).
+#[tokio::test(flavor = "multi_thread")]
+async fn written_addresses_in_an_html_body_become_links_cleaned_and_judged() {
+    let html = "<p>See https://news.example.org/post?utm_source=mail&amp;id=7. Mail ann@example.org, \
+                or https://bank.example@evil.example/login. Not http://old.example.org/ nor example.org.</p>\
+                <p><code>https://code.example.org/</code></p>";
+    let opened = opening(html, Showing::default()).await;
+    let links: Vec<String> = cera_core::links::links_in(&opened.html).into_iter().map(|(href, _)| href).collect();
+    assert_eq!(
+        links,
+        // The new link's tracker is taken out with the rest's.
+        ["https://news.example.org/post?id=7", "mailto:ann@example.org", "https://bank.example@evil.example/login"],
+        "{}",
+        opened.html
+    );
+    assert_eq!(
+        opened.link_warnings,
+        [("https://bank.example@evil.example/login".to_owned(), cera_core::links::Warning::Deceptive { actual: "evil.example".into() })]
+    );
+    assert!(opened.html.contains("rel=\"noreferrer\""), "{}", opened.html);
+}
+
+/// A plain-text body is a page of its text with its written addresses linked; nothing written in it is read as HTML.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_text_body_has_its_addresses_linked_and_its_text_kept() {
+    let mut message = message_with("Hi,\n\nSee https://news.example.org/post. <img src=https://pictures.example.com/t.png> &copy;\n");
+    message.body.mime_type = mail_api::services::proton::response_data::MimeType::TextPlain;
+    let fake = inbox_holding(&message, |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let opened = account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    let links: Vec<String> = cera_core::links::links_in(&opened.html).into_iter().map(|(href, _)| href).collect();
+    assert_eq!(links, ["https://news.example.org/post"], "{}", opened.html);
+    assert!(!opened.html.contains("<img"), "{}", opened.html);
+    assert!(opened.html.contains("&lt;img src=") && opened.html.contains("&amp;copy;"), "{}", opened.html);
+    assert!(!opened.own_background);
+}

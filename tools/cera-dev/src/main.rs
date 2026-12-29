@@ -54,6 +54,8 @@ usage:
   cera-dev save-draft <account> <to> <subject> <body>
                                 save a draft, and wait until Proton has it: plain, or HTML
                                 as Proton keeps it when the body starts with <<
+  cera-dev save-plain-draft <account> <to> <subject> <body>
+                                save a draft written as plain text, and wait until Proton has it
   cera-dev draft <account> <id> a draft's recipients, subject and body
   cera-dev send-draft <account> <id>
                                 send a saved draft
@@ -462,6 +464,7 @@ fn command(args: &[&str]) -> ExitCode {
             Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["save-draft", account, to, subject, body] => run(save_draft(account, to, subject, body)),
+        ["save-plain-draft", account, to, subject, body] => run(save_plain_draft(account, to, subject, body)),
         ["draft", account, id] => match id.parse() {
             Ok(id) => run(draft(account, id)),
             Err(_) => fail(format!("not a message ID: {id}")),
@@ -934,6 +937,25 @@ async fn save_draft(which: &str, to: &str, subject: &str, body: &str) -> Result<
     let saved = account.save_draft(&fields).await.map_err(|error| error.to_string())?;
     saved.pending.done(WAIT).await.map_err(|error| error.to_string())?;
     println!("Saved: draft {}.", saved.id);
+    Ok(())
+}
+
+/// A draft written as plain text (`text/plain`), whatever the account's setting begins one as: for a check of how a
+/// plain-text message shows.
+async fn save_plain_draft(which: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let draft = account.new_draft().await.map_err(|error| error.to_string())?;
+    let fields = cera_core::drafts::DraftFields {
+        to: vec![to.to_owned()],
+        subject: subject.to_owned(),
+        body: cera_core::composer::Document::from_text(body),
+        ..Default::default()
+    };
+    draft.set_plain(true, &fields).await.map_err(|error| error.to_string())?;
+    let pending = draft.save(&fields).await.map_err(|error| error.to_string())?;
+    pending.done(WAIT).await.map_err(|error| error.to_string())?;
+    println!("Saved: draft {}, as plain text.", draft.id().await.map_err(|error| error.to_string())?);
     Ok(())
 }
 

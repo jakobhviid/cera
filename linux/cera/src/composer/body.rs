@@ -115,8 +115,11 @@ struct Inner {
     typing: Cell<Option<Marks>>,
     typing_at: Cell<i32>,
     refresh_queued: Cell<bool>,
-    /// The draft is written as plain text: the format keys do nothing.
+    /// The draft is written as plain text: the format keys do nothing, and no address becomes a link.
     plain: Cell<bool>,
+    /// The link last made of an address as it was finished ([`Body::link_written`]): where it is, and where the caret
+    /// was after it, so Ctrl+Z straight after takes the link off and leaves the text.
+    made_link: Cell<Option<(i32, i32, i32)>>,
     changed: RefCell<Option<Rc<dyn Fn()>>>,
     formats: RefCell<Option<Told>>,
     _spelling: Option<spelling::Spelling>,
@@ -175,6 +178,7 @@ impl Body {
             typing_at: Cell::new(-1),
             refresh_queued: Cell::new(false),
             plain: Cell::new(false),
+            made_link: Cell::new(None),
             changed: RefCell::default(),
             formats: RefCell::default(),
             _spelling: spelling,
@@ -525,6 +529,7 @@ impl Body {
                 && !body.0.loading.get()
             {
                 let (first, last) = (start.line() as usize, end.line() as usize);
+                body.0.made_link.set(None);
                 body.keep_deleted(start, end);
                 body.0.table.borrow_mut().deleted(first, last);
                 body.0.dirty.borrow_mut().push(first);
@@ -610,6 +615,7 @@ impl Body {
             return;
         }
         let buffer = &inner.buffer;
+        inner.made_link.set(None);
         let end_offset = location.offset();
         let start_offset = end_offset - text.chars().count() as i32;
         let start = buffer.iter_at_offset(start_offset);
@@ -642,9 +648,9 @@ impl Body {
             let (start, end) = range();
             buffer.apply_tag_by_name(mark.tag(), &start, &end);
         }
-        if let Some(tag) = within_link {
+        if let Some(tag) = &within_link {
             let (start, end) = range();
-            buffer.apply_tag(&tag, &start, &end);
+            buffer.apply_tag(tag, &start, &end);
         }
         // Text put back where it was deleted (Undo) takes its marks and links again.
         let restored = {
@@ -652,6 +658,7 @@ impl Body {
             let found = deleted.iter().rposition(|gone| gone.offset == start_offset && gone.text == text);
             found.map(|at| deleted.remove(at))
         };
+        let was_restored = restored.is_some();
         if let Some(restored) = restored {
             for tag in Mark::ALL.iter().filter_map(|mark| table.lookup(mark.tag())).chain(link_tags.iter().cloned()) {
                 let (start, end) = range();
@@ -661,8 +668,70 @@ impl Body {
                 buffer.apply_tag(&tag, &buffer.iter_at_offset(start_offset + from), &buffer.iter_at_offset(start_offset + to));
             }
         }
+        if !was_restored && !inner.plain.get() && within_link.is_none() {
+            self.link_written(start_offset, end_offset, text);
+        }
         inner.typing_at.set(end_offset);
         self.queue_refresh(true);
+    }
+
+    /// Makes links of the addresses written, as Proton's composer makes them, by the reading's rules
+    /// (`cera_core::linkify`: `https:` and email addresses): an address typed, once a space or a line's end after it
+    /// finishes it (roosterjs's `autoLink`), and each address in text pasted (`linkifyPlainTextContent`). `text` went
+    /// in from `start` to `end`. Never over a link or a kept block; Ctrl+Z straight after a typed one takes it off
+    /// ([`Body::undo_link`]), and Link… edits or removes it as any link.
+    fn link_written(&self, start: i32, end: i32, text: &str) {
+        let buffer = &self.0.buffer;
+        let mut letters = text.chars();
+        let finished = matches!((letters.next(), letters.next()), (Some(c), None) if c.is_whitespace() || c == LINE_BREAK);
+        let (from, written) = if finished {
+            // The word before the space: back to the space, line or picture before it.
+            let word_end = buffer.iter_at_offset(start);
+            let mut word_start = word_end;
+            while word_start.backward_char() {
+                let c = word_start.char();
+                if c.is_whitespace() || c == LINE_BREAK || c == OBJECT {
+                    word_start.forward_char();
+                    break;
+                }
+            }
+            (word_start.offset(), buffer.slice(&word_start, &word_end, true).to_string())
+        } else if text.chars().nth(1).is_some() {
+            (start, text.to_owned())
+        } else {
+            return;
+        };
+        let mut guarded = self.link_tags();
+        guarded.extend(buffer.tag_table().lookup("kept"));
+        for found in cera_core::linkify::find(&written) {
+            let at = from + written[..found.range.start].chars().count() as i32;
+            let to = at + written[found.range.clone()].chars().count() as i32;
+            let (link_start, link_end) = (buffer.iter_at_offset(at), buffer.iter_at_offset(to));
+            if guarded.iter().any(|tag| touches(tag, &link_start, &link_end)) {
+                continue;
+            }
+            let tag = self.link_tag(&found.href);
+            buffer.apply_tag(&tag, &link_start, &link_end);
+            if finished {
+                self.0.made_link.set(Some((at, to, end)));
+            }
+        }
+    }
+
+    /// Ctrl+Z straight after an address typed became a link: the link comes off, the text stays, as in Proton's
+    /// composer. False when there is no such link, so the text's own undo goes on.
+    fn undo_link(&self) -> bool {
+        let Some((from, to, caret)) = self.0.made_link.take() else { return false };
+        let buffer = &self.0.buffer;
+        if buffer.has_selection() || buffer.iter_at_mark(&buffer.get_insert()).offset() != caret {
+            return false;
+        }
+        for tag in self.link_tags() {
+            buffer.remove_tag(&tag, &buffer.iter_at_offset(from), &buffer.iter_at_offset(to));
+        }
+        self.queue_refresh(true);
+        self.tell_formats();
+        true
     }
 
     /// The marks of the character before `offset` on its line; none at a line's start.
@@ -1082,6 +1151,7 @@ impl Body {
                 gdk::Key::Return | gdk::Key::KP_Enter if modifiers.is_empty() => body.leave_empty_item(),
                 gdk::Key::BackSpace if modifiers.is_empty() => body.outdent_at_start(),
                 gdk::Key::Tab if modifiers.is_empty() => body.indent_items(true),
+                _ if modifiers == gdk::ModifierType::CONTROL_MASK && key.to_lower() == gdk::Key::z => body.undo_link(),
                 gdk::Key::ISO_Left_Tab | gdk::Key::Tab if modifiers == gdk::ModifierType::SHIFT_MASK => body.indent_items(false),
                 _ => false,
             };
@@ -1134,6 +1204,12 @@ impl Body {
         self.queue_refresh(true);
         true
     }
+}
+
+/// Whether `tag` is on any of the text from `start` to `end`.
+fn touches(tag: &gtk::TextTag, start: &gtk::TextIter, end: &gtk::TextIter) -> bool {
+    let mut at = *start;
+    at.has_tag(tag) || (at.forward_to_tag_toggle(Some(tag)) && at < *end)
 }
 
 /// Whether the key `code` types `digit` at any of its levels: the digit row's key on any layout, the keypad's too.
@@ -1197,3 +1273,78 @@ glib::wrapper! {
 }
 
 use gtk::subclass::prelude::ObjectSubclassIsExt as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The text of each link in the body, with its address.
+    fn links(body: &Body) -> Vec<(String, String)> {
+        let buffer = &body.0.buffer;
+        let mut found: Vec<(String, String)> = Vec::new();
+        let mut last: Option<String> = None;
+        let mut iter = buffer.start_iter();
+        while !iter.is_end() {
+            let link = body.marks_at(&iter).1;
+            if let Some(address) = &link {
+                match found.last_mut() {
+                    Some((text, known)) if last.as_ref() == Some(known) => text.push(iter.char()),
+                    _ => found.push((iter.char().to_string(), address.clone())),
+                }
+            }
+            last = link;
+            iter.forward_char();
+        }
+        found
+    }
+
+    fn typed(body: &Body, text: &str) {
+        for letter in text.chars() {
+            body.0.buffer.insert_interactive_at_cursor(&letter.to_string(), true);
+        }
+    }
+
+    /// An address typed becomes a link once a space or a line's end finishes it, its full stop left out; `http:`, a
+    /// bare site name and a plain-text draft stay text; Ctrl+Z straight after takes the link off and keeps the text.
+    #[test]
+    fn a_typed_address_becomes_a_link_as_it_is_finished() {
+        crate::gtk_test::run("a_typed_address_becomes_a_link_as_it_is_finished", || {
+            let body = Body::new();
+            typed(&body, "See https://proton.me/mail");
+            assert!(links(&body).is_empty(), "not before it is finished");
+            typed(&body, ". Or http://old.example/ and example.com, or write to ann@proton.me\n");
+            assert_eq!(
+                links(&body),
+                [
+                    ("https://proton.me/mail".to_owned(), "https://proton.me/mail".to_owned()),
+                    ("ann@proton.me".to_owned(), "mailto:ann@proton.me".to_owned()),
+                ]
+            );
+            typed(&body, "and https://proton.me/x ");
+            assert_eq!(links(&body).len(), 3);
+            assert!(body.undo_link(), "Ctrl+Z straight after");
+            assert_eq!(links(&body).len(), 2, "the link came off");
+            assert!(body.0.buffer.text(&body.0.buffer.start_iter(), &body.0.buffer.end_iter(), true).ends_with("https://proton.me/x "));
+            assert!(!body.undo_link(), "only once: the text's own undo goes on");
+
+            let plain = Body::new();
+            plain.set_plain(true);
+            typed(&plain, "See https://proton.me/mail ");
+            assert!(links(&plain).is_empty(), "a plain-text draft stays plain text");
+        });
+    }
+
+    /// Text pasted has each of its addresses made a link; text typed within a link stays that link's.
+    #[test]
+    fn a_pasted_text_has_its_addresses_linked() {
+        crate::gtk_test::run("a_pasted_text_has_its_addresses_linked", || {
+            let body = Body::new();
+            body.0.buffer.insert_interactive_at_cursor("Links: https://a.example/1, (https://b.example/2) and ann@proton.me.", true);
+            assert_eq!(
+                links(&body).into_iter().map(|(_, address)| address).collect::<Vec<_>>(),
+                ["https://a.example/1", "https://b.example/2", "mailto:ann@proton.me"]
+            );
+            assert!(!body.undo_link(), "a paste is undone as text");
+        });
+    }
+}

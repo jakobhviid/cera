@@ -662,6 +662,7 @@ dependencies = [
  "core-event-loop",
  "futures",
  "hex",
+ "html5ever 0.26.0",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -671,6 +672,7 @@ dependencies = [
  "kuchikiki",
  "libc",
  "libsqlite3-sys",
+ "linkify",
  "mail-account-api",
  "mail-action-queue",
  "mail-api",
@@ -3507,6 +3509,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 1.0.109",
+]
+
+[[package]]
+name = "linkify"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92f9ae2f3d31697697311f016320fe984127e636b45cf5eb5c175b7eb103dadb"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

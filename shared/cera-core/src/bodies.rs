@@ -173,6 +173,15 @@ impl OpenAccount {
         if html_body && !own_background {
             body.body = crate::backgrounds::without_page_backgrounds(&body.body);
         }
+        // Addresses written out in the text made links, as Proton's web app makes them, before the transformer reads
+        // the body, so they are cleaned and judged as every link is (`linkify`). A plain-text body is made its page
+        // here and given to the transformer as HTML, in place of its own plain-text pass, which reads text as HTML.
+        if html_body {
+            body.body = crate::linkify::in_html(&body.body);
+        } else {
+            body.body = crate::linkify::plain_text_page(&body.body);
+            body.mime_type = mail_common::models::MessageMimeType::TextHtml;
+        }
         let light = showing.light && own_background;
         let options = TransformOpts {
             show_block_quote: showing.quote,

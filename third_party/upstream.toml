@@ -299,6 +299,32 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/linkify.rs"
+source = "webclients"
+how = "ported"
+# Addresses written in a body made links: https and email addresses only (no bare site names, no http: or ftp:),
+# linkify-it's suffixes with Proton's `cloud` and `team`, never in a, script, style, code, pre, textarea or noscript;
+# a plain-text body linked before it is a page. The matching is the `linkify` crate's, held to linkify-it's rules.
+paths = [
+    "packages/mail-renderer/src/helpers/transforms/transformRawLinks.ts",
+    "packages/mail-renderer/src/helpers/transforms/transforms.ts",
+    "packages/shared/lib/mail/linkifyInstance.ts",
+    "packages/shared/lib/mail/transformLinkify.ts",
+    "packages/shared/tests/mail/transformLinkify.spec.ts",
+]
+
+[[uses]]
+cera = "linux/cera/src/composer/body.rs"
+source = "webclients"
+how = "follows"
+# An address typed made a link once finished, and each address in pasted text, as the web composer makes them
+# (roosterjs's AutoFormatPlugin with autoLink, and the custom paste plugin's linkify), by the reading's rules.
+paths = [
+    "packages/mail-composer/src/components/editor/rooster/helpers/initRoosterEditorV9.ts",
+    "packages/mail-composer/src/components/editor/rooster/plugins/EditorCustomPastePlugin.ts",
+]
+
+[[uses]]
 cera = "shared/cera-calendar/src/layout.rs"
 source = "webclients"
 how = "ported"

@@ -49,6 +49,7 @@ pub mod invitations;
 pub mod keymap;
 pub mod keyring;
 pub mod links;
+pub mod linkify;
 pub mod locating;
 pub mod login;
 #[cfg(test)]

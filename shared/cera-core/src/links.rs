@@ -116,15 +116,28 @@ pub fn judge<'k>(href: &str, text: Option<&str>, known: impl IntoIterator<Item =
     whole_script_lookalike(&host).then_some(Warning::Deceptive { actual: shown_host })
 }
 
-/// What a link clicked asks before it opens, if anything: the reason found for it (`found`, from [`judge`] and the
-/// message), else, where the person chose to be asked always (`asking`), [`Warning::Asked`] for a web link. A
-/// `mailto:` link never asks: it opens Cera's own composer.
-pub fn asks(href: &str, found: Option<Warning>, asking: crate::preferences::AskLinks) -> Option<Warning> {
-    if found.is_some() {
-        return found;
+/// What a clicked link does ([`opening`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// It opens at once.
+    Open,
+    /// The window asks first, saying why.
+    Ask(Warning),
+    /// It is not opened: Cera cannot read its address, so it cannot say where it goes, nor check it. The window says
+    /// so, with Copy Link.
+    Refuse,
+}
+
+/// What a link clicked does: refused when its address cannot be read; else it asks with the reason found for it
+/// (`found`, from [`judge`] and the message), else, where the person chose to be asked always (`asking`), with
+/// [`Warning::Asked`] for a web link; else it opens. A `mailto:` link never asks: it opens Cera's own composer.
+pub fn opening(href: &str, found: Option<Warning>, asking: crate::preferences::AskLinks) -> Opening {
+    let Ok(url) = url::Url::parse(href.trim()) else { return Opening::Refuse };
+    if let Some(found) = found {
+        return Opening::Ask(found);
     }
-    let web = url::Url::parse(href.trim()).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
-    (asking == crate::preferences::AskLinks::Always && web).then_some(Warning::Asked)
+    let web = matches!(url.scheme(), "http" | "https");
+    if asking == crate::preferences::AskLinks::Always && web { Opening::Ask(Warning::Asked) } else { Opening::Open }
 }
 
 /// A domain as people read it: `xn--` labels in their own letters.
@@ -269,12 +282,24 @@ mod tests {
     fn asking_always_asks_before_every_web_link() {
         use crate::preferences::AskLinks;
         let reason = Warning::OtherApp { scheme: "tel".into() };
-        assert_eq!(asks("https://shop.dk/", None, AskLinks::OnlyWhenSuspicious), None);
-        assert_eq!(asks("https://shop.dk/", None, AskLinks::Always), Some(Warning::Asked));
-        assert_eq!(asks("tel:+45", Some(reason.clone()), AskLinks::Always), Some(reason.clone()));
-        assert_eq!(asks("tel:+45", Some(reason.clone()), AskLinks::OnlyWhenSuspicious), Some(reason));
-        assert_eq!(asks("mailto:ann@shop.dk", None, AskLinks::Always), None);
+        assert_eq!(opening("https://shop.dk/", None, AskLinks::OnlyWhenSuspicious), Opening::Open);
+        assert_eq!(opening("https://shop.dk/", None, AskLinks::Always), Opening::Ask(Warning::Asked));
+        assert_eq!(opening("tel:+45", Some(reason.clone()), AskLinks::Always), Opening::Ask(reason.clone()));
+        assert_eq!(opening("tel:+45", Some(reason.clone()), AskLinks::OnlyWhenSuspicious), Opening::Ask(reason));
+        assert_eq!(opening("mailto:ann@shop.dk", None, AskLinks::Always), Opening::Open);
         assert!(Warning::Asked.words().contains("chose"));
+    }
+
+    /// A link whose address cannot be read has no reason found for it (`judge` cannot read it either), and is never
+    /// opened silently: it is refused, whatever the setting.
+    #[test]
+    fn a_link_whose_address_cannot_be_read_is_refused() {
+        use crate::preferences::AskLinks;
+        for unreadable in ["", "not a link", "//shop.dk/x", "https://", "https://exa mple.com/", "https://[::1/"] {
+            assert_eq!(judge(unreadable, None, KNOWN), None, "{unreadable:?}");
+            assert_eq!(opening(unreadable, None, AskLinks::OnlyWhenSuspicious), Opening::Refuse, "{unreadable:?}");
+            assert_eq!(opening(unreadable, None, AskLinks::Always), Opening::Refuse, "{unreadable:?}");
+        }
     }
 
     #[test]
@@ -308,8 +333,8 @@ mod tests {
             judged("TEL:+4512345678", None),
             Some(Warning::OtherApp { scheme: "tel".into() })
         );
-        assert_eq!(asks("HTTPS://SHOP.DK/", None, AskLinks::Always), Some(Warning::Asked));
-        assert_eq!(asks("MAILTO:ann@shop.dk", None, AskLinks::Always), None);
+        assert_eq!(opening("HTTPS://SHOP.DK/", None, AskLinks::Always), Opening::Ask(Warning::Asked));
+        assert_eq!(opening("MAILTO:ann@shop.dk", None, AskLinks::Always), Opening::Open);
     }
 
     #[test]

@@ -30,6 +30,10 @@ base64 = "0.22"
 jiff = "0.2.18"
 # The SDK's HTML transformer pins these; the composer reads drafts with the same.
 kuchikiki = "=0.8.2"
+html5ever = "=0.26"
+# Written-out addresses in a body made links, as Proton's web app does with linkify-it (cera-core, "linkify.rs").
+# MIT or Apache-2.0; the version the SDK's workspace names.
+linkify = "0.11"
 # Reads third_party/upstream.toml; parsing only, as the lock already has it.
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 cera-calendar = { path = "shared/cera-calendar" }
