@@ -362,7 +362,11 @@ maintainer says; each with where it is and how it shows):
   exact match of another row, nor above what was learned for the text. So "unread" puts Mark as Unread first, while
   "unread count" typed in full, or Unread Count once chosen for "unread", still gives the setting. Before anything is
   typed nothing changes (the five most used of the thing in view first). `one_list::context_first` and DESIGN.md's
-  rule change together, with tests for these cases.
+  rule change together, with tests for these cases. Learning (`quickpick::Store::learned`: an entry picked at least twice for
+  the same text, and more than any other, goes first) stays above the bump and stays keyed by the text alone: a
+  learned action that does not apply where Go To is opened is simply not in the list, and ranking falls back to the
+  tiers. To watch, not build: one text wanted for two things in the same view (a message selected in the Inbox,
+  "unread" meaning Mark as Unread or Show Unread Only), where context-free learning picks one for both.
 - **No way to keep Cera light or dark whatever the system says.** Cera follows the desktop's style alone
   (maintainer, 2026-12-29). To build: Preferences, Appearance, **Style**, three choices shown as small previews of a
   window (Follow System, Light, Dark), as GNOME's own Settings and most apps show it; `adw::StyleManager`'s colour
