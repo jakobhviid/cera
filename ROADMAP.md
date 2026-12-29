@@ -289,6 +289,11 @@ maintainer says; each with where it is and how it shows):
   label's, an account's, a calendar's, an event's, a contact's and a group's, an attachment's, a person's token and
   popover, the tray's: frequent first, related actions grouped, destructive last in their own group. DESIGN.md's
   "One list, everywhere" and each window's menu rewritten to it; the table's tests to the new order.
+- **The message viewer's person popover may ask Proton for a picture** (`pictures::show` from the popover, found by
+  the loose-ends build, 2026-12-29), as the list does; Go To's rows and card now read only what is kept. To decide in
+  the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
+- **A website icons fill that panics stops that account's fills until a restart** (its `FILLING` entry is never
+  cleared; found by the loose-ends build, 2026-12-29). To fix: the entry cleared on every way out (a guard).
 - **A message is marked read as it is passed over.** Done (Settings frame): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays). To check with the viewer's timer (`conversation.rs` `mark_read`): that a message passed over within the
