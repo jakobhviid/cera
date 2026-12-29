@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use adw::prelude::*;
-use cera_core::goto::{Creates, Note, Row, creation, search_row};
+use cera_core::goto::{Creates, Note, Row, RowKind, creation, search_row};
 use gtk::{gdk, gio, glib};
 use quickpick::{Candidate, FileStore, Hit, Query, Ranker};
 
@@ -527,8 +527,17 @@ impl GoTo {
         let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
         // Shows the top level: its words, its header, and the back button below the first.
         let dress = {
-            let (levels, entry, shell, back, header, name, address, slot) =
-                (Rc::clone(&levels), entry.clone(), shell.clone(), back.clone(), header.clone(), name.clone(), address.clone(), slot.clone());
+            let (levels, entry, shell, back, header, name, address, slot, scrolled) = (
+                Rc::clone(&levels),
+                entry.clone(),
+                shell.clone(),
+                back.clone(),
+                header.clone(),
+                name.clone(),
+                address.clone(),
+                slot.clone(),
+                list.widget().clone(),
+            );
             move || {
                 let levels = levels.borrow();
                 let Some(open) = levels.last() else { return };
@@ -544,6 +553,13 @@ impl GoTo {
                 name.set_visible(card.is_none());
                 if let Some(card) = &card {
                     slot.append(card);
+                }
+                // A level with a person's card shows the card and every one of its rows: the dialog grows to hold
+                // them (its 440 is the least it takes), so no action hides below the fold. Kept while typing filters
+                // the rows, so the dialog holds still.
+                scrolled.set_min_content_height(-1);
+                if card.is_some() {
+                    scrolled.set_min_content_height(list_height(&open.rows("")));
                 }
                 match &open.level.header {
                     Some((who, what)) => {
@@ -793,54 +809,104 @@ fn show_note(label: &gtk::Label, note: Option<&Note>) {
     label.set_visible(true);
 }
 
-/// A row: the title (with its second line under it), then dimly its kind and its key, and GNOME's go-next arrow where
-/// Enter opens a list in the same place (rule 2's "›", as GNOME reads it).
+/// A row's widgets, as [`factory`] binds them: a person's picture, the title over its second line (a person's work, then
+/// the detail), the note, the kind, the key and the go-next arrow.
+fn row_box() -> gtk::Box {
+    // A person's picture: their card's photo, else their initials (`crate::one_list::row_facts`).
+    let picture = crate::pictures::avatar(ROW_PICTURE, crate::pictures::Ground::List);
+    picture.set_visible(false);
+    let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    // A person's work, before the address, given up first where the line is short.
+    let work = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(28).visible(false).build();
+    work.add_css_class("dimmed");
+    work.add_css_class("caption");
+    let detail = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    detail.add_css_class("dimmed");
+    detail.add_css_class("caption");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    line.append(&work);
+    line.append(&detail);
+    let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
+    texts.append(&title);
+    texts.append(&line);
+    // What else Enter does ("new in Work"), or why it does nothing, the accounts named in the words; cut in
+    // the middle, since a long address would otherwise hide the words that matter at its end ("folder limit").
+    let note = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(36).build();
+    note.add_css_class("dimmed");
+    note.add_css_class("caption");
+    let kind = gtk::Label::new(None);
+    kind.add_css_class("dimmed");
+    kind.add_css_class("caption");
+    let key = gtk::Label::new(None);
+    key.add_css_class("dimmed");
+    key.add_css_class("caption");
+    // GNOME's own mark for a page pushed in place (rule 2, as GNOME reads it).
+    let opens = gtk::Image::from_icon_name("go-next-symbolic");
+    opens.add_css_class("dimmed");
+    let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+    row.append(&picture);
+    row.append(&texts);
+    row.append(&note);
+    row.append(&kind);
+    row.append(&key);
+    row.append(&opens);
+    row
+}
+
+/// How tall the list must be to show `rows` whole, without scrolling: each row as [`row_box`] draws it, on Adwaita's
+/// `.navigation-sidebar` rows (at least 36 high, 2 apart) and the list's own padding (6 above, 4 below).
+fn list_height(rows: &[Shown]) -> i32 {
+    let probe = row_box();
+    let title = probe.first_child().and_then(|picture| picture.next_sibling()).and_then(|texts| texts.first_child()).and_downcast::<gtk::Label>();
+    let line = title.as_ref().and_then(|title| title.next_sibling());
+    let detail = line.as_ref().and_then(gtk::Widget::last_child).and_downcast::<gtk::Label>();
+    let (Some(title), Some(line), Some(detail)) = (title, line, detail) else { return -1 };
+    title.set_label("Ag");
+    detail.set_label("Ag");
+    let mut height = 6 + 4;
+    for shown in rows {
+        let two_lines = shown.row.detail.is_some() || shown.row.kind == RowKind::Person;
+        line.set_visible(two_lines);
+        probe.first_child().inspect(|picture| picture.set_visible(shown.row.kind == RowKind::Person));
+        height += probe.measure(gtk::Orientation::Vertical, -1).1.max(36) + 2;
+    }
+    height
+}
+
+/// The size of a person row's picture.
+const ROW_PICTURE: i32 = 32;
+
+/// A row: a person's picture, the title (with its second line under it: for a person their work, then the address),
+/// then dimly its kind and its key, and GNOME's go-next arrow where Enter opens a list in the same place (rule 2's "›",
+/// as GNOME reads it).
 fn factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let detail = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        detail.add_css_class("dimmed");
-        detail.add_css_class("caption");
-        let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
-        texts.append(&title);
-        texts.append(&detail);
-        // What else Enter does ("new in Work"), or why it does nothing, the accounts named in the words; cut in
-        // the middle, since a long address would otherwise hide the words that matter at its end ("folder limit").
-        let note = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(36).build();
-        note.add_css_class("dimmed");
-        note.add_css_class("caption");
-        let kind = gtk::Label::new(None);
-        kind.add_css_class("dimmed");
-        kind.add_css_class("caption");
-        let key = gtk::Label::new(None);
-        key.add_css_class("dimmed");
-        key.add_css_class("caption");
-        // GNOME's own mark for a page pushed in place (rule 2, as GNOME reads it).
-        let opens = gtk::Image::from_icon_name("go-next-symbolic");
-        opens.add_css_class("dimmed");
-        let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-        row.append(&texts);
-        row.append(&note);
-        row.append(&kind);
-        row.append(&key);
-        row.append(&opens);
+        let row = row_box();
         item.set_child(Some(&row));
     });
     factory.connect_bind(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(object), Some(child)) = (item.item().and_downcast::<glib::BoxedAnyObject>(), item.child()) else { return };
         let shown = object.borrow::<Shown>().clone();
-        let texts = child.first_child();
+        let picture = child.first_child().and_downcast::<gtk::Overlay>();
+        let texts = picture.as_ref().and_then(|picture| picture.next_sibling());
         let title = texts.as_ref().and_then(gtk::Widget::first_child).and_downcast::<gtk::Label>();
-        let detail = title.as_ref().and_then(|title| title.next_sibling()).and_downcast::<gtk::Label>();
+        let line = title.as_ref().and_then(|title| title.next_sibling()).and_downcast::<gtk::Box>();
+        let work = line.as_ref().and_then(|line| line.first_child()).and_downcast::<gtk::Label>();
+        let detail = work.as_ref().and_then(|work| work.next_sibling()).and_downcast::<gtk::Label>();
         let note = texts.as_ref().and_then(gtk::Widget::next_sibling).and_downcast::<gtk::Label>();
         let kind = note.as_ref().and_then(|note| note.next_sibling()).and_downcast::<gtk::Label>();
         let key = kind.as_ref().and_then(|kind| kind.next_sibling()).and_downcast::<gtk::Label>();
         let opens = key.as_ref().and_then(|key| key.next_sibling()).and_downcast::<gtk::Image>();
-        let (Some(title), Some(detail), Some(note), Some(kind), Some(key), Some(opens)) = (title, detail, note, kind, key, opens) else { return };
+        let (Some(picture), Some(title), Some(line), Some(work), Some(detail), Some(note), Some(kind), Some(key), Some(opens)) =
+            (picture, title, line, work, detail, note, kind, key, opens)
+        else {
+            return;
+        };
         let row = &shown.row;
+        let person = row.kind == RowKind::Person;
         show_note(&note, row.note.as_ref());
         // A held row is drawn dimmed: Enter does nothing there (rule 10's dimmed row, saying why).
         if let Some(texts) = &texts {
@@ -849,6 +915,10 @@ fn factory() -> gtk::SignalListItemFactory {
         title.set_label(&row.title);
         detail.set_label(row.detail.as_deref().unwrap_or_default());
         detail.set_visible(row.detail.is_some());
+        // A person's row keeps its second line, so their work coming in never changes its height (rule 7).
+        line.set_visible(row.detail.is_some() || person);
+        work.set_visible(false);
+        picture.set_visible(person);
         kind.set_label(shown.kind);
         let shortcut = row.key.as_deref().and_then(gtk::accelerator_parse).map(|(key, mods)| gtk::accelerator_get_label(key, mods));
         key.set_label(shortcut.as_deref().unwrap_or_default());
@@ -864,6 +934,26 @@ fn factory() -> gtk::SignalListItemFactory {
             spoken = format!("{spoken}, {found}");
         }
         child.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+        // A person's picture and work, from the store as the row shows: the initials at once, the photo and the work
+        // put in while the row still shows this person (rows are reused as the list scrolls).
+        child.set_widget_name(&row.id);
+        if person {
+            crate::pictures::initials(&picture, &row.title);
+            let (child, id) = (child.downgrade(), row.id.clone());
+            crate::one_list::row_facts(row, move |facts| {
+                let Some(child) = child.upgrade().filter(|child| child.widget_name() == id) else { return };
+                if let Some(photo) = &facts.photo
+                    && let Some(avatar) = picture.child().and_downcast::<adw::Avatar>()
+                {
+                    avatar.set_custom_image(Some(photo));
+                }
+                if let Some(said) = &facts.work {
+                    work.set_label(&format!("{said} · "));
+                    work.set_visible(true);
+                    child.update_property(&[gtk::accessible::Property::Label(&format!("{spoken}, {said}"))]);
+                }
+            });
+        }
     });
     factory
 }
@@ -912,5 +1002,23 @@ mod tests {
         // Without anything in view, the list is as it always was.
         let plain = Open::new(level(vec![Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"), Row::new("cmd:reply", RowKind::Command, "Reply")], crate::one_list::BEFORE));
         assert_eq!(ids(&plain.rows("")), ["place:inbox", "cmd:reply"]);
+    }
+
+    /// A level with a person's card asks for room for all its rows: each at least Adwaita's 36 high and 2 apart, a
+    /// person's row (its picture and its second line) no shorter than a command's.
+    #[test]
+    fn a_card_level_makes_room_for_every_row() {
+        crate::gtk_test::run("a_card_level_makes_room_for_every_row", || {
+            let shown = |rows: Vec<Row>| rows.into_iter().map(Shown::of).collect::<Vec<_>>();
+            let actions = shown(cera_core::one_list::person_actions(cera_core::one_list::PersonFacts { has_address: true, in_contacts: true, events: 2 }));
+            assert_eq!(actions.len(), 7);
+            assert_eq!(list_height(&[]), 10, "the list's own padding");
+            let seven = list_height(&actions);
+            assert!(seven >= 10 + 7 * 38, "{seven}");
+            assert!(seven < list_height(&shown(vec![Row::new("x", RowKind::Command, "X"); 8])), "one more row, more room");
+            let command = list_height(&shown(vec![Row::new("cmd:x", RowKind::Command, "X")]));
+            let person = list_height(&shown(vec![cera_core::one_list::person_row("Anna Berg", Some("anna@example.org"), None, None)]));
+            assert!(person >= command && person >= 10 + 32 + 12 + 2, "{person} against {command}");
+        });
     }
 }

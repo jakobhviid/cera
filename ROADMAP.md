@@ -304,16 +304,6 @@ maintainer says; each with where it is and how it shows):
   switcher of three, **Standard, Light, Dark**: Standard as Cera judges the body today, Light on a white page, Dark on
   the window; per message, remembered per sender, with Preferences, Mail choosing what Standard is for all.
   SETTLED (maintainer, 2026-12-29).
-- **Go To's person rows say too little to tell similar names apart.** A person in Go To's list is a name (and
-  address); with many similar names the person cannot see which one it is (maintainer, 2026-12-29). To show, from
-  the store with no request: the picture (contact photo, else the sender's picture, else initials), the job title
-  and organisation under the name, and the address the row is for; the same facts as the person card, in one or two
-  lines, within Go To's rules. The added lines never change the keyboard: the same rows, the same Enter, no new stop.
-  To consider for the other kinds by the same test (does the extra line tell two similar rows apart?): an event
-  (its time, calendar colour and place), a message (its sender's picture, date and account), a contact group (how
-  many), a calendar (its owner when shared), a folder or label with the same name in two accounts (the account),
-  an attachment (its size and type), a link (its site). Only where two rows can look alike. SETTLED (maintainer,
-  2026-12-29).
 - **Opening a draft shows a page with Open Draft, not the draft.** A row in Drafts shows a pencil, the subject and
   Open Draft in the reading pane (DESIGN.md, the composer: "A row of Drafts shows the draft with Open Draft in the
   reading pane"; maintainer's screenshot, 2026-12-29). To fix: the reading pane shows the draft in the composer's view
@@ -351,9 +341,14 @@ maintainer says; each with where it is and how it shows):
   scheme on GNOME, the app's appearance on the Mac. Kept with the preferences, applied to every window at once and
   at start before the first window shows. A message's Standard background follows the style chosen. Flatpak impact:
   none.
-- **The person card in Go To shows only part of its actions.** Go To's dialog is 440 points tall, so under the card's
-  64-point picture about four and a half of the seven actions show before scrolling (the person-card build,
-  2026-12-29). To fix: a smaller picture in Go To's card (48), or the dialog's height following its content.
+- **Two calendars of one name in one account look alike in Go To.** One's own "Family" and a "Family" shared by
+  someone else give the same rows ("Hide Family", "Calendar Settings for Family"), each saying only the account
+  (`cera_core::goto::calendar_rows`, `CalendarPlace::whose`). To fix: the owner on the second line where two
+  calendars of one account share a name ("Shared by Anna Berg"), from what the store holds of the calendar's owner.
+- **Go To's person rows show a contact's photo but not a sender's picture.** A sender who is no contact shows their
+  initials in Go To, where the list shows their logo or picture: `pictures::show` asks the core, which may ask Proton
+  (a logo, the daily check of a domain), and a row in Go To must ask nothing. To build with the pictures' owner: a
+  read of what `pictures.rs` already holds, with no question, for Go To's rows.
 
 ### The found work in waves (planned 2026-12-29)
 

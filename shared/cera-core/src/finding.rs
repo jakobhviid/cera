@@ -430,6 +430,8 @@ pub struct Suggested {
     /// the rows appended later.
     names: Arc<CardNames>,
     user_ids: Vec<String>,
+    /// The time zone a message's day is said in (UTC before any is given).
+    zone: Option<jiff::tz::TimeZone>,
 }
 
 impl Suggested {
@@ -444,10 +446,11 @@ impl Suggested {
             }) || self.remotes.iter().any(|(at, remote)| *at == account && candidate.remote.as_ref() == Some(remote))
         };
         let user_id = self.user_ids.get(account).map(String::as_str);
+        let zone = self.zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
         let late: Vec<(Row, Pick)> = found
             .iter()
             .filter(|candidate| !shown(candidate))
-            .map(|candidate| message_row(account, candidate, name, &self.names, user_id))
+            .map(|candidate| message_row(account, candidate, name, &self.names, user_id, &zone))
             .collect();
         self.rows.extend(late.iter().cloned());
         late
@@ -463,16 +466,15 @@ impl Suggested {
 }
 
 /// The row for message `found` of account `account` (`user_id`): its subject, who sent it (by the card's name where
-/// their address is on one of `names`' cards; and, with several accounts, whose it is) under it.
-fn message_row(account: usize, found: &Found, name: Option<&str>, names: &CardNames, user_id: Option<&str>) -> (Row, Pick) {
+/// their address is on one of `names`' cards), its day in `zone` (so two of one subject from one sender, a receipt or a
+/// newsletter, are told apart: DESIGN.md, "One list, everywhere"), and with several accounts whose it is, under it.
+fn message_row(account: usize, found: &Found, name: Option<&str>, names: &CardNames, user_id: Option<&str>, zone: &jiff::tz::TimeZone) -> (Row, Pick) {
     let row = &found.row;
     let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
     let sender = names.senders(user_id, row);
     let sender = if sender.is_empty() { row.from.clone() } else { sender };
-    let detail = match name {
-        Some(name) => format!("{sender} · {name}"),
-        None => sender,
-    };
+    let day = i64::try_from(row.time).ok().and_then(|time| jiff::Timestamp::from_second(time).ok()).map(|at| at.to_zoned(zone.clone()).strftime("%-d %b %Y").to_string());
+    let detail = [Some(sender), day, name.map(str::to_owned)].into_iter().flatten().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
     let (id, pick) = match (&found.remote, row.id) {
         (Some(remote), 0) => {
             (format!("remote:{account}:{remote}"), Pick::Remote { account, remote: remote.clone(), row: row.clone() })
@@ -561,6 +563,7 @@ pub fn suggestions(query: &Query, sources: &Sources<'_>, now: &Zoned) -> Suggest
     let mut suggested = Suggested {
         names: Arc::clone(sources.names),
         user_ids: sources.accounts.iter().map(|(user_id, _)| user_id.clone()).collect(),
+        zone: Some(now.time_zone().clone()),
         ..Suggested::default()
     };
     if query.is_empty() {
@@ -610,7 +613,7 @@ pub fn suggestions(query: &Query, sources: &Sources<'_>, now: &Zoned) -> Suggest
     for (_, _, account, found) in matched.into_iter().take(MESSAGES_SHOWN) {
         let name = several.then(|| sources.accounts[account].1.as_str());
         let user_id = sources.accounts.get(account).map(|(user_id, _)| user_id.as_str());
-        suggested.rows.push(message_row(account, found, name, sources.names, user_id));
+        suggested.rows.push(message_row(account, found, name, sources.names, user_id, now.time_zone()));
         suggested.note_remote(account, found.remote.as_ref());
     }
     suggested
@@ -1173,8 +1176,9 @@ mod tests {
         assert_eq!(suggested.rows[0].0.detail.as_deref(), Some("From: Anna Berg · in All Mailboxes"));
         let with_files = narrowed.with(Token::Attachments);
         assert_eq!(titles(&suggestions(&with_files, &sources, &now()))[1..], ["Budget for 2027"]);
-        // With two accounts, a message says whose it is.
-        assert_eq!(suggestions(&with_files, &sources, &now()).rows[1].0.detail.as_deref(), Some("Anna Berg · Work"));
+        // A message says its day, so two of one subject from one sender are told apart, and with two accounts whose
+        // it is.
+        assert_eq!(suggestions(&with_files, &sources, &now()).rows[1].0.detail.as_deref(), Some("Anna Berg · 26 Dec 2026 · Work"));
     }
 
     #[test]

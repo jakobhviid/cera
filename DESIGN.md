@@ -2120,7 +2120,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    opens another window acts from the event's account and closes the event's popover too.
    **The person card (maintainer, 2026-12-29; built on GNOME the same day):** the popover's top is a card, the same
    on a message's head (sender and recipients), an attendee, the organiser, a composer's or an event form's token,
-   and Go To's person level (in place of its two lines of name and address): a large picture (64 points; the list's
+   and Go To's person level (in place of its two lines of name and address; there Go To's dialog grows to hold the
+   card and every one of the person's actions, its 440 points the least it takes, and keeps that height while typing
+   filters them, so no action waits below the fold: a 48-point picture would have saved too little, 2026-12-29): a large picture (64 points; the list's
    picture by the list's rules, "Sender pictures", from the message the name sits on or else the newest from the
    address, so the same cache and no new question; with no message held, the contact's own photo; else initials),
    the name in full (the card's, "A person's name"; wrapped, never cut), the job title and the organisation (with its
@@ -2942,7 +2944,15 @@ the same in the Mail window, a viewer, the Calendar and the Contacts window. Eve
 the same order: the places ("Go to Inbox", the Mail window's), everyone known (every contact of every open account,
 one row per address, then the senders of the mail on this computer who are none), the events found, the calendars,
 the window's own commands, the app's commands (New Message, New Event, New Contact, Go to Mail, Go to Calendar, Go to
-Contacts, Preferences…, the same titles and order everywhere) and the settings; the search row last. A thing's
+Contacts, Preferences…, the same titles and order everywhere) and the settings; the search row last. **A person's
+row tells two of one name apart** (maintainer, 2026-12-29): a small picture (32 points: their card's photo, else
+their initials; a sender's picture by the list's rules is left to the list and the card, since one not drawn yet may
+ask Proton), the name, and under it their work from their card (job title · organisation) before the address the
+row is for and the account; read from the store as the row shows, never asked of Proton, the second line there from
+the start so nothing moves as it fills (rule 7). The keyboard is the same: the same rows, the same Enter, no new
+stop. The other kinds say what tells two alike apart: an event its time and calendar, a message found its sender, its
+day and its account (two receipts from one sender), a place its account when several are open (Proton's names are
+unique within an account), a link its site and, where two go to one site, its path. A thing's
 actions are one list wherever it is met: a person's (rule 3) the same from Mail, Calendar, Contacts, a message's
 sender, an event's attendee and the person popover; an event's the same from every window and the tray; a message's
 in one order (Open in New Window; Reply, Reply All, Forward, Forward as Attachment; Mark as Read or Unread, Star;

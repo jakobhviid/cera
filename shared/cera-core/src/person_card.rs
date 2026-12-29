@@ -14,6 +14,18 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, MessageRow, sdk};
 use crate::senders::authenticated;
 
+/// A contact card's job title: its first that says something.
+pub fn title_of(card: &crate::contacts::ContactCard) -> Option<String> {
+    card.titles.iter().map(|title| title.trim()).find(|title| !title.is_empty()).map(str::to_owned)
+}
+
+/// A contact card's organisation, with its department after a comma: its first that has a name.
+pub fn organization_of(card: &crate::contacts::ContactCard) -> Option<String> {
+    card.organizations.iter().find(|org| !org.name.trim().is_empty()).map(|org| {
+        if org.department.trim().is_empty() { org.name.trim().to_owned() } else { format!("{}, {}", org.name.trim(), org.department.trim()) }
+    })
+}
+
 /// What a card shows about an address beyond its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PersonCard {
@@ -55,10 +67,8 @@ impl OpenAccount {
         if let Some(contact) = contact {
             card.contact = Some(contact.id);
             if let Some(read) = self.stored_contact(contact.id).await? {
-                card.title = read.card.titles.iter().map(|title| title.trim()).find(|title| !title.is_empty()).map(str::to_owned);
-                card.organization = read.card.organizations.iter().find(|org| !org.name.trim().is_empty()).map(|org| {
-                    if org.department.trim().is_empty() { org.name.trim().to_owned() } else { format!("{}, {}", org.name.trim(), org.department.trim()) }
-                });
+                card.title = title_of(&read.card);
+                card.organization = organization_of(&read.card);
             }
             // The contact's address record says whether it is a Proton address, even where its card has no keys.
             let tether = self.context().user_stash().connection();

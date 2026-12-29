@@ -43,8 +43,28 @@ impl Known {
     }
 }
 
+/// What a person's row adds from the store as it shows (DESIGN.md, "One list, everywhere": the person rows): their work
+/// from their card, and the card's photo. A sender who is no contact has neither: their row shows their initials.
+#[derive(Clone, Default)]
+pub struct RowFacts {
+    /// "Designer · Acme, Sales" (`cera_core::one_list::person_work`).
+    pub work: Option<String>,
+    pub photo: Option<gdk::Texture>,
+}
+
+/// A row waiting for its facts.
+type Waiting = Box<dyn FnOnce(&RowFacts)>;
+
+/// A contact's row facts: being read, with the rows waiting for them, or read.
+enum Facts {
+    Reading(Vec<Waiting>),
+    Read(RowFacts),
+}
+
 thread_local! {
     static PEOPLE: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+    /// Each contact's row facts, by its card, read once while the people read last hold (`refresh` forgets them).
+    static FACTS: RefCell<std::collections::HashMap<String, Facts>> = RefCell::default();
     /// The accounts open as last read, whose stores a person level's card reads (`crate::person_card`).
     static ACCOUNTS: RefCell<Vec<Arc<OpenAccount>>> = const { RefCell::new(Vec::new()) };
 }
@@ -86,6 +106,8 @@ pub fn refresh(accounts: Vec<(cera_core::core::Account, Arc<OpenAccount>)>, then
         },
         move |people: Vec<Known>| {
             PEOPLE.with(|kept| kept.replace(people.clone()));
+            // A card changed since is read again as its row next shows.
+            FACTS.with(|facts| facts.borrow_mut().retain(|_, facts| matches!(facts, Facts::Reading(_))));
             then(&people);
         },
     );
@@ -119,6 +141,53 @@ pub fn people_rows() -> Vec<Row> {
             .map(|known| one_list::person_row(&known.name, known.address.as_deref(), known.card.as_deref(), known.whose.as_deref()))
             .collect()
     })
+}
+
+/// What `row`, a person's, adds from the store: `put` is told at once where it was read, else once it is. Read from
+/// the contact's card in the store, decrypted on this computer, never asked of Proton (rule 7 and "Never more requests
+/// than the person's own use"): the sender's picture, which may ask Proton for a logo, is left to the list and the
+/// card. Nothing for a sender who is no contact, or a row of no one known.
+pub fn row_facts(row: &Row, put: impl FnOnce(&RowFacts) + 'static) {
+    let Some(card) = known_of(row).and_then(|known| known.card) else { return };
+    // The card's key is the account's user ID, a slash, and the contact's local ID; a user ID may hold a slash.
+    let Some((user_id, id)) = card.rsplit_once('/').and_then(|(user_id, id)| Some((user_id.to_owned(), id.parse::<u64>().ok()?))) else { return };
+    let Some(account) = ACCOUNTS.with(|kept| kept.borrow().iter().find(|open| open.user_id == user_id).cloned()) else { return };
+    let read = FACTS.with(|facts| match facts.borrow_mut().entry(card.clone()) {
+        std::collections::hash_map::Entry::Occupied(mut found) => match found.get_mut() {
+            Facts::Read(facts) => Err(Some((facts.clone(), put))),
+            Facts::Reading(waiting) => {
+                waiting.push(Box::new(put));
+                Err(None)
+            }
+        },
+        std::collections::hash_map::Entry::Vacant(empty) => {
+            empty.insert(Facts::Reading(vec![Box::new(put)]));
+            Ok(())
+        }
+    });
+    match read {
+        Err(Some((facts, put))) => put(&facts),
+        Err(None) => {}
+        Ok(()) => crate::tasks::run(
+            async move {
+                let read = account.stored_contact(id).await.ok().flatten();
+                let work = read.as_ref().and_then(|read| {
+                    one_list::person_work(cera_core::person_card::title_of(&read.card).as_deref(), cera_core::person_card::organization_of(&read.card).as_deref())
+                });
+                (work, read.and_then(|read| read.picture))
+            },
+            move |(work, bytes): (Option<String>, Option<Vec<u8>>)| {
+                let facts = RowFacts { work, photo: bytes.as_deref().and_then(crate::pictures::texture_of) };
+                let waiting = FACTS.with(|kept| match kept.borrow_mut().insert(card, Facts::Read(facts.clone())) {
+                    Some(Facts::Reading(waiting)) => waiting,
+                    _ => Vec::new(),
+                });
+                for put in waiting {
+                    put(&facts);
+                }
+            },
+        ),
+    }
 }
 
 /// Whether `address` is a contact's, as last read.

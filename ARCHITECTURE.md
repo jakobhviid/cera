@@ -726,7 +726,10 @@ opened, a week never fetched) pretends to work.
   was learned for the text first, then the coarse tier (two steps of `quickpick::Tier::rank`), the thing in view's
   rows one coarse tier better but never into the exact tier, and first within their tier, so `quickpick` stays as
   copied from Vox Nubis. A test holds the aliases to it: none is the first words of another row's title in the same
-  list, but for a setting's or a destructive row's. A person row is one per address
+  list, but for a setting's or a destructive row's. A person's row adds, as it shows, what their contact card in the
+  store says (`linux/cera/src/one_list.rs`, `row_facts`: `stored_contact`, decrypted here, never fetched, kept until
+  the people are read again): their work (`one_list::person_work`) and the card's photo; a sender's picture is not
+  asked for there, since its look-up may ask Proton. A person row is one per address
   (`person:` and the address, so what is learned carries between windows), a card without one `contact:` and its key.
   The windows gather their parts (GNOME: `linux/cera/src/one_list.rs`, everyone known read from the store as Go To
   opens, never from Proton; the events the Calendar read) and the popovers, menus and buttons take their rows and

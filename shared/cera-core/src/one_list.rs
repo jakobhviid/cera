@@ -64,6 +64,14 @@ pub fn person_row(name: &str, address: Option<&str>, card: Option<&str>, whose: 
     Row::new(id, RowKind::Person, title).detail(detail).aliases(address.map(str::to_owned)).opens()
 }
 
+/// What a person's row says of their work, before the address on its second line, so two people of the same name are
+/// told apart (maintainer, 2026-12-29): the job title and the organisation from their card, "Designer · Acme, Sales";
+/// none where the card has neither. The same facts as the person card's, in one line.
+pub fn person_work(title: Option<&str>, organization: Option<&str>) -> Option<String> {
+    let said: Vec<&str> = [title, organization].into_iter().flatten().map(str::trim).filter(|text| !text.is_empty()).collect();
+    (!said.is_empty()).then(|| said.join(" · "))
+}
+
 /// The address of a `person:` row's ID.
 pub fn person_address(id: &str) -> Option<&str> {
     id.strip_prefix("person:").filter(|address| !address.is_empty())
@@ -691,6 +699,14 @@ mod tests {
         let keyed_rows = keyed(person_actions(contact), Here::Contacts, Platform::Linux);
         assert_eq!(keyed_rows.iter().find(|row| row.id == "act:edit-contact").and_then(|row| row.key.as_deref()), Some("<Control>l"));
         assert_eq!(titles(&keyed_rows), titles(&person_actions(contact)));
+    }
+
+    #[test]
+    fn a_person_row_says_their_work_from_their_card() {
+        assert_eq!(person_work(Some("Designer"), Some("Acme, Sales")).as_deref(), Some("Designer · Acme, Sales"));
+        assert_eq!(person_work(None, Some(" Acme ")).as_deref(), Some("Acme"));
+        assert_eq!(person_work(Some("Designer"), Some("  ")).as_deref(), Some("Designer"));
+        assert_eq!(person_work(None, None), None);
     }
 
     #[test]
