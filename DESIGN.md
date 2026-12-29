@@ -122,7 +122,7 @@ maintainer.
   the Mac it is the icon in the Dock and the app switcher while Cera runs. **Built on GNOME (2026-12-29):**
   Preferences, Appearance, App Icon holds **App Icon in the Light Style** and **App Icon in the Dark Style**, each
   Ivory, Ink or Red, drawn beside its name in the wax and frame chosen and the one chosen drawn before the row for
-  Mail, Calendar and Contacts; **Seal Wax** (Red, Violet); and **Frame** (Letter, Page and Card; Rounded Square). A
+  Mail, Calendar and Contacts; **Seal Wax** (Red, Violet); and **Frame** (Own Shapes, GNOME's objects; Rounded Square). A
   choice is kept at once, with no Apply: the windows', About's and the sign-in page's icon turn at once, the three
   launcher entries are written at once, and the dash and the app grid show it when Cera starts again (KDE Plasma's
   panel at once). The icon follows the desktop's style: the look of the style now is the one named, and it is named

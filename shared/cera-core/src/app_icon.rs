@@ -100,7 +100,7 @@ impl Frame {
 
     pub fn title(self) -> &'static str {
         match self {
-            Frame::Object => "Letter, Page and Card",
+            Frame::Object => "Own Shapes",
             Frame::Rounded => "Rounded Square",
         }
     }

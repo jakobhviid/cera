@@ -518,7 +518,7 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::SealWax, Page::Appearance, APP_ICON, "Seal Wax", Owner::Cera)
     },
     SettingRow {
-        meaning: "GNOME's way, a letter, a page and a card each with its own shape, or the Mac's, all three in a rounded square",
+        meaning: "A letter, a page and a card in shapes of their own, or all three in the Mac's rounded square",
         keywords: "shape, rounded square, squircle",
         platforms: LINUX,
         unsandboxed_only: true,
