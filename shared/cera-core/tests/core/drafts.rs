@@ -361,7 +361,11 @@ async fn a_sent_message_moved_to_trash_leaves_sent_and_undo_puts_it_back() {
     let kinds = |kept: Vec<cera_core::actions::Kept>| kept.into_iter().map(|kept| kept.kind).collect::<Vec<_>>();
     assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Sent]);
 
-    let before = fake.server().received_requests().await.expect("recorded").len();
+    // The list's own prefetch of the message (the SDK's action queue, after `messages`) is no part of the move: it is
+    // waited for, and the SDK's background work let settle, before the move's requests are counted. Under load it
+    // came after `before` and was counted as the move's (a gate, 2026-12-29).
+    fake.waits_for("the listing's prefetch", crate::files::body_fetched).await;
+    let before = fake.settled_count().await;
     let mut moved = account.act(Act::MoveTo(trash), &[local]).await.expect("moved");
     let back = moved.take_back().expect("a move can be taken back");
     moved.done(WAIT).await.expect("Proton has it");
