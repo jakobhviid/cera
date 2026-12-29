@@ -267,6 +267,20 @@ maintainer says; each with where it is and how it shows):
      window. A choice in Preferences, Appearance, **Colours: Soft, Vivid**: Vivid fills an event with its
      calendar's colour and sets its text white or black, whichever reads (the check mark's rule already there), in
      both styles; labels' chips and the sidebar's dots follow. Every text still meets WCAG AA on its fill.
+- **One message of a conversation cannot be moved to Trash, only the whole conversation** (maintainer's report,
+  2026-12-29). A message's own "…" menu holds the message tools (Show Headers, Show Original, Save as File…,
+  Print…; DESIGN.md, "A message's own tools"), and the keys, the conversation's menu and Go To act on the
+  conversation. Proton's web app offers Move to Trash (and Archive, Move to…, Label As…, Mark as Unread) on each
+  message of a conversation, as Gmail's "Delete this message" does. To build: a message's "…" menu gains that
+  message's own actions, in the one order, acting on it alone (Move to Trash with Undo, as for a conversation); the
+  conversation stays when other messages remain. Built with the viewer's next package (wave 3, with the background
+  switch, which adds to the same menu).
+- **The right click's order, to settle with the maintainer** (asked 2026-12-29, with a screenshot). The one order
+  (DESIGN.md, "One list, everywhere") puts Mark and Star, then Snooze alone, then Move to and Label As, then Archive,
+  Trash and Spam, while the reading header's groups are Reply | Archive, Trash | Move to, Label As, Snooze. Proposed:
+  Open in New Window | Reply, Reply All, Forward, Forward as Attachment | Mark as Unread, Star | Archive, Move to
+  Trash, Move to Spam | Move to…, Label As…, Snooze… | New Event from Message… | Block Sender…, Report Phishing…,
+  Unsubscribe; so the menu, Go To and the header share one order, triage before filing. Waits for the maintainer.
 - **A message is marked read as it is passed over.** Done (Settings frame): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays). To check with the viewer's timer (`conversation.rs` `mark_read`): that a message passed over within the
@@ -330,8 +344,8 @@ Each package is gated and merged alone; a beta after each wave.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
 - **Wave 3** (2 agents):
-  - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), then V4 keyboard and screen readers*
-    (the viewer's agent).
+  - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
+    menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).
   - *Drafts* (Opus): first a draft that cannot be deleted (severe), then a draft in the reading pane in the reply's
     composer view, and Discard in every composer.
     `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
