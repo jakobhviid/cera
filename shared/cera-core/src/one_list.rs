@@ -238,6 +238,69 @@ pub fn message_actions(platform: Platform, context: &commands::Context) -> Vec<R
         .collect()
 }
 
+/// How many links of one message Go To lists: a newsletter has dozens, and a list that long is not a list to choose from
+/// (the first ones are the ones that matter; a link beyond them is reached with the pointer).
+const LINKS_LISTED: usize = 10;
+
+/// The row id's kind for a link; the rest of the id is the message's id, a colon and the address.
+pub const LINK_ROW: &str = "link";
+/// The row id's kinds for an attachment's Open and Save; the rest of the id is the message's id, a colon and the file's.
+pub const FILE_OPEN_ROW: &str = "file-open";
+pub const FILE_SAVE_ROW: &str = "file-save";
+
+/// What a link says of where it goes, for its row: the site without `www.`, and its path where another link of the
+/// message goes to the same site, so two rows are never alike ("example.com", "example.com/unsubscribe"). None for an
+/// address that is not a web page (Go To lists only those).
+fn link_site(href: &str) -> Option<(String, String)> {
+    let url = url::Url::parse(href.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_start_matches("www.").to_owned();
+    let path = url.path().trim_end_matches('/');
+    let path: String = path.chars().take(32).collect();
+    Some((host, path))
+}
+
+/// The rows for what a message holds besides its text, in Go To after the message's actions: for each attachment
+/// "Open Report.pdf" and "Save Report.pdf…" (a file chooser asks where), for each link "Open link example.com", each
+/// with a plain Enter and nothing hidden (rule 1). `files` are the attachments' ids and names, `links` the addresses
+/// in the body in order, `message` the message they are of; a link twice, or to a site that has no page address, is listed once or not at all.
+pub fn thing_rows(message: u64, files: &[(u64, String)], links: &[String]) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (id, name) in files {
+        rows.push(Row::new(format!("{FILE_OPEN_ROW}:{message}:{id}"), RowKind::Command, format!("Open {name}")).aliases(["attachment", "file"]));
+        rows.push(Row::new(format!("{FILE_SAVE_ROW}:{message}:{id}"), RowKind::Command, format!("Save {name}…")).aliases(["attachment", "file", "download"]));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut sites: Vec<(&str, String, String)> = Vec::new();
+    for href in links {
+        if seen.contains(&href.as_str()) {
+            continue;
+        }
+        seen.push(href);
+        if let Some((host, path)) = link_site(href) {
+            sites.push((href, host, path));
+        }
+    }
+    // A site with one link is named alone; a site with several, each by its path too, so no two rows read alike.
+    let mut titles: Vec<String> = Vec::new();
+    for (href, host, path) in &sites {
+        if titles.len() >= LINKS_LISTED {
+            break;
+        }
+        let several = sites.iter().filter(|(_, other, _)| other == host).count() > 1;
+        let title = if several { format!("Open link {host}{path}") } else { format!("Open link {host}") };
+        // The same words twice would be two rows with one answer (the same page with another query): the first stays.
+        if titles.contains(&title) {
+            continue;
+        }
+        titles.push(title.clone());
+        rows.push(Row::new(format!("{LINK_ROW}:{message}:{href}"), RowKind::Command, title).detail(Some((*href).to_owned())).aliases(["url", "website"]));
+    }
+    rows
+}
+
 /// The sender of the message in view, as a person row after its actions: "Anna Berg", "From · anna@example.org", and
 /// "›": Enter opens their actions in place.
 pub fn sender_row(name: &str, address: &str) -> Option<Row> {
@@ -715,5 +778,38 @@ mod tests {
         let ranked = ranker.rank(&Query::parse("go to arch"), &candidates);
         let ordered: Vec<String> = context_first(ranked, near).iter().map(|hit| hit.id().to_owned()).collect();
         assert_eq!(ordered.first().map(String::as_str), Some("place:archive"), "{ordered:?}");
+    }
+
+    #[test]
+    fn a_messages_files_and_links_are_rows_that_say_what_enter_does() {
+        let files = [(7, "Report.pdf".to_owned())];
+        let links = [
+            "https://www.example.com/".to_owned(),
+            "https://example.com/".to_owned(),
+            "https://news.example.org/a/b?x=1".to_owned(),
+            "https://news.example.org/unsubscribe".to_owned(),
+            "mailto:anna@example.org".to_owned(),
+            "https://news.example.org/unsubscribe".to_owned(),
+        ];
+        let rows = thing_rows(3, &files, &links);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Open Report.pdf",
+                "Save Report.pdf…",
+                "Open link example.com",
+                "Open link news.example.org/a/b",
+                "Open link news.example.org/unsubscribe",
+            ],
+            "the same site and page twice is one row; a site with several links names the page; mailto is not a page"
+        );
+        assert_eq!(rows[0].id, "file-open:3:7");
+        assert_eq!(rows[1].id, "file-save:3:7");
+        assert_eq!(rows[2].id, "link:3:https://www.example.com/");
+        assert!(rows.iter().all(|row| !row.opens && !row.verb), "a plain Enter on each");
+        assert!(thing_rows(3, &[], &[]).is_empty());
+        let many: Vec<String> = (0..30).map(|at| format!("https://site{at}.example.com/")).collect();
+        assert_eq!(thing_rows(3, &[], &many).len(), LINKS_LISTED);
     }
 }
