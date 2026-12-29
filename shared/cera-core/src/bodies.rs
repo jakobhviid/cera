@@ -9,6 +9,7 @@ use mail_common::decrypted_message::{ThemeOpts, TransformOpts};
 use mail_common::ImagePolicy;
 use mail_common::datatypes::Disposition;
 use mail_common::models::{Attachment, Message};
+use mail_stash::orm::Model as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -417,27 +418,36 @@ pub struct MessageFile {
     pub name: String,
     pub size: u64,
     pub mime: String,
-    /// Whether it is a picture in the body.
+    /// Whether it is a picture in the body: sent inline with a Content-ID, by which the body shows it. A file sent
+    /// inline without one (a PDF from Apple Mail or a phone) is shown by nothing and keeps its card, as in Proton's
+    /// web app (`getPureAttachments`).
     pub inline: bool,
 }
 
 impl OpenAccount {
     /// The files the message `id` carries, from its body's metadata (fetched from Proton when the SDK has not got
     /// the body yet, as [`OpenAccount::open`] does).
+    ///
+    /// A file the store has no ID for (one not yet stored) is left out: it could be neither fetched nor opened, and
+    /// as ID 0 it would act on no file, or on the wrong one.
     pub async fn message_files(&self, id: u64) -> Result<Vec<MessageFile>, MailError> {
         let (_, body) = Message::message_body_with_sender(self.context(), LocalMessageId::from(id)).await.map_err(sdk)?;
-        Ok(body
-            .metadata
-            .attachments
-            .iter()
-            .map(|file| MessageFile {
-                id: file.local_id.map(|id| id.as_u64()).unwrap_or_default(),
+        let tether = self.context().user_stash().connection();
+        let mut files = Vec::new();
+        for file in &body.metadata.attachments {
+            let Some(local) = file.local_id else { continue };
+            // The Content-ID is the stored file's; the body's metadata does not carry it.
+            let inline = file.disposition == Disposition::Inline
+                && Attachment::load(local, &tether).await.map_err(sdk)?.is_some_and(|stored| stored.content_id.is_some());
+            files.push(MessageFile {
+                id: local.as_u64(),
                 name: file.filename.clone(),
                 size: file.size,
                 mime: file.mime_type.to_string(),
-                inline: file.disposition == Disposition::Inline,
-            })
-            .collect())
+                inline,
+            });
+        }
+        Ok(files)
     }
 
     /// The file `file` of a message ([`MessageFile::id`]) decrypted to a file for opening or saving, in the account's

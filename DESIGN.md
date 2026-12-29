@@ -941,7 +941,9 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
 - **Attachments** as cards: icon or thumbnail, name, size; preview on a click or Space, open with the default app,
   Save…, Save All…; dragging a card out gives the file. Decrypted files live in a private cache, cleared.
 - **Attachments, built on GNOME (2026-12-27):** under the body, a strip of cards, one for each file that is not a
-  picture of the body ("1 Attachment", "3 Attachments" with **Save All…**): the file type's icon, its name (cut in the
+  picture of the body ("1 Attachment", "3 Attachments" with **Save All…**; a picture of the body is a file sent inline
+  with a Content-ID, as Proton's web app tells them, so a PDF sent inline without one, as Apple Mail and phones send
+  it, has its card): the file type's icon, its name (cut in the
   middle), its size as Proton's apps say it, and a "…" menu with Preview, Open and Save…. No thumbnail: a file is not
   fetched to draw its card. A click or Space (Return) previews it in a dialog titled by its name, with **Open** and
   **Save…** in its bar: a picture is shown scaled down to fit, a plain-text file as monospace text (the first 200 KB,

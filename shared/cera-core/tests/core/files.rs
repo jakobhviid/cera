@@ -20,15 +20,21 @@ pub(crate) const FILES: [(&str, &str); 3] = [("file-one", "report.pdf"), ("file-
 /// A message with three files as cards (two with the same name) and a picture in its body, in the inbox of a fake whose
 /// attachment answers are counted, not expected. `expires` is when it expires, if it does.
 pub(crate) async fn inbox_with_files(expires: Option<u64>) -> FakeProton {
+    let mut all: Vec<(&str, &str, Disposition, bool)> = FILES.iter().map(|(id, name)| (*id, *name, Disposition::Attachment, false)).collect();
+    all.push(("file-inline", "logo.png", Disposition::Inline, true));
+    inbox_with(&all, expires).await
+}
+
+/// A message with the files `all` (its ID at Proton, its name, how it was sent, whether it has a Content-ID), in the
+/// inbox of a fake whose attachment answers are counted, not expected.
+async fn inbox_with(all: &[(&str, &str, Disposition, bool)], expires: Option<u64>) -> FakeProton {
     let mut message = crate::bodies::message_with("<p>See attached.</p>");
     let complete = testdata_attachment_metadata_complete(message.metadata.id.clone(), message.metadata.conversation_id.clone());
-    let mut all: Vec<(&str, &str, Disposition)> = FILES.iter().map(|(id, name)| (*id, *name, Disposition::Attachment)).collect();
-    all.push(("file-inline", "logo.png", Disposition::Inline));
     message.metadata.num_attachments = all.len() as u32;
     message.metadata.expiration_time = expires.unwrap_or(0);
     message.metadata.attachments_metadata = all
         .iter()
-        .map(|(id, name, disposition)| AttachmentMetadata {
+        .map(|(id, name, disposition, _)| AttachmentMetadata {
             id: AttachmentId::from(*id),
             size: 61,
             name: (*name).to_owned(),
@@ -38,13 +44,13 @@ pub(crate) async fn inbox_with_files(expires: Option<u64>) -> FakeProton {
         .collect();
     message.body.attachments = all
         .iter()
-        .map(|(id, name, disposition)| MessageAttachment {
+        .map(|(id, name, disposition, cid)| MessageAttachment {
             id: AttachmentId::from(*id),
             disposition: *disposition,
             enc_signature: None,
             headers: MessageAttachmentHeaders {
                 content_disposition: ContentDisposition::One("attachment".into()),
-                content_id: (*disposition == Disposition::Inline).then(|| "<logo>".to_owned()),
+                content_id: cid.then(|| format!("<{id}>")),
                 content_transfer_encoding: None,
                 image_height: None,
                 image_width: None,
@@ -83,6 +89,24 @@ async fn the_cards_are_the_files_that_are_not_the_bodys_pictures() {
     assert_eq!(files.len(), 4);
     let cards = cera_core::files::cards(&files);
     assert_eq!(cards.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), vec!["report.pdf", "report.pdf", "photo.jpg"]);
+}
+
+/// A file sent inline without a Content-ID (a PDF from Apple Mail or a phone) is no picture of the body: it keeps its
+/// card, as in Proton's web app (`getPureAttachments`), where before it could not be reached at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_sent_inline_without_a_content_id_keeps_its_card() {
+    let all = [
+        ("file-logo", "logo.png", Disposition::Inline, true),
+        ("file-scan", "scan.pdf", Disposition::Inline, false),
+        ("file-one", "report.pdf", Disposition::Attachment, false),
+    ];
+    let fake = inbox_with(&all, None).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    let files = account.message_files(id).await.expect("the files");
+    assert!(files.iter().all(|file| file.id != 0), "every file has its ID: {files:?}");
+    let cards = cera_core::files::cards(&files);
+    assert_eq!(cards.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), vec!["scan.pdf", "report.pdf"]);
 }
 
 /// Saving writes where the person said and nowhere else: the decrypted file is not left in the account's private
