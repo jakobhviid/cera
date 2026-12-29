@@ -38,7 +38,7 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
             .activatable(true)
             .build();
         match held {
-            Some(held) => row.add_prefix(&own_avatar(held, &label(account), 32)),
+            Some(held) => row.add_prefix(&crate::account_picture::avatar(held, &label(account), 32)),
             None => row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic")),
         }
         row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -68,19 +68,6 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
         page.add(&blocked);
     }
     page
-}
-
-/// The account's avatar: the person's own picture, their own contact's as the store keeps it
-/// (`OpenAccount::own_picture`, no request), else the initials of `name`.
-fn own_avatar(open: &Arc<OpenAccount>, name: &str, size: i32) -> adw::Avatar {
-    let avatar = adw::Avatar::builder().size(size).text(cera_core::initials::avatar_name(name)).show_initials(true).valign(gtk::Align::Center).build();
-    let (held, shown) = (Arc::clone(open), avatar.downgrade());
-    tasks::run(async move { held.own_picture().await }, move |picture| {
-        if let (Some(avatar), Some(texture)) = (shown.upgrade(), picture.as_deref().and_then(crate::pictures::texture_of)) {
-            avatar.set_custom_image(Some(&texture));
-        }
-    });
-    avatar
 }
 
 /// An account's page, over Preferences: for the account `user_id`, open or signed out by Proton.
@@ -113,12 +100,7 @@ fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccou
     let here = Rc::new(Page { mail: mail.clone(), dialog: dialog.clone(), account: account.clone() });
     let page = adw::PreferencesPage::new();
     if let Some((open, _)) = &signed_in {
-        // The account's own picture at the top, as GNOME's Settings shows a user's.
-        let top = adw::PreferencesGroup::new();
-        let avatar = own_avatar(open, &label(&account), 64);
-        avatar.set_halign(gtk::Align::Center);
-        top.add(&avatar);
-        page.add(&top);
+        page.add(&picture_group(&here, open));
     }
     page.add(&name_group(&here));
     if let Some(plan) = plan {
@@ -136,6 +118,41 @@ fn present(mail: &MailWindow, account: Account, signed_in: Option<(Arc<OpenAccou
     }
     dialog.add(&page);
     dialog.present(open_window().as_ref());
+}
+
+/// The account's picture at the top, as GNOME's Settings shows a user's (`crate::account_picture`: one chosen here,
+/// else the domain's, else the person's own, else initials), with Choose Picture… and Remove Picture under it. A
+/// picture chosen is kept on this computer only.
+fn picture_group(here: &Rc<Page>, open: &Arc<OpenAccount>) -> adw::PreferencesGroup {
+    let top = adw::PreferencesGroup::new();
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).halign(gtk::Align::Center).build();
+    column.append(&crate::account_picture::avatar(open, &label(&here.account), 64));
+    let buttons = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+    let choose = gtk::Button::builder().label("Choose Picture…").tooltip_text("Kept on this computer only, never at Proton").build();
+    let remove = gtk::Button::builder().label("Remove Picture").visible(crate::account_picture::chosen(open)).build();
+    choose.add_css_class("pill");
+    remove.add_css_class("pill");
+    let (dialog, held, shown) = (here.dialog.clone(), Arc::clone(open), remove.downgrade());
+    choose.connect_clicked(move |_| {
+        let (dialog_done, shown) = (dialog.clone(), shown.clone());
+        crate::account_picture::choose(dialog.upcast_ref(), &held, move || {
+            if let Some(remove) = shown.upgrade() {
+                remove.set_visible(true);
+            }
+            dialog_done.add_toast(adw::Toast::new("Picture chosen"));
+        });
+    });
+    let (dialog, held) = (here.dialog.clone(), Arc::clone(open));
+    remove.connect_clicked(move |button| {
+        crate::account_picture::remove(&held);
+        button.set_visible(false);
+        dialog.add_toast(adw::Toast::new("Picture removed"));
+    });
+    buttons.append(&choose);
+    buttons.append(&remove);
+    column.append(&buttons);
+    top.add(&column);
+    top
 }
 
 /// Name, tint, and what Proton knows of the account.

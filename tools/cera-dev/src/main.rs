@@ -24,6 +24,18 @@ usage:
                                 needs a new sign-in, which Proton may meet with a CAPTCHA)
   cera-dev sign-in-url <code>   the page's address for a device code
   cera-dev inbox <account>      the newest messages in the account's inbox
+  cera-dev sender-pictures <account>
+                                the picture each of the inbox's newest rows gets, and from where (a contact's
+                                photo, Proton's logo, a website icon, initials), as the list asks for it
+  cera-dev account-picture <account>
+                                the picture the account is drawn with, and from where (chosen in Cera, Proton's
+                                logo, the domain's website icon, the person's own contact or Libravatar, initials)
+  cera-dev website-icon <account> <domain>...
+                                searches each domain's website icon as the fill does (its home page's declared
+                                icons from this computer, then DuckDuckGo through Proton's image proxy), and keeps it
+  cera-dev proxy <account> <url>...
+                                what Proton's image proxy answers for each address, two seconds apart: its type,
+                                size and first bytes (a site's icon or page, for the website icons' search)
   cera-dev places <account>     the account's system places, folders and labels, with their counts
   cera-dev reading <account>    how the account reads mail at Proton: conversation mode, Categories
   cera-dev make-folder <account> <name> <colour>
@@ -261,6 +273,10 @@ fn command(args: &[&str]) -> ExitCode {
         ["accounts"] => run(accounts()),
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),
+        ["sender-pictures", account] => run(sender_pictures(account)),
+        ["account-picture", account] => run(account_picture(account)),
+        ["website-icon", account, ref domains @ ..] if !domains.is_empty() => run(website_icon(account, domains)),
+        ["proxy", account, ref urls @ ..] if !urls.is_empty() => run(proxy(account, urls)),
         ["places", account] => run(places(account)),
         ["reading", account] => run(reading(account)),
         ["search", account, words] => run(search(account, words)),
@@ -609,6 +625,68 @@ async fn inbox(which: &str) -> Result<(), String> {
     account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
     let rows = account.inbox(INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
     print_rows(&rows, "The inbox is empty.");
+    Ok(())
+}
+
+async fn proxy(which: &str, urls: &[&str]) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for (n, url) in urls.iter().enumerate() {
+        if n > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        match account.proxy_probe(url).await {
+            Ok((kind, bytes)) => {
+                let head: String = bytes.iter().take(48).map(|&byte| if byte.is_ascii_graphic() || byte == b' ' { byte as char } else { '.' }).collect();
+                println!("{url}: {} {} bytes  {head}", kind.unwrap_or_else(|| "(no type)".to_owned()), bytes.len());
+            }
+            Err(error) => println!("{url}: {error}"),
+        }
+    }
+    Ok(())
+}
+
+async fn website_icon(which: &str, domains: &[&str]) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    for domain in domains {
+        match account.search_website_icon(domain, cera_core::site_icons::GAP).await {
+            Some((bytes, from)) => {
+                let head: String = bytes.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+                println!("{domain}: {} bytes from {from} ({head})", bytes.len());
+            }
+            None => println!("{domain}: none"),
+        }
+    }
+    Ok(())
+}
+
+async fn account_picture(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    let picture = account.account_picture(false).await;
+    println!("{:?}, {} bytes", picture.source, picture.image.as_ref().map_or(0, Vec::len));
+    println!("own contact's photo: {} bytes", account.own_picture().await.map_or(0, |photo| photo.len()));
+    Ok(())
+}
+
+async fn sender_pictures(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    let rows = account.inbox(INBOX_ROWS, WAIT).await.map_err(|error| error.to_string())?;
+    for row in &rows {
+        let shown = match account.sender_picture(row, false).await.map_err(|error| error.to_string())? {
+            Some(picture) => {
+                let bytes = picture.image.as_ref().map_or(0, Vec::len);
+                let lookalike = picture.lookalike.map(|found| format!(" ({})", found.words())).unwrap_or_default();
+                format!("{:?}, {bytes} bytes{lookalike}", picture.source)
+            }
+            None => "not in the store yet".to_owned(),
+        };
+        println!("{:>6}  {}  {shown}", row.id, row.from);
+    }
     Ok(())
 }
 

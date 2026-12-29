@@ -1106,6 +1106,10 @@ fn privacy_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     // Two sentences, ended as Search Message Content's are.
     avatars.set_subtitle(&format!("{}.", SettingRow::of(SettingId::SenderAvatars).meaning));
     pictures.add(&avatars);
+    // On until turned off; what it asks in its subtitle (`cera_core::site_icons`).
+    let icons = own_switch(SettingId::WebsiteIcons, |kept| kept.website_icons, |kept, on| kept.website_icons = on);
+    icons.set_subtitle(&format!("{}.", SettingRow::of(SettingId::WebsiteIcons).meaning));
+    pictures.add(&icons);
     page.add(&pictures);
     let links = adw::PreferencesGroup::builder().title(LINKS).build();
     links.add(&own_choice(SettingId::AskLinks, &AskLinks::ALL, AskLinks::title, |kept| kept.ask_links, |kept, choice| {

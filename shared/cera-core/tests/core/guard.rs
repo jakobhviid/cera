@@ -4529,10 +4529,10 @@ async fn a_paragraph_typed_saves_the_draft_a_few_times_never_once_per_key() {
 }
 
 /// Sender pictures for a page of twenty rows from five domains, four rows each, two of the domains written to before:
-/// Proton's logo asked once per address (none here), one search of the sent mail per known domain and its website
-/// icon once, and two small searches per unknown domain (sent mail to it, then mail from it before). Drawn again, and
-/// for the rows of a sender already drawn, nothing.
-const SENDER_PICTURES: Budget = Budget { first: 15, again: 0 };
+/// Proton's logo asked once per address (none here), one search of the sent mail per known domain, and two small
+/// searches per unknown domain (sent mail to it, then mail from it before). No website icon: those are their own
+/// fill's (`site_icons`). Drawn again, and for the rows of a sender already drawn, nothing.
+const SENDER_PICTURES: Budget = Budget { first: 13, again: 0 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sender_pictures_for_a_page_keep_to_their_budget() {
@@ -4541,7 +4541,6 @@ async fn sender_pictures_for_a_page_keep_to_their_budget() {
     use mail_api::services::proton::responses::{GetMessagesResponse, RunningTasks};
     use mail_api::services::proton::response_data::MessageFlags;
     use wiremock::matchers::query_param;
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nan icon";
     let orgs = ["shopone.dk", "shoptwo.dk", "newsone.dk", "newstwo.dk", "newsthree.dk"];
     let known = &orgs[..2];
     let messages = (0..20)
@@ -4563,7 +4562,6 @@ async fn sender_pictures_for_a_page_keep_to_their_budget() {
             .respond_with(ResponseTemplate::new(200).set_body_json(answer))
             .mount(fake.server())
             .await;
-        fake.proton.mock_proxy_img(&format!("https://{org}/apple-touch-icon.png"), PNG.to_vec(), "image/png").await;
     }
     // Any other search of the person's mail finds nothing.
     let none = GetMessagesResponse { messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false, total: 0 };
@@ -4588,12 +4586,11 @@ async fn sender_pictures_for_a_page_keep_to_their_budget() {
     let sources = draw().await;
     let drawn = settled_count(&fake).await;
     for (from, source) in &sources {
-        let site = known.iter().any(|org| from.ends_with(org));
-        assert_eq!(*source == cera_core::senders::Source::Site, site, "{from}: {source:?}");
+        assert_eq!(*source, cera_core::senders::Source::Initials, "{from}: no icon fetched for a row");
     }
     let searches = fake.requests("GET", "/mail/v4/messages").await.len();
     let icons = fake.requests("GET", "/core/v4/images").await.len();
-    assert_eq!(icons, 2, "one icon a known domain");
+    assert_eq!(icons, 0, "a row fetches no website icon");
     draw().await;
     let again = settled_count(&fake).await - drawn;
     within("sender pictures for a page", &SENDER_PICTURES, drawn - before, again);
@@ -6708,4 +6705,110 @@ async fn a_messages_calendar_card_is_read_once_per_opening() {
     assert_eq!(state(account.in_message(id, true).await.expect("opened again")), ReplyState::Known);
     assert_eq!(fake.requests("GET", "/calendar/v1/events").await.len(), 2);
     assert_eq!(fake.requests("PUT", &answered).await.len(), 1);
+}
+
+/// One known domain's website icon searched by the fill (`site_icons`), the site refusing (bot protection): its
+/// pages are asked of the site itself, not of Proton; Proton is asked once, for the fallback through its image proxy;
+/// the next fill asks nothing, the icon kept.
+const WEBSITE_ICON_SEARCH: Budget = Budget { first: 1, again: 0 };
+/// A known domain whose site declares no icon and the fallback has none: Proton asked once, for the fallback; the
+/// "none" kept, so the next fill asks nothing of Proton or of the site.
+const WEBSITE_ICON_NONE: Budget = Budget { first: 1, again: 0 };
+/// Many senders of one domain, from several of its hosts: one search, of its own site only; nothing of Proton.
+const WEBSITE_ICON_ONE_DOMAIN: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_website_icon_search_keeps_to_its_budget() {
+    use crate::site_icons::{asked, shop_mail, signed_in, web};
+    let fake = shop_mail(&["news@shop.dk"]).await;
+    fake.proton.mock_proxy_img("https://icons.duckduckgo.com/ip3/shop.dk.ico", b"\x89PNG\r\n\x1a\nicon".to_vec(), "image/png").await;
+    let web = web(403, "Forbidden").await;
+    let (_core, account, _) = signed_in(&fake, &web).await;
+    let before = settled_count(&fake).await;
+    assert_eq!(account.fill_website_icons(Duration::ZERO).await.expect("the fill").icons, 1);
+    let first = settled_count(&fake).await - before;
+    let asked_first = asked(&web).await.len();
+    account.fill_website_icons(Duration::ZERO).await.expect("the fill");
+    let again = settled_count(&fake).await - before - first;
+    within("a website icon's search", &WEBSITE_ICON_SEARCH, first, again);
+    assert!(asked_first <= cera_core::site_icons::SITE_HOSTS.len() * 5, "a few asks of the site: {asked_first}");
+    assert_eq!(asked(&web).await.len(), asked_first, "the site not asked again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_website_icon_none_is_kept_within_its_budget() {
+    use crate::site_icons::{asked, shop_mail, signed_in, web};
+    let fake = shop_mail(&["news@shop.dk"]).await;
+    let web = web(200, "<html><head><title>No icon</title></head></html>").await;
+    let (_core, account, _) = signed_in(&fake, &web).await;
+    let before = settled_count(&fake).await;
+    assert_eq!(account.fill_website_icons(Duration::ZERO).await.expect("the fill").icons, 0);
+    let first = settled_count(&fake).await - before;
+    let asked_first = asked(&web).await;
+    assert_eq!(asked_first, ["shop.dk/", "shop.dk/favicon.ico"], "its page, then the conventional icon");
+    let filled = account.fill_website_icons(Duration::ZERO).await.expect("the fill");
+    assert_eq!(filled.searched, 0, "the none is kept");
+    let again = settled_count(&fake).await - before - first;
+    within("a website icon found none", &WEBSITE_ICON_NONE, first, again);
+    assert_eq!(asked(&web).await.len(), 2, "the site not asked again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_senders_of_one_domain_search_its_icon_once() {
+    use crate::site_icons::{ICON, asked, shop_mail, signed_in, web};
+    let senders = ["a@shop.dk", "b@shop.dk", "news@mail.shop.dk", "x7f3@x7f3.mailer.shop.dk", "c@shop.dk", "offers@shop.dk"];
+    let fake = shop_mail(&senders).await;
+    let web = web(200, r#"<head><link rel="apple-touch-icon" href="https://cdn.example/files/shop-icon.png"></head>"#).await;
+    let (_core, account, rows) = signed_in(&fake, &web).await;
+    let before = settled_count(&fake).await;
+    let filled = account.fill_website_icons(Duration::ZERO).await.expect("the fill");
+    assert_eq!((filled.searched, filled.icons), (1, 1));
+    let first = settled_count(&fake).await - before;
+    let asked = asked(&web).await;
+    assert_eq!(asked, ["shop.dk/", "cdn.example/files/shop-icon.png"], "one search, never a sender's own host");
+    for row in &rows {
+        let picture = account.sender_picture(row, false).await.expect("a picture").expect("kept");
+        assert_eq!(picture.image.as_deref(), Some(ICON), "{}", row.from);
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("many senders of one domain, their icon", &WEBSITE_ICON_ONE_DOMAIN, first, again);
+}
+
+/// Drawing the rows and opening a message ask no website, and nothing of Proton's image proxy, whatever is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_message_asks_no_website() {
+    use crate::site_icons::{asked, shop_mail, signed_in, web};
+    let fake = shop_mail(&["news@shop.dk"]).await;
+    let web = web(200, "<head></head>").await;
+    let (_core, account, rows) = signed_in(&fake, &web).await;
+    let _ = account.open(rows[0].id, cera_core::bodies::Showing::default()).await;
+    for row in &rows {
+        account.sender_picture(row, false).await.expect("a picture");
+    }
+    assert!(asked(&web).await.is_empty(), "no website asked on drawing or opening");
+    assert!(fake.requests("GET", "/core/v4/images").await.is_empty(), "no proxy asked for an icon");
+}
+
+/// An account's picture drawn (Preferences): Proton's logo for its domain, asked once a session; drawn again, nothing.
+const ACCOUNT_PICTURE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accounts_picture_keeps_to_its_budget() {
+    const LOGO: &[u8] = b"<?xml version=\"1.0\"?><svg>Proton</svg>";
+    let fake = crate::contacts::contacts_with_cards(Vec::new()).await;
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images/logo"))
+        .and(wiremock::matchers::query_param("Domain", "proton.ch"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(LOGO.to_vec(), "image/svg+xml"))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let picture = account.account_picture(false).await;
+    assert_eq!(picture.source, cera_core::account_picture::Source::Certified);
+    assert_eq!(picture.image.as_deref(), Some(LOGO));
+    let first = settled_count(&fake).await - before;
+    account.account_picture(false).await;
+    let again = settled_count(&fake).await - before - first;
+    within("an account's picture", &ACCOUNT_PICTURE, first, again);
 }

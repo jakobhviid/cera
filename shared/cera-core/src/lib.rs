@@ -10,6 +10,7 @@ sponsored by Proton AG. \"Proton\", \"Proton Mail\" and \"Proton Calendar\" are 
 this software works with, and remain the marks of their owner.";
 
 pub mod account_names;
+pub mod account_picture;
 pub mod account_pages;
 pub mod actions;
 pub mod agents;
@@ -76,6 +77,7 @@ pub mod picture_contrast;
 pub mod senders;
 pub mod save_pace;
 pub mod sending;
+pub mod site_icons;
 pub mod preferences;
 pub mod settings;
 pub mod settings_rows;

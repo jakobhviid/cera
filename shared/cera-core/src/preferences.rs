@@ -431,6 +431,11 @@ pub struct Preferences {
     /// (`crate::avatars`).
     #[serde(default)]
     pub sender_avatars: bool,
+    /// Website icons (Preferences, Privacy and Security): on until the person turns them off (the maintainer's
+    /// decision, 2026-12-29). A known sender's domain's icon, read from its own website by a paced fill, and from
+    /// DuckDuckGo through Proton's image proxy when the site refuses (`crate::site_icons`).
+    #[serde(default = "on")]
+    pub website_icons: bool,
 }
 
 const fn on() -> bool {
@@ -478,6 +483,7 @@ impl Default for Preferences {
             app_icon_frame: Frame::default(),
             ai_agents: false,
             sender_avatars: false,
+            website_icons: true,
         }
     }
 }
@@ -527,6 +533,7 @@ impl Preferences {
             app_icon_frame: field(&kept, "appIconFrame", defaults.app_icon_frame),
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
+            website_icons: field(&kept, "websiteIcons", defaults.website_icons),
         }
         .sane()
     }
@@ -670,6 +677,7 @@ mod tests {
             app_icon_frame: Frame::Rounded,
             ai_agents: true,
             sender_avatars: true,
+            website_icons: false,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);
@@ -687,6 +695,7 @@ mod tests {
         let defaults = Preferences::default();
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
         assert!(!defaults.sender_avatars, "pictures from Gravatar and Libravatar are off until turned on");
+        assert!(defaults.website_icons, "website icons are on until turned off");
         assert_eq!(defaults.launch_window, LaunchWindow::Mail);
         assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "ivory");
         assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "ivory", "Ivory in the dark style too (maintainer, 2026-12-29)");

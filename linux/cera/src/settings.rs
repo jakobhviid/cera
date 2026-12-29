@@ -50,6 +50,7 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     crate::icons::settings_changed(&before, &after);
     crate::mcp::settings_changed(&before, &after);
     crate::avatars::settings_changed(&before, &after);
+    crate::site_icons::settings_changed(&before, &after);
     if before.calendar_hours != after.calendar_hours
         && let Some(calendar) = crate::calendar::open_window()
     {

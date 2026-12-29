@@ -401,6 +401,9 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK's contact reader (`InspectableContactDetails::from_vcard`) drops NICKNAME, joins ORG's units into one name with commas ("University, Computer Science": the department cannot be told from the name, and an edit through it would write it back as the name), and reads a GENDER whose words have no sex before them (`;Woman`, as the web app writes a new one) as the sex "none", which is what Proton's own apps then show | Cera reads the name's parts, the work fields and the rarer ones itself from the decrypted text (`contacts::fields::read_into`), each as written, the preferred first; an edit keeps a value left as it was byte for byte; a gender typed as one of the sexes' words is written with its letter ("F;Female") so the SDK reads it (tested: `every_field_is_read_as_written`, `a_gender_shows_its_words_else_its_sex`, `a_name_in_parts_and_the_work_fields_are_written_where_the_web_writes_them_and_kept`) |
 | The SDK's vCard reader (`mail_vcard::Photo`) takes a PHOTO only as a URI: vCard 3's inline picture (`PHOTO;ENCODING=b;TYPE=JPEG:<base64>`, as iCloud and older phones write it, kept so by Proton's import) and a PHOTO with `VALUE=URL` are dropped without a word, so the card and every row showed initials | Cera reads a card's picture itself from the decrypted text (`ContactPicture::of_card`): every form a card holds, the preferred (`PREF`) first; an edit keeps such a PHOTO as written while the picture is left alone (tested: `every_form_of_photo_is_read`, `a_photo_is_read_in_every_form_and_nothing_else_passes_for_one`, `a_vcard_3_picture_left_alone_stays_as_written`) |
 | A card's PHOTO may be a web address (Google's export writes one), which the SDK leaves to the app to load; the web app loads it through its proxy each time the card is shown, and only once the person lets remote content load | The contacts' fill fetches each such picture once through Proton's image proxy, after the cards, and keeps it in Cera's table `cera_contact_pictures` (by address); windows read it from the store (`stored_contact_picture`, `CardRead::picture`) and never fetch it ("Contacts", "Pictures on the web"; tested: `a_picture_on_the_web_is_fetched_once_by_the_fill_and_kept`, `pictures_on_the_web_keep_to_their_budget`) |
+| Proton's image proxy (`/core/v4/images?Url=`) answers an HTML page, and any failure, with an empty 200 or an error, never the page, so a site's declared icon cannot be found through it | Website icons read the page's head from the person's computer, from a fixed list of hosts under the domain, and use the proxy only for a picture (DuckDuckGo's icon) ("Mail", "Website icons"; tested: `a_known_domains_declared_icon_is_read_from_its_page_and_kept`, `a_refusing_site_falls_back_to_the_service_through_proton`) |
+| Proton's logo service (`/core/v4/images/logo`) answers BIMI's SVG, and nothing for a person's own address; asked by `Domain` it gives the domain's (Proton's own for proton.me) | The account's picture asks by `Domain`, once per account, kept for the process, and takes any non-empty answer as the window draws an SVG logo (`OpenAccount::domain_logo`; tested: `an_accounts_picture_keeps_to_its_budget`) |
+| The core's copy of the contacts and their photos lives five minutes, and a row drawn before a card or its photo reached the store kept its initials until then, the window's "no picture" ten minutes more | The window follows each account's contacts (`watch_contacts`) and clears the core's copy (`OpenAccount::contacts_changed`) before drawing again (tested: `a_contacts_photo_kept_after_its_row_was_drawn_shows_once_the_contacts_change`) |
 | The SDK has no way to make many contacts: its create is one contact, and keeping what was made is one fetch for each (`Contact::sync_contacts_by_ids`, ten at once), so a file of 500 contacts would be 500 creates and 500 fetches in bursts | `OpenAccount::import_contacts` makes them as the web app imports (`POST contacts/v4/contacts` with ten `Contacts`, `Overwrite` 0), two seconds between two requests (`IMPORT_GAP`), and keeps each from Proton's own answer with the cards Cera sent: Proton answers a contact made with its metadata and addresses but no `Cards` (WebClients `packages/shared/lib/interfaces/contacts/Contact.ts`, `ContactMetadata`), which the SDK's `ContactFull` cannot read, so each would be fetched again; `with_cards_sent` puts the cards in and fills what the SDK requires of an address, and the whole is saved with the SDK's own `Contact::save`, so nothing is fetched (a contact whose answer still does not read as one is fetched, one request; found on the GNOME VM on 2026-12-28, where four contacts made cost four fetches more; the fake answers as Proton does). The same keeping serves the merge and the contacts from the system. A card Proton refuses is named in the report and the rest go on; a request that cannot be made stops it where it is (`Imported::next`), keeping what was made. Undo finds the contacts by Proton's IDs, since a Refresh numbers them anew (tested, with the budget: 25 contacts, 3 requests, `guard.rs`, `importing_and_exporting_contacts_keeps_to_its_budget`). Cards dragged onto another account are copied through the same import (`OpenAccount::copy_contacts_to`: the source's export, which asks Proton only for the cards the store lacks, then `import_contacts` in the other account; tested, `contacts_copied_to_another_account_keep_to_their_budget`: no request at the source, one at the target), and an event the way a new one is made (`an_event_copied_to_another_account_asks_only_what_making_one_asks`) |
 | An export of cards the store lacks would fetch each by itself, and a drag out must never ask Proton | `OpenAccount::export_contacts` reads the cards from the store and fetches only those it lacks, each by itself a pause apart when a few are missing and by the fill's pages of fifty when many are (the person asked for these cards); `export_stored_contacts`, which a drag out uses, asks nothing and leaves out a contact whose cards are not on this computer (tested: 3 missing contacts 3 requests, 120 in 3, a second export none, the stored one none) |
 | The SDK's list watch rings on `contacts` and `contact_emails` only, so a group changed on another device shows when a contact next changes; Proton's refresh stores every contact again under a new local ID, so a window holding the old one finds nothing; a save into a contact deleted elsewhere fails in the SDK's words (`ContactDoesNotHaveRemoteId`), or after a request | `watch_contacts` also watches the groups' tables; a window follows its contact by Proton's ID (`contact_standing`: same, moved or gone, from the store); `update_contact` says "the contact no longer exists" (`is_gone`) before any request for a contact the store lacks and for one Proton says is not there (tested: events for a group, a deletion and a refresh; the budget in `guard.rs` is 0) |
@@ -901,12 +904,53 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   Proton's logo
   (`image_for_sender`, which keeps the logo itself and honours "hide sender images"), then the sender's own picture
   from Gravatar and Libravatar when the person turned them on (below), then Cera's registry (empty for
-  now), then the domain's website icon, fetched through Proton's image proxy (`/core/v4/images`) only for a domain
+  now), then the domain's website icon as the background fill kept it (below; a row never fetches one) for a domain
   the person knows. Whether they know one comes from the contacts and two searches per domain (sent mail to it, and
-  earlier mail from it), asked again at most daily while the answer is no. The caches sit under the cache folder:
-  `sender-icons/` (a month, absences too) and `senders/<hash of the account>/known.json`. A look-up asks Proton at most
-  twice at once, and one domain only once at a time. The window keeps what it drew for the process; "no picture" is
-  asked again after ten minutes, in case Cera was offline.
+  earlier mail from it), asked again at most daily while the answer is no; `known.json` under
+  `senders/<hash of the account>/` in the cache folder. A look-up asks Proton at most twice at once, and one domain only
+  once at a time. The window keeps what it drew for the process; "no picture" is asked again after ten minutes, in case
+  Cera was offline. The core keeps the contacts and their photos five minutes; the window follows each account's
+  contacts (`OpenAccount::watch_contacts`, which rings for `cera_contact_pictures` too) and on a change clears the
+  core's copy (`OpenAccount::contacts_changed`) and draws its rows again, without blanking a picture first, so a photo
+  that reached the store after its row was drawn shows (tested:
+  `a_contacts_photo_kept_after_its_row_was_drawn_shows_once_the_contacts_change`). Proton's own domains and aliases
+  (proton.me, proton.ch, pm.me, passmail.net and the rest) are shared providers, so no domain picture is searched for
+  them.
+- **Website icons** (`cera_core::site_icons`, DESIGN.md, "Sender pictures", 5; the maintainer's decision, 2026-12-29)
+  are their own step (`OpenAccount::fill_website_icons`), run by the platform a while after start and every 20 minutes
+  after, not on a metered network: the account's own sending domains, then the organisations of the authenticated,
+  known senders among the newest 400 messages, eight domains a fill at most, two seconds between requests. **They are
+  asked from the person's computer**, not through Proton's image proxy, because the proxy answers an HTML page with
+  an empty body (seen 2026-12-29), and every site in the report declares its icon only in its page's head, often on
+  another host (Shopify's `/cdn/shop/files/…`, imagedelivery.net); the old search of fixed places through the proxy
+  found none of them. **What is asked is fixed by the domain, never by the message:** the organisation's domain and
+  `www.`, `shop.` and `store.` under it (`SITE_HOSTS`), never the sender's exact host, since a host made per recipient
+  (`x7f3.mailer.shop.dk`) would turn the fetch into a read receipt; and it is asked in the background, never as a
+  message opens or arrives, so its time says nothing about reading. One GET of the page (`Accept: text/html`, user
+  agent "Cera", no cookie, no referrer, five redirects, ten seconds), read up to `</head>` or 256 KB; no script runs.
+  The declared `icon`, `apple-touch-icon` and `shortcut icon` links are taken the largest square first (no SVG),
+  three at most, then `/favicon.ico`, each checked to be a picture (its first bytes) under 512 KB. Where the site
+  refuses (401, 403, 429, 503; proshop.dk's bot protection) or answers with no icon, DuckDuckGo's icon service
+  (`icons.duckduckgo.com/ip3/DOMAIN.ico`) is asked once **through Proton's image proxy**, so DuckDuckGo sees Proton
+  and never the computer; the proxy passes only a 2xx, so DuckDuckGo's placeholder never shows. The answer is kept
+  under the cache folder's `website-icons/` by domain, an icon a month and "none" (an empty file) a week, one answer
+  for every sender of the domain; a failure to reach Proton keeps nothing. Proton's "hide sender images" stops the
+  fill. One switch, `websiteIcons` in `settings.json`, on by default (`SiteIcons::set_on`): off asks nothing, removes
+  `website-icons/`, and rows show no website icon. Budgets (`tests/core/guard.rs`): one domain's search
+  (`WEBSITE_ICON_SEARCH`, one request to Proton for the knowing), "none" kept (`WEBSITE_ICON_NONE`), six senders of
+  one domain asking its site once (`WEBSITE_ICON_ONE_DOMAIN`), none when the switch is off, none on opening a message.
+  **Flatpak impact:** none to ask for: the network is held already (`--share=network`), and the files sit in the
+  app's own cache folder.
+- **The account's picture** (`cera_core::account_picture`, DESIGN.md, The Contacts window, "The account's picture"):
+  a picture chosen in Cera, else the domain's (Proton's logo by `Domain`, else the kept website icon), else the
+  person's own contact's photo, else their own picture from Gravatar and Libravatar when on, else initials
+  (`OpenAccount::account_picture`). The chosen picture is the window's to decode (GDK on GNOME, which reads HEIC
+  where the system has the loader; SVG and anything not a raster is refused first, `account_picture::refused`), cut
+  square about its centre, scaled to 256 by 256 and handed to the core as PNG (at most 1 MB), which keeps it in Cera's
+  own data folder, `account-pictures/<SHA-1 of the user id>.png`, written beside and renamed into place; it is never
+  sent to Proton. Asking: one logo request per account, kept for the process (`ACCOUNT_PICTURE`). **Flatpak
+  impact:** Choose Picture… is `gtk::FileDialog`, which goes through the file chooser portal in the sandbox, so no
+  file system permission is asked; the file is in the app's own data folder.
 - **Pictures from Gravatar and Libravatar** (`cera_core::avatars`, DESIGN.md, "Sender pictures", 3) are off until the
   person turns them on (Cera's own setting, `senderAvatars` in `settings.json`; the platform tells the core with
   `Avatars::set_on`). What is sent: the SHA-256 of the sender's address, trimmed and lowercased, to

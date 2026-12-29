@@ -588,7 +588,9 @@ first of these that the rules below allow:
    way to fix any sender, since it shows in Proton's apps too. It is read from this computer's store, never fetched
    for a row: a photo in the card in any form a card holds it (vCard 4's `data:` URI, vCard 3's inline base64), and
    one the card gives as a web address once the contacts' fill has fetched it through Proton's proxy (The Contacts
-   window, "Pictures on the web", maintainer, 2026-12-29).
+   window, "Pictures on the web", maintainer, 2026-12-29). A row drawn before the card or its photo reached the store
+   is drawn again once the contacts change (a contact's event, the contacts' fill, a picture on the web kept), so a
+   photo shows without restarting Cera, and one removed goes.
 2. **Proton's logo** (its logo service, BIMI among its sources), with a **verified mark** on the avatar's corner: the
    one picture Proton vouches for.
 3. **The sender's own picture from Gravatar and Libravatar**, strictly opt-in (the maintainer's decision,
@@ -600,7 +602,11 @@ first of these that the rules below allow:
    maintainer, 2026-12-29).
 4. **Cera's registry**, a curated set shipped with the app, keyed by domain: prepared, empty until it is built (after
    the basics).
-5. **The domain's website icon**, so small companies one knows have theirs too.
+5. **The domain's website icon**, so small companies one knows have theirs too: the icon the company's home page
+   declares (the maintainer's decision, 2026-12-29), as "Fetching" says below. Preferences, Privacy and Security,
+   Sender Pictures, "Website Icons", on by default, its subtitle saying what it asks: "The icon of a sender you know,
+   from their website. Cera asks the sender's own website, and DuckDuckGo through Proton when the website refuses."
+   Turned off, no website and no DuckDuckGo is asked, and what was kept is removed.
 6. **Initials**, in libadwaita's colours. One rule for every avatar (the list, a message's head, Contacts, the
    sidebar's accounts; `cera_core::initials`): the first letter of the name's first word and of its last, after what
    is in brackets, a title before the name ("Dr.") and the degrees and suffixes after it ("Jakob Hviid, PhD", "John
@@ -644,7 +650,8 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
 4. **Only the verified logo is marked.** Website icons, registry icons, pictures from Gravatar and Libravatar and
    contact photos show plainly. The lock and
    Proton's verdict stay the trust signals; the picture never replaces the address.
-5. **Shared mail providers never give a domain icon** (gmail.com, outlook.com, proton.me and the like): their
+5. **Shared mail providers never give a domain icon** (gmail.com, outlook.com, Proton's own domains and aliases and the
+   like): their
    senders are millions of people. A sender's own picture from Gravatar and Libravatar is the address's, not the
    domain's, and may show (rule 2).
 6. **The display name counts for nothing.** "PayPal <x@random.com>" is judged by random.com alone.
@@ -663,17 +670,27 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
    list and the conversation's headers; Go To and notifications show none). The maths is the core's
    (`cera_core::picture_contrast`).
 
-Fetching: through Proton's image proxy, never from the person's computer, so no sender learns who read its mail or
-from where; when a row first shows, kept for a month, and its absence kept as well, so a domain is asked about at
-most once a month. Pictures from Gravatar and Libravatar are the one exception, asked from the person's computer once
+Fetching: a row never asks anything; it draws what is kept. Proton's logos come through Proton, kept for the process.
+Website icons are fetched by their own step, a few domains at a time in the background, two seconds apart, not on a
+metered network, never when a message opens or arrives: the domains of the account's own addresses and of the authenticated senders one
+knows among the newest mail, once per domain, the icon kept a month and "none" a week, the same for every sender of
+the domain. They are asked from the person's computer, since Proton's image proxy answers no page, only pictures,
+and a company declares its icon only in its page (seen 2026-12-29 on every site in the report: Shopify's and
+other shops' icons sit on their own content servers). What is asked is fixed by the domain, never by the message:
+the organisation's domain, then `www.`, `shop.` and `store.` under it, never the sender's own host, which could be
+made per recipient and act as a read receipt. Only the page's head is read (at most 256 KB, ten seconds, no scripts),
+its declared icons taken the largest square first (`icon`, `apple-touch-icon`, `shortcut icon`; no SVG), wherever
+they live, and `/favicon.ico` when it declares none. Where the site refuses (401, 403, 429, 503: bot protection) or
+gives no icon, DuckDuckGo's icon service is asked for the domain, through Proton's image proxy, so DuckDuckGo sees
+Proton and not the computer. Pictures from Gravatar and Libravatar are asked from the person's computer too, once
 they turn them on, and only of Libravatar's own server (`seccdn.libravatar.org`), which answers from Gravatar
 itself where it has none, so Gravatar never sees the computer; never of a server the sender's domain names for
 itself (Libravatar's federation), which would be the sender learning who received its mail. Asked by their own step,
 never when a row shows: a few at a time in the background, two seconds apart, for the senders of the newest mail on
 this computer that the rules give one, once per address, the answer (a picture, or none) kept for a month; turning
 the switch off stops all asking and removes what was fetched (`cera_core::avatars`). Proton's "hide sender images"
-setting (Show Sender Images in Reading) turns off every picture but contact photos, at once, Proton's logos and
-pictures from Gravatar and Libravatar included. Whether one
+setting (Show Sender Images in Reading) turns off every picture but contact photos, at once, Proton's logos,
+website icons and pictures from Gravatar and Libravatar included. Whether one
 knows a domain is answered from the contacts and two small questions to Proton per domain (its earliest message to
 one, and whether one wrote to it), kept on this computer and asked again at most daily while the answer is no. All
 of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself").
@@ -1868,10 +1885,20 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   every form cards hold it: vCard 4's `data:` URI with or without `VALUE=uri`, vCard 3's and 2.1's inline base64
   (`ENCODING=b;TYPE=JPEG`, which the SDK's reader drops), a web address, folded lines and a group's `item1.PHOTO`;
   the preferred one (`PREF`) first.
-- **The person's own picture (maintainer, 2026-12-29):** Proton accounts have no profile picture, so wherever Cera
-  draws the account itself (Preferences, Accounts, and the top of each account's page) it shows the picture of the
-  person's own contact, the one at one of the account's addresses (the default first), as the store keeps it; else
-  initials. No request beyond the contacts' fill.
+- **The account's picture (maintainer, 2026-12-29):** Proton accounts have no profile picture, so wherever Cera
+  draws the account itself (Preferences, Accounts, and the top of each account's page) it shows the first of these:
+  1. **A picture chosen in Cera**, with Choose Picture… on the account's page (Remove Picture beside it once one is
+     chosen). Kept on this computer only, never sent to Proton (the button's tooltip says so). PNG, JPEG, WebP, a GIF's
+     first frame and HEIC where the system reads it; never SVG. Cut square about its centre and scaled to 256 by 256;
+     a picture over 40 MB, or one the system cannot read, is refused with "This Picture Could Not Be Used" and why.
+  2. **The domain's picture:** Proton's verified logo for the domain of the account's first address (Proton's own for
+     proton.me), else the website icon kept for it ("Sender pictures", 5; never for a shared provider's domain).
+  3. **The person's own photo:** their own contact's, the contact at one of the account's sending addresses (the
+     default first), as the store keeps it; else their own picture from Gravatar and Libravatar when that setting is
+     on.
+  4. **Initials.**
+
+  One request at most, the logo's, kept for the process; a chosen picture asks nothing.
 - **Duplicates,** within one account: Look for Duplicates… and Merge… for the contacts selected.
 - **vCard import and export, a basic:** Import… (or a dropped `.vcf`; asks which account when several, and shows how
   many cards before adding), Export… for the selection or all, a card dragged out is a `.vcf`. The system's address
@@ -2667,7 +2694,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
-| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
+| Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Website Icons (Sender Pictures; on by default, the maintainer's decision, 2026-12-29; off asks no website and removes what was kept; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |
@@ -2693,7 +2720,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   open, not on the Mail window, so no Mail window shows for it; only Add Account… and Sign In Again…, which are done
   in the Mail window, bring Mail up. Its sidebar shows the pages that hold something built,
   so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name and its
-  own picture, its own contact's, else initials (The Contacts window, "The person's own picture"), one that must sign
+  own picture (The Contacts window, "The account's picture"), one that must sign
   in again marked so, and Add Account…; an account opens its own page, "Accounts, built on GNOME
   (2026-12-28)" below), **Mail**
   (Reading and Composing), **Calendar** and **Privacy and Security**. **Calendar** (built 2026-12-27) holds, in View:
@@ -2765,8 +2792,9 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
 - **Sign Out…** asks with no default button: "Sign out of jane@proton.me? Its mail, drafts not yet saved to Proton,
   and its keys leave this computer."
 - **Accounts, built on GNOME (2026-12-28):** an account's page is an `AdwPreferencesDialog` over Preferences, titled with
-  the account's label: the account's own picture at the top, centred (its own contact's, else initials; signed-in
-  accounts only), then **Name** (an entry with an apply button; Return applies; a taken or too long name says so and is
+  the account's label: the account's own picture at the top, centred (The Contacts window, "The account's picture"; signed-in
+  accounts only), with **Choose Picture…** and, once one is chosen, **Remove Picture** under it ("Picture chosen",
+  "Picture removed" as toasts), then **Name** (an entry with an apply button; Return applies; a taken or too long name says so and is
   not kept) and **Tint** (None and six colours), **Display Name** and **Address** as Proton has them; **Signatures**,
   one row per address the account sends from with the first line of its signature, opening a page with the lines to
   write and Save (enabled once something changed; Proton answers, the SDK's store follows at once, and the next draft

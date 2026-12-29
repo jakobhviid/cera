@@ -84,6 +84,8 @@ pub struct OpenAccount {
     senders: crate::senders::Senders,
     /// Pictures from Gravatar and Libravatar, the core's one for every account (`avatars`).
     pub(crate) avatars: Arc<crate::avatars::Avatars>,
+    /// Website icons, the core's one for every account (`site_icons`).
+    pub(crate) site_icons: Arc<crate::site_icons::SiteIcons>,
     /// Held while one of the account's settings at Proton changes (`settings::set_proton`): one at a time.
     settings_lock: tokio::sync::Mutex<()>,
     /// What the account's calendars are, kept a while (`calendar`), and one lock per calendar held while its ranges
@@ -283,6 +285,8 @@ pub struct Core {
     content: Arc<crate::content_search::ContentPace>,
     /// Pictures from Gravatar and Libravatar, off until the person turns them on, one for every account (`avatars`).
     avatars: Arc<crate::avatars::Avatars>,
+    /// Website icons, on until the person turns them off, one for every account (`site_icons`).
+    site_icons: Arc<crate::site_icons::SiteIcons>,
 }
 
 impl Drop for Core {
@@ -455,7 +459,8 @@ impl Core {
         // Before any account opens, so every account's session asks it (ARCHITECTURE.md, "The request guard").
         mail.core_context().set_request_guard(Arc::clone(&guard) as Arc<dyn mail_api_session::session::RequestGuard>);
         let avatars = Arc::new(crate::avatars::Avatars::new(&paths.cache));
-        Ok(Self { mail, paths: paths.clone(), guard, content, avatars })
+        let site_icons = Arc::new(crate::site_icons::SiteIcons::new(&paths.cache));
+        Ok(Self { mail, paths: paths.clone(), guard, content, avatars, site_icons })
     }
 
     /// Starts signing in through the default browser: asks Proton for a fork, and gives the code to show and the
@@ -510,6 +515,12 @@ impl Core {
     /// starts each account's fill ([`OpenAccount::fill_sender_avatars`]).
     pub fn avatars(&self) -> &Arc<crate::avatars::Avatars> {
         &self.avatars
+    }
+
+    /// Website icons (`site_icons`): the platform turns them on or off as Preferences says, and starts each account's
+    /// fill ([`OpenAccount::fill_website_icons`]).
+    pub fn site_icons(&self) -> &Arc<crate::site_icons::SiteIcons> {
+        &self.site_icons
     }
 
     fn config(&self) -> &EventPollConfigService {
@@ -576,6 +587,7 @@ impl Core {
             paths: self.paths.clone(),
             senders: Default::default(),
             avatars: Arc::clone(&self.avatars),
+            site_icons: Arc::clone(&self.site_icons),
             settings_lock: tokio::sync::Mutex::new(()),
             calendar_list: Default::default(),
             range_locks: Default::default(),

@@ -3,6 +3,7 @@
 
 mod common;
 
+mod account_picture;
 mod accounts;
 mod attachments;
 mod avatars;
@@ -37,6 +38,7 @@ mod sharing;
 mod senders;
 mod scale;
 mod sending;
+mod site_icons;
 mod settings;
 mod sign_in;
 mod signatures;

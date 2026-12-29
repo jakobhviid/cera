@@ -23,6 +23,8 @@ thread_local! {
 
 /// Turns the core's pictures on as Preferences says, and starts the fills.
 pub fn start(model: &Rc<Model>) {
+    // The website icons' fill starts with it: the other kind of sender picture fetched by a step of its own.
+    crate::site_icons::start(model);
     MODEL.with_borrow_mut(|kept| *kept = Rc::downgrade(model));
     model.core.avatars().set_on(crate::settings::get().sender_avatars);
     let weak = Rc::downgrade(model);

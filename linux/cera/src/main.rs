@@ -1,6 +1,7 @@
 //! Cera for Proton on GNOME (ARCHITECTURE.md, "Linux"): one app, its windows opened by action.
 
 mod account_names;
+mod account_picture;
 mod again;
 mod application;
 mod areas;
@@ -58,6 +59,7 @@ mod row_hover;
 mod sender;
 mod sending;
 mod settings;
+mod site_icons;
 mod shortcuts;
 mod sidebar;
 mod snooze;

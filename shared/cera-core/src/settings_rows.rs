@@ -173,6 +173,7 @@ setting_ids! {
     ForgetGoTo = "forget-go-to",
     SearchContent = "search-content",
     SenderAvatars = "sender-avatars",
+    WebsiteIcons = "website-icons",
     WeekNumbers = "week-numbers",
     CalendarsOnEveryDevice = "calendars-on-every-device",
     ShowDeclined = "show-declined",
@@ -504,6 +505,13 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "profile photos, portraits, faces",
         platforms: LINUX,
         ..row(SettingId::SenderAvatars, Page::Privacy, SENDER_PICTURES, "Pictures From Gravatar and Libravatar", Owner::Cera)
+    },
+    SettingRow {
+        // On until turned off (the maintainer's decision, 2026-12-29), what it asks said plainly (`crate::site_icons`).
+        meaning: "The icon of a sender you know, from their website. Cera asks the sender's own website, and DuckDuckGo through Proton when the website refuses",
+        keywords: "favicons, site icons, brand icons",
+        platforms: LINUX,
+        ..row(SettingId::WebsiteIcons, Page::Privacy, SENDER_PICTURES, "Website Icons", Owner::Cera)
     },
     SettingRow {
         meaning: "The window Cera opens when you start it and no window was open when it last quit; the windows that were open come back first, a start at login opens none, and starting it again raises the window last used",

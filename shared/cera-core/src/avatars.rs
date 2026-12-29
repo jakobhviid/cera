@@ -180,6 +180,26 @@ impl Avatars {
         self.kept(&hash(address)).flatten()
     }
 
+    /// The picture of the person's own `address`, for their account's picture (DESIGN.md, "Sign-in and accounts"):
+    /// the one kept, else asked for once and kept, a picture or "none", as a sender's is. None with the setting off,
+    /// for an address at one of Proton's domains, or when the service could not answer. One request a month at most.
+    pub(crate) async fn own_picture(&self, address: &str) -> Option<Vec<u8>> {
+        let org = crate::senders::domain_of(address).as_deref().and_then(org_domain)?;
+        if !self.on() || proton_domain(&org) {
+            return None;
+        }
+        let hash = hash(address);
+        if let Some(kept) = self.kept(&hash) {
+            return kept;
+        }
+        let answer = self.ask(&hash).await.ok()?;
+        self.keep(&hash, &answer);
+        match answer {
+            Answer::Picture(bytes) => Some(bytes),
+            Answer::None => None,
+        }
+    }
+
     /// Keeps `answer` for `hash`, unless the setting went off meanwhile.
     fn keep(&self, hash: &str, answer: &Answer) {
         let _keeping = self.keeping.lock().expect("the avatars' lock");

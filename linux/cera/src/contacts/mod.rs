@@ -19,7 +19,7 @@ mod import;
 mod keys;
 mod line;
 mod merging;
-mod photo;
+pub(crate) mod photo;
 mod share;
 
 use std::cell::{Cell, RefCell};

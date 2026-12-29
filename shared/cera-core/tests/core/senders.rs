@@ -19,7 +19,6 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
 const WAIT: Duration = Duration::from_secs(10);
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture, but it starts as one";
 const LOGO: &[u8] = b"\x89PNG\r\n\x1a\nProton's logo";
 
 /// A message in the inbox from `from`, with `flags`.
@@ -68,10 +67,10 @@ async fn an_unchecked_sender_gets_initials_and_nothing_is_asked() {
     assert!(fake.requests("GET", "/core/v4/images").await.is_empty());
 }
 
-/// A domain the person wrote to is known: it shows its website icon, through Proton's proxy, kept so neither the
-/// icon nor the person's history is asked for again.
+/// A domain the person wrote to is known, but drawing its row fetches no website icon: the icons' own fill does
+/// (`tests/core/site_icons.rs`), so a row shows initials until one is kept, and the person's history is asked once.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_known_domain_shows_its_website_icon_once_fetched() {
+async fn a_known_domains_row_fetches_no_website_icon() {
     let fake = inbox_with(vec![inbox_message("m-1", "news@mail.shop.dk", 1_700_000_100, checked())]).await;
     fake.proton.mock_get_images_logo("news@mail.shop.dk", Vec::new()).await;
     let mut wrote = inbox_message("m-sent", "me@example.com", 1_600_000_000, MessageFlags::SENT);
@@ -86,17 +85,14 @@ async fn a_known_domain_shows_its_website_icon_once_fetched() {
         .expect(1)
         .mount(fake.server())
         .await;
-    fake.proton.mock_proxy_img("https://shop.dk/apple-touch-icon.png", PNG.to_vec(), "image/png").await;
     let (_core, account) = fake.sign_in().await;
     let rows = account.inbox(10, WAIT).await.expect("the inbox");
 
     for _ in 0..2 {
         let picture = account.sender_picture(&rows[0], false).await.expect("a picture").expect("the message is kept");
-        assert_eq!(picture.source, Source::Site);
-        assert_eq!(picture.image.as_deref(), Some(PNG));
-        assert!(!picture.verified());
+        assert_eq!(picture.source, Source::Initials);
     }
-    assert_eq!(fake.requests("GET", "/core/v4/images").await.len(), 1, "the icon is kept");
+    assert!(fake.requests("GET", "/core/v4/images").await.is_empty(), "no icon fetched for a row");
 }
 
 /// Proton's logo is the verified picture, and a domain passing itself off as that sender's is told, with no picture.
@@ -177,4 +173,38 @@ async fn sender_images_turned_off_hide_a_logo_kept() {
     account.set_proton(ProtonSetting::SenderImages(true)).await.expect("turned on");
     assert_eq!(source().await, Source::Certified);
     assert_eq!(fake.requests("GET", "/core/v4/images/logo").await.len(), 1, "the logo asked once");
+}
+
+/// A contact's photo kept after its row was drawn (the contacts' fill bringing its card, as on a first start, or a
+/// contact's event) shows once the window says the contacts changed (`OpenAccount::contacts_changed`, which the
+/// window calls when the contacts' watch rings): what the pictures read of the contacts is read again, from the store.
+/// Before, the row kept its initials for minutes (the 2.1.0 report: no contact photos at all).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contacts_photo_kept_after_its_row_was_drawn_shows_once_the_contacts_change() {
+    use mail_api::services::proton::response_data::MessageCount;
+    let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person 0\r\nEMAIL:friend@shop.dk\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AEA\r\nEND:VCARD\r\n";
+    let params = Params { message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 1, unread: 0 }], ..message_body_test_params() };
+    // Two cards, so the fill takes Proton's page, which carries each contact's addresses (the fake's own fetch of one
+    // contact carries none).
+    let other = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Person 1\r\nEND:VCARD\r\n";
+    let fake = crate::contacts::contacts_with_cards_in(params, vec![card.to_owned(), other.to_owned()]).await;
+    fake.proton
+        .mock_get_messages()
+        .given_label_id(&LabelId::inbox())
+        .respond_with(vec![inbox_message("m-1", "friend@shop.dk", 1_700_000_100, checked())])
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let drawn = account.sender_picture(&rows[0], false).await.expect("a picture").expect("kept");
+    assert_eq!(drawn.source, Source::Initials, "no card kept yet");
+
+    account.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+    let stale = account.sender_picture(&rows[0], false).await.expect("a picture").expect("kept");
+    assert_eq!(stale.source, Source::Initials, "read a moment ago, so not read again by itself");
+    let before = fake.server().received_requests().await.expect("recorded").len();
+    account.contacts_changed();
+    let shown = account.sender_picture(&rows[0], false).await.expect("a picture").expect("kept");
+    assert_eq!(shown.source, Source::Contact);
+    assert_eq!(shown.image.as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x00][..]));
+    assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "read from the store");
 }

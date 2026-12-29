@@ -4,9 +4,9 @@
 //! never vouches for an identity nobody checked: any picture needs the message to have passed its domain's check, and
 //! any but the contact's photo and Proton's logo a sender the person knows.
 //!
-//! Everything kept here is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself"): website
-//! icons, and the absence of one, for a month; whether the person knows a domain, asked again at most daily while the
-//! answer is no.
+//! Everything kept here is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself"): whether the
+//! person knows a domain, asked again at most daily while the answer is no. Website icons are fetched and kept by
+//! their own fill (`crate::site_icons`); a row reads what is kept.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use mail_api::services::proton::ProtonMail as _;
 use mail_api::services::proton::requests::GetMessagesOptions;
 use mail_common::datatypes::{LocalConversationId, LocalMessageId, MessageFlags, SystemLabelId as _};
 use mail_common::models::{MailSettings, Message};
-use mail_core_api::services::proton::{LabelId, ProtonCore as _};
+use mail_core_api::services::proton::{LabelId, PrivateEmail, ProtonCore as _};
 use mail_core_common::datatypes::{LightOrDarkMode, SenderImageSize};
 use mail_stash::orm::Model as _;
 use mail_stash::rusqlite::ToSql;
@@ -28,8 +28,6 @@ use tokio::sync::Semaphore;
 use crate::core::OpenAccount;
 use crate::mail::{MailError, MessageRow, sdk};
 
-/// How long a website icon, or its absence, is kept.
-const ICON_LIFE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long "the person does not know this domain" holds before Proton is asked again.
 const UNKNOWN_LIFE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the contacts' addresses are taken as they were.
@@ -60,13 +58,18 @@ pub const SHARED_PROVIDERS: &[&str] = &[
     "me.com",
     "msn.com",
     "outlook.com",
+    "passinbox.com",
+    "passmail.com",
+    "passmail.net",
     "pm.me",
     "posteo.de",
     "posteo.net",
+    "proton.ch",
     "proton.me",
     "protonmail.ch",
     "protonmail.com",
     "qq.com",
+    "simplelogin.com",
     "tuta.com",
     "tuta.io",
     "tutanota.com",
@@ -508,8 +511,8 @@ pub(crate) struct Senders {
     /// Each contact's photo as the store gave it, and when: read again after a few minutes, so a picture the
     /// contacts' fill kept since shows.
     photos: Mutex<HashMap<u64, Dated<Option<Vec<u8>>>>>,
-    /// Proton's logo for each sender address, light or dark, once answered.
-    logos: Mutex<HashMap<LogoKey, Option<Vec<u8>>>>,
+    /// Proton's logo for each sender address, light or dark, once answered (and for an account's domain, `@domain`).
+    pub(crate) logos: Mutex<HashMap<LogoKey, Option<Vec<u8>>>>,
     /// One look-up per domain at a time, so many rows from one sender ask once.
     domains: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     asking: Semaphore,
@@ -532,12 +535,6 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-/// A kept file's bytes if it is younger than `life`; `Some(empty)` for a kept absence.
-fn kept(path: &Path, life: Duration) -> Option<Vec<u8>> {
-    let age = std::fs::metadata(path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
-    (age < life).then(|| std::fs::read(path).ok()).flatten()
-}
-
 fn keep(path: &Path, bytes: &[u8]) {
     if let Some(folder) = path.parent() {
         let _ = std::fs::create_dir_all(folder);
@@ -551,11 +548,6 @@ impl OpenAccount {
     fn senders_folder(&self) -> PathBuf {
         let hash = hex::encode(sha1::Sha1::digest(self.user_id.as_bytes()));
         self.paths().cache.join("senders").join(hash)
-    }
-
-    /// Website icons are the domain's, whichever account asks: kept once for all.
-    fn icon_path(&self, org: &str) -> PathBuf {
-        self.paths().cache.join("sender-icons").join(format!("{org}.img"))
     }
 
     /// The picture for a list row's sender: a message's, or a conversation's first sender's (its newest message from
@@ -691,7 +683,8 @@ impl OpenAccount {
         if let Some(icon) = registry(&org, dark) {
             return Ok(SenderPicture { image: Some(icon), source: Source::Registry, lookalike: None });
         }
-        Ok(match self.site_icon(&org).await {
+        // Read from what the website icons' own fill kept (`crate::site_icons`): never a request here.
+        Ok(match self.site_icons().kept_icon(&org) {
             Some(icon) => SenderPicture { image: Some(icon), source: Source::Site, lookalike: None },
             None => SenderPicture::INITIALS,
         })
@@ -721,6 +714,14 @@ impl OpenAccount {
         view
     }
 
+    /// Forgets what the sender pictures read of the account's contacts (their addresses, their photos), so the next
+    /// look reads the store again: for a window to call when the contacts changed (`OpenAccount::watch_contacts`: an
+    /// event, the fill's cards or its pictures on the web), then ask again for the pictures it shows. No request.
+    pub fn contacts_changed(&self) {
+        self.senders().contacts.lock().expect("the contacts").take();
+        self.senders().photos.lock().expect("the photos").clear();
+    }
+
     /// Whether a contact has `address` (lowercase): no request.
     pub(crate) async fn contacts_have(&self, address: &str) -> bool {
         self.contacts_now().await.addresses.contains_key(address)
@@ -747,21 +748,31 @@ impl OpenAccount {
     }
 
     /// Proton's logo for the message's sender, as the SDK keeps it; none when Proton has none, the person hides
-    /// sender pictures, or Proton cannot be reached. Proton's answer is remembered for the session, so a sender with
-    /// no logo is asked about once (the SDK keeps only logos and empty answers, not a refusal).
+    /// sender pictures, or Proton cannot be reached ([`OpenAccount::logo_for`]).
     async fn proton_logo(&self, message: &Message, dark: bool) -> Option<Vec<u8>> {
         let sender = &message.sender;
-        let key = (sender.address.as_clear_text_str().to_lowercase(), dark);
+        self.logo_for(sender.address.clone(), sender.bimi_selector.clone(), sender.display_sender_image, dark).await
+    }
+
+    /// Proton's logo for `address`, as the SDK keeps it; none when Proton has none or cannot be reached. Proton's
+    /// answer is remembered for the session, so an address with no logo is asked about once (the SDK keeps only logos
+    /// and empty answers, not a refusal).
+    pub(crate) async fn logo_for(&self, address: PrivateEmail, bimi: Option<String>, display: bool, dark: bool) -> Option<Vec<u8>> {
+        let key = (address.as_clear_text_str().to_lowercase(), dark);
         if let Some(answer) = self.senders().logos.lock().expect("the logos").get(&key) {
             return answer.clone();
         }
         let _turn = self.senders().asking.acquire().await.ok()?;
+        // Another look may have had the answer while this one waited its turn.
+        if let Some(answer) = self.senders().logos.lock().expect("the logos").get(&key) {
+            return answer.clone();
+        }
         let answer = self
             .context()
             .image_for_sender(
-                sender.address.clone(),
-                sender.bimi_selector.clone(),
-                sender.display_sender_image,
+                address,
+                bimi,
+                display,
                 Some(SenderImageSize::S64),
                 Some(if dark { LightOrDarkMode::Dark } else { LightOrDarkMode::Light }),
                 None,
@@ -885,38 +896,20 @@ impl OpenAccount {
         }))
     }
 
-    /// The website icon of `org`, through Proton's image proxy, kept for a month, as is its absence. Not kept when
-    /// Proton could not be reached.
-    async fn site_icon(&self, org: &str) -> Option<Vec<u8>> {
-        let path = self.icon_path(org);
-        if let Some(bytes) = kept(&path, ICON_LIFE) {
-            return (!bytes.is_empty()).then_some(bytes);
+    /// What Proton's image proxy answers for `address`, as it came: its content type and bytes, or the error's text.
+    /// For `cera-dev`, to see what the proxy gives for a site's page or icon; never used by a window.
+    #[doc(hidden)]
+    pub async fn proxy_probe(&self, address: &str) -> Result<(Option<String>, Vec<u8>), String> {
+        let url = url::Url::parse(address).map_err(|error| error.to_string())?;
+        match self.context().session().proxy_img(&url, false).await {
+            Ok(response) => Ok((response.content_type, response.image)),
+            Err(error) => Err(format!("{error:?}")),
         }
-        let _turn = self.senders().asking.acquire().await.ok()?;
-        let candidates = [
-            format!("https://{org}/apple-touch-icon.png"),
-            format!("https://www.{org}/apple-touch-icon.png"),
-            format!("https://{org}/favicon.ico"),
-            format!("https://www.{org}/favicon.ico"),
-        ];
-        for candidate in candidates {
-            match self.through_proxy(&candidate).await {
-                Ok(Some(bytes)) => {
-                    keep(&path, &bytes);
-                    return Some(bytes);
-                }
-                Ok(None) => {}
-                // Offline or Proton busy: ask again next time rather than keep a month of nothing.
-                Err(()) => return None,
-            }
-        }
-        keep(&path, &[]);
-        None
     }
 
     /// A picture on the web, through Proton's image proxy: none when the site has none worth drawing, `Err` when
     /// Proton could not be reached.
-    async fn through_proxy(&self, address: &str) -> Result<Option<Vec<u8>>, ()> {
+    pub(crate) async fn through_proxy(&self, address: &str) -> Result<Option<Vec<u8>>, ()> {
         let Ok(url) = url::Url::parse(address) else { return Ok(None) };
         if url.scheme() != "https" {
             return Ok(None);
@@ -967,6 +960,7 @@ mod tests {
     fn shared_providers_give_no_domain_icon() {
         assert!(shared("gmail.com"));
         assert!(shared("proton.me"));
+        assert!(crate::avatars::PROTON_DOMAINS.iter().all(|org| shared(org)), "every one of Proton's domains is shared");
         assert!(!shared("shop.dk"));
     }
 

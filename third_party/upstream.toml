@@ -229,6 +229,16 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/account_picture.rs"
+source = "webclients"
+how = "follows"
+# The account's domain's logo, asked of Proton's logo service by `Domain` (`getLogo`'s parameters: Address or Domain,
+# Size, Mode light or dark); its image proxy (`core/v4/images?Url=`) for DuckDuckGo's icon in `site_icons.rs`.
+paths = [
+    "packages/shared/lib/api/images.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/contacts/fields.rs"
 source = "webclients"
 how = "follows"

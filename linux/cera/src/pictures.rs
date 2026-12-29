@@ -1,7 +1,9 @@
 //! Sender pictures in avatars (DESIGN.md, "Sender pictures"): the core says which picture a sender gets; this draws
 //! it in a libadwaita avatar, with the verified mark on its corner for Proton's logo, and keeps what it drew for the
 //! process so a row scrolled back into view does not ask again. Initials show until a picture comes, and stay when
-//! none is allowed.
+//! none is allowed. Each account's contacts are followed ([`follow_contacts`]): when they change (a contact's event,
+//! the fill's cards or the pictures on the web it keeps), every sender shown is asked for again from the store, so a
+//! contact's photo that arrives after its rows were drawn shows at once.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -68,7 +70,15 @@ thread_local! {
     static PLATED: RefCell<HashMap<(usize, Plate), gdk::Texture>> = RefCell::default();
     /// Each avatar showing a sender, by its overlay, and how to ask for its picture again ([`refresh`]).
     static LIVE: RefCell<HashMap<usize, Live>> = RefCell::default();
+    /// The accounts whose contacts are followed, by the open account's address in memory.
+    static FOLLOWED: RefCell<std::collections::HashSet<usize>> = RefCell::default();
+    /// A refresh is due a moment after the contacts ring, so a burst asks once.
+    static DUE: Cell<bool> = const { Cell::new(false) };
 }
+
+/// How long after an account's contacts ring the senders shown are asked for again: a burst of changes (the fill
+/// keeping a page of cards, Proton's refresh) asks once.
+const SETTLE: Duration = Duration::from_millis(400);
 
 /// An avatar showing a sender: the row it shows, and how to show it again.
 struct Live {
@@ -239,11 +249,16 @@ fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRo
     let dark = adw::StyleManager::default().is_dark();
     let key = format!("{}/{}{}/{}/{dark}", account.user_id, if row.conversation { "c" } else { "m" }, row.id, row.from);
     // The overlay is reused for other rows as the list scrolls: a picture is put in only while it still shows this one.
+    let same = overlay.widget_name() == key;
     overlay.set_widget_name(&key);
     follow(overlay, &key, account, row, name, &then);
-    // Until the picture comes, the initials (a recycled avatar may still hold another sender's picture).
-    avatar.set_custom_image(None::<&gdk::Texture>);
-    mark.set_visible(false);
+    follow_contacts(account);
+    // Until the picture comes, the initials (a recycled avatar may still hold another sender's picture); the same
+    // sender asked for again keeps what it shows until the answer, so nothing flickers.
+    if !same {
+        avatar.set_custom_image(None::<&gdk::Texture>);
+        mark.set_visible(false);
+    }
     let put: Waiting = {
         let (overlay, key) = (overlay.downgrade(), key.clone());
         Box::new(move |shown: &Shown| {
@@ -347,6 +362,47 @@ pub fn refresh() {
     for again in again {
         again();
     }
+}
+
+/// Follows `account`'s contacts, once for each open account: when they change, the core forgets what it read of them
+/// and every sender shown is asked for again ([`refresh`]), from the store alone.
+fn follow_contacts(account: &Arc<OpenAccount>) {
+    let at = Arc::as_ptr(account) as usize;
+    if !FOLLOWED.with_borrow_mut(|followed| followed.insert(at)) {
+        return;
+    }
+    let (sender, receiver) = async_channel::unbounded::<()>();
+    let watching = Arc::clone(account);
+    tasks::runtime().spawn(async move {
+        let Ok(mut watch) = watching.watch_contacts().await else { return };
+        drop(watching);
+        loop {
+            watch.next().await;
+            if sender.send(()).await.is_err() {
+                break;
+            }
+        }
+    });
+    let held = Arc::downgrade(account);
+    glib::spawn_future_local(async move {
+        while receiver.recv().await.is_ok() {
+            let Some(account) = held.upgrade() else { break };
+            account.contacts_changed();
+            refresh_soon();
+        }
+        FOLLOWED.with_borrow_mut(|followed| followed.remove(&at));
+    });
+}
+
+/// Asks again for every sender shown a moment from now, once for a burst.
+fn refresh_soon() {
+    if DUE.with(|due| due.replace(true)) {
+        return;
+    }
+    glib::timeout_add_local_once(SETTLE, || {
+        DUE.with(|due| due.set(false));
+        refresh();
+    });
 }
 
 /// The words for a lookalike's warning: the core's, which say why.

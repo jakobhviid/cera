@@ -235,57 +235,10 @@ maintainer says; each with where it is and how it shows):
   bounds (and the rounded square, which fills its frame, where it sits beside Mac-style icons), and every place that
   shows the icon as a picture uses that; the desktop's own icon keeps GNOME's grid. Also to check in GNOME's dash
   and app grid beside GNOME's own icons that the drawing fills the grid as theirs do.
-- **An account's picture shows its label's initial (maintainer's report with screenshots; order settled 2026-12-29).**
-  Preferences, Accounts and an account's own page draw "P" for an account labelled Private. Proton accounts keep no
-  profile picture. The settled order, so that accounts look different from each other rather than all showing the
-  person's own face:
-  1. **A picture the person chose for the account in Cera** (the account's page, Choose Picture… and Remove
-     Picture): kept on this computer only, in Cera's own store, never sent to Proton; the common formats read
-     (PNG, JPEG, WebP, GIF's first frame, HEIC where the system's image loader reads it; no SVG), cut to a square
-     and scaled down to a reasonable size (256 by 256) before it is kept.
-  2. **The account's domain's picture**, by the senders' sources and rules: Proton's verified logo, else the
-     domain's website icon (a work domain shows its company's logo, a personal domain its site's icon, a proton.me
-     or pm.me address Proton's logo as data, never as Cera's branding).
-  3. **The person's own picture**: their own contact's photo (the card at one of the account's addresses), else
-     their own Gravatar or Libravatar picture where those pictures are turned on.
-  4. Initials, as now.
-  Also to find why the own contact's photo is not shown today where one exists (no own card with a photo; a photo
-  kept as a web address the fill has not fetched; the card holding another of the account's addresses; or a form
-  the reader misses).
-- **No contact photos at all in the beta.** In the released 2.1.0 the maintainer sees no contact's photo anywhere,
-  for contacts that have one in Proton (maintainer's report, 2026-12-29). The design shows a contact's photo first
-  wherever a person is drawn (DESIGN.md, the sender's picture, 1; The Contacts window, pictures). To find whether
-  the fill never fetches them, the store never holds them, the rows never read them, or the picture is refused by a
-  rule (authenticated or nothing applies to senders' pictures; a contact's own photo in Contacts should not need
-  it), on the lab accounts with a contact given a photo, and fix it.
-- **Website icons missing for senders the person knows.** No picture for deltahub.io (DMARC passed, policy none;
-  a Shopify shop sending through SendGrid), Proshop, Ewii, IKEA, gavekort.dk, proteingiganten.dk, AV-connection and
-  others the maintainer has had mail from many times (maintainer's report with the full headers, 2026-12-29). The
-  website icon is asked at four fixed places only (`shared/cera-core/src/senders.rs`, `site_icon`:
-  `/apple-touch-icon.png` and `/favicon.ico` on the domain and on `www.`), and an answer of none is kept for a month.
-  Likely causes, to prove on these domains: an icon declared only in the page's `<link rel="icon">` (a shop on
-  Shopify serves its icon from `cdn.shopify.com`), an `.ico` the check `picture_like` or GTK refuses, the size cap
-  `LARGEST_ICON`, a "none" kept a month after an early failure, or the rule that the domain must be known reading
-  "it mailed one earlier" too narrowly. To fix: read the home page's declared icons (through Proton's image proxy,
-  as now), prefer the largest square one, and keep "none" for a shorter time; every fetch still only for an
-  authenticated sender of a known domain.
-  The maintainer's further report (2026-12-29): balolo.de too; many sites no longer use `www.`. The bare domain is
-  already asked first, so `www.` alone may not be the cause, but the search is to be more liberal (to be fixed): from
-  the sender's full host down, one level at a time, to the organisation's domain (`mailereov.deltahub.io`, then
-  `deltahub.io`), each with and without `www.` and with its home page's declared icons, until one is found. To check
-  too whether mail sent on a shop's behalf (SendGrid, Shopify, Mailchimp) is judged by the right domain: the From
-  domain, which DMARC aligned, not the sending service's. The trust model stays (maintainer, 2026-12-29): only
-  Proton's verified logo gets the check mark, as only it was verified by a system one can trust; a website icon for
-  a domain one knows (a contact there, mail written to it or received from it) is trustworthy enough to be shown as
-  a picture, plainly, but never marked.
-  Weight (maintainer, 2026-12-29): the pictures are how the person tells senders apart at a glance, so every known
-  sender left on initials is a defect; balolo.de is one example among the rest, not above them.
-  DECIDED (maintainer, 2026-12-29), since Proton's image proxy returns nothing for an HTML page and every named
-  domain declares its icon only there: the home page's declared icons read from the person's computer, for the
-  organisation's domain, `www.` and a fixed list of common site names only (never a host the sender picked, which
-  would act as a read receipt), in the paced fill and never on opening, once per domain, head only; DuckDuckGo's icon
-  service through Proton's image proxy as the last fallback when the site refuses; one switch, Website Icons, on by
-  default, in Privacy and Security.
+- **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
+  a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
+  `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
+  registry (DESIGN.md, "Sender pictures", 4) is the way for a site that refuses every client but a browser.
 - **A message with no background of its own is drawn on the dark window, though made for white.** An HTML mail that
   paints no page background but colours its own blocks (a navy banner, grey table cells; Hyundai's Bluelink receipt,
   the maintainer's screenshot, 2026-12-29) is shown on the window's dark background, where its blocks look wrong. The
@@ -406,6 +359,11 @@ it off once it is checked.
   turning it off brings the initials back. The lab's mail is all from Proton's domains, which ask nothing, so it was
   seen on the VM only as the switch and its words, with no request to Libravatar; the picture is tested on a fake
   Libravatar (`tests/core/avatars.rs`).
+- **Website icons on the list** (built on GNOME, 2026-12-29): a second message from a shop one has had mail from
+  (deltahub.io, proshop.dk, ewii.dk, ikea.dk, proteingiganten.dk, balolo.de) shows its site's icon, plainly, within
+  the fill's twenty minutes; turning Preferences, Privacy and Security, Website Icons off brings the initials back.
+  The search was run on the lab account for those domains (`cera-dev website-icon`, each found) and the rows are
+  tested on the fake Proton and a fake web, but the lab gets no outside mail, so the list with them was not seen.
 - **Invitations from outside Proton** (1E): answered with a choice of calendar, and a reply from an outside attendee
   applied to the event.
 - **Content search on a large mailbox** (2E and the index by default): the fill's pace, Pause, a word in every message.
