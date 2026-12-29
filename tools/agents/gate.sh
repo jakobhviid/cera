@@ -39,6 +39,8 @@ if [ -z "$HELD" ]; then
 fi
 cd "$W" || exit 1
 echo "GATING $W at $(git rev-parse --short HEAD) on $(git branch --show-current) (toolbox $TB)"
+# A clean checkout's tree, once green, is written down: tools/agents/merge.sh gates no tree twice.
+START=$(git rev-parse HEAD); CLEAN=; [ -z "$(git status --porcelain)" ] && CLEAN=1
 NAME=$(basename "$W")
 toolbox run -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
 set -e
@@ -58,3 +60,8 @@ GDK_BACKEND=broadway BROADWAY_DISPLAY=:$D dbus-run-session -- cargo test -q -p c
 # A failure that names no test (a crash, a build error, a display that never came up) shows its last lines here.
 if [ $G -ne 0 ]; then echo "GTK TESTS FAILED (exit $G), the end of /tmp/cera-gate-'"$NAME"'-gtk.log:"; tail -n 25 "/tmp/cera-gate-'"$NAME"'-gtk.log"; fi; test $G -eq 0
 echo GATE-GREEN'
+RC=$?
+if [ $RC -eq 0 ] && [ -n "$CLEAN" ] && [ "$(git rev-parse HEAD)" = "$START" ] && [ -z "$(git status --porcelain)" ]; then
+    git rev-parse 'HEAD^{tree}' >> "$DIRL/green-trees"
+fi
+exit $RC

@@ -43,6 +43,17 @@ A fresh agent per task, in a freed worktree; archive an agent once its work is m
   while the merge waited on the lock. Still: tell an agent to stay on its branch until you say MERGED before giving it
   a next task on a new branch, or put the next task on the same branch. If `develop` moved during the gate, it rebases
   and gates once more by itself.
+- **merge.sh is a merge queue** (as GitHub's and bors's are): a merge asked for while another runs waits in
+  `~/.local/state/cera-agents/merge-queue/`, and the next run takes every one queued, rebases them one on another,
+  gates the top once and fast-forwards develop through all (`MERGED ... (in a stack of N, one gate)`). A stack that
+  will not rebase or fails its gate is put back and merged one at a time, so only the broken one is refused. Ask for
+  every ready merge at once; the run's whole log is `merge-run.log`.
+- **No tree is gated twice.** gate.sh writes down each clean tree that passed (`~/.local/state/cera-agents/green-trees`);
+  merge.sh merges a tree that passed at once, and gates only the docs checks when the rebased tree differs from a
+  passed one in `.md` files alone (develop moved by docs commits). So an agent's own green gate, on a branch already on
+  develop's tip, needs no second gate. It refuses at once, before any gate, when the main checkout has an uncommitted
+  change to a tracked file (that stops the fast-forward at the end: 2026-12-29, an orchestrator's ROADMAP edit cost
+  three gates).
 - Commit on `develop` in the main checkout only under the merge lock (`flock ~/.local/state/cera-agents/merge.lock git commit ...`),
   so a commit lands between two merges and never under one that is gating (its fast-forward would be refused).
 - `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
