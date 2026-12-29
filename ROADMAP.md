@@ -181,7 +181,8 @@ Findings, most serious first:
     address on both sides, or carry the anchor's own `href` with the click.
 20. **Go To's link rows say "Open link" where Enter will ask** (`one_list.rs:299`), and a launch that fails says nothing
     (`UriLauncher` with `|_| {}` in `body_view.rs`). Certain; whether a confirmation counts as "asks for more" (rule 2)
-    is the maintainer's to say. Fix: "…" on a row that will ask; a toast on a failed launch.
+    is the maintainer's to say. Fix: "…" on a row that will ask; a toast on a failed launch. DECIDED: the "…" on a
+    row that will ask (the orchestrator's call, the maintainer leaving it to them, 2026-12-29).
 21. **A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
     `979-991`): the focused widget has no label, role or expanded state. Possible (not tried with Orca). Fix: the label
     and the Button role on the focused widget, `State::Expanded` kept in `toggle`.
@@ -355,6 +356,12 @@ maintainer says; each with where it is and how it shows):
   tier than a later word of the action's title (Mark as **Unread**). To confirm on the window, then to settle with the
   maintainer, since it changes a rule of Go To: the thing in view's rows above every row whose match is no better
   than a word's start, only a choice learned for the text above them. Enter's meaning stays plain from the screen.
+- **No way to keep Cera light or dark whatever the system says.** Cera follows the desktop's style alone
+  (maintainer, 2026-12-29). To build: Preferences, Appearance, **Style**, three choices shown as small previews of a
+  window (Follow System, Light, Dark), as GNOME's own Settings and most apps show it; `adw::StyleManager`'s colour
+  scheme on GNOME, the app's appearance on the Mac. Kept with the preferences, applied to every window at once and
+  at start before the first window shows. A message's Standard background follows the style chosen. Flatpak impact:
+  none.
 - **The person card in Go To shows only part of its actions.** Go To's dialog is 440 points tall, so under the card's
   64-point picture about four and a half of the seven actions show before scrolling (the person-card build,
   2026-12-29). To fix: a smaller picture in Go To's card (48), or the dialog's height following its content.
@@ -371,7 +378,8 @@ Each package is gated and merged alone; a beta after each wave.
     `senders.rs`, `pictures.rs`, `preferences/account.rs`, `avatars.rs`.
   - *Headers* (Sonnet): the top-left pair in all three windows and the reading header's groups.
     `mail_window.rs` (headers), `calendar/mod.rs`, `contacts/mod.rs`, `search_toggle.rs`, `header_fit.rs`.
-  - *Settings frame* (Opus): a calendar's own settings by kind, and Preferences from any window.
+  - *Settings frame* (Opus): a calendar's own settings by kind, Preferences from any window, and the Style
+    choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
 - **Wave 2** (3 agents):
   - *Viewer V2 and V3, memory and read state, with mark read after a delay* (the viewer's agent).
