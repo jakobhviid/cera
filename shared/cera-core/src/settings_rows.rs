@@ -167,6 +167,7 @@ setting_ids! {
     AppIconLight = "app-icon-light",
     AppIconDark = "app-icon-dark",
     SealWax = "seal-wax",
+    AppIconFrame = "app-icon-frame",
     AiAgents = "ai-agents",
     ForgetGoTo = "forget-go-to",
     SearchContent = "search-content",
@@ -499,22 +500,29 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::LaunchWindow, Page::General, LAUNCH, "Window at Launch", Owner::Cera)
     },
     SettingRow {
-        meaning: "A design, by day or by night, for the desktop's light style",
+        meaning: "Ivory, Ink or Red, for the desktop's light style",
         keywords: "icon, logo, launcher",
         unsandboxed_only: true,
         ..row(SettingId::AppIconLight, Page::Appearance, APP_ICON, "App Icon in the Light Style", Owner::Cera)
     },
     SettingRow {
-        meaning: "A design, by day or by night, for the desktop's dark style",
-        keywords: "night icon, tablet, envelope",
+        meaning: "Ivory, Ink or Red, for the desktop's dark style",
+        keywords: "night icon, ivory, ink",
         unsandboxed_only: true,
         ..row(SettingId::AppIconDark, Page::Appearance, APP_ICON, "App Icon in the Dark Style", Owner::Cera)
     },
     SettingRow {
-        meaning: "The wax of the seal in every look: red, or violet",
+        meaning: "The dot's wax on Ivory and Ink: red, or violet; on Red it is ivory",
         keywords: "violet, wax, seal",
         unsandboxed_only: true,
         ..row(SettingId::SealWax, Page::Appearance, APP_ICON, "Seal Wax", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "GNOME's way, a letter, a page and a card each with its own shape, or the Mac's, all three in a rounded square",
+        keywords: "shape, rounded square, squircle",
+        platforms: LINUX,
+        unsandboxed_only: true,
+        ..row(SettingId::AppIconFrame, Page::Appearance, APP_ICON, "Frame", Owner::Cera)
     },
     SettingRow {
         meaning: "A key of the desktop's that opens Go To from anywhere, Super+K suggested; the desktop asks for the key",
@@ -776,7 +784,7 @@ mod tests {
         let found = |rows: &[Row], key: &str| rows.iter().any(|row| row.id == format!("set:{key}"));
         let outside = goto_rows_in(Platform::Linux, false);
         let inside = goto_rows_in(Platform::Linux, true);
-        for key in ["app-icon-light", "app-icon-dark", "seal-wax"] {
+        for key in ["app-icon-light", "app-icon-dark", "seal-wax", "app-icon-frame"] {
             assert!(found(&outside, key), "{key} is found outside a sandbox");
             assert!(!found(&inside, key), "{key} cannot be applied by a Flatpak, so it is not offered");
         }
@@ -799,6 +807,7 @@ mod tests {
             ("app icon in the light", "app-icon-light"),
             ("seal wax", "seal-wax"),
             ("violet", "seal-wax"),
+            ("rounded square", "app-icon-frame"),
             ("mcp", "ai-agents"),
             ("allow ai", "ai-agents"),
             ("window at launch", "launch-window"),

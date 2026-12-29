@@ -19,7 +19,8 @@ spelling, drafts saved as one types), recipients as tokens, sending (Send with U
 attachments, Password, Expiration and Attach Public Key; Preferences (Accounts, Mail, Privacy and Security: Cera's own
 settings and each account's at Proton, found by name in Go To); the Calendar window's first two parts, seeing the
 calendars, making and changing events, and invitations, with week numbers and Preferences' Calendar page (below, M2); the Contacts window's first part on GNOME, seeing the contacts.
-Cera's icon is drawn and installed (the Tablet with a red seal; "Priority: the app icon" below has what is left of it). The
+Cera's icon is drawn and installed (the new icon, 2026-12-29: one dot of wax, Ivory by default; "Priority: the app icon"
+below has what is left of it). The
 Mac app, the Calendar window's settings, editing contacts and packaging beyond the Linux tarball are
 not built.
 
@@ -147,24 +148,29 @@ showing how many cards are kept, if wanted.
 
 ## Priority: the app icon
 
-The maintainer's priority (2026-12-26). Drawn the same day and chosen from prototypes: eight designs, four of a sealed
-Roman tablet and four of a sealed envelope, each by day and by night and with a red seal or a violet one, so
-thirty-two looks, and the symbolic icon (DESIGN.md, "The icon"; `linux/packaging/icons/draw.py`). Tablet is GNOME's
-default and Square Tablet the Mac's, the seal red; every look is to be offered under App Icon on both apps. Left, in
-this order:
-- **GNOME:** built (2026-12-28; DESIGN.md, "The icon"; ARCHITECTURE.md, "Linux"): Preferences, Appearance, App Icon,
-  through the launcher entry's `Icon` as Vox Nubis's `app_icon`, hidden in the Flatpak. Left: the dash and the app grid
-  in the Flatpak and on KDE Plasma's panel, which only a VM with each can show.
-- **The Mac, with M3** (8D): `mac/make-icons.py` as Verso's and Vox Nubis's, from the drawings the maintainer approved
-  on 2026-12-29 (`linux/packaging/icons/drafts/REBRAND.md`: the Mac's rounded square, Ivory the default in light and
-  dark), as Icon Composer documents and asset catalogues for the three apps; the menu bar item's template images from
+The maintainer's priority (2026-12-26). The new icon was approved on 2026-12-29 (DESIGN.md, "The icon"): one dot of
+wax in three roles, on three grounds (Ivory, the default in both styles; Ink; Red), its dot red or violet, in GNOME's
+frame and the Mac's rounded square, and the symbolic icon, a solid letter with its flap cut
+(`linux/packaging/icons/draw.py`). It replaces the tablets and envelopes, and ships as 2.0.0 with the fixes of the same
+days, as the rebrand is a new identity (maintainer, 2026-12-29). Left, in this order:
+- **GNOME:** built (2026-12-29; DESIGN.md, "The icon"; ARCHITECTURE.md, "Linux"): Preferences, Appearance, App Icon
+  (a ground for each style, Seal Wax, Frame), through the launcher entries' `Icon` as Vox Nubis's `app_icon`, hidden in
+  the Flatpak; the top bar icon and its states, symbolic and in colour. Left: the dash and the app grid in the
+  Flatpak, which only a VM with it can show.
+- **The website's palette** (DESIGN.md, "The website"): the page still wears the earlier icon's writing desk (ivory,
+  honey wood, black wax, sealing-wax red). New tones taken from Ivory's are proposed to the maintainer
+  (`review/cera/new-icon-site-palette.png`): the page Ivory (`#f8f1e4`), its cards white to `#fbf4e7` on the icon's
+  lower edge (`#c7b592`) in place of the wood, no grain, the keyboard's band Ink (`#322d3a`), the text Ink's
+  (`#1b1920`), the accent the dot's red (`#c62a26`); in the dark the page Ink (`#17151b`), its cards `#322d3a`, the
+  text Ivory (`#fbf3e6`); every text 5:1 or more. For the maintainer to settle; `site/seal.svg` becomes the plain dot
+  then.
+- **The Mac, with M3:** `mac/make-icons.py` as Verso's and Vox Nubis's: the Mac's frame of these drawings, Ivory in
+  the rounded square as the Icon Composer document and an asset catalogue for macOS 15; every ground and wax on the
+  rounded square for Settings, General, App Icon (no GNOME objects there); the menu bar item's template images from
   the symbolic icon and its states.
-- **The Dev build's icon** (`dev.hviid.Cera.Dev`): drawn on GNOME as the seal in a third wax, blue, which marks the
-  Dev build without adding anything to the drawing (Verso's has a blue corner, Vox Nubis's an orange tag); on the Mac
+- **The Dev build's icon** (`dev.hviid.Cera.Dev`): drawn on GNOME as a blue dot, which marks the Dev build without
+  adding anything to the drawing (Verso's has a blue corner, Vox Nubis's an orange tag); on the Mac
   (`AppIconDev.icon`) with the Mac app.
-- **The seal's C** (copperplate, pressed in) is the choice for now and may change; to look at again at 128 pixels and
-  up (About, the sign-in page, a store's listing), where its detail shows, and in the Mac's tinted and clear icons,
-  where the seal turns one tone.
 
 ## M0: the core's foundation, proved end to end
 
@@ -1134,7 +1140,7 @@ than a package holds, the rest is cut into wave 8 beside the window that needs i
 | 8A | **`cera-bridge` and the core process** | Sign in through Proton's page (the core's side); A locked keyring at the start (the Keychain's side); Run in Background / Keep Running in the Background | new `shared/cera-bridge/` (UniFFI over `cera-core` and `remote`: the Keychain, the folders, opening a URL, the clock, the peer's check as foreign traits), `mac/CoreBridge/` (the generated Swift's module, Swift 5's checking), `mac/Core/` (the lock and the one instance, the socket, the Keychain in the core's own group with the locked lessons, the stores in its own container, the start held after three unclean ends, Keep Running in the Background, Quit Cera, Open at Login's switch) | none | yes | Opus |
 | 8B | **`cera-client` for Swift, and the apps' model** | Sign-in waiting page; An account already in Cera; Add an account; An account Proton signs out shown at once; Window-level notices; Empty, loading, offline and error states | `shared/cera-client/` gains UniFFI (views with a listener each, reads, commands, Go To, routed commands), `mac/ClientBridge/`, `mac/Shared/Client/` (the connection, starting the core, hello, "Starting Cera…", "Reconnecting…", the build refused and the restart, another copy named), `mac/Shared/States/`, `mac/Shared/SignIn/`, each app's `App.swift` (scenes, the menus' frame read from the core's command tables, the Dock menu); a first window in each app showing its accounts | none | yes (the lab accounts' web sessions in the VM's browser) | Opus |
 | 8C | **Agents can look: the MCP server on the Mac** | Cera for AI agents on the Mac; AI agents look at Cera itself | the core's `mcp::server` started by the core process on `mcp.sock` in the group's container, the stdio tool in the bundle, `mcp::server::Host` over the wire (each app says its windows and draws one when asked) | none | yes | Sonnet |
-| 8D | **The icons** | App icon choice (the Mac's part); The Dev build's own icon | new `mac/make-icons.py` (the approved drawings in the Mac's rounded square, `linux/packaging/icons/drafts/REBRAND.md`: Ivory the default in light and dark, for Cera Mail, Cera Calendar and Cera Contacts, and the core's mark for notifications; Icon Composer documents and an asset catalogue each; the Dev build's blue seal), the menu bar item's template images from the symbolic icon and its states | none | build Mac; the VM to look | Sonnet |
+| 8D | **The icons** | App icon choice (the Mac's part); The Dev build's own icon | new `mac/make-icons.py` (from `linux/packaging/icons/draw.py`: Ivory in the rounded square, the default in light and dark, for Cera Mail, Cera Calendar and Cera Contacts, and the core's mark for notifications; Icon Composer documents and an asset catalogue each; the Dev build's blue dot), the menu bar item's template images from the symbolic icon and its states | none | build Mac; the VM to look | Sonnet |
 | 8E | **A release-signed frame** | none (the release) | `mac/release.sh`, `mac/release-profile.py` (Developer ID profiles for the core's Keychain group and notification entitlements), the disk image, `ci/release.sh build` calling the Mac's part on the build Mac; the notarised build of wave 8's frame installed from the disk image on the VM and signed in | none | build Mac; the VM to install | Sonnet |
 
 8A opens the wave, since the core process is the bridge's first user and everything else connects to it. Overlap: 8A

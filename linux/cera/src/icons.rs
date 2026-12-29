@@ -134,9 +134,10 @@ fn follow(follower: impl Fn(&str) -> bool + 'static) {
     FOLLOWERS.with_borrow_mut(|followers| followers.push(Box::new(follower)));
 }
 
-/// A setting changed: the look shown and the launcher entry follow a new App Icon or Seal Wax.
+/// A setting changed: the look shown and the launcher entry follow a new App Icon, Seal Wax or Frame.
 pub fn settings_changed(before: &Preferences, after: &Preferences) {
-    if (before.app_icon_light, before.app_icon_dark, before.seal_wax) != (after.app_icon_light, after.app_icon_dark, after.seal_wax) {
+    let look = |kept: &Preferences| (kept.app_icon_light, kept.app_icon_dark, kept.seal_wax, kept.app_icon_frame);
+    if look(before) != look(after) {
         show();
         name_in_entry();
     }

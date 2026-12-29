@@ -2303,13 +2303,14 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   **Flatpak impact:** none to the manifest. The portal is `org.freedesktop.portal.Desktop`, which the sandbox reaches
   with no `talk-name`, and it knows the app's ID there; the page's commands read `flatpak run dev.hviid.Cera --go-to`
   in the sandbox (`/.flatpak-info`). Not yet tried in a built Flatpak.
-- **The app icon and its choice** (DESIGN.md, "The icon"): `dev.hviid.Cera.svg` (Tablet, red, by day) is the app
-  icon in the icon theme, scalable only, as Vox Nubis's (GNOME Shell draws it from the SVG, seen in GNOME 50), and
+- **The app icon and its choice** (DESIGN.md, "The icon"): `dev.hviid.Cera.svg` (Ivory, its dot red, in GNOME's
+  frame) is the app icon in the icon theme, scalable only, as Vox Nubis's (GNOME Shell draws it from the SVG, seen in GNOME 50), and
   `dev.hviid.Cera-symbolic.svg` the symbolic one. What the choice is, and each look's name and default, is the core's
-  (`cera_core::app_icon`: `Design`, `Wax`, `AppIcon`, one look for a style; kept as `appIconLight` and `appIconDark`,
-  none until chosen, and `sealWax` in `settings.json`). Every drawing is carried in the program
-  (`cera_linux::app_icon::RELEASE_DRAWINGS`, `DEV_DRAWINGS`: the release's thirty-six looks and the Dev build's
-  eighteen, each for Mail, Calendar and Contacts (`cera_core::app_icon::Launcher`), by their icon names)
+  (`cera_core::app_icon`: `Ground`, `Wax`, `Frame`, `AppIcon`; a ground for each style kept as `appIconLight` and
+  `appIconDark`, none until chosen, which is Ivory, and `sealWax` and `appIconFrame` in `settings.json`; a value of
+  the earlier icon, a tablet or an envelope, reads as none). Every drawing is carried in the program
+  (`cera_linux::app_icon::RELEASE_DRAWINGS`, `DEV_DRAWINGS`: the release's ten looks and the Dev build's six, each
+  for Mail, Calendar and Contacts (`cera_core::app_icon::Launcher`), by their icon names)
   and the window writes this build's into the cache folder the icon theme searches (`crate::icons::install`), so the
   window, About, the sign-in page and Preferences' choice find any look by name, in a tarball, a checkout or a
   Flatpak alike; a test holds the table to the drawings `draw.py` makes. App Icon is applied as Vox Nubis's is (its
@@ -2319,18 +2320,18 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   (`<app id>.Calendar.desktop`, `.Contacts.desktop`), each with its own drawing of the look of the desktop's current
   style, and writes them again when the style turns (`cera_linux::app_icon::apply`, off the window's thread, from libadwaita's style as it starts and when
   the choice or the style changes, also while the window is hidden; Calendar's and Contacts' windows show their
-  launcher's drawing, `crate::icons::show_in_window` from `crate::dock::group`). The release's own look (Tablet by
-  day, red) is named by each launcher's icon name, which every install puts in the icon theme; any other by the path of a copy of its
+  launcher's drawing, `crate::icons::show_in_window` from `crate::dock::group`). The release's own look (Ivory,
+  red, in GNOME's frame) is named by each launcher's icon name, which every install puts in the icon theme; any other by the path of a copy of its
   drawing in the data folder, since the Shell reads the entry outside Cera and Cera's cache folder is not in its theme;
   the copies of both styles' looks stay and any other goes. Over a system package's entry (the lab VM's, in
   `/usr/local/share/applications`) Cera writes one of its own in `~/.local/share/applications`, marked in its first
   line and removed again while the release's own look is named; the user's own entry (Homebrew's cask, a link left
   alone) is changed in its `Icon` line only. KDE Plasma's launcher and task manager show a change at once; GNOME Shell
   when Cera starts again (seen on the lab VM: the dash drew the new look only after a restart), its app grid from the
-  next login. **The Dev build** (a debug build, `dev.hviid.Cera.Dev`) draws every look with a blue seal whichever wax is
+  next login. **The Dev build** (a debug build, `dev.hviid.Cera.Dev`) draws every look with a blue dot whichever wax is
   chosen, under icon names of its own (`dev.hviid.Cera.Dev-<look>`), and always writes its entry's `Icon` as a path,
   since its icon is in no theme. **Flatpak impact:** no choice. A sandboxed app cannot change the entry its Flatpak
-  exports, so the Flatpak exports Tablet for the three launchers (`dev.hviid.Cera.svg`, `.Calendar.svg`,
+  exports, so the Flatpak exports Ivory for the three launchers (`dev.hviid.Cera.svg`, `.Calendar.svg`,
   `.Contacts.svg`, the manifest's install lines) and hides App Icon, with the Appearance page, and Go To's rows for it
   (`settings_rows::set_sandboxed`, from `cera_linux::portal::sandboxed`).
 - **Window at Launch, Allow AI Agents, Plan and Storage** (Preferences, built 2026-12-28): Window at Launch
@@ -2381,12 +2382,12 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
 - Signed and notarized, updated with Sparkle, as Vox Nubis. The identifiers a person's Mac keeps (the four bundle
   identifiers, the App Group, the Keychain's group, Sparkle's feed and key) are fixed before the first beta
   (docs/design/mac-process-model.md, 7).
-- The app icon (DESIGN.md, "The icon"): Square Tablet with its red seal, an Icon Composer document for macOS 26 and
-  later (its day and night drawings the light and dark appearances, the seal a glass layer) and an asset catalogue
+- The app icon (DESIGN.md, "The icon"): Ivory in the rounded square, its dot red, in the light and dark appearances
+  alike, an Icon Composer document for macOS 26 and later (the dot a layer of its own) and an asset catalogue
   for macOS 15, made from `linux/packaging/icons/draw.py`'s drawings by a `mac/make-icons.py`, as Verso's and Vox
   Nubis's are. Every other look is an image in the app, set as the Dock's and the app switcher's icon while Cera runs
   (`NSApplication.applicationIconImage`), at launch and when the choice or the appearance changes, as Vox Nubis's
-  `AppIconChoice` does. The menu bar item's template images are the symbolic icon and its states.
+  `AppIconChoice` does. The menu bar item's template images are the symbolic icon (the solid letter, its flap cut) and its states.
 
 ## Testing
 

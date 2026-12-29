@@ -1,9 +1,9 @@
-//! Preferences, Appearance (DESIGN.md, "The icon", "Settings and Preferences"): App Icon, one look of Cera's icon for the
-//! desktop's light style and one for its dark style, each a design by day or by night, and the seal's wax. A look is
-//! shown beside its name, and the one chosen drawn for Mail, Calendar and Contacts before the row; the choice is kept
-//! at once (`crate::settings`), which names it in the three launcher entries and turns the windows', About's and the
-//! sign-in page's icon (`crate::icons`). The page is left out of a Flatpak, which
-//! cannot change the entry it exports (`cera_core::settings_rows::Page::shown_on_linux`).
+//! Preferences, Appearance (DESIGN.md, "The icon", "Settings and Preferences"): App Icon, the ground of Cera's icon for
+//! the desktop's light style and for its dark style (Ivory, Ink or Red), the dot's wax and the frame (GNOME's objects or
+//! the Mac's rounded square). A ground is shown beside its name in the wax and frame chosen, and the look chosen drawn
+//! for Mail, Calendar and Contacts before its row; the choice is kept at once (`crate::settings`), which names it in the
+//! three launcher entries and turns the windows', About's and the sign-in page's icon (`crate::icons`). The page is
+//! left out of a Flatpak, which cannot change the entry it exports (`cera_core::settings_rows::Page::shown_on_linux`).
 //!
 //! The looks, their names and what is chosen by default are the core's (`cera_core::app_icon`); the drawings are
 //! `linux/packaging/icons/draw.py`'s, carried in the program (`cera_linux::app_icon`).
@@ -12,14 +12,26 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::app_icon::{AppIcon, Launcher, Wax};
-use cera_core::commands::Platform;
+use cera_core::app_icon::{AppIcon, Frame, Ground, Launcher, Wax};
 use cera_core::settings_rows::{APP_ICON, SettingId};
 
 use super::searchable;
 use crate::settings;
 
-/// The page: App Icon's group, with a row for each style and one for the wax.
+/// The wax and the frame chosen, which every ground is drawn in.
+#[derive(Clone, Copy)]
+struct Drawn {
+    wax: Wax,
+    frame: Frame,
+}
+
+impl Drawn {
+    fn look(self, ground: Ground) -> AppIcon {
+        AppIcon { ground, wax: self.wax, frame: self.frame }
+    }
+}
+
+/// The page: App Icon's group, with a row for each style's ground, one for the wax and one for the frame.
 pub fn page() -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
@@ -30,18 +42,19 @@ pub fn page() -> adw::PreferencesPage {
              Plasma at once.",
         )
         .build();
-    let wax = Rc::new(Cell::new(settings::get().seal_wax));
-    let styles = [look_row(SettingId::AppIconLight, false, &wax), look_row(SettingId::AppIconDark, true, &wax)];
+    let kept = settings::get();
+    let drawn = Rc::new(Cell::new(Drawn { wax: kept.seal_wax, frame: kept.app_icon_frame }));
+    let styles = [look_row(SettingId::AppIconLight, false, &drawn), look_row(SettingId::AppIconDark, true, &drawn)];
     for style in &styles {
         group.add(&style.row);
     }
-    let seal = wax_row(&wax, styles);
-    group.add(&seal);
+    group.add(&wax_row(&drawn, styles.clone()));
+    group.add(&frame_row(&drawn, styles));
     page.add(&group);
     page
 }
 
-/// One style's row: its choice, and the look chosen drawn before it for each launcher, Mail's, Calendar's and
+/// One style's row: its ground, and the look chosen drawn before it for each launcher, Mail's, Calendar's and
 /// Contacts', which App Icon sets at once.
 #[derive(Clone)]
 struct Look {
@@ -51,34 +64,33 @@ struct Look {
 }
 
 impl Look {
-    /// The look the row shows.
-    fn chosen(&self) -> Option<AppIcon> {
-        self.row.selected_item().and_downcast::<gtk::StringObject>().and_then(|item| AppIcon::parse(&item.string()))
+    /// The ground the row shows.
+    fn chosen(&self) -> Option<Ground> {
+        Ground::ALL.get(self.row.selected() as usize).copied()
     }
 
     /// Draws the look chosen before the row, for each launcher.
-    fn preview(&self, icon: AppIcon, wax: Wax) {
+    fn preview(&self, look: AppIcon) {
         for (image, launcher) in self.preview.iter().zip(Launcher::ALL) {
-            image.set_icon_name(Some(&icon.icon_name_for(launcher, wax, cera_linux::app_icon::DEV)));
+            image.set_icon_name(Some(&look.icon_name_for(launcher, cera_linux::app_icon::DEV)));
         }
     }
 
-    /// Draws everything again in `wax`: the look chosen before the row and each look in the list.
-    fn drawn_in(&self, wax: Wax) {
-        if let Some(icon) = self.chosen() {
-            self.preview(icon, wax);
+    /// Draws everything again in `drawn`: the look chosen before the row and each ground in the list.
+    fn drawn_in(&self, drawn: Drawn) {
+        if let Some(ground) = self.chosen() {
+            self.preview(drawn.look(ground));
         }
-        self.row.set_factory(Some(&factory(wax, false)));
-        self.row.set_list_factory(Some(&factory(wax, true)));
+        self.row.set_factory(Some(&factory(drawn, false)));
+        self.row.set_list_factory(Some(&factory(drawn, true)));
     }
 }
 
-fn look_row(id: SettingId, dark: bool, wax: &Rc<Cell<Wax>>) -> Look {
-    let keys: Vec<String> = AppIcon::all().map(AppIcon::key).collect();
-    let model = gtk::StringList::new(&keys.iter().map(String::as_str).collect::<Vec<_>>());
-    let current = settings::get().app_icon(Platform::Linux, dark);
-    let selected = AppIcon::all().position(|icon| icon == current).unwrap_or(0) as u32;
-    let row = searchable(adw::ComboRow::builder().model(&model).selected(selected).build(), id);
+fn look_row(id: SettingId, dark: bool, drawn: &Rc<Cell<Drawn>>) -> Look {
+    let keys: Vec<&str> = Ground::ALL.iter().map(|ground| ground.key()).collect();
+    let current = settings::get().app_icon(cera_core::commands::Platform::Linux, dark).ground;
+    let selected = Ground::ALL.iter().position(|ground| *ground == current).unwrap_or(0) as u32;
+    let row = searchable(adw::ComboRow::builder().model(&gtk::StringList::new(&keys)).selected(selected).build(), id);
     let preview = Launcher::ALL.map(|_| gtk::Image::builder().pixel_size(40).build());
     let previews = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     for image in &preview {
@@ -86,12 +98,12 @@ fn look_row(id: SettingId, dark: bool, wax: &Rc<Cell<Wax>>) -> Look {
     }
     row.add_prefix(&previews);
     let look = Look { row, preview, dark };
-    look.drawn_in(wax.get());
+    look.drawn_in(drawn.get());
     look.row.connect_selected_notify({
-        let (look, wax) = (look.clone(), Rc::clone(wax));
+        let (look, drawn) = (look.clone(), Rc::clone(drawn));
         move |_| {
             let Some(choice) = look.chosen() else { return };
-            look.preview(choice, wax.get());
+            look.preview(drawn.get().look(choice));
             let dark = look.dark;
             settings::change(|kept| if dark { kept.app_icon_dark = Some(choice) } else { kept.app_icon_light = Some(choice) });
         }
@@ -99,30 +111,46 @@ fn look_row(id: SettingId, dark: bool, wax: &Rc<Cell<Wax>>) -> Look {
     look
 }
 
-fn wax_row(wax: &Rc<Cell<Wax>>, styles: [Look; 2]) -> adw::ComboRow {
+fn wax_row(drawn: &Rc<Cell<Drawn>>, styles: [Look; 2]) -> adw::ComboRow {
     let titles: Vec<&str> = Wax::ALL.iter().map(|wax| wax.title()).collect();
-    let selected = Wax::ALL.iter().position(|each| *each == wax.get()).unwrap_or(0) as u32;
+    let selected = Wax::ALL.iter().position(|each| *each == drawn.get().wax).unwrap_or(0) as u32;
     let row = searchable(adw::ComboRow::builder().model(&gtk::StringList::new(&titles)).selected(selected).build(), SettingId::SealWax);
     if cera_linux::app_icon::DEV {
-        // The Dev build's seal is blue whichever wax is chosen, so it is never taken for the release.
-        row.set_subtitle("The Dev build's seal is always blue, so it is not taken for the release");
+        // The Dev build's dot is blue whichever wax is chosen, so it is never taken for the release.
+        row.set_subtitle("The Dev build's dot is always blue, so it is not taken for the release");
         row.set_sensitive(false);
     }
-    let wax = Rc::clone(wax);
+    let drawn = Rc::clone(drawn);
     row.connect_selected_notify(move |row| {
         let Some(choice) = Wax::ALL.get(row.selected() as usize).copied() else { return };
-        wax.set(choice);
+        drawn.set(Drawn { wax: choice, ..drawn.get() });
         for style in &styles {
-            style.drawn_in(choice);
+            style.drawn_in(drawn.get());
         }
         settings::change(|kept| kept.seal_wax = choice);
     });
     row
 }
 
-/// A combo's rows: the look drawn in `wax` (as large as a row takes) and its name; in the list, with the checkmark the
-/// default gives the chosen one.
-fn factory(wax: Wax, list: bool) -> gtk::SignalListItemFactory {
+fn frame_row(drawn: &Rc<Cell<Drawn>>, styles: [Look; 2]) -> adw::ComboRow {
+    let titles: Vec<&str> = Frame::ALL.iter().map(|frame| frame.title()).collect();
+    let selected = Frame::ALL.iter().position(|each| *each == drawn.get().frame).unwrap_or(0) as u32;
+    let row = searchable(adw::ComboRow::builder().model(&gtk::StringList::new(&titles)).selected(selected).build(), SettingId::AppIconFrame);
+    let drawn = Rc::clone(drawn);
+    row.connect_selected_notify(move |row| {
+        let Some(choice) = Frame::ALL.get(row.selected() as usize).copied() else { return };
+        drawn.set(Drawn { frame: choice, ..drawn.get() });
+        for style in &styles {
+            style.drawn_in(drawn.get());
+        }
+        settings::change(|kept| kept.app_icon_frame = choice);
+    });
+    row
+}
+
+/// A combo's rows: the ground drawn in the wax and frame chosen (as large as a row takes) and its name; in the list,
+/// with the checkmark the default gives the chosen one.
+fn factory(drawn: Drawn, list: bool) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
@@ -138,13 +166,13 @@ fn factory(wax: Wax, list: bool) -> gtk::SignalListItemFactory {
     });
     factory.connect_bind(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-        let Some(icon) = item.item().and_downcast::<gtk::StringObject>().and_then(|key| AppIcon::parse(&key.string())) else { return };
+        let Some(ground) = item.item().and_downcast::<gtk::StringObject>().and_then(|key| Ground::parse(&key.string())) else { return };
         let Some(row) = item.child() else { return };
         if let Some(image) = row.first_child().and_downcast::<gtk::Image>() {
-            image.set_icon_name(Some(&icon.icon_name(wax, cera_linux::app_icon::DEV)));
+            image.set_icon_name(Some(&drawn.look(ground).icon_name(cera_linux::app_icon::DEV)));
         }
         if let Some(label) = row.first_child().and_then(|image| image.next_sibling()).and_downcast::<gtk::Label>() {
-            label.set_label(&icon.title());
+            label.set_label(ground.title());
         }
     });
     factory
@@ -171,16 +199,16 @@ mod tests {
         found
     }
 
-    /// Each style offers all eighteen looks, Rounded Tablet's among them, and the wax offers red and violet; each row
-    /// is the one Go To names; the look chosen is drawn for the three launchers.
+    /// Each style offers the three grounds, the wax red and violet, the frame GNOME's objects and the rounded square;
+    /// each row is the one Go To names.
     #[test]
-    fn app_icon_offers_eighteen_looks_to_each_style_and_two_waxes() {
-        crate::gtk_test::run("app_icon_offers_eighteen_looks_to_each_style_and_two_waxes", || {
+    fn app_icon_offers_three_grounds_to_each_style_two_waxes_and_two_frames() {
+        crate::gtk_test::run("app_icon_offers_three_grounds_to_each_style_two_waxes_and_two_frames", || {
             let page = page();
             let combos = rows(&page);
             let names: Vec<String> = combos.iter().map(|row| row.widget_name().to_string()).collect();
-            assert_eq!(names, ["app-icon-light", "app-icon-dark", "seal-wax"], "in the order of the window");
-            for (row, choices) in combos.iter().zip([18, 18, 2]) {
+            assert_eq!(names, ["app-icon-light", "app-icon-dark", "seal-wax", "app-icon-frame"], "in the order of the window");
+            for (row, choices) in combos.iter().zip([3, 3, 2, 2]) {
                 let row = row.downcast_ref::<adw::ComboRow>().expect("a combo");
                 assert_eq!(row.model().map(|model| model.n_items()), Some(choices), "{}", row.widget_name());
                 assert!(!row.title().is_empty(), "{} has its title from the catalog", row.widget_name());

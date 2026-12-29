@@ -89,7 +89,7 @@ modules:
       - install -Dm644 linux/packaging/dev.hviid.Cera.krunner.desktop /app/share/krunner/dbusplugins/dev.hviid.Cera.desktop
       - desktop-file-validate /app/share/applications/dev.hviid.Cera.desktop
       - appstreamcli validate --no-net /app/share/metainfo/dev.hviid.Cera.metainfo.xml
-      # The app icon (Tablet, by day), exported: a sandboxed app cannot change the entry its Flatpak exports, so
+      # The app icon (Ivory, in GNOME's frame), exported: a sandboxed app cannot change the entry its Flatpak exports, so
       # App Icon is hidden here (DESIGN.md, "The icon").
       - install -Dm644 linux/packaging/icons/dev.hviid.Cera.svg /app/share/icons/hicolor/scalable/apps/dev.hviid.Cera.svg
       # The symbolic icon and the top bar icon's states, symbolic and in colour (Colour Icon), exported for the

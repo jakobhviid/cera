@@ -36,11 +36,11 @@ TARBALL = r"cera-[0-9.]+-[0-9]{12}-x86_64\.tar\.gz"
 FLATPAK = r"cera-[0-9.]+-[0-9]{12}-x86_64\.flatpak"
 # A beta's tag: the version as a pre-release with the build number (v0.1.0-build.202612281919).
 BUILD_TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-build\.([0-9]+)")
-# The app icons (DESIGN.md, "The icon"): Tablet by day and by night, the app's and Mail's launcher, as the page's
-# brand, and Calendar's and Contacts' own launchers' icons for their windows.
+# The app icons (DESIGN.md, "The icon"): Ivory, the brand, in the light and in the dark alike (maintainer,
+# 2026-12-29), the app's and Mail's launcher, and Calendar's and Contacts' own launchers' icons for their windows.
 ICONS = {
     "icon.svg": "linux/packaging/icons/dev.hviid.Cera.svg",
-    "icon-night.svg": "linux/packaging/icons/dev.hviid.Cera-tablet-night.svg",
+    "icon-night.svg": "linux/packaging/icons/dev.hviid.Cera.svg",
     "icon-calendar.svg": "linux/packaging/icons/dev.hviid.Cera.Calendar.svg",
     "icon-contacts.svg": "linux/packaging/icons/dev.hviid.Cera.Contacts.svg",
 }

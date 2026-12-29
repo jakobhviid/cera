@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::app_icon::{AppIcon, Wax};
+use crate::app_icon::{AppIcon, Frame, Ground, Wax};
 use crate::commands::Platform;
 use crate::hover::HoverActions;
 
@@ -377,15 +377,19 @@ pub struct Preferences {
     /// The window a start with no window asked for opens (Preferences, General: Open at Launch).
     #[serde(default)]
     pub launch_window: LaunchWindow,
-    /// The App Icon chosen for the desktop's light style and for its dark style (Preferences, Appearance); none until
-    /// chosen, which is the platform's default look ([`Preferences::app_icon`]).
+    /// The App Icon's ground chosen for the desktop's light style and for its dark style (Preferences, Appearance); none
+    /// until chosen, which is Ivory ([`Preferences::app_icon`]). A look of an earlier icon reads as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app_icon_light: Option<AppIcon>,
+    pub app_icon_light: Option<Ground>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app_icon_dark: Option<AppIcon>,
-    /// The seal's wax in every look (Preferences, Appearance: Seal Wax).
+    pub app_icon_dark: Option<Ground>,
+    /// The dot's wax in every look (Preferences, Appearance: Seal Wax).
     #[serde(default)]
     pub seal_wax: Wax,
+    /// The App Icon's frame on Linux (Preferences, Appearance: Frame): GNOME's objects or the Mac's rounded square. The
+    /// Mac shows its rounded square whatever this says.
+    #[serde(default)]
+    pub app_icon_frame: Frame,
     /// Cera serves AI agents (Preferences, AI Agents): off until switched on (ARCHITECTURE.md, "Cera for AI agents").
     /// On, the running app serves the core's MCP server (`crate::mcp::server`); which accounts an agent sees is kept
     /// apart, by account (`crate::mcp::accounts`).
@@ -434,6 +438,7 @@ impl Default for Preferences {
             app_icon_light: None,
             app_icon_dark: None,
             seal_wax: Wax::default(),
+            app_icon_frame: Frame::default(),
             ai_agents: false,
         }
     }
@@ -480,15 +485,21 @@ impl Preferences {
             app_icon_light: field(&kept, "appIconLight", defaults.app_icon_light),
             app_icon_dark: field(&kept, "appIconDark", defaults.app_icon_dark),
             seal_wax: field(&kept, "sealWax", defaults.seal_wax),
+            app_icon_frame: field(&kept, "appIconFrame", defaults.app_icon_frame),
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
         }
         .sane()
     }
 
-    /// The App Icon look for the light or the dark style: the one chosen, else `platform`'s default.
+    /// The App Icon look for the light or the dark style: the ground chosen for it (else Ivory), the wax chosen, and
+    /// the frame chosen on Linux, the Mac's rounded square on the Mac.
     pub fn app_icon(&self, platform: Platform, dark: bool) -> AppIcon {
         let chosen = if dark { self.app_icon_dark } else { self.app_icon_light };
-        chosen.unwrap_or_else(|| AppIcon::default_for(platform, dark))
+        let frame = match platform {
+            Platform::Linux => self.app_icon_frame,
+            Platform::Mac => Frame::default_for(Platform::Mac),
+        };
+        AppIcon { ground: chosen.unwrap_or_default(), wax: self.seal_wax, frame }
     }
 
     /// The settings with each value Cera can use: a week of 5 or 7 days, a day that starts before it ends within 24
@@ -611,9 +622,10 @@ mod tests {
             notify_reminders: false,
             notify_invitations: false,
             launch_window: LaunchWindow::Calendar,
-            app_icon_light: AppIcon::parse("envelope-tile"),
-            app_icon_dark: AppIcon::parse("tablet-square-night"),
+            app_icon_light: Some(Ground::Red),
+            app_icon_dark: Some(Ground::Ink),
             seal_wax: Wax::Violet,
+            app_icon_frame: Frame::Rounded,
             ai_agents: true,
         };
         changed.save(&path).expect("kept");
@@ -622,27 +634,32 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("the file");
         assert!(text.contains("\"afterMove\": \"list\"") && text.contains("\"markRead\": \"manually\""), "{text}");
         assert!(text.contains("\"unreadCount\": \"allUnread\""), "{text}");
-        assert!(text.contains("\"appIconDark\": \"tablet-square-night\"") && text.contains("\"sealWax\": \"violet\""), "{text}");
+        assert!(text.contains("\"appIconDark\": \"ink\"") && text.contains("\"sealWax\": \"violet\""), "{text}");
+        assert!(text.contains("\"appIconFrame\": \"rounded\""), "{text}");
     }
 
     #[test]
-    fn the_app_icon_is_the_platforms_until_chosen_and_a_bad_one_costs_itself_alone() {
+    fn the_app_icon_is_ivory_until_chosen_and_an_old_or_bad_one_costs_itself_alone() {
         let defaults = Preferences::default();
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
         assert_eq!(defaults.launch_window, LaunchWindow::Mail);
-        assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "tablet");
-        assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "tablet", "a default-holder gets the day look in the dark style");
-        assert_eq!(defaults.app_icon(Platform::Mac, true).key(), "tablet-square-night");
-        let read = Preferences::from_json(br#"{"appIconLight": "envelope-blue", "appIconDark": "sand", "sealWax": "green", "launchWindow": "contacts"}"#);
-        assert_eq!(read.app_icon(Platform::Linux, false).key(), "envelope-blue");
-        assert_eq!(read.app_icon(Platform::Linux, true).key(), "tablet", "an icon that is not one is the default");
-        // A night look chosen before GNOME's default became the day look is kept: only a setting with no choice changed.
-        let kept = Preferences::from_json(br#"{"appIconDark": "tablet-night"}"#);
-        assert_eq!(kept.app_icon(Platform::Linux, true).key(), "tablet-night");
-        assert_eq!(kept.app_icon(Platform::Linux, false).key(), "tablet");
+        assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "ivory");
+        assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "ivory", "Ivory in the dark style too (maintainer, 2026-12-29)");
+        assert_eq!(defaults.app_icon(Platform::Mac, true).key(), "ivory-rounded");
+        let read = Preferences::from_json(br#"{"appIconLight": "ink", "appIconDark": "sand", "sealWax": "green", "appIconFrame": "tile", "launchWindow": "contacts"}"#);
+        assert_eq!(read.app_icon(Platform::Linux, false).key(), "ink");
+        assert_eq!(read.app_icon(Platform::Linux, true).key(), "ivory", "a ground that is not one is the default");
         assert_eq!(read.seal_wax, Wax::Red);
+        assert_eq!(read.app_icon_frame, Frame::Object);
         assert_eq!(read.launch_window, LaunchWindow::Contacts);
-        assert_eq!(read.app_icon_light.map(AppIcon::key).as_deref(), Some("envelope-blue"));
+        // A look of the earlier icon (the tablets and envelopes, before 2026-12-29) is no ground: the default shows.
+        let old = Preferences::from_json(br#"{"appIconLight": "tablet-rounded", "appIconDark": "envelope-blue-night", "sealWax": "violet"}"#);
+        assert_eq!((old.app_icon_light, old.app_icon_dark), (None, None));
+        assert_eq!(old.app_icon(Platform::Linux, true).key(), "ivory-violet", "the wax chosen is kept");
+        let rounded = Preferences::from_json(br#"{"appIconDark": "red", "appIconFrame": "rounded"}"#);
+        assert_eq!(rounded.app_icon(Platform::Linux, true).key(), "red-rounded");
+        assert_eq!(rounded.app_icon(Platform::Mac, false).key(), "ivory-rounded");
+        assert_eq!(Preferences { app_icon_frame: Frame::Object, ..rounded }.app_icon(Platform::Mac, true).key(), "red-rounded", "the Mac's frame always");
     }
 
     #[test]

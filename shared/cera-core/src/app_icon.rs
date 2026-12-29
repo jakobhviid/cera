@@ -1,12 +1,15 @@
-//! The app icon's looks (DESIGN.md, "The icon"): nine designs, each by day and by night, and the seal's wax, red or
-//! violet, so thirty-six looks, all offered under App Icon, each drawn for the three launchers, Mail, Calendar and
-//! Contacts ([`Launcher`]), which follow the one look chosen (maintainer, 2026-12-28). What the choice is and what
-//! each look is called is the core's; the drawings are `linux/packaging/icons/draw.py`'s and each platform shows them
-//! its way (GNOME through the launcher entries' `Icon`, the Mac as the Dock's icon while Cera runs).
+//! The app icon's looks (DESIGN.md, "The icon"): one dot of wax in three roles, the seal on Mail's letter, today on
+//! Calendar's page, the head on Contacts' card. A look is a ground ([`Ground`]: Ivory, Ink or Red), the dot's wax
+//! ([`Wax`]: red or violet; Red's dot is ivory) and a frame ([`Frame`]: GNOME's objects or the Mac's rounded square),
+//! each drawn for the three launchers, Mail, Calendar and Contacts ([`Launcher`]), which follow the one look chosen.
+//! What the choice is and what each look is called is the core's; the drawings are `linux/packaging/icons/draw.py`'s and
+//! each platform shows them its way (GNOME through the launcher entries' `Icon`, the Mac as the Dock's icon while Cera
+//! runs).
 //!
-//! A person chooses a look for the light style and one for the dark ([`AppIcon`]: a design, by day or by night), and
-//! one wax for both ([`Wax`]). A build run from the checkout (the Dev build) shows the same designs in a wax of its own,
-//! blue, whichever wax is chosen, so it is never taken for the release.
+//! A person chooses a ground for the light style and one for the dark, and one wax and (on Linux) one frame for both.
+//! Ivory is the default in both styles on both platforms (maintainer, 2026-12-29). A build run from the checkout (the
+//! Dev build) shows the same drawings with a dot of its own, blue, whichever wax is chosen, so it is never taken for the
+//! release.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,74 +19,53 @@ use crate::commands::Platform;
 pub const RELEASE_ICON: &str = "dev.hviid.Cera";
 pub const DEV_ICON: &str = "dev.hviid.Cera.Dev";
 
-/// One of the nine drawings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Design {
-    /// A shut Roman wax tablet, the object alone: GNOME's default.
-    Tablet,
-    /// The tablet's board is the icon, edge to edge: the Mac's default.
-    SquareTablet,
-    TabletOnTile,
-    BoxwoodTablet,
-    Envelope,
-    SquareEnvelope,
-    EnvelopeOnTile,
-    BlueEnvelope,
-    /// The Mac's way on Linux: the tablet's board as Apple's rounded square on Apple's grid, with its depth and a
-    /// raised, glassy seal (maintainer, 2026-12-28).
-    RoundedTablet,
+/// The ground the drawing stands on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ground {
+    /// Warm white paper, its dot red: the default on both platforms, and the only one used for branding.
+    #[default]
+    Ivory,
+    /// Near black.
+    Ink,
+    /// Sealing wax's red, its dot ivory whatever wax is chosen.
+    Red,
 }
 
-impl Design {
-    pub const ALL: [Design; 9] = [
-        Design::Tablet,
-        Design::SquareTablet,
-        Design::TabletOnTile,
-        Design::BoxwoodTablet,
-        Design::Envelope,
-        Design::SquareEnvelope,
-        Design::EnvelopeOnTile,
-        Design::BlueEnvelope,
-        Design::RoundedTablet,
-    ];
+impl Ground {
+    pub const ALL: [Ground; 3] = [Ground::Ivory, Ground::Ink, Ground::Red];
 
     /// Its name in files and in the settings.
     pub fn key(self) -> &'static str {
         match self {
-            Design::Tablet => "tablet",
-            Design::SquareTablet => "tablet-square",
-            Design::TabletOnTile => "tablet-tile",
-            Design::BoxwoodTablet => "tablet-boxwood",
-            Design::Envelope => "envelope",
-            Design::SquareEnvelope => "envelope-square",
-            Design::EnvelopeOnTile => "envelope-tile",
-            Design::BlueEnvelope => "envelope-blue",
-            Design::RoundedTablet => "tablet-rounded",
+            Ground::Ivory => "ivory",
+            Ground::Ink => "ink",
+            Ground::Red => "red",
         }
     }
 
     /// Its name as Preferences shows it.
     pub fn title(self) -> &'static str {
         match self {
-            Design::Tablet => "Tablet",
-            Design::SquareTablet => "Square Tablet",
-            Design::TabletOnTile => "Tablet on a Tile",
-            Design::BoxwoodTablet => "Boxwood Tablet",
-            Design::Envelope => "Envelope",
-            Design::SquareEnvelope => "Square Envelope",
-            Design::EnvelopeOnTile => "Envelope on a Tile",
-            Design::BlueEnvelope => "Blue Envelope",
-            Design::RoundedTablet => "Rounded Tablet",
+            Ground::Ivory => "Ivory",
+            Ground::Ink => "Ink",
+            Ground::Red => "Red",
         }
     }
 
-    pub fn parse(key: &str) -> Option<Design> {
-        Design::ALL.into_iter().find(|design| design.key() == key)
+    pub fn parse(key: &str) -> Option<Ground> {
+        Ground::ALL.into_iter().find(|ground| ground.key() == key)
+    }
+
+    /// Whether the dot takes the wax chosen: on Ivory and Ink; Red's is ivory.
+    pub fn takes_wax(self) -> bool {
+        self != Ground::Red
     }
 }
 
-/// The seal's wax: red by default (sealing wax's own), violet the alternative (Proton's colour, never its shapes).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The dot's wax: red by default (sealing wax's own), violet the alternative (Proton's colour on the dot only, never a
+/// violet ground, which is Proton Mail's shape).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Wax {
     #[default]
@@ -98,6 +80,36 @@ impl Wax {
         match self {
             Wax::Red => "Red",
             Wax::Violet => "Violet",
+        }
+    }
+}
+
+/// The frame the three drawings stand in: on GNOME each is its own object with a lower edge (a landscape letter, a
+/// page, a portrait card); on the Mac all three are in Apple's rounded square. Linux offers both; the Mac is held to its
+/// rounded square by Apple's design (maintainer, 2026-12-29).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Frame {
+    #[default]
+    Object,
+    Rounded,
+}
+
+impl Frame {
+    pub const ALL: [Frame; 2] = [Frame::Object, Frame::Rounded];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Frame::Object => "Letter, Page and Card",
+            Frame::Rounded => "Rounded Square",
+        }
+    }
+
+    /// The frame `platform` shows until the person chooses, and the Mac's always.
+    pub fn default_for(platform: Platform) -> Frame {
+        match platform {
+            Platform::Linux => Frame::Object,
+            Platform::Mac => Frame::Rounded,
         }
     }
 }
@@ -125,83 +137,71 @@ impl Launcher {
     }
 }
 
-/// A look for one style: a design, by day or by night. Written as its design's key with `-night` for the night drawing
-/// (`tablet-square-night`), which is how the settings keep it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+/// A look: a ground, the dot's wax and a frame. Written as the ground's key, `-violet` for a violet dot where the
+/// ground takes it, and `-rounded` for the rounded square (`ink-violet-rounded`), which is how its drawings are named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AppIcon {
-    pub design: Design,
-    pub night: bool,
+    pub ground: Ground,
+    pub wax: Wax,
+    pub frame: Frame,
 }
 
 impl AppIcon {
-    /// Every choice, each design by day and then by night: eighteen.
+    /// Every look that is drawn differently: each ground in each wax it takes, in each frame (ten).
     pub fn all() -> impl Iterator<Item = AppIcon> {
-        Design::ALL.into_iter().flat_map(|design| [false, true].map(|night| AppIcon { design, night }))
+        Frame::ALL.into_iter().flat_map(|frame| {
+            Ground::ALL.into_iter().flat_map(move |ground| {
+                let waxes: &[Wax] = if ground.takes_wax() { &Wax::ALL } else { &[Wax::Red] };
+                waxes.iter().map(move |&wax| AppIcon { ground, wax, frame })
+            })
+        })
     }
 
-    /// Its name in the settings.
+    /// The same look with the wax it is drawn in: a Red ground's dot is ivory whatever wax was chosen.
+    pub fn drawn(self) -> AppIcon {
+        if self.ground.takes_wax() { self } else { AppIcon { wax: Wax::Red, ..self } }
+    }
+
+    /// Its name in the drawings' files.
     pub fn key(self) -> String {
-        format!("{}{}", self.design.key(), if self.night { "-night" } else { "" })
+        let drawn = self.drawn();
+        format!(
+            "{}{}{}",
+            drawn.ground.key(),
+            if drawn.wax == Wax::Violet { "-violet" } else { "" },
+            if drawn.frame == Frame::Rounded { "-rounded" } else { "" }
+        )
     }
 
-    pub fn parse(key: &str) -> Option<AppIcon> {
-        let (design, night) = key.strip_suffix("-night").map_or((key, false), |design| (design, true));
-        Some(AppIcon { design: Design::parse(design)?, night })
-    }
-
-    /// Its name as Preferences shows it: "Tablet by Day", "Square Tablet by Night".
-    pub fn title(self) -> String {
-        format!("{} by {}", self.design.title(), if self.night { "Night" } else { "Day" })
-    }
-
-    /// What each platform shows until the person chooses (DESIGN.md, "The icon"): Tablet on GNOME and Square Tablet on
-    /// the Mac. The Mac's follows the appearance, by day in the light style and by night in the dark; GNOME's is by day
-    /// in both (maintainer, 2026-12-28). The night looks are offered under App Icon.
-    pub fn default_for(platform: Platform, dark: bool) -> AppIcon {
-        match platform {
-            Platform::Linux => AppIcon { design: Design::Tablet, night: false },
-            Platform::Mac => AppIcon { design: Design::SquareTablet, night: dark },
-        }
+    /// What each platform shows until the person chooses (DESIGN.md, "The icon"): Ivory with a red dot in both styles
+    /// (maintainer, 2026-12-29), in GNOME's objects on Linux and the rounded square on the Mac.
+    pub fn default_for(platform: Platform) -> AppIcon {
+        AppIcon { ground: Ground::Ivory, wax: Wax::Red, frame: Frame::default_for(platform) }
     }
 
     /// Mail's look's name in an icon theme ([`icon_name_for`](Self::icon_name_for) Mail).
-    pub fn icon_name(self, wax: Wax, dev: bool) -> String {
-        self.icon_name_for(Launcher::Mail, wax, dev)
+    pub fn icon_name(self, dev: bool) -> String {
+        self.icon_name_for(Launcher::Mail, dev)
     }
 
-    /// The look's name in an icon theme for a launcher: the launcher's ID for Tablet by day in red (the icon every
-    /// install puts in the theme: `dev.hviid.Cera`, `dev.hviid.Cera.Calendar`), the design's key and `-night` and
-    /// `-violet` after it for the others (`dev.hviid.Cera.Contacts-envelope-night-violet`). The Dev build's own wax
-    /// stands for every wax (`dev.hviid.Cera.Dev.Calendar-tablet-night`), so a Dev build's look is never a release's.
-    pub fn icon_name_for(self, launcher: Launcher, wax: Wax, dev: bool) -> String {
+    /// The look's name in an icon theme for a launcher: the launcher's ID for Ivory with its red dot in GNOME's frame
+    /// (the icon every install puts in the theme: `dev.hviid.Cera`, `dev.hviid.Cera.Calendar`), the look's key after it
+    /// for the others (`dev.hviid.Cera.Contacts-ink-violet`). The Dev build's own wax stands for every wax
+    /// (`dev.hviid.Cera.Dev.Calendar-ink-rounded`), so a Dev build's look is never a release's.
+    pub fn icon_name_for(self, launcher: Launcher, dev: bool) -> String {
         let base = format!("{}{}", if dev { DEV_ICON } else { RELEASE_ICON }, launcher.suffix());
-        let violet = !dev && wax == Wax::Violet;
-        if self.design == Design::Tablet && !self.night && !violet {
+        let drawn = if dev { AppIcon { wax: Wax::Red, ..self } } else { self };
+        if drawn.drawn() == AppIcon::default_for(Platform::Linux) {
             return base;
         }
-        format!("{base}-{}{}", self.key(), if violet { "-violet" } else { "" })
+        format!("{base}-{}", drawn.key())
     }
 
     /// Whether the icon theme of an install has this look under [`icon_name_for`](Self::icon_name_for): only the
     /// release's default look does, for each launcher. Every other name is a drawing the program carries, so a desktop
     /// outside Cera's process can be given its path instead.
-    pub fn in_the_theme(self, wax: Wax, dev: bool) -> bool {
-        !dev && self.icon_name(wax, dev) == RELEASE_ICON
-    }
-}
-
-impl TryFrom<String> for AppIcon {
-    type Error = String;
-
-    fn try_from(key: String) -> Result<Self, Self::Error> {
-        AppIcon::parse(&key).ok_or_else(|| format!("no app icon is called {key:?}"))
-    }
-}
-
-impl From<AppIcon> for String {
-    fn from(icon: AppIcon) -> String {
-        icon.key()
+    pub fn in_the_theme(self, dev: bool) -> bool {
+        !dev && self.icon_name(dev) == RELEASE_ICON
     }
 }
 
@@ -211,12 +211,12 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn eighteen_choices_and_thirty_six_looks_with_names_of_their_own() {
-        assert_eq!(AppIcon::all().count(), 18);
-        let names: HashSet<String> = AppIcon::all().flat_map(|icon| Wax::ALL.map(|wax| icon.icon_name(wax, false))).collect();
-        assert_eq!(names.len(), 36, "every look, one name");
-        let dev: HashSet<String> = AppIcon::all().flat_map(|icon| Wax::ALL.map(|wax| icon.icon_name(wax, true))).collect();
-        assert_eq!(dev.len(), 18, "the Dev build's wax stands for every wax: eighteen names");
+    fn ten_looks_each_with_a_name_of_its_own() {
+        assert_eq!(AppIcon::all().count(), 10, "Ivory and Ink in two waxes and Red in one, in two frames");
+        let names: HashSet<String> = AppIcon::all().map(|icon| icon.icon_name(false)).collect();
+        assert_eq!(names.len(), 10, "every look, one name");
+        let dev: HashSet<String> = AppIcon::all().map(|icon| icon.icon_name(true)).collect();
+        assert_eq!(dev.len(), 6, "the Dev build's wax stands for every wax: each ground in each frame");
         assert!(names.is_disjoint(&dev));
     }
 
@@ -224,76 +224,71 @@ mod tests {
     fn each_look_has_three_names_one_for_each_launcher() {
         let mut every = HashSet::new();
         for icon in AppIcon::all() {
-            for wax in Wax::ALL {
-                for dev in [false, true] {
-                    let names = Launcher::ALL.map(|launcher| icon.icon_name_for(launcher, wax, dev));
-                    assert_eq!(names[0], icon.icon_name(wax, dev), "Mail's is the app's");
-                    assert_eq!(names[1], names[0].replacen(".Cera", ".Cera.Calendar", 1).replacen(".Calendar.Dev", ".Dev.Calendar", 1));
-                    assert_eq!(names[2], names[0].replacen(".Cera", ".Cera.Contacts", 1).replacen(".Contacts.Dev", ".Dev.Contacts", 1));
-                    every.extend(names);
-                }
+            for dev in [false, true] {
+                let names = Launcher::ALL.map(|launcher| icon.icon_name_for(launcher, dev));
+                assert_eq!(names[0], icon.icon_name(dev), "Mail's is the app's");
+                assert_eq!(names[1], names[0].replacen(".Cera", ".Cera.Calendar", 1).replacen(".Calendar.Dev", ".Dev.Calendar", 1));
+                assert_eq!(names[2], names[0].replacen(".Cera", ".Cera.Contacts", 1).replacen(".Contacts.Dev", ".Dev.Contacts", 1));
+                every.extend(names);
             }
         }
-        assert_eq!(every.len(), 3 * (36 + 18), "every launcher's every look, one name");
-        let rounded = AppIcon::parse("tablet-rounded-night").unwrap();
-        assert_eq!(rounded.icon_name_for(Launcher::Calendar, Wax::Violet, false), "dev.hviid.Cera.Calendar-tablet-rounded-night-violet");
-        assert_eq!(rounded.icon_name_for(Launcher::Contacts, Wax::Red, true), "dev.hviid.Cera.Dev.Contacts-tablet-rounded-night");
-        let tablet = AppIcon::parse("tablet").unwrap();
-        assert_eq!(tablet.icon_name_for(Launcher::Calendar, Wax::Red, false), "dev.hviid.Cera.Calendar", "the launcher's own ID");
-        assert_eq!(tablet.icon_name_for(Launcher::Contacts, Wax::Red, true), "dev.hviid.Cera.Dev.Contacts");
-    }
-
-    #[test]
-    fn a_choice_reads_back_from_its_key_and_anything_else_is_none() {
-        for icon in AppIcon::all() {
-            assert_eq!(AppIcon::parse(&icon.key()), Some(icon));
-            let json = serde_json::to_string(&icon).unwrap();
-            assert_eq!(serde_json::from_str::<AppIcon>(&json).unwrap(), icon);
-        }
-        assert_eq!(AppIcon::parse("tablet-square-night"), Some(AppIcon { design: Design::SquareTablet, night: true }));
-        for wrong in ["", "sand", "night", "tablet-night-night", "tablet-violet", "Tablet"] {
-            assert_eq!(AppIcon::parse(wrong), None, "{wrong:?}");
-        }
+        assert_eq!(every.len(), 3 * (10 + 6), "every launcher's every look, one name");
+        let ink = AppIcon { ground: Ground::Ink, wax: Wax::Violet, frame: Frame::Rounded };
+        assert_eq!(ink.icon_name_for(Launcher::Calendar, false), "dev.hviid.Cera.Calendar-ink-violet-rounded");
+        assert_eq!(ink.icon_name_for(Launcher::Contacts, true), "dev.hviid.Cera.Dev.Contacts-ink-rounded");
+        let ivory = AppIcon::default_for(Platform::Linux);
+        assert_eq!(ivory.icon_name_for(Launcher::Calendar, false), "dev.hviid.Cera.Calendar", "the launcher's own ID");
+        assert_eq!(ivory.icon_name_for(Launcher::Contacts, true), "dev.hviid.Cera.Dev.Contacts");
     }
 
     #[test]
     fn names_follow_the_drawings_files() {
-        let day = AppIcon { design: Design::Tablet, night: false };
-        assert_eq!(day.icon_name(Wax::Red, false), "dev.hviid.Cera");
-        assert_eq!(day.icon_name(Wax::Violet, false), "dev.hviid.Cera-tablet-violet");
-        let night = AppIcon { design: Design::Tablet, night: true };
-        assert_eq!(night.icon_name(Wax::Red, false), "dev.hviid.Cera-tablet-night");
-        assert_eq!(night.icon_name(Wax::Violet, false), "dev.hviid.Cera-tablet-night-violet");
-        let square = AppIcon { design: Design::SquareTablet, night: false };
-        assert_eq!(square.icon_name(Wax::Red, false), "dev.hviid.Cera-tablet-square");
-        assert_eq!(day.icon_name(Wax::Violet, true), "dev.hviid.Cera.Dev", "the Dev build ignores the wax");
-        assert_eq!(night.icon_name(Wax::Red, true), "dev.hviid.Cera.Dev-tablet-night");
+        let look = |ground, wax, frame| AppIcon { ground, wax, frame };
+        assert_eq!(look(Ground::Ivory, Wax::Red, Frame::Object).icon_name(false), "dev.hviid.Cera");
+        assert_eq!(look(Ground::Ivory, Wax::Violet, Frame::Object).icon_name(false), "dev.hviid.Cera-ivory-violet");
+        assert_eq!(look(Ground::Ivory, Wax::Red, Frame::Rounded).icon_name(false), "dev.hviid.Cera-ivory-rounded");
+        assert_eq!(look(Ground::Ink, Wax::Red, Frame::Object).icon_name(false), "dev.hviid.Cera-ink");
+        assert_eq!(look(Ground::Red, Wax::Violet, Frame::Object).icon_name(false), "dev.hviid.Cera-red", "Red's dot is ivory");
+        assert_eq!(look(Ground::Red, Wax::Red, Frame::Rounded).icon_name(false), "dev.hviid.Cera-red-rounded");
+        assert_eq!(look(Ground::Ivory, Wax::Violet, Frame::Object).icon_name(true), "dev.hviid.Cera.Dev", "the Dev build ignores the wax");
+        assert_eq!(look(Ground::Ink, Wax::Violet, Frame::Object).icon_name(true), "dev.hviid.Cera.Dev-ink");
     }
 
     #[test]
     fn only_the_releases_default_is_in_every_icon_theme() {
         for icon in AppIcon::all() {
-            for wax in Wax::ALL {
-                let in_theme = icon.in_the_theme(wax, false);
-                assert_eq!(in_theme, icon == AppIcon { design: Design::Tablet, night: false } && wax == Wax::Red, "{icon:?} {wax:?}");
-                assert!(!icon.in_the_theme(wax, true), "the Dev build's icon is in no theme");
-            }
+            assert_eq!(icon.in_the_theme(false), icon == AppIcon::default_for(Platform::Linux), "{icon:?}");
+            assert!(!icon.in_the_theme(true), "the Dev build's icon is in no theme");
+        }
+        let red_violet = AppIcon { ground: Ground::Red, wax: Wax::Violet, frame: Frame::Object };
+        assert_eq!(red_violet.drawn(), AppIcon { wax: Wax::Red, ..red_violet });
+    }
+
+    #[test]
+    fn ivory_is_the_default_on_both_platforms_and_the_mac_keeps_its_rounded_square() {
+        assert_eq!(AppIcon::default_for(Platform::Linux).key(), "ivory");
+        assert_eq!(AppIcon::default_for(Platform::Mac).key(), "ivory-rounded");
+        assert_eq!(Wax::default(), Wax::Red, "red unless chosen (DESIGN.md)");
+        assert_eq!(Ground::default(), Ground::Ivory);
+    }
+
+    #[test]
+    fn settings_read_back_and_an_old_look_is_none() {
+        for ground in Ground::ALL {
+            assert_eq!(Ground::parse(ground.key()), Some(ground));
+            assert_eq!(serde_json::from_str::<Ground>(&serde_json::to_string(&ground).unwrap()).unwrap(), ground);
+        }
+        assert_eq!(serde_json::to_string(&Frame::Rounded).unwrap(), "\"rounded\"");
+        for old in ["tablet", "tablet-night", "envelope-blue", "tablet-rounded", "Ivory", ""] {
+            assert_eq!(Ground::parse(old), None, "{old:?}");
+            assert!(serde_json::from_value::<Ground>(serde_json::Value::String(old.to_owned())).is_err());
         }
     }
 
     #[test]
-    fn the_defaults_are_designs() {
-        assert_eq!(AppIcon::default_for(Platform::Linux, false).key(), "tablet");
-        assert_eq!(AppIcon::default_for(Platform::Linux, true).key(), "tablet", "GNOME's is by day in the dark style too");
-        assert_eq!(AppIcon::default_for(Platform::Mac, false).key(), "tablet-square");
-        assert_eq!(AppIcon::default_for(Platform::Mac, true).key(), "tablet-square-night");
-        assert_eq!(Wax::default(), Wax::Red, "red unless chosen (DESIGN.md)");
-    }
-
-    #[test]
-    fn titles_differ_and_say_day_or_night() {
-        let titles: HashSet<String> = AppIcon::all().map(AppIcon::title).collect();
-        assert_eq!(titles.len(), 18);
-        assert_eq!(AppIcon { design: Design::BlueEnvelope, night: true }.title(), "Blue Envelope by Night");
+    fn titles_differ() {
+        let titles: HashSet<&str> = Ground::ALL.map(Ground::title).into_iter().collect();
+        assert_eq!(titles.len(), 3);
+        assert_ne!(Frame::Object.title(), Frame::Rounded.title());
     }
 }
