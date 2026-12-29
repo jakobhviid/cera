@@ -1669,7 +1669,12 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   30, 60, 90 or 120 minutes, 30 to start); Minimum Notice (none, 2 hours, 48 hours, not on the same day); Available
   Times, each a weekday with a from and a to by the quarter hour in the page's zone, repeating every week (the
   working days from 9:00 to 17:00 to start, as the web calendar starts them); and Check for Conflicts, a switch per
-  calendar. A page of single dates made in the web calendar keeps its dates as they are, which the dialog says. Save
+  calendar **(maintainer, 2026-12-29, as the web form keeps them apart, `BookingFormCalendarField.tsx`)**: Calendar
+  offers only the person's own writable calendars (never shared, subscribed or holidays, never a disabled one), while
+  Check for Conflicts offers every calendar the person sees, shared with them and subscribed to included, in the
+  sidebar's order, except disabled calendars (the member's `Flags`, `CalendarInfo::disabled`) and the holiday ones. The
+  calendars a page already checks that the list does not offer are kept as the page has them when it is saved. Proton
+  computes the busy times from the page's `ConflictCalendarIDs`, so offering more calendars asks nothing more of it. A page of single dates made in the web calendar keeps its dates as they are, which the dialog says. Save
   is refused with the web calendar's words ("Add a title", "Add a time slot", "You’ve reached the limit of booking
   slots (n/200)"). New Booking Page… is also in Go To where an account's plan has room; a plan without booking pages
   shows no section and no command, and Go To's row is not offered. An event booked through a page carries the

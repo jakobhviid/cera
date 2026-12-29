@@ -417,9 +417,32 @@ fn dated_words(zone: &TimeZone, (start, end): (i64, i64)) -> String {
     }
 }
 
+/// The calendars a booking can appear in: the person's own, writable and not disabled (the web form's
+/// `useWriteableCalendars({ canBeDisabled: false, canBeShared: false })`).
+fn homes(calendars: &[CalendarInfo]) -> Vec<CalendarInfo> {
+    calendars.iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.writable && !calendar.disabled).cloned().collect()
+}
+
+/// The calendars whose events can make a time busy: every one the person sees, shared with them or subscribed to
+/// included, but not the disabled ones or the holiday calendars, in the sidebar's order (the web form's
+/// `availabilityCalendars`). Proton computes the busy times from the page's `ConflictCalendarIDs`, so no request is
+/// involved in offering more of them.
+fn conflict_candidates(calendars: &[CalendarInfo]) -> Vec<CalendarInfo> {
+    calendars.iter().filter(|calendar| calendar.kind != CalendarKind::Holidays && !calendar.disabled).cloned().collect()
+}
+
+/// The ids to save as the calendars checked for conflicts: those switched on among the `offered`, then the ones the page
+/// already had that are not offered (a calendar since disabled, or one the list does not hold), which Cera leaves as the
+/// page has them.
+fn conflict_ids(offered: &[(String, bool)], page_had: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = offered.iter().filter(|(_, on)| *on).map(|(id, _)| id.clone()).collect();
+    ids.extend(page_had.iter().filter(|id| !offered.iter().any(|(offered, _)| offered == *id)).cloned());
+    ids
+}
+
 /// The page's dialog: New Booking Page or the page's own, GNOME Calendar's editor's way.
 fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], details: Option<BookingDetails>) {
-    let own: Vec<CalendarInfo> = calendars.iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.writable).cloned().collect();
+    let own = homes(calendars);
     if own.is_empty() {
         window.toast("A booking page needs a calendar of your own");
         return;
@@ -520,7 +543,8 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
     page.add(&times);
 
     let conflicts = adw::PreferencesGroup::builder().title("Check for Conflicts").description("Times busy in these calendars are not offered").build();
-    let checked: Vec<(String, adw::SwitchRow)> = own
+    let candidates = conflict_candidates(calendars);
+    let checked: Vec<(String, adw::SwitchRow)> = candidates
         .iter()
         .map(|calendar| {
             let on = fields.as_ref().is_some_and(|fields| fields.conflict_calendars.contains(&calendar.id));
@@ -530,6 +554,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
         })
         .collect();
     page.add(&conflicts);
+    let kept_conflicts: Vec<String> = fields.as_ref().map(|fields| fields.conflict_calendars.clone()).unwrap_or_default();
 
     let editing = details.clone();
     if let Some(details) = &details {
@@ -595,7 +620,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
                 length: lengths.get(length.selected() as usize).copied().unwrap_or(DEFAULT_LENGTH),
                 ranges,
                 minimum_notice: MinimumNotice::ALL.get(notice.selected() as usize).copied().unwrap_or_default(),
-                conflict_calendars: checked.iter().filter(|(_, row)| row.is_active()).map(|(id, _)| id.clone()).collect(),
+                conflict_calendars: conflict_ids(&checked.iter().map(|(id, row)| (id.clone(), row.is_active())).collect::<Vec<_>>(), &kept_conflicts),
             };
             if let Some(problem) = fields.problem() {
                 window.toast(&problem);
@@ -665,6 +690,44 @@ fn add_remove(group: &adw::PreferencesGroup, row: &adw::ActionRow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn calendar(id: &str, kind: CalendarKind, writable: bool, disabled: bool) -> CalendarInfo {
+        CalendarInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            color: "#273EB2".to_owned(),
+            kind,
+            email: "a@example.org".to_owned(),
+            owner: "a@example.org".to_owned(),
+            shown_at_proton: true,
+            member_id: String::new(),
+            description: String::new(),
+            writable,
+            disabled,
+        }
+    }
+
+    /// Bookings appear in the person's own writable calendars; conflicts are checked against every calendar they see
+    /// but the disabled and the holidays, in the sidebar's order, and what a page already checks is kept (as the web
+    /// form's calendar field has it).
+    #[test]
+    fn bookings_go_to_own_calendars_and_conflicts_come_from_every_visible_one() {
+        let list = [
+            calendar("mine", CalendarKind::Mine, true, false),
+            calendar("mine-off", CalendarKind::Mine, true, true),
+            calendar("shared", CalendarKind::Shared, true, false),
+            calendar("feed", CalendarKind::Subscribed, false, false),
+            calendar("days", CalendarKind::Holidays, false, false),
+        ];
+        let ids = |calendars: Vec<CalendarInfo>| calendars.into_iter().map(|calendar| calendar.id).collect::<Vec<_>>();
+        assert_eq!(ids(homes(&list)), ["mine"], "own, writable, not disabled: never shared, subscribed or holidays");
+        assert_eq!(ids(conflict_candidates(&list)), ["mine", "shared", "feed"], "shared and subscribed too, in order, not disabled or holidays");
+
+        let offered = [("mine".to_owned(), true), ("shared".to_owned(), false), ("feed".to_owned(), true)];
+        let had = vec!["mine-off".to_owned(), "feed".to_owned(), "gone".to_owned()];
+        assert_eq!(conflict_ids(&offered, &had), ["mine", "feed", "mine-off", "gone"], "checked ones, then those not offered kept, none twice");
+        assert_eq!(conflict_ids(&[("feed".to_owned(), false)], &["feed".to_owned()]), Vec::<String>::new(), "an offered one switched off is dropped");
+    }
 
     /// A weekly time made in this week reads back as the same day and quarters, in summer time and in winter.
     #[test]

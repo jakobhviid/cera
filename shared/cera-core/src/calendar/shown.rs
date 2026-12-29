@@ -104,6 +104,7 @@ mod tests {
             member_id: format!("m-{id}"),
             description: String::new(),
             writable: true,
+            disabled: false,
         }
     }
 

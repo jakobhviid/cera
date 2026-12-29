@@ -111,6 +111,9 @@ pub struct CalendarInfo {
     /// of their own or shared with them, with the member's write permission. Subscribed and holiday calendars are
     /// read-only.
     pub writable: bool,
+    /// Whether the member's `Flags` say the calendar is disabled (`getIsCalendarDisabled`: the person's own or the
+    /// owner's `SELF_DISABLED` or `SUPER_OWNER_DISABLED`), as when a plan has fewer calendars than the person made.
+    pub disabled: bool,
 }
 
 /// The account's calendars as last fetched, and when; the lock held while they are fetched.
@@ -373,10 +376,15 @@ struct RawMember {
     permissions: u32,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    flags: u32,
 }
 
 /// The web calendar's `CALENDAR_PERMISSIONS.WRITE`.
 const WRITE: u32 = 16;
+
+/// The web calendar's `CALENDAR_FLAGS.SELF_DISABLED` and `SUPER_OWNER_DISABLED`.
+const DISABLED: u32 = 32 | 64;
 
 fn shown() -> u8 {
     1
@@ -413,6 +421,7 @@ fn calendar_of(raw: RawCalendar) -> (CalendarInfo, i64) {
         member_id: member.as_ref().map(|member| member.id.clone()).unwrap_or_default(),
         description: member.as_ref().and_then(|member| member.description.clone()).unwrap_or_default(),
         writable: matches!(kind, CalendarKind::Mine | CalendarKind::Shared) && member.as_ref().is_some_and(|member| member.permissions & WRITE != 0),
+        disabled: member.as_ref().is_some_and(|member| member.flags & DISABLED != 0),
     };
     (info, priority)
 }
@@ -1268,6 +1277,24 @@ fn merge(mut into: VEvent, from: VEvent) -> VEvent {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    /// A calendar the member has disabled, or the owner has, is known as disabled (the web calendar's
+    /// `getIsCalendarDisabled`); one with any other flags is not.
+    #[test]
+    fn a_disabled_calendar_is_known_by_its_members_flags() {
+        let read = |flags: u32| {
+            let raw: super::RawCalendar = serde_json::from_value(serde_json::json!({
+                "ID": "c", "Type": 0, "Owner": { "Email": "a@example.org" },
+                "Members": [{ "ID": "m", "Email": "a@example.org", "Name": "c", "Color": "#273EB2", "Flags": flags, "Permissions": 127 }]
+            }))
+            .expect("a calendar");
+            super::calendar_of(raw).0.disabled
+        };
+        assert!(!read(1), "active");
+        assert!(!read(1 | 4 | 8 | 16), "needing a reset or lost access is not disabled");
+        assert!(read(1 | 32), "disabled by the person");
+        assert!(read(1 | 64), "disabled by the owner");
+    }
 
     /// An event decrypted is known again only as Proton gave it: changed, it is decrypted afresh. Past the limit the
     /// memory starts afresh.

@@ -416,6 +416,7 @@ fn info(id: &str) -> CalendarInfo {
         member_id: "member1".to_owned(),
         description: String::new(),
         writable: true,
+        disabled: false,
     }
 }
 
@@ -3261,6 +3262,7 @@ async fn removing_a_cancelled_invitation_is_one_request_and_mails_no_one() {
         member_id: "member1".to_owned(),
         description: String::new(),
         writable: true,
+        disabled: false,
     };
     let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
     account.period(&[info], &week.0, &week.1).await.expect("shown");

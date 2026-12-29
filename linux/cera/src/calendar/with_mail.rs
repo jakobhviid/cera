@@ -341,6 +341,7 @@ mod tests {
                 member_id: "m".into(),
                 description: String::new(),
                 writable: true,
+                disabled: false,
             },
             whose: None,
             occurrence: cera_core::calendar::EventOccurrence {

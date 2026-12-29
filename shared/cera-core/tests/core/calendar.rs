@@ -1602,6 +1602,7 @@ async fn a_period_says_who_is_invited_and_asks_proton_within_its_limits() {
         member_id: "member1".to_owned(),
         description: String::new(),
         writable: true,
+        disabled: false,
     };
     let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
     let read = account.period(&[info(TEST_OTHER_USER_EMAIL)], &week.0, &week.1).await.expect("read");
@@ -1895,6 +1896,7 @@ async fn an_invitation_is_answered_from_the_calendar_once() {
         member_id: "member1".to_owned(),
         description: String::new(),
         writable: true,
+        disabled: false,
     };
     // Waiting for the answer: the Invitations row lists it.
     let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));

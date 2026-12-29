@@ -413,6 +413,7 @@ mod tests {
             member_id: String::new(),
             description: String::new(),
             writable: kind == CalendarKind::Mine,
+            disabled: false,
         }
     }
 
