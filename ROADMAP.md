@@ -1225,6 +1225,9 @@ Each passes alone and has failed in a gate while other agents built on the machi
   (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
 - `views::a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline`: a timing test that failed once in a
   gate (2026-12-29) and passed on every rerun and alone.
+- The app's GTK tests (`cargo test -p cera --bin cera` under broadway) dying of SIGSEGV partway, naming no test: twice
+  on 2026-12-29, on two branches, at different points, with two gates running; the rerun was green. Run them without
+  `--quiet` to name the test.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): not looked at.
 
 ## To decide with the maintainer
