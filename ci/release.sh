@@ -249,7 +249,8 @@ PY
   fi
   local body=$TMPDIR/body-$build.md
   { cat "$notes"; printf '\n## Installing\n\n'
-    printf 'Linux (x86_64): `brew install --cask jakobhviid/tap/cera@beta`, or unpack `%s` anywhere and run `cera/bin/cera`. ' "$tarball"
+    # Stable's notes name the stable cask, a beta's the beta's.
+    printf 'Linux (x86_64): `brew install --cask jakobhviid/tap/%s`, or unpack `%s` anywhere and run `cera/bin/cera`. ' "$([ "$channel" = beta ] && echo cera@beta || echo cera)" "$tarball"
     printf 'The Flatpak, `%s`, runs on any distribution with Flatpak: `flatpak install --user %s` (GNOME'"'"'s runtime comes from Flathub). ' "${tarball%.tar.gz}.flatpak" "${tarball%.tar.gz}.flatpak"
     printf 'Cera needs glibc 2.43, GNOME 49'"'"'s libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch. '
     printf '`SHA256SUMS` holds the checksum. The Mac app is not built yet.\n\n'
