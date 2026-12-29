@@ -1989,7 +1989,7 @@ impl MailWindow {
         {
             show_default_reply(&reading.reply, after.default_reply);
         }
-        if before.newest_first != after.newest_first || before.dark_backgrounds != after.dark_backgrounds {
+        if before.newest_first != after.newest_first || before.message_backgrounds != after.message_backgrounds {
             self.reopen_conversation();
         }
         if before.list_density != after.list_density {

@@ -1,7 +1,8 @@
 //! What one message offers beside its text (DESIGN.md, "The conversation"): Show Headers, Show Original, Save as File…,
-//! Print… and, in the dark style, a switch that shows just that message with a light or a dark background. Each
-//! message's head has a sun or moon button (the switch) and a "…" menu with the five; the window's menu, keys and Go To
-//! run the same on the conversation's newest message (`cera_core::commands`).
+//! Print… and, in the dark style, its background, a switcher of three: Standard, Light, Dark (DESIGN.md, "Message
+//! backgrounds"). Each message's head has a sun or moon button with the three and a "…" menu with the tools and the
+//! three; the window's menu, keys and Go To run the tools and Light or Dark Message on the conversation's newest message
+//! (`cera_core::commands`). What is chosen on a message is kept for its sender (`cera_core::bodies::BySender`).
 //!
 //! Show Headers and Show Original read the body the store holds and ask Proton nothing. Save as File writes the message
 //! as an `.eml` where the file chooser says (the portal in a Flatpak), after asking when the message expires, since a
@@ -14,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::bodies::Showing;
+use cera_core::bodies::{Background, BySender, Showing};
 use cera_core::core::OpenAccount;
 use cera_core::mail::MessageRow;
 use gtk::{gio, glib};
@@ -50,9 +51,8 @@ struct Entry {
     /// When it expires, once read (the store, no request): such a message is not dragged out.
     expires: Option<u64>,
     showing: Option<Showing>,
-    /// The mail paints a background of its own, so it has a light or dark to switch; one that does not is drawn on
-    /// the window's background in its style (`cera_core::backgrounds`).
-    own_background: bool,
+    /// The body is shown light, on a white page as it was made (`cera_core::bodies::Opened::light`).
+    light: bool,
     reload: Option<Rc<dyn Fn(Showing)>>,
     /// Told when the body is shown again, for the switch's look.
     watchers: Vec<Rc<dyn Fn()>>,
@@ -121,14 +121,13 @@ impl Tools {
         self.window.reply_to(how, Some(id));
     }
 
-    /// A message's body is shown (again) as `showing`, and `reload` shows it as another. `own_background` says whether
-    /// the mail paints a background of its own, the only kind the switch is for.
-    pub fn shown(&self, id: u64, showing: Showing, own_background: bool, reload: Rc<dyn Fn(Showing)>) {
+    /// A message's body is shown (again) as `showing`, light or not (`light`), and `reload` shows it as another.
+    pub fn shown(&self, id: u64, showing: Showing, light: bool, reload: Rc<dyn Fn(Showing)>) {
         let watchers = {
             let mut entries = self.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&id) else { return };
             entry.showing = Some(showing);
-            entry.own_background = own_background;
+            entry.light = light;
             entry.reload = Some(reload);
             entry.watchers.clone()
         };
@@ -137,22 +136,38 @@ impl Tools {
         }
     }
 
-    /// Shows message `id` with a light or a dark background, the other of the two it has now (the dark style only).
+    /// Shows message `id` with a light or a dark background, the other of the two it has now (the dark style only),
+    /// and keeps that for its sender.
     fn flip(&self, id: u64) {
-        let (showing, reload) = {
-            let entries = self.entries.borrow();
-            let Some(entry) = entries.get(&id) else { return };
-            (entry.showing, entry.reload.clone())
-        };
-        if let (Some(showing), Some(reload)) = (showing, reload) {
-            reload(Showing { light: !showing.light, ..showing });
+        if let Some(light) = self.light(id) {
+            self.choose(id, if light { Background::Dark } else { Background::Light });
         }
     }
 
-    /// Whether message `id` is shown light now: None before its body is, and for a mail with no background of its own,
-    /// which follows the window and has nothing to switch.
+    /// Shows message `id` with `background` (Standard, Light or Dark), and keeps it for its sender: the sender's next
+    /// messages open so (Standard forgets the sender).
+    fn choose(&self, id: u64, background: Background) {
+        let (showing, reload, sender) = {
+            let entries = self.entries.borrow();
+            let Some(entry) = entries.get(&id) else { return };
+            (entry.showing, entry.reload.clone(), entry.row.from.clone())
+        };
+        remember(&sender, background);
+        if let (Some(showing), Some(reload)) = (showing, reload)
+            && showing.background != background
+        {
+            reload(Showing { background, ..showing });
+        }
+    }
+
+    /// Whether message `id` is shown light now: None before its body is.
     fn light(&self, id: u64) -> Option<bool> {
-        self.entries.borrow().get(&id).filter(|entry| entry.own_background).and_then(|entry| entry.showing).map(|showing| showing.light)
+        self.entries.borrow().get(&id).filter(|entry| entry.showing.is_some()).map(|entry| entry.light)
+    }
+
+    /// The background chosen on message `id`: None before its body is shown.
+    fn background(&self, id: u64) -> Option<Background> {
+        self.entries.borrow().get(&id).and_then(|entry| entry.showing).map(|showing| showing.background)
     }
 
     /// Lets every message's entry go, for a conversation left: their ways to show a body again hold the bodies, and the
@@ -184,7 +199,7 @@ impl Tools {
                 if !adw::StyleManager::default().is_dark() {
                     self.window.toast("Messages have a light background in the light style");
                 } else if self.light(id).is_none() {
-                    self.window.toast("This message has no background of its own: it follows the window");
+                    self.window.toast("The message is still opening");
                 } else {
                     self.flip(id);
                 }
@@ -220,7 +235,7 @@ impl Tools {
     /// the sun or moon switch, then the "…" menu. The switch shows only in the dark style, once the body is shown.
     pub fn head_buttons(&self, row: &MessageRow) -> HeadButtons {
         let id = row.id;
-        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, own_background: false, reload: None, watchers: Vec::new() });
+        self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, light: false, reload: None, watchers: Vec::new() });
         {
             let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
             tasks::run(async move { account.message_expires(id).await.ok().flatten() }, move |expires| {
@@ -231,34 +246,33 @@ impl Tools {
                 }
             });
         }
-        let switch = gtk::Button::builder().valign(gtk::Align::Center).visible(false).build();
+        // The background's switcher of three (DESIGN.md, "Message backgrounds"): its icon is what the message shows, the
+        // sun while light and the moon while dark, and its menu the three, the one chosen marked.
+        let switch = gtk::MenuButton::builder().valign(gtk::Align::Center).visible(false).build();
         switch.add_css_class("flat");
         switch.add_css_class("circular");
-        {
-            let tools = self.clone();
-            switch.connect_clicked(move |_| tools.flip(id));
-        }
+        switch.set_menu_model(Some(&backgrounds_section()));
         // What the switch looks like follows the message's state and the style; held weakly, so neither outlives the other.
         let entries = Rc::downgrade(&self.entries);
         let weak = switch.downgrade();
+        let chosen = gio::SimpleAction::new_stateful("background", Some(glib::VariantTy::STRING), &Background::Standard.key().to_variant());
+        let weak_chosen = chosen.downgrade();
         let look: Rc<dyn Fn()> = Rc::new(move || {
             let (Some(entries), Some(switch)) = (entries.upgrade(), weak.upgrade()) else { return };
-            let light = entries
+            let state = entries
                 .borrow()
                 .get(&id)
-                .filter(|entry| entry.own_background)
-                .and_then(|entry| entry.showing)
-                .map(|showing| showing.light);
-            switch.set_visible(light.is_some() && adw::StyleManager::default().is_dark());
-            // The icon is what a press changes it to: the moon while it is light, the sun while it is dark.
-            let (icon, words) = if light.unwrap_or(true) {
-                ("weather-clear-night-symbolic", "Show This Message with a Dark Background")
-            } else {
-                ("weather-clear-symbolic", "Show This Message with a Light Background")
-            };
+                .and_then(|entry| entry.showing.map(|showing| (entry.light, showing.background)));
+            switch.set_visible(state.is_some() && adw::StyleManager::default().is_dark());
+            let (light, background) = state.unwrap_or((true, Background::Standard));
+            if let Some(chosen) = weak_chosen.upgrade() {
+                chosen.set_state(&background.key().to_variant());
+            }
+            let (icon, shown) = if light { ("weather-clear-symbolic", "light") } else { ("weather-clear-night-symbolic", "dark") };
             switch.set_icon_name(icon);
-            switch.set_tooltip_text(Some(&crate::tooltips::mail("light-or-dark", words)));
-            switch.update_property(&[gtk::accessible::Property::Label(words)]);
+            switch.set_tooltip_text(Some(&crate::tooltips::mail("light-or-dark", "Message Background")));
+            let words = format!("Message background: {}, shown {shown}", background.title());
+            switch.update_property(&[gtk::accessible::Property::Label(&words)]);
         });
         if let Some(entry) = self.entries.borrow_mut().get_mut(&id) {
             entry.watchers.push(Rc::clone(&look));
@@ -287,6 +301,15 @@ impl Tools {
             action.connect_activate(move |_, _| tools.run(tool, id));
             group.add_action(&action);
         }
+        {
+            let tools = self.clone();
+            chosen.connect_activate(move |_, target| {
+                if let Some(background) = target.and_then(|target| target.str()).and_then(Background::parse) {
+                    tools.choose(id, background);
+                }
+            });
+        }
+        group.add_action(&chosen);
         let answers = {
             let tools = self.clone();
             Answers::new(move |how| tools.answer(how, id))
@@ -299,6 +322,7 @@ impl Tools {
             self.with_own(move |own| answers.set_others(cera_core::mail::has_others_to_reply_to(&row.from, &row.recipients, own)));
         }
         menu.insert_action_group("message", Some(&group));
+        switch.insert_action_group("message", Some(&group));
         {
             let (tools, draft) = (self.clone(), row.draft);
             menu.set_create_popup_func(move |button| {
@@ -312,16 +336,51 @@ impl Tools {
                 words.append(Some("Save as File…"), Some("message.save-as-file"));
                 words.append(Some("Print…"), Some("message.print"));
                 model.append_section(None, &words);
-                if adw::StyleManager::default().is_dark() && tools.light(id).is_some() {
-                    let switch = gio::Menu::new();
-                    let item = if tools.light(id) == Some(true) { "Show with a Dark Background" } else { "Show with a Light Background" };
-                    switch.append(Some(item), Some("message.light-or-dark"));
-                    model.append_section(None, &switch);
+                if adw::StyleManager::default().is_dark() && tools.background(id).is_some() {
+                    model.append_section(Some("Background"), &backgrounds_section());
                 }
                 button.set_menu_model(Some(&model));
             });
         }
         HeadButtons { answers, widgets: vec![switch.upcast(), menu.upcast()] }
+    }
+}
+
+/// The background's three as radio items of the message's `background` action: Standard, Light, Dark.
+fn backgrounds_section() -> gio::Menu {
+    let section = gio::Menu::new();
+    for background in Background::ALL {
+        let item = gio::MenuItem::new(Some(background.title()), None);
+        item.set_action_and_target_value(Some("message.background"), Some(&background.key().to_variant()));
+        section.append_item(&item);
+    }
+    section
+}
+
+/// Where what was chosen for each sender is kept: in the data folder.
+fn by_sender_path() -> Option<std::path::PathBuf> {
+    cera_linux::paths::paths().map(|paths| paths.data.join(cera_core::bodies::BACKGROUNDS_FILE))
+}
+
+thread_local! {
+    static BY_SENDER: RefCell<Option<BySender>> = const { RefCell::new(None) };
+}
+
+/// The background last chosen on a message from `sender`, else Standard: read once from the data folder.
+pub fn remembered(sender: &str) -> Background {
+    BY_SENDER.with(|kept| {
+        kept.borrow_mut().get_or_insert_with(|| by_sender_path().map(|path| BySender::load(&path)).unwrap_or_default()).get(sender)
+    })
+}
+
+/// Keeps `background` for `sender` (Standard forgets the sender), on disk at once.
+fn remember(sender: &str, background: Background) {
+    remembered(sender);
+    let changed = BY_SENDER.with(|kept| kept.borrow_mut().as_mut().map(|kept| kept.set(sender, background).then(|| kept.clone())));
+    if let (Some(Some(kept)), Some(path)) = (changed, by_sender_path())
+        && let Err(error) = kept.save(&path)
+    {
+        glib::g_warning!("cera", "Cera could not keep a sender's message background: {error}");
     }
 }
 
@@ -457,7 +516,7 @@ fn choose(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, name: &str) 
 /// asking Proton nothing.
 fn print(window: &MailWindow, account: &Arc<OpenAccount>, row: &MessageRow, showing: Showing) {
     let (reading, account, window, head, id) = (Arc::clone(account), Arc::clone(account), window.clone(), print_head(row), row.id);
-    tasks::run(async move { reading.open(id, Showing { light: true, ..showing }).await }, move |opened| match opened {
+    tasks::run(async move { reading.open(id, Showing { background: Background::Light, ..showing }).await }, move |opened| match opened {
         Ok(opened) => crate::body_view::BodyView::print(window.window(), account, id, &head, &opened.html),
         Err(error) => window.toast(&format!("The message could not be printed: {}", crate::sending::words(&error))),
     });

@@ -367,8 +367,9 @@ impl ConversationView {
         let tools = Tools::new(window, &account);
         let preferences = crate::settings::get();
         let newest_first = preferences.newest_first;
-        // The bodies keep their own light colours in the dark style where Preferences say so.
-        let showing = Showing { light: !preferences.dark_backgrounds, ..Showing::default() };
+        // What Standard is for the bodies in the dark style (Preferences, Mail: Message Backgrounds); each card starts at
+        // what was chosen for its sender.
+        let showing = Showing { standard: preferences.message_backgrounds, ..Showing::default() };
         let conversation = row.conversation;
         let id = row.id;
         let alone = row.clone();
@@ -995,6 +996,7 @@ fn scroll_to(viewport: &gtk::Viewport, card: &gtk::Widget) {
 /// One message: its head, and when open its notices and body; a click on the head opens or folds it.
 fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option<String>, showing: Showing) -> Card {
     let (window, account) = (&reading.window, &reading.account);
+    let showing = Showing { background: crate::message_tools::remembered(&message.from), ..showing };
     let row = message.clone();
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     card.add_css_class("card");
@@ -1487,7 +1489,8 @@ fn fill(
     reload: impl Fn(Showing) + Clone + 'static,
     edit: impl Fn() + Clone + 'static,
 ) {
-    reading.tools.shown(id, showing, opened.own_background, Rc::new(reload.clone()));
+    reading.tools.shown(id, showing, opened.light, Rc::new(reload.clone()));
+    let on_window = opened.on_window();
     // A message that offers Unsubscribe makes the command, its menu entry and Go To's row appear, whatever notices
     // are shown; once unsubscribed they go.
     reading.window.offer_unsubscribe(id, opened.notices.iter().any(|notice| matches!(notice, Notice::Unsubscribe { already: false })));
@@ -1543,7 +1546,7 @@ fn fill(
     }
     // A body on the window's background has its links in the window's own link colour, in each style
     // (`cera_core::backgrounds::window_links`).
-    let html = if opened.own_background { opened.html } else { window_links(&opened.html) };
+    let html = if on_window { window_links(&opened.html) } else { opened.html };
     // The web view is made when the body is near the visible part of the pane, and at once when it was made before
     // (a reload): a long thread costs what is seen. Until then the card holds the body's height.
     // Held by the timer that waits for the body to come near, so the widgets weakly: a card left lets the timer stop.

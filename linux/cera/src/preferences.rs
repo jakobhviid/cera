@@ -31,7 +31,7 @@ use cera_core::actions::Pending;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::notify::{Choices as NotifyChoices, NewMail};
 use cera_core::hover::HoverAction;
-use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, LaunchWindow, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
+use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, LaunchWindow, MarkRead, MessageBackgrounds, Preferences, UnreadCount, ZOOM_STEPS};
 use cera_core::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
 use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SENDER_PICTURES, SettingId, SettingRow, TIME_ZONE, VIEW,
@@ -735,7 +735,13 @@ fn mail_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     reading.add(&own_choice(SettingId::MarkRead, &MarkRead::ALL, MarkRead::title, |kept| kept.mark_read, |kept, choice| {
         kept.mark_read = choice;
     }));
-    reading.add(&own_switch(SettingId::DarkBackgrounds, |kept| kept.dark_backgrounds, |kept, on| kept.dark_backgrounds = on));
+    reading.add(&own_choice(
+        SettingId::MessageBackgrounds,
+        &MessageBackgrounds::ALL,
+        MessageBackgrounds::title,
+        |kept| kept.message_backgrounds,
+        |kept, choice| kept.message_backgrounds = choice,
+    ));
     reading.add(&own_message_zoom());
     add_proton(&reading, host, accounts, SettingId::Conversations, Value::Switch(|now| now.conversations, ProtonSetting::Conversations));
     add_proton(&reading, host, accounts, SettingId::SenderImages, Value::Switch(|now| now.sender_images, ProtonSetting::SenderImages));

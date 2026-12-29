@@ -317,7 +317,7 @@ the top. Each message:
   (fetched through Proton's proxy, ARCHITECTURE.md); Proton's warnings for suspected phishing and failed
   authentication in red, with Proton's words; "This message expires on 2 January at 14:00"; an invitation card
   (section 4); "Unsubscribe" where the message offers one.
-- **Body** in the web view on the text background; Settings, Reading, "Use Dark Backgrounds for Messages" (Mail's).
+- **Body** in the web view on the text background; Settings, Reading, Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher of three, DESIGN.md, "Message backgrounds").
 - **Links:** hovering shows the full URL in a status bubble at the window's bottom leading corner, as Safari. With
   Proton's link confirmation on, a click asks in an alert: "Open “example.com”?" with the full address, the domain in
   bold, Open, Copy Link, Cancel (Cancel the default where the shown text and the address differ).

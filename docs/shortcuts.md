@@ -152,7 +152,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Load Remote Content | none (the notice's Load, Go To) | none | Geary's Ctrl+I is the HIG's Italic | unverified |
 | Save as File… | Ctrl+Shift+S | ⇧⌘S | both HIGs' Save As; `docs/design/drag-and-drop.md` | GNOME verified (VM, 2026-12-27) |
 | Print | Ctrl+P | ⌘P | both HIGs | GNOME built (the menu on the VM, 2026-12-27); key unverified |
-| Light or Dark Message (the sun or moon on a message) | Ctrl+Alt+L | ⌥⌘L | new; Outlook's reading-pane switch, Apple Mail's Show with Light Background; Ctrl+Shift+L is Merge in Contacts and ⇧⌘L is Star on the Mac, and Ctrl+Alt+L is no GNOME key | GNOME verified (VM, 2026-12-27) |
+| Light or Dark Message (flips the newest message between Light and Dark, its switcher the sun or moon on a message) | Ctrl+Alt+L | ⌥⌘L | new; Outlook's reading-pane switch, Apple Mail's Show with Light Background; Ctrl+Shift+L is Merge in Contacts and ⇧⌘L is Star on the Mac, and Ctrl+Alt+L is no GNOME key | GNOME verified (VM, 2026-12-27) |
 | Zoom In | Ctrl+plus, Ctrl+equal | ⌘+ | message bodies; maintainer. On a Danish keyboard Ctrl+plus alone (section 7) | GNOME verified (VM, 2026-12-27) |
 | Zoom Out | Ctrl+minus | ⌘− | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |
 | Actual Size | Ctrl+0 | ⌘0 | message bodies; maintainer | GNOME verified (VM, 2026-12-27) |

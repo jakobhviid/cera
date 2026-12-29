@@ -916,8 +916,12 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   in `bodies::open`): the transformer paints every page in Proton's colours (its `colors.css`, light or dark), so a
   reply with no colour of its own came in a box of another shade than the window. A body that paints its page (a
   rule for `html`, `body`, `:root` or `*`, or `bgcolor` on them), or puts at least half its text on a colour, keeps
-  the transformer's page and the sun or moon switch; any other (plain text, most replies) is given a transparent
-  page (`on_window_background`), so the window's background and colours show through in either style. The quoted
+  the transformer's page; any other (plain text, most replies) is given a transparent
+  page (`on_window_background`), so the window's background and colours show through in either style. That is
+  Standard's Automatic: the message's own switcher (`bodies::Background`: Standard, Light, Dark, with Preferences'
+  `MessageBackgrounds` for Standard, resolved by `Showing::light`) can show any body light, on the transformer's white
+  page with only its light colours put in (`ThemeOpts`' light override) and its own white backgrounds kept, or dark.
+  A sender's choice is kept by the window (`bodies::BySender`, a file in the data folder, Cera's own view). The quoted
   part is left out first (the SDK's `message_detector::strip_blockquote`), so a quote's newsletter does not count.
   Such a body also loses the white and near-white backgrounds on its elements (inline, `bgcolor`, a style sheet's
   rules) before the transformer reads it (`without_page_backgrounds`): the transformer's dark colours turn a white

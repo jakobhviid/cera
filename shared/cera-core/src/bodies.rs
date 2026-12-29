@@ -10,7 +10,10 @@ use mail_common::ImagePolicy;
 use mail_common::datatypes::Disposition;
 use mail_common::models::{Attachment, Message};
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::OpenAccount;
+use crate::preferences::MessageBackgrounds;
 use crate::mail::{MailError, sdk};
 
 /// What to show of a body. `None` follows the person's mail settings.
@@ -22,11 +25,120 @@ pub struct Showing {
     pub remote_content: Option<bool>,
     /// Pictures sent inside the message.
     pub embedded_images: Option<bool>,
-    /// The body in its own light colours even when the system is dark, for a body hard to read with Proton's dark
-    /// colours put on it: what Proton's apps offer as viewing a message in light mode. Only a mail that paints a
-    /// background of its own is shown light: one that does not is drawn on the window's background, in its style
-    /// ([`Opened::own_background`]).
-    pub light: bool,
+    /// The message's own background, its switch of three (DESIGN.md, "Message backgrounds").
+    pub background: Background,
+    /// What Standard is (Preferences, Mail: Message Backgrounds).
+    pub standard: MessageBackgrounds,
+}
+
+impl Showing {
+    /// Whether a body is shown light, on a white page in its own light colours as it was made, for a mail that paints a
+    /// background of its own (`own_background`) or not. Otherwise it is dark: a mail with a background of its own in
+    /// Proton's dark colours when the window is dark (the web view's `prefers-color-scheme`), one without on the
+    /// window's own background, in the window's style.
+    pub fn light(self, own_background: bool) -> bool {
+        match self.background {
+            Background::Light => true,
+            Background::Dark => false,
+            Background::Standard => match self.standard {
+                MessageBackgrounds::Automatic => own_background,
+                MessageBackgrounds::EveryLight => true,
+                MessageBackgrounds::EveryDark => false,
+            },
+        }
+    }
+}
+
+/// A message's own background in the dark style, its switch of three (DESIGN.md, "Message backgrounds"): Standard, as
+/// Preferences say ([`MessageBackgrounds`]); Light, on a white page as the message was made; Dark, on the window (a
+/// mail with a background of its own in Proton's dark colours). What Proton's apps offer as viewing a message in light
+/// mode, for every message and both ways. Asks Proton nothing: the body is read again from the store.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Background {
+    #[default]
+    Standard,
+    Light,
+    Dark,
+}
+
+impl Background {
+    pub const ALL: [Background; 3] = [Background::Standard, Background::Light, Background::Dark];
+
+    /// Its words in the switcher.
+    pub fn title(self) -> &'static str {
+        match self {
+            Background::Standard => "Standard",
+            Background::Light => "Light",
+            Background::Dark => "Dark",
+        }
+    }
+
+    /// Its name as a window action's target and in the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Background::Standard => "standard",
+            Background::Light => "light",
+            Background::Dark => "dark",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Background> {
+        Background::ALL.into_iter().find(|background| background.key() == key)
+    }
+}
+
+/// The file's name in the data folder: what the person chose of [`Background`] for each sender.
+pub const BACKGROUNDS_FILE: &str = "message-backgrounds.json";
+
+/// The background the person last chose on a message from each sender, Light or Dark (Standard is no entry): a
+/// sender's next message opens so. Kept on this computer in the data folder, a view of Cera's own ("What Cera may keep
+/// itself"); never at Proton. A sender is one address whichever account it wrote to, so it is no account's state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BySender {
+    chosen: std::collections::BTreeMap<String, Background>,
+}
+
+impl BySender {
+    /// What was chosen for `sender`, else Standard.
+    pub fn get(&self, sender: &str) -> Background {
+        self.chosen.get(&sender.trim().to_lowercase()).copied().unwrap_or_default()
+    }
+
+    /// Keeps `background` for `sender`; Standard forgets the sender. Whether anything changed.
+    pub fn set(&mut self, sender: &str, background: Background) -> bool {
+        let sender = sender.trim().to_lowercase();
+        if sender.is_empty() {
+            return false;
+        }
+        match background {
+            Background::Standard => self.chosen.remove(&sender).is_some(),
+            chosen => self.chosen.insert(sender, chosen) != Some(chosen),
+        }
+    }
+
+    /// What is kept at `path`; nothing where there is no file yet or it cannot be read.
+    pub fn load(path: &std::path::Path) -> Self {
+        let Ok(json) = std::fs::read(path) else { return Self::default() };
+        let kept: std::collections::BTreeMap<String, String> = serde_json::from_slice(&json).unwrap_or_default();
+        let chosen = kept
+            .into_iter()
+            .filter_map(|(sender, key)| Background::parse(&key).filter(|chosen| *chosen != Background::Standard).map(|chosen| (sender, chosen)))
+            .collect();
+        Self { chosen }
+    }
+
+    /// Keeps it at `path`, whole or not at all: written beside it, then put in its place.
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        let beside = path.with_extension("json.new");
+        std::fs::write(&beside, json)?;
+        std::fs::rename(&beside, path)
+    }
 }
 
 /// A message's body, cleaned, for a web view with JavaScript off and no network.
@@ -45,12 +157,20 @@ pub struct Opened {
     /// The message itself is suspect (Proton's phishing or spam verdict, a failed domain check, a lookalike sender):
     /// every link in it asks first.
     pub suspect: bool,
-    /// The mail paints a background of its own (`backgrounds`): it keeps it, and may be shown light. A mail that does
-    /// not (plain text, HTML without one) comes with its page transparent, drawn on the window's own background in the
-    /// window's light or dark style, and has no light or dark of its own to switch: the white backgrounds on its
-    /// elements are left out (`backgrounds::without_page_backgrounds`), and the window puts its own link colour on its
-    /// links (`backgrounds::window_links`).
+    /// The mail paints a background of its own (`backgrounds`): it keeps it, light or in Proton's dark colours.
     pub own_background: bool,
+    /// It is shown light ([`Showing::light`]): on a white page in its own light colours, as it was made.
+    pub light: bool,
+}
+
+impl Opened {
+    /// The body is drawn on the window's own background, in the window's light or dark style: a mail with no
+    /// background of its own (plain text, HTML without one) not shown light. Its page comes transparent, the white
+    /// backgrounds on its elements left out (`backgrounds::without_page_backgrounds`), and the window puts its own link
+    /// colour on its links (`backgrounds::window_links`).
+    pub fn on_window(&self) -> bool {
+        !self.own_background && !self.light
+    }
 }
 
 /// What a window says above a body. Times are seconds since the Unix epoch.
@@ -294,10 +414,12 @@ impl OpenAccount {
         }
         let html_body = body.mime_type == mail_common::models::MessageMimeType::TextHtml;
         let own_background = html_body && crate::backgrounds::paints_background(&body.body);
+        let light = showing.light(own_background);
+        let on_window = !own_background && !light;
         // A body drawn on the window's background loses the white backgrounds on its elements before Proton's
         // transformer reads it, which would paint them in its own dark page colour (`backgrounds`).
         let mut body = body;
-        if html_body && !own_background {
+        if html_body && on_window {
             body.body = crate::backgrounds::without_page_backgrounds(&body.body);
         }
         // Addresses written out in the text made links, as Proton's web app makes them, before the transformer reads
@@ -309,15 +431,13 @@ impl OpenAccount {
             body.body = crate::linkify::plain_text_page(&body.body);
             body.mime_type = mail_common::models::MessageMimeType::TextHtml;
         }
-        let light = showing.light && own_background;
         let options = TransformOpts {
             show_block_quote: showing.quote,
             hide_remote_images: showing.remote_content.map(|show| !show),
             hide_embedded_images: showing.embedded_images.map(|show| !show),
             // The web views follow the system's light or dark look themselves (`prefers-color-scheme`), unless the
-            // person asked for this body light: then only the light colours are put in, as Proton's apps put them
-            // in for a light override on a device without that media query. A body with no background of its own
-            // always follows the window.
+            // body is shown light: then only the light colours are put in, as Proton's apps put them in for a light
+            // override on a device without that media query, and the page is white as Proton's light page is.
             theme: light.then_some(ThemeOpts {
                 current_theme: MailTheme::DarkMode,
                 theme_override: Some(MailTheme::LightMode),
@@ -339,7 +459,7 @@ impl OpenAccount {
                 crate::links::judge(&href, Some(&text), known.iter().map(String::as_str)).map(|warning| (href, warning))
             })
             .collect();
-        let html = if own_background { output.body } else { crate::backgrounds::on_window_background(&output.body) };
+        let html = if on_window { crate::backgrounds::on_window_background(&output.body) } else { output.body };
         Ok(Opened {
             from: from.as_clear_text_str().to_owned(),
             html,
@@ -349,13 +469,57 @@ impl OpenAccount {
             link_warnings,
             suspect,
             own_background,
+            light,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{KeptPictures, Picture};
+    use super::{Background, BySender, KeptPictures, Picture, Showing};
+    use crate::preferences::MessageBackgrounds;
+
+    /// Standard is what Preferences say; Light and Dark are the message's own, whatever they say.
+    #[test]
+    fn a_background_is_the_messages_own_or_standards() {
+        let light = |background, standard, own| Showing { background, standard, ..Showing::default() }.light(own);
+        assert!(light(Background::Standard, MessageBackgrounds::Automatic, true), "a designed mail on its own page");
+        assert!(!light(Background::Standard, MessageBackgrounds::Automatic, false), "a reply on the window");
+        assert!(light(Background::Standard, MessageBackgrounds::EveryLight, false), "every message light");
+        assert!(!light(Background::Standard, MessageBackgrounds::EveryDark, true));
+        for standard in MessageBackgrounds::ALL {
+            for own in [false, true] {
+                assert!(light(Background::Light, standard, own));
+                assert!(!light(Background::Dark, standard, own));
+            }
+        }
+    }
+
+    /// A sender's choice is kept by its address in any case, Standard forgets it, and a file that cannot be read is
+    /// nothing kept.
+    #[test]
+    fn a_senders_background_is_kept() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("data").join(super::BACKGROUNDS_FILE);
+        let mut kept = BySender::load(&path);
+        assert_eq!(kept.get("news@example.com"), Background::Standard);
+        assert!(kept.set("News@Example.com ", Background::Light));
+        assert!(!kept.set("news@example.com", Background::Light), "no change");
+        assert!(kept.set("plain@example.com", Background::Dark));
+        assert!(!kept.set("", Background::Dark), "no sender, nothing kept");
+        kept.save(&path).expect("kept");
+        let read = BySender::load(&path);
+        assert_eq!(read, kept);
+        assert_eq!(read.get("NEWS@example.com"), Background::Light);
+        assert_eq!(read.get("plain@example.com"), Background::Dark);
+        let mut read = read;
+        assert!(read.set("news@example.com", Background::Standard));
+        assert_eq!(read.get("news@example.com"), Background::Standard);
+        std::fs::write(&path, b"{\"a@example.com\": \"purple\", \"b@example.com\": \"light\"}").expect("written");
+        assert_eq!(BySender::load(&path).get("b@example.com"), Background::Light, "the one it can read");
+        std::fs::write(&path, b"not json").expect("written");
+        assert_eq!(BySender::load(&path), BySender::default());
+    }
     use crate::mail::MailError;
 
     fn picture(size: usize) -> Picture {

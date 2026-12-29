@@ -2,7 +2,8 @@
 //! transformer, with the notices a window shows above it.
 
 
-use cera_core::bodies::{Notice, Showing};
+use cera_core::bodies::{Background, Notice, Showing};
+use cera_core::preferences::MessageBackgrounds;
 use crate::common::FakeProton;
 use mail_api::services::proton::response_data::{MailSettings as ApiMailSettings, Message as ApiMessage, MessageCount};
 use mail_common::datatypes::SystemLabelId as _;
@@ -178,33 +179,65 @@ async fn a_quote_is_left_out_until_asked_for() {
     assert!(shown.html.contains("Earlier words."), "{}", shown.html);
 }
 
-/// A body that paints its own background, asked for light, has only light colours put on it; otherwise the web
-/// view's own light or dark look chooses. It keeps its background.
+/// A body that paints its own background is light by Standard (Automatic), with only light colours put on it; shown
+/// dark, the web view's own light or dark look chooses. It keeps its background either way.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_can_be_shown_light() {
     let html = "<div style=\"background-color: #f4f4f4\"><p style=\"color: #222\">Hard to read in the dark.</p></div>";
-    let either = opening(html, Showing::default()).await;
-    assert!(either.own_background);
-    assert!(either.html.contains("prefers-color-scheme: dark"), "{}", either.html);
-    let light = opening(html, Showing { light: true, ..Showing::default() }).await;
-    assert!(!light.html.contains("prefers-color-scheme"), "{}", light.html);
-    assert!(light.html.contains("color-scheme: light"), "{}", light.html);
-    assert!(light.html.contains("Hard to read in the dark."));
-    assert!(!light.html.contains("background: transparent !important"), "it keeps its own: {}", light.html);
+    let dark = opening(html, Showing { background: Background::Dark, ..Showing::default() }).await;
+    assert!(dark.own_background && !dark.light && !dark.on_window());
+    assert!(dark.html.contains("prefers-color-scheme: dark"), "{}", dark.html);
+    let every_dark = opening(html, Showing { standard: MessageBackgrounds::EveryDark, ..Showing::default() }).await;
+    assert_eq!(every_dark.html, dark.html, "Standard is Every Message Dark");
+    for showing in [Showing::default(), Showing { background: Background::Light, standard: MessageBackgrounds::EveryDark, ..Showing::default() }] {
+        let light = opening(html, showing).await;
+        assert!(light.light && !light.on_window(), "{showing:?}");
+        assert!(!light.html.contains("prefers-color-scheme"), "{}", light.html);
+        assert!(light.html.contains("color-scheme: light"), "{}", light.html);
+        assert!(light.html.contains("Hard to read in the dark."));
+        assert!(!light.html.contains("background: transparent !important"), "it keeps its own: {}", light.html);
+    }
 }
 
 /// A body with no background of its own (a reply, plain words) is drawn on the window's own background, in the
-/// window's light or dark style, even when asked for light: its page is transparent, and it follows the style.
+/// window's light or dark style, by Standard (Automatic) and when shown dark: its page is transparent, and it follows
+/// the style. Shown light (or Standard being Every Message Light), it is on Proton's white page as it was made, its
+/// white backgrounds kept (DESIGN.md, "Message backgrounds"; maintainer, 2026-12-29).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_body_without_a_background_follows_the_window() {
-    let html = "<div>Hi Jane, John here. Got it.</div>";
-    for light in [false, true] {
-        let opened = opening(html, Showing { light, ..Showing::default() }).await;
-        assert!(!opened.own_background);
+async fn a_body_without_a_background_follows_the_window_unless_shown_light() {
+    let html = "<div>Hi Jane, John here. Got it.<span style=\"background-color: rgb(255, 255, 255);\">Sincerely,</span></div>";
+    for showing in [Showing::default(), Showing { background: Background::Dark, standard: MessageBackgrounds::EveryLight, ..Showing::default() }] {
+        let opened = opening(html, showing).await;
+        assert!(!opened.own_background && !opened.light && opened.on_window(), "{showing:?}");
         assert!(opened.html.contains("html, body { background: transparent !important; }"), "{}", opened.html);
         assert!(opened.html.contains("prefers-color-scheme: dark"), "follows the window's style: {}", opened.html);
         assert!(opened.html.contains("Got it."));
     }
+    for showing in [Showing { background: Background::Light, ..Showing::default() }, Showing { standard: MessageBackgrounds::EveryLight, ..Showing::default() }] {
+        let opened = opening(html, showing).await;
+        assert!(!opened.own_background && opened.light && !opened.on_window(), "{showing:?}");
+        assert!(!opened.html.contains("background: transparent !important"), "on its own page: {}", opened.html);
+        assert!(!opened.html.contains("prefers-color-scheme"), "light colours only: {}", opened.html);
+        assert!(opened.html.contains("color-scheme: light"), "{}", opened.html);
+        assert!(opened.html.contains("background-color: #fff\">Sincerely,"), "its white kept, as made: {}", opened.html);
+        assert!(opened.html.contains("Got it."));
+    }
+}
+
+/// A plain-text body can be shown light too: on Proton's white page, not the window's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_text_body_can_be_shown_light() {
+    let mut message = message_with("Plain words, no colours.\n");
+    message.body.mime_type = mail_api::services::proton::response_data::MimeType::TextPlain;
+    let fake = inbox_holding(&message, |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let window = account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    assert!(window.on_window());
+    let light = account.open(inbox[0].id, Showing { background: Background::Light, ..Showing::default() }).await.expect("opened light");
+    assert!(light.light && !light.on_window());
+    assert!(!light.html.contains("background: transparent !important"), "{}", light.html);
+    assert!(light.html.contains("Plain words, no colours."));
 }
 
 /// A plain mail whose signature lines carry a white background (as Proton's composer writes them) is drawn on the

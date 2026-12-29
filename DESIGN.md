@@ -847,7 +847,7 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   or spam verdict (Not Spam); "Expires on 2 January at 14:00"; "Remote content is blocked" (Load, fetched through
   Proton's proxy, each picture once a run: kept in memory, a body shown again asks nothing); Unsubscribe where the message offers one (the button leaves the list; when it is done, "Unsubscribed from this mailing list"). Never a yellow banner.
 - **An invitation** shows a calendar card above the body ("Moving between the windows", 2), read when the
-  conversation opens; a body shown again (Load, Show Quoted Text, the light or dark switch) shows the card as it was
+  conversation opens; a body shown again (Load, Show Quoted Text, the background's switcher) shows the card as it was
   read, with any answer given from it, asking Proton nothing.
 - **The body** in the platform's web view, JavaScript off, no network, Cera's scheme for inline pictures; quoted text
   folded. **Message text zoom** changes only the body, never the list, the headers or the window. It offers 50%, 67%,
@@ -866,23 +866,33 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   (maintainer, 2026-12-28): at most 900 pixels at 100% and below, 1350 at 150%, 2700 at 300%, and never wider than the
   pane that holds the conversation, so a larger text keeps about as many words to a line and a wide screen is used
   rather than left as a thin column.
-- **Dark backgrounds:** a setting for the dark style (Mail's "Use Dark Backgrounds for Messages"), **off by default**
-  (maintainer, 2026-12-27: dark bodies always on is bad for someone who lives in dark mode; a body made for a light
-  page and painted dark is often hard to read). **A sun or moon on the open message** flips just that message, for as long as the conversation is
-  open (Outlook's reading-pane switch, Apple Mail's Show with Light Background): the moon where the message is light
-  ("Show This Message with a Dark Background"), the sun where it is dark. It shows only in the dark style, at the end of
-  the message's head, and is also in the message's "…" menu, in the conversation's menu and in Go To as **Light or Dark
-  Message** (Ctrl+Alt+L, ⌥⌘L; Go To lists it only in the dark style). The setting is the starting point of every message;
-  switched on, messages start dark and the button offers light. Nothing is asked of Proton: the body is read again from
-  the store. **A body that sets no background of its own** (plain text, and HTML whose page and text sit on no
-  colour: most replies) is drawn on the window's own background in both styles, its text in the window's colours,
-  never in a box of another shade (beta feedback, 2026-12-28); nor any of its parts: a white or near-white background
-  on an element (a signature's lines carry `background-color: rgb(255, 255, 255)` as Proton's composer writes them)
-  is left out, as Proton would paint it in its own dark page colour, a violet-navy band on the grey card (maintainer's
-  report, 2026-12-29), and the body's links are in the window's link colour (libadwaita's accent on GNOME), not
-  Proton's violet; it has no sun or moon, and Light or Dark Message says
-  "This message has no background of its own: it follows the window". Only a body that paints its page, or puts most
-  of its text on a colour (a newsletter), keeps its background and the switch. The quoted part does not count.
+- **Message backgrounds** (maintainer, 2026-12-29, the switcher of three settled): in the dark style each open
+  message has a **switcher of three, Standard, Light and Dark**, on every message, HTML or plain text. **Light** shows
+  it on a white page in its own light colours, as it was made (its white backgrounds kept); **Dark** on the window (a
+  body with no background of its own on the window's background, one with its own in Proton's dark colours);
+  **Standard** as Preferences, Mail, Reading, **Message Backgrounds** says, for all messages: **Automatic** (the
+  default: a body with a background of its own light, the rest on the window, as Cera judges each below; maintainer,
+  2026-12-27: dark bodies always on is bad for someone who lives in dark mode), **Every Message Light** (every message
+  on white in the dark style, plain text and replies with no background of their own included) or **Every Message
+  Dark**. The switcher is a sun or moon at the end of the message's head (the sun while the message shows light, the
+  moon while dark; its tooltip "Message Background", its menu the three with the one chosen marked) and the
+  message's "…" menu has the three under "Background"; both show only in the dark style, once the body is shown.
+  **Light or Dark Message** (Ctrl+Alt+L, ⌥⌘L; in the conversation's menu and Go To, which lists it only in the dark
+  style) flips the newest message between Light and Dark. What is chosen on a message is **remembered for its
+  sender**, on this computer (`message-backgrounds.json` in the data folder): the sender's next messages open so,
+  and Standard chosen forgets the sender. Nothing is asked of Proton: the body is read again from the store; Print
+  is always light, as paper is. An earlier switch, "Use Dark Backgrounds for Messages", on, reads as Every Message
+  Dark. **How Cera judges a body** (Standard's Automatic): **a body that sets no background of its own** (plain
+  text, and HTML whose page and text sit on no colour: most replies) is drawn on the window's own background in both
+  styles, its text in the window's colours, never in a box of another shade (beta feedback, 2026-12-28); nor any of
+  its parts: a white or near-white background on an element (a signature's lines carry `background-color: rgb(255,
+  255, 255)` as Proton's composer writes them) is left out, as Proton would paint it in its own dark page colour, a
+  violet-navy band on the grey card (maintainer's report, 2026-12-29), and the body's links are in the window's link
+  colour (libadwaita's accent on GNOME), not Proton's violet. Only a body that paints its page, or puts most of its
+  text on a colour (a newsletter), keeps its background, light. The quoted part does not count. A mail that colours
+  its own blocks but no page (a navy banner, grey cells, as a car maker's receipt) is judged to have none and shows on
+  the window; Light shows it as it was made, and its sender is remembered. **Flatpak impact:** none; the file is in
+  the sandbox's own data folder.
 - **Links** open in the person's browser at once (maintainer, 2026-12-26): asking every time trains people to click
   through the question, so it is asked only with a reason, and says the reason. The address shows on hover. The
   reasons, the core's (`cera_core::links`): the link's text names another site than it goes to ("The link says
@@ -954,7 +964,7 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   body), else the newest; the conversation has one inline reply, so one already begun takes the focus whichever
   message was answered. **On the Mac:** Apple Mail's buttons, shown on hover over the message's head.
 - **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
-  style, the sun or moon, at the far end of the recipients' line, under the date with their right edge at the date's,
+  style, the sun or moon of its background ("Message backgrounds"), at the far end of the recipients' line, under the date with their right edge at the date's,
   at every width (on GNOME a grid of the head's two lines, 2026-12-29: the "…" had floated left of the date's edge);
   the conversation's menu, the keys and Go To run the same on the newest message (the tools, unlike the answers, do not
   follow the focus).
@@ -2802,7 +2812,7 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
 | Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · Colours (Soft, Vivid; Cera's own, Soft; maintainer, 2026-12-29: "both") · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
-| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
+| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher, "Message backgrounds") |
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
@@ -2880,7 +2890,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   groups hide and every agent's connection ends. An account signed out and in again starts unseen. Each row's second line says
   what it means. Cera's own settings: Run in Background; Show in
   Top Bar; Show Newest
-  Message at the Top; After Archiving or Deleting; Mark Messages as Read; Use Dark Backgrounds for Messages; Default
+  Message at the Top; After Archiving or Deleting; Mark Messages as Read; Message Backgrounds; Default
   Reply; Reply in a New Window; Ask Before Opening Links; Forget What Go To Has Learned (Forget…, asking first: Go
   To, Move to… and Label As… list their rows as on the first run, in Mail, Calendar and Contacts alike: the windows share one copy of what was learned). A change shows at once: the conversation shown
   opens again in its new order or colours, the Reply button takes its new default, and the rest applies the next

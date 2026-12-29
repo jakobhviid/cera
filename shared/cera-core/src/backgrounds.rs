@@ -1,9 +1,9 @@
-//! Whether a mail paints a background of its own (DESIGN.md, "Dark backgrounds"). Proton's transformer paints every
+//! Whether a mail paints a background of its own (DESIGN.md, "Message backgrounds"). Proton's transformer paints every
 //! body with its theme's background (`colors.css`: the body's `background` is `--background-norm`, else the
 //! browser's canvas), so a plain reply sits on white, or on Proton's own dark blue, inside a window of another colour.
 //! A body whose mail sets no background is drawn on the window's own background instead, in the window's light or
-//! dark style; a mail that sets one (a newsletter's coloured page or table) keeps it, and keeps the light or dark
-//! switch.
+//! dark style; a mail that sets one (a newsletter's coloured page or table) keeps it. Either way the message's own
+//! switch (Standard, Light, Dark; `bodies::Background`) can show it on a white page as it was made, or dark.
 //!
 //! The mail's own HTML is read, with its quote left out (`mail_html_transformer::message_detector`, the quote Proton's
 //! apps fold): a reply quoting a newsletter is still a reply. A background counts when it is the page's (`html`,
@@ -78,7 +78,7 @@ fn in_head(html: &str, style: &str) -> String {
 /// A colour as red, green and blue.
 pub type Rgb = [u8; 3];
 
-/// The body `html` of a mail drawn on the window's background ([`crate::bodies::Opened::own_background`] false) with
+/// The body `html` of a mail drawn on the window's background ([`crate::bodies::Opened::on_window`]) with
 /// its links in the window's link colour: `light` in the light style, `dark` in the dark, as the web view follows the
 /// window's style. Proton's link colour (its violet, `--primary`) and a colour the sender wrote on a link (`color:
 /// blue`, which Proton lightens in the dark) are the window's instead, as a link in any other text of the window. The

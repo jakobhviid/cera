@@ -166,7 +166,8 @@ setting_ids! {
     NewestFirst = "newest-first",
     AfterMove = "after-move",
     MarkRead = "mark-read",
-    DarkBackgrounds = "dark-backgrounds",
+    // Its key from when it was a switch, "Use Dark Backgrounds for Messages": a row's id never changes.
+    MessageBackgrounds = "dark-backgrounds",
     MessageZoom = "message-zoom",
     ListDensity = "list-density",
     HoverActions = "hover-actions",
@@ -323,9 +324,9 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::MarkRead, Page::Mail, READING, "Mark Messages as Read", Owner::Cera)
     },
     SettingRow {
-        meaning: "In the dark style; off, messages keep their own light colours",
-        keywords: "dark messages, night",
-        ..row(SettingId::DarkBackgrounds, Page::Mail, READING, "Use Dark Backgrounds for Messages", Owner::Cera)
+        meaning: "In the dark style, what Standard is on each message's own switch",
+        keywords: "dark messages, light messages, white background",
+        ..row(SettingId::MessageBackgrounds, Page::Mail, READING, "Message Backgrounds", Owner::Cera)
     },
     SettingRow {
         meaning: "The size of message text, from 50% to 300%",
@@ -846,6 +847,8 @@ mod tests {
             ("undo send", "undo-send"),
             ("sender images", "sender-images"),
             ("dark messages", "dark-backgrounds"),
+            ("light messages", "dark-backgrounds"),
+            ("message background", "dark-backgrounds"),
             ("vivid", "colours"),
             ("bright colours", "colours"),
             ("colours", "colours"),

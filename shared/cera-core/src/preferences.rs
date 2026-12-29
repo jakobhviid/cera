@@ -125,6 +125,35 @@ impl Style {
     }
 }
 
+/// What a message's Standard background is in the dark style (Preferences, Mail: Message Backgrounds; DESIGN.md, "Message
+/// backgrounds"). Each message's own switch (Standard, Light, Dark; `cera_core::bodies::Background`) starts at Standard,
+/// or at what the person last chose for its sender.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MessageBackgrounds {
+    /// As Cera judges each body (`cera_core::backgrounds`): a mail that paints a background of its own on its own light
+    /// page, one that does not (plain text, most replies) on the window's background.
+    #[default]
+    Automatic,
+    /// Every message on a white page as it was made: plain text and replies with no background of their own too.
+    EveryLight,
+    /// Every message dark: a mail with a background of its own in Proton's dark colours, the rest on the window.
+    EveryDark,
+}
+
+impl MessageBackgrounds {
+    pub const ALL: [MessageBackgrounds; 3] = [MessageBackgrounds::Automatic, MessageBackgrounds::EveryLight, MessageBackgrounds::EveryDark];
+
+    /// Its words in Preferences.
+    pub fn title(self) -> &'static str {
+        match self {
+            MessageBackgrounds::Automatic => "Automatic",
+            MessageBackgrounds::EveryLight => "Every Message Light",
+            MessageBackgrounds::EveryDark => "Every Message Dark",
+        }
+    }
+}
+
 /// How calendars' and labels' colours are drawn (Preferences, Appearance: Colours). Soft, the default, is a light tint
 /// of the colour with a strong edge; Vivid fills with the colour itself and sets its text white or black, whichever
 /// reads (`cera_core::colours`). Every open window follows a change at once.
@@ -361,10 +390,9 @@ pub struct Preferences {
     /// Calendars' and labels' colours soft or vivid (Preferences, Appearance: Colours).
     #[serde(default)]
     pub colours: Colours,
-    /// Bodies take the dark style's colours when the system is dark (Mail's "Use Dark Backgrounds for Messages");
-    /// off (the default), every body keeps its own light colours, and a message's own switch shows just that one dark
-    /// (and, with this on, light).
-    pub dark_backgrounds: bool,
+    /// What a message's Standard background is in the dark style (Preferences, Mail: Message Backgrounds).
+    #[serde(default)]
+    pub message_backgrounds: MessageBackgrounds,
     pub default_reply: DefaultReply,
     /// Reply, Reply All and Forward open in a window of their own, Mail's habit, rather than inline.
     pub reply_in_window: bool,
@@ -480,7 +508,7 @@ impl Default for Preferences {
             mark_read: MarkRead::default(),
             style: Style::default(),
             colours: Colours::default(),
-            dark_backgrounds: false,
+            message_backgrounds: MessageBackgrounds::Automatic,
             default_reply: DefaultReply::default(),
             reply_in_window: false,
             ask_links: AskLinks::default(),
@@ -530,7 +558,12 @@ impl Preferences {
             mark_read: field(&kept, "markRead", defaults.mark_read),
             style: field(&kept, "style", defaults.style),
             colours: field(&kept, "colours", defaults.colours),
-            dark_backgrounds: field(&kept, "darkBackgrounds", defaults.dark_backgrounds),
+            // Before the choice of three, a switch: "Use Dark Backgrounds for Messages", on meaning every message dark.
+            message_backgrounds: field(
+                &kept,
+                "messageBackgrounds",
+                if field(&kept, "darkBackgrounds", false) { MessageBackgrounds::EveryDark } else { defaults.message_backgrounds },
+            ),
             default_reply: field(&kept, "defaultReply", defaults.default_reply),
             reply_in_window: field(&kept, "replyInWindow", defaults.reply_in_window),
             ask_links: field(&kept, "askLinks", defaults.ask_links),
@@ -620,7 +653,11 @@ mod tests {
         assert_eq!(defaults.after_move, AfterMove::Next);
         assert_eq!(defaults.mark_read, MarkRead::AfterThreeSeconds, "after three seconds (maintainer, 2026-12-29)");
         assert_eq!(defaults.style, Style::FollowSystem, "the desktop's style until chosen");
-        assert!(!defaults.dark_backgrounds, "message bodies light in the dark style until asked (maintainer, 2026-12-27)");
+        assert_eq!(
+            defaults.message_backgrounds,
+            MessageBackgrounds::Automatic,
+            "a designed mail light in the dark style until asked (maintainer, 2026-12-27), the rest on the window"
+        );
         assert_eq!(defaults.default_reply, DefaultReply::Reply);
         assert!(!defaults.reply_in_window, "inline, at the top of the conversation");
         assert_eq!(defaults.ask_links, AskLinks::OnlyWhenSuspicious);
@@ -636,6 +673,17 @@ mod tests {
         assert_eq!(defaults.list_density, Density::Comfortable, "the relaxed list is the default (maintainer, 2026-12-28)");
         assert!(defaults.hover_actions, "hover actions on");
         assert_eq!(defaults.hover_choice.chosen(), [HoverAction::Read, HoverAction::Archive, HoverAction::Trash]);
+    }
+
+    /// The message backgrounds are read by their words; the switch they replaced, on, is every message dark.
+    #[test]
+    fn the_message_backgrounds_are_read_and_the_old_switch_too() {
+        let read = |json: &str| Preferences::from_json(json.as_bytes()).message_backgrounds;
+        assert_eq!(read(r#"{"messageBackgrounds": "every-light"}"#), MessageBackgrounds::EveryLight);
+        assert_eq!(read(r#"{"darkBackgrounds": true}"#), MessageBackgrounds::EveryDark);
+        assert_eq!(read(r#"{"darkBackgrounds": false}"#), MessageBackgrounds::Automatic);
+        assert_eq!(read(r#"{"darkBackgrounds": true, "messageBackgrounds": "automatic"}"#), MessageBackgrounds::Automatic);
+        assert_eq!(MessageBackgrounds::ALL.map(MessageBackgrounds::title), ["Automatic", "Every Message Light", "Every Message Dark"]);
     }
 
     /// The density is read by its words.
@@ -676,7 +724,7 @@ mod tests {
             mark_read: MarkRead::Manually,
             style: Style::Dark,
             colours: Colours::Vivid,
-            dark_backgrounds: true,
+            message_backgrounds: MessageBackgrounds::EveryDark,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
             ask_links: AskLinks::Always,
@@ -872,7 +920,7 @@ mod tests {
                 newest_first: true,
                 after_move: AfterMove::Previous,
                 mark_read: MarkRead::Manually,
-                dark_backgrounds: true,
+                message_backgrounds: MessageBackgrounds::EveryDark,
                 default_reply: DefaultReply::ReplyAll,
                 reply_in_window: true,
                 ask_links: AskLinks::Always,
@@ -893,7 +941,7 @@ mod tests {
             after_move: AfterMove::List,
             mark_read: MarkRead::AfterThreeSeconds,
             style: Style::Light,
-            dark_backgrounds: true,
+            message_backgrounds: MessageBackgrounds::EveryDark,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
             ask_links: AskLinks::Always,

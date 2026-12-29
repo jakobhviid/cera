@@ -811,6 +811,29 @@ async fn a_message_opened_keeps_to_its_budget() {
     within("a message opened", &MESSAGE_OPENED, opened - before, again);
 }
 
+/// A message's background switched (Standard, Light, Dark, as Preferences' Standard says): read again from the store,
+/// asking Proton nothing (DESIGN.md, "Message backgrounds").
+const BACKGROUND_SWITCHED: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_messages_background_switched_asks_nothing() {
+    use cera_core::bodies::Background;
+    use cera_core::preferences::MessageBackgrounds;
+    let fake = crate::bodies::inbox_holding(&crate::bodies::message_with("<p>Hello there.</p>"), |_| {}).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    let before = settled_count(&fake).await;
+    account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    let opened = settled_count(&fake).await;
+    for standard in MessageBackgrounds::ALL {
+        for background in Background::ALL {
+            account.open(inbox[0].id, Showing { background, standard, ..Showing::default() }).await.expect("shown again");
+        }
+    }
+    let again = settled_count(&fake).await - opened;
+    within("a message's background switched", &BACKGROUND_SWITCHED, opened - before, again);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "budget exceeded: 3 vs 2, see review R8"]
 async fn the_inbox_listed_in_conversation_mode_keeps_to_its_budget() {
