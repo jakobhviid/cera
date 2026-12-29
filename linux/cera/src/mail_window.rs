@@ -1183,6 +1183,12 @@ impl MailWindow {
         self.list.borrow().as_ref().map(with)
     }
 
+    /// Whether `act` (a mark) takes the rows it changes out of the list shown (`triage::takes_rows_out`).
+    pub fn mark_takes_rows_out(&self, act: Act) -> bool {
+        let shape = self.selected.borrow().as_ref().map(|selected| self.shapes.borrow().get(&selected.key).shape).unwrap_or_default();
+        triage::takes_rows_out(act, self.kind(), &shape, self.searching.borrow().is_some())
+    }
+
     /// What the list shown is.
     pub fn kind(&self) -> Option<Kind> {
         self.kind.get()

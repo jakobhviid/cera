@@ -36,6 +36,15 @@ pub fn mail() -> Option<MailWindow> {
     MAIL.with(|mail| mail.borrow().clone())
 }
 
+/// Every Mail window open, the main one and the secondary ones (viewers, whole Mail windows), none of them raised: for
+/// what one window's act does to the others' lists (`crate::triage::leaving`).
+pub fn mail_windows() -> Vec<MailWindow> {
+    let Some(held) = HELD.with(|held| held.borrow().upgrade()) else { return Vec::new() };
+    let mut all: Vec<MailWindow> = held.mail.borrow().iter().cloned().collect();
+    all.extend(held.viewers.borrow().iter().cloned());
+    all
+}
+
 /// The window a notice not tied to one window goes to (the request guard's stop): the one in use, else Mail's, else
 /// the Calendar's, else the Contacts'. `active` and `open` are each window's state, in the order Mail, Calendar, Contacts.
 fn front(active: [bool; 3], open: [bool; 3]) -> Option<Opens> {

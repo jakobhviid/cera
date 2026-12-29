@@ -16,6 +16,7 @@ use cera_core::mail::MailError;
 use cera_core::pickers::{LabelChange, Touched, colour_for, named};
 use cera_core::places::Kind;
 use cera_core::views::feed::FeedRow;
+use cera_core::views::shape::Shape;
 
 use crate::mail_window::MailWindow;
 use crate::message_list::{RowKey, key_of};
@@ -260,6 +261,17 @@ pub fn on_rows<T>(rows: Vec<FeedRow>, command: impl FnOnce() -> T) -> T {
 /// After Archiving or Deleting names is selected next. Both only when one of the rows is selected: a hover button acts
 /// on a row the person is not reading, and the row being read stays as it is.
 pub fn leaving(window: &MailWindow, keys: &[RowKey]) {
+    leaving_in(window, keys);
+    // The rows leave every window's list: a viewer, or another Mail window, acting on the row selected in this one
+    // leaves this one on the row after, not on an empty pane (or, narrow, its list).
+    for other in crate::application::mail_windows() {
+        if other.window() != window.window() {
+            leaving_in(&other, keys);
+        }
+    }
+}
+
+fn leaving_in(window: &MailWindow, keys: &[RowKey]) {
     if window.with_list(|list| list.any_selected(keys)).unwrap_or(false) {
         window.departing();
         window.with_list(|list| list.select_after(keys));
@@ -286,6 +298,7 @@ pub fn run(window: &MailWindow, verb: Verb) {
         Meaning::Mark(act) => {
             // Undo sets back only the rows this changed: reading three where one was unread leaves two read after it.
             let changed: Vec<FeedRow> = rows.iter().filter(|row| changes(act, row)).cloned().collect();
+            marking(window, act, &changed);
             mark(window, groups, act, opposite(act).map(|back| (self::groups(&changed, &places), back)));
         }
         Meaning::Move(kind) => move_to(window, groups, keys, To::System(kind), threads),
@@ -303,7 +316,30 @@ pub fn set_mark(window: &MailWindow, act: Act) {
     }
     let groups = groups(&changed, &places);
     let undo = opposite(act).map(|back| (groups.clone(), back));
+    marking(window, act, &changed);
     mark(window, groups, act, undo);
+}
+
+/// Whether `act` (a mark) takes the rows it changes out of a list: Unstar in Starred or under the Starred filter,
+/// Mark as Read under the Unread filter. Search results are not filtered, so marks leave them as they are.
+pub fn takes_rows_out(act: Act, place: Option<Kind>, shape: &Shape, searching: bool) -> bool {
+    if searching {
+        return false;
+    }
+    match act {
+        Act::Unstar => place == Some(Kind::Starred) || shape.starred,
+        Act::Read => shape.unread,
+        _ => false,
+    }
+}
+
+/// A mark that takes rows out of the list shown (Unstar in Starred or under the Starred filter, Mark as Read under
+/// the Unread filter) leaves as a move does: the row After Archiving or Deleting names is selected next.
+fn marking(window: &MailWindow, act: Act, changed: &[FeedRow]) {
+    if window.mark_takes_rows_out(act) {
+        let keys: Vec<RowKey> = changed.iter().map(key_of).collect();
+        leaving(window, &keys);
+    }
 }
 
 /// Whether `act` changes `row`.
@@ -733,6 +769,23 @@ mod tests {
     use cera_core::mail::MessageRow;
 
     use super::*;
+
+    /// Unstar in Starred or under the Starred filter and Mark as Read under the Unread filter take the row out of the
+    /// list, so they follow After Archiving or Deleting as a move does; nothing else, and nothing in search results.
+    #[test]
+    fn a_mark_that_takes_rows_out_follows_the_rule() {
+        let none = Shape::default();
+        let starred = Shape { starred: true, ..Shape::default() };
+        let unread = Shape { unread: true, ..Shape::default() };
+        assert!(takes_rows_out(Act::Unstar, Some(Kind::Starred), &none, false));
+        assert!(takes_rows_out(Act::Unstar, Some(Kind::Inbox), &starred, false));
+        assert!(takes_rows_out(Act::Read, Some(Kind::Inbox), &unread, false));
+        assert!(!takes_rows_out(Act::Unstar, Some(Kind::Inbox), &none, false));
+        assert!(!takes_rows_out(Act::Read, Some(Kind::Inbox), &none, false));
+        assert!(!takes_rows_out(Act::Unread, Some(Kind::Inbox), &unread, false));
+        assert!(!takes_rows_out(Act::Star, Some(Kind::Starred), &starred, false));
+        assert!(!takes_rows_out(Act::Unstar, None, &starred, true), "search results are not filtered");
+    }
 
     fn row(unread: bool, starred: bool) -> FeedRow {
         FeedRow {

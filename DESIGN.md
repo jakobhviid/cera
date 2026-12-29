@@ -2898,6 +2898,13 @@ Ctrl+Z and the toast's Undo as any triage:
   to the row it took it from; another window acting gives it to that row once the Mail window is active again. Back
   to the List gives the row after the focus without selecting it. The focus stays where it is when the person had put
   it elsewhere in the window (the conversation, the search field).
+  **Every way a selected row leaves the list follows this rule** (maintainer, 2026-12-29), none its own: the commands
+  from the keys, Go To, the menus, the toolbar and the hover buttons, a picker, a drag, Snooze and a sender's actions;
+  a mark that takes the row out of the list (Unstar in Starred or under the Starred filter, Mark as Read under the
+  Unread filter); and a viewer or another Mail window acting on the row selected in this one, which leaves this one on
+  the row after, not on an empty pane (on a narrow window, its list). Search results are not filtered, so a mark leaves
+  their rows where they are. A notification's Archive and Mark as Read button acts with no window and does not follow:
+  it knows the message, not the row the list holds.
 - ↑ and ↓ move in the list, Shift extends the selection, ⌘A or Ctrl+A selects all; Return opens, Escape goes back.
 - Every triage action is undone with ⌘Z or Ctrl+Z (on GNOME also by the toast's Undo).
 - **Undo is bounded and honest** (review-mail-robustness.md, R12). A change is taken back by Ctrl+Z for ten minutes
