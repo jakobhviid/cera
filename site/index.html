@@ -1,10 +1,9 @@
 <!doctype html>
 <!-- Cera's page, filled in for the releases there are by site/build.py, which replaces each name in double braces and
      makes each shot in them (a name and its description) a picture from site/screenshots/, with its dark version where
-     there is one; a picture not taken yet leaves its place out. Its look (DESIGN.md, "The website"): a letter sealed
-     with wax on a writing desk. Every card is a wax tablet, ivory paper with its boards' wooden edge below it; every
-     picture sits in a tablet's honey-wood frame; the one dark band is the tablet's black wax, written in; the seal is
-     the mark. The app icon is the brand. -->
+     there is one; a picture not taken yet leaves its place out. Its look (DESIGN.md, "The website"): the app icon's
+     tones. The page is Ivory, every card and picture white paper on the icon's lower edge, the one dark band Ink, and
+     the dot of red wax the mark. The app icon is the brand. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -16,8 +15,8 @@
   <title>Cera for Proton: Proton Mail, Calendar and Contacts in one native app for GNOME</title>
   <meta name="description" content="Cera is one native app for Proton Mail, Calendar and Contacts on the Linux desktop: made for GNOME with GTK 4 and libadwaita, at home on KDE Plasma, keyboard first, with mail searched on your own computer. Free and AGPL licensed. Unofficial and independent.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f3ecdf" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#16110d" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f8f1e4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#17151b" media="(prefers-color-scheme: dark)">
   <meta property="og:title" content="Cera for Proton">
   <meta property="og:description" content="Proton Mail, Calendar and Contacts in one native app for GNOME. Unofficial and independent.">
   <meta property="og:image" content="{{page}}social-preview.png">
@@ -86,7 +85,7 @@
           Several Proton accounts sit side by side, merged where that helps, each row labelled by its account.</p>
       </header>
 
-      <div class="tablet window-card wide" id="mail">
+      <div class="card window-card wide" id="mail">
         <div class="shot frame">{{shot linux-mail|Cera's Mail window on GNOME: the merged inbox of two accounts beside an open conversation}}</div>
         <div class="about">
           <h3><picture><source srcset="icon-night.svg" media="(prefers-color-scheme: dark)"><img src="icon.svg" alt="" width="44" height="44"></picture>Mail</h3>
@@ -102,7 +101,7 @@
       </div>
 
       <div class="pair">
-        <div class="tablet window-card" id="calendar">
+        <div class="card window-card" id="calendar">
           <div class="shot frame">{{shot linux-calendar|Cera's Calendar window on GNOME by month, with a weekly event on Fridays and two calendars' events on the 25th}}</div>
           <div class="about">
             <h3><img src="icon-calendar.svg" alt="" width="44" height="44">Calendar</h3>
@@ -114,7 +113,7 @@
             </ul>
           </div>
         </div>
-        <div class="tablet window-card" id="contacts">
+        <div class="card window-card" id="contacts">
           <div class="shot frame">{{shot linux-contacts|Cera's Contacts window on GNOME: the contacts of two accounts, one card open with its actions}}</div>
           <div class="about">
             <h3><img src="icon-contacts.svg" alt="" width="44" height="44">Contacts</h3>
@@ -129,9 +128,9 @@
       </div>
     </section>
 
-    <section id="keyboard" class="wax" aria-labelledby="keyboard-title">
-      <div class="wrap wax-grid">
-        <div class="wax-text">
+    <section id="keyboard" class="band" aria-labelledby="keyboard-title">
+      <div class="wrap band-grid">
+        <div class="band-text">
           <p class="eyebrow"><img class="seal" src="seal.svg" alt="" width="22" height="22">Keyboard first</p>
           <h2 id="keyboard-title">Go anywhere, do anything, without the mouse</h2>
           <p>Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and type: Go To finds a mailbox, a person, an event, a contact, a
@@ -170,17 +169,17 @@
           and recipients only. Cera searches the words too, where your mail is opened: on your computer.</p>
       </header>
       <div class="features">
-        <div class="tablet feature">
+        <div class="card feature">
           <h3>Mail indexed here</h3>
           <p>Each account’s mail is indexed for its words on this computer, in an encrypted index. On by default, and
             off per account in Preferences.</p>
         </div>
-        <div class="tablet feature">
+        <div class="card feature">
           <h3>One search, both places</h3>
           <p>Results from this computer and from Proton in one list, each message once with where it was found;
             sender, attachments, dates and mailbox as tokens.</p>
         </div>
-        <div class="tablet feature">
+        <div class="card feature">
           <h3>From the desktop’s search</h3>
           <p>GNOME’s overview and KDE’s KRunner find your contacts, events and messages by subject and sender, never
             by their words.</p>
@@ -264,18 +263,18 @@
         <p class="intro">You need a Proton account, free or paid; what needs a paid plan says so in the app.</p>
       </header>
       <div class="gets">
-        <article class="tablet get" id="get-linux">
+        <article class="card get" id="get-linux">
           <h3><span>Linux<small>x86_64, made for GNOME, runs on KDE Plasma</small></span></h3>
           {{linux}}
         </article>
-        <article class="tablet get" id="get-mac">
+        <article class="card get" id="get-mac">
           <h3><span>Mac<small>made with SwiftUI</small></span></h3>
           <div class="channel stable"><p class="when"><span class="dot soon" aria-hidden="true"></span>Coming</p>
             <p>Cera for the Mac is designed and comes after the Linux app, on the same core in Rust, with the same
               windows in the Mac’s own way.</p></div>
         </article>
       </div>
-      <div class="tablet requirements">
+      <div class="card requirements">
         <h3>What Cera needs on Linux</h3>
         <dl>
           <dt>New enough</dt>

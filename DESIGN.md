@@ -3162,18 +3162,17 @@ Show what is there, say what is awaited, never block.
 ## The website
 
 Cera's page, at `jakob.hviid.phd/cera` and in `jakob.hviid.phd/software` below Vox Nubis, is built from `site/` on
-Vox Nubis's and Verso's pattern (their DESIGN.md, "The website"), with an identity of its own from Cera's icon
-(2026-12-28):
-- **A letter sealed with wax, on a writing desk.** The ground is the envelope's ivory (`#f3ecdf`); every card is a wax
-  tablet, ivory paper with its two boards' honey-wood edge (`#c8935a`, `#93602f`) below it; every picture sits in a
-  tablet's honey-wood frame, where the wax would be; the one band across the page, the keyboard, is the tablet's black
-  wax (`#2b211b`), written in. Sealing-wax red (`#b8322a`) is the accent: the buttons, the ticks, and the seal (the
-  earlier icon's, `site/seal.svg`) marking each section and as the tab's icon. Headings in the system's
-  serif, as a letter's; the text in the system's sans. By night the wood is walnut and the paper slate, as the
-  icon's night drawings. Never Proton's purple or shapes.
-- **The palette waits for the new icon** (2026-12-29): the tablet and its wood above are the earlier icon's; the
-  page's new tones, taken from Ivory's, are proposed to the maintainer (ROADMAP.md, "Priority: the app icon"), and the
-  page keeps these until they are settled.
+Vox Nubis's and Verso's pattern (their DESIGN.md, "The website"), with an identity of its own from Cera's icon:
+- **The app icon's tones** (maintainer, 2026-12-29). The page is Ivory (`#f8f1e4`); every card is white paper
+  turning to `#fbf4e7`, with the icon's lower edge (`#c7b592`) below it as GNOME's launchers have, and every picture
+  sits on the same paper; the one band across the page, the keyboard, and the footer are Ink (`#322d3a`). The text is
+  Ink's (`#1b1920`), and the dot's red wax (`#c62a26`) is the accent: the buttons, the ticks, the rules over privacy's
+  points, and the dot (`site/seal.svg`, drawn as on the icon) marking each section and as the tab's icon; red words
+  (links, the eyebrows) are its deeper `#a8241f`. Flat as the icon is: no grain, no wood. Headings in the system's
+  serif, as a letter's; the text in the system's sans. By night the page is Ink (`#17151b`), the cards Ink's lighter
+  tone (`#322d3a`), the band and the footer darker still, the text Ivory (`#fbf3e6`), the red words the dot's lighter
+  `#ff9a82`. Never Proton's purple or shapes. The shared link's card (`site/social-preview.html`, rendered as
+  `social-preview.png`) wears the same.
 - **The app icon is the brand:** Ivory, in the light and in the dark alike, in the bar and the hero, with Calendar's
   and Contacts' own launchers' icons beside it and on their windows' cards.
 - **What it says:** the three windows and what each does, keyboard first with Go To (typeset from the window's own
@@ -3185,12 +3184,12 @@ Vox Nubis's and Verso's pattern (their DESIGN.md, "The website"), with an identi
   Proton's website stands in for a feature.
 - **Light or dark** as the system says, until the switch in the bar chooses; the choice is kept for the next visit,
   and the pictures with a dark version follow it.
-- **Measured:** text keeps 4.5:1 on every ground it stands on, in both appearances (the least is Go To's dimmed text
-  on its lit row in the dark, 4.5:1; the buttons' white on the wax, 5.1:1).
+- **Measured:** text keeps 5:1 on every ground it stands on, in both appearances (the least are the buttons' white on
+  the red when hovered, 5.0:1, and Go To's dimmed text on its lit row in the dark, 5.1:1).
 - **Responsive** from 390 pixels wide: one column below 920 pixels, the launchers first; below 520 pixels the cards
   closer to the edge and each command its full width under its Copy button.
 - **Accessible:** a skip link, landmarks, every section labelled by its heading, alt text on every picture that says
-  what it shows, focus rings in the seal's red, and smooth scrolling only without reduced motion.
+  what it shows, focus rings in the dot's red, and smooth scrolling only without reduced motion.
 - **Fast and private:** one HTML file and one stylesheet, the system's fonts, no framework, nothing loaded from
   elsewhere, no cookies and no counting; the pictures WebP, loaded as they come near.
 - **Built for the releases there are** by `site/build.py`: Linux's card has the stable channel (a green dot) and

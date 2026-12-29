@@ -157,13 +157,6 @@ days, as the rebrand is a new identity (maintainer, 2026-12-29). Left, in this o
   (a ground for each style, Seal Wax, Frame), through the launcher entries' `Icon` as Vox Nubis's `app_icon`, hidden in
   the Flatpak; the top bar icon and its states, symbolic and in colour. Left: the dash and the app grid in the
   Flatpak, which only a VM with it can show.
-- **The website's palette** (DESIGN.md, "The website"): the page still wears the earlier icon's writing desk (ivory,
-  honey wood, black wax, sealing-wax red). New tones taken from Ivory's are proposed to the maintainer
-  (`review/cera/new-icon-site-palette.png`): the page Ivory (`#f8f1e4`), its cards white to `#fbf4e7` on the icon's
-  lower edge (`#c7b592`) in place of the wood, no grain, the keyboard's band Ink (`#322d3a`), the text Ink's
-  (`#1b1920`), the accent the dot's red (`#c62a26`); in the dark the page Ink (`#17151b`), its cards `#322d3a`, the
-  text Ivory (`#fbf3e6`); every text 5:1 or more. For the maintainer to settle; `site/seal.svg` becomes the plain dot
-  then.
 - **The Mac, with M3:** `mac/make-icons.py` as Verso's and Vox Nubis's: the Mac's frame of these drawings, Ivory in
   the rounded square as the Icon Composer document and an asset catalogue for macOS 15; every ground and wax on the
   rounded square for Settings, General, App Icon (no GNOME objects there); the menu bar item's template images from
