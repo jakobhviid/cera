@@ -339,6 +339,12 @@ does not edit ROADMAP.md):
 
 ## Questions for the maintainer
 
+**Decided (maintainer, 2026-12-30), all three as recommended:** the scope ("This Event | All Events") at the top of
+the inspector, before editing; the sentence may add a Proton Meet link ("on Meet", "via Proton Meet", "med Meet"),
+shown as a chip before Return; one change per visit to an event (one request, one toast, one Undo). The direction
+of both documents was approved on 2026-12-29.
+
+
 One at a time, each with a recommendation. What is reversible this review has decided above: the sidebar folding,
 the bar shown from the start, chips with ×, the alerts' order, the bottom sheet under 600sp.
 

@@ -285,9 +285,12 @@ Each package is gated and merged alone; a beta after each wave.
     `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
 - **Wave 3**: merged (Drafts, and the viewer: Standard, Light, Dark, a message's own actions, V4).
 - **Wave 4** (1 agent): *Viewer V5, files and the rest*.
-- **Next wave:** *Events, a modern overhaul*: the proposal is `docs/design/events-overhaul.md`, for the maintainer's
-  approval.
-
+- **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
+  `docs/design/events-overhaul.md` with `docs/design/events-overhaul-review.md`, whose "Changes to the package plan"
+  rules. In order: *E1* (Sonnet, building); *E2* the event line and the read-first popover, the visual style
+  (Opus); then *E3* the new-event card, with "on Meet" (Opus) and *E5* drag gaps and the event tiles (Sonnet) side
+  by side; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
+  and the scope at the top (Opus); *E6* invitees' busy times last, after Cera reads the plan's features (Opus).
 ## For the maintainer to check live, with the beta
 
 The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
