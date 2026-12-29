@@ -73,7 +73,7 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
 /// The account's avatar: the person's own picture, their own contact's as the store keeps it
 /// (`OpenAccount::own_picture`, no request), else the initials of `name`.
 fn own_avatar(open: &Arc<OpenAccount>, name: &str, size: i32) -> adw::Avatar {
-    let avatar = adw::Avatar::builder().size(size).text(name).show_initials(true).valign(gtk::Align::Center).build();
+    let avatar = adw::Avatar::builder().size(size).text(cera_core::initials::avatar_name(name)).show_initials(true).valign(gtk::Align::Center).build();
     let (held, shown) = (Arc::clone(open), avatar.downgrade());
     tasks::run(async move { held.own_picture().await }, move |picture| {
         if let (Some(avatar), Some(texture)) = (shown.upgrade(), picture.as_deref().and_then(crate::pictures::texture_of)) {
