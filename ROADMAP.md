@@ -229,16 +229,6 @@ maintainer says; each with where it is and how it shows):
   second line saying the card's addresses), then the card's form open with the address added as a new field, saved
   by the person as any edit (one request, Proton's contact update). The web app offers the same ("Add to existing
   contact").
-- **An invitee cannot take an invitation off their calendar** (found by the Menus build, 2026-12-29). An event the
-  person did not organise has no Delete in its menu or popover, since only the organiser changes the event; Proton's
-  web app lets an invitee remove it from their own calendar. Decided (the orchestrator, 2026-12-29: as Proton does):
-  Remove from Calendar…, asking first, alone at the end of the event's menu and popover, one request as the web app's.
-- **A click on an event in the Day view showed only its tooltip** (found by the Launching build, 2026-12-29, with
-  synthetic input; the Month view opens the popover). To check with real input first, then fix if it holds.
-- **Event notifications' action does not run** (found by the Launching build, 2026-12-29): the session log held six
-  `action app.notification-event can't be activated due to parameter type mismatch (parameter type (sssxb), target
-  type NULL)` as an event arrived, so a click on an event's notification (or a tray item bound to it) does nothing.
-  To fix: the action registered with its parameter type, and a test that activates it.
 - **A contact's name crosses accounts in the merged Inbox, its picture does not** (found by Pictures, second round,
   2026-12-29): a contact in John's account renames the sender on Jane's copies of the same mail, while Jane's rows keep
   Proton's logo. Decided (the orchestrator, 2026-12-29, reversible): the picture follows the name, from the same
@@ -287,10 +277,8 @@ Each package is gated and merged alone; a beta after each wave.
   - *Settings frame* (Opus): a calendar's own settings by kind, Preferences from any window, and the Style
     choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
-- **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order, Menus and
-  Pictures, second round are merged):
-  - *Calendar loose ends* (Sonnet): an invitee's Remove from Calendar…, the event notifications' action, the Day
-    view's click checked with real input. `calendar/`, the event menu and popover, `notifications.rs`.
+- **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order, Menus,
+  Pictures, second round and Calendar loose ends are merged):
   - *Add to an existing contact* (Sonnet): Add to
     Existing Contact… in the person popover, the card and Go To's person level; a contact's picture following its
     name across accounts, and the rows' pictures redrawn on a store change. `person_popover.rs`, `pictures.rs`,
