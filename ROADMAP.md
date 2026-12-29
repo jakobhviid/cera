@@ -288,6 +288,23 @@ maintainer says; each with where it is and how it shows):
   the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
 - **A website icons fill that panics stops that account's fills until a restart** (its `FILLING` entry is never
   cleared; found by the loose-ends build, 2026-12-29). To fix: the entry cleared on every way out (a guard).
+- **Mail does not open when Calendar or Contacts was opened first (severe).** Started from the desktop's Cera
+  Calendar or Cera Contacts icon, then Cera Mail's icon: no Mail window appears (maintainer's report, 2026-12-29).
+  Mail's entry runs `cera %U` with nothing more, while Calendar's and Contacts' run `cera --calendar` and
+  `cera --contacts` (`linux/packaging/*.desktop`), so the second start reaches the running Cera with no word of which
+  window, and the shell may also take the Mail icon's click for a window of the app already running (all three share
+  the one application ID). To find which, on GNOME and KDE, and fix: each icon opens or raises its own window whatever
+  runs already (Mail's entry naming Mail, the windows told apart by the shell), with a test of the command line.
+- **A sender cannot be added to an existing contact** (maintainer's report, 2026-12-29). A person in a message (the
+  person popover, their card, Go To's person level) who is not a contact offers Add to Contacts… alone, which makes a
+  new card (`person_card::add_from_message`); the address cannot join the card of someone already in Contacts (a
+  second address of theirs, a new work address). To build: Add to Existing Contact… beside it, a list of the
+  account's contacts on Go To's engine (DESIGN.md, "What Go To is for, and its rules": Enter adds to the row lit, its
+  second line saying the card's addresses), then the card's form open with the address added as a new field, saved
+  by the person as any edit (one request, Proton's contact update). The web app offers the same ("Add to existing
+  contact").
+- **A "(No Recipients)" draft shows "(R" in its avatar** (found by the Drafts package, 2026-12-29). To fix: a row with
+  no person shows the generic person picture, never initials taken from a placeholder.
 - **A calendar event has no right click** (maintainer's report, 2026-12-29). An event in the day, week, month and
   agenda views opens its popover on a click, but the right click (and the Menu key, Shift+F10 on a focused event)
   shows nothing, where its actions belong (Open, Edit, Duplicate, Copy, Show in Mail for an invitation, the answers
@@ -352,20 +369,24 @@ Each package is gated and merged alone; a beta after each wave.
   - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
-- *Event popover fixes* (Sonnet): Add Proton Meet Link stays in the popover; Invite opens the form at the
-    invitees. `calendar/meet.rs`, the event popover. (The event's right click goes with Menus.)
+- *Launching, then the event popover* (Opus, now): Mail opening after Calendar or Contacts (severe), then Add
+    Proton Meet Link staying in the popover and Invite opening the form at the invitees. `application.rs`,
+    `linux/packaging/*.desktop`, `calendar/meet.rs`, the event popover. (The event's right click goes with Menus.)
   - *Pictures, second round* (Opus, next): contact photos kept as web addresses, through Proton's image proxy; the
     viewer's person popover reading only what is kept; the icon fill's entry cleared on every way out.
     `cera_core::contacts`, `pictures.rs`, `senders.rs`, `site_icons.rs`, the popover's picture call.
   - *Preferences' order* (Sonnet, once Vivid colours has merged, which works on Appearance): the pages' order, the
     Contacts page, Blocked Senders on each account's page. `preferences.rs` and its pages, `cera_core::settings_rows`.
+  - *Add to an existing contact* (Sonnet, after Pictures, second round, which works on the person popover): Add to
+    Existing Contact… in the person popover, the card and Go To's person level. `person_popover.rs`,
+    `person_card.rs`, `one_list.rs`, `contacts/form.rs`.
   - *Menus* (Opus, before the viewer's next package, which adds a message's own actions to its "…" menu): the one
     order and every right click by the settled rule. `cera_core::commands`, the menus' builders in each window.
 - **Wave 3** (2 agents):
   - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
     menu (Move to Trash on one message), then V4 keyboard and screen readers* (the viewer's agent).
   - *Drafts* (Opus): first a draft that cannot be deleted (severe), then a draft in the reading pane in the reply's
-    composer view, and Discard in every composer.
+    composer view, and Discard in every composer; the "(No Recipients)" avatar if in its code.
     `composer/`, the Drafts row in `mail_window.rs`, the composer card in `conversation.rs` (after V2 and V3).
 - **Wave 4** (1 agent): *Viewer V5, files and the rest*.
 - **Next wave:** *Events, a modern overhaul*: research and a design proposal first, for the maintainer's approval.
