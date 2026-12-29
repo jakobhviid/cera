@@ -82,16 +82,138 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
-**Package V: the message viewer** (a review of the whole viewer area under way, 2026-12-29; its findings and plan go
-here, and the package is built after the maintainer has seen them):
-- A web address written as text in a message (HTML or plain) is not a link (maintainer's report, 2026-12-29). The SDK's
-  transformer has no such step; Proton's web app has (`packages/mail-renderer/.../transformRawLinks.ts`, its rules in
-  `packages/shared/lib/mail/linkifyInstance.ts`: `https:` and email addresses only; `http:`, `ftp:` and bare domains
-  stay text, which the maintainer accepts). To port into the core, before the link warnings and Go To's link rows.
-- The composer makes no link of an address typed or pasted; Proton's does both (roosterjs `AutoFormatPlugin`
-  `autoLink`, `EditorCustomPastePlugin`).
-- A link whose address cannot be parsed is opened with no question (`cera_core::links::judge` returns None,
-  `body_view.rs` `open_link` launches it).
+**Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
+SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
+File, `attachments.rs`, `invitation_card.rs`, `message_tools.rs`, `message_mode.rs`, `person_popover.rs` (defects only,
+as it is being rebuilt) and Go To's rows for a message, against Proton's web app and DESIGN.md. "Certain": the code
+says so; "likely": read, not run; "possible": it hangs on something not checked. Only the three link items were run on
+the VM. Built after the maintainer has seen the plan.)
+
+Done on `fix/links` (gated, with the VM check of 2026-12-29):
+- **Written addresses are links** (maintainer's report): `https:` and email addresses in HTML and plain-text bodies,
+  as Proton's web app makes them (`cera_core::linkify`), before the transformer, so they are cleaned and judged as any
+  link; `http:`, `ftp:` and bare site names stay text. A plain-text body no longer goes through the SDK's own
+  plain-text pass, which read a line with an address as HTML (ARCHITECTURE.md, "Using the SDK").
+- **The composer links an address** typed (once finished) or pasted, by the same rules; Ctrl+Z straight after takes
+  the link off. Proton's typed links (roosterjs's `matchLink`) also take `http:` and `www.` and leave email
+  addresses; Cera follows the reading's rules in both, as briefed: to confirm with the maintainer.
+- **A link whose address cannot be read is refused** with a toast and Copy Link (`links::opening`).
+
+Findings, most serious first:
+1. **A conversation left stays in memory with its web views** for the rest of the run (`conversation.rs:600-604`,
+   `take_keys` holds the pane strongly in a key controller on the pane's own `scrolled`; the cards' `toggle` closures
+   hold the viewport; the Tools entries hold reload closures and the bodies, `message_tools.rs:233-235`, `281-282`;
+   `ConversationView::drop` at `conversation.rs:117-123` breaks none). Memory and web processes grow with each
+   conversation opened and each Preferences-driven reopen. Likely. Fix: hold the pane and viewport weakly in closures
+   kept on widgets, clear the cards, bodies and Tools entries on drop, and a GTK test that a dropped view's web views
+   are finalized.
+2. **Most of a message cannot be reached by keyboard, and Space is taken from its buttons** (`conversation.rs:611-660`,
+   the pane's keys in the capture phase; `areas.rs:139-153`). The notices' Load, Show, Not Spam and Unsubscribe, Show
+   Quoted Text, Try Again, the attachment cards ("Click or press Space to preview", `attachments.rs:129`), the
+   invitation's answers and the people's popovers are out of Tab's reach with no Go To row; Space on a focused card
+   scrolls and the focus jumps to the head. Breaks DESIGN.md's "nothing in a message needs the pointer". Certain.
+   Fix: let Space and Return through to a focused button or card; Go To rows for the message in view (DESIGN.md, "What
+   Go To is for, and its rules": each row says what Enter does).
+3. **A message unfolded later is never marked read** (`conversation.rs:382-384`, `881-906`; `toggle` at `943-949`):
+   read is marked once as the pane opens, from the opening row. A reply that arrives while the conversation is open
+   stays unread at Proton after it is read. Proton marks each message read as it is expanded and its body has loaded
+   (`MessageView.tsx`). Likely. Fix: mark a card read once when its body loads, following Mark Messages as Read's delay.
+4. **A reopen marks read again**, even after Mark as Unread (`mail_window.rs:1899-1909`, from Newest at the Top, Dark
+   Backgrounds and the remote content settings; `viewer.rs:123`): the row's `unread` is the one from when it was listed,
+   and a viewer opened with Ctrl+O sends a second Read. Likely. Fix: decide from the store at that moment, and skip the
+   read on a reopen.
+5. **The cap of three notices can drop the only Load or Show** (`conversation.rs:1574-1589`): Spam, a failed domain
+   check and Auto-deleted leave remote content blocked with no button anywhere, and can drop Expires. Certain. Fix:
+   never drop a notice with an action (one line for remote content and pictures with both buttons), and the actions in
+   the message's menu and Go To too.
+6. **Open hands any attachment to the default app** (`attachments.rs:206-225`, and Go To's row): a Windows program runs
+   under Wine where it is installed, a `.jar` under Java, an `.html` opens in the browser from `file://` with its script
+   and remote content; the card's icon follows the type the sender declared while GIO goes by the name and bytes
+   ("report.pdf.exe"). Proton's web app only downloads such files and previews none. Likely (it hangs on the handlers
+   installed). Fix: tell the type from name and bytes; a program, script, desktop entry, Java archive or HTML asks
+   first ("This file is a program…") with Save… as the default.
+7. **The invitation is asked of Proton again on every reload of a body** (`conversation.rs:1277`,
+   `invitation_card.rs:28-56`): Show Images, Load, Show Quoted Text, the light or dark switch and Not Spam each run the
+   RSVP lookup again (`find_calendar_events`, `get_calendar_event`), and a reply's `apply_reply` once more; no guard
+   test covers it, and `invitations.rs:237` promises once per opening. Certain for the path, likely for the requests.
+   Fix: keep the invitation read per message in the pane, put back on reload; a guard test (open, reload twice, one
+   lookup).
+8. **A reload while another is under way can double the cards or lose Load** (`conversation.rs:1256-1283`, `1461`;
+   `attachments.rs:73-80`, `invitation_card.rs:43-47`): each reload clears the area while the earlier load's tasks
+   still add to it. Possible. Fix: a generation per card; a late result of an older one adds nothing.
+9. **One attachment can be downloaded twice at once** (`files.rs:116-121`, `bodies.rs:140-145`; the SDK sees the race
+   only after both, `attachment_cache.rs:231`): Preview still loading and then Open, a double click, a drag whose
+   receiver asks twice. Likely for large files. Fix: one download per attachment in flight per account, shared; a
+   guard test.
+10. **Remote pictures are asked of Proton's proxy again on every reload** (`body_view.rs:124-148`, each request to
+    `OpenAccount::picture`; the session is ephemeral, so nothing is cached). Possible (the SDK's `load_image` not
+    checked for a cache). Fix: keep a message's pictures for the run in the core.
+11. **The tracker count is always 0, and the shield is not built** (`bodies.rs`, `trackers_removed`; the SDK's
+    `transformed` takes `utm_stripped` out of its output first, ARCHITECTURE.md, "Using the SDK", open): DESIGN.md's
+    shield ("trackers removed and links cleaned") has nothing true to show. Certain. Fix: count from the SDK's tracker
+    service or from the links before and after, then build the shield.
+12. **A `mailto:` link in a message writes from the first account**, not the one that received it
+    (`body_view.rs` `open_link`, `mail_window.rs:1816-1829`: the selected place's account, else 0; seen on the VM in the
+    merged Inbox). Certain. Fix: the body view knows its account; pass it.
+13. **A file sent inline that is not a picture of the body gets no card** (`files.rs:72-74` drops every inline one):
+    a PDF sent inline without a Content-ID (Apple Mail, phones) cannot be reached at all. Proton hides only inline
+    files with a Content-ID (`getPureAttachments`). Likely. Fix: a picture of the body is inline with a Content-ID.
+14. **The picture preview decodes on the main thread, any `image/*`, with no size cap** (`attachments.rs:327`,
+    `377-382`): a big photo freezes the window; a small file declaring huge dimensions can take gigabytes; rare formats
+    run gdk-pixbuf's decoders in the app. Likely for the freeze, possible for the rest. Fix: decode off the main
+    thread (or through glycin), read the size first, accept png, jpeg, gif and webp.
+15. **Print** (`body_view.rs:427-450`, `message_tools.rs:170-177`): each Print keeps a web view alive (the load
+    handler holds its own page), likely; Ctrl+P on a long thread read oldest first says "not shown yet" until the
+    newest is scrolled to, likely; a body in the dark style may print light text on white, possible. Fix: hold the page
+    weakly and let it go on finish or cancel; print from the stored body, opened light.
+16. **A body's "made when near" timer can poll five times a second for good** (`conversation.rs:1484-1505` with
+    `1408-1411`: `place` holds the frame and viewport strongly, so the weak upgrades never fail). Likely. Fix: stop
+    when the widget has no root or the pane is closed; hold the frame weakly.
+17. **Long or odd file names fail** (`files.rs:50` cuts at 200 characters, not bytes, so 86 CJK characters pass 255
+    bytes; the SDK's `sanitize_filename` replaces only `/`, so `..`, `.` and long names break Open). Certain. Fix: cut
+    to 255 bytes on a character boundary keeping the extension; Cera's rule in the SDK through a patch.
+18. **The link question bolds the first place the site's name appears** (`body_view.rs` `ask_link`, `replacen`), which
+    in `https://evil.net.example@evil.net/` is inside the deceptive part. Certain, low. Fix: bold the host by its
+    position from the parsed address.
+19. **A clicked link's warning is found by WebKit's form of the address** against the core's (`body_view.rs`
+    `open_link`, `links::normal`); where the two write an address differently the text-names-another-site check is
+    lost and the link opens at once. Possible. Fix: judge the clicked address against the warnings by the parsed
+    address on both sides, or carry the anchor's own `href` with the click.
+20. **Go To's link rows say "Open link" where Enter will ask** (`one_list.rs:299`), and a launch that fails says nothing
+    (`UriLauncher` with `|_| {}` in `body_view.rs`). Certain; whether a confirmation counts as "asks for more" (rule 2)
+    is the maintainer's to say. Fix: "…" on a row that will ask; a toast on a failed launch.
+21. **A screen reader likely hears nothing useful on a message's head** (`conversation.rs:1091`, `1096-1099`,
+    `979-991`): the focused widget has no label, role or expanded state. Possible (not tried with Orca). Fix: the label
+    and the Button role on the focused widget, `State::Expanded` kept in `toggle`.
+22. Smaller, all low: the first reading is applied to a view already left (`conversation.rs:327-387`, and may mark it
+    read); Show Quoted Text cannot hide it again (`conversation.rs:1453-1463`); Remove from Calendar leaves "Show in
+    Calendar" (`invitation_card.rs:393-397`); an answer from the card skips the calendar's edit queue
+    (`invitation_card.rs:196-198`); an attachment with no local ID acts as ID 0 (`bodies.rs:128`); `message_mode::open`
+    does nothing with no Mail window (`message_mode.rs:13-16`); the light or dark key on a body not loaded says it has
+    no background (`message_tools.rs:181`); `in_head` takes the first `</head>` in the text (`backgrounds.rs`), so one
+    inside a comment would lose the window's style; each body is parsed four times as it opens (`paints_background`,
+    `without_page_backgrounds`, `linkify`, the SDK).
+- Known already, not in this package: the lock line on each message (encryption and signature, DESIGN.md "the lock,
+  always present"), in "Left of step 2" below.
+
+The plan, in order (each a package of its own, gated and merged alone):
+- **V1, safety and requests** (findings 6, 7, 9, 10, 12, 18, 19, 20's toast): attachments that are programs ask first;
+  the invitation kept per message; one download per attachment; pictures kept for the run; `mailto:` from the receiving
+  account; the question's bold and the warning's lookup by the parsed address. Touches `attachments.rs`,
+  `invitation_card.rs`, `conversation.rs` (reload), `body_view.rs`, `cera_core` `files.rs`, `bodies.rs`,
+  `invitations.rs`, and `tests/core/guard.rs` (budgets for the invitation and the downloads).
+- **V2, memory and lifetimes** (1, 8, 15, 16, and 22's closed view): weak holds, a generation per card, Print's page let
+  go and printed from the store. Touches `conversation.rs`, `message_tools.rs`, `body_view.rs`, `mail_window/viewer.rs`;
+  a GTK test that web views are finalized.
+- **V3, read state** (3, 4): read per card as it loads, from the store's state, none on a reopen. Touches
+  `conversation.rs`, `mail_window.rs`, `viewer.rs`; a guard test of the reads sent.
+- **V4, keyboard and screen readers** (2, 5, 20's titles, 21, Show Quoted Text both ways): Space and Return to the
+  focused control, notices never dropped with their actions, Go To rows for the message in view under Go To's rules.
+  Touches `conversation.rs`, `areas.rs`, `attachments.rs`, `one_list.rs` and `cera_core::commands`; the people's
+  popovers once their rebuild is merged.
+- **V5, files and the rest** (11, 13, 14, 17, and 22's remainder): the tracker count and the shield, inline files
+  with no Content-ID, the preview off the main thread, file names by bytes (an SDK patch). Touches `files.rs`,
+  `attachments.rs`, `invitation_card.rs`, `message_mode.rs`, `message_tools.rs`, `backgrounds.rs`, `third_party/patches`.
 
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
