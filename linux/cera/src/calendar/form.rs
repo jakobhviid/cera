@@ -599,6 +599,11 @@ fn build(
     ends.add_suffix(&editor.end_date);
     ends.add_suffix(&editor.end_time);
     ends.add_suffix(&editor.length);
+    // Tab goes to the fields one edits: the row and its switch are one stop, and the Starts and Ends rows, which do
+    // nothing on their own, none (their buttons and entries are the stops).
+    editor.all_day.set_focusable(false);
+    starts.set_focusable(false);
+    ends.set_focusable(false);
     when.add(&all_day);
     when.add(&starts);
     when.add(&ends);
@@ -957,7 +962,7 @@ fn build(
     let attendees_box = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
     attendees_box.append(attendees.widget());
     let attendees_frame = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
-    let attendees_row = gtk::ListBoxRow::builder().child(&attendees_box).activatable(false).build();
+    let attendees_row = gtk::ListBoxRow::builder().child(&attendees_box).activatable(false).focusable(false).build();
     attendees_frame.append(&attendees_row);
     attendees_group.add(&attendees_frame);
     if let Some(by) = super::popover::organised_by(window, item) {
@@ -1481,4 +1486,45 @@ mod tests {
             assert_eq!(kept, end, "the end in a zone of its own stays");
         });
     }
+    /// Tab goes to the fields one edits (the review's 20 Tabs from the title to Attendees): never to a switch inside a
+    /// row that is itself a stop, nor to a row that does nothing on its own.
+    #[test]
+    fn tab_stops_are_the_fields_one_edits() {
+        crate::gtk_test::run("form_tab_stops", || {
+            crate::gtk_test::Animations::set(false);
+            let (window, content) = open_form("dev.hviid.CeraFormTabs", None, None, None, Vec::new());
+            let dialog = window.window().visible_dialog().expect("dialog");
+            let mut stops: Vec<String> = Vec::new();
+            for _ in 0..30 {
+                let moved = content.child_focus(gtk::DirectionType::TabForward);
+                settle();
+                if !moved {
+                    continue;
+                }
+                let Some(focus) = adw::prelude::AdwDialogExt::focus(&dialog) else { continue };
+                let name = {
+                    let mut at = Some(focus.clone());
+                    let mut name = focus.type_().name().to_owned();
+                    while let Some(widget) = at {
+                        if let Some(row) = widget.downcast_ref::<adw::PreferencesRow>() {
+                            name = format!("{} {}", name, row.title());
+                            break;
+                        }
+                        at = widget.parent();
+                    }
+                    name
+                };
+                let attendees = focus.type_() == gtk::Text::static_type() && focus.ancestor(adw::WrapBox::static_type()).is_some();
+                stops.push(name);
+                if attendees {
+                    break;
+                }
+            }
+            assert!(stops.iter().all(|stop| !stop.starts_with("GtkSwitch")), "a switch is a stop: {stops:?}");
+            assert!(stops.iter().all(|stop| !stop.starts_with("AdwActionRow Starts") && !stop.starts_with("AdwActionRow Ends")), "a row is a stop: {stops:?}");
+            assert!(stops.iter().all(|stop| !stop.starts_with("GtkListBoxRow")), "a bare row is a stop: {stops:?}");
+            assert!(stops.last().is_some_and(|stop| stop.starts_with("GtkText")) && stops.len() <= 12, "Attendees after {} stops: {stops:?}", stops.len());
+        });
+    }
+
 }
