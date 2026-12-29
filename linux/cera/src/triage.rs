@@ -201,7 +201,7 @@ fn meaning(verb: Verb, rows: &[FeedRow], here: Option<Kind>) -> Option<Meaning> 
             let starred = Held { have: rows.iter().filter(|row| row.row.starred).count(), of: rows.len() };
             Some(Meaning::Mark(if toggled(starred) == Way::Add { Act::Star } else { Act::Unstar }))
         }
-        Verb::DeleteForever => matches!(here, Some(Kind::Trash | Kind::Spam)).then_some(Meaning::Delete),
+        Verb::DeleteForever => deletes_forever(here).then_some(Meaning::Delete),
     }
 }
 
@@ -221,9 +221,10 @@ pub fn menu_words(rows: &[FeedRow], here: Option<Kind>) -> [&'static str; 3] {
     [read, star, spam]
 }
 
-/// Whether Delete Forever is offered: in Trash and Spam only, as Proton offers it.
+/// Whether Delete Forever is offered: in Trash and Spam, and in Drafts and Sent, as Proton's web app offers its Delete
+/// (the core's table, `cera_core::commands::DELETES_FOREVER`).
 pub fn deletes_forever(here: Option<Kind>) -> bool {
-    matches!(here, Some(Kind::Trash | Kind::Spam))
+    here.is_some_and(|kind| cera_core::commands::DELETES_FOREVER.contains(&kind))
 }
 
 thread_local! {
@@ -287,7 +288,7 @@ pub fn run(window: &MailWindow, verb: Verb) {
     let here = window.kind();
     let Some(meaning) = meaning(verb, &rows, here) else {
         if verb == Verb::DeleteForever {
-            window.toast("Only mail in Trash or Spam can be deleted forever");
+            window.toast("Only mail in Trash, Spam, Drafts or Sent can be deleted forever");
         }
         return;
     };
@@ -834,6 +835,8 @@ mod tests {
         assert_eq!(meaning(Verb::Trash, &rows, None), Some(Meaning::Move(Kind::Trash)));
         assert_eq!(meaning(Verb::DeleteForever, &rows, Some(Kind::Inbox)), None);
         assert_eq!(meaning(Verb::DeleteForever, &rows, Some(Kind::Trash)), Some(Meaning::Delete));
+        assert_eq!(meaning(Verb::DeleteForever, &rows, Some(Kind::Drafts)), Some(Meaning::Delete), "as Proton's web app");
+        assert_eq!(meaning(Verb::DeleteForever, &rows, Some(Kind::Sent)), Some(Meaning::Delete));
     }
 
     #[test]

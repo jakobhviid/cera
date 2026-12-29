@@ -383,9 +383,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   and All Mail or Almost All Mail as the account's Proton setting names it. Snoozed, Scheduled and Outbox show while an
   account holds mail in them, as in Proton's apps (Outbox: a message queued to send, or refused; built 2026-12-28). Named in Cera's words by kind: Proton's stored
   names follow its "show moved" setting ("All Drafts", "All Sent"), which in a merged sidebar read as every
-  account's. Drafts is always Proton's Drafts folder, never All Drafts: under Proton's "Keep messages in Drafts" a
-  draft moved to Trash stayed listed in Drafts, so Move to Trash (the Delete key) seemed to do nothing (2.2.0). A draft
-  moved to Trash, Spam, Archive or a folder leaves Drafts, and Undo puts it back (2026-12-29). Sent follows the setting. With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
+  account's. Drafts and Sent are always Proton's Drafts and Sent folders, never All Drafts or All Sent: under Proton's
+  "Keep messages in Drafts/Sent" a draft moved to Trash stayed listed in Drafts, so Move to Trash (the Delete key)
+  seemed to do nothing (2.2.0). A draft or a sent message moved to Trash, Spam, Archive or a folder leaves Drafts or
+  Sent, Trash lists it, and Undo puts it back (2026-12-29). With two or more accounts each opens to one row per account ("Inbox" to "Work" and "Personal"); the
   disclosure shows on hover and focus and while open, so the icons never shift (maintainer, 2026-12-26). Inbox ▸
   Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
@@ -566,7 +567,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
 - **Context menu:** rows have the selection's commands in sections (Reply, Reply All, Forward, Forward as Attachment;
   Archive and Move to Trash; Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam; Move to…, Label As…;
-  Delete Forever… in Trash and Spam), opened by a right click, the Menu key or Shift+F10. A right click on an
+  Delete Forever… in Trash, Spam, Drafts and Sent, as Proton's web app offers its Delete, asking first), opened by a right click, the Menu key or Shift+F10. A right click on an
   unselected row selects it alone first. A right click never marks mail read. Snooze… (and Unsnooze in Snoozed),
   Block Sender…, Report Phishing… and Unsubscribe follow where they apply, one section each; **Open in New Window**
   (Ctrl+O, first section; built on GNOME 2026-12-28, "Viewer windows" below) is one row, offered where one

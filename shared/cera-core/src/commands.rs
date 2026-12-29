@@ -211,6 +211,9 @@ fn answerable(context: &Context) -> bool {
     context.selected == 1 && !in_place(context, &[PlaceKind::Drafts, PlaceKind::Scheduled])
 }
 
+/// The places Delete Forever… is offered in, as Proton's web app offers its Delete.
+pub const DELETES_FOREVER: [PlaceKind; 4] = [PlaceKind::Trash, PlaceKind::Spam, PlaceKind::Drafts, PlaceKind::Sent];
+
 fn in_place(context: &Context, kinds: &[PlaceKind]) -> bool {
     context.place.is_some_and(|kind| kinds.contains(&kind))
 }
@@ -364,7 +367,8 @@ pub const COMMANDS: &[Definition] = &[
         destructive: true,
         places: &[Menu, ContextMenu, Key],
         ..command("delete-forever", "Delete Forever…", |context| {
-            some(context) && in_place(context, &[PlaceKind::Trash, PlaceKind::Spam])
+            // Where Proton's web app offers its Delete: Trash and Spam, and Drafts and Sent (`useLabelActions`).
+            some(context) && in_place(context, &DELETES_FOREVER)
         })
     },
     Definition {
@@ -715,6 +719,11 @@ mod tests {
             assert!(in_spam.contains(&title.to_owned()), "{title}");
         }
         assert!(!in_spam.contains(&"Move to Spam".to_owned()));
+        for place in [PlaceKind::Drafts, PlaceKind::Sent] {
+            let there = titles(&Context { selected: 1, place: Some(place), ..Context::default() });
+            assert!(there.contains(&"Delete Forever…".to_owned()), "Delete Forever… in {place:?}, as Proton's web app offers it");
+            assert!(there.contains(&"Move to Trash".to_owned()), "and Move to Trash beside it in {place:?}");
+        }
 
         let sorted = titles(&Context { shape: Shape { unread: true, sort: Sort::Sender, ..Shape::default() }, shaped: true, ..inbox(0, 0, 0) });
         assert!(sorted.contains(&"Sort by Date".to_owned()) && !sorted.contains(&"Sort by Sender".to_owned()));

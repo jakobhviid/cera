@@ -322,3 +322,56 @@ async fn a_draft_moved_to_trash_leaves_drafts_and_undo_puts_it_back() {
     crate::actions::asked(&fake, "/mail/v4/messages/label", 2).await;
     assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Drafts], "back in Drafts");
 }
+
+/// Sent the same way: under Proton's "Keep messages in Sent" the SDK lists All Sent, a label Proton keeps on a sent
+/// message moved to Trash. Cera's Sent is Proton's Sent folder: a sent message moved to Trash leaves it (one request,
+/// the web app's move), Undo puts it back, and Delete Forever… is offered there as in Proton's web app.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sent_message_moved_to_trash_leaves_sent_and_undo_puts_it_back() {
+    use cera_core::actions::Act;
+    use cera_core::places::Kind;
+    use mail_api::services::proton::response_data::{MessageCount, MessageFlags, ShowMoved};
+    use mail_common::test_utils::init::Params;
+    use mail_common::test_utils::message_body::{message_body_test_mail_settings, message_body_test_params};
+
+    let mut settings = message_body_test_mail_settings();
+    settings.show_moved = ShowMoved::KeepBoth;
+    let mut sent = crate::views::inbox_message("m-sent", "Minutes", 1_700_000_000, false);
+    sent.label_ids = vec![LabelId::sent(), LabelId::all_sent(), LabelId::all_mail()];
+    sent.flags = MessageFlags::SENT;
+    let params = Params {
+        mail_settings: Some(settings),
+        message_count: vec![MessageCount { label_id: LabelId::sent(), total: 1, unread: 0 }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::sent()).respond_with(vec![sent.clone()]).await;
+    fake.proton.mock_label_messages(&LabelId::trash(), vec![sent.id.clone()]).await;
+    fake.proton.mock_unlabel_messages(&LabelId::trash(), vec![sent.id.clone()], vec![]).await;
+    fake.proton.mock_label_messages(&LabelId::sent(), vec![sent.id.clone()]).await;
+    let (_core, account) = fake.sign_in().await;
+
+    let places = account.places().await.expect("the places");
+    let sent_place = places.system.iter().find(|place| place.kind == Kind::Sent).expect("Sent");
+    assert_eq!(sent_place.name, "Sent", "Proton's Sent folder, not All Sent");
+    let trash = places.system.iter().find(|place| place.kind == Kind::Trash).expect("Trash").id;
+    let rows = account.messages(sent_place.id, 10, WAIT).await.expect("Sent's rows");
+    assert_eq!(rows.iter().map(|row| row.subject.as_str()).collect::<Vec<_>>(), ["Minutes"]);
+    let local = rows[0].id;
+    let kinds = |kept: Vec<cera_core::actions::Kept>| kept.into_iter().map(|kept| kept.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Sent]);
+
+    let before = fake.server().received_requests().await.expect("recorded").len();
+    let mut moved = account.act(Act::MoveTo(trash), &[local]).await.expect("moved");
+    let back = moved.take_back().expect("a move can be taken back");
+    moved.done(WAIT).await.expect("Proton has it");
+    assert_eq!(fake.requests("PUT", "/mail/v4/messages/label").await.len(), 1, "the web app's one request");
+    assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Trash], "out of Sent");
+
+    account.take_back(back).await.expect("taken back");
+    crate::actions::asked(&fake, "/mail/v4/messages/label", 2).await;
+    assert_eq!(kinds(account.kept_in(false, local).await.expect("the store").expect("held")), [Kind::Sent], "back in Sent");
+    let after = fake.server().received_requests().await.expect("recorded").len();
+    assert!(after - before <= 3, "the move and its undo, nothing more: {} requests", after - before);
+    assert!(cera_core::commands::DELETES_FOREVER.contains(&Kind::Sent) && cera_core::commands::DELETES_FOREVER.contains(&Kind::Drafts));
+}

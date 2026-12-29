@@ -6880,3 +6880,30 @@ async fn a_draft_moved_to_trash_and_back_keeps_to_its_budget() {
     let undone = settled_count(&fake).await - before;
     within("a draft's move to Trash undone", &DRAFT_TRASH_UNDONE, undone, 0);
 }
+
+/// A draft deleted forever from Drafts (Delete Forever…, after asking): one request, Proton's delete, as Proton's web
+/// app's Delete in Drafts makes it (`usePermanentDeleteSelection`).
+const DRAFT_DELETED_FOREVER: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_deleted_forever_from_drafts_asks_proton_once() {
+    let fake = FakeProton::new().await;
+    let draft = crate::drafts::proton_saves(&fake, "Notes").await;
+    let id = draft.metadata.id.to_string();
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "Responses": [{"ID": id, "Response": {"Code": 1000}}]})))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let open = account.new_draft().await.expect("a draft");
+    open.save(&crate::drafts::written("Notes")).await.expect("queued").done(WAIT).await.expect("saved");
+    let local = open.id().await.expect("its ID");
+    let drafts = crate::sender::place_id(&account, Kind::Drafts).await;
+
+    let before = settled_count(&fake).await;
+    account.act(Act::Delete { from: drafts }, &[local]).await.expect("queued").done(WAIT).await.expect("Proton deleted it");
+    let deleted = settled_count(&fake).await - before;
+    within("a draft deleted forever", &DRAFT_DELETED_FOREVER, deleted, 0);
+    assert_eq!(account.existing(false, &[local]).await.expect("the store"), Vec::<u64>::new(), "gone here too");
+}

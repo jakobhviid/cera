@@ -159,31 +159,33 @@ fn folder(folder: CustomFolder) -> Place {
     }
 }
 
-/// The system places with Proton's Drafts folder for Drafts, never All Drafts. Proton's "Keep messages in Drafts"
-/// (`ShowMoved`, on for new accounts) makes the SDK's sidebar list All Drafts, a label Proton keeps on a draft moved
-/// to Trash or Spam, as its web app keeps it in its list (the 2.2.0 report: Move to Trash on a draft said "Moved to
-/// Trash" and the draft stayed in Drafts). A draft thrown in Trash leaves Drafts in Cera; one filed in Archive or a
-/// folder leaves it too, as with Proton's setting off (ARCHITECTURE.md, "Using the SDK"). The store alone, no request.
-async fn drafts_folder(system: Vec<SidebarLabel>, tether: &mail_stash::stash::Tether) -> Result<Vec<SidebarLabel>, MailError> {
+/// The system places with Proton's Drafts and Sent folders, never All Drafts or All Sent. Proton's "Keep messages in
+/// Drafts/Sent" (`ShowMoved`, on for new accounts) makes the SDK's sidebar list All Drafts and All Sent, labels Proton
+/// keeps on a message moved to Trash or Spam, as its web app keeps it in its list (the 2.2.0 report: Move to Trash on a
+/// draft said "Moved to Trash" and the draft stayed in Drafts). A draft or a sent message thrown in Trash leaves Drafts
+/// or Sent in Cera; one filed in Archive or a folder leaves it too, as with Proton's setting off (ARCHITECTURE.md,
+/// "Using the SDK"). The store alone, no request.
+async fn own_folders(system: Vec<SidebarLabel>, tether: &mail_stash::stash::Tether) -> Result<Vec<SidebarLabel>, MailError> {
     use mail_common::datatypes::SystemLabelId as _;
     use mail_core_api::services::proton::LabelId;
     use mail_core_common::models::ModelIdExtension as _;
-    let all_drafts = |label: &SidebarLabel| matches!(label.description, LabelDescription::System(Some(SystemLabel::AllDrafts)));
-    if !system.iter().any(all_drafts) {
-        return Ok(system);
+    let mut system = system;
+    for (all, folder) in [(SystemLabel::AllDrafts, LabelId::drafts()), (SystemLabel::AllSent, LabelId::sent())] {
+        let Some(at) = system.iter().position(|label| label.description == LabelDescription::System(Some(all))) else {
+            continue;
+        };
+        if let Some(folder) = Label::find_by_remote_id(folder, tether).await.map_err(sdk)? {
+            system[at] = SidebarLabel::new(&folder, tether).await.map_err(sdk)?;
+        }
     }
-    let Some(drafts) = Label::find_by_remote_id(LabelId::drafts(), tether).await.map_err(sdk)? else {
-        return Ok(system);
-    };
-    let mut drafts = Some(SidebarLabel::new(&drafts, tether).await.map_err(sdk)?);
-    Ok(system.into_iter().map(|label| if all_drafts(&label) { drafts.take().unwrap_or(label) } else { label }).collect())
+    Ok(system)
 }
 
 impl OpenAccount {
     /// The account's places, from the SDK's store.
     pub async fn places(&self) -> Result<Places, MailError> {
         let tether = self.context().user_stash().connection();
-        let system = drafts_folder(Sidebar.system_labels(&tether).await.map_err(sdk)?, &tether).await?;
+        let system = own_folders(Sidebar.system_labels(&tether).await.map_err(sdk)?, &tether).await?;
         let folders = Sidebar.custom_folders(&tether).await.map_err(sdk)?;
         let labels = Sidebar.custom_labels(&tether).await.map_err(sdk)?;
         let settings = mail_common::models::MailSettings::get_or_default(&tether).await;
