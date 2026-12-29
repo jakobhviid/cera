@@ -947,7 +947,10 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   middle), its size as Proton's apps say it, and a "…" menu with Preview, Open and Save…. No thumbnail: a file is not
   fetched to draw its card. A click or Space (Return) previews it in a dialog titled by its name, with **Open** and
   **Save…** in its bar: a picture is shown scaled down to fit, a plain-text file as monospace text (the first 200 KB,
-  said when cut), anything else says "No Preview" and offers Open. **Open** decrypts the file into the account's
+  said when cut), anything else says "No Preview" and offers Open. A picture previews only as a PNG, JPEG, GIF or
+  WebP told by its bytes (never by the type the sender declared, so no rare format reaches a decoder), of at most 50
+  megapixels by its header, decoded on a worker thread and scaled as it decodes to 2048 pixels on its longer side, so
+  a large photo never stops the window; a file over 40 MB is not fetched for the preview. **Open** decrypts the file into the account's
   private folder (`0700`, cleared when Cera starts and stops) and hands it to the default app through the portal
   (`gtk::FileLauncher`); **Save…** asks where with the file chooser (the portal in a Flatpak), the name proposed, and
   writes the file there from memory, so no other decrypted copy is made; **Save All…** asks for a folder and writes each

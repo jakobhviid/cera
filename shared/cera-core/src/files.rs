@@ -189,6 +189,104 @@ impl FileLocks {
     }
 }
 
+/// The picture formats the preview shows: the common four, each told from its first bytes, never from the type the
+/// sender declared, so a rare format never reaches a decoder (`docs` of the preview: DESIGN.md, "Attachments").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl PictureFormat {
+    /// The decoder's name for it (gdk-pixbuf's loaders go by these).
+    pub fn loader(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+        }
+    }
+}
+
+/// The most pixels a picture may say it has to be previewed: a phone's 48-megapixel photo, with room. Past it a
+/// picture of a few kilobytes could ask for gigabytes as it is decoded.
+pub const PREVIEW_PIXELS: u64 = 50_000_000;
+/// The largest file the preview fetches and decodes; Open and Save take any.
+pub const PREVIEW_BYTES: u64 = 40 * 1024 * 1024;
+/// The longest side a preview is decoded to: the dialog never shows more, and a large photo is scaled as it decodes.
+pub const PREVIEW_SIDE: u32 = 2048;
+
+/// A picture's format and size (width, height) from its first bytes, read from its header without decoding it; None
+/// for anything that is not a PNG, JPEG, GIF or WebP, or whose header is cut or says nothing.
+pub fn picture_size(data: &[u8]) -> Option<(PictureFormat, u32, u32)> {
+    let u16_be = |at: usize| Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]) as u32);
+    let u16_le = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]) as u32);
+    let u24_le = |at: usize| Some(u32::from_le_bytes([*data.get(at)?, *data.get(at + 1)?, *data.get(at + 2)?, 0]));
+    let u32_be = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+    let found = if data.starts_with(b"\x89PNG\r\n\x1a\n") && data.get(12..16) == Some(b"IHDR") {
+        (PictureFormat::Png, u32_be(16)?, u32_be(20)?)
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        (PictureFormat::Gif, u16_le(6)?, u16_le(8)?)
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        match data.get(12..16)? {
+            b"VP8 " if data.get(23..26) == Some(&[0x9d, 0x01, 0x2a]) => (PictureFormat::Webp, u16_le(26)? & 0x3fff, u16_le(28)? & 0x3fff),
+            b"VP8L" if data.get(20) == Some(&0x2f) => {
+                let bits = u32::from_le_bytes(data.get(21..25)?.try_into().ok()?);
+                (PictureFormat::Webp, (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+            }
+            b"VP8X" => (PictureFormat::Webp, u24_le(24)? + 1, u24_le(27)? + 1),
+            _ => return None,
+        }
+    } else if data.starts_with(&[0xff, 0xd8]) {
+        // The frame's header (SOF0 to SOF15, not DHT, JPG or DAC) after the segments before it, each skipped by its
+        // length.
+        let mut at = 2;
+        loop {
+            while data.get(at) == Some(&0xff) && data.get(at + 1) == Some(&0xff) {
+                at += 1;
+            }
+            if data.get(at) != Some(&0xff) {
+                return None;
+            }
+            let marker = *data.get(at + 1)?;
+            if matches!(marker, 0x01 | 0xd0..=0xd7) {
+                at += 2;
+                continue;
+            }
+            let length = u16_be(at + 2)? as usize;
+            if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+                break (PictureFormat::Jpeg, u16_be(at + 7)?, u16_be(at + 5)?);
+            }
+            if length < 2 {
+                return None;
+            }
+            at += 2 + length;
+        }
+    } else {
+        return None;
+    };
+    (found.1 > 0 && found.2 > 0).then_some(found)
+}
+
+/// Whether a picture of `width` by `height` is previewed: within [`PREVIEW_PIXELS`].
+pub fn previewable(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) <= PREVIEW_PIXELS
+}
+
+/// The size a picture of `width` by `height` is decoded to for the preview: as it is, or scaled down so its longer side
+/// is [`PREVIEW_SIDE`].
+pub fn preview_size(width: u32, height: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= PREVIEW_SIDE {
+        return (width, height);
+    }
+    let scale = |side: u32| ((u64::from(side) * u64::from(PREVIEW_SIDE) / u64::from(longest)) as u32).max(1);
+    (scale(width), scale(height))
+}
+
 /// Whether a message keeps its files as cards: the ones that are not pictures of its body.
 pub fn cards(files: &[MessageFile]) -> Vec<&MessageFile> {
     files.iter().filter(|file| !file.inline).collect()
@@ -363,6 +461,48 @@ impl OpenAccount {
 
 #[cfg(test)]
 mod tests {
+    use super::{PictureFormat, picture_size, preview_size, previewable};
+
+    /// The four formats are told by their bytes, with their sizes, before anything is decoded; a declared type, a
+    /// rare format or a cut header gives nothing.
+    #[test]
+    fn a_pictures_format_and_size_are_read_from_its_header() {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend_from_slice(&640u32.to_be_bytes());
+        png.extend_from_slice(&480u32.to_be_bytes());
+        assert_eq!(picture_size(&png), Some((PictureFormat::Png, 640, 480)));
+        assert_eq!(picture_size(&png[..18]), None, "cut");
+        let gif = b"GIF89a\x20\x03\x58\x02rest";
+        assert_eq!(picture_size(gif), Some((PictureFormat::Gif, 800, 600)));
+        // A JPEG with an APP0 segment before its frame (SOF0: precision, height 300, width 400).
+        let jpeg = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0x2c, 0x01, 0x90, 0x03];
+        assert_eq!(picture_size(&jpeg), Some((PictureFormat::Jpeg, 400, 300)));
+        // A WebP, lossy (VP8), lossless (VP8L) and extended (VP8X).
+        let mut lossy = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a".to_vec();
+        lossy.extend_from_slice(&[0x20, 0x03, 0x58, 0x02]);
+        assert_eq!(picture_size(&lossy), Some((PictureFormat::Webp, 800, 600)));
+        let mut lossless = b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f".to_vec();
+        let bits: u32 = (800 - 1) | ((600 - 1) << 14);
+        lossless.extend_from_slice(&bits.to_le_bytes());
+        assert_eq!(picture_size(&lossless), Some((PictureFormat::Webp, 800, 600)));
+        let mut extended = b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0".to_vec();
+        extended.extend_from_slice(&[0x1f, 0x03, 0x00, 0x57, 0x02, 0x00]);
+        assert_eq!(picture_size(&extended), Some((PictureFormat::Webp, 800, 600)));
+        assert_eq!(picture_size(b"BM\x00\x00 a bitmap"), None, "a rare format never reaches a decoder");
+        assert_eq!(picture_size(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), None);
+        assert_eq!(picture_size(&[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01]), None, "a segment that says nothing");
+    }
+
+    /// A picture that says it is huge is not decoded; a large photo is decoded scaled to the dialog's most.
+    #[test]
+    fn a_huge_picture_is_not_decoded_and_a_large_one_is_scaled() {
+        assert!(previewable(8000, 6000), "a phone's 48-megapixel photo");
+        assert!(!previewable(60_000, 60_000), "a few kilobytes asking for gigabytes");
+        assert_eq!(preview_size(800, 600), (800, 600));
+        assert_eq!(preview_size(8000, 6000), (2048, 1536));
+        assert_eq!(preview_size(1, 100_000), (1, 2048), "never below a pixel");
+    }
+
     use super::{Risk, cards, clear_staging, free_name, named_risk, risk, safe_name};
     use crate::bodies::MessageFile;
 

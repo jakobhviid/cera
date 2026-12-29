@@ -358,31 +358,35 @@ fn preview(message: &Rc<Message>, file: &MessageFile) {
         dialog.connect_closed(move |_| closed.set(true));
     }
     let kind = Kind::of(&mime, &name);
-    // Only a file the dialog can show is fetched for it; any other offers Open, which fetches it.
-    if kind == Kind::None {
+    // Only a file the dialog can show is fetched for it, and only within the preview's size; any other offers Open,
+    // which fetches it.
+    if kind == Kind::None || file.size > cera_core::files::PREVIEW_BYTES {
         stack.add_named(&nothing(&file.name, &mime), Some("shown"));
         stack.set_visible_child_name("shown");
         return;
     }
-    tasks::run(async move { account.message_file_data(id).await }, move |data| {
+    // A picture is decoded on a worker thread, never the window's: a large photo took the window with it.
+    let read = async move {
+        let data = account.message_file_data(id).await?;
+        Ok(match kind {
+            Kind::Picture => Read::Picture(tokio::task::spawn_blocking(move || decode(&data)).await.ok().flatten()),
+            _ => Read::Text(data),
+        })
+    };
+    tasks::run(read, move |data: Result<Read, cera_core::mail::MailError>| {
         if closed.get() {
             return;
         }
         let shown: gtk::Widget = match data {
-            Ok(data) => match kind {
-                Kind::Picture => match picture(&data) {
-                    Some(texture) => {
-                        let picture = gtk::Picture::for_paintable(&texture);
-                        picture.set_content_fit(gtk::ContentFit::ScaleDown);
-                        picture.set_can_shrink(true);
-                        picture.update_property(&[gtk::accessible::Property::Label(&name)]);
-                        picture.upcast()
-                    }
-                    None => nothing(&name, &mime).upcast(),
-                },
-                Kind::Text => text(&data).upcast(),
-                Kind::None => nothing(&name, &mime).upcast(),
-            },
+            Ok(Read::Picture(Some(decoded))) => {
+                let picture = gtk::Picture::for_paintable(&decoded.texture());
+                picture.set_content_fit(gtk::ContentFit::ScaleDown);
+                picture.set_can_shrink(true);
+                picture.update_property(&[gtk::accessible::Property::Label(&name)]);
+                picture.upcast()
+            }
+            Ok(Read::Picture(None)) => nothing(&name, &mime).upcast(),
+            Ok(Read::Text(data)) => text(&data).upcast(),
             Err(error) => adw::StatusPage::builder()
                 .icon_name("dialog-warning-symbolic")
                 .title("This File Could Not Be Fetched")
@@ -419,12 +423,66 @@ impl Kind {
     }
 }
 
-/// A picture's bytes as a texture, if GDK reads them.
-fn picture(data: &[u8]) -> Option<gdk::Texture> {
-    let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from(data));
-    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gio::Cancellable::NONE).ok()?;
+/// What the preview read of a file, on the worker's side.
+enum Read {
+    /// A picture decoded, or none where it is not one the preview shows.
+    Picture(Option<Decoded>),
+    Text(Vec<u8>),
+}
+
+/// A picture decoded on a worker thread: its pixels, made a texture in the window's thread.
+struct Decoded {
+    width: i32,
+    height: i32,
+    stride: usize,
+    alpha: bool,
+    pixels: glib::Bytes,
+}
+
+impl Decoded {
+    fn texture(&self) -> gdk::Texture {
+        let format = if self.alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+        gdk::MemoryTexture::new(self.width, self.height, format, &self.pixels, self.stride).upcast()
+    }
+}
+
+/// A picture's bytes decoded for the preview, off the window's thread: only a PNG, JPEG, GIF or WebP, told by its
+/// bytes, within the preview's pixels, scaled as it decodes to the dialog's most, with its camera's turn applied
+/// (`cera_core::files::picture_size`). None for anything else, or what does not decode.
+fn decode(data: &[u8]) -> Option<Decoded> {
+    use cera_core::files::{picture_size, preview_size, previewable};
+    let (format, width, height) = picture_size(data)?;
+    if !previewable(width, height) {
+        return None;
+    }
+    let loader = gtk::gdk_pixbuf::PixbufLoader::with_type(format.loader()).ok()?;
+    // The decoder's own reading of the size is the one it allocates by: held to the same limits.
+    let refused = std::rc::Rc::new(Cell::new(false));
+    {
+        let refused = std::rc::Rc::clone(&refused);
+        loader.connect_size_prepared(move |loader, width, height| {
+            let (width, height) = (width.max(1) as u32, height.max(1) as u32);
+            if !previewable(width, height) {
+                refused.set(true);
+            }
+            let (to_width, to_height) = preview_size(width, height);
+            loader.set_size(to_width as i32, to_height as i32);
+        });
+    }
+    let written = loader.write(data).is_ok();
+    let closed = loader.close().is_ok();
+    if !written || !closed || refused.get() {
+        return None;
+    }
+    let pixbuf = loader.pixbuf()?;
     let pixbuf = pixbuf.apply_embedded_orientation().unwrap_or(pixbuf);
-    Some(gdk::Texture::for_pixbuf(&pixbuf))
+    Some(Decoded {
+        width: pixbuf.width(),
+        height: pixbuf.height(),
+        stride: pixbuf.rowstride() as usize,
+        alpha: pixbuf.has_alpha(),
+        pixels: pixbuf.read_pixel_bytes(),
+    })
 }
 
 /// A text file's start in a read-only view, with a note when it was cut.
@@ -561,9 +619,23 @@ impl Staged {
 
 #[cfg(test)]
 mod tests {
-    use super::open_words;
+    use super::{decode, open_words};
 
     /// Open says it will ask for a file whose name says it runs when opened, as Go To's row does.
+    /// A picture is decoded off the window's thread, scaled to the dialog's most as it decodes; what is no PNG, JPEG,
+    /// GIF or WebP by its bytes is never decoded, whatever its declared type.
+    #[test]
+    fn a_picture_is_decoded_scaled_and_only_in_the_four_formats() {
+        let pixbuf = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, 3000, 100).expect("a picture");
+        pixbuf.fill(0x3366_99ff);
+        let png = pixbuf.save_to_bufferv("png", &[]).expect("a PNG");
+        let decoded = std::thread::spawn(move || decode(&png).map(|decoded| (decoded.width, decoded.height, decoded.alpha))).join().expect("the worker");
+        assert_eq!(decoded, Some((2048, 68, true)), "scaled as it decodes, on a thread of its own");
+        let bitmap = pixbuf.save_to_bufferv("bmp", &[]).expect("a bitmap");
+        assert!(decode(&bitmap).is_none(), "a rare format is never decoded");
+        assert!(decode(b"not a picture").is_none());
+    }
+
     #[test]
     fn open_says_it_will_ask_before_a_program() {
         assert_eq!(open_words("Setup.exe"), "Open…");
