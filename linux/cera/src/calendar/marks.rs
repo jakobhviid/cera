@@ -1,12 +1,13 @@
 //! The marks an event carries wherever it is listed (DESIGN.md, "Grid": the grid, Month, the agenda and the search's
 //! list): a clock for one whose change made offline waits to be sent, an exclamation for one whose change made
-//! offline Proton refused once it went, with Proton's reason. The popover says each in words, the refused one with
+//! offline Proton refused once it went, with Proton's reason. The event's card says each in words, the refused one with
 //! Dismiss, which takes the mark off (the event stays as Proton keeps it). A refusal is told once in a toast as the
 //! window hears of it; one for an event made offline has no event left to mark.
 
 use adw::prelude::*;
 use cera_core::calendar::{OfflineChange, RefusedChange};
 
+use super::line::{Does, Icon, Line};
 use super::{CalendarWindow, Item, edit};
 
 /// The icon of a refused change.
@@ -46,11 +47,11 @@ pub(super) fn spoken(item: &Item) -> Option<&'static str> {
     }
 }
 
-/// The popover's lines for the mark: the wait, or the refusal in Proton's words with Dismiss.
-pub(super) fn popover_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box, line: impl Fn(&str, &str, &str) -> gtk::Box) {
+/// The card's line for the mark: the wait, or the refusal in Proton's words with Dismiss at its end.
+pub(super) fn card_line(window: &CalendarWindow, item: &Item) -> Option<Line> {
     if let Some(why) = &item.occurrence.refused {
-        let row = line(REFUSED_ICON, &format!("Proton refused the change made offline, so the event is as Proton keeps it: {why}"), "Refused");
-        row.add_css_class("warning");
+        let line = Line::new(Icon::Named(REFUSED_ICON, "Refused"), &format!("Proton refused the change made offline, so the event is as Proton keeps it: {why}"), None, Does::Reads);
+        line.row().add_css_class("warning");
         let dismiss = gtk::Button::builder().label("Dismiss").css_classes(["flat"]).valign(gtk::Align::Center).build();
         dismiss.update_property(&[gtk::accessible::Property::Label("Dismiss the refusal")]);
         let (window, item) = (window.clone(), item.clone());
@@ -62,10 +63,12 @@ pub(super) fn popover_lines(window: &CalendarWindow, item: &Item, column: &gtk::
                 crate::tasks::run(async move { open.dismiss_refusal(&calendar, &event).await }, |_| {});
             }
         });
-        row.append(&dismiss);
-        column.append(&row);
+        line.add_end(&dismiss);
+        Some(line)
     } else if item.occurrence.waiting {
-        column.append(&line(WAITING_ICON, "Waiting to be sent: Cera sends the change once it is online", "Waiting"));
+        Some(Line::new(Icon::Named(WAITING_ICON, "Waiting"), "Waiting to be sent: Cera sends the change once it is online", None, Does::Reads))
+    } else {
+        None
     }
 }
 

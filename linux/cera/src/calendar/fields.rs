@@ -1,9 +1,8 @@
-//! What the event popovers share, the New Event placeholder's (`placeholder`) and an event's (`popover`): DESIGN.md,
-//! "Its popover's look" (maintainer, 2026-12-29). Two columns, as GNOME Calendar's popovers and libadwaita's forms:
-//! the groups' icons, and one edge where every label, field and line starts. The fields are libadwaita's entries (the
-//! notes a text view drawn as one); All Day's switch keeps its natural size; the times sit under a clock and the
-//! calendar under a calendar icon, its picker showing each calendar's colour as a dot; the lines below the fields
-//! (Join, the answers, the attendees, the actions) keep the same two columns.
+//! What the New Event placeholder's popover (`placeholder`) is made of, and the fields an event's card opens in its
+//! lines (`popover`): DESIGN.md, "Its popover's look" (maintainer, 2026-12-29). Two columns, as GNOME Calendar's
+//! popovers and libadwaita's forms: the groups' icons, and one edge where every label and field starts. The fields are
+//! libadwaita's entries (the notes a text view drawn as one); All Day's switch keeps its natural size; the times sit
+//! under a clock and the calendar under a calendar icon, its picker showing each calendar's colour as a dot.
 
 use std::rc::Rc;
 
@@ -46,33 +45,6 @@ pub fn icon(name: &str, spoken: &str) -> gtk::Image {
     let image = gtk::Image::builder().icon_name(name).pixel_size(ICON).valign(gtk::Align::Center).css_classes(["dimmed"]).build();
     image.update_property(&[gtk::accessible::Property::Label(spoken)]);
     image
-}
-
-/// An icon for a line of words that may wrap: on its first line.
-pub fn text_icon(name: &str, spoken: &str) -> gtk::Image {
-    let image = icon(name, spoken);
-    image.set_valign(gtk::Align::Start);
-    image.set_margin_top(2);
-    image
-}
-
-/// A line below the grid, in its two columns: `icon` (or nothing, for a line that belongs to the group above) and
-/// `content` at the one edge.
-pub fn row(icon: Option<gtk::Image>, content: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let line = gtk::Box::builder().spacing(SPACING).build();
-    match icon {
-        Some(icon) => line.append(&icon),
-        None => line.append(&gtk::Box::builder().width_request(ICON).build()),
-    }
-    content.set_hexpand(true);
-    line.append(content);
-    line
-}
-
-/// An action on a line (Add Proton Meet Link, Show Invitation in Mail, Email Attendees…): a flat button whose words
-/// start at the one edge, in the accent colour, so it reads as something to do and not as a heading.
-pub fn action(words: &str) -> gtk::Button {
-    gtk::Button::builder().label(words).css_classes(["flat", "cera-action"]).halign(gtk::Align::Start).build()
 }
 
 /// A line's label: All Day, Starts, Ends.
@@ -203,53 +175,3 @@ pub fn notes_icon() -> gtk::Image {
 
 /// How far down the notes' icon sits, on their first line.
 pub const NOTES_ICON_TOP: i32 = 9;
-
-#[cfg(test)]
-mod tests {
-    use adw::prelude::*;
-
-    use super::{ICONS, LINES, action, grid, icon, put, row};
-
-    /// Runs the main loop until `done`, five seconds at most.
-    fn spin_until(done: impl Fn() -> bool) {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !done() && std::time::Instant::now() < until {
-            gtk::glib::MainContext::default().iteration(false);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-
-    /// An event's popover puts its fields in the grid and its other lines (Join, the answers, the people, the actions)
-    /// below it: they keep the grid's two columns, the icons in the first and every line's words at the one edge, an
-    /// action's words too and not its button's frame.
-    #[test]
-    fn the_lines_below_the_grid_keep_its_two_columns() {
-        crate::gtk_test::run("the_lines_below_the_grid_keep_its_two_columns", || {
-            // The Calendar window's styles, as the app loads them.
-            let styles = gtk::CssProvider::new();
-            styles.load_from_string(crate::calendar::STYLE);
-            gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().expect("a display"), &styles, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-            let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
-            let fields = grid();
-            let place = gtk::Entry::new();
-            put(&fields, &icon("mark-location-symbolic", "Place"), ICONS, 0, 1, 0);
-            put(&fields, &place, LINES, 0, 3, 0);
-            column.append(&fields);
-            let users = icon("system-users-symbolic", "Attendees");
-            let invited = gtk::Label::new(Some("1 invited"));
-            column.append(&row(Some(users.clone()), &invited));
-            let email = action("Email Attendees…");
-            column.append(&row(None, &email));
-            let window = gtk::Window::builder().child(&column).build();
-            window.present();
-            let words = || email.child().expect("the button's words");
-            spin_until(|| place.width() > 0 && invited.width() > 0 && words().width() > 0);
-            let left = |widget: &gtk::Widget| widget.compute_bounds(&column).expect("in the popover").x();
-            let edge = left(place.upcast_ref());
-            assert_eq!(left(invited.upcast_ref()), edge, "a line's words at the edge");
-            assert_eq!(left(&words()), edge, "an action's words at the edge");
-            assert_eq!(left(users.upcast_ref()), left(&fields.child_at(ICONS, 0).expect("the place's icon")), "the icons in one column");
-            window.destroy();
-        });
-    }
-}

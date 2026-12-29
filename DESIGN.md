@@ -1681,9 +1681,64 @@ dragging mail in.
 - **New Event** opens a one-line field: "Lunch with Anna Friday 12:30 at Café Noir", parsed by the core into title,
   time, place and invitees, the result shown live before Return; Add Details… for the full form. English and Danish
   first (maintainer, 2026-12-26).
-- **The popover** (click, Return): title, time with its zone where it differs, calendar (grouped by account, with
-  colours), place, Join, the person's answer when invited, invitees summarised, notes; simple fields edit in place and
-  save as one leaves them. Its menu: Edit…, Duplicate, Delete.
+- **The event line** (the review's visual language, built on GNOME 2026-12-30): every surface that shows an event's
+  details is made of one part, the line, so the card, and later the new event's card and the inspector, look and act
+  alike. A line is a row of a list: a 16-pixel symbolic icon, dimmed, in a column of its own (a calendar's 10-pixel
+  dot in the same column; nothing for the title, whose words start at the card's edge), 12 pixels to the words; a
+  primary line at body size and, where needed, a dimmed secondary line 2 pixels under it, both starting at one edge
+  and wrapping; at its end, what pressing it does (Go To's rule 2): **no mark** where it edits in place, with a pencil
+  shown on hover only, or does its act now ("Add Proton Meet Link"); **"›"** where it opens more (the full form at that
+  group, until the inspector; a list in place); nothing where it only reads, and then it has no hover. Rows are 7
+  pixels above and below, 8 at the sides, with 8-pixel rounded corners and 1 pixel between them: libadwaita's own
+  navigation-sidebar rows (`navigation-sidebar`), so hover and the focus ring are the platform's. Two type sizes and one
+  step of weight: the title in `title-2`, everything else at body size, secondary words `dimmed`. No boxed lists, no
+  grey pills: text until pressed, and a field (libadwaita's entry, the date buttons, the calendars' drop-down, the
+  notes' box) only while its line is being edited, the line then tinted with the accent and outlined, so a field always
+  means "you are typing here". Colour has two jobs: the calendar's colour shows only as its dot; the accent only as
+  focus, the line being edited and the one prominent button (Join). An "add" is a dimmed line in the words' place
+  ("Add Place", "Add Notes", "Add Attendees ›", "Add Proton Meet Link"), never a link-styled button. **For the
+  keyboard and screen readers** the lines are one list (GTK's `GtkListBox`, named "Event"): each line is named by its
+  words and described "Edit" or "Opens the details"; the arrows go from line to line, Return or Space presses one, and
+  Tab leaves the list for the card's buttons, so a card is one Tab stop, not one per line. **A field closes** keeping
+  what was typed at Return (in a one-line field), at Escape, and when the focus leaves its line (Tab out of its last
+  field, a click elsewhere); a second Escape is the card's. Escape keeping what was typed departs from GTK's editable
+  label, whose Escape puts the text back: Cera saves as a field is left and offers Undo (`linux/cera/src/calendar/line.rs`).
+  Flatpak impact: none.
+- **The event's card** (click, Return; the review's read-first popover, built on GNOME 2026-12-30): a popover beside
+  the event, 360 pixels wide, or under 600sp a bottom sheet. It reads first: nothing is selected and nothing is a field
+  until a line is pressed, and the focus starts on the title's line, so a key typed to do something else replaces
+  nothing. Its lines, in order: the title as a heading (edits in place); for an invitation the answer first, Accept,
+  Maybe and Decline as one toggle group (choosing another sends it and closes the card), and "Cancelled by the
+  organiser" for one called off; **When** as one sentence, "Wednesday 30 December" over "10:00 to 11:00 · 1 hour ·
+  every week on Wednesday", the year only where it is not this one, the event's own zone under it where it differs
+  (edits in place: the start's day, its time "to" the end's time, the end's day only where it differs, All Day); the
+  **meeting** right under it, named by its service ("Proton Meet") and never by its link, which carries the meeting's
+  password, with **Join Proton Meet** as the card's one prominent button and "starts in 6 min" beside it only while
+  joining is on offer (ten minutes before until the end; pressing the line joins too), and its own menu (Join Meeting
+  while the button is not shown, Copy Link, Remove Meet Link where the person organises it; also the Menu key and
+  Shift+F10 on the line), or "Add Proton Meet Link" where the person organises an event with none, made at once while
+  the card waits ("Adding a Proton Meet link…"); the **place** (edits in place); the **calendar** with its dot and its
+  account with two or more (where the account has other calendars the event can go to, pressing it opens their list in
+  place and one chosen moves the event at once); the **invitees** summarised, "Jane Doe, John Smith and 3 others" over
+  "2 going · 1 maybe · 2 not answered" (an invitation's with "Organised by …" first), "›" opening the full form at
+  them for the organiser ("Add Attendees ›" with none) and, for an invitation, their list in the card (the organiser
+  first, each attendee with their answer, each name opening the person popover; Back or Escape returns to the lines);
+  the **reminders** in words ("15 minutes before, 1 day before at 09:00 by email"; "From the calendar" under the
+  calendar's own where Cera holds them, else "Reminders from the calendar"), "›" opening the full form; the **notes**,
+  cut at four lines with "…", pressed to edit them whole ("Add Notes" with none); then the marks of a booked, waiting or
+  refused event. At its top end **Edit…** (the full form, Ctrl+E) and the event's menu, the right click's list without
+  what the card shows (Open, Edit…, Join Meeting, and the answers while they show): Duplicate, Copy; Show Invitation in
+  Mail, Show Message, Email Attendees…; Delete, Delete… for a repeating event, or Remove from Calendar…, last and
+  alone. One that cannot be changed has the same lines, read only (the place and notes whole, to be selected and
+  copied), and says why at its foot. **Its keys:** the arrows from line to line, Return or Space presses one, Tab goes to
+  Edit… and the menu (Shift+Tab to the menu), Escape closes a line's field and then the card, the focus going back to
+  the event in the grid; with no field open the event's keys act on it as in the grid (Delete, Ctrl+D, Ctrl+C, Ctrl+J,
+  Ctrl+E). Each change is saved as its line closes: a one-off at once with Undo; one that repeats or has invitees keeps
+  its changes until the card closes and asks once. **Requests:** opening and reading it asks Proton nothing; the repeat
+  in words and the event's reminders are read from the store, and the calendar's own reminders only from what Cera
+  holds already (`tests/core/guard.rs`, "an event's popover read"). Where Cera differs from GNOME Calendar: its
+  preview popover reads only and opens the editor for any change; Cera's edits the simple lines in place, as
+  Calendar.app's does.
 - **An event's menu** (maintainer, 2026-12-29; built on GNOME 2026-12-29): a right click on an event in Day, Week,
   Month and the agenda, or the Menu key or Shift+F10 on the event with the focus, selects it and opens its menu, by
   the menus' rule (the frequent first, Delete last in a group of its own): Open (its popover), Join Meeting where it
@@ -1712,8 +1767,8 @@ dragging mail in.
   makes the meeting at once, as the person asked for it (from the popover with the change itself, after "Send Update?"
   where invitees are told, so a question cancelled makes none), and puts its link into the event; the form then shows the
   link ("Proton Meet", the link without its password) with Join Meeting, Copy Link and Remove Meet Link, and the
-  popover stays open, saying "Adding a Proton Meet link…", then shows the link the same way with Join Meeting and Remove
-  Meet Link (maintainer's report, 2026-12-29: it closed instead); a change that asks first ("Send Update?", an event with
+  card stays open, saying "Adding a Proton Meet link…", then shows the meeting's line, named "Proton Meet" and never by
+  its link (maintainer's report, 2026-12-29: it closed instead); a change that asks first ("Send Update?", an event with
   invitees or one that repeats) closes it for the question, and one cancelled or refused offers Add Proton Meet Link
   again. Where Proton's Add Proton Meet Links Automatically is on, a new event given its
   first invitees (in the form, a placeholder's Add Details… included) gets its link **when it is saved**, not as the first invitee is typed: the form says "A Proton Meet
@@ -1776,20 +1831,8 @@ dragging mail in.
   day of the mini month, a drag springs to the next period or that day and goes on; the hours scroll near their edge;
   Escape cancels it. One invited to (Only the organiser can change it), in a subscribed, holiday or see-only shared
   calendar does not drag: its click opens its popover, which reads only and says why. A press that does not move
-  is a click, opening the popover, beside the event where there is room and below it (above near the window's foot) where the event spans the grid, as one does in Day. The popover edits in place: the title, All Day, the start's and end's date (a
-  calendar) and time (typed as people type it: "14:30", "2pm"), the calendar (the account's that can be written), the
-  place and the notes, each saved as one leaves it (Return, or the focus moving on); an event that repeats or has
-  invitees keeps its changes until the popover closes and asks once. Its menu: Edit…, Duplicate, Delete (Delete… for
-  one that repeats), and Edit… again as a button at its bottom right, where GNOME Calendar has it. **It looks as the
-  New Event popover does** (maintainer, 2026-12-29, "Its popover's look" above): the same two columns and one edge,
-  the title a large entry beside the menu, the times under a clock with the switch at its own size and the end's
-  date only where it differs (the event's own zone and Repeats in small words under them), the calendar under a
-  calendar icon with each calendar's dot, Add Place and Add Notes as fields of one look; below them, each group under
-  its icon with its lines at the same edge, Join under a camera (with Add Proton Meet Link or Remove Meet Link), the
-  invitation and its answers, the attendees and the organiser, and the actions (Show Invitation in Mail, Invite or Edit
-  Attendees…, Show Message, Email Attendees…) as flat buttons in the accent colour whose words start at the edge, so
-  they read as things to do and not as headings. One that reads only has the same columns: its title as a heading,
-  each line under its icon, why it cannot be changed at the foot. The view behind waits while a popover or the form is open, so the popover stays on its event.
+  is a click, opening the popover, beside the event where there is room and below it (above near the window's foot) where the event spans the grid, as one does in Day. The popover reads first, as "The event's card" above says.
+  The view behind waits while a card or the form is open, so the card stays on its event.
   The form (Edit…, Ctrl+E) is an `AdwDialog`: Title and Place; All Day, Starts and Ends; Time Zone (shown where the
   event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
   there; only the zones Proton keeps), and a zone per end: Start Time Zone and End Time Zone where the event ends in

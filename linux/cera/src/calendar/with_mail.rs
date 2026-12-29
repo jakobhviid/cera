@@ -304,31 +304,6 @@ pub fn has_others(item: &Item) -> bool {
     !occurrence.attendees.is_empty() || (occurrence.invited.is_some() && occurrence.organizer.is_some())
 }
 
-/// What a popover's mail line does, on the event's account.
-type MailAct = fn(Arc<OpenAccount>, &Item);
-
-/// The popover's lines for mail: Show Message on an event made from a message, Email Attendees… on one that invites
-/// anyone.
-pub fn popover_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
-    let buttons: [(&str, bool, MailAct); 2] = [("Show Message", from_message(item), show_message), ("Email Attendees…", has_others(item), email_attendees)];
-    for (label, shown, run) in buttons {
-        if !shown {
-            continue;
-        }
-        let button = super::fields::action(label);
-        let (window, item) = (window.clone(), item.clone());
-        button.connect_clicked(move |button| {
-            if let Some(popover) = button.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
-                popover.popdown();
-            }
-            if let Some(open) = super::edit::account(&window, &item.user_id) {
-                run(open, &item);
-            }
-        });
-        column.append(&super::fields::row(None, &button));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

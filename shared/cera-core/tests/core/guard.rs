@@ -153,6 +153,10 @@ const FOLLOWING_UNDONE: Budget = Budget { first: 1, again: 1 };
 /// An event on screen dragged out of the window as an `.ics`, twice: read from the store, decrypted with the keys the
 /// grid already used, nothing asked of Proton.
 const EVENT_DRAGGED_OUT: Budget = Budget { first: 0, again: 0 };
+/// An event's popover opened and read, twice (DESIGN.md, "The event line"): what it says beyond the grid's occurrence
+/// (the repeat in words, the event's own reminders) is read from the store, and the calendar's own reminders only where
+/// the core keeps them already: nothing asked of Proton, however often it is opened.
+const POPOVER_READ: Budget = Budget { first: 0, again: 0 };
 /// Remove from Calendar on a cancelled invitation the grid shows: the one sync that deletes it, no mail, no answer;
 /// asked for an event the person organises (`again`), refused before anything is asked.
 const CANCELLED_REMOVED: Budget = Budget { first: 1, again: 0 };
@@ -3713,6 +3717,30 @@ async fn an_event_dragged_out_asks_nothing() {
         asked.push(settled_count(&fake).await - before);
     }
     within("an event dragged out", &EVENT_DRAGGED_OUT, asked[0], asked[1]);
+}
+
+/// An event's popover asks Proton nothing to open and read: its repeat and reminders come from the store, decrypted with
+/// the keys the grid already used, and the calendar's own reminders only from what the core keeps (none here, since
+/// nothing asked for them).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_events_popover_opened_and_read_asks_nothing() {
+    use cera_core::calendar::{EventFields, Target};
+    use crate::calendar::next_made;
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    next_made(&fake, "ev7", serde_json::Value::Null).await;
+    let weekly = EventFields { repeat: Some("FREQ=WEEKLY".to_owned()), ..fields("Lab weekly", 10, 11) };
+    let made = account.make(CALENDAR, &weekly).await.expect("made");
+    let target = Target { calendar_id: CALENDAR.into(), event_id: made.event_id.clone(), moment: None };
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let read = account.read_target(&target).await.expect("the event's fields");
+        assert_eq!(read.repeat.as_deref(), Some("FREQ=WEEKLY"), "the repeat, for its words");
+        assert!(account.kept_calendar_details(CALENDAR).await.is_none(), "the calendar's reminders only where kept");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an event's popover read", &POPOVER_READ, asked[0], asked[1]);
 }
 
 /// Remove from Calendar on a cancelled invitation's card deletes the event in one request and mails no one: no

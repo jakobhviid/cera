@@ -67,11 +67,10 @@ pub(super) fn spoken(item: &Item) -> Option<&'static str> {
     item.occurrence.booked.as_ref().map(|_| "booked through your booking page")
 }
 
-/// The popover's line for an event booked through a page.
-pub(super) fn popover_lines(item: &Item, column: &gtk::Box, line: impl Fn(&str, &str, &str) -> gtk::Box) {
-    if let Some(uid) = &item.occurrence.booked {
-        column.append(&line(BOOKED_ICON, &booked_words(&item.user_id, uid), "Booked"));
-    }
+/// The card's line for an event booked through a page.
+pub(super) fn card_line(item: &Item) -> Option<super::line::Line> {
+    let uid = item.occurrence.booked.as_ref()?;
+    Some(super::line::Line::new(super::line::Icon::Named(BOOKED_ICON, "Booked"), &booked_words(&item.user_id, uid), None, super::line::Does::Reads))
 }
 
 /// Reads each account's pages (kept a few minutes by the core) and shows them under the calendars.

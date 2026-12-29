@@ -152,6 +152,14 @@ impl CalendarInfo {
 }
 
 impl OpenAccount {
+    /// What the calendar `calendar_id` gives its new events where [`Self::calendar_details`] has it kept now, else
+    /// none: never asks Proton. The event's popover says the calendar's reminders in words by it when it can, and
+    /// "from the calendar" alone when it cannot, so opening an event adds no request.
+    pub async fn kept_calendar_details(&self, calendar_id: &str) -> Option<CalendarDetails> {
+        let kept = self.calendar_list().details.lock().await;
+        kept.get(calendar_id).filter(|(at, _)| at.elapsed() < LIST_KEPT).map(|(_, details)| details.clone())
+    }
+
     /// What the calendar `calendar_id` gives its new events, from Proton once, then kept a few minutes as the list of
     /// calendars is: Calendar Settings opening again within them asks Proton nothing.
     pub async fn calendar_details(&self, calendar_id: &str) -> Result<CalendarDetails, MailError> {

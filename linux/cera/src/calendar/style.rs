@@ -138,7 +138,16 @@ entry.cera-new-title { min-height: 40px; font-size: 1.2em; font-weight: 600; }
 .cera-notes:focus-within { outline: 2px solid alpha(@accent_color, 0.5); outline-offset: -2px; }
 .cera-notes textview, .cera-notes textview text { background: none; }
 .cera-hint { opacity: 0.5; }
-button.cera-action { font-weight: normal; color: @accent_color; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
+/* The event line (DESIGN.md, the event line): a navigation sidebar rows, padded for two lines of text. */
+.cera-lines { background: none; padding: 0; }
+.cera-lines > row.cera-line { padding: 7px 8px; margin: 0 0 1px 0; min-height: 22px; border-radius: 8px; }
+.cera-lines > row.cera-line-heading { padding-top: 6px; padding-bottom: 8px; }
+.cera-lines > row.cera-line-control { padding-top: 0; padding-bottom: 8px; }
+.cera-lines > row.cera-line-control:hover { background: none; }
+.cera-lines > row.editing, .cera-lines > row.editing:hover { background-color: alpha(@accent_bg_color, 0.07); box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.35); }
+.cera-line-pencil { opacity: 0; transition: opacity 150ms; }
+.cera-lines > row.activatable:hover .cera-line-pencil { opacity: 0.55; }
+.cera-lines > row.editing .cera-line-pencil { opacity: 0; }
 ";
 
 #[cfg(test)]

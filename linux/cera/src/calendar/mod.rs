@@ -22,6 +22,7 @@ mod form;
 mod header_tests;
 pub mod goto;
 mod invitations;
+mod line;
 pub mod manage;
 mod marks;
 mod meet;

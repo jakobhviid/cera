@@ -98,6 +98,48 @@ fn show(window: &CalendarWindow, widget: &gtk::Widget, item: &Item, at: Option<(
     popover.popup();
 }
 
+/// The entries the event's card shows itself, which its menu leaves out: Open (it is open), Edit… (its button), Join
+/// Meeting (its meeting line), and the answers while they show at its top.
+fn on_the_card(id: &str, answers_shown: bool) -> bool {
+    matches!(id, "open-event" | "edit" | "join") || (answers_shown && matches!(id, "accept" | "maybe" | "decline"))
+}
+
+/// The event card's menu on `button` (DESIGN.md, "The event line"): the same list as the right click's, in its order
+/// (Duplicate and Copy; Show Invitation in Mail, Show Message, Email Attendees…; Delete or Remove from Calendar… last,
+/// alone), without what the card shows itself. Each closes the card, then does what the right click's does.
+pub(super) fn card_menu(window: &CalendarWindow, item: &Item, button: &gtk::MenuButton, answers_shown: bool) {
+    let asks_first = item.occurrence.recurring || item.occurrence.changed_occurrence;
+    let model = gio::Menu::new();
+    let actions = gio::SimpleActionGroup::new();
+    for group in cera_core::one_list::event_menu(super::goto::item_facts(item), asks_first) {
+        let section = gio::Menu::new();
+        for (id, title) in group {
+            let name = id.trim_start_matches("act:").to_owned();
+            if on_the_card(&name, answers_shown) {
+                continue;
+            }
+            section.append(Some(&title), Some(&format!("card-menu.{name}")));
+            let action = gio::SimpleAction::new(&name, None);
+            let (window, item, weak) = (window.clone(), item.clone(), button.downgrade());
+            action.connect_activate(move |_, _| {
+                if let Some(button) = weak.upgrade() {
+                    super::popover::close_popover(&button);
+                }
+                // Once the menu and the card have closed, so what it opens (a dialog, a composer) is not closed with
+                // them.
+                let (window, item, name) = (window.clone(), item.clone(), name.clone());
+                glib::idle_add_local_once(move || run(&window, &item, &name, None));
+            });
+            actions.add_action(&action);
+        }
+        if section.n_items() > 0 {
+            model.append_section(None, &section);
+        }
+    }
+    button.set_menu_model(Some(&model));
+    button.insert_action_group("card-menu", Some(&actions));
+}
+
 /// Does the entry `name` on `item`.
 fn run(window: &CalendarWindow, item: &Item, name: &str, widget: Option<gtk::Widget>) {
     let open = || edit::account(window, &item.user_id);
@@ -155,5 +197,19 @@ mod tests {
         assert!(menu_key(gdk::Key::F10, gdk::ModifierType::SHIFT_MASK));
         assert!(!menu_key(gdk::Key::F10, gdk::ModifierType::empty()), "F10 alone is the window's menu");
         assert!(!menu_key(gdk::Key::F10, gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK));
+    }
+
+    /// The card's menu leaves out what the card shows itself (Open, Edit…, Join Meeting, the answers while they show at
+    /// its top), and keeps the rest of the right click's list.
+    #[test]
+    fn the_cards_menu_leaves_out_what_the_card_shows() {
+        for shown in ["open-event", "edit", "join"] {
+            assert!(on_the_card(shown, false), "{shown}");
+        }
+        assert!(on_the_card("accept", true) && on_the_card("decline", true));
+        assert!(!on_the_card("accept", false), "without the answers at its top, the menu keeps them");
+        for kept in ["duplicate", "copy", "show-invitation", "show-message", "email-attendees", "delete", "remove"] {
+            assert!(!on_the_card(kept, true), "{kept}");
+        }
     }
 }

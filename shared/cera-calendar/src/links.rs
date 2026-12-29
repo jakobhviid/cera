@@ -72,6 +72,27 @@ fn service_link(word: &str) -> Option<String> {
     known.then_some(link)
 }
 
+/// What a meeting link is called, as the event's card names it in place of the link (which may carry the meeting's
+/// password): "Proton Meet", "Zoom Meeting", "Google Meet", "Microsoft Teams", "Slack Huddle", else "Video Meeting".
+pub fn service_name(link: &str) -> &'static str {
+    let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.to_ascii_lowercase();
+    if host == "meet.proton.me" || (host.starts_with("meet.") && path.starts_with("join/id-")) {
+        "Proton Meet"
+    } else if host == "zoom.us" || host.ends_with(".zoom.us") {
+        "Zoom Meeting"
+    } else if host == "meet.google.com" {
+        "Google Meet"
+    } else if host == "teams.live.com" || host == "teams.microsoft.com" {
+        "Microsoft Teams"
+    } else if host == "app.slack.com" {
+        "Slack Huddle"
+    } else {
+        "Video Meeting"
+    }
+}
+
 /// Google Meet's meeting code, `abc-defg-hij`.
 fn google_meeting(path: &str) -> bool {
     let code: String = path.chars().take_while(|character| character.is_ascii_lowercase() || *character == '-').collect();
@@ -109,5 +130,16 @@ mod tests {
         assert_eq!(meeting_link(None, Some("https://example.com/meeting"), Some("meet.google.com/nope")), None, "not a meeting");
         assert_eq!(meeting_link(Some("javascript:alert(1)"), None, None), None, "only https");
         assert_eq!(meeting_link(Some("http://meet.proton.me/join/id-a#pwd-b"), None, None).as_deref(), Some("https://meet.proton.me/join/id-a#pwd-b"));
+    }
+
+    /// The card names a link by its service, never by the link, which may carry the meeting's password.
+    #[test]
+    fn a_link_is_named_by_its_service() {
+        assert_eq!(service_name("https://meet.proton.me/join/id-abc#pwd-123"), "Proton Meet");
+        assert_eq!(service_name("https://us02web.zoom.us/j/8?pwd=x"), "Zoom Meeting");
+        assert_eq!(service_name("https://meet.google.com/abc-defg-hij"), "Google Meet");
+        assert_eq!(service_name("https://teams.microsoft.com/l/meetup-join/1"), "Microsoft Teams");
+        assert_eq!(service_name("https://app.slack.com/huddle/T1/C1"), "Slack Huddle");
+        assert_eq!(service_name("https://example.com/call"), "Video Meeting");
     }
 }
