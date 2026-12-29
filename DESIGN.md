@@ -2775,9 +2775,32 @@ messages, Contacts' contacts, Calendar's grid), so Tab goes on to the content an
   included, and **its attachments (Open, Save) and its links ("Open link example.com")**, so nothing in a message needs
   the pointer.
 - **Calendar:** sidebar and grid; in the grid the arrows move between days and events, Return opens an event's
-  popover (today each event is a button reached by Tab; that gives way to the arrows).
+  popover. Each event is a button the arrows reach, no longer a stop for Tab.
 - **Contacts:** sidebar, list, card; Up and Down pick a contact, Return or Tab goes into the card.
-- Tab keeps its own meaning inside the composer, forms and dialogs.
+- Tab keeps its own meaning inside the composer, forms, popovers and dialogs (and in any text field, Go To included).
+
+**Built on GNOME (2026-12-29).** One object, `Areas` (`linux/cera/src/areas.rs`), holds a window's areas and takes Tab
+and Shift+Tab in the capture phase; each area says whether it is in sight, whether the focus is in it and how it takes
+the focus. An area not in sight (the sidebar folded or hidden with F9, no message open) is skipped; with no other area
+in sight Tab stays where it is and never goes on to a header's button. From a header's button (reached by its key or
+the pointer) Tab goes to the area after the one last in. The focus ring is an accent outline of two pixels, shown on
+the list's selected row, the current message's head and the contact's card, and on an event or the grid's chosen time
+in Calendar; it shows whenever the keyboard moved the focus.
+
+- **In the message** the arrows scroll by a few lines and, at the end of the scroll, go on to the next or previous
+  message's head. Space and Shift+Space scroll a screen (Space no longer folds or unfolds a head: Return does).
+  The current message is the one whose head has the focus, or whose body does; reading moves it only when the view
+  really scrolled. Escape, or Shift+Tab, goes back to the list on the same row.
+- **Go To in the message** adds, after its actions and before the sender, a row per attachment ("Open invite.ics",
+  "Save invite.ics…") and per distinct web link of the message ("Open link example.com", its address as the second line;
+  the path too when several links share a site; at most ten). Each row says what Return does, and none needs a key,
+  a check or a modifier (the test below).
+- **In a time grid** (Day and Week) an arrow that brings the chosen time over an event stops on the event, which
+  Return opens; from an event Down goes to the time at its end, Up to half an hour before it, Left and Right to the same
+  time a day away (an event there, else the empty time). In an all-day row the arrows go to the day's other events,
+  past the last to the day's grid, and Up from the day's first time goes to its first all-day event. **In Month** Down
+  from a day goes through its events and then to the same day the next week, Up goes back through them to the day, and
+  Left and Right to the day before or after. This is Cera's reading of "the arrows move between days and events".
 
 ### What Go To is for, and its rules
 
