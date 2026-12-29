@@ -492,3 +492,48 @@ async fn a_run_tells_its_progress() {
     assert_eq!(*steps.lock().expect("held"), [(1, 4), (2, 4), (3, 4), (4, 4)]);
     assert_eq!(synced.line(), "26 events added");
 }
+
+/// A copy changed in Proton while a run is under way, after it planned and before the batch that would write over it,
+/// is a conflict as one found when planning (rule 2): each batch reads its series again from the store under the
+/// account's edit lock, held through its request, so the window's change is kept and nothing is sent for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_made_during_a_run_is_kept_and_becomes_a_conflict() {
+    let (fake, _core, account, events) = synced_account().await;
+    let texts: Vec<String> = (0..11).map(|n| single(n, 5 + n)).collect();
+    assert_eq!(sync(&account, &texts).await.made, 11);
+    // All eleven renamed on the system: two batches, the last series in order ("test-single-9") alone in the second.
+    let renamed: Vec<String> = texts.iter().map(|text| text.replace("SUMMARY:Test single", "SUMMARY:Test renamed")).collect();
+    let last = proton_uid(SOURCE, "test-single-9@lab");
+    let before = syncs(&fake).await.len();
+    let window = &account;
+    let edited = &events;
+    let mark = &last;
+    let synced = account
+        .sync_calendar_from_system(SOURCE, Ok(renamed.clone()), &BTreeSet::new(), GAP, move |done, _| {
+            if done != 1 {
+                return;
+            }
+            // Between the batches, the person renames that event in the window.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let id = edited.with_uid(mark)[0]["ID"].as_str().expect("an ID").to_owned();
+                    let mut fields = window.event(CALENDAR, &id).await.expect("the event");
+                    fields.title = "Test changed in the window".to_owned();
+                    window.update_event(CALENDAR, &id, &fields).await.expect("changed in the window");
+                });
+            });
+        })
+        .await
+        .expect("synced");
+    assert_eq!(synced.changed, 10, "{synced:?}");
+    assert_eq!(synced.conflicts.len(), 1, "{synced:?}");
+    assert_eq!(synced.conflicts[0].kind, ConflictKind::EditedInProton);
+    assert_eq!(synced.conflicts[0].words(), "Changed in Proton since it was copied");
+    assert_eq!(syncs(&fake).await.len(), before + 2, "the first batch and the window's change, nothing for the second batch");
+    let id = events.with_uid(&last)[0]["ID"].as_str().expect("an ID").to_owned();
+    assert_eq!(account.event(CALENDAR, &id).await.expect("the event").title, "Test changed in the window", "the window's change kept");
+    // The next run holds it too, until the person chooses.
+    let again = sync(&account, &renamed).await;
+    assert_eq!((again.conflicts.len(), again.unchanged), (1, 10), "{again:?}");
+    assert_eq!(syncs(&fake).await.len(), before + 2);
+}

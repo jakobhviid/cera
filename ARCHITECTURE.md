@@ -1629,7 +1629,12 @@ the backend's `Open`, `GetObjectList("#t")`, `Close`), never writing to it. `Ope
 - **Conflicts for the series.** A part whose `ModifyTime` moved is read (the store, else one `GET` of the event, as
   opening it would) and its key compared; a changed part, a part of the mark that the record lacks, or one Proton no
   longer has, holds the whole series as a `Conflict` naming its parts until the person takes the system's or
-  Proton's (`resolve_calendar_from_system`, which writes the record only; the next run acts).
+  Proton's (`resolve_calendar_from_system`, which writes the record only; the next run acts). A run plans once, then
+  sends for minutes, so each batch is checked again just before it goes: under the account's edit lock
+  (`OpenAccount::editing`, which the window's edits and the local DAV server's take), held through that batch's
+  request and never for the run, each of its series is read again from the store (`store::uid_rows_of`, by UID, no
+  request), and one changed since the run planned, in the window or by another app, is the same conflict, with
+  nothing sent for it.
 - **Backed up first, asked first.** Whatever part Proton has that is about to be put in place of or deleted is written
   first as one `.ics` (the export's writer, with its reminders) into `system-calendars/backups`, 0700 and 0600; a series
   that cannot be read whole is left as it is, and a backup that cannot be written stops every replacement and deletion.
@@ -1645,7 +1650,7 @@ the backend's `Open`, `GetObjectList("#t")`, `Close`), never writing to it. `Ope
 The tests are `tests/core/calendars_from_system.rs`, against a fake calendar that keeps its events: series before
 occurrences, an empty or unreadable calendar, one occurrence sent alone and a series whole, `EXDATE`s asking past
 five, changes in Proton to the series or one occurrence, deletions on either side, the split, what Proton cannot hold,
-the record lost, and the progress. What it costs Proton (`guard.rs`, `calendars_from_the_system_keep_to_their_budget`):
+the record lost, an edit made in the window during a run, and the progress. What it costs Proton (`guard.rs`, `calendars_from_the_system_keep_to_their_budget`):
 a first sync of 2,000 events (1,800 events, 200 weekly series, 100 of them with a changed occurrence) 211 requests, the
 calendar's keys and 210 batches, as the web app's import of them; an occurrence changed 1; a series' rule changed 2 (the
 series, then its changed occurrence); three events deleted 1; each again with nothing changed, nothing. Checked on the
@@ -1727,11 +1732,8 @@ as the reference; it has no GTK and nothing of one platform, so the Mac takes th
   retrying one costs nothing). For an event the check and the write are made under the account's edit lock
   (`OpenAccount::editing`), which the window's own edits take too (`update_event`, `delete_event`, `move_event`, the
   occurrence edits, an answer, a reply applied), so the window's edit and a client's cannot come between each other's
-  read and write. The sync of calendars from the system does not take it: it writes through the import's sender and
-  the edit path's `sync_answer`, not these edits, only to events with its own mark, and its run of up to thousands of
-  events, paced over minutes, would hold every edit of the window's that long; it plans from the store's
-  `ModifyTime`s, so an edit to one of its copies made during a run, in the window or by a client, can be put back by
-  that run as the system's. A change made on another device and not yet in the store can be overwritten, as it can from the
+  read and write. The sync of calendars from the system takes it for each of its requests, never for a run, and
+  reads each batch's series again first ("Calendars in from the system"). A change made on another device and not yet in the store can be overwritten, as it can from the
   window, which edits what the store shows; the event loop keeps the store fresh, so the time in which it can happen is short. Reading the
   event fresh first would cost a request more than the window's edit, which a DAV client's edit, the person's own made
   in another app, may not. A card is checked against the store first too, then again after Contacts' own fresh read,

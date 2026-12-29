@@ -1044,6 +1044,29 @@ pub(crate) async fn uid_rows(tether: &mut Tether, calendar_id: &str, prefix: &st
         .collect())
 }
 
+/// The events kept for `calendar_id` whose UID is `uid`, by the index alone: one batch's check in the calendars from
+/// the system (`calendar::from_system`), where [`uid_rows`] would read the whole calendar.
+pub(crate) async fn uid_rows_of(tether: &mut Tether, calendar_id: &str, uid: &str) -> Result<Vec<UidRow>, MailError> {
+    tables(tether).await?;
+    let owned = uid.to_owned();
+    tether
+        .do_query(
+            "SELECT e.event_id, e.modified, e.raw FROM cera_calendar_events e JOIN cera_calendar_uids u \
+             ON u.calendar_id = e.calendar_id AND u.event_id = e.event_id WHERE e.calendar_id = ? AND u.uid = ?",
+            params(vec![Box::new(calendar_id.to_owned()), Box::new(uid.to_owned())]),
+            move |mut rows| {
+                let mut found = Vec::new();
+                while let Ok(Some(row)) = rows.next() {
+                    let (Ok(id), Ok(modified)) = (row.get::<_, String>(0), row.get::<_, i64>(1)) else { continue };
+                    found.push(UidRow { id, uid: owned.clone(), modified, raw: row.get::<_, Option<String>>(2).ok().flatten() });
+                }
+                found
+            },
+        )
+        .await
+        .map_err(sdk)
+}
+
 /// Every event kept for `calendar_id`, its text unread, in the order of their IDs.
 pub(crate) async fn kept_rows(tether: &mut Tether, calendar_id: &str) -> Result<Vec<KeptRow>, MailError> {
     tables(tether).await?;

@@ -1050,7 +1050,9 @@ impl OpenAccount {
 
         let mut done = 0;
         let mut state: HashMap<String, SeriesPlan> = plans.into_iter().map(|plan| (plan.kept.series.clone(), plan)).collect();
-        let mut sender = Sender { account: self, calendar_id: &calendar_id, bootstrap: &opened.bootstrap, pause: gap, progress: &ImportProgress::default() };
+        let mut opened = Some(opened);
+        let mut pause = gap;
+        let import = ImportProgress::default();
         // The series first, then their changed occurrences, as the import sends them.
         for masters_only in [true, false] {
             let mut writes: Vec<Write> = Vec::new();
@@ -1064,6 +1066,17 @@ impl OpenAccount {
             }
             writes.sort_by(|a, b| (&a.series, &a.part.part).cmp(&(&b.series, &b.part.part)));
             for chunk in writes.chunks(AT_ONCE) {
+                // Each batch under the account's edit lock, held through its request, never for the run.
+                let held = self.edit_lock().lock().await;
+                self.held_back(&pgp, &calendar_id, source, chunk.iter().map(|write| write.series.as_str()), &mut state, &mut opened, &floating, &mut synced).await;
+                let chunk: Vec<&Write> = chunk.iter().filter(|write| state.contains_key(&write.series)).collect();
+                if chunk.is_empty() {
+                    drop(held);
+                    done += 1;
+                    progress(done, total);
+                    continue;
+                }
+                let Some(keys) = opened.as_ref() else { return Ok(synced) };
                 let events: Vec<(Ready, Value)> = chunk
                     .iter()
                     .enumerate()
@@ -1071,7 +1084,10 @@ impl OpenAccount {
                     .collect();
                 synced.asked += 1;
                 let mut failed = Vec::new();
-                let answers = match sender.send(&pgp, &opened.keys, events, &mut failed).await {
+                let mut sender = Sender { account: self, calendar_id: &calendar_id, bootstrap: &keys.bootstrap, pause, progress: &import };
+                let sent = sender.send(&pgp, &keys.keys, events, &mut failed).await;
+                pause = sender.pause;
+                let answers = match sent {
                     Ok(answers) => answers,
                     Err(error) => {
                         synced.stopped = Some(Stop::Proton(crate::contacts::why_stopped(&error)));
@@ -1111,6 +1127,7 @@ impl OpenAccount {
                     let refused = plan.kept.refused.is_some();
                     plan.writes.retain(|each| each.part != write.part.part || refused);
                 }
+                drop(held);
                 self.note_touched(source, &mut state, &touched, &mut synced).await?;
                 done += 1;
                 progress(done, total);
@@ -1123,9 +1140,19 @@ impl OpenAccount {
             if synced.asked > 0 {
                 tokio::time::sleep(gap).await;
             }
+            let held = self.edit_lock().lock().await;
+            self.held_back(&pgp, &calendar_id, source, chunk.iter().map(|(series, _)| series.as_str()), &mut state, &mut opened, &floating, &mut synced).await;
+            let chunk: Vec<&(String, PartKept)> = chunk.iter().filter(|(series, _)| state.contains_key(series)).collect();
+            if chunk.is_empty() {
+                drop(held);
+                done += 1;
+                progress(done, total);
+                continue;
+            }
+            let Some(keys) = opened.as_ref() else { return Ok(synced) };
             let items: Vec<Value> = chunk.iter().map(|(_, part)| json!({ "ID": part.id, "DeletionReason": 0 })).collect();
             synced.asked += 1;
-            let answer = match self.sync_answer(&calendar_id, &opened.bootstrap, items).await {
+            let answer = match self.sync_answer(&calendar_id, &keys.bootstrap, items).await {
                 Ok(answer) => answer,
                 Err(error) => {
                     synced.stopped = Some(Stop::Proton(crate::contacts::why_stopped(&error)));
@@ -1153,6 +1180,7 @@ impl OpenAccount {
                     plan.writes.clear();
                 }
             }
+            drop(held);
             self.note_touched(source, &mut state, &touched, &mut synced).await?;
             done += 1;
             progress(done, total);
@@ -1171,6 +1199,97 @@ impl OpenAccount {
     }
 
     /// Notes the series `touched` as their parts now are, counting each the first time it is finished.
+    /// The series of a batch about to go, `series`, read again from the store (no request unless one changed and the
+    /// store has it by its times alone): one whose copy in Proton changed since the run planned, in the window or by
+    /// another app, is a conflict as one found when planning (rule 2), taken out of `state` with nothing sent for it;
+    /// one that cannot be read is left as it is (rule 12). Called under the account's edit lock, held through the
+    /// batch's request, so no edit comes between this and the write.
+    #[allow(clippy::too_many_arguments)]
+    async fn held_back<'a, P: PGPProviderSync>(
+        &self,
+        pgp: &P,
+        calendar_id: &str,
+        source: &str,
+        series: impl Iterator<Item = &'a str>,
+        state: &mut HashMap<String, SeriesPlan>,
+        opened: &mut Option<Opened<P>>,
+        floating: &TimeZone,
+        synced: &mut Synced,
+    ) {
+        let series: BTreeSet<String> = series.map(str::to_owned).collect();
+        for series in series {
+            let Some(plan) = state.get_mut(&series) else { continue };
+            match self.as_planned(pgp, calendar_id, source, plan, opened, floating, synced).await {
+                Ok(None) => {}
+                Ok(Some(conflict)) => {
+                    synced.conflicts.push(conflict);
+                    state.remove(&series);
+                }
+                Err(why) => {
+                    synced.skipped.push((plan.kept.name.clone(), why));
+                    state.remove(&series);
+                }
+            }
+        }
+    }
+
+    /// Whether `plan`'s copy in Proton is as the run planned from, by the store: `None` when it is (its parts' times
+    /// brought up to date when only those moved), else the conflict it is now.
+    #[allow(clippy::too_many_arguments)]
+    async fn as_planned<P: PGPProviderSync>(
+        &self,
+        pgp: &P,
+        calendar_id: &str,
+        source: &str,
+        plan: &mut SeriesPlan,
+        opened: &mut Option<Opened<P>>,
+        floating: &TimeZone,
+        synced: &mut Synced,
+    ) -> Result<Option<Conflict>, String>
+    {
+        let mut tether = self.context().user_stash().connection();
+        let uid = proton_uid(source, &plan.kept.series);
+        let mut rows = store::uid_rows_of(&mut tether, calendar_id, &uid).await.map_err(|error| error.to_string())?;
+        for part in &plan.kept.parts {
+            if rows.iter().any(|row| row.id == part.id) {
+                continue;
+            }
+            // Kept before the store indexed UIDs.
+            if let Some(raw) = store::kept_event(&mut tether, calendar_id, &part.id).await.map_err(|error| error.to_string())? {
+                let modified = raw["ModifyTime"].as_i64().unwrap_or(-1);
+                rows.push(store::UidRow { id: part.id.clone(), uid: uid.clone(), modified, raw: Some(raw.to_string()) });
+            }
+        }
+        if quiet(&plan.kept, &rows) {
+            return Ok(None);
+        }
+        let whole = store::whole_state(&mut tether, calendar_id).await.map_err(|error| error.to_string())?.is_some_and(|state| state.whole);
+        let now = self.proton_now(pgp, calendar_id, &plan.kept, &rows, whole, opened, floating, synced).await?;
+        if now.changed.is_empty() {
+            plan.kept.parts = now.parts;
+            return Ok(None);
+        }
+        let kind = if plan.whole {
+            ConflictKind::DeletedInSystem
+        } else if now.all_gone {
+            ConflictKind::DeletedInProton
+        } else {
+            ConflictKind::EditedInProton
+        };
+        let repeats = plan.kept.parts.iter().any(|part| !part.part.is_empty())
+            || plan.writes.iter().any(|write| write.ready.event.rrule.is_some())
+            || rows.iter().any(|row| row.raw.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()).is_some_and(|raw| raw["RRule"].is_string()));
+        Ok(Some(Conflict {
+            series: plan.kept.series.clone(),
+            name: plan.kept.name.clone(),
+            kind,
+            parts: now.changed.iter().map(|part| part_words(part, floating)).collect(),
+            system_key: plan.system_key.clone(),
+            proton: now.parts,
+            repeats,
+        }))
+    }
+
     async fn note_touched(&self, source: &str, state: &mut HashMap<String, SeriesPlan>, touched: &BTreeSet<String>, synced: &mut Synced) -> Result<(), MailError> {
         let mut kept = Vec::new();
         let mut gone = Vec::new();
