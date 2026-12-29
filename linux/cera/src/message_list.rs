@@ -110,6 +110,7 @@ impl MessageList {
         chosen: impl Fn(&[FeedRow]) + 'static,
     ) -> Self {
         let store = gio::ListStore::new::<RowObject>();
+        redraw_on_card_names(&store);
         let names = Rc::new(names);
         let late_names = Rc::clone(&names);
         let accounts = Rc::new(places.iter().map(|(account, _)| Arc::clone(account)).collect::<Vec<_>>());
@@ -1084,6 +1085,21 @@ fn apply(store: &gio::ListStore, taken: Taken) {
     debug_assert_eq!(store.n_items() as usize, taken.count, "the list follows the feed");
 }
 
+/// Draws the rows again when the cards' names change (a card renamed, added or deleted: `crate::card_names`), from
+/// memory, asking the store and Proton nothing. Only the rows bound to the list's widgets hear it and draw.
+fn redraw_on_card_names(store: &gio::ListStore) {
+    let weak = store.downgrade();
+    crate::card_names::connect(move |_| {
+        let Some(store) = weak.upgrade() else { return false };
+        for at in 0..store.n_items() {
+            if let Some(object) = store.item(at).and_downcast::<RowObject>() {
+                object.emit_by_name::<()>("changed", &[]);
+            }
+        }
+        true
+    });
+}
+
 /// The row: the picture, the sender and the time on one line, the subject under them (`crate::list_row`); unread rows
 /// have the sender and the time in bold.
 fn factory(
@@ -1273,8 +1289,40 @@ mod tests {
                 draft: false,
                 recipients: Vec::new(),
                 labels: Vec::new(),
+                senders: Vec::new(),
+                addressees: Vec::new(),
             },
         }
+    }
+
+    /// A card renamed, added or deleted tells every row of the list to draw again (only those bound to widgets draw),
+    /// asking nothing; a list gone hears no more. Timed over a few thousand rows.
+    #[test]
+    fn the_rows_draw_again_when_the_cards_names_change() {
+        crate::gtk_test::run("the_rows_draw_again_when_the_cards_names_change", || {
+            let store = gio::ListStore::new::<RowObject>();
+            redraw_on_card_names(&store);
+            let drawn = Rc::new(std::cell::Cell::new(0_usize));
+            for at in 0..3000 {
+                let object = RowObject::new(row(at, "s"));
+                let drawn = Rc::clone(&drawn);
+                object.connect_local("changed", false, move |_| {
+                    drawn.set(drawn.get() + 1);
+                    None
+                });
+                store.append(&object);
+            }
+            let began = std::time::Instant::now();
+            crate::card_names::set_for_test(cera_core::card_names::CardNames::of([(
+                "u".to_owned(),
+                vec![cera_core::contacts::ContactRow { id: 1, name: "Anna".into(), emails: vec!["a@example.org".into()] }],
+            )]));
+            eprintln!("card names: 3,000 rows told to draw again in {:?}", began.elapsed());
+            assert_eq!(drawn.get(), 3000);
+            drop(store);
+            crate::card_names::set_for_test(cera_core::card_names::CardNames::default());
+            assert_eq!(drawn.get(), 3000, "a list gone is told nothing");
+        });
     }
 
     fn subjects(store: &gio::ListStore) -> Vec<String> {

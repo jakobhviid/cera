@@ -36,6 +36,8 @@ fn row(id: u64) -> FeedRow {
             draft: false,
             recipients: Vec::new(),
             labels: Vec::new(),
+            senders: Vec::new(),
+            addressees: Vec::new(),
         },
     }
 }

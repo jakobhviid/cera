@@ -226,9 +226,13 @@ fn facts_of(found: &Found) -> EventFacts {
 /// The people on `found`: its organiser and attendees, each opening their actions in place.
 fn people_of(found: &Found) -> Vec<Row> {
     let occurrence = &found.item.occurrence;
-    let organiser = occurrence.organizer.as_ref().map(|person| (person.name.as_deref().unwrap_or_default(), person.email.as_str()));
-    let attendees: Vec<(&str, &str)> =
-        occurrence.attendees.iter().map(|attendee| (attendee.person.name.as_deref().unwrap_or_default(), attendee.person.email.as_str())).collect();
+    // Each by the card's name where their address is on one (`cera_core::card_names`), else as the event names them.
+    let names = crate::card_names::get();
+    let named = |person: &cera_core::invitations::Person| (names.name(Some(&found.user_id), person.name.as_deref().unwrap_or_default(), &person.email), person.email.clone());
+    let organiser = occurrence.organizer.as_ref().map(named);
+    let attendees: Vec<(String, String)> = occurrence.attendees.iter().map(|attendee| named(&attendee.person)).collect();
+    let organiser = organiser.as_ref().map(|(name, email)| (name.as_str(), email.as_str()));
+    let attendees: Vec<(&str, &str)> = attendees.iter().map(|(name, email)| (name.as_str(), email.as_str())).collect();
     // The organiser of an event the person was not invited to is the person; the account's primary address is left
     // out of the attendees.
     let organiser = organiser.filter(|_| occurrence.invited.is_some());

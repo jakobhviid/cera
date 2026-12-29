@@ -160,7 +160,9 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
     if let Some(place) = invitation.location.as_deref().filter(|place| !place.trim().is_empty()) {
         inner.append(&dim(place));
     }
-    let organizer = invitation.organizer.name.clone().unwrap_or_else(|| invitation.organizer.email.clone());
+    // By the card's name where the organiser's address is on one (`cera_core::card_names`).
+    let organizer = crate::card_names::get().name(Some(&account.user_id), invitation.organizer.name.as_deref().unwrap_or_default(), &invitation.organizer.email);
+    let organizer = if organizer.is_empty() { invitation.organizer.email.clone() } else { organizer };
     let count = invitation.attendees.len();
     let invited = if count == 1 { "1 attendee".to_owned() } else { format!("{count} attendees") };
     inner.append(&dim(&format!("Organised by {organizer} · {invited}")));

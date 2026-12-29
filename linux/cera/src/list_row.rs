@@ -372,15 +372,19 @@ pub fn mark_style() -> String {
 pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Option<&Arc<OpenAccount>>, recipients: bool) {
     let Some(parts) = RowParts::of(child) else { return };
     let row = &feed.row;
-    // The name, as Proton's apps show it, with the address beside it for the pointer; the address alone when the
-    // message names no one.
+    // The name, a card's where the person's address is on one (`cera_core::card_names`), else the one the message
+    // gives, with the address beside it for the pointer; the address alone when the message names no one.
+    let names = crate::card_names::get();
+    let user_id = account.map(|account| account.user_id.as_str());
     if recipients {
-        parts.from.set_label(if row.to.is_empty() { "(No Recipients)" } else { &row.to });
+        let to = names.recipients(user_id, row);
+        parts.from.set_label(if to.is_empty() { "(No Recipients)" } else { &to });
         parts.from.set_tooltip_text(None);
     } else {
-        let from = [row.from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
+        let from_name = names.senders(user_id, row);
+        let from = [from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty());
         parts.from.set_label(from.unwrap_or("(No Sender)"));
-        parts.from.set_tooltip_text((!row.from_name.is_empty()).then_some(row.from.as_str()));
+        parts.from.set_tooltip_text((!from_name.is_empty()).then_some(row.from.as_str()));
     }
     // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture
     // where the rules allow one (none for recipients, whose mail this is not).
@@ -466,8 +470,70 @@ mod tests {
                 draft: false,
                 recipients: Vec::new(),
                 labels: Vec::new(),
+                senders: Vec::new(),
+                addressees: Vec::new(),
             },
         }
+    }
+
+    /// A sender or recipient whose address is on a card is named by it, a card renamed names them anew, and with no card
+    /// the name the message gives stays; the address is the tooltip whenever a name shows. Filling a row with the names
+    /// in memory is timed over a few thousand rows, as a list scrolled through draws them.
+    #[test]
+    fn a_row_names_people_by_their_cards() {
+        crate::gtk_test::run("a_row_names_people_by_their_cards", || {
+            use cera_core::card_names::CardNames;
+            use cera_core::contacts::ContactRow;
+            use cera_core::mail::MessagePerson;
+            let card = |name: &str| ContactRow { id: 1, name: name.to_owned(), emails: vec!["Sender@Example.org".to_owned()] };
+            let mut feed = sample("Jane D.", "Hello", false);
+            feed.row.conversation = false;
+            feed.row.senders = vec![MessagePerson { name: "Jane D.".into(), address: "sender@example.org".into() }];
+            feed.row.to = "Bob".into();
+            feed.row.addressees = vec![MessagePerson { name: "Bob".into(), address: "sender@example.org".into() }];
+            let row = new(Density::Comfortable);
+            let parts = RowParts::of(row.upcast_ref()).expect("the row's parts");
+            let shown = |recipients: bool| {
+                fill(row.upcast_ref(), &feed, None, None, recipients);
+                (parts.from.label().to_string(), parts.from.tooltip_text().map(|text| text.to_string()))
+            };
+            crate::card_names::set_for_test(CardNames::default());
+            assert_eq!(shown(false), ("Jane D.".to_owned(), Some("sender@example.org".to_owned())));
+            crate::card_names::set_for_test(CardNames::of([("u".to_owned(), vec![card("Prof. Jane Doe, PhD")])]));
+            assert_eq!(shown(false), ("Prof. Jane Doe, PhD".to_owned(), Some("sender@example.org".to_owned())));
+            assert_eq!(shown(true).0, "Prof. Jane Doe, PhD");
+            // Initials leave the title and the degree out.
+            assert_eq!(cera_core::initials::initials(&parts.from.label()), "JD");
+            crate::card_names::set_for_test(CardNames::of([("u".to_owned(), vec![card("Jane Lind")])]));
+            assert_eq!(shown(false).0, "Jane Lind");
+
+            // The cost: 3,000 rows filled with 2,000 cards in memory, against the same with none.
+            let cards: Vec<ContactRow> =
+                (0..2000).map(|at| ContactRow { id: at, name: format!("Person {at}"), emails: vec![format!("p{at}@example.org")] }).collect();
+            let rows: Vec<FeedRow> = (0..3000)
+                .map(|at| {
+                    let mut one = feed.clone();
+                    one.row.from = format!("p{at}@example.org");
+                    one.row.senders = vec![MessagePerson { name: format!("Given {at}"), address: one.row.from.clone() }];
+                    one
+                })
+                .collect();
+            let time = |names: CardNames| {
+                crate::card_names::set_for_test(names);
+                let began = std::time::Instant::now();
+                for one in &rows {
+                    fill(row.upcast_ref(), one, None, None, false);
+                }
+                began.elapsed()
+            };
+            let without = time(CardNames::default());
+            let began = std::time::Instant::now();
+            let names = CardNames::of([("u".to_owned(), cards)]);
+            let made = began.elapsed();
+            let with = time(names);
+            eprintln!("card names: 2,000 cards held in {made:?}; 3,000 rows filled in {with:?} with them, {without:?} without");
+            crate::card_names::set_for_test(CardNames::default());
+        });
     }
 
     /// The height a row takes at `width` (the list's inner width): its measure, as the list gives it.

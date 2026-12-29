@@ -768,6 +768,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         })
         .collect();
     let attendees = crate::composer::recipients::Recipients::attendees("Attendees", &known);
+    attendees.set_account(&item.user_id);
     attendees.set_suggestions(Rc::new(suggestions));
     if making {
         for invitee in &fields.attendees {

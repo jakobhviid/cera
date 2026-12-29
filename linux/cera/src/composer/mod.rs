@@ -960,6 +960,7 @@ impl Composer {
         let draft = Arc::clone(&held.draft);
         let accounts: Vec<Arc<OpenAccount>> = self.accounts.iter().map(|(_, open)| Arc::clone(open)).collect();
         let account = Arc::clone(&held.open);
+        self.writes_from(&account);
         self.read_bookings(Arc::clone(&account));
         self.held.replace(Some(held));
         let weak = Rc::downgrade(self);
@@ -2843,6 +2844,13 @@ impl Composer {
         }
     }
 
+    /// The recipients' tokens are named by the cards of `open`'s contacts first (`cera_core::card_names`).
+    fn writes_from(&self, open: &OpenAccount) {
+        for field in [&self.to, &self.cc, &self.bcc] {
+            field.set_account(&open.user_id);
+        }
+    }
+
     /// The account's booking pages, for the menu: kept by the core, so none is asked for on a free plan.
     fn read_bookings(self: &Rc<Self>, open: Arc<OpenAccount>) {
         let weak = Rc::downgrade(self);
@@ -2972,6 +2980,7 @@ impl Composer {
                 let Some(this) = weak.upgrade() else { return };
                 match moved {
                     Ok((open, moved, body)) => {
+                        this.writes_from(&open);
                         this.read_bookings(Arc::clone(&open));
                         this.held.replace(Some(Held { account, open, draft: Arc::new(moved), began_here: began_here || saved }));
                         this.draft_id.set(None);

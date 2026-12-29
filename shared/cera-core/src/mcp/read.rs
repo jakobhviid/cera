@@ -724,6 +724,8 @@ mod tests {
             draft: false,
             recipients: Vec::new(),
             labels: Vec::new(),
+            senders: Vec::new(),
+            addressees: Vec::new(),
         };
         let words = words_of(&row);
         assert!(every_term_begins_a_word(&terms_of("budg anna"), &words));

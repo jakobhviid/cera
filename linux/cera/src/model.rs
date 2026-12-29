@@ -156,6 +156,8 @@ impl Model {
     /// Tells the labels which accounts there are (`account_names::tint_of_label`).
     fn know(&self) {
         crate::account_names::know(self.accounts.borrow().iter().map(|kept| kept.account.clone()).collect());
+        // The cards' names that name people in every window, followed in the accounts open now.
+        crate::card_names::watch(self.open_accounts().into_iter().map(|(_, open)| open).collect());
     }
 
     /// The windows draw the accounts' labels again (an account named or tinted).

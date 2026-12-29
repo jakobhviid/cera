@@ -496,7 +496,8 @@ impl SearchField {
         let accounts: Vec<(String, String)> =
             targets.accounts.iter().map(|target| (target.user_id.clone(), target.label.clone())).collect();
         let places: Vec<cera_core::places::Places> = targets.accounts.iter().map(|target| target.places.clone()).collect();
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &places, scope: &targets.scope };
+        let names = crate::card_names::get();
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &places, scope: &targets.scope, names: &names };
         let mut suggested = finding::suggestions(query, &sources, &Zoned::now());
         // Every message shown so far was found on this computer: the store's, then the content index's.
         let mut merged = Merged::default();
@@ -517,7 +518,7 @@ impl SearchField {
             }
         }
         let (shown, picks): (Vec<Shown>, Vec<Pick>) =
-            suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick, &merged), pick)).unzip();
+            suggested.rows.iter().cloned().map(|(row, pick)| (dated(row, &pick, &merged, &accounts), pick)).unzip();
         inner.merged.replace(merged);
         inner.list.set(shown);
         inner.picks.replace(picks);
@@ -570,7 +571,8 @@ impl SearchField {
         let fresh: Vec<Found> = added.new.iter().map(|&hit| merged.hits()[hit].found.clone()).collect();
         let name = (targets.accounts.len() > 1).then(|| targets.accounts.get(at).map(|target| target.label.as_str())).flatten();
         let late = inner.suggested.borrow_mut().append(at, &fresh, name);
-        let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick, &merged), pick)).unzip();
+        let accounts: Vec<(String, String)> = targets.accounts.iter().map(|target| (target.user_id.clone(), target.label.clone())).collect();
+        let (shown, picks): (Vec<Shown>, Vec<Pick>) = late.into_iter().map(|(row, pick)| (dated(row, &pick, &merged, &accounts), pick)).unzip();
         inner.list.append(shown);
         inner.picks.borrow_mut().extend(picks);
     }
@@ -713,15 +715,18 @@ fn same_message(a: &Found, b: &Found) -> bool {
 }
 
 /// A suggestion as shown: a message's second line gains its time, as the list shows it, and its tooltip where it was
-/// found (`merged`).
-fn dated(mut row: cera_core::goto::Row, pick: &Pick, merged: &Merged) -> Shown {
+/// found (`merged`). `accounts` are the accounts searched (user ID and label), by their places in the picks.
+fn dated(mut row: cera_core::goto::Row, pick: &Pick, merged: &Merged, accounts: &[(String, String)]) -> Shown {
     let message = match pick {
-        Pick::Message { row: message, .. } | Pick::Remote { row: message, .. } => Some(message),
+        Pick::Message { row: message, account } | Pick::Remote { row: message, account, .. } => Some((message, *account)),
         _ => None,
     };
-    // After who sent it, before whose account it is: the account's name may be long and is cut first.
-    if let (Some(message), Some(detail)) = (message, row.detail.as_mut()) {
-        let sender = if message.from_name.is_empty() { &message.from } else { &message.from_name };
+    // After who sent it (named as the core's row names them, by a card's name first), before whose account it is: the
+    // account's name may be long and is cut first.
+    if let (Some((message, account)), Some(detail)) = (message, row.detail.as_mut()) {
+        let user_id = accounts.get(account).map(|(user_id, _)| user_id.as_str());
+        let sender = crate::card_names::get().senders(user_id, message);
+        let sender = if sender.is_empty() { &message.from } else { &sender };
         let time = crate::message_list::when(message.time);
         *detail = match detail.strip_prefix(sender.as_str()) {
             Some(rest) => format!("{sender} · {time}{rest}"),

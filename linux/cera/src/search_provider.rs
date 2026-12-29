@@ -185,12 +185,13 @@ pub(crate) fn with_items(then: impl FnOnce(Rc<Vec<Item>>) + 'static) {
     let Some(model) = model else { return then(Rc::new(Vec::new())) };
     let accounts = model.open_accounts();
     let shown = cera_linux::paths::paths().map(|paths| Shown::load(&paths.data.join(cera_core::calendar::shown::FILE))).unwrap_or_default();
+    let names = crate::card_names::get();
     tasks::run(
         async move {
             let (zone, now) = (jiff::tz::TimeZone::system(), jiff::Timestamp::now());
             let mut items = Vec::new();
             for (_, open) in accounts {
-                match open.desktop_items(&shown, &zone, now).await {
+                match open.desktop_items(&shown, &zone, now, &names).await {
                     Ok(found) => items.extend(found),
                     Err(error) => tracing::info!(%error, "an account's rows for the desktop's search could not be read"),
                 }

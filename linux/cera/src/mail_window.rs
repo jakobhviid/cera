@@ -898,11 +898,15 @@ impl MailWindow {
             near.extend(view.thing_rows());
         }
         // A conversation's row names everyone in it ("John Smith, Jane Doe"): its sender is the address the row has,
-        // named as the people known name it.
-        if let [one] = rows.as_slice()
-            && let Some(sender) = cera_core::one_list::sender_row(&one_list::name_of(&one.row.from_name, &one.row.from), &one.row.from)
-        {
-            near.push(sender);
+        // named by its card where the address is on one (`cera_core::card_names`), else as the message or the people
+        // known name it.
+        if let [one] = rows.as_slice() {
+            let user_id = self.with_list(|list| list.places().get(one.account).map(|(open, _)| open.user_id.clone())).flatten();
+            let given = one.row.senders.first().map_or_else(|| one_list::name_of(&one.row.from_name, &one.row.from), |sender| sender.name.clone());
+            let name = crate::card_names::get().name(user_id.as_deref(), &given, &one.row.from);
+            if let Some(sender) = cera_core::one_list::sender_row(&name, &one.row.from) {
+                near.push(sender);
+            }
         }
         parts.in_view = cera_core::one_list::in_view(near, None);
         parts.verbs = move_rows(&moves, Platform::Linux, &pickers::account_names(self));

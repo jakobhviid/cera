@@ -291,6 +291,8 @@ fn show(user_id: &str, news: Told) {
                         if reading(user_id, id, thread) {
                             continue;
                         }
+                        // By the card's name where the sender's address is on one (`cera_core::card_names`).
+                        let from_name = crate::card_names::get().name(Some(user_id), &from_name, &from);
                         let sender = if from_name.is_empty() { from } else { from_name };
                         let notice = gio::Notification::new(&sender);
                         let subject = if subject.trim().is_empty() { "(No Subject)" } else { subject.trim() };
@@ -344,7 +346,7 @@ fn show(user_id: &str, news: Told) {
             for change in changes.invitations {
                 match change {
                     InvitationChange::Post(waiting) => {
-                        let notice = gio::Notification::new(&invitation_title(&waiting));
+                        let notice = gio::Notification::new(&invitation_title(&waiting, &crate::card_names::get(), user_id));
                         notice.set_body(Some(&with_account(&when_words(&waiting))));
                         for (answer, words) in crate::calendar::answers::ANSWERS {
                             let target = (user_id.to_owned(), waiting.calendar_id.clone(), waiting.event_id.clone(), answer_key(answer).to_owned(), waiting.title.clone());

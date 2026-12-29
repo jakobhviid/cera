@@ -20,6 +20,7 @@ pub mod backgrounds;
 pub mod bodies;
 pub mod booking;
 pub mod calendar;
+pub mod card_names;
 pub mod calendar_commands;
 pub mod calendar_zoom;
 pub mod contacts_commands;

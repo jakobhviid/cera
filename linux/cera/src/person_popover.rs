@@ -81,7 +81,9 @@ pub fn button_in(
     child: &impl IsA<gtk::Widget>,
 ) -> gtk::Button {
     let button = gtk::Button::builder().child(child).css_classes(["flat", "person"]).valign(gtk::Align::Center).build();
-    let who = if name.trim().is_empty() || name == address { address.to_owned() } else { format!("{name}, {address}") };
+    // By the card's name where the address is on one (`cera_core::card_names`).
+    let shown = crate::card_names::get().name(user_id, name, address);
+    let who = if shown.is_empty() || shown == address { address.to_owned() } else { format!("{shown}, {address}") };
     button.set_tooltip_text(Some(&format!("Actions for {who}")));
     button.update_property(&[gtk::accessible::Property::Label(&format!("Actions for {who}"))]);
     let person = Rc::new(Person {
@@ -210,12 +212,25 @@ fn facts(address: &str, in_contacts: bool) -> PersonFacts {
     PersonFacts { has_address: true, in_contacts, events: crate::calendar::goto::count_with(address) }
 }
 
+/// What the popover says of the name a message or an event gave, under the card's name.
+fn given_words(given: &str) -> String {
+    format!("Named \u{201c}{given}\u{201d} here")
+}
+
 fn popover(person: &Person, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
     let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(6).margin_end(6).margin_bottom(6).build();
+    // The card's name where the address is on one, with the name the message or the event gave under it when it
+    // differs (DESIGN.md, "A person's name"); else the name given, or the address.
+    let names = crate::card_names::get();
+    let user_id = person.user_id.as_deref();
     let (name, address) = (person.name.as_str(), person.address.as_str());
-    let shown = if name.trim().is_empty() { address } else { name };
+    let named = names.name(user_id, name, address);
+    let shown = if named.is_empty() { address } else { named.as_str() };
     head.append(&gtk::Label::builder().label(shown).xalign(0.0).css_classes(["heading"]).selectable(false).build());
+    if let Some(given) = names.given_aside(user_id, name, address) {
+        head.append(&gtk::Label::builder().label(given_words(&given)).xalign(0.0).css_classes(["dimmed", "caption"]).build());
+    }
     if shown != address {
         head.append(&gtk::Label::builder().label(address).xalign(0.0).css_classes(["dimmed"]).build());
     }
@@ -325,6 +340,33 @@ mod tests {
             named.account_name = Some("Work".to_owned());
             assert_eq!(labels(&popover(&named, true, |_| {})), ["Anna Berg", "anna@example.com", "Work"]);
             assert_eq!(labels(&popover(&person("", "anna@example.com"), false, |_| {})), ["anna@example.com"]);
+        });
+    }
+
+    /// A person whose address is on a card is named by it, the name given said under it when it differs; renamed,
+    /// the next opening says the new name.
+    #[test]
+    fn the_head_names_a_contact_by_the_card() {
+        crate::gtk_test::run("the_head_names_a_contact_by_the_card", || {
+            let labels = |popover: &gtk::Popover| {
+                let content = popover.child().and_downcast::<gtk::Box>().expect("the popover's column");
+                let head = content.first_child().expect("the head");
+                let mut said = Vec::new();
+                let mut child = head.first_child();
+                while let Some(label) = child {
+                    said.push(label.downcast_ref::<gtk::Label>().expect("a label").label().to_string());
+                    child = label.next_sibling();
+                }
+                said
+            };
+            let card = |name: &str| cera_core::contacts::ContactRow { id: 1, name: name.to_owned(), emails: vec!["Anna@Example.com".to_owned()] };
+            crate::card_names::set_for_test(cera_core::card_names::CardNames::of([("u".to_owned(), vec![card("Dr. Anna Berg, PhD")])]));
+            assert_eq!(labels(&popover(&person("Anna B.", "anna@example.com"), true, |_| {})), ["Dr. Anna Berg, PhD", "Named \u{201c}Anna B.\u{201d} here", "anna@example.com"]);
+            // The name given is the card's: nothing to say aside.
+            assert_eq!(labels(&popover(&person("dr. anna berg, phd", "anna@example.com"), true, |_| {})), ["Dr. Anna Berg, PhD", "anna@example.com"]);
+            crate::card_names::set_for_test(cera_core::card_names::CardNames::of([("u".to_owned(), vec![card("Anna Lind")])]));
+            assert_eq!(labels(&popover(&person("", "anna@example.com"), true, |_| {})), ["Anna Lind", "anna@example.com"]);
+            crate::card_names::set_for_test(cera_core::card_names::CardNames::default());
         });
     }
 

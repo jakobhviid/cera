@@ -9,6 +9,7 @@ mod avatars;
 mod background;
 mod body_view;
 mod calendar;
+mod card_names;
 mod clock;
 mod composer;
 mod contacts;

@@ -214,7 +214,7 @@ async fn the_suggestions_find_mail_already_on_this_computer() {
     assert!(gathered.people.iter().any(|(name, address)| name == "Anna Berg" && address == "anna@example.org"));
     let accounts = [(account.user_id.clone(), "Jane".to_owned())];
     let scope = Scope::Place { key: "inbox".into(), title: "Inbox".into() };
-    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, places: &[], scope: &scope };
+    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, places: &[], scope: &scope, names: &std::sync::Arc::default() };
     let suggested = finding::suggestions(&Query::new("anna"), &sources, &Zoned::now());
     let titles: Vec<&str> = suggested.rows.iter().map(|(row, _)| row.title.as_str()).collect();
     assert_eq!(titles, ["Search Mail for “anna”", "From: Anna Berg", "To: Anna Berg", "Subject: anna", "Budget for 2027"]);

@@ -717,7 +717,9 @@ async fn find(which: &str, words: &str, proton: bool) -> Result<(), String> {
         println!("  {name} <{address}>");
     }
     let accounts = [(account.user_id.clone(), which.to_owned())];
-    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, places: &[], scope: &Scope::All };
+    // The senders by their cards' names, from the store (no request).
+    let names = std::sync::Arc::new(cera_core::card_names::CardNames::read(std::slice::from_ref(&account)).await);
+    let sources = Sources { gathered: std::slice::from_ref(&gathered), accounts: &accounts, places: &[], scope: &Scope::All, names: &names };
     let now = jiff::Zoned::now();
     let query = Query::new(words);
     let mut suggested = finding::suggestions(&query, &sources, &now);

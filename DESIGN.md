@@ -311,6 +311,34 @@ row, which "fetch", "sync", "reload" and "check for new mail" find too (`cera_co
   could not be refreshed: …", with the reason); offline it asks nothing and says so.
 - **Built on GNOME** (2026-12-29); the Mac with the Mac app (M3).
 
+### A person's name (maintainer, 2026-12-29)
+
+**Wherever a person is named, a person whose address is on a contact card is shown by the card's name; with no card,
+the name the sender or the event gave stays**, and with none, the address. One rule in the core
+(`cera_core::card_names`), used by every place, so they never disagree:
+- **Where:** Mail's list rows (the sender, a conversation's senders, Sent's and Drafts' recipients), a message's head
+  (the sender and each recipient), the person popover, Calendar's attendees and organiser (the event's popover, its
+  form's tokens, the invitations list), the invitation card in a message, the notifications (new mail, invitations;
+  a reminder names no one), the tray's rows, the composer's recipient tokens, Go To's person rows for the message or
+  the event in view, the search field's message suggestions and the desktop's search.
+- **Which card:** the account the mail came to (or the event is in, or the composer writes from) first, then the
+  person's other open accounts in their order, so a colleague saved in the work account shows by the card's name when
+  they write to the personal address. Proton's own apps look in the one account only; the fallback is the
+  maintainer's choice. The address matches exactly, without regard to case, any of the card's addresses; Proton's
+  folding of dots and `+tags` is not the card's address. A card with no name names no one.
+- **Which name:** the card's display name (FN) as the person saved it, which the form fills from the name's parts, so
+  "Prof. Jane Doe, PhD" shows as saved. The avatar's initials still leave titles and degrees out (`cera_core::initials`:
+  "JD").
+- **The name given is not lost:** the person popover says it under the card's name when it differs, dimly: **Named
+  "Jane D." here** (a message's or an event's own words, so the same phrase serves a sender, a recipient and an
+  attendee). The address stays in the head and in the popover. A message sent keeps the names the composer was given;
+  only the token shows the card's. The lookalike and DMARC rules look at the address, never at the name, and are
+  untouched.
+- **Live:** renaming a card, adding or deleting one, here or at Proton, names the rows and heads already shown again
+  within a moment, from the store's change, asking Proton nothing; a popover or an event's popover already open says
+  the new name at its next opening. Sorting a list by sender sorts by the name the message gives.
+- **Built on GNOME** (2026-12-29); the Mac with the Mac app (M3).
+
 ## The Mail window
 
 **What it takes from whom.** Apple Mail for the Mac's behaviour; Mimestream for showing Proton's model as it is;
@@ -2057,7 +2085,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    other rows are added to that list first, then here.
    **Built on GNOME (2026-12-27):** the sender's name and address in a message's head are one flat button, and each
    recipient of To, Cc and Bcc is one (the first three, then "and N more"), so the click on a name never folds the
-   message. The popover has the name, the address, the account the message came to, and the core's rows; Enter or
+   message. The popover has the name (the card's, with the name given under it when it differs: "A person's name"), the address, the account the message came to, and the core's rows; Enter or
    Space on the focused name opens it, Down and Up move, **Enter acts** (no modifier), Escape closes it with the
    focus back on the name. Whether the person is a contact is read from the contacts already held, and the
    recipients from the stored message: opening it asks Proton for nothing. Add to Contacts… opens the New Contact

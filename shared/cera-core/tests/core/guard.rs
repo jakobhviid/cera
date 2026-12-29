@@ -2226,6 +2226,37 @@ async fn the_contacts_window_keeps_to_its_budget() {
     within("the Contacts window's look", &CONTACTS_LOOK, looked - before, again);
 }
 
+/// The cards' names that name people in every window (`cera_core::card_names`) are read from the store alone, as often
+/// as a contacts' ring asks, and naming rows from them asks nothing: never a request for a name.
+#[tokio::test(flavor = "multi_thread")]
+async fn naming_people_by_their_cards_asks_nothing() {
+    use cera_core::card_names::CardNames;
+    use cera_core::mail::{MessagePerson, MessageRow};
+    let fake = crate::contacts::two_contacts().await;
+    let (_core, account) = fake.sign_in().await;
+    let account = std::sync::Arc::new(account);
+    let row = MessageRow {
+        from: "BOB@example.com".into(),
+        from_name: "bob".into(),
+        senders: vec![MessagePerson { name: "bob".into(), address: "BOB@example.com".into() }],
+        addressees: vec![MessagePerson { name: String::new(), address: "alice@example.com".into() }],
+        ..MessageRow::default()
+    };
+    let look = || async {
+        let _watch = account.watch_contacts().await.expect("a watch");
+        let names = CardNames::read(std::slice::from_ref(&account)).await;
+        assert_eq!(names.senders(Some(&account.user_id), &row), "Bob Builder");
+        assert_eq!(names.recipients(Some(&account.user_id), &row), "alice Liddell");
+        assert_eq!(names.given_aside(Some(&account.user_id), "bob", "bob@example.com").as_deref(), Some("bob"));
+    };
+    let before = settled_count(&fake).await;
+    look().await;
+    let looked = settled_count(&fake).await;
+    look().await;
+    let again = settled_count(&fake).await - looked;
+    within("naming people by their cards", &CONTACTS_LOOK, looked - before, again);
+}
+
 /// Making, changing, taking back and deleting a contact each ask Proton for what the change needs and no more, and
 /// a change of several contacts at once is one request.
 #[tokio::test(flavor = "multi_thread")]
@@ -4023,6 +4054,8 @@ async fn one_archive_and_one_snooze_from_hover_ask_proton_once_each() {
         draft: false,
         recipients: Vec::new(),
         labels: Vec::new(),
+        senders: Vec::new(),
+        addressees: Vec::new(),
     };
 
     // Archive: the button is offered in the Inbox, and its act is one request.
@@ -5008,12 +5041,12 @@ async fn the_desktops_search_asks_proton_nothing() {
     settled(&mut view, 2).await;
     let zone = jiff::tz::TimeZone::UTC;
     let before = settled_count(&fake).await;
-    let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+    let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now(), &Default::default()).await.expect("gathered");
     let found = matches(&items, &["budg".to_owned()], jiff::Timestamp::now());
     assert_eq!(found.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(), [(Found::Message, "Quarterly budget")]);
     let first = settled_count(&fake).await - before;
     for typed in ["l", "lu", "lunch", "quarterly"] {
-        let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+        let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now(), &Default::default()).await.expect("gathered");
         let _ = matches(&items, &[typed.to_owned()], jiff::Timestamp::now());
     }
     let again = settled_count(&fake).await - before - first;
@@ -5037,12 +5070,12 @@ async fn krunners_search_asks_proton_nothing() {
     settled(&mut view, 2).await;
     let zone = jiff::tz::TimeZone::UTC;
     let before = settled_count(&fake).await;
-    let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+    let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now(), &Default::default()).await.expect("gathered");
     let found = matches_query(&items, "  quarterly   bud ", jiff::Timestamp::now());
     assert_eq!(found.iter().map(|item| (item.kind, item.title.as_str())).collect::<Vec<_>>(), [(Found::Message, "Quarterly budget")]);
     let first = settled_count(&fake).await - before;
     for typed in ["lu", "lun", "lunch f", "quarterly b", "zzz"] {
-        let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now()).await.expect("gathered");
+        let items = account.desktop_items(&Shown::default(), &zone, jiff::Timestamp::now(), &Default::default()).await.expect("gathered");
         let _ = matches_query(&items, typed, jiff::Timestamp::now());
     }
     let again = settled_count(&fake).await - before - first;

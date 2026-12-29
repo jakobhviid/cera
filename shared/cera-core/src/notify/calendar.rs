@@ -193,8 +193,8 @@ pub struct Waiting {
     pub calendar_id: String,
     pub event_id: String,
     pub title: String,
-    /// Who invited them, by name where the invitation gives one.
-    pub organizer: Option<String>,
+    /// Who invited them: the name the invitation gives, and their address, named by [`invitation_title`].
+    pub organizer: Option<crate::invitations::Person>,
     /// Its first occurrence not over.
     pub start: Zoned,
     pub all_day: bool,
@@ -202,10 +202,16 @@ pub struct Waiting {
     pub created: i64,
 }
 
-/// "Anna invited you to Design review" (DESIGN.md).
-pub fn invitation_title(waiting: &Waiting) -> String {
+/// "Anna invited you to Design review" (DESIGN.md): the organiser by the card's name where their address is on one of
+/// `names`' cards (the account `user_id`'s first, `crate::card_names`), else the name the invitation gives, else their
+/// address.
+pub fn invitation_title(waiting: &Waiting, names: &crate::card_names::CardNames, user_id: &str) -> String {
     let title = if waiting.title.trim().is_empty() { "an event" } else { waiting.title.trim() };
-    match waiting.organizer.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+    let organizer = waiting.organizer.as_ref().map(|person| {
+        let name = names.name(Some(user_id), person.name.as_deref().unwrap_or_default(), &person.email);
+        if name.is_empty() { person.email.trim().to_owned() } else { name }
+    });
+    match organizer.filter(|name| !name.is_empty()) {
         Some(name) => format!("{name} invited you to {title}"),
         None => format!("You are invited to {title}"),
     }
@@ -292,7 +298,7 @@ impl OpenAccount {
                 calendar_id: occurrence.calendar_id,
                 event_id: occurrence.event_id,
                 title: occurrence.summary,
-                organizer: occurrence.organizer.map(|person| person.name.filter(|name| !name.trim().is_empty()).unwrap_or(person.email)),
+                organizer: occurrence.organizer,
                 start,
                 all_day,
                 created: occurrence.created,
@@ -619,7 +625,7 @@ mod tests {
             calendar_id: "c".into(),
             event_id: event.into(),
             title: "Design review".into(),
-            organizer: Some("Anna".into()),
+            organizer: Some(crate::invitations::Person { name: Some("Anna".into()), email: "anna@example.org".into() }),
             start: "2027-01-13T09:00:00[UTC]".parse().unwrap(),
             all_day: false,
             created,
@@ -653,8 +659,15 @@ mod tests {
 
     #[test]
     fn an_invitations_words() {
-        assert_eq!(invitation_title(&waiting("e", 0)), "Anna invited you to Design review");
-        assert_eq!(invitation_title(&Waiting { organizer: None, title: " ".into(), ..waiting("e", 0) }), "You are invited to an event");
+        let none = crate::card_names::CardNames::default();
+        assert_eq!(invitation_title(&waiting("e", 0), &none, "u"), "Anna invited you to Design review");
+        assert_eq!(invitation_title(&Waiting { organizer: None, title: " ".into(), ..waiting("e", 0) }, &none, "u"), "You are invited to an event");
+        // The organiser by the card's name where their address is on one, else their address when the event names none.
+        let card = crate::contacts::ContactRow { id: 1, name: "Prof. Anna Berg".into(), emails: vec!["Anna@Example.org".into()] };
+        let names = crate::card_names::CardNames::of([("u".to_owned(), vec![card])]);
+        assert_eq!(invitation_title(&waiting("e", 0), &names, "u"), "Prof. Anna Berg invited you to Design review");
+        let nameless = Waiting { organizer: Some(crate::invitations::Person { name: None, email: "bob@example.org".into() }), ..waiting("e", 0) };
+        assert_eq!(invitation_title(&nameless, &names, "u"), "bob@example.org invited you to Design review");
     }
 
     #[test]

@@ -23,6 +23,7 @@ use std::rc::{Rc, Weak};
 use std::time::SystemTime;
 
 use adw::prelude::*;
+use cera_core::card_names::CardNames;
 use cera_core::recipients::{self, Address, Field, Person, Protection, Suggestion, SuggestionKind, Token, Wanted};
 use gtk::{gdk, gio, glib};
 use quickpick::{Candidate, Entry, Kind, Query, Ranker};
@@ -60,6 +61,9 @@ struct Inner {
     /// Whether an address is a contact of an open account, as the Mail window holds them: a token of one has Show
     /// Contact in its menu. None where the field is no composer's (an event's attendees).
     contacts: RefCell<Option<Known>>,
+    /// The account written from (an event's: the event's account), whose contacts' cards name a token first
+    /// (`cera_core::card_names`).
+    account: RefCell<Option<String>>,
 }
 
 type Family = Rc<RefCell<Vec<Weak<Inner>>>>;
@@ -152,8 +156,18 @@ impl Recipients {
             family: RefCell::default(),
             answers: RefCell::default(),
             contacts: RefCell::default(),
+            account: RefCell::default(),
         });
         let this = Self { inner };
+        // A card renamed, added or deleted names the tokens again.
+        {
+            let weak = this.weak();
+            crate::card_names::connect(move |_| {
+                let Some(this) = Self::from(&weak) else { return false };
+                this.show_tokens();
+                true
+            });
+        }
         this.follow();
         this.take_drops();
         this
@@ -272,7 +286,7 @@ impl Recipients {
                 if let Token::Group { members, .. } = token {
                     one.members = members.clone();
                 }
-                show_token(&one.widget, &one.wanted, &one.protection, &one.members, self.note(&one.wanted).as_deref());
+                self.show(&one.widget, &one.wanted, &one.protection, &one.members);
             }
         }
     }
@@ -295,6 +309,28 @@ impl Recipients {
             .collect();
         self.inner.candidates.replace(Rc::new(candidates));
         self.inner.suggestions.replace(suggestions);
+    }
+
+    /// The account written from (or the event's), whose contacts' cards name the tokens first.
+    pub fn set_account(&self, user_id: &str) {
+        if self.inner.account.borrow().as_deref() == Some(user_id) {
+            return;
+        }
+        self.inner.account.replace(Some(user_id.to_owned()));
+        self.show_tokens();
+    }
+
+    /// Draws every token again as it is.
+    fn show_tokens(&self) {
+        for one in self.inner.tokens.borrow().iter() {
+            self.show(&one.widget, &one.wanted, &one.protection, &one.members);
+        }
+    }
+
+    /// Draws a token, named by the card where its address is on one.
+    fn show(&self, widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person]) {
+        let account = self.inner.account.borrow().clone();
+        show_token(widget, wanted, protection, members, self.note(wanted).as_deref(), &crate::card_names::get(), account.as_deref());
     }
 
     /// Tells which addresses are contacts, so a token of one offers Show Contact.
@@ -602,7 +638,7 @@ impl Recipients {
         let inner = &self.inner;
         let widget = gtk::Box::builder().spacing(4).focusable(true).valign(gtk::Align::Center).build();
         widget.add_css_class("cera-token");
-        show_token(&widget, &wanted, &protection, &members, self.note(&wanted).as_deref());
+        self.show(&widget, &wanted, &protection, &members);
         let after = inner.entry.prev_sibling();
         inner.root.insert_child_after(&widget, after.as_ref());
         inner.tokens.borrow_mut().push(Shown { wanted, protection, members, widget: widget.clone() });
@@ -856,7 +892,7 @@ impl Recipients {
                 let shown = &tokens[at];
                 let copy = gtk::Box::builder().spacing(4).build();
                 copy.add_css_class("cera-token");
-                show_token(&copy, &shown.wanted, &shown.protection, &shown.members, this.note(&shown.wanted).as_deref());
+                this.show(&copy, &shown.wanted, &shown.protection, &shown.members);
                 gtk::DragIcon::for_drag(drag).set_child(Some(&copy));
             }
             token.add_css_class("dragged");
@@ -996,16 +1032,19 @@ fn split_last(text: &str) -> Option<(&str, &str)> {
 }
 
 /// A token as it shows: the lock, the warning or the error at its start, or a spinner while being checked; the name
-/// (or the address); dimmed while being checked or not checked; the address and how mail to it goes in its tooltip.
-fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person], note: Option<&str>) {
+/// (the card's where the address is on one, `names` looked up in `account` first; else the name given, or the address);
+/// dimmed while being checked or not checked; the address and how mail to it goes in its tooltip.
+fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, members: &[Person], note: Option<&str>, names: &CardNames, account: Option<&str>) {
     while let Some(child) = widget.first_child() {
         widget.remove(&child);
     }
+    // A person by the card's name; what the message will say stays the name given (`written`).
+    let named = |address: &Address| names.name(account, &address.name, &address.email);
     // An event's attendee: their name and answer, mail's protection not asked for.
     if let Some(note) = note {
         let (title, detail) = match wanted {
-            Wanted::Person(address) if address.name.is_empty() => (address.email.clone(), address.email.clone()),
-            Wanted::Person(address) => (address.name.clone(), written(address)),
+            Wanted::Person(address) if named(address).is_empty() => (address.email.clone(), address.email.clone()),
+            Wanted::Person(address) => (named(address), written(address)),
             Wanted::Group { name, members, .. } => (format!("{name} ({})", members.len()), members.iter().map(written).collect::<Vec<_>>().join("\n")),
         };
         widget.append(&gtk::Label::builder().label(&title).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(32).build());
@@ -1032,8 +1071,8 @@ fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, membe
         widget.append(&image);
     }
     let (title, detail) = match wanted {
-        Wanted::Person(address) if address.name.is_empty() => (address.email.clone(), address.email.clone()),
-        Wanted::Person(address) => (address.name.clone(), written(address)),
+        Wanted::Person(address) if named(address).is_empty() => (address.email.clone(), address.email.clone()),
+        Wanted::Person(address) => (named(address), written(address)),
         Wanted::Group { name, members: wanted, .. } => {
             let detail = if members.is_empty() {
                 wanted.iter().map(written).collect::<Vec<_>>().join("\n")

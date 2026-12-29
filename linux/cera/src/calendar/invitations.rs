@@ -109,7 +109,7 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
     let said = when_text(when, &zone);
     let day = short_day(first_day(when, &zone));
     let time = if said.contains(&day) { said } else { format!("{day}, {said}") };
-    let organizer = item.occurrence.organizer.as_ref().map(|organizer| organizer.name.clone().unwrap_or_else(|| organizer.email.clone()));
+    let organizer = item.occurrence.organizer.as_ref().map(|organizer| super::popover::shown_name(&item.user_id, organizer));
     let calendar = match &item.whose {
         Some(whose) => format!("{} · {whose}", item.calendar.name),
         None => item.calendar.name.clone(),

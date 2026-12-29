@@ -315,6 +315,8 @@ mod tests {
             draft: false,
             recipients: Vec::new(),
             labels: Vec::new(),
+            senders: Vec::new(),
+            addressees: Vec::new(),
         }
     }
 

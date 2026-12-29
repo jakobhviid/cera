@@ -25,7 +25,7 @@ use crate::core::{CoreError, OpenAccount};
 use crate::problem::Problem;
 
 /// One row in a list: a message, or in Proton's conversation mode a conversation (`OpenAccount::reading`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageRow {
     /// The SDK's local ID: a message's, for [`OpenAccount::read`], or a conversation's, for [`OpenAccount::thread`].
     pub id: u64,
@@ -57,6 +57,13 @@ pub struct MessageRow {
     /// The person's own labels on it, by Proton's display order, for the chips under a row's subject; a conversation's
     /// are the labels on its messages.
     pub labels: Vec<RowLabel>,
+    /// The senders, each with the name they gave and their address: a message's one, a conversation's each once in
+    /// Proton's order. A window names them by [`crate::card_names::CardNames::senders`], a card's name before the one
+    /// given; empty for a row made without them, which shows `from_name`.
+    pub senders: Vec<MessagePerson>,
+    /// Who it went to (To, Cc, then Bcc; a conversation's recipients), each with the name given and their address, as
+    /// [`crate::card_names::CardNames::recipients`] names them; empty for a row made without them, which shows `to`.
+    pub addressees: Vec<MessagePerson>,
 }
 
 /// One of the person's labels, as a row's chip shows it.
@@ -504,7 +511,7 @@ fn addresses<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::Mes
 }
 
 /// One person on a message, by the name it gives (empty when it gives none) and their address.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MessagePerson {
     pub name: String,
     pub address: String,
@@ -555,6 +562,11 @@ pub(crate) fn row(message: Message) -> MessageRow {
         messages: 1,
         size: message.size,
         labels: row_labels(&message.custom_labels),
+        senders: vec![MessagePerson {
+            name: message.sender.name.as_clear_text_str().trim().to_owned(),
+            address: message.sender.address.as_clear_text_str().trim().to_owned(),
+        }],
+        addressees: people_of([&message.to_list, &message.cc_list, &message.bcc_list]),
     }
 }
 
@@ -580,6 +592,14 @@ pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualC
         size: conversation.size,
         draft: false,
         labels: row_labels(&conversation.custom_labels),
+        senders: senders
+            .iter()
+            .map(|sender| MessagePerson {
+                name: sender.name.as_clear_text_str().trim().to_owned(),
+                address: sender.address.as_clear_text_str().trim().to_owned(),
+            })
+            .collect(),
+        addressees: people_of([&conversation.recipients]),
     }
 }
 

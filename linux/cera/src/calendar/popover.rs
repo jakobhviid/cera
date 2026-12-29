@@ -173,12 +173,12 @@ fn attendees_lines(window: &CalendarWindow, item: &Item, column: &gtk::Box) {
         lines.append(&gtk::Label::builder().label(format!("{} invited", occurrence.attendees.len())).xalign(0.0).build());
         for attendee in &occurrence.attendees {
             let answer = short_answer(attendee.answer);
-            let button = person_button(&host, item, &attendee.person, &format!("{}: {answer}", shown_name(&attendee.person)));
+            let button = person_button(&host, item, &attendee.person, &format!("{}: {answer}", shown_name(&item.user_id, &attendee.person)));
             button.update_property(&[gtk::accessible::Property::Description(answer)]);
             lines.append(&button);
         }
     } else {
-        let names: Vec<String> = occurrence.attendees.iter().map(|attendee| shown_name(&attendee.person)).collect();
+        let names: Vec<String> = occurrence.attendees.iter().map(|attendee| shown_name(&item.user_id, &attendee.person)).collect();
         let count = |answer| occurrence.attendees.iter().filter(|attendee| attendee.answer == answer).count();
         let mut summary = format!("{} invited: {}", occurrence.attendees.len(), cera_core::calendar::invitees_summary(&names));
         for (answer, words) in [(Some(Answer::Yes), "going"), (Some(Answer::Maybe), "maybe"), (Some(Answer::No), "not going"), (None, "not answered")] {
@@ -200,13 +200,15 @@ pub(super) fn organised_by(window: &CalendarWindow, item: &Item) -> Option<gtk::
     let organizer = item.occurrence.organizer.as_ref()?;
     let by = gtk::Box::builder().spacing(6).build();
     by.append(&gtk::Label::builder().label("Organised by").xalign(0.0).build());
-    by.append(&person_button(&crate::person_popover::Host::calendar(window), item, organizer, &shown_name(organizer)));
+    by.append(&person_button(&crate::person_popover::Host::calendar(window), item, organizer, &shown_name(&item.user_id, organizer)));
     Some(by)
 }
 
-/// A person's name as an event's lines say it: their name, else their address.
-fn shown_name(person: &cera_core::invitations::Person) -> String {
-    person.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| person.email.clone())
+/// A person's name as an event's lines say it, met in the account `user_id`: the card's name where their address is on
+/// one (`cera_core::card_names`), else the name the event gives, else their address.
+pub(super) fn shown_name(user_id: &str, person: &cera_core::invitations::Person) -> String {
+    let name = crate::card_names::get().name(Some(user_id), person.name.as_deref().unwrap_or_default(), &person.email);
+    if name.is_empty() { person.email.clone() } else { name }
 }
 
 /// A flat button saying `words` that opens `person`'s popover, met in `item`'s account.

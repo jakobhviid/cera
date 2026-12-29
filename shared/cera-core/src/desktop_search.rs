@@ -170,8 +170,9 @@ pub const MESSAGES_SEARCHED: usize = crate::finding::GATHERED;
 impl OpenAccount {
     /// What the desktop's search can find in the account, from its store alone: its contacts, each event of its shown
     /// calendars once (its next occurrence not over by `now`, else its last), and its newest messages (not drafts).
-    /// Nothing is asked of Proton; an account whose calendars no window has listed yet gives no events.
-    pub async fn desktop_items(&self, shown: &Shown, zone: &TimeZone, now: Timestamp) -> Result<Vec<Item>, MailError> {
+    /// Nothing is asked of Proton; an account whose calendars no window has listed yet gives no events. A message's
+    /// sender is named by the card's name where their address is on one of `names`' cards (`crate::card_names`).
+    pub async fn desktop_items(&self, shown: &Shown, zone: &TimeZone, now: Timestamp, names: &crate::card_names::CardNames) -> Result<Vec<Item>, MailError> {
         let user_id = self.user_id.as_str();
         let mut items = Vec::new();
         for contact in self.contacts().await? {
@@ -239,13 +240,14 @@ impl OpenAccount {
             if message.draft || message.subject.trim().is_empty() {
                 continue;
             }
-            let sender = if message.from_name.is_empty() { message.from.clone() } else { message.from_name.clone() };
+            let named = names.senders(Some(user_id), &message);
+            let sender = if named.is_empty() { message.from.clone() } else { named.clone() };
             let mut item = Item::new(
                 Kind::Message,
                 Opens::Message { user_id: user_id.to_owned(), id: message.id },
                 message.subject.clone(),
                 sender,
-                &[message.from_name.as_str(), message.from.as_str()],
+                &[message.from_name.as_str(), named.as_str(), message.from.as_str()],
                 user_id,
             );
             item.at = Some(i64::try_from(message.time).unwrap_or(i64::MAX));

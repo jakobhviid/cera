@@ -72,6 +72,11 @@ pub fn start(model: &Rc<Model>) {
         }
     });
     VIEWS.with(|kept| *kept.borrow_mut() = Some(views));
+    // A card renamed, added or deleted names the senders again, from what was last read.
+    crate::card_names::connect(|_| {
+        show(view_of(&LAST.with(|last| last.borrow().clone())));
+        true
+    });
     // The menu's commands cross from the runtime to the main loop.
     let (sender, from_menu) = async_channel::unbounded();
     tasks::runtime().spawn(async move {
@@ -208,7 +213,8 @@ fn clock(time: &jiff::Zoned) -> String {
 fn view_of(summary: &Summary) -> View {
     let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
     let settings = crate::settings::get();
-    let summary = &Summary { count: settings.unread_count, ..summary.clone() };
+    // The senders by their cards' names (`cera_core::card_names`).
+    let summary = &Summary { count: settings.unread_count, ..summary.named_by(&crate::card_names::get()) };
     View {
         lines: summary.lines(&now, &clock),
         badge: summary.badge(),

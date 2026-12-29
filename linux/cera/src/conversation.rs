@@ -1002,30 +1002,41 @@ fn head(
     tools: &Tools,
     told: impl Fn(&crate::pictures::Shown) + 'static,
 ) -> (gtk::Widget, Answers) {
-    let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
+    // The sender by a card's name where their address is on one (`cera_core::card_names`), else by the name the
+    // message gives; the address beside it whenever a name shows. Both follow a card renamed, added or deleted.
+    let user_id = account.user_id.clone();
+    let names = crate::card_names::get();
+    let shown_name = names.name(Some(&user_id), &message.from_name, &message.from);
+    let name = if shown_name.is_empty() { message.from.clone() } else { shown_name };
     let avatar = crate::pictures::avatar(40, crate::pictures::Ground::Card);
     avatar.set_valign(gtk::Align::Start);
-    crate::pictures::show(&avatar, account, message, name, told);
-    let sender = gtk::Label::builder().label(name.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    crate::pictures::show(&avatar, account, message, &name, told);
+    let sender = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     sender.add_css_class("heading");
-    let address = gtk::Label::builder()
-        .label(message.from.as_str())
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .visible(!message.from_name.is_empty())
-        .build();
+    let address = gtk::Label::builder().label(message.from.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     address.add_css_class("dimmed");
+    {
+        let (address, given, from, user_id) = (address.clone(), message.from_name.clone(), message.from.clone(), user_id.clone());
+        crate::card_names::follow(&sender, move |sender, names| {
+            let shown = names.name(Some(&user_id), &given, &from);
+            sender.set_label(if shown.is_empty() { &from } else { &shown });
+            address.set_visible(!shown.is_empty());
+        });
+    }
     let first = gtk::Box::builder().spacing(6).build();
     first.append(&sender);
     first.append(&address);
     let sender_button = crate::person_popover::button(window, account, account_name.as_deref(), &message.from_name, &message.from, &first);
     sender_button.set_halign(gtk::Align::Start);
-    let to = gtk::Label::builder()
-        .label(if message.to.is_empty() { String::new() } else { format!("to {}", message.to) })
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .visible(!message.to.is_empty())
-        .build();
+    let to = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    {
+        let (row, user_id) = (message.clone(), user_id.clone());
+        crate::card_names::follow(&to, move |to, names| {
+            let people = names.recipients(Some(&user_id), &row);
+            to.set_label(&if people.is_empty() { String::new() } else { format!("to {people}") });
+            to.set_visible(!people.is_empty());
+        });
+    }
     to.add_css_class("dimmed");
     to.add_css_class("caption");
     // The line of who it went to holds the names until the store has said whose address each is (a read of the store,
@@ -1120,12 +1131,17 @@ fn recipient_button(
     person: &cera_core::mail::MessagePerson,
     last: bool,
 ) -> gtk::Button {
-    let shown = if person.name.is_empty() { &person.address } else { &person.name };
-    let label = gtk::Label::builder()
-        .label(if last { shown.clone() } else { format!("{shown},") })
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .max_width_chars(36)
-        .build();
+    let label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(36).build();
+    // By a card's name where their address is on one, else the name the message gives, else the address; following a
+    // card renamed.
+    {
+        let (person, user_id) = (person.clone(), account.user_id.clone());
+        crate::card_names::follow(&label, move |label, names| {
+            let shown = names.name(Some(&user_id), &person.name, &person.address);
+            let shown = if shown.is_empty() { person.address.clone() } else { shown };
+            label.set_label(&if last { shown } else { format!("{shown},") });
+        });
+    }
     label.add_css_class("dimmed");
     label.add_css_class("caption");
     let button = crate::person_popover::button(window, account, account_name, &person.name, &person.address, &label);
@@ -1676,6 +1692,8 @@ mod tests {
             draft: false,
             recipients: Vec::new(),
             labels: Vec::new(),
+            senders: Vec::new(),
+            addressees: Vec::new(),
         }
     }
 

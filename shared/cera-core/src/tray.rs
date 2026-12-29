@@ -59,8 +59,11 @@ pub struct Unread {
     /// The account's key (`Account::user_id`) and the SDK's local ID of the message, which open it.
     pub account: String,
     pub id: u64,
-    /// The sender's name, else the address.
+    /// The sender's name, else the address: as the message gives it, until [`Summary::named_by`] names the sender by a
+    /// contact card's name.
     pub from: String,
+    /// The sender as the message gives them, by name and address, for [`Summary::named_by`].
+    pub sender: crate::mail::MessagePerson,
     pub subject: String,
     /// Seconds since the Unix epoch, by which the accounts' messages are merged, newest first.
     pub time: u64,
@@ -237,6 +240,22 @@ fn split_days<'a>(events: &'a [Event], now: &Zoned) -> (Vec<&'a Event>, usize) {
 /// "Tomorrow: 1 event", "Tomorrow: 2 events".
 fn tomorrow_words(count: usize) -> String {
     if count == 1 { "Tomorrow: 1 event".into() } else { format!("Tomorrow: {count} events") }
+}
+
+impl Summary {
+    /// The summary with each message's sender named by a contact card's name where their address is on one (the
+    /// message's account's cards first, `crate::card_names`), else as the message gives them.
+    pub fn named_by(&self, names: &crate::card_names::CardNames) -> Self {
+        let mut named = self.clone();
+        for message in &mut named.messages {
+            if message.sender.address.is_empty() {
+                continue;
+            }
+            let name = names.name(Some(&message.account), &message.sender.name, &message.sender.address);
+            message.from = if name.is_empty() { message.sender.address.clone() } else { name };
+        }
+        named
+    }
 }
 
 /// A message's row: "Anna Berg: Re: Budget for Q1", cut with an ellipsis at [`MESSAGE_WORDS_LONGEST`] characters,
@@ -578,8 +597,10 @@ impl OpenAccount {
             .filter_map(|message| {
                 let id = message.local_id?.as_u64();
                 let name = message.sender.name.as_clear_text_str().trim().to_owned();
-                let from = if name.is_empty() { message.sender.address.as_clear_text_str().trim().to_owned() } else { name };
-                Some(Unread { account: self.user_id.clone(), id, from, subject: message.subject.clone(), time: message.time.as_u64(), whose: None })
+                let address = message.sender.address.as_clear_text_str().trim().to_owned();
+                let from = if name.is_empty() { address.clone() } else { name.clone() };
+                let sender = crate::mail::MessagePerson { name, address };
+                Some(Unread { account: self.user_id.clone(), id, from, sender, subject: message.subject.clone(), time: message.time.as_u64(), whose: None })
             })
             .collect())
     }
@@ -674,8 +695,8 @@ mod tests {
             sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }],
             offline: true,
             messages: vec![
-                Unread { account: "u1".into(), id: 7, from: "Anna Berg".into(), subject: "Re: Budget for Q1".into(), time: 30, whose: None },
-                Unread { account: "u1".into(), id: 5, from: "Per Holm".into(), subject: "Lunch on Friday?".into(), time: 20, whose: None },
+                Unread { account: "u1".into(), id: 7, from: "Anna Berg".into(), sender: Default::default(), subject: "Re: Budget for Q1".into(), time: 30, whose: None },
+                Unread { account: "u1".into(), id: 5, from: "Per Holm".into(), sender: Default::default(), subject: "Lunch on Friday?".into(), time: 20, whose: None },
             ],
             ..summary()
         };
@@ -722,7 +743,7 @@ mod tests {
     }
 
     fn unread(account: &str, id: u64, from: &str, subject: &str, time: u64) -> Unread {
-        Unread { account: account.into(), id, from: from.into(), subject: subject.into(), time, whose: None }
+        Unread { account: account.into(), id, from: from.into(), sender: Default::default(), subject: subject.into(), time, whose: None }
     }
 
     #[test]
@@ -736,6 +757,24 @@ mod tests {
         let mut none = summary();
         none.take_mail(&[Reading::default()]);
         assert!(none.messages.is_empty());
+    }
+
+    #[test]
+    fn a_messages_sender_is_named_by_the_card_of_its_account_first() {
+        let from = |account: &str, name: &str, address: &str| Unread {
+            sender: crate::mail::MessagePerson { name: name.into(), address: address.into() },
+            ..unread(account, 1, if name.is_empty() { address } else { name }, "Hi", 0)
+        };
+        let card = |name: &str| crate::contacts::ContactRow { id: 1, name: name.into(), emails: vec!["anna@example.org".into()] };
+        let names = crate::card_names::CardNames::of([("work".to_owned(), vec![card("Dr. Anna Berg")]), ("home".to_owned(), vec![card("Anna")])]);
+        let summary = Summary {
+            messages: vec![from("work", "A. B.", "ANNA@example.org"), from("home", "", "anna@example.org"), from("home", "Per", "per@example.org")],
+            ..Summary::default()
+        };
+        let named: Vec<String> = summary.named_by(&names).messages.into_iter().map(|message| message.from).collect();
+        assert_eq!(named, ["Dr. Anna Berg", "Anna", "Per"]);
+        // No card: as it was read.
+        assert_eq!(summary.named_by(&crate::card_names::CardNames::default()), summary);
     }
 
     #[test]

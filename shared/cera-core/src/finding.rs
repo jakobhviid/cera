@@ -36,6 +36,7 @@ use mail_stash::orm::Model as _;
 use mail_stash::rusqlite::ToSql;
 use quickpick::{Candidate, Entry, Kind as EntryKind, Pattern};
 
+use crate::card_names::CardNames;
 use crate::core::OpenAccount;
 use crate::goto::{Row, RowKind};
 use crate::mail::{MailError, MessageRow, canonical, row, sdk};
@@ -425,6 +426,10 @@ pub struct Suggested {
     pub rows: Vec<(Row, Pick)>,
     /// The Proton IDs of the messages shown from this computer, so Proton's same message is not shown twice.
     remotes: Vec<(usize, String)>,
+    /// The cards' names that name each message's sender, and each account's user ID by its place in the sources, for
+    /// the rows appended later.
+    names: Arc<CardNames>,
+    user_ids: Vec<String>,
 }
 
 impl Suggested {
@@ -438,8 +443,12 @@ impl Suggested {
                 _ => false,
             }) || self.remotes.iter().any(|(at, remote)| *at == account && candidate.remote.as_ref() == Some(remote))
         };
-        let late: Vec<(Row, Pick)> =
-            found.iter().filter(|candidate| !shown(candidate)).map(|candidate| message_row(account, candidate, name)).collect();
+        let user_id = self.user_ids.get(account).map(String::as_str);
+        let late: Vec<(Row, Pick)> = found
+            .iter()
+            .filter(|candidate| !shown(candidate))
+            .map(|candidate| message_row(account, candidate, name, &self.names, user_id))
+            .collect();
         self.rows.extend(late.iter().cloned());
         late
     }
@@ -453,12 +462,13 @@ impl Suggested {
     }
 }
 
-/// The row for message `found` of account `account`: its subject, who sent it (and, with several accounts, whose it
-/// is) under it.
-fn message_row(account: usize, found: &Found, name: Option<&str>) -> (Row, Pick) {
+/// The row for message `found` of account `account` (`user_id`): its subject, who sent it (by the card's name where
+/// their address is on one of `names`' cards; and, with several accounts, whose it is) under it.
+fn message_row(account: usize, found: &Found, name: Option<&str>, names: &CardNames, user_id: Option<&str>) -> (Row, Pick) {
     let row = &found.row;
     let subject = if row.subject.trim().is_empty() { "(No Subject)".to_owned() } else { row.subject.clone() };
-    let sender = if row.from_name.is_empty() { row.from.clone() } else { row.from_name.clone() };
+    let sender = names.senders(user_id, row);
+    let sender = if sender.is_empty() { row.from.clone() } else { sender };
     let detail = match name {
         Some(name) => format!("{sender} · {name}"),
         None => sender,
@@ -481,6 +491,8 @@ pub struct Sources<'a> {
     /// Each account's places, in the same order, for the Folder and Label tokens.
     pub places: &'a [Places],
     pub scope: &'a Scope,
+    /// The open accounts' cards' names, which name the messages' senders (`crate::card_names`).
+    pub names: &'a Arc<CardNames>,
 }
 
 /// Where one account searches a query: the place its scope names (none for every mailbox), or the place its Folder or
@@ -546,7 +558,11 @@ fn place_names(places: &[Places]) -> (Vec<String>, Vec<String>) {
 /// people as From tokens, With Attachments, the dates and the accounts; then the messages on this computer that
 /// match, best match first and then newest. Proton's matches are appended later ([`Suggested::append`]).
 pub fn suggestions(query: &Query, sources: &Sources<'_>, now: &Zoned) -> Suggested {
-    let mut suggested = Suggested::default();
+    let mut suggested = Suggested {
+        names: Arc::clone(sources.names),
+        user_ids: sources.accounts.iter().map(|(user_id, _)| user_id.clone()).collect(),
+        ..Suggested::default()
+    };
     if query.is_empty() {
         return suggested;
     }
@@ -578,9 +594,11 @@ pub fn suggestions(query: &Query, sources: &Sources<'_>, now: &Zoned) -> Suggest
             let tier = if pattern.is_empty() {
                 Some(0)
             } else {
+                // Found by the sender's name as the message gives it, by the card's name, or by the address.
+                let user_id = sources.accounts.get(account).map(|(user_id, _)| user_id.as_str());
                 let entry = Entry::new(found.row.id.to_string(), EntryKind::Place, found.row.subject.clone())
                     .other_title(found.row.from_name.clone())
-                    .aliases([found.row.from.clone()]);
+                    .aliases([found.row.from.clone(), sources.names.senders(user_id, &found.row)]);
                 pattern.matches(&Candidate::new(entry)).map(|matched| matched.tier.rank())
             };
             if let Some(tier) = tier {
@@ -591,7 +609,8 @@ pub fn suggestions(query: &Query, sources: &Sources<'_>, now: &Zoned) -> Suggest
     matched.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)).then(a.3.row.id.cmp(&b.3.row.id)));
     for (_, _, account, found) in matched.into_iter().take(MESSAGES_SHOWN) {
         let name = several.then(|| sources.accounts[account].1.as_str());
-        suggested.rows.push(message_row(account, found, name));
+        let user_id = sources.accounts.get(account).map(|(user_id, _)| user_id.as_str());
+        suggested.rows.push(message_row(account, found, name, sources.names, user_id));
         suggested.note_remote(account, found.remote.as_ref());
     }
     suggested
@@ -1031,6 +1050,19 @@ fn metadata_row(metadata: &MessageMetadata) -> MessageRow {
         draft: metadata.label_ids.iter().any(|label| *label == LabelId::all_drafts() || *label == LabelId::drafts()),
         // A search's rows come from Proton's metadata, which names no labels.
         labels: Vec::new(),
+        senders: vec![crate::mail::MessagePerson {
+            name: metadata.sender.name.as_clear_text_str().trim().to_owned(),
+            address: metadata.sender.address.as_clear_text_str().trim().to_owned(),
+        }],
+        addressees: metadata
+            .to_list
+            .iter()
+            .chain(&metadata.cc_list)
+            .map(|recipient| crate::mail::MessagePerson {
+                name: recipient.name.as_clear_text_str().trim().to_owned(),
+                address: recipient.address.as_clear_text_str().trim().to_owned(),
+            })
+            .collect(),
     }
 }
 
@@ -1077,6 +1109,8 @@ mod tests {
                 draft: false,
                 recipients: Vec::new(),
                 labels: Vec::new(),
+                senders: Vec::new(),
+                addressees: Vec::new(),
             },
             remote: Some(format!("r{id}")),
         }
@@ -1113,7 +1147,7 @@ mod tests {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned())];
         let scope = Scope::Place { key: "inbox".into(), title: "Inbox".into() };
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &scope };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &scope, names: &Arc::default() };
         let suggested = suggestions(&Query::new("budget"), &sources, &now());
         let (first, pick) = &suggested.rows[0];
         assert_eq!((first.title.as_str(), first.detail.as_deref(), pick), ("Search Mail for “budget”", Some("in Inbox"), &Pick::Search));
@@ -1126,7 +1160,7 @@ mod tests {
     fn a_person_is_a_from_token_and_tokens_narrow_the_messages() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All, names: &Arc::default() };
         let suggested = suggestions(&Query::new("ann"), &sources, &now());
         let (row, pick) = &suggested.rows[1];
         assert_eq!((row.title.as_str(), row.kind, row.detail.as_deref()), ("From: Anna Berg", RowKind::Filter, Some("anna@example.org")));
@@ -1147,7 +1181,7 @@ mod tests {
     fn dates_and_accounts_are_offered_as_typed_and_read_aloud() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All, names: &Arc::default() };
         let shown = |text: &str| {
             suggestions(&Query::new(text), &sources, &now())
                 .rows
@@ -1163,7 +1197,7 @@ mod tests {
         assert_eq!(shown("attach"), [("With Attachments".to_owned(), None)]);
         assert_eq!(shown("account: h"), [("Account: Home".to_owned(), None)]);
         let one = [("u1".to_owned(), "Work".to_owned())];
-        let alone = Sources { gathered: &gathered, accounts: &one, places: &[], scope: &Scope::All };
+        let alone = Sources { gathered: &gathered, accounts: &one, places: &[], scope: &Scope::All, names: &Arc::default() };
         assert!(suggestions(&Query::new("account"), &alone, &now()).rows.iter().all(|(row, _)| row.kind != RowKind::Filter || row.title.starts_with("Subject:")));
     }
 
@@ -1216,7 +1250,7 @@ mod tests {
     fn people_are_also_to_tokens_and_the_words_are_a_subject_token() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All, names: &Arc::default() };
         let suggested = suggestions(&Query::new("ann"), &sources, &now());
         assert_eq!(titles(&suggested)[..4], ["Search Mail for “ann”", "From: Anna Berg", "To: Anna Berg", "Subject: ann"]);
         let kinds: Vec<RowKind> = suggested.rows[1..4].iter().map(|(row, _)| row.kind).collect();
@@ -1251,7 +1285,7 @@ mod tests {
         let mut second = places(100);
         second.folders.clear();
         let all = [places(0), second];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All, names: &Arc::default() };
         let shown = |text: &str| {
             suggestions(&Query::new(text), &sources, &now())
                 .rows
@@ -1287,7 +1321,7 @@ mod tests {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned())];
         let all = [places(0)];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All, names: &Arc::default() };
 
         let suggested = suggestions(&Query::new("ann"), &sources, &now());
         let to = token_from_row(&suggested, "To: Anna Berg");
@@ -1341,7 +1375,7 @@ mod tests {
             people: vec![(" ".into(), "anna@example.org".into())],
         }];
         let accounts = [("u1".to_owned(), "Work".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All, names: &Arc::default() };
         let suggested = suggestions(&Query::new("anna"), &sources, &now());
         let to = token_from_row(&suggested, "To: anna@example.org");
         assert_eq!(to.words(), "To: anna@example.org");
@@ -1466,7 +1500,7 @@ mod tests {
             Gathered::default(),
         ];
         let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &all, scope: &Scope::All, names: &Arc::default() };
         let has = |text: &str, title: &str| {
             suggestions(&Query::new(text), &sources, &now())
                 .rows
@@ -1517,7 +1551,7 @@ mod tests {
     fn proton_s_matches_are_appended_once() {
         let gathered = gathered();
         let accounts = [("u1".to_owned(), "Work".to_owned())];
-        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All };
+        let sources = Sources { gathered: &gathered, accounts: &accounts, places: &[], scope: &Scope::All, names: &Arc::default() };
         let mut suggested = suggestions(&Query::new("budget"), &sources, &now());
         let before = titles(&suggested).iter().map(|title| (*title).to_owned()).collect::<Vec<_>>();
         let mut new = found(0, "Budget review", "Dan", "dan@example.org", 1, false);

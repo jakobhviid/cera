@@ -1395,6 +1395,22 @@ managing groups. `cera-contacts` adds creating and editing cards: Proton keeps e
 the web app does, ported from WebClients. The Contacts window shows and edits them; the composer and Calendar use the
 same contacts for suggestions and for attendees.
 
+**A person's name from their card** (DESIGN.md, "A person's name", the maintainer's decision of 2026-12-29) is one
+rule in the core, `cera_core::card_names`: `CardNames` holds each open account's cards' names by address (in lower
+case, every address of a card), read with `OpenAccount::contacts` (one query of the store an account, no request), and
+names a person by the card of the account the mail came to, then by the other open accounts' in their order, else by
+the name given. The rows keep what Proton gave: `MessageRow` carries its `senders` and `addressees` with the names the
+message gives (and `from_name` and `to` as before), so a window names them from memory as it draws, the person
+popover can say the name given beside the card's, and nothing shaped in the core (a list's fingerprint, Sort by
+Sender, the MCP server's rows) changes with a card. A window holds one `CardNames` for the app (GNOME:
+`linux/cera/src/card_names.rs`), reads it again a moment after an account's contacts ring (`watch_contacts`), and
+tells what shows a name to draw again: a list's rows only as they are bound, a head's labels, the tokens, the tray.
+Never a lookup against the store per row. The request-budget test is `naming_people_by_their_cards_asks_nothing`.
+Measured on GNOME (2026-12-29, 2,000 cards, 3,000 rows): holding the cards 0.3 ms (6 ms in a debug build), filling
+3,000 rows 75 ms with the names and 106 ms without in a release build (the widgets cost it, the lookup is lost in the
+noise), and telling 3,000 rows to draw again 0.7 ms (only the twenty or so bound to widgets then draw). Flatpak:
+none, it reads the store as before.
+
 A change is saved against the contact as Proton has it, not as the store has it: the store learns of a change made
 elsewhere only at the event loop's next poll, so `update_contact` takes the fields the window read with those the
 person wrote, reads the contact fresh (one request, on saving), and keeps Proton's value for each field the person

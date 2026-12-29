@@ -488,8 +488,8 @@ mod tests {
             events: vec![event("Design review", "14:00", "15:00"), event("Dentist", "16:00", "16:30"), tomorrow],
             sign_in: vec![SignIn { key: "u1".into(), name: "Jane Doe".into() }, SignIn { key: "u2".into(), name: "John Smith".into() }],
             messages: vec![
-                Unread { account: "u1".into(), id: 7, from: "Anna Berg".into(), subject: "Re: Budget".into(), time: 30, whose: Some("Work".into()) },
-                Unread { account: "u3".into(), id: 4, from: "Per Holm".into(), subject: "Lunch?".into(), time: 20, whose: Some("Home".into()) },
+                Unread { account: "u1".into(), id: 7, from: "Anna Berg".into(), sender: Default::default(), subject: "Re: Budget".into(), time: 30, whose: Some("Work".into()) },
+                Unread { account: "u3".into(), id: 4, from: "Per Holm".into(), sender: Default::default(), subject: "Lunch?".into(), time: 20, whose: Some("Home".into()) },
             ],
             has_accounts: true,
             ..Summary::default()
