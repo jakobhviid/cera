@@ -268,8 +268,8 @@ also be a shortcut of the person's own, with the page's command (`cera --go-to` 
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Go To from anywhere (its own window; the front window's Go To when one of Cera's is in front) | Super+K, suggested in the desktop's dialog (Meta+K on KDE Plasma) | a global hotkey in Settings, off by default (planned) | maintainer, 2026-12-29: the global twin of Go To's Ctrl+K, free on GNOME 50 and Plasma 6.8 (section 3) | verified on GNOME 50 (2026-12-29); on Plasma 6.8 bound, but a key bound again after a restart does not fire (ARCHITECTURE.md, "Shortcuts Outside Cera") |
-| New Message, New Event, New Contact, Mail, Calendar, Contacts from anywhere | none suggested: the person picks one in the desktop's dialog | planned | maintainer, 2026-12-29 | verified on GNOME 50 (Calendar) and Plasma 6.8 (New Contact) in the run that set them (2026-12-29) |
+| Go To from anywhere (its own window; the front window's Go To when one of Cera's is in front) | Super+K, suggested in the desktop's dialog (Meta+K on KDE Plasma) | a global hotkey in Settings, off by default (planned) | maintainer, 2026-12-29: the global twin of Go To's Ctrl+K, free on GNOME 50 and Plasma 6.8 (section 3) | verified on GNOME 50 (2026-12-29) and Plasma 6.8, after a later Set… and three restarts (2026-12-29, synthetic input) |
+| New Message, New Event, New Contact, Mail, Calendar, Contacts from anywhere | none suggested: the person picks one in the desktop's dialog | planned | maintainer, 2026-12-29 | verified on GNOME 50 (Calendar) and Plasma 6.8 (New Contact, also after three restarts) (2026-12-29) |
 
 ## 3. Clash check
 

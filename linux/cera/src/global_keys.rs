@@ -5,10 +5,13 @@
 //!
 //! One session at a time, opened at the start: it binds again what an earlier run set (kept in the data folder, since
 //! GNOME 50's portal lists nothing to a new session; with what the desktop lists, where it does), the desktop knowing
-//! them and asking nothing, and hears their keys. A session binds once (the portal's rule), so Set… opens a new
-//! session that binds every action bound already and the new one ([`cera_core::outside_shortcuts::to_bind`]), takes
-//! over and closes the old. Change… opens the desktop's own settings of the session (the portal's ConfigureShortcuts,
-//! version 2) where it has them, else binds again. What changes in the desktop's settings comes back as the portal's
+//! them and asking nothing, and hears their keys. Set… binds every action bound already and the new one
+//! ([`cera_core::outside_shortcuts::to_bind`]) in that session again where the desktop allows it (KDE Plasma 6.8), else
+//! (GNOME 50: a session binds once, the portal's rule) in a new session that takes over. A session taken over is never
+//! closed while Cera runs, and its keys are still heard: Plasma 6.8 took the keys of a closed session's actions from
+//! the app's other sessions too, and GNOME 50 sends a key to the session that first bound it. Change… opens the
+//! desktop's own settings of the session (the portal's ConfigureShortcuts, version 2) where it has them, else binds
+//! again. What changes in the desktop's settings comes back as the portal's
 //! ShortcutsChanged and shows in the rows.
 //!
 //! A key pressed comes with the portal's activation token, given to GTK before the window it opens is presented, so
@@ -18,6 +21,7 @@
 //! outside one the connection tells it the ID first (`org.freedesktop.host.portal.Registry`).
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cera_core::outside_shortcuts::{self, Bound};
@@ -43,12 +47,14 @@ thread_local! {
     static WATCHERS: RefCell<Vec<Box<dyn Fn() -> bool>>> = const { RefCell::new(Vec::new()) };
     /// A bind or a listing is under way: the rows' buttons wait.
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// The last key heard, the action and the desktop's timestamp: one press sent to two sessions acts once.
+    static LAST_PRESS: RefCell<Option<(String, u64)>> = const { RefCell::new(None) };
 }
 
-/// The session open now, and the task hearing its keys.
+/// The session open now, and whether its hearing passes on what the desktop says changed (only the current one's).
 struct Current {
     session: Arc<GlobalShortcuts>,
-    hearing: tokio::task::JoinHandle<()>,
+    current: Arc<AtomicBool>,
 }
 
 static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
@@ -115,7 +121,12 @@ pub fn start() {
     glib::spawn_future_local(async move {
         while let Ok(event) = receiver.recv().await {
             match event {
-                ShortcutEvent::Activated { id, token } => pressed(&id, token),
+                ShortcutEvent::Activated { id, at, token } => {
+                    let press = Some((id.clone(), at));
+                    if LAST_PRESS.with(|last| last.replace(press.clone())) != press {
+                        pressed(&id, token);
+                    }
+                }
                 ShortcutEvent::Changed(bound) => set_bound(bound),
             }
         }
@@ -158,26 +169,38 @@ pub fn start() {
     );
 }
 
-/// Makes `session` the one whose keys are heard; the one before is closed.
+/// Makes `session` the current one, whose word on what is bound is taken. The one before stays open and heard until
+/// Cera quits: closing it makes KDE Plasma 6.8 take the keys of its actions from the app's other sessions too, and
+/// GNOME 50 sends a key to the session that first bound it.
 fn take_over(session: Arc<GlobalShortcuts>, sender: async_channel::Sender<ShortcutEvent>) {
-    let hearing = tasks::runtime().spawn({
+    let current = Arc::new(AtomicBool::new(true));
+    tasks::runtime().spawn({
         let session = Arc::clone(&session);
+        let current = Arc::clone(&current);
         async move {
             let Ok(events) = session.events().await else { return };
             let mut events = std::pin::pin!(events);
             while let Some(event) = events.next().await {
+                if matches!(event, ShortcutEvent::Changed(_)) && !current.load(Ordering::Relaxed) {
+                    continue;
+                }
                 if sender.send(event).await.is_err() {
                     return;
                 }
             }
         }
     });
-    let before = CURRENT.lock().ok().and_then(|mut current| current.replace(Current { session, hearing }));
+    let before = CURRENT.lock().ok().and_then(|mut now| now.replace(Current { session, current }));
     if let Some(before) = before {
-        before.hearing.abort();
-        tasks::runtime().spawn(async move { before.session.close().await });
+        before.current.store(false, Ordering::Relaxed);
+        if let Ok(mut kept) = KEPT_OPEN.lock() {
+            kept.push(before.session);
+        }
     }
 }
+
+/// Sessions replaced during this run, left open (see `take_over`).
+static KEPT_OPEN: Mutex<Vec<Arc<GlobalShortcuts>>> = Mutex::new(Vec::new());
 
 /// Set…: asks the desktop to bind `id`, every action bound already kept, in its own dialog; `done` is told what it
 /// said (`Err` when the person cancelled or the desktop refused).
@@ -216,8 +239,17 @@ fn bind(wanted: Vec<(&'static str, &'static str, Option<&'static str>)>, done: i
     }
     tell();
     let sender = events().0.clone();
+    let current = CURRENT.lock().ok().and_then(|current| current.as_ref().map(|current| Arc::clone(&current.session)));
     tasks::run(
         async move {
+            // Bound again in the session open now, where the portal allows it.
+            if let Some(session) = current {
+                match session.bind(&wanted, "").await {
+                    Ok(bound) => return Ok(bound),
+                    Err(problem) if problem.ends_with("cancelled") => return Err(problem),
+                    Err(problem) => tracing::info!(%problem, "the open session would not bind again; a new session binds"),
+                }
+            }
             let session = GlobalShortcuts::open(cera_linux::APP_ID).await?;
             let bound = session.bind(&wanted, "").await?;
             take_over(Arc::new(session), sender);

@@ -2262,9 +2262,14 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   presses an action's Set… in Preferences; Cera never records a key, the desktop's own dialog does. The pure parts (the
   seven actions and their stable ids, Go To's suggested `LOGO+k`, the whole set kept in each bind, the row's words,
   the command per install) are `cera_core::outside_shortcuts`. The portal's rules shape the code:
-  - **A session binds once**, so each Set… opens a new session, binds every action bound already and the new one (never
-    fewer: both desktops remove the key of an action a bind leaves out, GNOME 50 from its settings, Plasma 6.8 through
-    `removeAllShortcuts`), hears its keys, and closes the session before it (`Session.Close`). At the start Cera opens
+  - **Each Set… binds the whole set again**, every action bound already and the new one (never fewer: both desktops
+    remove the key of an action a bind leaves out, GNOME 50 from its settings, Plasma 6.8 through
+    `removeAllShortcuts`), first in the session open now. Plasma 6.8 takes it there; GNOME 50 refuses a second bind
+    ("Session already has bound shortcuts", the portal's rule that a session binds once), and then a new session binds
+    and becomes the current one, whose ShortcutsChanged the rows follow. No session is closed while Cera runs
+    (`Session.Close` is never called), and every open one is still heard: GNOME 50 sends a key to the session that
+    first bound it, not to the newest, and on Plasma 6.8 a closed session's actions stopped firing (below). One press
+    is acted on once, by the action and the desktop's timestamp, should a desktop send it to two sessions. At the start Cera opens
     a session and binds again, with no suggested key, the actions an earlier run set, which the desktop knows and binds
     without asking; with none set, it binds nothing. Which those are Cera keeps itself, one id a line in
     `outside-shortcuts` in its data folder (`outside_shortcuts::remembered`), since GNOME 50's ListShortcuts answers a
@@ -2293,13 +2298,15 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
     page's commands remain: `cera --go-to` and the six launch options, for a shortcut of the person's own.
   - **No request to Proton:** Go To from anywhere reads the store alone (`OpenAccount::held_events`, the contacts and
     the senders on this computer; the budget `GO_TO_FROM_ANYWHERE` in `tests/core/guard.rs`, first 0, again 0).
-  - **Plasma 6.8 and keys bound again** (seen 2026-12-29 on the lab's Plasma 6.8.4, open: ROADMAP.md): a key set in
-    a session works (Meta+J opened New Contact), but once a session holding an action closes (a later Set…, or Cera
-    quitting), that action's key no longer fires, though kglobalaccel lists it as Cera's and active, System Settings
-    shows it, and invoking it through kglobalaccel still reaches Cera. The portal's calls are as for any app
-    (`setInactive` at the close; `doRegister` and `setShortcutKeys` with the saved keys at the next bind), and setting
-    the key again through kglobalaccel or System Settings did not bring it back. Plasma's own Meta+V fired in the same
-    session, the same way.
+  - **Plasma 6.8 and a closed session** (seen 2026-12-29 on the lab's Plasma 6.8.4): when each Set… bound in a new
+    session and closed the one before, the keys of the actions the closed one held stopped firing, though kglobalaccel
+    listed them as Cera's and active, System Settings showed them, and invoking them through kglobalaccel still
+    reached Cera. The portal's backend makes each session's actions in kglobalaccel under the app's one component, and
+    the close marks them inactive (`setInactive`) after the new session has registered the same names; setting the key
+    again through kglobalaccel or System Settings did not bring it back. Bound again in the one session, Meta+K (Go To)
+    and Meta+J (New Contact) fired after a later Set… and after three restarts of Cera (the process's end closes its
+    session before the next start binds again); on GNOME 50 Super+K, Super+J and Super+Y did after a Set… that needed
+    a new session, and after a restart (2026-12-29, both VMs, synthetic input).
   **Flatpak impact:** none to the manifest. The portal is `org.freedesktop.portal.Desktop`, which the sandbox reaches
   with no `talk-name`, and it knows the app's ID there; the page's commands read `flatpak run dev.hviid.Cera --go-to`
   in the sandbox (`/.flatpak-info`). Not yet tried in a built Flatpak.

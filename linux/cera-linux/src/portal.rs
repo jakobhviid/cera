@@ -117,9 +117,10 @@ const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(600);
 /// settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShortcutEvent {
-    /// The shortcut `id` was pressed; `token` is the activation token that lets the window it opens take the focus on
-    /// Wayland, where the desktop gives one.
-    Activated { id: String, token: Option<String> },
+    /// The shortcut `id` was pressed at `at` (the desktop's timestamp);
+    /// `token` is the activation token that lets the window it opens take the focus on Wayland, where the desktop
+    /// gives one.
+    Activated { id: String, at: u64, token: Option<String> },
     /// The shortcuts as they are now.
     Changed(Vec<Bound>),
 }
@@ -127,8 +128,8 @@ pub enum ShortcutEvent {
 pub use cera_core::outside_shortcuts::Bound;
 
 /// One session of the desktop's Global Shortcuts portal (`org.freedesktop.portal.GlobalShortcuts`, KDE Plasma since
-/// 5.27, GNOME since 48): its keys reach Cera while it is open. A session binds once (the portal's rule), so a new
-/// bind is a new session ([`GlobalShortcuts::open`] again), asked for every action bound, and the old one is closed.
+/// 5.27, GNOME since 48): its keys reach Cera while it is open. Where a session binds once (GNOME 50 refuses a second
+/// bind), a new bind is a new session ([`GlobalShortcuts::open`] again), asked for every action bound.
 /// Outside a sandbox the connection first tells the portal Cera's app ID (`org.freedesktop.host.portal.Registry`,
 /// xdg-desktop-portal 1.19 and newer), since a host program has none the portal can read and it is the key the
 /// desktop keeps the shortcuts under; in the Flatpak the portal knows it already.
@@ -235,9 +236,9 @@ impl GlobalShortcuts {
         let mine = session.clone();
         let activated = activated.filter_map(move |message| {
             let parsed = message.body().deserialize::<(zbus::zvariant::OwnedObjectPath, String, u64, HashMap<String, OwnedValue>)>().ok();
-            let event = parsed.filter(|(at, ..)| *at == mine).map(|(_, id, _, options)| {
+            let event = parsed.filter(|(at, ..)| *at == mine).map(|(_, id, at, options)| {
                 let token = options.get("activation_token").and_then(|value| String::try_from(value.clone()).ok()).filter(|token| !token.is_empty());
-                ShortcutEvent::Activated { id, token }
+                ShortcutEvent::Activated { id, at, token }
             });
             async move { event }
         });
