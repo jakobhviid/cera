@@ -288,6 +288,12 @@ maintainer says; each with where it is and how it shows):
   a picture, plainly, but never marked.
   Weight (maintainer, 2026-12-29): the pictures are how the person tells senders apart at a glance, so every known
   sender left on initials is a defect; balolo.de is one example among the rest, not above them.
+  DECIDED (maintainer, 2026-12-29), since Proton's image proxy returns nothing for an HTML page and every named
+  domain declares its icon only there: the home page's declared icons read from the person's computer, for the
+  organisation's domain, `www.` and a fixed list of common site names only (never a host the sender picked, which
+  would act as a read receipt), in the paced fill and never on opening, once per domain, head only; DuckDuckGo's icon
+  service through Proton's image proxy as the last fallback when the site refuses; one switch, Website Icons, on by
+  default, in Privacy and Security.
 - **A message with no background of its own is drawn on the dark window, though made for white.** An HTML mail that
   paints no page background but colours its own blocks (a navy banner, grey table cells; Hyundai's Bluelink receipt,
   the maintainer's screenshot, 2026-12-29) is shown on the window's dark background, where its blocks look wrong. The
