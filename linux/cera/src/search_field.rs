@@ -1,4 +1,5 @@
-//! The Mail window's search field (DESIGN.md, "Search"), always shown over the list: its tokens as chips before the
+//! The Mail window's search field (DESIGN.md, "Search"), shown on demand over the list by the search button in the
+//! list's header (`crate::search_toggle`), and kept shown while it holds words or chips: its tokens as chips before the
 //! words, and as one types Go To's message mode under it, the suggestions of `cera_core::finding` on the one list of
 //! every list on the engine ([`RowList`]) in a popover. The first row, highlighted from the start, is "Search Mail for
 //! “…”": Return lists every result, as it always has. ↓ reaches the tokens ("From: Anna Berg", Enter adds it in place
@@ -10,8 +11,8 @@
 //!
 //! **The test** for the suggestions, as for every list on the engine: from what is on the screen, can the person tell
 //! exactly what Enter will do, without remembering anything done earlier in the list? Enter (or a click) is the only
-//! key that acts on a row; ↑, ↓, Page Up, Page Down, Home and End move the highlight; Escape clears the field and gives
-//! the place back, the focus going to the list; Backspace at the field's start takes the last token off.
+//! key that acts on a row; ↑, ↓, Page Up, Page Down, Home and End move the highlight; Escape clears the field, hides it and
+//! gives the place back, the focus going to the list (one Escape does all of it); Backspace at the field's start takes the last token off.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,6 +28,7 @@ use gtk::{gdk, glib};
 use jiff::Zoned;
 
 use crate::goto::{RowList, Shown};
+use crate::search_toggle::{self, SearchToggle};
 use crate::tasks;
 
 /// An account a search covers: its place among the window's open accounts, the account, the place searched in it
@@ -119,6 +121,11 @@ struct Inner {
     content: RefCell<Option<(String, ContentMatches)>>,
     /// Every message the rows show, each once, with where it was found: the core's one search over the sources.
     merged: RefCell<Merged>,
+    /// The button and the revealer that show the field on demand, in the Mail window; none where it is always shown
+    /// (Go To's message mode).
+    toggle: RefCell<Option<SearchToggle>>,
+    /// The window is showing or hiding the field itself, not the person: no focus taken, nothing dismissed.
+    moving: Cell<bool>,
 }
 
 /// The field, kept for the window's life; cloning it shares it.
@@ -191,6 +198,8 @@ impl SearchField {
             quiet: Cell::new(false),
             content: RefCell::new(None),
             merged: RefCell::default(),
+            toggle: RefCell::new(None),
+            moving: Cell::new(false),
         });
         let field = SearchField { inner };
         field.connect();
@@ -220,11 +229,51 @@ impl SearchField {
         self.inner.entry.set_text(&query.words);
         self.inner.quiet.set(false);
         self.hide();
+        // A search with words or chips is in sight, whoever started it.
+        if !query.is_empty() {
+            self.slide(true);
+        }
     }
 
-    /// Empties the field, quietly.
+    /// Empties the field, quietly, and hides it: the search is over.
     pub fn clear(&self) {
         self.set_quietly(&Query::default());
+        self.slide(false);
+    }
+
+    /// Takes `toggle`, the button and the revealer that show the field on demand: the button shows it with the focus in
+    /// it, and hides it as Escape does.
+    pub fn attach_toggle(&self, toggle: SearchToggle) {
+        let field = self.clone();
+        toggle.connect_changed(move |shown| {
+            if field.inner.moving.get() {
+                return;
+            }
+            if shown {
+                search_toggle::focus(&field.inner.entry);
+            } else {
+                field.dismiss();
+            }
+        });
+        self.inner.toggle.replace(Some(toggle));
+    }
+
+    /// Shows the field, where it is shown on demand, and gives it the focus with its words selected.
+    pub fn reveal(&self) {
+        if let Some(toggle) = &*self.inner.toggle.borrow() {
+            toggle.show();
+        }
+        search_toggle::focus(&self.inner.entry);
+    }
+
+    /// Shows or hides the field for the window, with no focus moved.
+    fn slide(&self, shown: bool) {
+        let toggle = self.inner.toggle.borrow().clone();
+        if let Some(toggle) = toggle {
+            self.inner.moving.set(true);
+            if shown { toggle.show() } else { toggle.hide() }
+            self.inner.moving.set(false);
+        }
     }
 
     /// The suggestions closed.
@@ -636,8 +685,13 @@ impl SearchField {
         }
     }
 
-    /// Escape: the field emptied, the place back, the focus on the list.
+    /// Escape: the field emptied and hidden, the place back, the focus on the list.
     fn escape(&self) {
+        self.dismiss();
+    }
+
+    /// The search is over: the field emptied and hidden, the place back, the focus on the list.
+    fn dismiss(&self) {
         self.clear();
         (self.inner.hooks.cleared)();
         (self.inner.hooks.leave)();
@@ -676,4 +730,85 @@ fn dated(mut row: cera_core::goto::Row, pick: &Pick, merged: &Merged) -> Shown {
     }
     let origin = found_of(pick).and_then(|(account, found)| merged.origin(account, found.row.id, found.remote.as_deref()));
     Shown { found: origin.map(Origin::words), ..Shown::of(row) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spin() {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A field with a toggle in a window, and what its hooks were told.
+    fn field() -> (SearchField, SearchToggle, gtk::Window, Rc<Cell<(u32, u32)>>) {
+        let told = Rc::new(Cell::new((0, 0)));
+        let (cleared, left) = (told.clone(), told.clone());
+        let field = SearchField::new(Hooks {
+            targets: Box::new(|| Targets { accounts: Vec::new(), scope: Scope::All }),
+            search: Box::new(|_| {}),
+            cleared: Box::new(move || cleared.set((cleared.get().0 + 1, cleared.get().1))),
+            leave: Box::new(move || left.set((left.get().0, left.get().1 + 1))),
+            open: Box::new(|_, _| {}),
+            toast: Box::new(|_| {}),
+        });
+        let slots = crate::search_toggle::Slots::new();
+        let toggle = SearchToggle::new("Search Mail (Ctrl+Shift+K)", field.widget(), slots.clone());
+        field.attach_toggle(toggle.clone());
+        let list = gtk::Button::with_label("List");
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(&slots.next);
+        column.append(toggle.revealer());
+        column.append(&list);
+        let window = gtk::Window::builder().child(&column).build();
+        window.present();
+        spin();
+        (field, toggle, window, told)
+    }
+
+    fn in_field(window: &gtk::Window, field: &SearchField) -> bool {
+        gtk::prelude::GtkWindowExt::focus(window).is_some_and(|focus| focus == *field.entry().upcast_ref::<gtk::Widget>() || focus.is_ancestor(field.entry()))
+    }
+
+    /// Mail's field is hidden at the start with no focus, the button and the key show it with the focus, a search
+    /// started by the window shows it and keeps it, and Escape empties it, hides it and gives the list the focus.
+    #[test]
+    fn the_field_shows_on_demand_and_escape_hides_it() {
+        crate::gtk_test::run("the_field_shows_on_demand_and_escape_hides_it", || {
+            let (field, toggle, window, told) = field();
+            assert!(!toggle.is_shown() && !in_field(&window, &field), "hidden at the start, no focus in it");
+
+            toggle.button().set_active(true);
+            spin();
+            assert!(toggle.is_shown() && in_field(&window, &field), "the button shows it with the focus in it");
+            toggle.button().set_active(false);
+            spin();
+            assert!(!toggle.is_shown() && told.get().1 == 1, "pressed again it hides, the focus going to the list");
+
+            field.reveal();
+            spin();
+            assert!(toggle.is_shown() && toggle.button().is_active() && in_field(&window, &field), "the key shows it and focuses it");
+            field.entry().set_text("budget");
+            spin();
+            assert!(toggle.is_shown(), "words keep it shown");
+            let before = told.get();
+            field.escape();
+            spin();
+            assert!(field.entry().text().is_empty() && !toggle.is_shown() && !toggle.button().is_active(), "Escape empties and hides it");
+            assert_eq!((told.get().0 > before.0, told.get().1), (true, before.1 + 1), "once: the place back, the focus on the list");
+
+            // The window's own leave hook moves the focus to the list; the test's only counts.
+            gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+            field.set_quietly(&Query::new("from the window"));
+            assert!(toggle.is_shown(), "a search the window starts is in sight");
+            assert!(!in_field(&window, &field), "and takes no focus");
+            field.clear();
+            assert!(!toggle.is_shown(), "cleared by the window, it hides");
+            window.destroy();
+        });
+    }
 }

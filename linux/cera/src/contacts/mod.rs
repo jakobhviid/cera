@@ -34,6 +34,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::goto::{GoTo, Learned};
 use crate::model::{Model, label};
+use crate::search_toggle::{self, SearchToggle};
 use crate::tasks;
 
 /// The card read, if it is the one read for `key` (the account and the contact).
@@ -186,6 +187,8 @@ pub struct Inner {
     list_menu: gtk::MenuButton,
     sidebar_menu: gtk::MenuButton,
     search: gtk::SearchEntry,
+    /// The list header's search button and the revealer of the field under it, made with the list's parts (`build`).
+    search_toggle: std::cell::OnceCell<SearchToggle>,
     stack: gtk::Stack,
     store: gio::ListStore,
     /// The sorters on the items' place and section, told when a kept item's place moves.
@@ -415,6 +418,7 @@ impl ContactsWindow {
             list_menu: Self::main_menu(),
             sidebar_menu: Self::main_menu(),
             search: gtk::SearchEntry::builder().placeholder_text("Search contacts").hexpand(true).build(),
+            search_toggle: std::cell::OnceCell::new(),
             stack: gtk::Stack::new(),
             store,
             sorters: [by_index, by_section],
@@ -500,8 +504,12 @@ impl ContactsWindow {
 
         // The groups, as the sidebar of an overlay split view.
         // The header above the sidebar, as Mail's and Calendar's: no title, the main menu at its end.
+        // The search button's two places: the start of this header, the window's top left, and the start of the list's
+        // header, after the groups' toggle, while the groups are hidden, overlay or there are none.
+        let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_show_title(false);
+        sidebar_header.pack_start(&slots.sidebar);
         sidebar_header.pack_end(&inner.sidebar_menu);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
@@ -533,15 +541,46 @@ impl ContactsWindow {
         // With no sidebar the list's header also holds the main menu (`loaded`).
         let list_header = &inner.list_header;
         list_header.pack_start(&inner.toggle);
+        list_header.pack_start(&slots.next);
         list_header.pack_start(&inner.buttons.new);
         list_header.set_title_widget(Some(&inner.title));
         list_header.pack_end(&inner.list_menu);
         self.place_chrome(false);
         let list_toolbar = adw::ToolbarView::new();
         list_toolbar.add_top_bar(list_header);
+        // The search button at the list header's end, the field sliding in under the header over the list (DESIGN.md,
+        // "Search").
         let search_bar = gtk::Box::builder().margin_start(6).margin_end(6).margin_bottom(6).build();
         search_bar.append(&inner.search);
-        list_toolbar.add_top_bar(&search_bar);
+        let toggle = SearchToggle::new(&crate::tooltips::contacts("find-contacts", "Find Contacts"), &search_bar, slots);
+        list_toolbar.add_top_bar(toggle.revealer());
+        {
+            let this = self.clone();
+            toggle.connect_changed(move |shown| {
+                let inner = this.inner();
+                if shown {
+                    search_toggle::focus(&inner.search);
+                } else {
+                    // Hidden by the button or by Escape: the search is over, and the focus, if the field had it, goes
+                    // back to the list.
+                    let had = inner.search.has_focus() || inner.search.delegate().is_some_and(|text| text.has_focus());
+                    if !inner.search.text().is_empty() {
+                        inner.search.set_text("");
+                    }
+                    if had {
+                        this.focus_list();
+                    }
+                }
+            });
+        }
+        let _ = inner.search_toggle.set(toggle);
+        {
+            let this = self.clone();
+            inner.split.connect_show_sidebar_notify(move |_| this.place_search_button());
+            let this = self.clone();
+            inner.split.connect_collapsed_notify(move |_| this.place_search_button());
+        }
+        self.place_search_button();
         list_toolbar.add_top_bar(inner.line_banner.widget());
         list_toolbar.add_top_bar(&inner.duplicates_banner);
         {
@@ -569,9 +608,10 @@ impl ContactsWindow {
             let this = self.clone();
             inner.search.connect_activate(move |_| this.focus_list());
             let this = self.clone();
-            inner.search.connect_stop_search(move |search| {
-                search.set_text("");
-                this.focus_list();
+            inner.search.connect_stop_search(move |_| {
+                if let Some(toggle) = this.inner().search_toggle.get() {
+                    toggle.hide();
+                }
             });
             let keys = gtk::EventControllerKey::new();
             let this = self.clone();
@@ -758,6 +798,15 @@ impl ContactsWindow {
         }
     }
 
+    /// The search button stays at the window's top left: at the start of the groups' header while the groups are in
+    /// sight, else at the start of the list's header, after the groups' toggle.
+    fn place_search_button(&self) {
+        let inner = self.inner();
+        if let Some(toggle) = inner.search_toggle.get() {
+            toggle.set_in_sidebar(inner.has_sidebar.get() && inner.split.shows_sidebar() && !inner.split.is_collapsed());
+        }
+    }
+
     /// Shows or hides the groups as the window decides, which is not the person's choice and is not kept.
     fn place_sidebar(&self, shown: bool) {
         let inner = self.inner();
@@ -839,7 +888,11 @@ impl ContactsWindow {
         plain("new-event-with", |this| this.new_event_with(None));
         plain("search-messages", |this| crate::message_mode::open(this.window()));
         plain("find-contacts", |this| {
-            this.inner().search.grab_focus();
+            let inner = this.inner();
+            if let Some(toggle) = inner.search_toggle.get() {
+                toggle.show();
+            }
+            search_toggle::focus(&inner.search);
         });
         plain("new-contact", |this| this.begin_new(None, None));
         plain("edit-contact", |this| this.begin_edit());
@@ -1102,6 +1155,7 @@ impl ContactsWindow {
         let had_sidebar = inner.has_sidebar.replace(has_sidebar);
         inner.toggle.set_visible(has_sidebar);
         self.place_chrome(has_sidebar);
+        self.place_search_button();
         if !has_sidebar {
             self.place_sidebar(false);
         } else if !had_sidebar && !inner.split.is_collapsed() {
@@ -1917,6 +1971,9 @@ impl ContactsWindow {
         };
         // A search or a group that hides it is put aside.
         inner.search.set_text("");
+        if let Some(toggle) = inner.search_toggle.get() {
+            toggle.hide();
+        }
         inner.filter.replace(Filter::All);
         self.update_groups();
         self.choose(vec![entry.key()]);
@@ -2306,6 +2363,66 @@ mod tests {
         let app = adw::Application::builder().application_id(format!("dk.hviid.cera.test.contacts.{name}")).build();
         let _ = app.register(gio::Cancellable::NONE);
         ContactsWindow::new(&app)
+    }
+
+    fn spin_a_while() {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The list header's search button shows the field on demand; the window never opens with the focus in it; Ctrl+F
+    /// (Find Contacts) shows and focuses it; Escape empties and hides it and the list takes the focus back.
+    #[test]
+    fn the_search_button_shows_the_field_and_escape_hides_it() {
+        crate::gtk_test::run("contacts_the_search_button_shows_the_field_and_escape_hides_it", || {
+            let window = quiet_window("search");
+            let inner = window.inner();
+            inner.entries.replace(vec![contact("u", 1, "Anna"), contact("u", 2, "Carl")].into());
+            window.refresh();
+            window.window().present();
+            spin_a_while();
+            let toggle = inner.search_toggle.get().expect("the toggle").clone();
+            let in_field = || {
+                gtk::prelude::GtkWindowExt::focus(window.window()).is_some_and(|focus| focus == *inner.search.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&inner.search))
+            };
+            assert!(toggle.button().is_ancestor(&inner.list_header) && !toggle.in_sidebar(), "with no groups it is at the start of the list's header");
+            inner.has_sidebar.set(true);
+            inner.split.set_collapsed(false);
+            inner.split.set_show_sidebar(true);
+            assert!(toggle.in_sidebar(), "with the groups in sight it is at the start of their header, the window's top left");
+            inner.split.set_show_sidebar(false);
+            assert!(!toggle.in_sidebar() && toggle.button().is_ancestor(&inner.list_header), "the groups hidden: the start of the list's header");
+            inner.split.set_show_sidebar(true);
+            inner.split.set_collapsed(true);
+            assert!(!toggle.in_sidebar(), "folded: the start of the list's header");
+            inner.split.set_collapsed(false);
+            inner.has_sidebar.set(false);
+            window.place_search_button();
+            assert_eq!(toggle.button().tooltip_text().as_deref(), Some("Find Contacts (Ctrl+F)"));
+            assert!(!toggle.is_shown() && !in_field(), "hidden at the start, with no focus in it");
+
+            toggle.button().set_active(true);
+            spin_a_while();
+            assert!(toggle.is_shown() && in_field(), "the button shows it with the focus in it");
+            toggle.button().set_active(false);
+            spin_a_while();
+            assert!(!toggle.is_shown() && !in_field());
+
+            gio::prelude::ActionGroupExt::activate_action(window.window(), "find-contacts", None);
+            spin_a_while();
+            assert!(toggle.is_shown() && toggle.button().is_active() && in_field(), "Ctrl+F shows it and focuses it");
+            inner.search.set_text("anna");
+            spin_a_while();
+            assert!(toggle.is_shown(), "words keep it shown");
+            inner.search.emit_by_name::<()>("stop-search", &[]);
+            spin_a_while();
+            assert!(inner.search.text().is_empty() && !toggle.is_shown() && !in_field(), "Escape empties and hides it");
+            assert!(gtk::prelude::GtkWindowExt::focus(window.window()).is_some_and(|focus| focus.is_ancestor(&inner.view) || focus == *inner.view.upcast_ref::<gtk::Widget>()), "the list has the focus");
+            window.window().destroy();
+        });
     }
 
     fn followed(id: u64) -> Followed {

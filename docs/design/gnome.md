@@ -114,10 +114,10 @@ platform is used").
 
 ### Search, menus, drag and drop, keys
 
-- **Search:** a permanent `GtkSearchEntry` at the top of the list pane, Ctrl+Shift+K and Ctrl+Alt+F to focus it
-  (`docs/shortcuts.md`), and
-  type to search when the list has focus. The maintainer chose a field always in sight (DESIGN.md, "Search",
-  2026-12-26) over GNOME's search bar shown on demand.
+- **Search:** a `GtkSearchEntry` over the list pane, shown by a search button always at the window's top left, the start of the sidebar's header (maintainer,
+  2026-12-29; DESIGN.md, "Search"), Ctrl+Shift+K and Ctrl+Alt+F to show and focus it (`docs/shortcuts.md`), and
+  type to search when the list has focus. The maintainer first chose a field always in sight (2026-12-26), then a
+  button that is, with the field shown on demand, as GNOME's own apps do.
 - **Go To** (Ctrl+K), the family's palette (`vox-nubis/docs/palette.md`, its shared crate): folders, labels,
   messages by subject, contacts, events, calendars, commands and Preferences rows in one list, from any window; a
   pick opens in its own window. Modern mail and calendar apps (Superhuman, Notion Calendar) put the same on Cmd+K.

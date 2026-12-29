@@ -863,7 +863,7 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
   (merged and per account), the contacts of every account and the commands that apply, learning picks per typed
   text in `goto.json`; its last row searches mail. **The core's table of commands** (`cera_core::commands`): titles,
   words, GNOME's and the Mac's keys, when each applies; GNOME's accelerators are read from it. **The search field**
-  over the list, always shown (Ctrl+Shift+K, Ctrl+Alt+F): Return lists Proton's search over every mailbox of every
+  over the list, shown by the window's top-left search button (Ctrl+Shift+K, Ctrl+Alt+F): Return lists Proton's search over every mailbox of every
   account (`OpenAccount::open_search`), triaged as any list; Escape or clearing gives the mailbox back. **Filter and
   Sort** (Ctrl+L): Unread (Proton's own filter on its pages), Starred, With Attachments, one account, Sort By Date,
   Sender, Subject, Size, Unread First, reversed; every shape but Proton's pages read from the store and read again

@@ -24,6 +24,7 @@ use crate::one_list;
 use crate::pickers;
 use crate::message_list::{MessageList, Source, key_of};
 use crate::search_field::{Hooks, SearchField, Target, Targets};
+use crate::search_toggle::SearchToggle;
 use cera_core::finding::{Query, Scope, Token};
 use crate::model::{Model, label, shown_name};
 use crate::place_menus;
@@ -54,6 +55,10 @@ struct Content {
     title: adw::WindowTitle,
     page: adw::NavigationPage,
     field: SearchField,
+    /// The search button and the revealer of the field, at the window's top left (`search_toggle`); the window's tests
+    /// read it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    search: SearchToggle,
     filter: gtk::MenuButton,
     /// Over search results: where they come from, All Mailboxes or the place they replaced (DESIGN.md, "Search").
     scope_bar: gtk::Box,
@@ -641,13 +646,10 @@ impl MailWindow {
             }
             if let Some(content) = &*this.content.borrow() {
                 let entry = content.field.entry();
+                content.field.reveal();
                 if let Some(text) = handed.filter(|text| !text.trim().is_empty()) {
-                    entry.grab_focus();
                     entry.set_text(text.trim());
                     entry.set_position(-1);
-                } else {
-                    entry.grab_focus();
-                    entry.select_region(0, -1);
                 }
             }
         });
@@ -959,13 +961,10 @@ impl MailWindow {
         self.present();
         if let Some(content) = &*self.content.borrow() {
             let entry = content.field.entry();
-            entry.grab_focus();
-            match text.filter(|text| !text.trim().is_empty()) {
-                Some(text) => {
-                    entry.set_text(text.trim());
-                    entry.set_position(-1);
-                }
-                None => entry.select_region(0, -1),
+            content.field.reveal();
+            if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+                entry.set_text(text.trim());
+                entry.set_position(-1);
             }
         }
     }
@@ -2369,7 +2368,11 @@ impl MailWindow {
             .primary(true)
             .tooltip_text("Main Menu")
             .build();
+        // The search button's two places: the start of this header, the window's top left, and the start of the list's
+        // header while the places are hidden or overlay (DESIGN.md, "Search").
+        let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
+        sidebar_header.pack_start(&slots.sidebar);
         sidebar_header.pack_end(&menu_button);
         sidebar_header.set_show_title(false);
         let sidebar_toolbar = adw::ToolbarView::new();
@@ -2383,6 +2386,7 @@ impl MailWindow {
         // The places, when they overlay.
         let show_places = gtk::ToggleButton::builder().icon_name("sidebar-show-symbolic").tooltip_text(crate::tooltips::mail("show-sidebar", "Show Mailboxes")).build();
         content_header.pack_start(&show_places);
+        content_header.pack_start(&slots.next);
         let compose = gtk::Button::builder()
             .icon_name("mail-message-new-symbolic")
             .tooltip_text(crate::tooltips::mail("new-message", "New Message"))
@@ -2397,8 +2401,7 @@ impl MailWindow {
             .build();
         content_header.pack_end(&filter);
         let updating = Updating::new();
-        content_header.pack_end(updating.widget());
-        // The search field, always in sight over the list, its suggestions under it (DESIGN.md, "Search").
+        // The search field, shown on demand over the list, its suggestions under it (DESIGN.md, "Search").
         let field = SearchField::new(Hooks {
             targets: Box::new({
                 let this = self.clone();
@@ -2465,7 +2468,12 @@ impl MailWindow {
         let content_toolbar = adw::ToolbarView::new();
         content_toolbar.add_bottom_bar(&bar);
         content_toolbar.add_top_bar(&content_header);
-        content_toolbar.add_top_bar(field.widget());
+        // The search button shows the field under the list's header; the field slides in over the list (DESIGN.md,
+        // "Search").
+        let search_toggle = SearchToggle::new(&crate::tooltips::mail("search-messages", "Search Mail"), field.widget(), slots);
+        field.attach_toggle(search_toggle.clone());
+        content_header.pack_end(updating.widget());
+        content_toolbar.add_top_bar(search_toggle.revealer());
         content_toolbar.add_top_bar(&scope_bar);
         if let Some(banner) = &banner {
             content_toolbar.add_top_bar(banner);
@@ -2488,6 +2496,7 @@ impl MailWindow {
             title,
             page: content.clone(),
             field,
+            search: search_toggle.clone(),
             filter,
             scope_bar,
             scope,
@@ -2585,12 +2594,16 @@ impl MailWindow {
         // The toggle shows where the places overlay, and where the person hid them: the way back is in sight (as in
         // Calendar and Contacts), besides F9.
         {
-            let sync = |overlay: &adw::OverlaySplitView, toggle: &gtk::ToggleButton| toggle.set_visible(overlay.is_collapsed() || !overlay.shows_sidebar());
-            sync(&overlay, &show_places);
-            let toggle = show_places.clone();
-            overlay.connect_collapsed_notify(move |overlay| sync(overlay, &toggle));
-            let toggle = show_places.clone();
-            overlay.connect_show_sidebar_notify(move |overlay| sync(overlay, &toggle));
+            let sync = |overlay: &adw::OverlaySplitView, toggle: &gtk::ToggleButton, search: &SearchToggle| {
+                toggle.set_visible(overlay.is_collapsed() || !overlay.shows_sidebar());
+                // The search button stays at the window's top left: with the places, or after their toggle.
+                search.set_in_sidebar(overlay.shows_sidebar() && !overlay.is_collapsed());
+            };
+            sync(&overlay, &show_places, &search_toggle);
+            let (toggle, search) = (show_places.clone(), search_toggle.clone());
+            overlay.connect_collapsed_notify(move |overlay| sync(overlay, &toggle, &search));
+            let (toggle, search) = (show_places.clone(), search_toggle.clone());
+            overlay.connect_show_sidebar_notify(move |overlay| sync(overlay, &toggle, &search));
         }
         self.overlay.replace(Some(overlay.clone()));
         self.keep_sidebar_of(&overlay);
@@ -2802,6 +2815,33 @@ mod tests {
             anew.set_collapsed(false);
             assert!(anew.shows_sidebar(), "a fold does not lose what the person chose");
             assert!(crate::window_state::get().layout(Kind::Contacts).sidebar, "Contacts' layout is its own");
+        });
+    }
+
+    /// The search button is at the window's top left: with the places while they show, after their toggle while they
+    /// are hidden or overlay; and the field it shows is hidden at the start.
+    #[test]
+    fn the_search_button_stays_at_the_top_left_with_or_without_the_places() {
+        crate::gtk_test::run("the_search_button_stays_at_the_top_left_with_or_without_the_places", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.mail.search").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = MailWindow::new(&app);
+            window.set_split(&Sidebar::new(|_| {}, |_, _| {}), None);
+            let overlay = window.overlay.borrow().clone().expect("the overlay");
+            let content = window.content.borrow().clone().expect("the list");
+            overlay.set_collapsed(false);
+            overlay.set_show_sidebar(true);
+            assert!(content.search.in_sidebar(), "with the places in sight: the start of their header");
+            overlay.set_show_sidebar(false);
+            assert!(!content.search.in_sidebar(), "the places hidden (F9): after the places' toggle in the list's header");
+            overlay.set_show_sidebar(true);
+            overlay.set_collapsed(true);
+            assert!(!content.search.in_sidebar(), "folded: in the list's header");
+            overlay.set_collapsed(false);
+            assert!(content.search.in_sidebar());
+            assert!(content.search.button().tooltip_text().is_some_and(|tip| tip.starts_with("Search Mail (")));
+            let shown = content.search.revealer().reveals_child();
+            assert!(!shown, "the field is hidden at the start");
         });
     }
 

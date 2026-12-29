@@ -211,6 +211,8 @@ pub struct Inner {
     invitations: RefCell<Vec<Item>>,
     /// The search's finds are in the grid's place (`search`): the grid is not drawn until it closes.
     searching: Cell<bool>,
+    /// The grid has had the focus once: a window never opens with it in the search field (DESIGN.md, "Search").
+    grid_focused: Cell<bool>,
     /// Says the period shows only what this computer holds, Proton out of reach (R3 of the robustness review).
     notice: crate::states::NoticeBanner,
     /// While offline: the check, every few seconds and asking nothing, for the account to be back, to read again.
@@ -424,6 +426,7 @@ impl CalendarWindow {
             invitations_waiting: Cell::new(false),
             invitations: RefCell::default(),
             searching: Cell::new(false),
+            grid_focused: Cell::new(false),
             notice: crate::states::NoticeBanner::new(cera_core::states::Window::Calendar),
             back_online: RefCell::default(),
             wanted: Arc::default(),
@@ -523,8 +526,12 @@ impl CalendarWindow {
                 button.set_popover(Some(&popover));
             });
         }
+        // The search button's two places: the start of this header, the window's top left, and the start of the content's
+        // header while the sidebar is hidden or folded (`search`).
+        let slots = crate::search_toggle::Slots::new();
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.set_show_title(false);
+        sidebar_header.pack_start(&slots.sidebar);
         sidebar_header.pack_end(&menu_button);
         let sidebar_toolbar = adw::ToolbarView::new();
         sidebar_toolbar.add_top_bar(&sidebar_header);
@@ -548,6 +555,7 @@ impl CalendarWindow {
             .build();
         inner.split.bind_property("show-sidebar", &show_sidebar, "active").bidirectional().sync_create().build();
         inner.header.pack_start(&show_sidebar);
+        inner.header.pack_start(&slots.next);
         let today_button = gtk::Button::builder()
             .label("Today")
             .tooltip_text(crate::tooltips::calendar("today", "Today"))
@@ -601,7 +609,7 @@ impl CalendarWindow {
                 weak.upgrade().map(|inner| inner.accounts.borrow().iter().map(|calendars| Arc::clone(&calendars.open)).collect()).unwrap_or_default()
             });
         }
-        search::attach(self);
+        search::attach(self, slots);
         inner.content.add_bottom_bar(&inner.bottom);
         inner.content.set_reveal_bottom_bars(false);
         inner.host.add_overlay(&inner.ghost_layer);
@@ -1721,7 +1729,9 @@ impl CalendarWindow {
             _ => None,
         };
         // The focus, kept where it was: the same occurrence's widget, or the grid.
-        let focused = gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host));
+        // The first time a view is drawn the grid takes the focus, so the arrow keys work at once.
+        let first = !inner.grid_focused.replace(true) && !gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is::<gtk::Text>());
+        let focused = first || gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host));
         // Drawn in the view's own parts while the kind of view stays, so nothing else is painted (no frame at
         // midnight, the scroll and focus kept); a new kind of view, or the first, is made.
         let before = inner.shown_view.take();
@@ -1772,6 +1782,13 @@ impl CalendarWindow {
                 self.show_day(date);
             }
             _ => {}
+        }
+    }
+
+    /// Gives the grid the focus (Escape in the search, a search closed).
+    fn focus_grid(&self) {
+        if let Some(view) = &*self.inner().shown_view.borrow() {
+            view.focus_grid();
         }
     }
 

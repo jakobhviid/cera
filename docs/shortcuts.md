@@ -65,8 +65,8 @@ means no key on purpose.
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
 | Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer | GNOME verified (VM, 2026-12-26) |
-| Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it focuses the window's always-shown search field, which shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field; Calendar's, VM 2026-12-28: the window opens, Return lists the results in Mail, Enter on a message opens it there) |
-| Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's | Mac verified |
+| Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it shows the window's search field (the window's top-left search button does the same) and focuses it, and the field shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field; Calendar's, VM 2026-12-28: the window opens, Return lists the results in Mail, Enter on a message opens it there) |
+| Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's. On GNOME in Mail it shows the field if it is hidden | Mac verified |
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | GNOME verified for Mail, Calendar and Contacts (VM, 2026-12-27: the keys, the menus and Go To; a raised window can stay behind another when the menu item is used with the window already open) |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
@@ -79,7 +79,7 @@ means no key on purpose.
 | Redo | Ctrl+Shift+Z | ⇧⌘Z | both HIGs. On GNOME a text view's own (its text's redo); the windows' Undo has no Redo | Mac verified; GNOME not built outside text |
 | Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). On GNOME built in Mail, Calendar and Contacts (Go To's row says Hide Sidebar or Show Sidebar in each); Mail's and Contacts' choice is kept across runs, per window (`windows.json`); F9 is free in Mail (Plasma's global F9 is the Present Windows effect, row below) | verified |
 | Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar | Mac verified |
-| Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts; Mail's Find in Message is not built (Reading) | verified |
+| Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts, each showing the window's search field and focusing it; Mail's Find in Message is not built (Reading), so Mail's search keys are Ctrl+Shift+K and Ctrl+Alt+F | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs; they step through what Find in Message finds, which is not built | Mac verified; GNOME not built |
 | Keyboard areas 1 to 4 | Alt+1 to Alt+4 | ⌃1 to ⌃4 | Vox Nubis (section 4) | unverified |
 | Cycle areas | Tab, Shift+Tab | Tab, ⇧Tab (focus sections) | the Mac's focus sections; maintainer, 2026-12-29: no F-keys, which are media keys on laptops and Macs (DESIGN.md, "Moving between the areas") | not built |
@@ -221,7 +221,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Zoom In (fewer hours) | Ctrl+plus, Ctrl+equal | none yet | GNOME Calendar's Zoom. Day and Week only. Calendar.app's ⌘+ is Make Text Bigger, so the Mac's way is open. On a Danish keyboard Ctrl+plus alone (section 7) | GNOME verified (VM, 2026-12-28) |
 | Zoom Out (more hours) | Ctrl+minus | none yet | as above; Ctrl with the scroll wheel and a touchpad pinch do the same | GNOME verified (VM, 2026-12-28) |
 | Reset Zoom (12 hours) | Ctrl+0 | none yet | the HIG's zoom reset, as Mail's Actual Size | GNOME verified (VM, 2026-12-28) |
-| Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app. On GNOME it takes the focus to the field always shown under the header; Return on the first find or a click on any shows it in the grid, the arrow down reaches the list, Escape empties the field and gives the grid back | GNOME built (2026-12-27; field always shown, VM 2026-12-28) |
+| Search events | Ctrl+F | ⌘F | GNOME Calendar; Calendar.app. On GNOME it shows the field under the header (the search button at the window's top left, always visible, does the same) and takes the focus to it; Return on the first find or a click on any shows it in the grid and hides the field, the arrow down reaches the list, Escape empties the field, hides it and gives the grid back | GNOME built (2026-12-27; button and field on demand 2026-12-29, VM 2026-12-29) |
 
 ### Contacts
 
@@ -236,7 +236,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Import… | Ctrl+O | ⌘O | GNOME HIG; Contacts.app. On GNOME Import Contacts…, from the main menu and Go To too | GNOME built and checked on the VM (2026-12-28); Mac verified |
 | Delete Card… | Delete | ⌫, ⌘⌫ | the Delete idea; GNOME Contacts binds no key. On GNOME the list's own key (never a field's), acting on every contact selected and asking first | GNOME verified (VM, 2026-12-27, two contacts selected with Shift+Down) |
 | Undo the last change to a contact (an edit, a new contact, a group) | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, off while a form is open or the search field has the focus (their text's undo); a deletion is not undone | GNOME verified (VM, 2026-12-27: an edit) |
-| Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`) | verified (the key on the GNOME VM not yet read) |
+| Search | Ctrl+F | ⌘F | GNOME Contacts; Contacts.app. On GNOME built as Find Contacts (the command table, `contacts_commands`): it shows the field under the list's header (the window's top-left search button does the same) and focuses it, Escape empties and hides it and gives the list the focus | verified (the key on the GNOME VM not yet read); field on demand 2026-12-29 |
 | New Message, New Event with the card | none (the card's buttons, its menu, Go To) | none (Go To) | Ctrl+Shift+M would read as Move to… | GNOME built (New Event With… on the VM, 2026-12-28) |
 | Export…, Share as QR Code…, New Contact from Clipboard | none (menus, Go To) | none (Export…, Share and the clipboard's paste are menu items) | no key in GNOME Contacts or Contacts.app that these would not take from another command | GNOME built (2026-12-28, unchecked on the VM) |
 

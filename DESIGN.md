@@ -398,7 +398,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 
 - **Header:** the place as title, whose it is under it ("All Accounts" when merged, the account's label for one
   account's place); New Message; the search
-  field, always shown ("Search"); a **filter** (Unread, Starred, With Attachments, To Me: mail where one of the
+  button at the window's top left, which shows the field ("Search"); a **filter** (Unread, Starred, With Attachments, To Me: mail where one of the
   account's own addresses is in To or Cc, a conversation where one is among its messages' recipients, each account by
   its own in a merged mailbox; one account) and **Sort
   By** (Date, Sender, Subject, Size, Unread First; ascending or descending), shown as active while either differs
@@ -824,8 +824,10 @@ default, remembered per window.
 
 ### Search
 
-**Always in sight** (maintainer, 2026-12-26): every window shows a search field, so nobody has to know a key to find
-search. In Mail it sits over the message list; in Calendar and Contacts in the same place over their list or grid.
+**Always in sight, through a button** (maintainer, 2026-12-26: every window shows a search field, so nobody has to know
+a key to find search; changed 2026-12-29: the field shows on demand, the button that shows it is always in sight, see
+"On GNOME" below). Mail's field sits over the message list; Calendar's and Contacts' in the same place over their grid
+or list.
 
 - **Typing in it shows Go To's message mode under the field** (Vox Nubis's engine, Mail's habit of suggestions under
   its field), a list on the engine that follows Go To's rules: the filters as tokens (From, To, Subject, Label,
@@ -877,10 +879,10 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
   scope shows in the subtitle ("“budget” · From: Anna Berg in Inbox") and in a switch over the results, Mail's scope
   bar: All Mailboxes or the place the results replaced. The place searched is the place in each account it is of (a
   merged Inbox searches every account's Inbox); the choice holds for the window's life, All Mailboxes at first.
-- **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K focuses Mail's field when Mail is in front, and opens Go To's
+- **The same search everywhere:** ⇧⌘K or Ctrl+Shift+K shows Mail's field and focuses it when Mail is in front, and opens Go To's
   message mode from Calendar and Contacts, as Vox Nubis's does (built on GNOME, 2026-12-28: Go To's window holding the
   search field, its suggestions as Mail's; Return lists every result in the Mail window, with the query in its field, and
-  Enter on a message opens it there, as from the field); ⌥⌘F or Ctrl+Alt+F focuses the window's own field. A
+  Enter on a message opens it there, as from the field); ⌥⌘F or Ctrl+Alt+F shows and focuses the window's own field. A
   letter typed in a list opens Go To, as Vox Nubis's.
 - Proton's server search over subjects, senders and recipients, with the tokens as Proton's own fields (sender,
   attachments, dates), and bodies from the local encrypted index, on for every account by default (maintainer,
@@ -895,14 +897,33 @@ search. In Mail it sits over the message list; in Calendar and Contacts in the s
   guide says the same of its search). "No Results" offers "Search All Mailboxes" when the scope was narrow. Results open the
   conversation at the message.
 - **In Calendar** the field finds events (title, place, attendee) and Return lists them; **in Contacts** it finds
-  people and filters the list as one types.
-- **On GNOME:** a `GtkSearchEntry` always shown at the top of the list's pane (as GNOME Settings and Files keep
-  theirs in view), placeholder "Search Mail" ("Add words" beside chips), its key in the tooltip; the tokens as chips
-  before it; the suggestions in a popover under it that leaves the focus in the field, drawn by Go To's own list; the
-  scope as an `AdwToggleGroup` over the results. Not a hidden `GtkSearchBar`: search must be seen. When the window
-  folds to one pane the field stays at the list's top.
+  people and filters the list as one types (Ctrl+F, Find Contacts, shows it and focuses it; Escape empties and hides it).
+- **On GNOME, search is seen through a button, and the field shows on demand (maintainer, 2026-12-29: "the search bar
+  here is out of place, it's fine, but should not be constantly visible", for Calendar, then "same in contacts and same
+  in mail").** Every window has a **search button** (`system-search-symbolic`, a flat toggle that shows pressed while
+  the field is open, its key in the tooltip) that is always visible, **in one place: the window's top-left corner, at
+  the start of the sidebar's header**, where the header is empty today, as GNOME Settings puts its search button
+  (search at the sidebar header's start, the menu at its end); the maintainer: "it seems blank now and somehow seems
+  like the gnome thing to do". It goes with the window's top left, never with the sidebar: while the sidebar is
+  hidden (F9) or the window folds so it overlays, the button is at the start of the next header, just after the
+  sidebar's toggle (Mail: before New Message; Calendar: before Today; Contacts: before New Contact; and in Contacts
+  with no groups, where there is no sidebar, the same). In a window folded to the reading page the list's header is
+  not on screen, and neither is the button, as the sidebar's toggle is not. Pressing it, or the window's key,
+  **shows the field** under the header of **what is searched**, in a revealer that slides down and pushes the list or
+  the grid down (the headers' buttons and titles stay where they were, and the first row and the all-day row are never
+  covered): the list pane's width with the pane's margins in Mail and Contacts, centred over the grid with its width
+  capped in Calendar. The field takes the focus; pressed again, or Escape, it empties and hides, the focus going back
+  to the list or the grid (Mail's one Escape does all of it, as it always cleared and left in one press). **A field
+  holding words or chips, or results showing, stays shown** until then: a click elsewhere never hides it. **No window
+  opens with the focus in a search field:** the list or the grid has it, so the arrow keys work at once. Not a hidden
+  `GtkSearchBar` that nothing shows: search must be seen, and the always-visible button is how it is seen (GNOME's own
+  Settings, Files, Contacts and Calendar do the same: a magnifier in the header that reveals the bar). Placeholder
+  "Search Mail" ("Add words" beside chips); the tokens as chips before the words; the suggestions in a popover under
+  the field that leaves the focus in it, drawn by Go To's own list; the scope as an `AdwToggleGroup` over the results.
+  Go To's message mode (Search Mail from Calendar and Contacts) keeps its field always shown, as a dialog's own.
 - **On the Mac:** Mail's permanent toolbar search field, with its suggestions and tokens under it and Mail's scope
-  bar over the results; Calendar.app's and Contacts.app's fields in the same place.
+  bar over the results; Calendar.app's and Contacts.app's fields in the same place. The Mac keeps its toolbar field,
+  as Apple's three apps show it, unless the Mac's section says otherwise: the maintainer's 2026-12-29 rule is GNOME's.
 
 ## The composer
 
@@ -1281,8 +1302,15 @@ dragging mail in.
   `tests/core/guard.rs`), and the second look, a month or a week of the same year, and the same year after a restart
   ask nothing. There is no per-day dot: the shade carries the count, and the sidebar's mini month keeps its dots.
 
-- **Search, built on GNOME (2026-12-27; always shown 2026-12-28):** the field is always in sight under the header, as
-  Mail's is (Ctrl+F, Go To's "Search Events", takes the focus to it); the finds replace the grid while it holds words,
+- **Search, built on GNOME (2026-12-27; a button and a field on demand 2026-12-29):** a search button (`system-search-symbolic`,
+  tooltip "Search Events (Ctrl+F)", a toggle shown pressed while the field is open) is always at the window's top
+  left, the start of the sidebar's header (the start of the content's header, after the sidebar's toggle, while the
+  sidebar is hidden or folded); it shows the field under the content's header (a revealer, the field centred and
+  capped at 560 pixels, pushing the grid down), with the focus in it. Ctrl+F and Go To's "Search Events" do the same.
+  The maintainer, 2026-12-29: "the search bar here is out of place, it's fine, but should not be constantly visible."
+  The window never opens with the focus in the field: the grid takes it. A field holding words stays shown; Escape
+  (in the field or the list of finds) empties it, hides it and gives the focus back to the grid, and choosing a find
+  does the same before showing the event; the button pressed again hides it. The finds replace the grid while it holds words,
   until Escape (in the field or the list) empties it and gives the grid back. What
   is found is every shown calendar's events by **title, place and notes**, each word of the line in one of them, case
   and accents ignored (the Danish letters as the one line reads them, `cera_calendar::search`), as a list grouped by

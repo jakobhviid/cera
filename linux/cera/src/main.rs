@@ -43,6 +43,7 @@ mod place_menus;
 mod preferences;
 mod restart;
 mod search_field;
+mod search_toggle;
 mod search_provider;
 mod row_hover;
 mod sender;

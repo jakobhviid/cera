@@ -1,5 +1,6 @@
-//! Search in the Calendar window (DESIGN.md, "The Calendar window", Search; `docs/shortcuts.md`, Ctrl+F): a search bar
-//! under the header whose finds, a list grouped by day, take the grid's place until Escape gives the grid back. The
+//! Search in the Calendar window (DESIGN.md, "The Calendar window", Search; `docs/shortcuts.md`, Ctrl+F): a search
+//! button always in the header, at its end before New Event's +, which shows a field under the header (a revealer;
+//! `crate::search_toggle`) whose finds, a list grouped by day, take the grid's place until Escape gives the grid back. The
 //! finds are the events the store already holds (`OpenAccount::loaded_occurrences`: every event of a calendar once it
 //! is filled whole, else the weeks that have been looked at, with **no request to Proton**, so typing never costs
 //! one), of the calendars shown, matched by title, place and notes
@@ -21,6 +22,7 @@ use jiff::civil::Date;
 
 use super::{CalendarWindow, Item, today, views};
 use crate::model::label;
+use crate::search_toggle::{self, SearchToggle, Slots};
 use crate::tasks;
 
 /// The most finds listed; the rest are counted.
@@ -36,6 +38,8 @@ struct Loaded {
 
 struct State {
     entry: gtk::SearchEntry,
+    /// The header's button and the revealer of the field under it.
+    toggle: SearchToggle,
     /// The field holds words: the finds are shown in the grid's place.
     searching: Cell<bool>,
     loaded: RefCell<Option<Loaded>>,
@@ -55,9 +59,9 @@ fn state() -> Option<Rc<State>> {
     STATE.with(|state| state.borrow().clone())
 }
 
-/// The search field, always shown under the header (DESIGN.md, "Search": every window shows one), for `window`. The
-/// grid gives its place to the finds while the field holds words, and back when it is empty.
-pub fn attach(window: &CalendarWindow) {
+/// The search button in the header and the field it shows under it (DESIGN.md, "Search"), for `window`. The grid gives
+/// its place to the finds while the field holds words, and back when it is empty.
+pub fn attach(window: &CalendarWindow, slots: Slots) {
     let inner = window.inner();
     let entry = gtk::SearchEntry::builder().placeholder_text("Search events by title, place or notes").hexpand(true).build();
     entry.set_tooltip_text(Some("Search Events (Ctrl+F)"));
@@ -65,9 +69,23 @@ pub fn attach(window: &CalendarWindow) {
     let clamp = adw::Clamp::builder().maximum_size(560).child(&entry).build();
     let bar = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
     bar.append(&clamp);
-    inner.content.add_top_bar(&bar);
+    // The button is at the window's top left, the start of the sidebar's header, and moves to the start of the content's
+    // header while the sidebar is hidden or folded; the field slides in under the content's header and pushes the grid
+    // down, nothing else moving.
+    let toggle = SearchToggle::new(&crate::tooltips::calendar("find-events", "Search Events"), &bar, slots);
+    inner.content.add_top_bar(toggle.revealer());
+    {
+        let sync = {
+            let toggle = toggle.clone();
+            move |split: &adw::OverlaySplitView| toggle.set_in_sidebar(split.shows_sidebar() && !split.is_collapsed())
+        };
+        sync(&inner.split);
+        inner.split.connect_show_sidebar_notify(sync.clone());
+        inner.split.connect_collapsed_notify(sync);
+    }
     let this = Rc::new(State {
         entry: entry.clone(),
+        toggle: toggle.clone(),
         searching: Cell::new(false),
         loaded: RefCell::default(),
         generation: Cell::new(0),
@@ -95,8 +113,24 @@ pub fn attach(window: &CalendarWindow) {
             show(&window);
         });
     }
-    // Escape in the field empties it, which gives the grid back.
-    entry.connect_stop_search(move |entry| entry.set_text(""));
+    // Escape in the field empties it, hides it and gives the grid back.
+    {
+        let window = window.clone();
+        entry.connect_stop_search(move |_| dismiss(&window, true));
+    }
+    // The button shown, the field takes the focus; the button pressed again, the field closes as Escape closes it.
+    {
+        let window = window.clone();
+        toggle.connect_changed(move |shown| {
+            if shown {
+                if let Some(state) = state() {
+                    search_toggle::focus(&state.entry);
+                }
+            } else {
+                dismiss(&window, true);
+            }
+        });
+    }
     {
         let window = window.clone();
         entry.connect_activate(move |_| {
@@ -113,10 +147,24 @@ pub fn attach(window: &CalendarWindow) {
     });
 }
 
-/// Ctrl+F: the field takes the focus.
+/// Ctrl+F: the field is shown and takes the focus.
 pub fn open(_window: &CalendarWindow) {
     if let Some(state) = state() {
-        state.entry.grab_focus();
+        state.toggle.show();
+        search_toggle::focus(&state.entry);
+    }
+}
+
+/// Empties the field and hides it; the grid takes the focus back when `focus` says so (a find chosen gives it to the
+/// event's popover instead).
+fn dismiss(window: &CalendarWindow, focus: bool) {
+    let Some(state) = state() else { return };
+    if !state.entry.text().is_empty() {
+        state.entry.set_text("");
+    }
+    state.toggle.hide();
+    if focus {
+        window.focus_grid();
     }
 }
 
@@ -314,9 +362,9 @@ fn leave_on_escape(page: gtk::Widget) -> gtk::Widget {
     keys.set_propagation_phase(gtk::PropagationPhase::Bubble);
     keys.connect_key_pressed(|_, key, _, _| {
         if key == gtk::gdk::Key::Escape
-            && let Some(state) = state()
+            && let Some(window) = super::open_window()
         {
-            state.entry.set_text("");
+            dismiss(&window, true);
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
@@ -327,8 +375,92 @@ fn leave_on_escape(page: gtk::Widget) -> gtk::Widget {
 
 /// Shows the event `item` is in the grid, its popover open, and gives the grid back.
 fn found(window: &CalendarWindow, item: &Item) {
-    if let Some(state) = state() {
-        state.entry.set_text("");
-    }
+    dismiss(window, false);
     window.show_found(item);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::gio;
+
+    fn spin() {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn window(name: &str) -> CalendarWindow {
+        let app = adw::Application::builder().application_id(format!("dk.hviid.cera.test.calendar.search.{name}")).build();
+        let _ = app.register(gio::Cancellable::NONE);
+        let window = CalendarWindow::new(&app);
+        window.present();
+        spin();
+        window
+    }
+
+    fn in_field(window: &CalendarWindow, state: &State) -> bool {
+        gtk::prelude::GtkWindowExt::focus(window.window()).is_some_and(|focus| focus == *state.entry.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&state.entry))
+    }
+
+    /// The button is always in the header; the field is hidden at the start and never has the focus; the button, Ctrl+F
+    /// and Escape show and hide it.
+    #[test]
+    fn the_search_button_shows_the_field_and_escape_hides_it() {
+        crate::gtk_test::run("the_search_button_shows_the_field_and_escape_hides_it", || {
+            let window = window("toggle");
+            let state = state().expect("the search");
+            let inner = window.inner();
+            assert!(state.toggle.button().is_visible(), "the button is always in sight");
+            inner.split.set_show_sidebar(true);
+            inner.split.set_collapsed(false);
+            assert!(state.toggle.in_sidebar(), "at the top left, the start of the sidebar's header, while the sidebar shows");
+            inner.split.set_show_sidebar(false);
+            assert!(!state.toggle.in_sidebar() && state.toggle.button().is_ancestor(&inner.header), "the sidebar hidden (F9): the start of the next header");
+            inner.split.set_show_sidebar(true);
+            inner.split.set_collapsed(true);
+            assert!(!state.toggle.in_sidebar() && state.toggle.button().is_ancestor(&inner.header), "folded: the start of the next header");
+            inner.split.set_collapsed(false);
+            assert!(state.toggle.in_sidebar());
+            assert_eq!(state.toggle.button().tooltip_text().as_deref(), Some("Search Events (Ctrl+F)"));
+            assert!(!state.toggle.is_shown() && !state.toggle.button().is_active(), "no field at the start");
+            assert!(!in_field(&window, &state), "the window never opens with the focus in the field");
+
+            state.toggle.button().set_active(true);
+            spin();
+            assert!(state.toggle.is_shown() && in_field(&window, &state), "the button shows the field with the focus in it");
+            state.toggle.button().set_active(false);
+            spin();
+            assert!(!state.toggle.is_shown() && !in_field(&window, &state), "pressed again, it hides it");
+
+            open(&window);
+            spin();
+            assert!(state.toggle.is_shown() && state.toggle.button().is_active() && in_field(&window, &state), "Ctrl+F shows it and takes the focus");
+            state.entry.set_text("lunch");
+            spin();
+            assert!(state.searching.get() && state.toggle.is_shown(), "a field with words stays shown");
+            state.entry.emit_by_name::<()>("stop-search", &[]);
+            spin();
+            assert!(state.entry.text().is_empty() && !state.toggle.is_shown() && !state.searching.get(), "Escape empties it and hides it");
+            assert!(!state.toggle.button().is_active() && !in_field(&window, &state));
+            window.window().destroy();
+        });
+    }
+
+    /// The first view drawn gives the grid the focus, never the search field.
+    #[test]
+    fn the_grid_has_the_focus_at_the_start() {
+        crate::gtk_test::run("the_grid_has_the_focus_at_the_start", || {
+            let window = window("start");
+            let state = state().expect("the search");
+            window.redraw();
+            spin();
+            let focus = gtk::prelude::GtkWindowExt::focus(window.window());
+            assert!(!in_field(&window, &state), "not in the search field");
+            assert!(focus.is_some_and(|focus| focus.is_ancestor(&window.inner().host)), "the grid has it");
+            window.window().destroy();
+        });
+    }
 }
