@@ -151,8 +151,8 @@ showing how many cards are kept, if wanted.
 The maintainer's priority (2026-12-26). The new icon was approved on 2026-12-29 (DESIGN.md, "The icon"): one dot of
 wax in three roles, on three grounds (Ivory, the default in both styles; Ink; Red), its dot red or violet, in GNOME's
 frame and the Mac's rounded square, and the symbolic icon, a solid letter with its flap cut
-(`linux/packaging/icons/draw.py`). It replaces the tablets and envelopes, and ships as 2.0.0 with the fixes of the same
-days, as the rebrand is a new identity (maintainer, 2026-12-29). Left, in this order:
+(`linux/packaging/icons/draw.py`). It replaced the tablets and envelopes in 2.0.0 (released 2026-12-29), with the fixes of
+the same days, as the rebrand is a new identity (maintainer, 2026-12-29). Left, in this order:
 - **GNOME:** built (2026-12-29; DESIGN.md, "The icon"; ARCHITECTURE.md, "Linux"): Preferences, Appearance, App Icon
   (a ground for each style, Seal Wax, Frame), through the launcher entries' `Icon` as Vox Nubis's `app_icon`, hidden in
   the Flatpak; the top bar icon and its states, symbolic and in colour. Left: the dash and the app grid in the
@@ -1291,9 +1291,8 @@ Each passes alone and has failed in a gate while other agents built on the machi
   (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
 - `views::a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline`: a timing test that failed once in a
   gate (2026-12-29) and passed on every rerun and alone.
-- The app's GTK tests (`cargo test -p cera --bin cera` under broadway) dying of SIGSEGV partway, naming no test: twice
-  on 2026-12-29, on two branches, at different points, with two gates running; the rerun was green. Run them without
-  `--quiet` to name the test.
+- `contacts::the_persons_own_picture_is_their_own_contacts` (core): failed once in a gate (2026-12-29) and passed
+  alone.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): not looked at.
 
 ## To decide with the maintainer
