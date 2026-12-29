@@ -109,6 +109,11 @@ maintainer says; each with where it is and how it shows):
   ways to hide them are F9 and Go To (maintainer's report, 2026-12-29: asked for, built in Calendar and Contacts, not
   in Mail). To fix: Mail's toggle always in the header as Calendar's and Contacts' are, with its place in the header
   as DESIGN.md's Mail header gives it, and its tooltip saying Hide or Show.
+- **The reading pane's header bar shows no groups.** Its actions are in three groups by the settled order (DESIGN.md,
+  "On GNOME": Reply; Archive, Trash; Move to, Label As, Snooze; the Mac's toolbar has them as three groups), but on
+  GNOME all seven sit at one even spacing, so the groups cannot be seen (maintainer's report and agreement,
+  2026-12-29). To fix: a wider gap between the groups, as GNOME's apps space groups in a header bar (flat buttons, no
+  linked boxes), kept when `header_fit` moves Move to, Label As and Snooze to the menu; DESIGN.md to say so.
 
 ## For the maintainer to check live, with the beta
 
