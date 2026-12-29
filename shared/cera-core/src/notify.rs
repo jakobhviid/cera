@@ -46,6 +46,11 @@ pub fn summary_id(account: &str) -> String {
 /// become \"5 New Messages\"").
 pub const SUMMARY_FROM: usize = 3;
 
+/// The summary's title for `count` new messages: "1 New Message", "5 New Messages".
+pub fn summary_title(count: usize) -> String {
+    if count == 1 { "1 New Message".to_owned() } else { format!("{count} New Messages") }
+}
+
 /// A message in a watched place, as the account's store has it now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrival {
@@ -117,8 +122,11 @@ pub enum Change {
     /// Posts a notification for one message: `id` the SDK's local ID, for its buttons; `remote` Proton's, for its
     /// notification's ID ([`mail_id`]).
     Post { id: u64, remote: String, thread: u64, from: String, from_name: String, subject: String },
-    /// Posts one notification for `ids`, newest first, replacing any summary of the account still shown.
-    Summary { ids: Vec<u64> },
+    /// Posts one notification for `ids`, newest first, replacing any summary of the account still shown. `news`: new
+    /// mail joined it, so it is shown again as a new notification (a popup), where a summary that only shrank (its mail
+    /// read elsewhere) changes in place, quietly: a notification server shows no popup for one replaced in place
+    /// (KDE Plasma's).
+    Summary { ids: Vec<u64>, news: bool },
     /// Withdraws the notification for a message (or the summary, once none of its messages is worth one).
     Withdraw { id: u64, remote: String },
     WithdrawSummary,
@@ -162,8 +170,9 @@ impl Notifications {
         // Everything seen now is decided, worth one or not: a message read and then marked unread again is not news.
         self.decided.extend(arrivals.iter().filter(|arrival| arrival.time >= watch.since).map(|arrival| arrival.id));
         new.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
-        let into_summary =
-            new.len() + self.shown.len() + self.summarized.len() > SUMMARY_FROM || (!self.summarized.is_empty() && !new.is_empty());
+        // Only new mail makes or grows a summary: a look with nothing new (each store change brings one) says nothing.
+        let into_summary = !new.is_empty()
+            && (new.len() + self.shown.len() + self.summarized.len() > SUMMARY_FROM || !self.summarized.is_empty());
         if into_summary {
             // Into the summary, with whatever was shown alone, which the summary replaces.
             for (id, remote) in std::mem::take(&mut self.shown) {
@@ -175,7 +184,7 @@ impl Notifications {
         if into_summary || (summary_shrank && !self.summarized.is_empty()) {
             let mut ids: Vec<u64> = self.summarized.iter().copied().collect();
             ids.sort_by_key(|id| std::cmp::Reverse(now.get(id).map_or(0, |arrival| arrival.time)));
-            changes.push(Change::Summary { ids });
+            changes.push(Change::Summary { ids, news: into_summary });
         }
         if !into_summary {
             for arrival in new {
@@ -574,7 +583,7 @@ mod tests {
         let arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)).collect();
         let changes = notifications.update(&arrivals, &watch());
         let newest_first: Vec<u64> = (1..=SUMMARY_FROM as u64 + 1).rev().collect();
-        assert_eq!(changes, [Change::Summary { ids: newest_first }]);
+        assert_eq!(changes, [Change::Summary { ids: newest_first, news: true }]);
     }
 
     #[test]
@@ -585,13 +594,32 @@ mod tests {
         arrivals.extend((2..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)));
         let changes = notifications.update(&arrivals, &watch());
         assert_eq!(changes[0], Change::Withdraw { id: 1, remote: "r1".into() });
-        let Change::Summary { ids } = &changes[1] else { panic!("{changes:?}") };
+        let Change::Summary { ids, news: true } = &changes[1] else { panic!("{changes:?}") };
         assert_eq!(ids.len(), SUMMARY_FROM + 1);
 
         arrivals.push(arrival(99, 300));
         let changes = notifications.update(&arrivals, &watch());
-        let Change::Summary { ids } = &changes[0] else { panic!("{changes:?}") };
+        let Change::Summary { ids, news: true } = &changes[0] else { panic!("{changes:?}") };
         assert_eq!(ids[0], 99);
+    }
+
+    #[test]
+    fn a_look_with_nothing_new_says_nothing_of_a_summary() {
+        // Each store change brings a look; a summary of four was sent again at each (three times a mail on KDE Plasma).
+        let mut notifications = Notifications::default();
+        let mut arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 1).map(|id| arrival(id, 100 + id)).collect();
+        assert_eq!(notifications.update(&arrivals, &watch()).len(), 1);
+        assert_eq!(notifications.update(&arrivals, &watch()), [], "the same mail again");
+        arrivals.push(arrival(99, 300));
+        assert_eq!(notifications.update(&arrivals, &watch()).len(), 1, "one more message, one change");
+        assert_eq!(notifications.update(&arrivals, &watch()), [], "and nothing after it");
+    }
+
+    #[test]
+    fn the_summary_says_one_message_in_the_singular() {
+        assert_eq!(summary_title(1), "1 New Message");
+        assert_eq!(summary_title(2), "2 New Messages");
+        assert_eq!(summary_title(5), "5 New Messages");
     }
 
     #[test]
@@ -610,7 +638,7 @@ mod tests {
         notifications.update(&arrivals, &watch());
         arrivals[0].unread = false;
         let left: Vec<u64> = (2..=SUMMARY_FROM as u64 + 1).rev().collect();
-        assert_eq!(notifications.update(&arrivals, &watch()), [Change::Summary { ids: left }]);
+        assert_eq!(notifications.update(&arrivals, &watch()), [Change::Summary { ids: left, news: false }], "quietly");
     }
 
     #[test]

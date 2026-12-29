@@ -302,10 +302,15 @@ fn show(user_id: &str, news: Told) {
                         notice.add_button_with_target_value("Reply", "app.notification-reply", Some(&target));
                         post(&app, notify::mail_id(user_id, &remote), &notice);
                     }
-                    Change::Summary { ids } => {
-                        let notice = gio::Notification::new(&format!("{} New Messages", ids.len()));
+                    Change::Summary { ids, news } => {
+                        let notice = gio::Notification::new(&notify::summary_title(ids.len()));
                         notice.set_body(Some(&with_account("In the Inbox")));
                         notice.set_default_action("app.inbox");
+                        // Grown by new mail, it goes and comes again, so the server shows it as new: posted over itself,
+                        // GLib replaces it in place (`replaces_id`), for which KDE Plasma shows no popup.
+                        if news {
+                            withdraw(&app, &notify::summary_id(user_id));
+                        }
                         post(&app, notify::summary_id(user_id), &notice);
                     }
                     Change::Withdraw { remote, .. } => withdraw(&app, &notify::mail_id(user_id, &remote)),

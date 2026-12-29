@@ -2307,7 +2307,10 @@ buttons. A click opens the right window at the message, event or account.
 | Sign in again | "Jane Doe must sign in again", once | Sign In… |
 
 - New mail: Inbox only by default, per account; chosen folders as an option.
-- **On GNOME:** `GNotification` (the portal in the Flatpak); more than three at once become "5 New Messages";
+- **On GNOME:** `GNotification` (the portal in the Flatpak); each new message its own notification while three or
+  fewer of an account's are shown, more than three become one summary, "4 New Messages", which later mail joins and
+  shows again as new (on KDE Plasma too, whose server shows no popup for one changed in place), and which shrinks
+  quietly as its mail is read elsewhere ("1 New Message"), each change sent once;
   reminders at high priority, not the alarm-clock category; content hidden on the lock screen by GNOME Shell itself,
   which shows a notification's words there only with the app's Show Details on in GNOME Settings (off by default),
   so Cera has no setting of its own for it (GNotification cannot pass the portal's display hint).
