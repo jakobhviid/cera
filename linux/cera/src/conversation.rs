@@ -21,6 +21,7 @@ use gtk::glib;
 
 use crate::body_view::{BodyView, Crash};
 use crate::mail_window::MailWindow;
+use crate::message_answers::Answers;
 use crate::message_tools::Tools;
 use crate::tasks;
 
@@ -55,6 +56,11 @@ impl Fetching {
         }
         Some(account.open(id, showing).await)
     }
+}
+
+/// The message whose card holds `focus` (the card itself, its head or anything in its body).
+fn message_with_focus(cards: &[(u64, gtk::Widget)], focus: &gtk::Widget) -> Option<u64> {
+    cards.iter().find(|(_, card)| focus == card || focus.is_ancestor(card)).map(|(id, _)| *id)
 }
 
 /// What a card needs to read and show its body.
@@ -385,6 +391,15 @@ impl ConversationView {
         self.messages.borrow().clone()
     }
 
+    /// The message with focus in the conversation (its head, or its body), if any: what Reply, Reply All and Forward
+    /// answer from a key, else the newest.
+    pub fn focused_message(&self) -> Option<u64> {
+        let focus = gtk::prelude::GtkWindowExt::focus(self.widget.root()?.downcast_ref::<gtk::Window>()?)?;
+        let pane = self.pane.borrow();
+        let cards: Vec<(u64, gtk::Widget)> = pane.cards.iter().map(|card| (card.row.id, card.widget.clone())).collect();
+        message_with_focus(&cards, &focus)
+    }
+
     /// What each message offers beside its text: Show Headers, Show Original, Save as File, Print, light or dark.
     pub fn tools(&self) -> Tools {
         self.tools.clone()
@@ -685,7 +700,7 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
     warning.append(&warning_text);
     let told = warning.clone();
     let marks = Marks::new(&message);
-    let head = head(window, account, &message, account_name, &marks, &reading.tools, move |shown| {
+    let (head, answers) = head(window, account, &message, account_name, &marks, &reading.tools, move |shown| {
         if let Some(found) = &shown.lookalike {
             warning_text.set_label(&crate::pictures::lookalike_words(found));
             told.set_visible(true);
@@ -695,6 +710,11 @@ fn card(reading: &Reading, message: MessageRow, open: bool, account_name: Option
     card.append(&warning);
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
     card.append(&body);
+    // The answers' buttons show while the message is open, and never on a draft (a reply is never to a draft).
+    if !message.draft {
+        let answers = answers.clone();
+        body.connect_visible_notify(move |body| answers.set_open(body.is_visible()));
+    }
 
     let loaded = Rc::new(Cell::new(false));
     let toggle = {
@@ -755,7 +775,7 @@ fn head(
     marks: &Marks,
     tools: &Tools,
     told: impl Fn(&crate::pictures::Shown) + 'static,
-) -> gtk::Widget {
+) -> (gtk::Widget, Answers) {
     let name = if message.from_name.is_empty() { &message.from } else { &message.from_name };
     let avatar = crate::pictures::avatar(40, crate::pictures::Ground::Card);
     avatar.set_valign(gtk::Align::Start);
@@ -801,9 +821,12 @@ fn head(
     // The recipients' line has the message's buttons (the light or dark switch and the "…" menu) at its far end,
     // under the date (`message_tools`), so the sender's line keeps its room.
     let buttons = gtk::Box::builder().build();
-    for button in tools.head_buttons(message) {
+    let tools_here = tools.head_buttons(message);
+    buttons.append(&tools_here.answers.shown);
+    for button in tools_here.widgets {
         buttons.append(&button);
     }
+    let answers = tools_here.answers;
     // The date's corner: the account's name where several show, the marks (a dot while unread, a star while starred,
     // each changing in place), then the date.
     let corner = gtk::Box::builder().spacing(12).build();
@@ -826,14 +849,16 @@ fn head(
     corner.append(&when);
     let line = lay_out_head(&avatar, &sender_button, &recipients, &corner, &buttons);
     line.update_property(&[gtk::accessible::Property::Label(&format!("From {name}, {}", when.label()))]);
-    line.upcast()
+    // A card too narrow for the answers lets them go: the "…" menu holds the same three.
+    let fitted = crate::header_fit::fit_head(&line, &answers.fold);
+    (fitted.upcast(), answers)
 }
 
 /// The head's grid: the avatar beside two lines, the sender with the date's `corner` at its far end, and the
 /// `recipients` with the message's `buttons` at its far end, so the buttons sit under the date, their right edge at the
 /// date's, at every width (DESIGN.md, "The conversation": the "…" floated left of the date's edge while it ended the
 /// recipients' column, seen 2026-12-29).
-fn lay_out_head(avatar: &impl IsA<gtk::Widget>, sender: &impl IsA<gtk::Widget>, recipients: &impl IsA<gtk::Widget>, corner: &impl IsA<gtk::Widget>, buttons: &impl IsA<gtk::Widget>) -> gtk::Grid {
+pub(crate) fn lay_out_head(avatar: &impl IsA<gtk::Widget>, sender: &impl IsA<gtk::Widget>, recipients: &impl IsA<gtk::Widget>, corner: &impl IsA<gtk::Widget>, buttons: &impl IsA<gtk::Widget>) -> gtk::Grid {
     let grid = gtk::Grid::builder().column_spacing(12).row_spacing(2).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
     avatar.set_valign(gtk::Align::Start);
     grid.attach(avatar, 0, 0, 1, 2);
@@ -1585,6 +1610,34 @@ mod tests {
         let notices = [Notice::Spam { auto: true }, Notice::UnableToDecrypt, Notice::RemoteContentHidden];
         assert_eq!(shown_notices(&notices)[0], &Notice::UnableToDecrypt);
         assert!(words(&Notice::UnableToDecrypt).0.contains("could not be decrypted"));
+    }
+
+    /// Reply and its kin answer the message with focus (its head, or anything in its body), else the newest.
+    #[test]
+    fn the_message_with_focus_is_the_one_answered() {
+        crate::gtk_test::run("the_message_with_focus_is_the_one_answered", || {
+            let make = |inside: &gtk::Widget| {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                card.append(inside);
+                card.upcast::<gtk::Widget>()
+            };
+            let (head_a, body_a, head_b) = (gtk::Button::new(), gtk::Label::new(None), gtk::Button::new());
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let (first, second) = (make(head_a.upcast_ref()), make(head_b.upcast_ref()));
+            let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            inner.append(&body_a);
+            first.downcast_ref::<gtk::Box>().expect("a box").append(&inner);
+            column.append(&first);
+            column.append(&second);
+            let outside = gtk::Entry::new();
+            column.append(&outside);
+            let cards = [(10, first.clone()), (20, second.clone())];
+            assert_eq!(message_with_focus(&cards, head_a.upcast_ref()), Some(10));
+            assert_eq!(message_with_focus(&cards, body_a.upcast_ref()), Some(10), "a body's focus counts");
+            assert_eq!(message_with_focus(&cards, head_b.upcast_ref()), Some(20));
+            assert_eq!(message_with_focus(&cards, &second), Some(20));
+            assert_eq!(message_with_focus(&cards, outside.upcast_ref()), None, "an inline reply's field is no message: the newest answers");
+        });
     }
 
     fn plain_from(row: MessageRow) -> Card {

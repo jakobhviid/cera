@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 169 | 0 |
+| Built | 170 | 0 |
 | Partly | 41 | 0 |
-| Designed | 18 | 192 |
+| Designed | 18 | 193 |
 | Not built | 4 | 34 |
 | N/A | 9 | 15 |
 
-Of the 241 rows, 186 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 242 rows, 187 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 61 of them differ **on purpose** too), 1 **not planned**, 38 more **on purpose**, 7 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -168,6 +168,7 @@ Of the 241 rows, 186 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | A conversation shown follows its thread: new messages added at the newest end, flags changed in place, a deleted conversation said so in words with the way back to the list | Built | Not built | not yet (M3); on GNOME a banner over what was read, or a page when it was never read, in place with no request |
 | Conversation or single-message mode, Proton's setting | Built | Not built | not yet (M3); on GNOME followed by the lists and changed in Preferences, Mail, Reading, the lists following at once |
 | Conversation actions: Reply, Archive, Trash, Move to, Label As, Snooze, the rest in menus | Partly | Designed | not yet: Reply (a split button with Reply All, Forward and Forward as Attachment), Archive, Trash, Move to…, Label As… and the menu (Reply, Reply All, Forward, Forward as Attachment, Mark as Read or Unread, Star, Spam or Not Spam, Move to…, Label As…, Snooze…, Unsnooze, Block Sender…, Report Phishing…, Unsubscribe, Delete Forever… in Trash and Spam) built on GNOME; on purpose: header bar and menu on GNOME; toolbar groups and the Message menu on the Mac, the main actions in the header bar's own order (Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze), for people who use both |
+| A message's own Reply, Reply All and Forward (maintainer, 2026-12-29) | Built | Designed | not yet: the Mac (M3: Apple Mail's buttons, shown on hover over the message's head); on GNOME flat icon buttons in an open message's head before the "…" (none on a folded message or a draft), each on its own message; Reply All stays in place, insensitive with "No one else to reply to" when the message has no one but its sender and the account; in a card too narrow they go and the "…" menu, which always has the three, is the way (`header_fit`); the keys and Forward as Attachment act on the message with focus in the conversation, else the newest; the header bar's Reply stays on the newest |
 | Snooze: Proton's times (Tomorrow, Later This Week, This Weekend, Next Week), Custom… on a paid plan; conversation mode only | Built | Designed | not yet: the Mac (M3); on GNOME the picker on Go To's engine (Ctrl+H, the alarm button, the menu), a typed time read by Calendar's parser, Undo for ten minutes, Unsnooze in Snoozed; Custom… (a dialog) built but not seen on a paid plan, the lab's accounts being free |
 | Forward as Attachment | Built | Designed | not yet: the Mac (M3); on GNOME on the Reply button's arrow, in the conversation's menu and among Go To's commands: a new message with the newest message attached as an `.eml`, nothing quoted; rows dragged from the list onto a composer attach too (their row below) |
 | Lock with words and popover, key fingerprint, Trust This Key | Designed | Designed | |

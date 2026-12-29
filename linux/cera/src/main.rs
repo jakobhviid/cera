@@ -29,6 +29,7 @@ mod mcp;
 mod list_row;
 mod local_dav;
 mod login;
+mod message_answers;
 mod message_list;
 mod message_tools;
 mod message_mode;

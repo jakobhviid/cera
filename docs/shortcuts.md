@@ -103,9 +103,9 @@ means no key on purpose.
 | Open in New Window | Ctrl+O | ⌘O | GNOME HIG "Open"; Mail's Open Message | GNOME built and checked on the VM (2026-12-28: the list's key and the context menu; in a viewer it does nothing); Mac verified |
 | New viewer window | Ctrl+Alt+N | ⌥⌘N | Mail; GNOME the Mac's (Geary's Ctrl+Shift+N goes to New Folder, the container rule) | GNOME built and checked on the VM (2026-12-28: opens a second whole Mail window); Mac verified |
 | Get new mail | F5 | ⇧⌘N | GNOME Calendar's Synchronize (the HIG's Ctrl+R is Reply here); Mail. Cera has no such command: each account's event loop fetches what changed | Mac verified; GNOME not built |
-| Reply | Ctrl+R | ⌘R | Geary; Mail | verified (GNOME on the VM, 2026-12-27) |
-| Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified (GNOME: the menu, Go To; the key from the same table) |
-| Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | verified (GNOME on the VM, 2026-12-27) |
+| Reply | Ctrl+R | ⌘R | Geary; Mail | verified (GNOME on the VM, 2026-12-27); answers the message with focus in the conversation, else the newest (2026-12-29) |
+| Reply All | Ctrl+Shift+R | ⇧⌘R | Geary; Mail | verified (GNOME: the menu, Go To; the key from the same table); the message with focus, else the newest |
+| Forward | Ctrl+Shift+F | ⇧⌘F | Mail; GNOME takes the Mac's key, as Geary's Ctrl+L is the list filter here | verified (GNOME on the VM, 2026-12-27); the message with focus, else the newest |
 | Forward as Attachment | none (the Reply button's arrow, the conversation's menu, Go To) | none | Mail has no key for it; Go To reaches it by name | GNOME verified (VM, 2026-12-27: the Reply button's arrow) |
 | Archive | Ctrl+E | ⌃⌘A | Mail; Geary's Ctrl+K is Go To and Ctrl+A selects all; E is Gmail's and Superhuman's archive letter | verified (GNOME on the VM, 2026-12-26) |
 | Move to… | Ctrl+Shift+M | ⇧⌘M | maintainer; Geary's Ctrl+M is the HIG's Send or Share; libadwaita's Adaptive Preview takes Ctrl+Shift+M only where GTK's inspector keys are turned on (a developer's setting, off by default) | GNOME verified (on the VM, 2026-12-26) |

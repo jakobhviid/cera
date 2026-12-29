@@ -4,6 +4,8 @@
 //! window button, KDE Plasma three (minimize, maximize, close), and Plasma's bar at the default 1100 pixels was 57
 //! pixels wider than the reading pane, its close button cut off (seen 2026-12-29).
 
+use std::rc::Rc;
+
 use adw::prelude::*;
 
 /// The least width of a pane: below it the window folds its panes anyway (`Column::pane_min` is wider).
@@ -12,24 +14,51 @@ const LEAST: i32 = 360;
 /// `child`, whose top bar is `header`, in a bin that hides `optional` (buttons packed in `header`, each also reachable
 /// another way, as from the pane's menu) while the bin is narrower than the whole bar.
 pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>) -> adw::BreakpointBin {
-    let bin = adw::BreakpointBin::builder().width_request(LEAST).height_request(1).child(child).build();
-    // Never applied until the bar is measured, in its window.
+    fit_by(header, optional, child, LEAST, 0)
+}
+
+/// The least width of a message's card in the reading pane.
+const LEAST_CARD: i32 = 300;
+
+/// What the sender's name keeps of a message's head while its buttons show: below it the buttons go.
+const NAME_ROOM: i32 = 150;
+
+/// A message's `head` in a bin that hides `optional` (its answer buttons, also in the head's menu) while the head
+/// is narrower than it is with them, and a name's room beside them: measured as the pane's header is.
+pub fn fit_head(head: &impl IsA<gtk::Widget>, optional: &gtk::Box) -> adw::BreakpointBin {
+    fit_by(head, optional, head, LEAST_CARD, NAME_ROOM)
+}
+
+/// `child` in a bin that hides `optional` while the bin is narrower than `measured`'s least width with `optional`
+/// shown, and `room` pixels more.
+fn fit_by(measured: &impl IsA<gtk::Widget>, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, least_pane: i32, room: i32) -> adw::BreakpointBin {
+    let bin = adw::BreakpointBin::builder().width_request(least_pane).height_request(1).child(child).build();
+    // Never applied until measured, in its window.
     let narrow = adw::Breakpoint::new(condition(0));
     narrow.add_setter(optional, "visible", Some(&false.to_value()));
     bin.add_breakpoint(narrow.clone());
-    // Measured whenever the bar is shown with every button, as a window's buttons can change between showings (the
-    // bar reaching the window's corner or not, the desktop's layout).
-    let (optional, fitted) = (optional.clone(), bin.downgrade());
-    header.connect_map(move |header| {
-        if optional.is_visible() {
-            let (least, _, _, _) = header.measure(gtk::Orientation::Horizontal, -1);
-            narrow.set_condition(Some(&condition(least)));
-            // Judged again at the next allocation, with the bar's width now known.
-            if let Some(bin) = fitted.upgrade() {
-                bin.queue_resize();
+    // Measured whenever it is shown with every button, as a window's buttons can change between showings (the
+    // bar reaching the window's corner or not, the desktop's layout), and when what holds the buttons is shown (a
+    // message's head is measured folded, its buttons not there yet).
+    let measure: Rc<dyn Fn()> = {
+        let (measured, optional, fitted) = (measured.upcast_ref::<gtk::Widget>().downgrade(), optional.clone(), bin.downgrade());
+        Rc::new(move || {
+            let Some(measured) = measured.upgrade() else { return };
+            if optional.is_visible() && optional.parent().is_none_or(|holder| holder.is_visible()) {
+                let (least, _, _, _) = measured.measure(gtk::Orientation::Horizontal, -1);
+                narrow.set_condition(Some(&condition(least + room)));
+                // Judged again at the next allocation, with the width now known.
+                if let Some(bin) = fitted.upgrade() {
+                    bin.queue_resize();
+                }
             }
-        }
-    });
+        })
+    };
+    if let Some(holder) = optional.parent() {
+        let measure = Rc::clone(&measure);
+        holder.connect_visible_notify(move |_| measure());
+    }
+    measured.connect_map(move |_| measure());
     bin
 }
 

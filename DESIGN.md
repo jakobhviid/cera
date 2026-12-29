@@ -789,10 +789,24 @@ of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep i
   Flatpak the drag also offers the file-transfer portal's type and, when the receiver asks for it, stages the file
   and hands it to the portal (GTK does the same for an event's or a contact's file list); built, not yet tried with
   another app on the lab VM. Not yet: Quick Look's Space on the Mac.
+- **A message's answers (maintainer, 2026-12-29):** each open message has its own Reply, Reply All and Forward in its
+  head, as Proton's web app and Thunderbird have them; the header bar's Reply keeps acting on the conversation's
+  newest message. **On GNOME** they are flat icon buttons (`mail-reply-sender-symbolic`, `mail-reply-all-symbolic`,
+  `mail-forward-symbolic`, each tooltip naming its key) right-aligned on the recipients' line, before the "…":
+  only on an open message (a folded one shows none, a draft none), each acting on its own message (the same commands
+  as the "…" menu's and the header bar's). Reply All is always in its place, insensitive with the tooltip "No one else
+  to reply to" while the message has no one besides its sender and the account's own addresses (read from the store),
+  so Forward never moves. In a card too narrow for them (measured as the reading pane's header is, `header_fit`) the
+  three go, and the "…" menu, which always holds Reply, Reply All and Forward at its top, is how they are reached.
+  Archive, Delete and Move are the conversation's, in the header bar, and stay out of the head. Ctrl+R, Ctrl+Shift+R
+  and Ctrl+Shift+F, and Forward as Attachment, act on the message with focus in the conversation (its head or its
+  body), else the newest; the conversation has one inline reply, so one already begun takes the focus whichever
+  message was answered. **On the Mac:** Apple Mail's buttons, shown on hover over the message's head.
 - **A message's own tools, built on GNOME (2026-12-27):** each message's head ends with a "…" menu and, in the dark
   style, the sun or moon, at the far end of the recipients' line, under the date with their right edge at the date's,
   at every width (on GNOME a grid of the head's two lines, 2026-12-29: the "…" had floated left of the date's edge);
-  the conversation's menu, the keys and Go To run the same on the newest message.
+  the conversation's menu, the keys and Go To run the same on the newest message (the tools, unlike the answers, do not
+  follow the focus).
   **Show Headers** (Ctrl+Shift+H) opens a dialog with the message's headers as Proton keeps them; **Show Original**
   (Ctrl+Alt+U) the headers, a blank line and the body as it was sent (HTML or text, uncleaned, no file fetched; the
   first megabyte, said when cut), each with **Copy**; both read the store and ask Proton nothing. **Save as File…**

@@ -465,6 +465,20 @@ pub fn canonical(address: &str) -> String {
     }
 }
 
+/// Whether Reply All to a message answers anyone Reply does not: the people of its sender, To and Cc, the account's own
+/// addresses (`own`, as [`canonical`] gives them) left out, are more than one. `recipients` are the message's To and Cc
+/// ([`MessageRow::recipients`]). A message from someone to the account alone has no one else; nor has a message the
+/// account sent to one person.
+pub fn has_others_to_reply_to(sender: &str, recipients: &[String], own: &[String]) -> bool {
+    let mut people: Vec<String> = Vec::new();
+    for address in std::iter::once(canonical(sender)).chain(recipients.iter().map(|address| canonical(address))) {
+        if !address.is_empty() && !own.contains(&address) && !people.contains(&address) {
+            people.push(address);
+        }
+    }
+    people.len() > 1
+}
+
 /// Each address of `lists` once, as Proton compares them ([`canonical`]).
 fn addresses<'a>(lists: impl IntoIterator<Item = &'a mail_common::datatypes::MessageRecipients>) -> Vec<String> {
     let mut addresses: Vec<String> = Vec::new();
@@ -554,5 +568,32 @@ pub(crate) fn conversation_row(conversation: mail_common::datatypes::ContextualC
         size: conversation.size,
         draft: false,
         labels: row_labels(&conversation.custom_labels),
+    }
+}
+
+#[cfg(test)]
+mod reply_all_tests {
+    use super::*;
+
+    fn list(addresses: &[&str]) -> Vec<String> {
+        addresses.iter().map(|address| canonical(address)).collect()
+    }
+
+    #[test]
+    fn reply_all_has_others_when_more_than_one_person_besides_the_account() {
+        let own = list(&["me@example.org"]);
+        // From one person to the account alone: no one else.
+        assert!(!has_others_to_reply_to("Anna@example.org", &list(&["me@example.org"]), &own));
+        // The account sent it to one person: Reply already goes to them.
+        assert!(!has_others_to_reply_to("me@example.org", &list(&["anna@example.org"]), &own));
+        // The same person twice, or by a +tag of the account's address, is no one else.
+        assert!(!has_others_to_reply_to("anna@example.org", &list(&["me+news@example.org", "an.na@example.org"]), &own));
+        // A third person on To or Cc.
+        assert!(has_others_to_reply_to("anna@example.org", &list(&["me@example.org", "bob@example.org"]), &own));
+        assert!(has_others_to_reply_to("me@example.org", &list(&["anna@example.org", "bob@example.org"]), &own));
+        // Nothing known of the account's addresses yet: any second person counts.
+        assert!(has_others_to_reply_to("anna@example.org", &list(&["me@example.org"]), &[]));
+        // A message with no sender and one recipient.
+        assert!(!has_others_to_reply_to("", &list(&["anna@example.org"]), &own));
     }
 }

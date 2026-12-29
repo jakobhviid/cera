@@ -98,6 +98,9 @@ it off once it is checked.
   groups keeping them. Each is tested against the fake Proton only, the lab accounts being free.
 - **Mail from outside Proton:** Report Phishing and Unsubscribe on a real message (1B; a report goes to Proton for
   good), a phishing verdict's notice, remote content blocked and loaded, the lock line on outside mail.
+- **Reply All in a message's head** (built on GNOME, 2026-12-29): the button is live only where a message has someone besides
+  its sender and the account's own addresses, which two lab accounts cannot make (a third person is needed); tested
+  on the core's rule and the widgets, and seen dimmed on the VM. Check it on a message to several people.
 - **Invitations from outside Proton** (1E): answered with a choice of calendar, and a reply from an outside attendee
   applied to the event.
 - **Content search on a large mailbox** (2E and the index by default): the fill's pace, Pause, a word in every message.

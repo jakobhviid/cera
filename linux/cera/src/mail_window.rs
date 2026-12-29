@@ -1544,14 +1544,27 @@ impl MailWindow {
         self.replies.borrow_mut().retain(|(known, _)| *known != key);
     }
 
-    /// Reply, Reply All, Forward: the conversation shown gets its inline reply at the top, to its newest message; one
-    /// per conversation, so one already begun takes the focus instead.
+    /// Reply, Reply All, Forward from a key, the menu, the header bar or Go To: the message with focus in the
+    /// conversation, else its newest (DESIGN.md, "The conversation").
     fn reply(&self, how: Reply) {
+        let focused = self.conversation.borrow().as_ref().and_then(|view| view.focused_message());
+        self.reply_to(how, focused);
+    }
+
+    /// Reply, Reply All, Forward to message `message` of the conversation shown (the buttons of its head), or to its
+    /// newest when none is given: the conversation gets its inline reply at the top; one per conversation, so one
+    /// already begun takes the focus instead.
+    pub fn reply_to(&self, how: Reply, message: Option<u64>) {
         let Some(key) = *self.showing.borrow() else { return };
+        // A draft or a scheduled message is opened and edited, never replied to (as the header bar's Reply is off there).
+        if matches!(self.kind(), Some(Kind::Drafts | Kind::Scheduled)) {
+            self.toast("A draft or a scheduled message cannot be replied to");
+            return;
+        }
         if crate::settings::get().reply_in_window {
-            let newest = self.conversation.borrow().as_ref().and_then(|view| view.messages().first().copied());
-            match newest {
-                Some(newest) => Composer::reply_in_window(self, key.0, newest, how),
+            let message = message.or_else(|| self.conversation.borrow().as_ref().and_then(|view| view.messages().first().copied()));
+            match message {
+                Some(message) => Composer::reply_in_window(self, key.0, message, how),
                 None => self.toast("The conversation is still opening"),
             }
             return;
@@ -1564,11 +1577,11 @@ impl MailWindow {
             reply.present();
             return;
         }
-        let Some(&newest) = view.messages().first() else {
+        let Some(message) = message.or_else(|| view.messages().first().copied()) else {
             self.toast("The conversation is still opening");
             return;
         };
-        if let Some(reply) = Composer::reply(self, key.0, newest, how, key) {
+        if let Some(reply) = Composer::reply(self, key.0, message, how, key) {
             view.put_reply(reply.widget());
             self.keep_reply(key, reply);
         }
@@ -1581,13 +1594,13 @@ impl MailWindow {
         }
     }
 
-    /// Forward as Attachment: a new message in a window of its own with the conversation's newest message (the one
-    /// Forward would quote) attached as an `.eml`, nothing quoted.
+    /// Forward as Attachment: a new message in a window of its own with the message with focus, else the conversation's
+    /// newest (the one Forward would quote) attached as an `.eml`, nothing quoted.
     fn forward_as_attachment(&self) {
         let Some(key) = *self.showing.borrow() else { return };
-        let newest = self.conversation.borrow().as_ref().and_then(|view| view.messages().first().copied());
-        match newest {
-            Some(newest) => Composer::forward_as_attachment(self, key.0, newest),
+        let message = self.conversation.borrow().as_ref().and_then(|view| view.focused_message().or_else(|| view.messages().first().copied()));
+        match message {
+            Some(message) => Composer::forward_as_attachment(self, key.0, message),
             None => self.toast("The conversation is still opening"),
         }
     }

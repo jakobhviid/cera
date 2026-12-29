@@ -20,6 +20,7 @@ use gtk::{gio, glib};
 
 use crate::body_view::BodyView;
 use crate::mail_window::MailWindow;
+use crate::message_answers::Answers;
 use crate::tasks;
 
 /// A card's web view, made when its body is near the visible part of the pane.
@@ -67,11 +68,61 @@ pub struct Tools {
     window: MailWindow,
     account: Arc<OpenAccount>,
     entries: Rc<RefCell<HashMap<u64, Entry>>>,
+    /// The account's own addresses, read once from the store (no request), and the heads waiting for them: Reply All
+    /// has someone else to reply to only beside the account itself.
+    own: Rc<RefCell<Own>>,
+}
+
+/// What a head does once the account's own addresses are read.
+type WantsOwn = Box<dyn FnOnce(&[String])>;
+
+/// The account's own addresses once read, or who waits for them.
+#[derive(Default)]
+struct Own {
+    read: Option<Vec<String>>,
+    waiting: Vec<WantsOwn>,
+}
+
+/// What a message's head has of the tools: the answers' buttons to place, and the rest as widgets for its far end.
+pub struct HeadButtons {
+    /// Reply, Reply All and Forward, which show while the message is open and fold into the "…" when the card is narrow.
+    pub answers: Answers,
+    /// The light or dark switch and the "…" menu.
+    pub widgets: Vec<gtk::Widget>,
 }
 
 impl Tools {
     pub fn new(window: &MailWindow, account: &Arc<OpenAccount>) -> Self {
-        Self { window: window.clone(), account: Arc::clone(account), entries: Rc::default() }
+        let own: Rc<RefCell<Own>> = Rc::default();
+        {
+            let (account, own) = (Arc::clone(account), Rc::clone(&own));
+            tasks::run(async move { account.own_addresses().await.unwrap_or_default() }, move |addresses| {
+                let waiting = {
+                    let mut own = own.borrow_mut();
+                    own.read = Some(addresses.clone());
+                    std::mem::take(&mut own.waiting)
+                };
+                for then in waiting {
+                    then(&addresses);
+                }
+            });
+        }
+        Self { window: window.clone(), account: Arc::clone(account), entries: Rc::default(), own }
+    }
+
+    /// Runs `then` with the account's own addresses: now when they are read, else when they are.
+    fn with_own(&self, then: impl FnOnce(&[String]) + 'static) {
+        let read = self.own.borrow().read.clone();
+        match read {
+            Some(addresses) => then(&addresses),
+            None => self.own.borrow_mut().waiting.push(Box::new(then)),
+        }
+    }
+
+    /// Answers message `id` as `how` (the buttons of its head, its "…" menu): the same as the header bar's Reply, Reply
+    /// All and Forward, over this message and not the newest.
+    fn answer(&self, how: cera_core::sending::Reply, id: u64) {
+        self.window.reply_to(how, Some(id));
     }
 
     /// A message's body is shown (again) as `showing`, and `reload` shows it as another; `slot` holds its web view.
@@ -160,9 +211,9 @@ impl Tools {
         source
     }
 
-    /// The buttons of message `row`'s head: the sun or moon switch, then the "…" menu. The switch shows only in the dark
-    /// style, once the body is shown.
-    pub fn head_buttons(&self, row: &MessageRow) -> Vec<gtk::Widget> {
+    /// The buttons of message `row`'s head: Reply, Reply All and Forward (a draft has none: a reply is never to a draft),
+    /// the sun or moon switch, then the "…" menu. The switch shows only in the dark style, once the body is shown.
+    pub fn head_buttons(&self, row: &MessageRow) -> HeadButtons {
         let id = row.id;
         self.entries.borrow_mut().insert(id, Entry { row: row.clone(), expires: None, showing: None, own_background: false, reload: None, slot: None, watchers: Vec::new() });
         {
@@ -231,11 +282,25 @@ impl Tools {
             action.connect_activate(move |_, _| tools.run(tool, id));
             group.add_action(&action);
         }
+        let answers = {
+            let tools = self.clone();
+            Answers::new(move |how| tools.answer(how, id))
+        };
+        answers.add_to(&group);
+        // Reply All answers someone Reply does not only where the message had others besides its sender and the account.
+        answers.set_others(cera_core::mail::has_others_to_reply_to(&row.from, &row.recipients, &[]));
+        if !row.draft {
+            let (answers, row) = (answers.clone(), row.clone());
+            self.with_own(move |own| answers.set_others(cera_core::mail::has_others_to_reply_to(&row.from, &row.recipients, own)));
+        }
         menu.insert_action_group("message", Some(&group));
         {
-            let tools = self.clone();
+            let (tools, draft) = (self.clone(), row.draft);
             menu.set_create_popup_func(move |button| {
                 let model = gio::Menu::new();
+                if !draft {
+                    model.append_section(None, &Answers::menu_section());
+                }
                 let words = gio::Menu::new();
                 words.append(Some("Show Headers"), Some("message.show-headers"));
                 words.append(Some("Show Original"), Some("message.show-original"));
@@ -251,7 +316,7 @@ impl Tools {
                 button.set_menu_model(Some(&model));
             });
         }
-        vec![switch.upcast(), menu.upcast()]
+        HeadButtons { answers, widgets: vec![switch.upcast(), menu.upcast()] }
     }
 }
 
