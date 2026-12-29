@@ -261,13 +261,6 @@ maintainer says; each with where it is and how it shows):
   the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
 - **A website icons fill that panics stops that account's fills until a restart** (its `FILLING` entry is never
   cleared; found by the loose-ends build, 2026-12-29). To fix: the entry cleared on every way out (a guard).
-- **Mail does not open when Calendar or Contacts was opened first (severe).** Started from the desktop's Cera
-  Calendar or Cera Contacts icon, then Cera Mail's icon: no Mail window appears (maintainer's report, 2026-12-29).
-  Mail's entry runs `cera %U` with nothing more, while Calendar's and Contacts' run `cera --calendar` and
-  `cera --contacts` (`linux/packaging/*.desktop`), so the second start reaches the running Cera with no word of which
-  window, and the shell may also take the Mail icon's click for a window of the app already running (all three share
-  the one application ID). To find which, on GNOME and KDE, and fix: each icon opens or raises its own window whatever
-  runs already (Mail's entry naming Mail, the windows told apart by the shell), with a test of the command line.
 - **A sender cannot be added to an existing contact** (maintainer's report, 2026-12-29). A person in a message (the
   person popover, their card, Go To's person level) who is not a contact offers Add to Contacts… alone, which makes a
   new card (`person_card::add_from_message`); the address cannot join the card of someone already in Contacts (a
