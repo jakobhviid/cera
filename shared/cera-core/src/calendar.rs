@@ -54,7 +54,7 @@ pub use cera_calendar::conference::Conference;
 pub use exporting::{EXPORT_CANCELLED, ExportProgress, Exported};
 pub use importing::{IMPORT_ABOUT, ImportFile, ImportFileError, ImportProgress, Imported};
 pub use sharing::{Access, LABEL_LONGEST, LinkAccess, MOST_LINKS, MOST_PEOPLE, SharedLink, SharedWith, Sharing, Standing, UPGRADE_TO_SHARE};
-pub use own_settings::{CalendarChange, CalendarDetails, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
+pub use own_settings::{CalendarChange, CalendarDetails, Changeable, DESCRIPTION_LONGEST, EVENT_LENGTHS, NAME_LONGEST};
 pub use poll::{KEPT_INTERVAL, PollPlan, Windows};
 pub use warm::{FILL_MONTHS_AHEAD, FILL_MONTHS_BACK, FILL_PART_GAP};
 pub use whole::Filled;

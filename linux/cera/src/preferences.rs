@@ -1,10 +1,14 @@
 //! Preferences (DESIGN.md, "Settings and Preferences"): a window with a sidebar of pages beside them, as Vox Nubis's
 //! and Verso's have it: Accounts (the accounts, Add Account…), General, Mail (Reading and Composing), Calendar,
-//! Notifications, Privacy and Security, Appearance (App Icon) and AI Agents. Calendar ends with the System Calendar
+//! Notifications, Privacy and Security, Appearance (Style and App Icon) and AI Agents. Calendar ends with the System Calendar
 //! (`system`): Show Events in the System Calendar, per account and calendar.
-//! A page with nothing to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`: Appearance
-//! in a Flatpak).
-//! One at a time: asked again, the open one comes to the front. Opened from the main menu, Go To and Ctrl+comma.
+//! A page with nothing to show is left out of the sidebar (`cera_core::settings_rows::Page::shown_on_linux`); in a
+//! Flatpak, Appearance shows Style alone.
+//! One at a time: asked again, the open one comes to the front. Opened from each window's main menu, Go To and
+//! Ctrl+comma, and from the top bar's menu. It comes up over the window it was asked from and at that window's page
+//! (Mail's from Mail, Calendar's from Calendar, Accounts from Contacts, which has no page of its own yet), never
+//! raising another window; asked from outside the windows, it is a window of its own at the first page. It is built
+//! on the model's accounts ([`Host`]), so no Mail window needs to show for it.
 //!
 //! Proton's settings are each account's own, read from the SDK's store as the window opens and written to Proton
 //! (`cera_core::settings`): with one account a row is the account's, saying it is saved in the Proton account; with
@@ -21,7 +25,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use cera_core::core::OpenAccount;
+use cera_core::actions::Pending;
+use cera_core::core::{Account, OpenAccount};
 use cera_core::notify::{Choices as NotifyChoices, NewMail};
 use cera_core::hover::HoverAction;
 use cera_core::preferences::{AfterMove, AskLinks, DefaultReply, Density, LaunchWindow, MarkRead, Preferences, UnreadCount, ZOOM_STEPS};
@@ -30,11 +35,12 @@ use cera_core::settings_rows::{
     CALENDARS, GO_TO, INVITATIONS, LINKS, MESSAGES, PROTON, Page, SENDER_PICTURES, SettingId, SettingRow, TIME_ZONE, VIEW,
     per_account,
 };
-use gtk::glib;
+use gtk::{gio, glib};
 
 mod account;
 mod agents;
 mod appearance;
+pub use appearance::apply_style;
 mod blocked;
 mod folders;
 mod index;
@@ -43,7 +49,129 @@ mod shortcuts;
 mod system;
 
 use crate::mail_window::MailWindow;
+use crate::model::Model;
 use crate::{settings, tasks};
+
+/// What Preferences works through, whichever window it was asked from: the model's accounts, and the windows that
+/// follow a change. No Mail window is needed for it.
+#[derive(Clone)]
+pub struct Host {
+    model: Rc<Model>,
+}
+
+impl Host {
+    pub fn new(model: Rc<Model>) -> Self {
+        Self { model }
+    }
+
+    /// The open accounts, in the core's order.
+    pub fn opened(&self) -> Vec<(Account, Arc<OpenAccount>)> {
+        self.model.open_accounts()
+    }
+
+    /// The kept accounts that would not open, with why.
+    pub fn closed_accounts(&self) -> Vec<(Account, String)> {
+        self.model.closed_accounts()
+    }
+
+    pub fn model(&self) -> Option<Rc<Model>> {
+        Some(Rc::clone(&self.model))
+    }
+
+    /// A brief message in Preferences while it is open, else in the window in front.
+    pub fn toast(&self, message: &str) {
+        toast(self, message);
+    }
+
+    /// The account's sign-in, which is the Mail window's page: the Mail window shows for it.
+    pub fn show_sign_in(&self, user_id: &str) {
+        if let Some(app) = gio::Application::default() {
+            app.activate_action("sign-in", Some(&user_id.to_variant()));
+        }
+    }
+
+    /// Add Account…, which is done in the Mail window: it shows, at its sign-in page.
+    pub fn add_account(&self) {
+        if let Some(app) = gio::Application::default() {
+            app.activate_action("mail", None);
+        }
+        if let Some(mail) = crate::application::mail() {
+            let _ = WidgetExt::activate_action(mail.window(), "win.add-account", None);
+        }
+    }
+
+    /// The Mail window shown (after Add Account… or [`Self::show_sign_in`], which are done in it).
+    pub fn present(&self) {
+        if let Some(app) = gio::Application::default() {
+            app.activate_action("mail", None);
+        }
+    }
+
+    /// Says so if Proton refused a change made here, once it answers (as the Mail window's triage does).
+    fn hear(&self, pending: Vec<Pending>) {
+        if pending.is_empty() {
+            return;
+        }
+        let host = self.clone();
+        tasks::run(
+            async move {
+                for done in pending {
+                    if let Err(error) = done.done(PROTON_ANSWERS_WITHIN).await
+                        && !matches!(error, cera_core::mail::MailError::Timeout(_))
+                    {
+                        return Some(error.to_string());
+                    }
+                }
+                None
+            },
+            move |refused| {
+                if let Some(problem) = refused {
+                    host.toast(&format!("Proton did not take the change: {problem}"));
+                }
+            },
+        );
+    }
+
+    /// Forgets what Go To and the pickers learned, on this computer and in each Mail window that holds it.
+    fn forget_learned(&self) {
+        crate::goto::Learned::open("goto.json").forget_all();
+        crate::goto::Learned::open("pickers.json").forget_all();
+        for mail in crate::application::mail_windows() {
+            mail.forget_learned();
+        }
+    }
+
+    /// The Mail window's list shown again from the start (Conversations changed), where the Mail window is open.
+    fn reload(&self) {
+        if let Some(mail) = crate::application::mail() {
+            mail.reload();
+        }
+    }
+
+    /// The Mail window's list read again (what it lists changed).
+    fn relist(&self) {
+        if let Some(mail) = crate::application::mail() {
+            mail.relist();
+        }
+    }
+
+    /// The conversation the Mail window shows opened again (what a message shows changed).
+    fn reopen_conversation(&self) {
+        if let Some(mail) = crate::application::mail() {
+            mail.reopen_conversation();
+        }
+    }
+}
+
+/// How long a change made here is listened for, as the Mail window's triage listens.
+const PROTON_ANSWERS_WITHIN: Duration = Duration::from_secs(120);
+
+/// Where Preferences was asked from: the window it comes up over, and the page it opens at.
+#[derive(Clone, Default)]
+pub struct Asked {
+    pub over: Option<gtk::Window>,
+    pub page: Option<Page>,
+}
 
 /// One open account's settings at Proton, as the window shows them: its label, the account, and the values last read
 /// or written.
@@ -78,6 +206,8 @@ thread_local! {
     static FOUND_COUNT: Cell<u64> = const { Cell::new(0) };
     /// The window is being made: its accounts' settings are being read.
     static OPENING: Cell<bool> = const { Cell::new(false) };
+    /// What the open window works through.
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
 }
 
 /// A page's icon in the sidebar.
@@ -106,11 +236,11 @@ fn searchable<W: IsA<adw::PreferencesRow> + IsA<gtk::Widget>>(row: W, id: Settin
     row
 }
 
-/// A brief message in Preferences while it is open, else in the Mail window.
-pub fn toast(mail: &MailWindow, message: &str) {
+/// A brief message in Preferences while it is open, else in the window in front.
+pub fn toast(_: &Host, message: &str) {
     match TOASTS.with_borrow(glib::WeakRef::upgrade) {
         Some(toasts) => toasts.add_toast(adw::Toast::new(message)),
-        None => mail.toast(message),
+        None => crate::application::toast_in_front(message),
     }
 }
 
@@ -118,86 +248,103 @@ fn open_window() -> Option<adw::Window> {
     OPEN.with_borrow(glib::WeakRef::upgrade)
 }
 
-/// Opens Preferences on an account's own page (an account added again, said to be in Cera already, shows it).
+/// Opens Preferences on an account's own page over the Mail window (an account added again, said to be in Cera
+/// already, shows it).
 pub fn show_account(mail: &MailWindow, user_id: &str) {
     let user_id = user_id.to_owned();
-    let window = mail.clone();
-    show_then(mail, move || {
+    let asked = Asked { over: Some(mail.window().clone().upcast()), page: Some(Page::Accounts) };
+    show_then(asked, move |host| {
         show_page(Page::Accounts);
-        account::open(&window, &user_id);
+        account::open(host, &user_id);
     });
 }
 
-/// Opens Preferences over the Mail window, or brings it to the front.
+/// Opens Preferences over the Mail window `mail` at Mail's page, or brings it to the front over it.
 pub fn show(mail: &MailWindow) {
-    show_then(mail, || {});
+    show_then(Asked { over: Some(mail.window().clone().upcast()), page: Some(Page::Mail) }, |_| {});
 }
 
-/// Opens Preferences, or brings it to the front, then calls `then`. Each open account's settings at Proton are read
-/// from the store first (no request; a moment), so every row shows its value from the start.
-fn show_then(mail: &MailWindow, then: impl FnOnce() + 'static) {
+/// Opens Preferences over the window it is asked from and at its page (`crate::application::asked_from`), or brings
+/// it to the front over that window.
+pub fn show_here() {
+    show_then(crate::application::asked_from(), |_| {});
+}
+
+/// Opens Preferences, or brings it to the front over the window it was asked from, then calls `then`. Each open
+/// account's settings at Proton are read from the store first (no request; a moment), so every row shows its value
+/// from the start. The core's accounts are waited for if they are not open yet.
+fn show_then(asked: Asked, then: impl FnOnce(&Host) + 'static) {
     if let Some(open) = open_window() {
+        if let Some(over) = &asked.over {
+            open.set_transient_for(Some(over));
+        }
         open.present();
-        then();
+        if let Some(host) = HOST.with_borrow(Clone::clone) {
+            then(&host);
+        }
         return;
     }
     if OPENING.replace(true) {
         return;
     }
-    let opened = mail.opened();
-    let mail = mail.clone();
-    tasks::run(
-        async move {
-            let mut read = Vec::new();
-            for (account, open) in opened {
-                let settings = open.proton_settings().await;
-                // Default Calendar chooses among the calendars (kept by the core for the Calendar window too).
-                let calendars: Vec<(String, String)> = open
-                    .calendars()
-                    .await
-                    .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
-                    .unwrap_or_default();
-                // New mail's notifications, and the folders and labels they may follow: the store alone.
-                let choices = open.notification_choices().await.unwrap_or_default();
-                let places = open.places().await.map(|places| choosable(&places)).unwrap_or_default();
-                read.push((crate::model::label(&account), open, settings, calendars, choices, places));
-            }
-            read
-        },
-        move |read| {
-            OPENING.set(false);
-            let mut accounts = Vec::new();
-            for (label, account, settings, calendars, choices, places) in read {
-                match settings {
-                    Ok(settings) => accounts.push(Held { label, account, settings: RefCell::new(settings), calendars, choices: RefCell::new(choices), places }),
-                    Err(problem) => mail.toast(&format!("The settings of {label} could not be read: {problem}")),
+    crate::application::with_model(move |model| {
+        let host = Host::new(model);
+        let opened = host.opened();
+        tasks::run(
+            async move {
+                let mut read = Vec::new();
+                for (account, open) in opened {
+                    let settings = open.proton_settings().await;
+                    // Default Calendar chooses among the calendars (kept by the core for the Calendar window too).
+                    let calendars: Vec<(String, String)> = open
+                        .calendars()
+                        .await
+                        .map(|calendars| calendars.into_iter().filter(|calendar| calendar.writable).map(|calendar| (calendar.id, calendar.name)).collect())
+                        .unwrap_or_default();
+                    // New mail's notifications, and the folders and labels they may follow: the store alone.
+                    let choices = open.notification_choices().await.unwrap_or_default();
+                    let places = open.places().await.map(|places| choosable(&places)).unwrap_or_default();
+                    read.push((crate::model::label(&account), open, settings, calendars, choices, places));
                 }
-            }
-            build(&mail, Rc::new(accounts));
-            then();
-        },
-    );
+                read
+            },
+            move |read| {
+                OPENING.set(false);
+                let mut accounts = Vec::new();
+                for (label, account, settings, calendars, choices, places) in read {
+                    match settings {
+                        Ok(settings) => {
+                            accounts.push(Held { label, account, settings: RefCell::new(settings), calendars, choices: RefCell::new(choices), places });
+                        }
+                        Err(problem) => crate::application::toast_in_front(&format!("The settings of {label} could not be read: {problem}")),
+                    }
+                }
+                build(&host, Rc::new(accounts), &asked);
+                then(&host);
+            },
+        );
+    });
 }
 
-fn build(mail: &MailWindow, accounts: Accounts) {
+fn build(host: &Host, accounts: Accounts, asked: &Asked) {
     let pages: Vec<(Page, adw::PreferencesPage)> = Page::ALL
         .into_iter()
         .filter(|page| page.shown_on_linux())
         .map(|page| {
             let made = match page {
                 Page::Accounts => {
-                    let page = account::page(mail);
+                    let page = account::page(host);
                     page.add(&system::contacts_group(&accounts));
                     page.add(&system::calendars_group(&accounts));
                     page
                 }
-                Page::General => general_page(mail),
-                Page::Mail => mail_page(mail, &accounts),
-                Page::Calendar => calendar_page(mail, &accounts),
-                Page::Notifications => notifications_page(mail, &accounts),
-                Page::Privacy => privacy_page(mail, &accounts),
+                Page::General => general_page(host),
+                Page::Mail => mail_page(host, &accounts),
+                Page::Calendar => calendar_page(host, &accounts),
+                Page::Notifications => notifications_page(host, &accounts),
+                Page::Privacy => privacy_page(host, &accounts),
                 Page::Appearance => appearance::page(),
-                Page::Shortcuts => shortcuts::page(mail),
+                Page::Shortcuts => shortcuts::page(host),
                 Page::Agents => agents::page(&accounts),
             };
             (page, made)
@@ -234,13 +381,13 @@ fn build(mail: &MailWindow, accounts: Accounts) {
         .height_request(294)
         .content(&toasts)
         .build();
-    // Over the Mail window where it shows; opened alone (Go To from anywhere, the top bar's menu), a window of its own.
-    if mail.window().is_visible() {
-        preferences.set_transient_for(Some(mail.window()));
-        preferences.set_destroy_with_parent(true);
+    // Over the window it was asked from, which stays where it is; asked from outside the windows (Go To from
+    // anywhere, the top bar's menu), a window of its own. It outlives the window it came up over.
+    if let Some(over) = asked.over.as_ref().filter(|over| over.is_visible()) {
+        preferences.set_transient_for(Some(over));
     }
     // The app's own window, so its keys (Ctrl+W, Ctrl+Q) reach it.
-    if let Some(app) = mail.window().application() {
+    if let Some(app) = gio::Application::default().and_downcast::<gtk::Application>() {
         preferences.set_application(Some(&app));
     }
     let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560sp").expect("a condition"));
@@ -282,13 +429,24 @@ fn build(mail: &MailWindow, accounts: Accounts) {
         split,
         move |_, _| split.set_show_content(true)
     ));
-    // Opening, the content shows the first page; collapsed, the sidebar shows first, as GNOME Settings opens.
-    if let Some(row) = list.row_at_index(0) {
+    // Opening, the content shows the asking window's page, else the first; collapsed, the sidebar shows first, as GNOME
+    // Settings opens.
+    let wanted = asked.page.map(Page::key);
+    let mut at = 0;
+    while let Some(row) = list.row_at_index(at) {
+        if wanted.is_none_or(|key| row.widget_name() == key) {
+            break;
+        }
+        at += 1;
+    }
+    if let Some(row) = list.row_at_index(at).or_else(|| list.row_at_index(0)) {
         list.select_row(Some(&row));
         split.set_show_content(false);
         gtk::prelude::GtkWindowExt::set_focus(&preferences, Some(&row));
     }
     OPEN.with_borrow_mut(|open| open.set(Some(&preferences)));
+    HOST.with_borrow_mut(|kept| *kept = Some(host.clone()));
+    preferences.connect_destroy(|_| HOST.with_borrow_mut(|kept| *kept = None));
     TOASTS.with_borrow_mut(|open| open.set(Some(&toasts)));
     PAGES.with_borrow_mut(|open| open.set(Some(&list)));
     STACK.with_borrow_mut(|open| open.set(Some(&stack)));
@@ -309,9 +467,11 @@ fn show_page(page: Page) {
 }
 
 /// Preferences open at a setting's row, as Go To opens a setting found by name: its page, scrolled to it, focused,
-/// and lit for two seconds, whether the window was open or not. The setting is never changed here.
-pub fn show_row(mail: &MailWindow, id: SettingId) {
-    show_then(mail, move || at_row(id));
+/// and lit for two seconds, whether the window was open or not, over the window Go To was in. The setting is never
+/// changed here.
+pub fn show_row(id: SettingId) {
+    let asked = Asked { page: Some(SettingRow::of(id).page), ..crate::application::asked_from() };
+    show_then(asked, move |_| at_row(id));
 }
 
 /// The open window at `id`'s row.
@@ -469,14 +629,14 @@ fn own_message_zoom() -> adw::ComboRow {
 
 /// General: Open at Login, Run in Background, and the top bar icon's Show in Top Bar, Unread Count and Colour Icon,
 /// Cera's own (DESIGN.md, "The tray and the menu bar item").
-fn general_page(mail: &MailWindow) -> adw::PreferencesPage {
+fn general_page(host: &Host) -> adw::PreferencesPage {
     use cera_core::settings_rows::{BACKGROUND, LAUNCH, TOP_BAR};
     let page = adw::PreferencesPage::new();
     let launch = adw::PreferencesGroup::builder().title(LAUNCH).build();
     launch.add(&own_choice(SettingId::LaunchWindow, &LaunchWindow::ALL, LaunchWindow::title, |kept| kept.launch_window, |kept, choice| kept.launch_window = choice));
     page.add(&launch);
     let background = adw::PreferencesGroup::builder().title(BACKGROUND).build();
-    background.add(&open_at_login_switch(mail));
+    background.add(&open_at_login_switch(host));
     background.add(&own_switch(SettingId::RunInBackground, |kept| kept.run_in_background, |kept, on| kept.run_in_background = on));
     page.add(&background);
     let top = adw::PreferencesGroup::builder()
@@ -516,9 +676,9 @@ fn general_page(mail: &MailWindow) -> adw::PreferencesPage {
 
 /// Open at Login: the switch asks the desktop (an autostart entry, or the Background portal in a Flatpak) and keeps the
 /// setting only if it was done; refused, it goes back with a word.
-fn open_at_login_switch(mail: &MailWindow) -> adw::SwitchRow {
+fn open_at_login_switch(host: &Host) -> adw::SwitchRow {
     let row = searchable(adw::SwitchRow::builder().active(settings::get().open_at_login).build(), SettingId::OpenAtLogin);
-    let mail = mail.clone();
+    let host = host.clone();
     row.connect_active_notify(move |row| {
         let on = row.is_active();
         if on == settings::get().open_at_login {
@@ -526,13 +686,13 @@ fn open_at_login_switch(mail: &MailWindow) -> adw::SwitchRow {
         }
         // The switch waits for the desktop's answer; refused, it goes back without asking again.
         row.set_sensitive(false);
-        let (row, mail) = (row.clone(), mail.clone());
+        let (row, host) = (row.clone(), host.clone());
         crate::login::apply(on, move |result| {
             row.set_sensitive(true);
             match result {
                 Ok(()) => settings::change(|kept| kept.open_at_login = on),
                 Err(problem) => {
-                    toast(&mail, &problem);
+                    toast(&host, &problem);
                     row.set_active(!on);
                 }
             }
@@ -542,7 +702,7 @@ fn open_at_login_switch(mail: &MailWindow) -> adw::SwitchRow {
 }
 
 /// Mail: Reading and Composing, Cera's own settings first, then the accounts' at Proton.
-fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
+fn mail_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let reading = adw::PreferencesGroup::builder().title(cera_core::settings_rows::READING).build();
     reading.add(&own_switch(SettingId::NewestFirst, |kept| kept.newest_first, |kept, on| kept.newest_first = on));
@@ -554,8 +714,8 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
     }));
     reading.add(&own_switch(SettingId::DarkBackgrounds, |kept| kept.dark_backgrounds, |kept, on| kept.dark_backgrounds = on));
     reading.add(&own_message_zoom());
-    add_proton(&reading, mail, accounts, SettingId::Conversations, Value::Switch(|now| now.conversations, ProtonSetting::Conversations));
-    add_proton(&reading, mail, accounts, SettingId::SenderImages, Value::Switch(|now| now.sender_images, ProtonSetting::SenderImages));
+    add_proton(&reading, host, accounts, SettingId::Conversations, Value::Switch(|now| now.conversations, ProtonSetting::Conversations));
+    add_proton(&reading, host, accounts, SettingId::SenderImages, Value::Switch(|now| now.sender_images, ProtonSetting::SenderImages));
     page.add(&reading);
     let list = adw::PreferencesGroup::builder().title(cera_core::settings_rows::LIST).build();
     list.add(&own_choice(SettingId::ListDensity, &Density::ALL, Density::title, |kept| kept.list_density, |kept, choice| {
@@ -570,12 +730,12 @@ fn mail_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
         kept.default_reply = choice;
     }));
     composing.add(&own_switch(SettingId::ReplyInWindow, |kept| kept.reply_in_window, |kept, on| kept.reply_in_window = on));
-    add_proton(&composing, mail, accounts, SettingId::UndoSend, Value::Seconds(|now| now.undo_send_seconds, ProtonSetting::UndoSendSeconds));
-    add_proton(&composing, mail, accounts, SettingId::SignExternal, Value::Switch(|now| now.sign_external, ProtonSetting::SignExternal));
-    add_proton(&composing, mail, accounts, SettingId::AttachPublicKey, Value::Switch(|now| now.attach_public_key, ProtonSetting::AttachPublicKey));
+    add_proton(&composing, host, accounts, SettingId::UndoSend, Value::Seconds(|now| now.undo_send_seconds, ProtonSetting::UndoSendSeconds));
+    add_proton(&composing, host, accounts, SettingId::SignExternal, Value::Switch(|now| now.sign_external, ProtonSetting::SignExternal));
+    add_proton(&composing, host, accounts, SettingId::AttachPublicKey, Value::Switch(|now| now.attach_public_key, ProtonSetting::AttachPublicKey));
     add_proton(
         &composing,
-        mail,
+        host,
         accounts,
         SettingId::NewMessageFormat,
         Value::Pair(|now| now.plain_text, ProtonSetting::PlainText, ["Rich Text", "Plain Text"]),
@@ -638,11 +798,11 @@ fn hover_actions_group(master: &adw::SwitchRow) -> adw::PreferencesGroup {
 /// Week, Day Starts and Day Ends, Show Declined Events), the secondary time zone (Proton's), the calendar new events
 /// go to (Proton's), what Proton does with invitations (Proton's), and Cera's own Show and Hide Calendars on Every
 /// Device, off by default (the maintainer's decision, 2026-12-27).
-fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
+fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let view = adw::PreferencesGroup::builder().title(VIEW).build();
     if !accounts.is_empty() {
-        add_proton(&view, mail, accounts, SettingId::WeekStart, Value::Choice(week_starts, week_start_of));
+        add_proton(&view, host, accounts, SettingId::WeekStart, Value::Choice(week_starts, week_start_of));
     }
     view.add(&own_choice(SettingId::DaysPerWeek, &[7, 5], |days| if days == 5 { "5 Days" } else { "7 Days" }, |kept| kept.days_per_week, |kept, days| {
         kept.days_per_week = days;
@@ -651,19 +811,19 @@ fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage
     view.add(&hours.starts);
     view.add(&hours.ends);
     if !accounts.is_empty() {
-        add_proton(&view, mail, accounts, SettingId::WeekNumbers, Value::Switch(|now| now.week_numbers.unwrap_or(false), ProtonSetting::WeekNumbers));
+        add_proton(&view, host, accounts, SettingId::WeekNumbers, Value::Switch(|now| now.week_numbers.unwrap_or(false), ProtonSetting::WeekNumbers));
     }
     view.add(&own_switch(SettingId::ShowDeclined, |kept| kept.show_declined, |kept, on| kept.show_declined = on));
     page.add(&view);
     if !accounts.is_empty() {
         let time = adw::PreferencesGroup::builder().title(TIME_ZONE).build();
-        add_proton(&time, mail, accounts, SettingId::SecondaryZoneShown, Value::Switch(|now| now.secondary_zone_shown.unwrap_or(false), ProtonSetting::SecondaryZoneShown));
-        add_proton(&time, mail, accounts, SettingId::SecondaryZone, Value::Choice(secondary_zones, ProtonSetting::SecondaryZone));
+        add_proton(&time, host, accounts, SettingId::SecondaryZoneShown, Value::Switch(|now| now.secondary_zone_shown.unwrap_or(false), ProtonSetting::SecondaryZoneShown));
+        add_proton(&time, host, accounts, SettingId::SecondaryZone, Value::Choice(secondary_zones, ProtonSetting::SecondaryZone));
         page.add(&time);
     }
     let calendars = adw::PreferencesGroup::builder().title(CALENDARS).build();
     if !accounts.is_empty() {
-        add_proton(&calendars, mail, accounts, SettingId::DefaultCalendar, Value::Choice(default_calendars, ProtonSetting::DefaultCalendar));
+        add_proton(&calendars, host, accounts, SettingId::DefaultCalendar, Value::Choice(default_calendars, ProtonSetting::DefaultCalendar));
     }
     calendars.add(&own_switch(SettingId::CalendarsOnEveryDevice, |kept| kept.calendars_on_every_device, |kept, on| {
         kept.calendars_on_every_device = on;
@@ -671,8 +831,8 @@ fn calendar_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage
     page.add(&calendars);
     if !accounts.is_empty() {
         let invitations = adw::PreferencesGroup::builder().title(INVITATIONS).build();
-        add_proton(&invitations, mail, accounts, SettingId::InvitationsAutomatically, Value::Switch(|now| now.invitations_automatically.unwrap_or(false), ProtonSetting::InvitationsAutomatically));
-        add_proton(&invitations, mail, accounts, SettingId::MeetLinksAutomatically, Value::Switch(|now| now.meet_links_automatically.unwrap_or(false), ProtonSetting::MeetLinksAutomatically));
+        add_proton(&invitations, host, accounts, SettingId::InvitationsAutomatically, Value::Switch(|now| now.invitations_automatically.unwrap_or(false), ProtonSetting::InvitationsAutomatically));
+        add_proton(&invitations, host, accounts, SettingId::MeetLinksAutomatically, Value::Switch(|now| now.meet_links_automatically.unwrap_or(false), ProtonSetting::MeetLinksAutomatically));
         page.add(&invitations);
         page.add(&system::group(accounts));
     }
@@ -697,14 +857,14 @@ fn choosable(places: &cera_core::places::Places) -> Vec<(u64, String)> {
 /// Notifications (DESIGN.md, "Settings and Preferences"): which new mail notifies, each account's own (Inbox Only,
 /// Inbox and Chosen Folders, None), and calendar reminders and invitations, for every account. GNOME Settings' own
 /// switch for Cera still wins, and chooses what the lock screen shows; the page says so.
-fn notifications_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
+fn notifications_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     use cera_core::settings_rows::{CALENDAR, MAIL};
     let page = adw::PreferencesPage::builder()
         .description("GNOME Settings, Notifications, can turn Cera’s notifications off altogether and chooses what the lock screen shows of them: by default, not their words.")
         .build();
     let group = adw::PreferencesGroup::builder().title(MAIL).build();
     for (at, held) in accounts.iter().enumerate() {
-        let (row, chosen) = new_mail_rows(mail, held, accounts.len() > 1);
+        let (row, chosen) = new_mail_rows(host, held, accounts.len() > 1);
         if at == 0 {
             searchable(row.clone(), SettingId::NewMailNotifies);
         } else {
@@ -753,7 +913,7 @@ fn whole_words(list: bool) -> gtk::SignalListItemFactory {
     factory
 }
 
-fn new_mail_rows(mail: &MailWindow, held: &Held, several: bool) -> (adw::ComboRow, adw::ExpanderRow) {
+fn new_mail_rows(host: &Host, held: &Held, several: bool) -> (adw::ComboRow, adw::ExpanderRow) {
     let titles: Vec<&str> = NewMail::ALL.iter().map(|choice| choice.title()).collect();
     let now = held.choices.borrow().clone();
     let selected = NewMail::ALL.iter().position(|choice| *choice == now.new_mail).unwrap_or(0) as u32;
@@ -764,9 +924,9 @@ fn new_mail_rows(mail: &MailWindow, held: &Held, several: bool) -> (adw::ComboRo
         .visible(now.new_mail == NewMail::InboxAndChosen)
         .build();
     let keep: Rc<dyn Fn(NotifyChoices)> = {
-        let (mail, account) = (mail.clone(), Arc::clone(&held.account));
+        let (host, account) = (host.clone(), Arc::clone(&held.account));
         Rc::new(move |choices: NotifyChoices| {
-            let (mail, account) = (mail.clone(), Arc::clone(&account));
+            let (host, account) = (host.clone(), Arc::clone(&account));
             tasks::run(
                 {
                     let account = Arc::clone(&account);
@@ -775,11 +935,11 @@ fn new_mail_rows(mail: &MailWindow, held: &Held, several: bool) -> (adw::ComboRo
                 },
                 move |kept| match kept {
                     Ok(choices) => {
-                        if let Some(user_id) = mail.opened().into_iter().find(|(_, open)| Arc::ptr_eq(open, &account)).map(|(kept, _)| kept.user_id) {
+                        if let Some(user_id) = host.opened().into_iter().find(|(_, open)| Arc::ptr_eq(open, &account)).map(|(kept, _)| kept.user_id) {
                             crate::notifications::choices_changed(&user_id, choices);
                         }
                     }
-                    Err(error) => toast(&mail, &format!("The notification settings were not kept: {error}")),
+                    Err(error) => toast(&host, &format!("The notification settings were not kept: {error}")),
                 },
             );
         })
@@ -928,16 +1088,16 @@ fn default_calendars(now: &ProtonSettings, calendars: &[(String, String)]) -> Ch
 
 /// Privacy and Security: what a message loads (Proton's), content search, pictures from Gravatar and Libravatar, links,
 /// Proton's usage diagnostics, and forgetting what Go To learned.
-fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage {
+fn privacy_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     if !accounts.is_empty() {
         let messages = adw::PreferencesGroup::builder().title(MESSAGES).build();
-        add_proton(&messages, mail, accounts, SettingId::RemoteContent, Value::Switch(|now| now.remote_content, ProtonSetting::RemoteContent));
-        add_proton(&messages, mail, accounts, SettingId::EmbeddedImages, Value::Switch(|now| now.embedded_images, ProtonSetting::EmbeddedImages));
-        add_proton(&messages, mail, accounts, SettingId::BlockTrackers, Value::Switch(|now| now.block_trackers, ProtonSetting::BlockTrackers));
+        add_proton(&messages, host, accounts, SettingId::RemoteContent, Value::Switch(|now| now.remote_content, ProtonSetting::RemoteContent));
+        add_proton(&messages, host, accounts, SettingId::EmbeddedImages, Value::Switch(|now| now.embedded_images, ProtonSetting::EmbeddedImages));
+        add_proton(&messages, host, accounts, SettingId::BlockTrackers, Value::Switch(|now| now.block_trackers, ProtonSetting::BlockTrackers));
         page.add(&messages);
     }
-    if let Some(content) = index::group(mail, accounts) {
+    if let Some(content) = index::group(host, accounts) {
         page.add(&content);
     }
     // Off until turned on, its cost in its subtitle (`cera_core::avatars`).
@@ -954,10 +1114,10 @@ fn privacy_page(mail: &MailWindow, accounts: &Accounts) -> adw::PreferencesPage 
     page.add(&links);
     if !accounts.is_empty() {
         let proton = adw::PreferencesGroup::builder().title(PROTON).build();
-        add_proton(&proton, mail, accounts, SettingId::UsageDiagnostics, Value::Switch(|now| now.usage_diagnostics, ProtonSetting::UsageDiagnostics));
+        add_proton(&proton, host, accounts, SettingId::UsageDiagnostics, Value::Switch(|now| now.usage_diagnostics, ProtonSetting::UsageDiagnostics));
         page.add(&proton);
     }
-    page.add(&forget_group(mail));
+    page.add(&forget_group(host));
     page
 }
 
@@ -1030,12 +1190,12 @@ fn seconds_choices(now: u32) -> Vec<u32> {
 
 /// Adds one of Proton's settings to `group`: with one account its row, saying it is saved in the Proton account; with
 /// two or more a row that opens to one per account, its second line saying each account's value.
-fn add_proton(group: &adw::PreferencesGroup, mail: &MailWindow, accounts: &Accounts, id: SettingId, value: Value) {
+fn add_proton(group: &adw::PreferencesGroup, host: &Host, accounts: &Accounts, id: SettingId, value: Value) {
     let meaning = SettingRow::of(id).meaning;
     match accounts.as_slice() {
         [] => {}
         [_] => {
-            let row = account_row(mail, accounts, 0, value, Rc::new(|| {}));
+            let row = account_row(host, accounts, 0, value, Rc::new(|| {}));
             searchable(row.clone(), id);
             if let Some(action) = row.dynamic_cast_ref::<adw::ActionRow>() {
                 action.set_subtitle(&format!("{meaning}\nSaved in your Proton account, the same on every device"));
@@ -1055,7 +1215,7 @@ fn add_proton(group: &adw::PreferencesGroup, mail: &MailWindow, accounts: &Accou
             };
             summary();
             for at in 0..accounts.len() {
-                let row = account_row(mail, accounts, at, value, Rc::clone(&summary) as Rc<dyn Fn()>);
+                let row = account_row(host, accounts, at, value, Rc::clone(&summary) as Rc<dyn Fn()>);
                 row.set_title(&glib::markup_escape_text(&accounts[at].label));
                 expander.add_row(&row);
             }
@@ -1066,20 +1226,20 @@ fn add_proton(group: &adw::PreferencesGroup, mail: &MailWindow, accounts: &Accou
 
 /// The row for one account's value of a Proton setting, its change written to Proton; `changed` is told once Proton
 /// has it. Proton refusing it puts the row back as it was and says why.
-fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, changed: Rc<dyn Fn()>) -> adw::PreferencesRow {
+fn account_row(host: &Host, accounts: &Accounts, at: usize, value: Value, changed: Rc<dyn Fn()>) -> adw::PreferencesRow {
     let held = &accounts[at];
     let quiet = Rc::new(Cell::new(false));
     match value {
         Value::Switch(get, make) => {
             let row = adw::SwitchRow::builder().active(get(&held.now())).build();
-            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            let (host, accounts, quiet_now) = (host.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_active_notify(move |row| {
                 if quiet_now.get() {
                     return;
                 }
                 let on = row.is_active();
                 let (row, quiet) = (row.downgrade(), Rc::clone(&quiet_now));
-                write(&mail, &accounts, at, make(on), Rc::clone(&changed), move |now| {
+                write(&host, &accounts, at, make(on), Rc::clone(&changed), move |now| {
                     if let Some(row) = row.upgrade() {
                         quiet.set(true);
                         row.set_active(get(now));
@@ -1095,14 +1255,14 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
             let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
             let current = choices.iter().position(|seconds| *seconds == get(&held.now())).unwrap_or(0);
             let row = adw::ComboRow::builder().model(&model).selected(current as u32).build();
-            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            let (host, accounts, quiet_now) = (host.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_selected_notify(move |row| {
                 if quiet_now.get() {
                     return;
                 }
                 let Some(seconds) = choices.get(row.selected() as usize).copied() else { return };
                 let (row, quiet, choices) = (row.downgrade(), Rc::clone(&quiet_now), choices.clone());
-                write(&mail, &accounts, at, make(seconds), Rc::clone(&changed), move |now| {
+                write(&host, &accounts, at, make(seconds), Rc::clone(&changed), move |now| {
                     if let Some(row) = row.upgrade() {
                         quiet.set(true);
                         row.set_selected(choices.iter().position(|seconds| *seconds == get(now)).unwrap_or(0) as u32);
@@ -1118,14 +1278,14 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
             let model = gtk::StringList::new(&offered.words.iter().map(String::as_str).collect::<Vec<_>>());
             let row = adw::ComboRow::builder().model(&model).selected(offered.current as u32).enable_search(offered.keys.len() > 12).build();
             row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
-            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            let (host, accounts, quiet_now) = (host.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_selected_notify(move |row| {
                 if quiet_now.get() {
                     return;
                 }
                 let Some(key) = offered.keys.get(row.selected() as usize).cloned() else { return };
                 let (row, quiet, calendars) = (row.downgrade(), Rc::clone(&quiet_now), calendars.clone());
-                write(&mail, &accounts, at, make(key), Rc::clone(&changed), move |now| {
+                write(&host, &accounts, at, make(key), Rc::clone(&changed), move |now| {
                     if let Some(row) = row.upgrade() {
                         quiet.set(true);
                         row.set_selected(offer(now, &calendars).current as u32);
@@ -1138,14 +1298,14 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
         Value::Pair(get, make, words) => {
             let model = gtk::StringList::new(&words);
             let row = adw::ComboRow::builder().model(&model).selected(u32::from(get(&held.now()))).build();
-            let (mail, accounts, quiet_now) = (mail.clone(), Rc::clone(accounts), Rc::clone(&quiet));
+            let (host, accounts, quiet_now) = (host.clone(), Rc::clone(accounts), Rc::clone(&quiet));
             row.connect_selected_notify(move |row| {
                 if quiet_now.get() {
                     return;
                 }
                 let on = row.selected() == 1;
                 let (row, quiet) = (row.downgrade(), Rc::clone(&quiet_now));
-                write(&mail, &accounts, at, make(on), Rc::clone(&changed), move |now| {
+                write(&host, &accounts, at, make(on), Rc::clone(&changed), move |now| {
                     if let Some(row) = row.upgrade() {
                         quiet.set(true);
                         row.set_selected(u32::from(get(now)));
@@ -1160,9 +1320,9 @@ fn account_row(mail: &MailWindow, accounts: &Accounts, at: usize, value: Value, 
 
 /// Writes `setting` to the account at `at`'s Proton; once Proton has it, keeps its answer and lets the Mail window
 /// follow it; refused, `put_back` shows the value Proton has and a toast says why.
-fn write(mail: &MailWindow, accounts: &Accounts, at: usize, setting: ProtonSetting, changed: Rc<dyn Fn()>, put_back: impl FnOnce(&ProtonSettings) + 'static) {
+fn write(host: &Host, accounts: &Accounts, at: usize, setting: ProtonSetting, changed: Rc<dyn Fn()>, put_back: impl FnOnce(&ProtonSettings) + 'static) {
     let account = Arc::clone(&accounts[at].account);
-    let (mail, accounts) = (mail.clone(), Rc::clone(accounts));
+    let (host, accounts) = (host.clone(), Rc::clone(accounts));
     let sent = setting.clone();
     tasks::run(async move { account.set_proton(sent).await }, move |written| {
         let held = &accounts[at];
@@ -1170,12 +1330,12 @@ fn write(mail: &MailWindow, accounts: &Accounts, at: usize, setting: ProtonSetti
             Ok(now) => {
                 held.settings.replace(now);
                 changed();
-                follow(&mail, &setting);
+                follow(&host, &setting);
             }
             Err(problem) => {
                 put_back(&held.now());
                 let title = SettingRow::of(setting_id(&setting)).title;
-                toast(&mail, &format!("Proton did not change {title} for {}: {problem}", held.label));
+                toast(&host, &format!("Proton did not change {title} for {}: {problem}", held.label));
             }
         }
     });
@@ -1207,14 +1367,14 @@ fn setting_id(setting: &ProtonSetting) -> SettingId {
 /// What the Mail window shows follows a change at Proton at once: the lists in the other mode, the pictures drawn
 /// again, the conversation shown loading what it now may. The rest (Undo Send, signing, the public key) applies the
 /// next time it is used, read by the SDK from the store.
-fn follow(mail: &MailWindow, setting: &ProtonSetting) {
+fn follow(host: &Host, setting: &ProtonSetting) {
     match setting {
-        ProtonSetting::Conversations(_) => mail.reload(),
+        ProtonSetting::Conversations(_) => host.reload(),
         ProtonSetting::SenderImages(_) => {
             crate::pictures::forget();
-            mail.relist();
+            host.relist();
         }
-        ProtonSetting::RemoteContent(_) | ProtonSetting::EmbeddedImages(_) | ProtonSetting::BlockTrackers(_) => mail.reopen_conversation(),
+        ProtonSetting::RemoteContent(_) | ProtonSetting::EmbeddedImages(_) | ProtonSetting::BlockTrackers(_) => host.reopen_conversation(),
         ProtonSetting::WeekNumbers(_)
         | ProtonSetting::WeekStart(_)
         | ProtonSetting::DefaultCalendar(_)
@@ -1230,12 +1390,12 @@ fn follow(mail: &MailWindow, setting: &ProtonSetting) {
 
 /// Forget What Go To Has Learned: asks, then empties what Go To and Move to… and Label As… learned on this computer;
 /// their lists show the first run's order again.
-fn forget_group(mail: &MailWindow) -> adw::PreferencesGroup {
+fn forget_group(host: &Host) -> adw::PreferencesGroup {
     let button = gtk::Button::builder().label("Forget…").valign(gtk::Align::Center).css_classes(["destructive-action"]).build();
     let row = searchable(adw::ActionRow::new(), SettingId::ForgetGoTo);
     row.add_suffix(&button);
     row.set_activatable_widget(Some(&button));
-    let window = mail.clone();
+    let window = host.clone();
     button.connect_clicked(move |button| {
         let dialog = adw::AlertDialog::new(
             Some("Forget What Go To Has Learned?"),

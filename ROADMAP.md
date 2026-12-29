@@ -204,13 +204,10 @@ measurement shows it matters.
 
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
-- **A calendar's own settings by kind.** A calendar shared with the person, a subscription or a holiday calendar shows its name, description and colour
-  greyed out (`linux/cera/src/calendar/properties.rs` `build`, `CalendarInfo::settings_are_writable` in
-  `shared/cera-core/src/calendar/own_settings.rs`, true only for the person's own). In Proton these are the member's
-  own (`packages/calendar/calendar.ts` `updateCalendar`: `updateMember` with Name, Color, Description, Display), so
-  every member may change them for themselves, read-only access or not (maintainer's report, 2026-12-29). To check
-  in the same fix which of the calendar settings (default duration, reminders, busy) Proton lets a member of a
-  shared calendar, a subscription and a holiday calendar change, and match it.
+- **Done (Settings frame): a calendar's own settings by kind.** Every member changes their own, as the web calendar
+  offers them for the kind (`CalendarInfo::changeable`; DESIGN.md, "Get Info / Calendar Settings"). Left: "Show
+  others when I'm busy", which the web calendar offers only on a plan with busy slots, waits for Cera to read the
+  plan's entitlements.
 - **The headers' top-left: one shape for all three windows (settled by the maintainer, 2026-12-29).** Today the
   sidebar's toggle and the search button change places as the sidebar opens and closes, the toggle comes before what
   the window creates (Calendar's +, Contacts' +), and Mail has no toggle at all while its places are in view (only F9
@@ -228,13 +225,8 @@ maintainer says; each with where it is and how it shows):
   GNOME all seven sit at one even spacing, so the groups cannot be seen (maintainer's report and agreement,
   2026-12-29). To fix: a wider gap between the groups, as GNOME's apps space groups in a header bar (flat buttons, no
   linked boxes), kept when `header_fit` moves Move to, Label As and Snooze to the menu; DESIGN.md to say so.
-- **Preferences always comes up through Mail.** From Calendar or Contacts (their menu, Ctrl+,), Preferences opens and
-  the Mail window is brought up with it, as the `app.preferences` action presents Mail and runs Mail's
-  `win.preferences` (`linux/cera/src/application.rs`, `preferences.rs`: `show(mail: &MailWindow)`), so the person is
-  taken out of the window they were in (maintainer's report, 2026-12-29). To fix: Preferences opens over the window
-  it was asked from, never raising another, and at that window's page (Calendar's page from Calendar; from Contacts
-  the page nearest it, Accounts or General, until it has one); a Preferences already open moves to the front over
-  the asking window; built on the model rather than on the Mail window, so it opens with no Mail window at all.
+- **Done (Settings frame): Preferences comes up over the window it was asked from,** at its page, built on the core's
+  accounts (DESIGN.md, "Settings and Preferences").
 - **The icon looks small where it is shown outside the desktop.** The shipped icon is drawn on GNOME's 128 grid with
   the empty margin GNOME's frame keeps, so where it is shown as a picture (the website, jakob.hviid.phd/software, the
   release page, the tap's listing) it sits small inside its square beside the family's other icons, which fill
@@ -332,25 +324,16 @@ maintainer says; each with where it is and how it shows):
      window. A choice in Preferences, Appearance, **Colours: Soft, Vivid**: Vivid fills an event with its
      calendar's colour and sets its text white or black, whichever reads (the check mark's rule already there), in
      both styles; labels' chips and the sidebar's dots follow. Every text still meets WCAG AA on its fill.
-- **A message is marked read as it is passed over.** Moving down the list with the arrow keys marks each message read
-  as it shows (maintainer, 2026-12-29), since Mark Messages as Read is When Opened by default, as in Proton's apps.
-  After 2 Seconds exists (Preferences, Mail, Reading; `cera_core::preferences::MarkRead`, the timer in
-  `conversation.rs` `mark_read`, which marks only if the conversation still shows), so the wish is a delay as the
-  default. SETTLED (maintainer, 2026-12-29): **After 3 Seconds** is the default, with **When Opened** (at once) and
-  **Manually** kept as choices (After 2 Seconds becomes After 3; a kept choice of When Opened stays). DESIGN.md's
-  Reading table and `MarkRead` change with it.
-  To check with it: that a message passed over within the delay stays unread with the arrow keys and with Go To's
-  Next, and V3's findings 3 and 4 (a message unfolded later, a reopen after Mark as Unread), which follow the same
-  setting.
+- **A message is marked read as it is passed over.** Done (Settings frame): After 3 Seconds is Mark Messages as
+  Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
+  stays). To check with the viewer's timer (`conversation.rs` `mark_read`): that a message passed over within the
+  delay stays unread with the arrow keys and with Go To's Next, and V3's findings 3 and 4 (a message unfolded later, a
+  reopen after Mark as Unread), which follow the same setting.
 - **To watch: one text wanted for two things in one view.** Go To's learning is keyed by the text alone (DESIGN.md,
   "One list, everywhere"), so with a message selected in the Inbox, "unread" meaning Mark as Unread or Show Unread
   Only is learned as one of them for both. Nothing to build unless it is met in use.
-- **No way to keep Cera light or dark whatever the system says.** Cera follows the desktop's style alone
-  (maintainer, 2026-12-29). To build: Preferences, Appearance, **Style**, three choices shown as small previews of a
-  window (Follow System, Light, Dark), as GNOME's own Settings and most apps show it; `adw::StyleManager`'s colour
-  scheme on GNOME, the app's appearance on the Mac. Kept with the preferences, applied to every window at once and
-  at start before the first window shows. A message's Standard background follows the style chosen. Flatpak impact:
-  none.
+- **Done (Settings frame) on GNOME: Style,** Follow System, Light or Dark (Preferences, Appearance). Left: the Mac's
+  (M3).
 - **Two calendars of one name in one account look alike in Go To.** One's own "Family" and a "Family" shared by
   someone else give the same rows ("Hide Family", "Calendar Settings for Family"), each saying only the account
   (`cera_core::goto::calendar_rows`, `CalendarPlace::whose`). To fix: the owner on the second line where two
@@ -405,7 +388,9 @@ it off once it is checked.
   composer's recipient menu and the event popover's own layout still in their own order, the Mac); the tray
   icon telling new mail at a glance, and its click showing what it should with no second step.
 - **Calendar sharing** (2B): Share… with a Proton user and by link, the invitation accepted, a link's access changed
-  and revoked.
+  and revoked; then, as the one it was shared with (read-only and with Edit), Calendar Settings… changing its name,
+  colour, description and notifications, the owner's own unchanged (built on GNOME, 2026-12-29; seen on the VM on a
+  subscription and a holiday calendar, which follow the same rules, as the lab's free accounts cannot share).
 - **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan.
 - **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
   and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in

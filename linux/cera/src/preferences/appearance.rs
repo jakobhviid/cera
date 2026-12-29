@@ -1,9 +1,17 @@
-//! Preferences, Appearance (DESIGN.md, "The icon", "Settings and Preferences"): App Icon, the ground of Cera's icon for
+//! Preferences, Appearance (DESIGN.md, "The icon", "Settings and Preferences"): Style, then App Icon.
+//!
+//! **Style** is Follow System, Light or Dark, three small pictures of a window as GNOME's Settings and apps show the
+//! choice (Text Editor's style switcher), the one chosen outlined in the accent colour. It is
+//! `adw::StyleManager`'s colour scheme, so every window follows it at once, and [`apply_style`] gives it to a start
+//! before its first window shows; a message's Standard background follows the style shown, as the viewer reads it.
+//! It is the app's own, so a Flatpak shows it too.
+//!
+//! **App Icon** is the ground of Cera's icon for
 //! the desktop's light style and for its dark style (Ivory, Ink or Red), the dot's wax and the frame (GNOME's objects or
 //! the Mac's rounded square). A ground is shown beside its name in the wax and frame chosen, and the look chosen drawn
 //! for Mail, Calendar and Contacts before its row; the choice is kept at once (`crate::settings`), which names it in the
-//! three launcher entries and turns the windows', About's and the sign-in page's icon (`crate::icons`). The page is
-//! left out of a Flatpak, which cannot change the entry it exports (`cera_core::settings_rows::Page::shown_on_linux`).
+//! three launcher entries and turns the windows', About's and the sign-in page's icon (`crate::icons`). It is left out
+//! of a Flatpak, which cannot change the entry it exports.
 //!
 //! The looks, their names and what is chosen by default are the core's (`cera_core::app_icon`); the drawings are
 //! `linux/packaging/icons/draw.py`'s, carried in the program (`cera_linux::app_icon`).
@@ -13,7 +21,9 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::app_icon::{AppIcon, Frame, Ground, Launcher, Wax};
-use cera_core::settings_rows::{APP_ICON, SettingId};
+use cera_core::preferences::Style;
+use cera_core::settings_rows::{APP_ICON, STYLE, SettingId};
+use gtk::cairo;
 
 use super::searchable;
 use crate::settings;
@@ -31,9 +41,144 @@ impl Drawn {
     }
 }
 
-/// The page: App Icon's group, with a row for each style's ground, one for the wax and one for the frame.
+/// The page: Style, and App Icon's group (outside a Flatpak), with a row for each style's ground, one for the wax and
+/// one for the frame.
 pub fn page() -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
+    page.add(&style_group());
+    if !cera_linux::portal::sandboxed() {
+        page.add(&app_icon_group());
+    }
+    page
+}
+
+/// What `adw::StyleManager` is told for each style.
+fn scheme(style: Style) -> adw::ColorScheme {
+    match style {
+        Style::FollowSystem => adw::ColorScheme::Default,
+        Style::Light => adw::ColorScheme::ForceLight,
+        Style::Dark => adw::ColorScheme::ForceDark,
+    }
+}
+
+/// Every window takes `style` at once: at start before the first window shows, and when it is chosen.
+pub fn apply_style(style: Style) {
+    adw::StyleManager::default().set_color_scheme(scheme(style));
+}
+
+/// Style's group: one row, named for Go To, holding the three pictures side by side.
+fn style_group() -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title(STYLE).build();
+    let choices = gtk::Box::builder().spacing(18).halign(gtk::Align::Center).margin_top(12).margin_bottom(12).homogeneous(true).build();
+    let current = settings::get().style;
+    let mut first: Option<gtk::ToggleButton> = None;
+    for style in Style::ALL {
+        let button = style_choice(style);
+        if let Some(first) = &first {
+            button.set_group(Some(first));
+        }
+        button.set_active(style == current);
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                settings::change(|kept| kept.style = style);
+                apply_style(style);
+            }
+        });
+        choices.append(&button);
+        first.get_or_insert(button);
+    }
+    let row = searchable(adw::PreferencesRow::builder().activatable(false).child(&choices).build(), SettingId::Style);
+    group.add(&row);
+    group
+}
+
+/// One style's choice: its picture of a window over its name.
+fn style_choice(style: Style) -> gtk::ToggleButton {
+    let picture = gtk::DrawingArea::builder().content_width(PREVIEW.0 as i32).content_height(PREVIEW.1 as i32).css_classes(["cera-style-preview"]).build();
+    picture.set_draw_func(move |_, cr, width, height| draw_window(cr, f64::from(width), f64::from(height), style));
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    content.append(&picture);
+    content.append(&gtk::Label::new(Some(style.title())));
+    let button = gtk::ToggleButton::builder().child(&content).css_classes(["flat", "cera-style-choice"]).build();
+    button.update_property(&[gtk::accessible::Property::Label(style.title())]);
+    button
+}
+
+/// The pictures' size, in points.
+const PREVIEW: (f64, f64) = (112.0, 72.0);
+
+/// A window's colours in one style, as libadwaita draws them: the window, its header bar, its sidebar, the content's
+/// view, and the lines of text.
+struct Colours {
+    window: (f64, f64, f64),
+    header: (f64, f64, f64),
+    sidebar: (f64, f64, f64),
+    view: (f64, f64, f64),
+    line: (f64, f64, f64),
+}
+
+const fn rgb(hex: u32) -> (f64, f64, f64) {
+    (((hex >> 16) & 0xff) as f64 / 255.0, ((hex >> 8) & 0xff) as f64 / 255.0, (hex & 0xff) as f64 / 255.0)
+}
+
+const LIGHT: Colours = Colours { window: rgb(0xfafafb), header: rgb(0xffffff), sidebar: rgb(0xebebed), view: rgb(0xffffff), line: rgb(0xd5d5d9) };
+const DARK: Colours = Colours { window: rgb(0x222226), header: rgb(0x2e2e32), sidebar: rgb(0x2e2e32), view: rgb(0x1d1d20), line: rgb(0x4a4a50) };
+
+/// A small window in `style`: Follow System is the light window with its lower right half dark, as GNOME's apps draw
+/// it.
+fn draw_window(cr: &cairo::Context, width: f64, height: f64, style: Style) {
+    let rounded = |cr: &cairo::Context| {
+        let radius = 8.0;
+        cr.new_sub_path();
+        cr.arc(width - radius, radius, radius, -std::f64::consts::FRAC_PI_2, 0.0);
+        cr.arc(width - radius, height - radius, radius, 0.0, std::f64::consts::FRAC_PI_2);
+        cr.arc(radius, height - radius, radius, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+        cr.arc(radius, radius, radius, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
+        cr.close_path();
+    };
+    let paint = |cr: &cairo::Context, look: &Colours| {
+        let fill = |cr: &cairo::Context, (r, g, b): (f64, f64, f64), x: f64, y: f64, w: f64, h: f64| {
+            cr.set_source_rgb(r, g, b);
+            cr.rectangle(x, y, w, h);
+            let _ = cr.fill();
+        };
+        let (header, sidebar) = (height * 0.2, width * 0.3);
+        fill(cr, look.window, 0.0, 0.0, width, height);
+        fill(cr, look.sidebar, 0.0, 0.0, sidebar, height);
+        fill(cr, look.header, sidebar, 0.0, width - sidebar, header);
+        fill(cr, look.view, sidebar, header, width - sidebar, height - header);
+        for at in 0..3 {
+            let y = header + 10.0 + f64::from(at) * 10.0;
+            fill(cr, look.line, sidebar + 8.0, y, (width - sidebar - 16.0) * if at == 2 { 0.6 } else { 1.0 }, 4.0);
+            fill(cr, look.line, 6.0, y - header + 10.0, sidebar - 12.0, 4.0);
+        }
+    };
+    cr.save().ok();
+    rounded(cr);
+    cr.clip();
+    match style {
+        Style::Light => paint(cr, &LIGHT),
+        Style::Dark => paint(cr, &DARK),
+        Style::FollowSystem => {
+            paint(cr, &LIGHT);
+            cr.move_to(width, 0.0);
+            cr.line_to(width, height);
+            cr.line_to(0.0, height);
+            cr.close_path();
+            cr.clip();
+            paint(cr, &DARK);
+        }
+    }
+    cr.restore().ok();
+    // A hairline around it, so the light window shows on a light page.
+    rounded(cr);
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.15);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+}
+
+/// App Icon's group.
+fn app_icon_group() -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
         .title(APP_ICON)
         .description(
@@ -50,8 +195,7 @@ pub fn page() -> adw::PreferencesPage {
     }
     group.add(&wax_row(&drawn, styles.clone()));
     group.add(&frame_row(&drawn, styles));
-    page.add(&group);
-    page
+    group
 }
 
 /// One style's row: its ground, and the look chosen drawn before it for each launcher, Mail's, Calendar's and
@@ -197,6 +341,38 @@ mod tests {
         }
         walk(page.upcast_ref(), &mut found);
         found
+    }
+
+    /// Style is one row Go To names, with Follow System, Light and Dark as pictures, the one kept chosen.
+    #[test]
+    fn style_offers_follow_system_light_and_dark_as_pictures() {
+        crate::gtk_test::run("style_offers_follow_system_light_and_dark_as_pictures", || {
+            let page = page();
+            let row = super::super::named(page.upcast_ref(), "style").expect("the row Go To opens at");
+            let mut found = Vec::new();
+            fn walk(widget: &gtk::Widget, found: &mut Vec<gtk::ToggleButton>) {
+                if let Some(button) = widget.downcast_ref::<gtk::ToggleButton>() {
+                    found.push(button.clone());
+                }
+                let mut child = widget.first_child();
+                while let Some(each) = child {
+                    walk(&each, found);
+                    child = each.next_sibling();
+                }
+            }
+            walk(&row, &mut found);
+            let words: Vec<String> = found
+                .iter()
+                .map(|button| {
+                    let content = button.child().and_then(|child| child.last_child()).and_downcast::<gtk::Label>().expect("its name");
+                    content.text().to_string()
+                })
+                .collect();
+            assert_eq!(words, ["Follow System", "Light", "Dark"]);
+            assert_eq!(found.iter().filter(|button| button.is_active()).count(), 1, "one chosen");
+            let kept = Style::ALL.iter().position(|style| *style == settings::get().style).expect("a style");
+            assert!(found[kept].is_active(), "the one kept");
+        });
     }
 
     /// Each style offers the three grounds, the wax red and violet, the frame GNOME's objects and the rounded square;

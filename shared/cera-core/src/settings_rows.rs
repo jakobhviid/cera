@@ -76,15 +76,15 @@ impl Page {
         }
     }
 
-    /// Whether GNOME's window shows it in this build: every page, but Appearance in a Flatpak, where App Icon (all
-    /// it holds) is hidden since a sandbox cannot change the launcher entry it exports ([`set_sandboxed`]).
+    /// Whether GNOME's window shows it in this build: every page. In a Flatpak, Appearance shows Style alone: App Icon
+    /// is hidden there, since a sandbox cannot change the launcher entry it exports ([`set_sandboxed`]).
     pub fn shown_on_linux(self) -> bool {
         self.shown_on_linux_in(sandboxed())
     }
 
     /// [`shown_on_linux`](Self::shown_on_linux) in a Flatpak (`sandboxed`) or outside one.
-    pub fn shown_on_linux_in(self, sandboxed: bool) -> bool {
-        !(sandboxed && self == Page::Appearance)
+    pub fn shown_on_linux_in(self, _sandboxed: bool) -> bool {
+        true
     }
 }
 
@@ -164,6 +164,7 @@ setting_ids! {
     AskLinks = "ask-links",
     UsageDiagnostics = "usage-diagnostics",
     LaunchWindow = "launch-window",
+    Style = "style",
     AppIconLight = "app-icon-light",
     AppIconDark = "app-icon-dark",
     SealWax = "seal-wax",
@@ -235,6 +236,7 @@ pub const BLOCKED_SENDERS: &str = "Blocked Senders";
 pub const MAIL: &str = "Mail";
 pub const LAUNCH: &str = "Launch";
 pub const APP_ICON: &str = "App Icon";
+pub const STYLE: &str = "Style";
 pub const ACCESS: &str = "Access";
 pub const WITH_THE_DESKTOP: &str = "With the Desktop";
 pub const CALENDAR: &str = "Calendar";
@@ -299,7 +301,7 @@ pub const ROWS: &[SettingRow] = &[
     },
     SettingRow {
         meaning: "In the dark style; off, messages keep their own light colours",
-        keywords: "dark mode, night, colours",
+        keywords: "dark messages, night, colours",
         ..row(SettingId::DarkBackgrounds, Page::Mail, READING, "Use Dark Backgrounds for Messages", Owner::Cera)
     },
     SettingRow {
@@ -509,6 +511,11 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::LaunchWindow, Page::General, LAUNCH, "Window at Launch", Owner::Cera)
     },
     SettingRow {
+        meaning: "Follow System, Light or Dark: Cera's windows as the desktop's style says, or always light or always dark",
+        keywords: "dark mode, light mode, theme",
+        ..row(SettingId::Style, Page::Appearance, STYLE, "Style", Owner::Cera)
+    },
+    SettingRow {
         meaning: "Ivory, Ink or Red, for the desktop's light style",
         keywords: "icon, logo, launcher",
         unsandboxed_only: true,
@@ -691,7 +698,10 @@ mod tests {
             ("telemetry", "usage-diagnostics"),
             ("undo send", "undo-send"),
             ("sender images", "sender-images"),
-            ("dark", "dark-backgrounds"),
+            ("dark messages", "dark-backgrounds"),
+            ("dark mode", "style"),
+            ("light mode", "style"),
+            ("theme", "style"),
             ("forget", "forget-go-to"),
             ("conversation mode", "conversations"),
             ("reply in", "reply-in-window"),
@@ -798,9 +808,9 @@ mod tests {
             assert!(!found(&inside, key), "{key} cannot be applied by a Flatpak, so it is not offered");
         }
         assert!(found(&inside, "ai-agents") && found(&inside, "launch-window"), "the rest is the same in a Flatpak");
-        assert!(Page::Appearance.shown_on_linux_in(false) && !Page::Appearance.shown_on_linux_in(true));
-        for row in ROWS.iter().filter(|row| row.page == Page::Appearance) {
-            assert!(row.unsandboxed_only, "{:?}: Appearance holds only App Icon, so every row of it hides with the page", row.id);
+        assert!(found(&inside, "style") && Page::Appearance.shown_on_linux_in(true), "Style is the app's own, so a Flatpak shows it");
+        for row in ROWS.iter().filter(|row| row.page == Page::Appearance && row.group == APP_ICON) {
+            assert!(row.unsandboxed_only, "{:?}: App Icon's rows hide in a Flatpak", row.id);
         }
     }
 

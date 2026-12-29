@@ -13,14 +13,14 @@ use cera_core::settings_rows::{SettingId, WITH_THE_DESKTOP};
 
 use super::toast;
 use crate::global_keys::{self, Portal};
-use crate::mail_window::MailWindow;
+use super::Host;
 
 /// How Cera is installed, for the commands.
 fn install() -> Install {
     Install::of(cera_linux::portal::sandboxed(), cera_linux::APP_ID, std::env::var("CERA_PROGRAM").ok().as_deref())
 }
 
-pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
+pub fn page(host: &Host) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let desktop = adw::PreferencesGroup::builder()
         .title(WITH_THE_DESKTOP)
@@ -38,11 +38,11 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
             row.set_widget_name(SettingId::GoToShortcut.key());
         }
         let button = gtk::Button::builder().valign(gtk::Align::Center).build();
-        let (id, mail) = (action.id, mail.clone());
+        let (id, host) = (action.id, host.clone());
         button.connect_clicked(move |button| {
             button.set_sensitive(false);
             let done = {
-                let (button, mail) = (button.downgrade(), mail.clone());
+                let (button, host) = (button.downgrade(), host.clone());
                 move |answer: Result<Option<String>, String>| {
                     if let Some(button) = button.upgrade() {
                         button.set_sensitive(true);
@@ -50,10 +50,10 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
                     match answer {
                         Ok(None) => {}
                         // Change… on a desktop that keeps the keys in its own settings: where they are.
-                        Ok(Some(words)) => toast(&mail, &words),
+                        Ok(Some(words)) => toast(&host, &words),
                         // The person closed the desktop's dialog: nothing to say.
                         Err(problem) if problem.ends_with("cancelled") => {}
-                        Err(problem) => toast(&mail, &format!("The desktop did not set the shortcut ({problem})")),
+                        Err(problem) => toast(&host, &format!("The desktop did not set the shortcut ({problem})")),
                     }
                 }
             };
@@ -102,10 +102,10 @@ pub fn page(mail: &MailWindow) -> adw::PreferencesPage {
         row.add_css_class("property");
         row.set_widget_name("own-shortcut-command");
         let copy = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy Command").valign(gtk::Align::Center).css_classes(["flat"]).build();
-        let mail = mail.clone();
+        let host = host.clone();
         copy.connect_clicked(move |button| {
             button.clipboard().set_text(&command);
-            toast(&mail, "Command copied");
+            toast(&host, "Command copied");
         });
         row.add_suffix(&copy);
         own.add(&row);

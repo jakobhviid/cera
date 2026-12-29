@@ -786,14 +786,16 @@ opened, a week never fetched) pretends to work.
 Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may keep itself"):
 - **Cera's own** (`cera_core::preferences`): how this computer's windows behave, each a view of mail Proton keeps
   (the conversation's order, what is selected after a move, when a message opened is marked read, the bodies'
-  colours, the Reply button's default, replying in a window, asking before links; the list's density, and
+  colours, the windows' style (Follow System, Light or Dark: libadwaita's colour scheme, set before the first window
+  and at each change), the Reply button's default, replying in a window, asking before links; the list's density, and
   which hover actions show, at most three: `Density`, `cera_core::hover`, which also decides which
   buttons apply to a row, so the window only draws them), and whether the Calendar window's
   checks follow Proton (Show and Hide Calendars on Every Device, off). One file, `settings.json` in the
   app's data folder, read once per process and written whole beside itself, then renamed into place; a value that
   cannot be read (a newer Cera's, a file edited by hand) costs that setting alone. None speaks of an account, so one
   file serves them all. The rules that are not drawing are the core's and unit-tested (`AfterMove::pick`,
-  `MarkRead::delay`, `links::asks`). **Flatpak impact:** none: the file sits in the app's own data folder with the
+  `MarkRead::delay`, `links::asks`). **Flatpak impact:** none (the style is the app's own, no portal or permission;
+  so Appearance shows Style in a Flatpak too, App Icon alone left out): the file sits in the app's own data folder with the
   others (`list-views.json`, `goto.json`, `pickers.json`, `composer.json`), no permission asked.
 - **The catalog** (`cera_core::settings_rows`, Vox Nubis's of the same name): each setting a person would look for,
   with its page, group, title, meaning, keywords, whose it is and its platforms. GNOME's window names its rows by
@@ -1267,8 +1269,12 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   they send too), and Show and Hide Calendars on Every Device and Show Declined Events sit in `settings.json` with
   Cera's other settings.
 - **Calendar Settings:** a calendar's own settings (`calendar/own_settings.rs`), the web calendar's "Edit calendar" and
-  "Default event settings", written only for the person's own calendars (`CalendarInfo::settings_are_writable`; a shared
-  calendar's owner keeps them, Proton keeps a subscription's and a holiday calendar's). One lock per account
+  "Default event settings": every member's own, written through their member (`PUT calendar/v1/{id}/members/{member
+  id}`) and their settings of the calendar (`PUT calendar/v1/{id}/settings`) whatever the calendar's kind and their
+  access to its events, as `updateCalendar` writes them. Which a kind offers is the web calendar's
+  (`CalendarInfo::changeable`: all for one's own; all but the length of new events for a shared calendar or a
+  subscription; the colour and the all-day notifications for a holiday calendar), and a change to one it does not
+  offer is refused unsent (tested with the budget, `guard.rs`). One lock per account
   serialises them with the other settings; the list of calendars kept by the core is updated from the write, so a
   window reading it again asks nothing. **Flatpak impact:** none (the requests go through the SDK's session).
 - **Calendar settings in Preferences:** the calendar's `user-settings` (`CalendarSetting`: Show Week Numbers, Default

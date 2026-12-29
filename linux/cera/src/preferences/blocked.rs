@@ -14,20 +14,20 @@ use cera_core::sender_actions::Blocked;
 use cera_core::settings_rows::SettingId;
 use gtk::glib;
 
-use crate::mail_window::MailWindow;
+use super::Host;
 use crate::model::label;
 use crate::tasks;
 
 /// One group per open account, its rows filled once the store has been read. The first group is the one Go To's
 /// "Blocked Senders" finds.
-pub fn groups(mail: &MailWindow) -> Vec<adw::PreferencesGroup> {
-    let accounts = mail.opened();
+pub fn groups(host: &Host) -> Vec<adw::PreferencesGroup> {
+    let accounts = host.opened();
     let several = accounts.len() > 1;
     accounts
         .into_iter()
         .enumerate()
         .map(|(at, (account, open))| {
-            let group = group_for(mail, &open, several.then(|| label(&account)).as_deref());
+            let group = group_for(host, &open, several.then(|| label(&account)).as_deref());
             if at == 0 {
                 group.set_widget_name(SettingId::BlockedSenders.key());
             }
@@ -37,7 +37,7 @@ pub fn groups(mail: &MailWindow) -> Vec<adw::PreferencesGroup> {
 }
 
 /// One account's blocked senders, its label in the description where `named` (with several accounts on one page).
-pub fn group_for(mail: &MailWindow, open: &Arc<OpenAccount>, named: Option<&str>) -> adw::PreferencesGroup {
+pub fn group_for(host: &Host, open: &Arc<OpenAccount>, named: Option<&str>) -> adw::PreferencesGroup {
     let meaning = "Proton deletes what these addresses send, before it reaches any mailbox";
     let group = adw::PreferencesGroup::builder()
         .title("Blocked Senders")
@@ -46,13 +46,13 @@ pub fn group_for(mail: &MailWindow, open: &Arc<OpenAccount>, named: Option<&str>
             None => meaning.to_owned(),
         })
         .build();
-    fill(mail, &group, open);
+    fill(host, &group, open);
     group
 }
 
 /// Reads the account's blocked list and puts a row for each in `group`.
-fn fill(mail: &MailWindow, group: &adw::PreferencesGroup, account: &Arc<OpenAccount>) {
-    let (mail, group, account) = (mail.clone(), group.clone(), Arc::clone(account));
+fn fill(host: &Host, group: &adw::PreferencesGroup, account: &Arc<OpenAccount>) {
+    let (host, group, account) = (host.clone(), group.clone(), Arc::clone(account));
     let read = Arc::clone(&account);
     tasks::run(async move { read.blocked_senders().await }, move |listed| {
         match listed {
@@ -60,7 +60,7 @@ fn fill(mail: &MailWindow, group: &adw::PreferencesGroup, account: &Arc<OpenAcco
             Ok(listed) => {
                 let left = Rc::new(Cell::new(listed.len()));
                 for blocked in listed {
-                    group.add(&row_for(&mail, &group, &account, &blocked, &left));
+                    group.add(&row_for(&host, &group, &account, &blocked, &left));
                 }
             }
             Err(error) => {
@@ -79,7 +79,7 @@ fn none_row(group: &adw::PreferencesGroup) {
 
 /// A blocked address's row with its Unblock button; a blocked domain's row without one. `left` counts the rows still
 /// in the group, so the last one to go brings the empty row back.
-fn row_for(mail: &MailWindow, group: &adw::PreferencesGroup, account: &Arc<OpenAccount>, blocked: &Blocked, left: &Rc<Cell<usize>>) -> adw::ActionRow {
+fn row_for(host: &Host, group: &adw::PreferencesGroup, account: &Arc<OpenAccount>, blocked: &Blocked, left: &Rc<Cell<usize>>) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(glib::markup_escape_text(&blocked.title())).build();
     let Some(address) = blocked.address.clone() else {
         row.set_subtitle("Blocked at Proton's web app; lift it there");
@@ -87,11 +87,11 @@ fn row_for(mail: &MailWindow, group: &adw::PreferencesGroup, account: &Arc<OpenA
     };
     let button = gtk::Button::builder().label("Unblock").valign(gtk::Align::Center).build();
     button.add_css_class("flat");
-    let (mail, group, account, shown, left) = (mail.clone(), group.clone(), Arc::clone(account), row.downgrade(), Rc::clone(left));
+    let (host, group, account, shown, left) = (host.clone(), group.clone(), Arc::clone(account), row.downgrade(), Rc::clone(left));
     button.connect_clicked(move |button| {
         button.set_sensitive(false);
-        let (mail, group, account, shown, button, left) =
-            (mail.clone(), group.clone(), Arc::clone(&account), shown.clone(), button.clone(), Rc::clone(&left));
+        let (host, group, account, shown, button, left) =
+            (host.clone(), group.clone(), Arc::clone(&account), shown.clone(), button.clone(), Rc::clone(&left));
         let (taken, address) = (address.clone(), address.clone());
         let unblocked = Arc::clone(&account);
         tasks::run(async move { unblocked.unblock(&taken).await }, move |done| match done {
@@ -103,12 +103,12 @@ fn row_for(mail: &MailWindow, group: &adw::PreferencesGroup, account: &Arc<OpenA
                         none_row(&group);
                     }
                 }
-                super::toast(&mail, &format!("{address} unblocked"));
-                crate::triage::hear(&mail, vec![pending]);
+                super::toast(&host, &format!("{address} unblocked"));
+                host.hear(vec![pending]);
             }
             Err(error) => {
                 button.set_sensitive(true);
-                super::toast(&mail, &format!("Could not unblock {address}: {error}"));
+                super::toast(&host, &format!("Could not unblock {address}: {error}"));
             }
         });
     });

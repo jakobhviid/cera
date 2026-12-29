@@ -2187,15 +2187,115 @@ async fn a_calendars_own_settings_are_read_once_and_written_once_each() {
     account.change_calendar("first", &CalendarChange { timed_reminders: Some(reminders), ..Default::default() }).await.expect("so already");
     assert_eq!(count("PUT", "/calendar/v1/first/settings").await, 1);
 
-    // A calendar that is not the person's own is refused unsent.
-    for other in ["theirs", "feed"] {
-        let result = account.change_calendar(other, &CalendarChange { name: Some("Mine now".into()), ..Default::default() }).await;
-        assert!(result.is_err(), "{other} is read-only");
-    }
-    // And a name or colour Proton would refuse is not sent.
+    // A name or colour Proton would refuse is not sent.
     assert!(account.change_calendar("first", &CalendarChange { name: Some("   ".into()), ..Default::default() }).await.is_err());
     assert!(account.change_calendar("first", &CalendarChange { color: Some("red".into()), ..Default::default() }).await.is_err());
     assert_eq!(count("PUT", "/calendar/v1/first/members/m-first").await, 1);
+}
+
+/// A member's own settings of a calendar not their own, as the web calendar writes them (`updateCalendar`): for one
+/// shared with them, read-only access or not, or a subscription, the name, colour and description in one request to
+/// their member and the notifications in one to the calendar's settings; for a holiday calendar the colour and its
+/// notifications. What the web calendar does not offer for the kind (a shared calendar's length of new events, a
+/// holiday calendar's name) is refused unsent, and a change that is no change asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_own_settings_of_any_calendar_are_one_request_each() {
+    use cera_core::calendar::{CalendarChange, Reminder};
+    let fake = FakeProton::new().await;
+    let me = message_body_test_addresses()[0].email.clone();
+    // Permissions 96: see all event details, nothing more (the web calendar's view only).
+    let member = |calendar: &str, permissions: u32| json!({ "ID": format!("m-{calendar}"), "CalendarID": calendar, "AddressID": "a1", "Email": me,
+        "Name": "Theirs", "Color": "#273EB2", "Description": "Their plans", "Display": 0, "Flags": 1, "Permissions": permissions, "Priority": 1 });
+    let calendar = |id: &str, kind: u8, owner: &str, permissions: u32| {
+        json!({ "ID": id, "Type": kind, "CreateTime": 1, "Owner": { "Email": owner }, "Members": [member(id, permissions)] })
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Calendars": [
+            calendar("theirs", 0, "someone@proton.me", 96), calendar("feed", 1, &me, 96), calendar("days", 2, "holidays@proton.me", 96)] })))
+        .mount(fake.server())
+        .await;
+    for id in ["theirs", "feed", "days"] {
+        let mut bootstrap_answer = serde_json::to_value(bootstrap()).expect("JSON");
+        bootstrap_answer["Code"] = json!(1000);
+        let settings = json!({ "ID": "s", "CalendarID": id, "DefaultEventDuration": 30, "MakesUserBusy": 0,
+            "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }], "DefaultFullDayNotifications": [{ "Type": 1, "Trigger": "-PT15H" }] });
+        bootstrap_answer["CalendarSettings"] = settings.clone();
+        Mock::given(method("GET"))
+            .and(path(format!("/api/calendar/v1/{id}/bootstrap")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(bootstrap_answer))
+            .mount(fake.server())
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/calendar/v1/{id}/members/m-{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+            .mount(fake.server())
+            .await;
+        // Proton answers with the settings as they now stand (as the web calendar's `updateCalendarSettings` is
+        // answered); this fake's are the first ones, which no later step here reads.
+        Mock::given(method("PUT"))
+            .and(path(format!("/api/calendar/v1/{id}/settings")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarSettings": settings.clone() })))
+            .mount(fake.server())
+            .await;
+    }
+    let (_core, account) = fake.sign_in().await;
+    let count = |method: &'static str, at: String| {
+        let fake = &fake;
+        async move { fake.requests(method, &at).await.len() }
+    };
+    let members = |id: &str| count("PUT", format!("/calendar/v1/{id}/members/m-{id}"));
+    let settings = |id: &str| count("PUT", format!("/calendar/v1/{id}/settings"));
+    let listed = account.calendars().await.expect("listed");
+    assert!(listed.iter().all(|calendar| !calendar.writable), "no access to change their events");
+
+    // Shared with read-only access: the member's name, colour and description are one request, the web calendar's body.
+    let changed = account
+        .change_calendar("theirs", &CalendarChange { name: Some("Anna's".into()), color: Some("#0A77A6".into()), description: Some("Hers".into()), ..Default::default() })
+        .await
+        .expect("a member's own");
+    assert_eq!(changed.name, "Anna's");
+    assert_eq!(members("theirs").await, 1);
+    let body: Value = fake.requests("PUT", "/calendar/v1/theirs/members/m-theirs").await[0].body_json().expect("JSON");
+    assert_eq!(body, json!({ "Display": 0, "Color": "#0A77A6", "Description": "Hers", "Name": "Anna's" }), "Display kept as it was");
+    // Its notifications are one request to its settings; the length of new events is the owner's, refused unsent.
+    let soon = vec![Reminder { minutes_before: 30, by_email: false }];
+    account.change_calendar("theirs", &CalendarChange { timed_reminders: Some(soon.clone()), ..Default::default() }).await.expect("notifications");
+    assert_eq!(settings("theirs").await, 1);
+    let body: Value = fake.requests("PUT", "/calendar/v1/theirs/settings").await[0].body_json().expect("JSON");
+    assert_eq!(body, json!({ "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT30M" }] }));
+    assert!(account.change_calendar("theirs", &CalendarChange { event_minutes: Some(60), ..Default::default() }).await.is_err());
+    assert_eq!(settings("theirs").await, 1, "the length is not sent");
+    // The same values again are no change.
+    account
+        .change_calendar("theirs", &CalendarChange { name: Some("Anna's".into()), color: Some("#0a77a6".into()), description: Some("Hers".into()), ..Default::default() })
+        .await
+        .expect("the same");
+    assert_eq!(members("theirs").await, 1);
+
+    // A subscription: its name is the member's own too.
+    account.change_calendar("feed", &CalendarChange { name: Some("Football".into()), ..Default::default() }).await.expect("a subscription's name");
+    assert_eq!(members("feed").await, 1);
+
+    // A holiday calendar: its colour and its notifications, never its name or its timed notifications.
+    assert!(account.change_calendar("days", &CalendarChange { name: Some("Days off".into()), ..Default::default() }).await.is_err());
+    assert!(account.change_calendar("days", &CalendarChange { timed_reminders: Some(soon), ..Default::default() }).await.is_err());
+    assert_eq!(members("days").await + settings("days").await, 0, "refused unsent");
+    // The dialog sends the name it shows, unchanged, with the colour.
+    account
+        .change_calendar("days", &CalendarChange { name: Some("Theirs".into()), color: Some("#DB3251".into()), ..Default::default() })
+        .await
+        .expect("a holiday calendar's colour");
+    assert_eq!(members("days").await, 1);
+    let all_day = vec![Reminder { minutes_before: 900, by_email: false }, Reminder { minutes_before: 900, by_email: true }];
+    account.change_calendar("days", &CalendarChange { all_day_reminders: Some(all_day), ..Default::default() }).await.expect("its notifications");
+    assert_eq!(settings("days").await, 1);
+
+    // Each calendar's details were read once, for the change that needed them.
+    for id in ["theirs", "days"] {
+        assert_eq!(count("GET", format!("/calendar/v1/{id}/bootstrap")).await, 1, "{id}");
+    }
+    assert_eq!(count("GET", "/calendar/v1/feed/bootstrap".to_owned()).await, 0, "a name alone reads no details");
 }
 
 /// The Contacts window follows the store: listing, grouping, searching, the groups with their members and the pictures

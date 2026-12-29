@@ -19,7 +19,7 @@ use cera_core::signatures::{AddressSignature, to_html};
 use gtk::{gio, glib};
 
 use super::open_window;
-use crate::mail_window::MailWindow;
+use super::Host as MailWindow;
 use crate::model::{label, shown_name};
 use crate::{account_names, tasks};
 
@@ -58,7 +58,7 @@ pub(super) fn page(mail: &MailWindow) -> adw::PreferencesPage {
         if let Some(open) = open_window() {
             open.close();
         }
-        let _ = WidgetExt::activate_action(window.window(), "win.add-account", None);
+        window.add_account();
         window.present();
     });
     group.add(&add);

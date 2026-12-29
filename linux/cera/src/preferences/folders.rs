@@ -15,7 +15,7 @@ use cera_core::places::{Kind, Place, Places, name_problem, palette};
 use gtk::glib;
 
 use super::rules::{Rules, push, save_button};
-use crate::{place_menus, tasks, triage};
+use crate::{place_menus, tasks};
 
 /// What the page holds: the account's places as last read, and the rows shown for them.
 struct Page {
@@ -247,7 +247,7 @@ fn editor(page: &Rc<Page>, kind: Kind, place: Option<&Place>) {
                 button.set_sensitive(true);
                 match result {
                     Ok(pending) => {
-                        triage::hear(&here.rules.mail, pending.into_iter().collect());
+                        here.rules.mail.hear(pending.into_iter().collect());
                         here.rules.dialog.pop_subpage();
                         reread(&here);
                     }
@@ -274,7 +274,7 @@ fn ask_delete(page: &Rc<Page>, place: &Place) {
             let (held, here) = (Arc::clone(&again.rules.open), Rc::clone(&again));
             tasks::run(async move { held.delete_place(id).await }, move |result| match result {
                 Ok(pending) => {
-                    triage::hear(&here.rules.mail, vec![pending]);
+                    here.rules.mail.hear(vec![pending]);
                     here.rules.dialog.pop_subpage();
                     reread(&here);
                 }

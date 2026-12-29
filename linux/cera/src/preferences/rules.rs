@@ -23,14 +23,14 @@ use cera_core::signatures::{plain_text, to_html};
 use gtk::{gio, glib};
 use jiff::civil;
 
-use crate::mail_window::MailWindow;
+use super::Host;
 use crate::tasks;
 
 /// Where the account's rules pages open: over its page in `dialog`.
 #[derive(Clone)]
 pub(super) struct Rules {
     pub dialog: adw::PreferencesDialog,
-    pub mail: MailWindow,
+    pub mail: Host,
     pub open: Arc<OpenAccount>,
 }
 

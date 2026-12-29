@@ -119,7 +119,8 @@ maintainer.
   the platform's frame. On GNOME it names the icons of all three launchers at once, Mail's, Calendar's and Contacts',
   each in its own drawing of the look (maintainer, 2026-12-28), so the dash, the overview and the app grid show them,
   and the windows (each its launcher's), About and the sign-in page show them too; the Flatpak hides it, with the
-  Appearance page, and shows Ivory, since a sandbox cannot change its exported entry (ARCHITECTURE.md, "Linux"). On
+  Appearance page showing Style alone, and shows Ivory, since a sandbox cannot change its exported entry
+  (ARCHITECTURE.md, "Linux"). On
   the Mac it is the icon in the Dock and the app switcher while Cera runs. **Built on GNOME (2026-12-29):**
   Preferences, Appearance, App Icon holds **App Icon in the Light Style** and **App Icon in the Dark Style**, each
   Ivory, Ink or Red, drawn beside its name in the wax and frame chosen and the one chosen drawn before the row for
@@ -1718,11 +1719,16 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   twenty, the calendar's own marked), Length of New Events (30, 60, 90 or 120 minutes, as Proton's apps offer) and
   the notifications a new timed event and a new all-day event start with (each by notification or email, as the
   event form's). Save (Ctrl+S, Ctrl+Return) writes only what differs, the web calendar's requests (the member's name,
-  colour and description in one, the calendar's length and notifications in another); Cancel or Escape changes
-  nothing. Writable only for the person's own calendars. For one shared with them, a subscription or one of Proton's
-  holiday calendars the same dialog opens read-only under a banner that says why (the owner keeps a shared
-  calendar's settings; Proton fetches and keeps a subscription's and a holiday calendar's), with the kind, the
-  owner and, for a shared one, what the person may do with it.
+  colour and description in one, the length and notifications in another); Cancel or Escape changes nothing. **Every
+  member keeps these for themselves (maintainer, 2026-12-29),** read-only access to the events or not, so each kind
+  offers what Proton's web calendar offers for it: the person's own calendar all of them; one **shared with them** or
+  a **subscription** its name, description, colour and both notifications, not the length of new events (the web
+  calendar's `getShowDuration`: an owned calendar's only); a **holiday calendar** its colour and its notifications
+  (all-day, so titled just Notifications), its name and description shown dimmed, as Proton names them. A calendar
+  not the person's own also shows This Calendar: a line on whose it is ("This calendar was shared with you by Anna.
+  Its name, colour, description and notifications here are yours alone."), the kind, the owner and, for a shared
+  one, what the person may do with its events. "Show others when I'm busy" (`MakesUserBusy`), which the web calendar
+  offers only on a plan with busy slots, waits for Cera to read the plan's entitlements.
 - **Share…,** in Proton's words: **People** (Proton users, each "See all event details" or "Edit", Remove, Invite)
   and **Links** (Full view or Limited view, Copy Link, Delete Link). **Built on GNOME (2026-12-28):** an `AdwDialog`
   from a calendar row's menu, for a calendar of the person's own, with the web calendar's two sections. "Share with
@@ -2320,7 +2326,7 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   once a minute at most), **in a Flatpak only** (below); the desktop file's actions (New Message, New Event, New Contact, Mail, Calendar,
   Contacts); launching again raises the last window; the first close says once "Cera is still running" with Quit;
   Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, General, beside Run in
-  Background (the table below puts both there; Appearance has only the app icon).
+  Background (the table below puts both there; Appearance holds Style and the app icon).
   - **Built on GNOME:** the StatusNotifierItem and its menu (`cera_linux::tray`, `cera_core::tray`), Run in Background
     (on by default: the application holds itself, so closing the last window leaves Cera running; off, closing it
     quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in
@@ -2344,8 +2350,8 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
     Background Apps with its status line. **Flatpak impact:** no `--talk-name` (the portal is reachable from the
     sandbox); the command it runs is `cera --background`.
   - **The top bar icon's choices** (built 2026-12-27), in Preferences, General, Top Bar with Show in Top Bar, which is
-    where the Tray rows have always been, not on Appearance (maintainer's brief, 2026-12-27; Appearance keeps App Icon
-    alone): **Unread Count** (Inbox Only, the default; All Unread; None) chooses which unread mail the icon's dot and
+    where the Tray rows have always been, not on Appearance (maintainer's brief, 2026-12-27; Appearance keeps Style
+    and App Icon): **Unread Count** (Inbox Only, the default; All Unread; None) chooses which unread mail the icon's dot and
     the count in its status line follow: the Inbox's, all mail's (Proton's All Mail, which leaves out Spam and Trash,
     never fewer than the Inbox's), or none, so the icon shows only the sign-in and offline states; the menu's own
     "Inbox: 12 Unread" line always says the Inbox's, since it names the Inbox. **Colour Icon** (off) shows Mail's Ivory
@@ -2657,19 +2663,19 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | General | Open at Login · Run in Background (GNOME) / Keep Running in the Background (Mac: the core process with every app quit) · Show in Top Bar or Menu Bar · Unread count (Inbox Only, All Unread, None) · the window to open at launch · Get Beta Versions (the Mac's, with Sparkle) |
 | Accounts | Per account: display name, address, plan and storage, its label and optional tint, addresses with the default and each one's signature, Auto-Reply (Proton's; a notice in Mail while on), Filters (Proton's; made with the web app's builder or written in Sieve), Folders and Labels (Proton's), Blocked Senders, Calendars and Contacts for Other Apps (Cera's, off: the server's URL, the username and password, New Password…), Security (opens Proton's page), Sign Out… · Contacts from the System (per address book: off, or synced into one account) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
-| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 2 Seconds, Manually) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
+| Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Use Dark Backgrounds for Messages |
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
 | Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
-| Appearance | App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
+| Appearance | Style (Follow System, Light, Dark; maintainer, 2026-12-29) · App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
 | Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |
 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
 switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
 - **On GNOME:** a window with a sidebar of pages (Vox Nubis, Verso): Accounts, General, Mail, Calendar,
-  Notifications, Privacy and Security, Appearance (app icon), Shortcuts Outside Cera ("Go To from anywhere"), AI
+  Notifications, Privacy and Security, Appearance (Style and App Icon), Shortcuts Outside Cera ("Go To from anywhere"), AI
   Agents; Ctrl+,. An account's
   signature and a filter edit in `AdwPreferencesDialog`s.
 - **On the Mac:** the `Settings` scene, in each of the three apps over the same settings, each setting's title and
@@ -2678,7 +2684,14 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   tabs as first drawn (General, Accounts, Notifications, Reading, Composing, Filters, Calendar, Privacy, AI Agents,
   Filters as Mail's Rules pane), or, recommended, GNOME's pages by name.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
-  when asked for again, transient for Mail where Mail shows (opened from Go To from anywhere or the top bar with Mail closed, a window of its own); Escape closes it. Its sidebar shows the pages that hold something built,
+  when asked for again; Escape closes it. **It comes up over the window it was asked from, at that window's page,
+  never raising another (maintainer, 2026-12-29):** from Calendar over Calendar at Calendar's page, from Mail over
+  Mail at Mail's, from Contacts over Contacts at Accounts (the page nearest it, which holds Contacts from the System,
+  while Contacts has no page of its own); a setting found by Go To at its own row. One already open comes to the
+  front over the window asking, on the page it shows. Asked from outside the windows (the top bar's menu, Go To from
+  anywhere, a notification) it is a window of its own at its first page. It is built on the accounts the core has
+  open, not on the Mail window, so no Mail window shows for it; only Add Account… and Sign In Again…, which are done
+  in the Mail window, bring Mail up. Its sidebar shows the pages that hold something built,
   so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name and its
   own picture, its own contact's, else initials (The Contacts window, "The person's own picture"), one that must sign
   in again marked so, and Add Account…; an account opens its own page, "Accounts, built on GNOME
@@ -2699,8 +2712,13 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   "Notifications" above says (built 2026-12-27), with **Window at Launch** (Launch, first on the page: Mail, the
   default, Calendar or Contacts, the window a plain start opens when no window was open at quit; the windows open at
   quit open again first ("The three windows"); a start at login opens none, and starting Cera again raises the
-  window last used; Cera's own); **Appearance** holds App Icon ("The icon", built
-  2026-12-28; the page is left out of a Flatpak, where all of it would be hidden); **AI Agents** (built 2026-12-28)
+  window last used; Cera's own); **Appearance** holds **Style** and App Icon ("The icon", built 2026-12-28; App
+  Icon is left out of a Flatpak, which shows Style alone). **Style** (built 2026-12-29, maintainer, 2026-12-29) is
+  Follow System, Light or Dark, three small pictures of a window side by side with their names under them, as GNOME's
+  Settings and apps (Text Editor's style switcher) offer it: Follow System is a light window with its lower right half
+  dark, the one chosen outlined in the accent colour. A choice applies to every window at once, with no Apply, and a
+  start takes it before its first window shows (libadwaita's colour scheme). A message's Standard background follows
+  the style shown, as it follows the desktop's. Cera's own, kept on this computer; **AI Agents** (built 2026-12-28)
   holds, in Access, Allow AI Agents (Cera's own, off until switched on), under a line saying what an agent may do
   there (read the chosen accounts' mail, calendars and contacts as Cera holds them, and look at Cera's windows;
   nothing sent, moved, deleted or changed; nothing listening on the network). Turned on, Cera serves agents at once

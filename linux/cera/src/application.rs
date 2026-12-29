@@ -174,7 +174,7 @@ fn in_mail_now(then: impl FnOnce(&MailWindow) + 'static) {
 }
 
 /// Runs `then` with the Mail window once it shows an account, for a row that `needs` it (`cera_core::one_list::needs`):
-/// shown and raised only where the row is done in it (`Needs::Mail`); for a composer, a viewer or Preferences it is
+/// shown and raised only where the row is done in it (`Needs::Mail`); for a composer or a viewer it is
 /// left as it was, made hidden if it was not open, so only what the row needs comes forward (DESIGN.md, "Go To from
 /// anywhere"). With Run in Background off a hidden window would keep Cera running unseen, so it shows, as at a start.
 pub fn with_mail_for(needs: cera_core::one_list::Needs, then: impl FnOnce(&MailWindow) + 'static) {
@@ -193,6 +193,52 @@ pub fn with_mail_for(needs: cera_core::one_list::Needs, then: impl FnOnce(&MailW
             }
         });
     });
+}
+
+/// Runs `then` with the model of the accounts: at once once the core is open, else when it is, the core opened first
+/// if nothing has opened it (the Mail window made for it hidden where Cera runs in the background, as a Calendar
+/// window asked for first opens it). For what needs the accounts but no window of its own kind (Preferences).
+pub fn with_model(then: impl FnOnce(Rc<Model>) + 'static) {
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+    let known = held.model.borrow().clone();
+    if let Some(model) = known {
+        return then(model);
+    }
+    let none = held.mail.borrow().is_none();
+    if none {
+        open_core(&app, &held);
+    }
+    when_open(&held, Opens::Mail, false, move |held| {
+        let known = held.model.borrow().clone();
+        if let Some(model) = known {
+            then(model);
+        }
+    });
+}
+
+/// The window Preferences is asked from, and its page (DESIGN.md, "Settings and Preferences"): the Calendar window
+/// and Calendar's page; the Contacts window and Accounts, the page nearest it while Contacts has none of its own; a
+/// Mail window and Mail's page. Asked from outside the windows (the top bar's menu, Go To from anywhere, a
+/// notification), none: Preferences is a window of its own at its first page.
+pub fn asked_from() -> crate::preferences::Asked {
+    use cera_core::settings_rows::Page;
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else {
+        return crate::preferences::Asked::default();
+    };
+    let Some(active) = app.active_window().filter(|window| window.is_visible() && window.is_active()) else {
+        return crate::preferences::Asked::default();
+    };
+    let is = |window: &adw::ApplicationWindow| window.upcast_ref::<gtk::Window>() == &active;
+    let page = if held.calendar.borrow().as_ref().is_some_and(|calendar| is(calendar.window())) {
+        Page::Calendar
+    } else if held.contacts.borrow().as_ref().is_some_and(|contacts| is(contacts.window())) {
+        Page::Accounts
+    } else if held.mail.borrow().iter().chain(held.viewers.borrow().iter()).any(|mail| is(mail.window())) {
+        Page::Mail
+    } else {
+        return crate::preferences::Asked::default();
+    };
+    crate::preferences::Asked { over: Some(active), page: Some(page) }
 }
 
 /// **Go To from anywhere** (the desktop's key, `cera --go-to`): with one of Cera's windows in front, that window's own
@@ -423,6 +469,8 @@ pub fn run() -> glib::ExitCode {
         // The calendars' timers keep Proton's interval while one of Cera's windows is open, five minutes with none.
         crate::calendar::follow_windows(app);
         style();
+        // Follow System, Light or Dark (Preferences, Appearance), before the first window shows.
+        crate::preferences::apply_style(crate::settings::get().style);
         icons_from_checkout();
         crate::icons::install();
         cera_core::settings_rows::set_sandboxed(cera_linux::portal::sandboxed());
@@ -617,20 +665,9 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
             crate::refresh::run(&model, said_in_active(app, &held));
         }
     });
-    // Preferences alone, the Mail window left as it was; with no account open it still opens, for Add Account….
-    plain(app, "preferences", {
-        let held = Rc::clone(held);
-        move |app| {
-            if held.mail.borrow().is_none() {
-                present_mail_with(app, &held, !crate::settings::get().run_in_background);
-            }
-            when_open(&held, Opens::Mail, false, |held| {
-                if let Some(mail) = held.mail.borrow().as_ref() {
-                    let _ = WidgetExt::activate_action(mail.window(), "win.preferences", None);
-                }
-            });
-        }
-    });
+    // Preferences over the window it was asked from, at its page, every other window left as it was; with no account
+    // open it still opens, for Add Account….
+    plain(app, "preferences", |_| crate::preferences::show_here());
     plain(app, "inbox", {
         let held = Rc::clone(held);
         move |app| {
@@ -995,6 +1032,11 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
    (DESIGN.md, \"The conversation\"). */
 .cera-message { transition: box-shadow 900ms ease-out; }
 .cera-message.cera-arrived { box-shadow: 0 0 0 2px @accent_color; }
+/* Preferences, Appearance, Style: the style chosen is outlined in the accent colour, as GNOME's Settings marks it. */
+.cera-style-choice { padding: 6px; }
+.cera-style-choice:checked { background: none; }
+.cera-style-choice .cera-style-preview { border-radius: 8px; }
+.cera-style-choice:checked .cera-style-preview { outline: 3px solid @accent_color; outline-offset: 2px; }
 /* The keyboard's place in an area that is no list row or button (DESIGN.md, \"Moving between the areas\"): the head of the
    message being read, and the contact's card, carry GTK's own focus ring, drawn inside their edge. */
 .cera-focus-ring:focus-visible { outline: 2px solid @accent_color; outline-offset: -2px; -gtk-outline-radius: 12px; }

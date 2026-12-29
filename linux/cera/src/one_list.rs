@@ -438,7 +438,7 @@ pub fn picked(here: Here, row: &Row, typed: &str, learned: &Rc<Learned>) -> Pick
         // Preferences alone (`cera_core::one_list::needs`), the Mail window left as it was.
         "set" => {
             if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
-                crate::application::with_mail_for(one_list::needs(here, &row.id), move |mail| crate::preferences::show_row(mail, id));
+                crate::preferences::show_row(id);
             }
             Picked::Done
         }

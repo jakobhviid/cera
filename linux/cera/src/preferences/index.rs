@@ -16,7 +16,7 @@ use cera_core::settings_rows::{MESSAGE_CONTENT, SettingId, SettingRow, per_accou
 use gtk::glib;
 
 use super::{Accounts, searchable, toast};
-use crate::mail_window::MailWindow;
+use super::Host;
 use crate::tasks;
 
 /// How often the rows read the account's progress from its store while the window shows them.
@@ -24,7 +24,7 @@ const READ_EVERY: Duration = Duration::from_secs(2);
 
 /// The group: one switch with one account, an expander with a switch per account with two or more, its second line
 /// saying each account's ("On for every account", "On for Work, off for Private"), as Proton's settings' rows say.
-pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesGroup> {
+pub fn group(host: &Host, accounts: &Accounts) -> Option<adw::PreferencesGroup> {
     if accounts.is_empty() {
         return None;
     }
@@ -32,7 +32,7 @@ pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesG
     let meaning = SettingRow::of(SettingId::SearchContent).meaning;
     match accounts.as_slice() {
         [_] => {
-            let (switch, status) = account_rows(mail, accounts, 0, None);
+            let (switch, status) = account_rows(host, accounts, 0, None);
             searchable(switch.clone(), SettingId::SearchContent);
             switch.set_subtitle(&format!("{meaning}."));
             group.add(&switch);
@@ -64,7 +64,7 @@ pub fn group(mail: &MailWindow, accounts: &Accounts) -> Option<adw::PreferencesG
                 })
             };
             for at in 0..accounts.len() {
-                let (switch, status) = account_rows(mail, accounts, at, Some(Rc::clone(&told)));
+                let (switch, status) = account_rows(host, accounts, at, Some(Rc::clone(&told)));
                 switch.set_title(&glib::markup_escape_text(&accounts[at].label));
                 switch.set_subtitle("");
                 expander.add_row(&switch);
@@ -81,7 +81,7 @@ type Told = Rc<dyn Fn(usize, bool)>;
 
 /// One account's switch and the row under it that says how far its index is, kept current while shown; `told` hears
 /// the switch each time it is read.
-fn account_rows(mail: &MailWindow, accounts: &Accounts, at: usize, told: Option<Told>) -> (adw::SwitchRow, adw::ActionRow) {
+fn account_rows(host: &Host, accounts: &Accounts, at: usize, told: Option<Told>) -> (adw::SwitchRow, adw::ActionRow) {
     let switch = adw::SwitchRow::builder().title(SettingRow::of(SettingId::SearchContent).title).build();
     let status = adw::ActionRow::builder().visible(false).build();
     let pause = gtk::Button::builder().label("Pause").valign(gtk::Align::Center).build();
@@ -102,15 +102,15 @@ fn account_rows(mail: &MailWindow, accounts: &Accounts, at: usize, told: Option<
         });
     }
     {
-        let (rows, account, mail) = (Rc::clone(&rows), Arc::clone(&account), mail.clone());
+        let (rows, account, host) = (Rc::clone(&rows), Arc::clone(&account), host.clone());
         switch.connect_active_notify(move |switch| {
             if rows.quiet.get() {
                 return;
             }
             if switch.is_active() {
-                change(&rows, &account, &mail, true);
+                change(&rows, &account, &host, true);
             } else {
-                confirm_off(switch, &rows, &account, &mail);
+                confirm_off(switch, &rows, &account, &host);
             }
         });
     }
@@ -193,21 +193,21 @@ fn words(state: &ContentState) -> (String, String) {
 }
 
 /// Turns the account's content search on or off, then draws what its store says.
-fn change(rows: &Rc<Rows>, account: &Arc<OpenAccount>, mail: &MailWindow, on: bool) {
+fn change(rows: &Rc<Rows>, account: &Arc<OpenAccount>, host: &Host, on: bool) {
     let open = Arc::clone(account);
-    let (rows, account, mail) = (Rc::clone(rows), Arc::clone(account), mail.clone());
+    let (rows, account, host) = (Rc::clone(rows), Arc::clone(account), host.clone());
     tasks::run(async move { open.set_content_search(on).await }, move |done| {
         if let Err(error) = done {
-            toast(&mail, &format!("Search Message Content could not be changed: {error}"));
+            toast(&host, &format!("Search Message Content could not be changed: {error}"));
         } else if !on {
-            toast(&mail, "The index of your messages was deleted");
+            toast(&host, "The index of your messages was deleted");
         }
         read(&rows, &account);
     });
 }
 
 /// Off deletes the index: asked first, with no default button; Cancel puts the switch back.
-fn confirm_off(switch: &adw::SwitchRow, rows: &Rc<Rows>, account: &Arc<OpenAccount>, mail: &MailWindow) {
+fn confirm_off(switch: &adw::SwitchRow, rows: &Rc<Rows>, account: &Arc<OpenAccount>, host: &Host) {
     let dialog = adw::AlertDialog::new(
         Some("Delete the Index?"),
         Some("Searching message content stops, and the index of your messages is deleted from this computer. Turned on again, the messages are downloaded again."),
@@ -215,10 +215,10 @@ fn confirm_off(switch: &adw::SwitchRow, rows: &Rc<Rows>, account: &Arc<OpenAccou
     dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete Index")]);
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     dialog.set_close_response("cancel");
-    let (rows, account, mail) = (Rc::clone(rows), Arc::clone(account), mail.clone());
+    let (rows, account, host) = (Rc::clone(rows), Arc::clone(account), host.clone());
     dialog.connect_response(None, move |_, response| {
         if response == "delete" {
-            change(&rows, &account, &mail, false);
+            change(&rows, &account, &host, false);
         } else {
             read(&rows, &account);
         }

@@ -1,13 +1,15 @@
 //! A calendar's own settings, as the web calendar's "Edit calendar" and "Default event settings" write them
 //! (WebClients `packages/calendar/calendar.ts` `updateCalendar`, `calendar-settings/calendarModal/personalCalendarModal/
-//! calendarModalState.ts`, `calendar-settings/settings/CalendarEventDefaultsSection.tsx`, `packages/shared/lib/api/
-//! calendars.ts`): the name, colour and description are the person's member of the calendar's
-//! (`PUT calendar/v1/{id}/members/{member id}`); the default event length and default reminders are the calendar's
-//! (`PUT calendar/v1/{id}/settings`), read from its bootstrap (`CalendarSettings`), which the SDK's type drops.
+//! PersonalCalendarModal.tsx` and `calendarModalState.ts`, `calendarModal/holidaysCalendarModal/
+//! HolidaysCalendarModalWithDirectory.tsx`, `packages/shared/lib/api/calendars.ts`): the name, colour and description
+//! are the person's member of the calendar's (`PUT calendar/v1/{id}/members/{member id}`); the default event length
+//! and default reminders are the member's settings of the calendar (`PUT calendar/v1/{id}/settings`), read from its
+//! bootstrap (`CalendarSettings`), which the SDK's type drops.
 //!
-//! Only the person's own calendars are written (DESIGN.md, "Get Info / Calendar Settings"). A change asks Proton for
-//! the member's data when it differs and for the settings when they differ, so one request each and none for a change
-//! that is no change. The details are read once and kept as the list of calendars is.
+//! Every member keeps these for themselves, whatever the calendar's kind and whatever their access to its events,
+//! and changes what the web calendar offers them for that kind ([`Changeable`]). A change asks Proton for the member's
+//! data when it differs and for the settings when they differ, so one request each and none for a change that is no
+//! change. The details are read once and kept as the list of calendars is.
 
 use std::time::Instant;
 
@@ -85,24 +87,59 @@ fn refused(message: &str) -> MailError {
     MailError::Proton(Problem::Refused { code: 2000, message: message.to_owned() })
 }
 
+/// Which of a calendar's own settings the person may change, as the web calendar offers them for its kind: the whole
+/// "Edit calendar" for one of their own (`CALENDAR_MODAL_TYPE.COMPLETE`); for one shared with them or a subscription,
+/// all but the length of new events (`getShowDuration`: only an owned personal calendar's, `CALENDAR_MODAL_TYPE.SHARED`
+/// for a shared one, read-only access or not); for a holiday calendar, its colour and the reminders of its days
+/// (`HolidaysCalendarModalWithDirectory`, whose name and description are Proton's).
+///
+/// "Show others when I'm busy" (`MakesUserBusy`) is offered by the web calendar only on a plan with busy slots, which
+/// Cera does not read, so it is not among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Changeable {
+    pub name: bool,
+    pub description: bool,
+    pub color: bool,
+    pub event_length: bool,
+    pub timed_reminders: bool,
+    pub all_day_reminders: bool,
+}
+
+impl Changeable {
+    /// Whether any of the calendar's default event settings may change, so its details are worth reading.
+    pub fn any_defaults(&self) -> bool {
+        self.event_length || self.timed_reminders || self.all_day_reminders
+    }
+}
+
 impl CalendarInfo {
-    /// Whether the person may change this calendar's settings: only a calendar of their own (DESIGN.md, "Get Info /
-    /// Calendar Settings").
-    pub fn settings_are_writable(&self) -> bool {
-        self.kind == CalendarKind::Mine
+    /// Which of this calendar's settings the person may change, by its kind ([`Changeable`]).
+    pub fn changeable(&self) -> Changeable {
+        let all_but_length =
+            Changeable { name: true, description: true, color: true, event_length: false, timed_reminders: true, all_day_reminders: true };
+        match self.kind {
+            CalendarKind::Mine => Changeable { event_length: true, ..all_but_length },
+            CalendarKind::Shared | CalendarKind::Subscribed => all_but_length,
+            CalendarKind::Holidays => {
+                Changeable { name: false, description: false, color: true, event_length: false, timed_reminders: false, all_day_reminders: true }
+            }
+        }
     }
 
-    /// Why the settings of a calendar the person may not change are read-only, in words for the person.
-    pub fn settings_are_read_only_because(&self) -> Option<String> {
+    /// What the person should know about whose settings these are, in words for the person: none for a calendar of
+    /// their own.
+    pub fn settings_note(&self) -> Option<String> {
         match self.kind {
             CalendarKind::Mine => None,
             CalendarKind::Shared => Some(if self.owner.is_empty() {
-                "This calendar was shared with you. Its owner keeps its settings.".to_owned()
+                "This calendar was shared with you. Its name, colour, description and notifications here are yours alone.".to_owned()
             } else {
-                format!("This calendar was shared with you by {}. Its owner keeps its settings.", self.owner)
+                format!("This calendar was shared with you by {}. Its name, colour, description and notifications here are yours alone.", self.owner)
             }),
-            CalendarKind::Subscribed => Some("This calendar is a subscription: Proton fetches it from its address and keeps its settings.".to_owned()),
-            CalendarKind::Holidays => Some("This is one of Proton's holiday calendars: Proton keeps its settings.".to_owned()),
+            CalendarKind::Subscribed => {
+                Some("Proton fetches this calendar's events from its address. Its name, colour, description and notifications here are yours.".to_owned())
+            }
+            CalendarKind::Holidays => Some("Proton names its holiday calendars. Their colour and notifications are yours.".to_owned()),
         }
     }
 }
@@ -133,18 +170,16 @@ impl OpenAccount {
         Ok(details)
     }
 
-    /// Changes the settings of the calendar `calendar_id`, one of the person's own, as the web calendar does: the
-    /// member's name, colour and description in one request when any differs, the calendar's default length and
-    /// reminders in one when any differs, and nothing for a change that is no change. Gives the calendar as it now
-    /// stands. A calendar that is not the person's own is refused unsent.
+    /// Changes the person's own settings of the calendar `calendar_id`, of any kind, as the web calendar does: the
+    /// member's name, colour and description in one request when any differs, the default length and reminders in one
+    /// when any differs, and nothing for a change that is no change. Gives the calendar as it now stands. A change to a
+    /// setting the calendar's kind does not offer ([`CalendarInfo::changeable`]) is refused unsent.
     pub async fn change_calendar(&self, calendar_id: &str, change: &CalendarChange) -> Result<CalendarInfo, MailError> {
         let calendars = self.calendars().await?;
         let Some(calendar) = calendars.iter().find(|calendar| calendar.id == calendar_id) else {
             return Err(refused("The calendar does not exist"));
         };
-        if !calendar.settings_are_writable() {
-            return Err(MailError::Unsupported("changing the settings of a calendar that is not the person's own"));
-        }
+        let may = calendar.changeable();
         if calendar.member_id.is_empty() {
             return Err(MailError::Unsupported("changing a calendar Proton lists with no membership"));
         }
@@ -167,8 +202,14 @@ impl OpenAccount {
             return Err(MailError::Unsupported("an event length Proton's apps do not offer"));
         }
 
+        let (new_name, new_description, new_color) =
+            (name != calendar.name, description != calendar.description, !color.eq_ignore_ascii_case(&calendar.color));
+        if (new_name && !may.name) || (new_description && !may.description) || (new_color && !may.color) {
+            return Err(MailError::Unsupported("changing a setting Proton keeps for this kind of calendar"));
+        }
+
         let _one_at_a_time = self.settings_lock().lock().await;
-        let member_changed = name != calendar.name || description != calendar.description || !color.eq_ignore_ascii_case(&calendar.color);
+        let member_changed = new_name || new_description || new_color;
         // The calendar's own defaults are read (once) only when a change to them is asked for.
         let mut settings = serde_json::Map::new();
         if change.event_minutes.is_some() || change.timed_reminders.is_some() || change.all_day_reminders.is_some() {
@@ -182,6 +223,14 @@ impl OpenAccount {
             if let Some(reminders) = change.all_day_reminders.clone().map(tidy).filter(|reminders| *reminders != now.all_day_reminders) {
                 settings.insert("DefaultFullDayNotifications".to_owned(), reminders_json(&reminders));
             }
+        }
+        let offered = |setting: &str| match setting {
+            "DefaultEventDuration" => may.event_length,
+            "DefaultPartDayNotifications" => may.timed_reminders,
+            _ => may.all_day_reminders,
+        };
+        if settings.keys().any(|setting| !offered(setting)) {
+            return Err(MailError::Unsupported("changing a setting Proton keeps for this kind of calendar"));
         }
         if member_changed {
             let request = HttpReq::new(Method::PUT, format!("/calendar/v1/{calendar_id}/members/{}", calendar.member_id))

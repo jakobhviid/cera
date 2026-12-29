@@ -1,9 +1,12 @@
 //! Calendar Settings… (DESIGN.md, "Get Info / Calendar Settings"): a calendar's name, colour and description, the
 //! length and the notifications its new events get. An `AdwDialog` GNOME Calendar's way, opened from the calendar row's
-//! menu and from Go To's "Calendar Settings for …". Writable only for the person's own calendars; for one shared with
-//! them, a subscription or a holiday calendar it shows the same and says why it cannot be changed, and who owns it
-//! and what the person may do with it. Save (Ctrl+S, Ctrl+Return) writes through the core, which asks Proton only for
-//! what differs (`OpenAccount::change_calendar`); Cancel or Escape changes nothing.
+//! menu and from Go To's "Calendar Settings for …". Every member keeps these settings for themselves, so each kind of
+//! calendar offers what Proton's web calendar offers for it (`CalendarInfo::changeable`): all of them for the person's
+//! own; all but the length of new events for one shared with them (read-only access or not) or a subscription; the
+//! colour and the all-day notifications for a holiday calendar, whose name and description are shown but Proton's.
+//! A calendar not the person's own also says whose it is and what the person may do with it. Save (Ctrl+S,
+//! Ctrl+Return) writes through the core, which asks Proton only for what differs (`OpenAccount::change_calendar`);
+//! Cancel or Escape changes nothing.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,7 +23,7 @@ use crate::tasks;
 
 /// Opens the settings of the calendar `calendar_id` of account `user_id`: its defaults read first (one request, kept
 /// a few minutes by the core), so the dialog opens whole; a calendar that is not the person's own opens without them
-/// if Proton does not give them.
+/// if Proton does not give them, its name and colour still the person's to change.
 pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
     let Some(open) = edit::account(window, user_id) else { return };
     let Some(calendar) = window
@@ -35,7 +38,7 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
     let (id, listed) = (calendar.id.clone(), calendar);
     tasks::run(async move { open.calendar_details(&id).await }, move |read| match read {
         Ok(details) => build(&window, &user, &listed, Some(details)),
-        Err(_) if !listed.settings_are_writable() => build(&window, &user, &listed, None),
+        Err(_) if listed.kind != CalendarKind::Mine => build(&window, &user, &listed, None),
         Err(problem) => window.toast(&format!("The settings of “{}” could not be read: {problem}", listed.name)),
     });
 }
@@ -118,25 +121,24 @@ fn access(calendar: &CalendarInfo) -> &'static str {
 }
 
 fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, details: Option<CalendarDetails>) {
-    let writable = calendar.settings_are_writable();
+    let may = calendar.changeable();
     let page = adw::PreferencesPage::new();
 
     let own = adw::PreferencesGroup::new();
-    let name = adw::EntryRow::builder().title("Name").text(&calendar.name).build();
-    let description = adw::EntryRow::builder().title("Description").text(&calendar.description).build();
+    let name = adw::EntryRow::builder().title("Name").text(&calendar.name).sensitive(may.name).build();
+    let description = adw::EntryRow::builder().title("Description").text(&calendar.description).sensitive(may.description).build();
     own.add(&name);
     own.add(&description);
-    own.set_sensitive(writable);
     page.add(&own);
 
     let chosen = Rc::new(RefCell::new(calendar.color.clone()));
     let colour = adw::PreferencesGroup::builder().title("Colour").build();
     colour.add(&swatches(&calendar.color, &chosen));
-    colour.set_sensitive(writable);
+    colour.set_sensitive(may.color);
     page.add(&colour);
 
-    if !writable {
-        let about = adw::PreferencesGroup::builder().title("This Calendar").build();
+    if let Some(note) = calendar.settings_note() {
+        let about = adw::PreferencesGroup::builder().title("This Calendar").description(&note).build();
         let kind = match calendar.kind {
             CalendarKind::Mine => "Yours",
             CalendarKind::Shared => "Shared with you",
@@ -163,46 +165,47 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
     let mut timed = None;
     let mut all_day = None;
     if let Some(details) = &details {
-        if !lengths.contains(&details.event_minutes) {
-            lengths.push(details.event_minutes);
-            lengths.sort_unstable();
+        if may.event_length {
+            if !lengths.contains(&details.event_minutes) {
+                lengths.push(details.event_minutes);
+                lengths.sort_unstable();
+            }
+            let words: Vec<String> = lengths.iter().map(|minutes| format!("{minutes} minutes")).collect();
+            let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
+            let combo = adw::ComboRow::builder().title("Length of New Events").model(&model).build();
+            combo.set_selected(lengths.iter().position(|minutes| *minutes == details.event_minutes).unwrap_or(0) as u32);
+            let group =
+                adw::PreferencesGroup::builder().title("New Events").description("What an event made in this calendar starts with").build();
+            group.add(&combo);
+            page.add(&group);
+            length = Some(combo);
         }
-        let words: Vec<String> = lengths.iter().map(|minutes| format!("{minutes} minutes")).collect();
-        let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
-        let combo = adw::ComboRow::builder().title("Length of New Events").model(&model).build();
-        combo.set_selected(lengths.iter().position(|minutes| *minutes == details.event_minutes).unwrap_or(0) as u32);
-        let group = adw::PreferencesGroup::builder().title("New Events").description("What an event made in this calendar starts with").build();
-        group.add(&combo);
-        group.set_sensitive(writable);
-        page.add(&group);
-        length = Some(combo);
-        let (timed_group, timed_rows) = reminders("Notifications", &details.timed_reminders, false);
-        timed_group.set_sensitive(writable);
-        page.add(&timed_group);
-        timed = Some(timed_rows);
-        let (all_day_group, all_day_rows) = reminders("Notifications for All-Day Events", &details.all_day_reminders, true);
-        all_day_group.set_sensitive(writable);
-        page.add(&all_day_group);
-        all_day = Some(all_day_rows);
+        if may.timed_reminders {
+            let (timed_group, timed_rows) = reminders("Notifications", &details.timed_reminders, false);
+            page.add(&timed_group);
+            timed = Some(timed_rows);
+        }
+        if may.all_day_reminders {
+            // A holiday calendar has only all-day events, so these are its only notifications, as the web calendar names them.
+            let title = if may.timed_reminders { "Notifications for All-Day Events" } else { "Notifications" };
+            let (all_day_group, all_day_rows) = reminders(title, &details.all_day_reminders, true);
+            page.add(&all_day_group);
+            all_day = Some(all_day_rows);
+        }
     }
 
     let toolbar = adw::ToolbarView::new();
-    let header = adw::HeaderBar::builder().show_start_title_buttons(!writable).show_end_title_buttons(!writable).build();
+    let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
     let cancel = gtk::Button::with_mnemonic("_Cancel");
     let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).tooltip_text("Save (Ctrl+S)").build();
-    if writable {
-        header.pack_start(&cancel);
-        header.pack_end(&save);
-    }
+    header.pack_start(&cancel);
+    header.pack_end(&save);
     toolbar.add_top_bar(&header);
-    if let Some(why) = calendar.settings_are_read_only_because() {
-        toolbar.add_top_bar(&adw::Banner::builder().title(&why).revealed(true).build());
-    }
     toolbar.set_content(Some(&page));
     let dialog = adw::Dialog::builder()
         .title(format!("{} Settings", calendar.name))
         .content_width(480)
-        .content_height(if details.is_some() { 700 } else { 520 })
+        .content_height(if details.is_some() && may.any_defaults() { 700 } else { 520 })
         .child(&toolbar)
         .build();
     {
@@ -263,7 +266,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
         let saving = Rc::clone(&saving);
         save.connect_clicked(move |_| saving());
     }
-    if writable {
+    {
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Managed);
         for trigger in ["<Control>s", "<Control>Return"] {
@@ -280,7 +283,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
         dialog.set_default_widget(Some(&save));
     }
     dialog.present(Some(window.window()));
-    if writable {
+    if may.name {
         name.grab_focus();
     }
 }

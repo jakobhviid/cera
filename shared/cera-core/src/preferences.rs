@@ -63,26 +63,29 @@ impl AfterMove {
 }
 
 /// When a message opened is marked read (DESIGN.md, "Reading"). Cera marks it itself, as Proton's apps do, so the
-/// timing is Cera's own.
+/// timing is Cera's own: after three seconds unless the person chose otherwise (maintainer, 2026-12-29), so a message
+/// passed over with the arrow keys stays unread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MarkRead {
     /// As it opens, as Proton's apps mark it.
-    #[default]
     AtOnce,
-    /// Once it has been shown for two seconds, so a message passed over on the way to another stays unread.
-    AfterTwoSeconds,
+    /// Once it has been shown for three seconds, so a message passed over on the way to another stays unread. An
+    /// earlier Cera's After 2 Seconds reads as this.
+    #[default]
+    #[serde(alias = "after-two-seconds")]
+    AfterThreeSeconds,
     /// Only with Mark as Read.
     Manually,
 }
 
 impl MarkRead {
-    pub const ALL: [MarkRead; 3] = [MarkRead::AtOnce, MarkRead::AfterTwoSeconds, MarkRead::Manually];
+    pub const ALL: [MarkRead; 3] = [MarkRead::AtOnce, MarkRead::AfterThreeSeconds, MarkRead::Manually];
 
     pub fn title(self) -> &'static str {
         match self {
             MarkRead::AtOnce => "When Opened",
-            MarkRead::AfterTwoSeconds => "After 2 Seconds",
+            MarkRead::AfterThreeSeconds => "After 3 Seconds",
             MarkRead::Manually => "Manually",
         }
     }
@@ -91,8 +94,33 @@ impl MarkRead {
     pub fn delay(self) -> Option<Duration> {
         match self {
             MarkRead::AtOnce => Some(Duration::ZERO),
-            MarkRead::AfterTwoSeconds => Some(Duration::from_secs(2)),
+            MarkRead::AfterThreeSeconds => Some(Duration::from_secs(3)),
             MarkRead::Manually => None,
+        }
+    }
+}
+
+/// The style Cera's windows take (Preferences, Appearance: Style): the desktop's, whatever it says, or always light or
+/// always dark. Every window follows a change at once, and a start takes it before its first window shows. A message's
+/// Standard background follows the style shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Style {
+    #[default]
+    FollowSystem,
+    Light,
+    Dark,
+}
+
+impl Style {
+    pub const ALL: [Style; 3] = [Style::FollowSystem, Style::Light, Style::Dark];
+
+    /// Its words under its picture in Preferences, as GNOME's apps name the three.
+    pub fn title(self) -> &'static str {
+        match self {
+            Style::FollowSystem => "Follow System",
+            Style::Light => "Light",
+            Style::Dark => "Dark",
         }
     }
 }
@@ -304,6 +332,9 @@ pub struct Preferences {
     pub newest_first: bool,
     pub after_move: AfterMove,
     pub mark_read: MarkRead,
+    /// Follow System, Light or Dark (Preferences, Appearance: Style).
+    #[serde(default)]
+    pub style: Style,
     /// Bodies take the dark style's colours when the system is dark (Mail's "Use Dark Backgrounds for Messages");
     /// off (the default), every body keeps its own light colours, and a message's own switch shows just that one dark
     /// (and, with this on, light).
@@ -416,6 +447,7 @@ impl Default for Preferences {
             newest_first: true,
             after_move: AfterMove::default(),
             mark_read: MarkRead::default(),
+            style: Style::default(),
             dark_backgrounds: false,
             default_reply: DefaultReply::default(),
             reply_in_window: false,
@@ -463,6 +495,7 @@ impl Preferences {
             newest_first: field(&kept, "newestFirst", defaults.newest_first),
             after_move: field(&kept, "afterMove", defaults.after_move),
             mark_read: field(&kept, "markRead", defaults.mark_read),
+            style: field(&kept, "style", defaults.style),
             dark_backgrounds: field(&kept, "darkBackgrounds", defaults.dark_backgrounds),
             default_reply: field(&kept, "defaultReply", defaults.default_reply),
             reply_in_window: field(&kept, "replyInWindow", defaults.reply_in_window),
@@ -550,7 +583,8 @@ mod tests {
         let defaults = Preferences::default();
         assert!(defaults.newest_first, "newest at the top (maintainer, 2026-12-26)");
         assert_eq!(defaults.after_move, AfterMove::Next);
-        assert_eq!(defaults.mark_read, MarkRead::AtOnce);
+        assert_eq!(defaults.mark_read, MarkRead::AfterThreeSeconds, "after three seconds (maintainer, 2026-12-29)");
+        assert_eq!(defaults.style, Style::FollowSystem, "the desktop's style until chosen");
         assert!(!defaults.dark_backgrounds, "message bodies light in the dark style until asked (maintainer, 2026-12-27)");
         assert_eq!(defaults.default_reply, DefaultReply::Reply);
         assert!(!defaults.reply_in_window, "inline, at the top of the conversation");
@@ -605,6 +639,7 @@ mod tests {
             newest_first: false,
             after_move: AfterMove::List,
             mark_read: MarkRead::Manually,
+            style: Style::Dark,
             dark_backgrounds: true,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
@@ -641,6 +676,7 @@ mod tests {
         assert!(!path.with_extension("json.new").exists(), "nothing left beside it");
         let text = std::fs::read_to_string(&path).expect("the file");
         assert!(text.contains("\"afterMove\": \"list\"") && text.contains("\"markRead\": \"manually\""), "{text}");
+        assert!(text.contains("\"style\": \"dark\""), "{text}");
         assert!(text.contains("\"unreadCount\": \"allUnread\""), "{text}");
         assert!(text.contains("\"appIconDark\": \"ink\"") && text.contains("\"sealWax\": \"violet\""), "{text}");
         assert!(text.contains("\"appIconFrame\": \"rounded\""), "{text}");
@@ -699,8 +735,29 @@ mod tests {
     #[test]
     fn marking_read_waits_as_chosen() {
         assert_eq!(MarkRead::AtOnce.delay(), Some(Duration::ZERO));
-        assert_eq!(MarkRead::AfterTwoSeconds.delay(), Some(Duration::from_secs(2)));
+        assert_eq!(MarkRead::AfterThreeSeconds.delay(), Some(Duration::from_secs(3)));
         assert_eq!(MarkRead::Manually.delay(), None);
+    }
+
+    #[test]
+    fn an_earlier_after_two_seconds_reads_as_after_three_and_when_opened_stays() {
+        let read = |kept: &str| Preferences::from_json(format!(r#"{{"markRead": "{kept}"}}"#).as_bytes()).mark_read;
+        assert_eq!(read("after-two-seconds"), MarkRead::AfterThreeSeconds);
+        assert_eq!(read("at-once"), MarkRead::AtOnce, "a kept When Opened stays");
+        assert_eq!(read("manually"), MarkRead::Manually);
+        assert_eq!(Preferences::from_json(b"{}").mark_read, MarkRead::AfterThreeSeconds, "none kept: the default");
+        let text = serde_json::to_string(&MarkRead::AfterThreeSeconds).expect("JSON");
+        assert_eq!(text, "\"after-three-seconds\"", "kept by its new name");
+    }
+
+    #[test]
+    fn the_style_is_kept_by_its_name_and_a_bad_one_follows_the_system() {
+        let read = |kept: &str| Preferences::from_json(format!(r#"{{"style": "{kept}"}}"#).as_bytes()).style;
+        assert_eq!(read("light"), Style::Light);
+        assert_eq!(read("dark"), Style::Dark);
+        assert_eq!(read("follow-system"), Style::FollowSystem);
+        assert_eq!(read("sepia"), Style::FollowSystem);
+        assert_eq!(Style::ALL.map(Style::title), ["Follow System", "Light", "Dark"]);
     }
 
     #[test]
@@ -781,7 +838,8 @@ mod tests {
         let kept = Preferences {
             newest_first: false,
             after_move: AfterMove::List,
-            mark_read: MarkRead::AfterTwoSeconds,
+            mark_read: MarkRead::AfterThreeSeconds,
+            style: Style::Light,
             dark_backgrounds: true,
             default_reply: DefaultReply::ReplyAll,
             reply_in_window: true,
