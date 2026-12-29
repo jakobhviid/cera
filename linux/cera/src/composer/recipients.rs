@@ -58,6 +58,9 @@ struct Inner {
     /// An event's attendees rather than a message's recipients (`Recipients::attendees`): each token says the
     /// attendee's answer, by address in lower case, in place of how mail to it goes; one not listed is new.
     answers: RefCell<Option<std::collections::HashMap<String, String>>>,
+    /// The attendees marked optional, by address in lower case (an event's attendees only: Proton keeps each one's
+    /// role, `ICAL_ATTENDEE_ROLE`).
+    optional: RefCell<std::collections::HashSet<String>>,
     /// Whether an address is a contact of an open account, as the Mail window holds them: a token of one has Show
     /// Contact in its menu. None where the field is no composer's (an event's attendees).
     contacts: RefCell<Option<Known>>,
@@ -158,6 +161,7 @@ impl Recipients {
             setting: Cell::new(false),
             family: RefCell::default(),
             answers: RefCell::default(),
+            optional: RefCell::default(),
             contacts: RefCell::default(),
             account: RefCell::default(),
             people: RefCell::default(),
@@ -193,6 +197,32 @@ impl Recipients {
             this.insert(Wanted::Person(address.clone()), Protection::NotChecked, Vec::new());
         }
         this
+    }
+
+    /// Marks `emails` as the attendees who are optional, as the event holds them.
+    pub fn set_optional(&self, emails: &[String]) {
+        self.inner.optional.replace(emails.iter().map(|email| email.to_lowercase()).collect());
+        self.show_tokens();
+    }
+
+    /// Whether the attendee at `email` is optional.
+    pub fn is_optional(&self, email: &str) -> bool {
+        self.inner.optional.borrow().contains(&email.to_lowercase())
+    }
+
+    /// Makes the attendee at `email` optional or required again, as the web calendar's toggle does
+    /// (`ParticipantsInput.tsx`, `toggleIsOptional`), and says the field changed.
+    pub fn make_optional(&self, email: &str, optional: bool) {
+        {
+            let mut held = self.inner.optional.borrow_mut();
+            if optional {
+                held.insert(email.to_lowercase());
+            } else {
+                held.remove(&email.to_lowercase());
+            }
+        }
+        self.show_tokens();
+        self.emit();
     }
 
     /// Adds `address` as a token the event invites when it is saved: one the one-line field read from its line.
@@ -671,7 +701,10 @@ impl Recipients {
         let answers = self.inner.answers.borrow();
         let answers = answers.as_ref()?;
         Some(match wanted {
-            Wanted::Person(address) => answers.get(&address.email.to_lowercase()).cloned().unwrap_or_else(|| "Invited when saved".to_owned()),
+            Wanted::Person(address) => {
+                let said = answers.get(&address.email.to_lowercase()).cloned().unwrap_or_else(|| "Invited when saved".to_owned());
+                if self.is_optional(&address.email) { format!("{said}, optional") } else { said }
+            }
             Wanted::Group { .. } => "Each invited when saved".to_owned(),
         })
     }
@@ -729,7 +762,7 @@ impl Recipients {
             }
         });
         actions.add_action(&move_to);
-        for name in ["edit", "copy", "show-contact", "remove"] {
+        for name in ["edit", "copy", "show-contact", "optional", "remove"] {
             let action = gio::SimpleAction::new(name, None);
             let (weak, token) = (self.weak(), widget.downgrade());
             action.connect_activate(move |action, _| {
@@ -738,6 +771,11 @@ impl Recipients {
                     "edit" => this.edit(&token),
                     "copy" => this.copy(&token),
                     "show-contact" => this.show_contact(&token),
+                    "optional" => {
+                        if let Some(Wanted::Person(address)) = this.index_of(&token).map(|at| this.inner.tokens.borrow()[at].wanted.clone()) {
+                            this.make_optional(&address.email, !this.is_optional(&address.email));
+                        }
+                    }
                     _ => {
                         this.remove(&token);
                         this.inner.entry.grab_focus();
@@ -805,9 +843,9 @@ impl Recipients {
     /// The token's menu: Edit, Copy Address, Show Contact (for a person who is a contact), Move to, Remove.
     fn menu(&self, token: &gtk::Box, at: Option<(f64, f64)>) {
         let Some(index) = self.index_of(token) else { return };
-        let (group, contact) = match &self.inner.tokens.borrow()[index].wanted {
-            Wanted::Group { .. } => (true, None),
-            Wanted::Person(address) => (false, self.is_contact(&address.email).then(|| address.email.clone())),
+        let (group, contact, contact_email) = match &self.inner.tokens.borrow()[index].wanted {
+            Wanted::Group { .. } => (true, None, None),
+            Wanted::Person(address) => (false, self.is_contact(&address.email).then(|| address.email.clone()), Some(address.email.clone())),
         };
         let model = gio::Menu::new();
         let first = gio::Menu::new();
@@ -815,6 +853,12 @@ impl Recipients {
         first.append(Some(if group { "Copy Addresses" } else { "Copy Address" }), Some("token.copy"));
         if contact.is_some() {
             first.append(Some("Show Contact"), Some("token.show-contact"));
+        }
+        // An event's attendee: the role Proton keeps for each (Make Optional, Make Required).
+        if self.inner.answers.borrow().is_some()
+            && let Some(email) = &contact_email
+        {
+            first.append(Some(if self.is_optional(email) { "Make Required" } else { "Make Optional" }), Some("token.optional"));
         }
         model.append_section(None, &first);
         // Move to the composer's other fields: the keys' way to what a drag does.
@@ -1175,6 +1219,32 @@ mod tests {
         assert_eq!(split_last("\"Berg, Anna\" <anna@example.com>"), None);
         assert_eq!(split_last("a@x.ch; b@x.ch\n"), Some(("a@x.ch; b@x.ch", "")));
         assert_eq!(split_last("anna"), None);
+    }
+
+    /// An attendee is made optional or required again, as the web calendar's participant row does, and the token says
+    /// it; the field says it changed, which is what makes the form's Save find a change to write.
+    #[test]
+    fn an_attendee_is_made_optional_and_required_again() {
+        crate::gtk_test::run("an_attendee_is_made_optional_and_required_again", || {
+            use adw::prelude::*;
+            let anna = cera_core::recipients::Address { name: "Anna Berg".to_owned(), email: "Anna@example.com".to_owned() };
+            let field = super::Recipients::attendees("Attendees", &[(anna, "Going".to_owned())]);
+            let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = std::rc::Rc::clone(&changes);
+            field.connect_changed(move || counted.set(counted.get() + 1));
+            let token = field.inner.tokens.borrow()[0].widget.clone();
+            let said = |token: &gtk::Box| token.tooltip_text().map(|words| words.to_string()).unwrap_or_default();
+            assert!(!field.is_optional("anna@example.com") && said(&token).ends_with("Going"));
+            field.make_optional("anna@example.com", true);
+            assert!(field.is_optional("ANNA@example.com"), "by address, whatever its case");
+            assert!(said(&token).ends_with("Going, optional"), "{}", said(&token));
+            assert_eq!(changes.get(), 1);
+            field.make_optional("anna@example.com", false);
+            assert!(!field.is_optional("anna@example.com") && said(&token).ends_with("Going"));
+            // As the event holds them.
+            field.set_optional(&["Anna@Example.com".to_owned()]);
+            assert!(said(&token).ends_with("Going, optional"));
+        });
     }
 
     /// A person's token opens their popover, as a name does: on Enter (and a click, which calls the same), the card at

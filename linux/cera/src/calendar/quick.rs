@@ -255,12 +255,18 @@ pub fn attach(window: &CalendarWindow) {
         });
     }
     {
-        let (window, popover, made) = (window.clone(), popover.clone(), Rc::clone(&made));
+        let (window, popover, made, entry) = (window.clone(), popover.clone(), Rc::clone(&made), entry.clone());
         details.connect_clicked(move |_| {
             let Some(read) = made.borrow_mut().take() else { return };
+            let text = entry.text().to_string();
             popover.popdown();
             let fields = fields_of(&read.reading);
-            form::show_new(&window, &read.user_id, &read.calendar, fields, &read.reading.invitees);
+            // Cancel in the form puts the person back in the line with what they typed.
+            let back = {
+                let (window, text) = (window.clone(), text.clone());
+                Rc::new(move || open_with(&window, &text)) as Rc<dyn Fn()>
+            };
+            form::show_new_or(&window, &read.user_id, &read.calendar, fields, &read.reading.invitees, Some(back));
         });
     }
     window.inner().header.pack_start(&button);

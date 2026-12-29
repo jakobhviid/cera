@@ -7272,3 +7272,95 @@ async fn messages_read_as_opened_ask_once_and_only_for_the_unread() {
     let again = settled_count(&fake).await - before - first;
     within("messages read as opened", &READ_AS_OPENED, first, again);
 }
+
+/// Make Optional on an invitee (the form's menu, as the web calendar's participant row toggles the role, WebClients
+/// `ParticipantsInput.tsx`): saved as the one change to the event the web calendar sends (`getAttendeesDiff`'s
+/// `hasModifiedRole`: the event's attendees, no invitation or update mailed): the stored event as any change reads it,
+/// the canonical addresses the web calendar asks for too (`getCanonicalEmailsMap`, which it keeps), and the one write.
+/// The core writes again what it is given, so the form sends no save where nothing changed (`changed == original`, its
+/// own test), which is why a second save asks the same.
+const ROLE_CHANGED: Budget = Budget { first: 3, again: 3 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attendee_made_optional_is_one_save_and_no_mail() {
+    use cera_core::calendar::Invitee;
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let fake = calendar().await;
+    let packet = crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let invited = cera_core::calendar::EventFields {
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL), Invitee::new("someone@example.com")],
+        ..fields("Planning", 10, 11)
+    };
+    account.create_event(CALENDAR, &invited).await.expect("made");
+    let second = sent(&fake, 1).await;
+    let stored = crate::calendar::kept_event(&second["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": stored })))
+        .mount(fake.server())
+        .await;
+    let read = account.event(CALENDAR, "ev1").await.expect("read");
+    assert!(read.attendees.iter().all(|invitee| !invitee.optional));
+    let mails = fake.requests("POST", "/mail/v4/messages/send/direct").await.len();
+    let syncs = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len();
+
+    let optional = cera_core::calendar::EventFields {
+        attendees: read.attendees.iter().map(|invitee| Invitee { optional: invitee.email == "someone@example.com", ..invitee.clone() }).collect(),
+        ..read.clone()
+    };
+    let before = settled_count(&fake).await;
+    account.update_event(CALENDAR, "ev1", &optional).await.expect("saved");
+    let first = settled_count(&fake).await - before;
+    assert_eq!(fake.requests("POST", "/mail/v4/messages/send/direct").await.len(), mails, "a role is saved, never mailed");
+    assert_eq!(fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len(), syncs + 1, "one write");
+    let written = sent(&fake, syncs).await;
+    assert!(written["Events"][0]["Event"]["Attendees"].as_array().is_some_and(|attendees| attendees.len() == 2), "the attendees as they are");
+    assert!(written["Events"][0]["Event"].get("AddedProtonAttendees").is_none() && written["Events"][0]["Event"].get("RemovedAttendeeAddresses").is_none());
+
+    // As Proton keeps it now, the role is read back.
+    let stored = crate::calendar::kept_event(&written["Events"][0]["Event"], &packet.lock().expect("the packet").clone());
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events/ev1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Event": stored })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let again_read = account.event(CALENDAR, "ev1").await.expect("read again");
+    assert_eq!(again_read.attendees.iter().filter(|invitee| invitee.optional).count(), 1, "the role was written");
+    assert!(again_read.attendees.iter().any(|invitee| invitee.email == "someone@example.com" && invitee.optional));
+
+    // The same again: nothing changed, nothing sent.
+    let before = settled_count(&fake).await;
+    account.update_event(CALENDAR, "ev1", &again_read).await.expect("saved again");
+    let again = settled_count(&fake).await - before;
+    within("an attendee made optional", &ROLE_CHANGED, first, again);
+}
+
+/// The full form of an event whose reminders are the calendar's own says them in words, so it asks for the calendar's
+/// defaults (`calendar_details`): once, then kept a few minutes as Calendar Settings keeps them. The web calendar holds
+/// them from its start, so a form of another event in the same calendar, soon after, asks nothing.
+const FORM_OPENED_ON_THE_CALENDARS_OWN: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_saying_the_calendars_own_reminders_asks_for_them_once() {
+    let fake = calendar().await;
+    let mut bootstrap_answer = serde_json::to_value(bootstrap()).expect("JSON");
+    bootstrap_answer["Code"] = json!(1000);
+    bootstrap_answer["CalendarSettings"] = json!({ "ID": "s", "CalendarID": CALENDAR, "DefaultEventDuration": 30, "MakesUserBusy": 0,
+        "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }], "DefaultFullDayNotifications": [{ "Type": 1, "Trigger": "-PT15H" }] });
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(bootstrap_answer))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let before = settled_count(&fake).await;
+    let details = account.calendar_details(CALENDAR).await.expect("the form's read");
+    let first = settled_count(&fake).await - before;
+    account.calendar_details(CALENDAR).await.expect("another form soon after");
+    let again = settled_count(&fake).await - before - first;
+    assert_eq!(details.timed_reminders.len(), 1);
+    within("a form with the calendar's own reminders", &FORM_OPENED_ON_THE_CALENDARS_OWN, first, again);
+}

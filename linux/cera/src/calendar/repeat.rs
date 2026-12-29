@@ -67,10 +67,16 @@ fn build(start: Date, custom: Custom, done: impl Fn(Custom) + 'static, cancelled
         let name = weekday_name(day);
         let toggle = gtk::ToggleButton::builder().label(&name[..2]).tooltip_text(name).active(custom.days.contains(&day) || day == start.weekday()).build();
         toggle.update_property(&[gtk::accessible::Property::Label(name)]);
-        // The start's day is always one of them, as Proton's rule must hold its first occurrence.
+        // The start's day is always one of them, as Proton's rule must hold its first occurrence: shown on and locked
+        // (pressing it leaves it on), not dimmed, which would read as off.
         if day == start.weekday() {
-            toggle.set_sensitive(false);
-            toggle.set_tooltip_text(Some(&format!("{name}: the day the event starts")));
+            toggle.set_tooltip_text(Some(&format!("{name}: the day the event starts, always one")));
+            toggle.update_property(&[gtk::accessible::Property::Description("The day the event starts, always one")]);
+            toggle.connect_toggled(|toggle| {
+                if !toggle.is_active() {
+                    toggle.set_active(true);
+                }
+            });
         }
         days_box.append(&toggle);
         toggles.push((day, toggle));
@@ -237,6 +243,39 @@ fn capitalised(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Custom's start day is on and locked, and still drawn as any day that is on: not insensitive (which GTK dims),
+    /// and pressing it leaves it on.
+    #[test]
+    fn the_start_day_is_on_and_locked_not_dimmed() {
+        crate::gtk_test::run("the_start_day_is_on_and_locked_not_dimmed", || {
+            let start = jiff::civil::date(2027, 2, 3); // A Wednesday.
+            let (dialog, _) = build(start, Custom::new(start), |_| {}, || {});
+            fn toggles(widget: &gtk::Widget, found: &mut Vec<gtk::ToggleButton>) {
+                if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
+                    found.push(toggle.clone());
+                }
+                let mut child = widget.first_child();
+                while let Some(one) = child {
+                    toggles(&one, found);
+                    child = one.next_sibling();
+                }
+            }
+            let mut found = Vec::new();
+            toggles(dialog.child().expect("content").upcast_ref(), &mut found);
+            let week: Vec<&gtk::ToggleButton> = found.iter().filter(|toggle| toggle.label().is_some_and(|label| label.len() == 2)).collect();
+            assert_eq!(week.len(), 7, "the week's seven days");
+            let wednesday = week.iter().find(|toggle| toggle.label().as_deref() == Some("We")).expect("Wednesday");
+            assert!(wednesday.is_active() && wednesday.is_sensitive(), "on, and not dimmed");
+            wednesday.set_active(false);
+            assert!(wednesday.is_active(), "pressing it leaves it on");
+            let monday = week.iter().find(|toggle| toggle.label().as_deref() == Some("Mo")).expect("Monday");
+            assert!(!monday.is_active() && monday.is_sensitive(), "the others are free");
+            monday.set_active(true);
+            monday.set_active(false);
+            assert!(!monday.is_active());
+        });
+    }
 
     /// Opening Custom… shows the Ends date in its button's calendar, whose own callback sets that date: it must not
     /// find the date still borrowed (a panic seen on the GNOME VM, 2026-12-28), whichever way the rule ends.

@@ -279,10 +279,15 @@ pub fn open(window: &CalendarWindow, user_id: String, draft: Draft) {
             Rc::new(move || {
                 handed.set(true);
                 close();
-                let draft = draft.borrow();
+                let draft = draft.borrow().clone();
                 let calendar = window.accounts().into_iter().filter(|calendars| calendars.account.user_id == user_id).flat_map(|calendars| calendars.calendars).find(|calendar| calendar.id == draft.calendar_id());
                 if let Some(calendar) = calendar {
-                    form::show_new(&window, &user_id, &calendar, draft.form_fields(), &[]);
+                    // Cancel in the form puts the person back in this popover with what they typed in it.
+                    let back = {
+                        let (window, user_id, draft) = (window.clone(), user_id.clone(), draft.clone());
+                        Rc::new(move || open(&window, user_id.clone(), draft.clone())) as Rc<dyn Fn()>
+                    };
+                    form::show_new_or(&window, &user_id, &calendar, draft.form_fields(), &[], Some(back));
                 }
             })
         },

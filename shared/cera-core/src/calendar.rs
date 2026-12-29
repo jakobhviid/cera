@@ -46,7 +46,7 @@ mod user_settings;
 mod warm;
 mod whole;
 pub use adding::{HolidaysCalendar, holidays_in_language, holidays_of_country, subscription_refusal, suggested_holidays};
-pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Undo, copied, mailing, question, removal_question};
+pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Told, Undo, copied, mailing, newly_invited, question, question_told, removal_question};
 pub use draft::{Draft, UNNAMED};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
 pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_AGAIN, Rounds, Wants};

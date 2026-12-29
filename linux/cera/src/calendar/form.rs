@@ -13,7 +13,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_calendar::editing::{self, ALL_DAY_REMINDERS, Repeat, TIMED_REMINDERS, parse_clock, reminder_words};
+use cera_calendar::custom::{Custom, DOES_NOT_REPEAT, Preset};
+use cera_calendar::editing::{self, ALL_DAY_REMINDERS, TIMED_REMINDERS, parse_clock, reminder_words};
 use cera_calendar::recurrence::When as Times;
 use cera_core::calendar::{CalendarInfo, EventFields, Invitee, Reminder};
 use gtk::glib;
@@ -26,6 +27,23 @@ use crate::tasks;
 
 type Changed = Rc<RefCell<Option<Rc<dyn Fn(&Times)>>>>;
 
+/// How the form is opened: for an event being made or one that is there, at the attendees or the title; `cancelled` is
+/// called where a form for an event being made is left unsaved (Cancel, Escape), to put the person back where they
+/// were with what they typed.
+struct How {
+    making: bool,
+    at_attendees: bool,
+    cancelled: Option<Rc<dyn Fn()>>,
+}
+
+/// What Repeat's rule is: none, one the form models (its choices and Custom…), or one beyond the form, kept as it is.
+#[derive(Clone, Debug, PartialEq)]
+enum Chosen {
+    Never,
+    Model(Custom),
+    Raw(String),
+}
+
 /// An event's times as a person edits them: All Day, the start's and end's date and time, shown in a zone.
 #[derive(Clone)]
 pub struct WhenEditor {
@@ -34,6 +52,9 @@ pub struct WhenEditor {
     pub start_time: gtk::Entry,
     pub end_date: gtk::MenuButton,
     pub end_time: gtk::Entry,
+    /// The event's length beside its end ("2 h", as Proton's end list says it); empty for a whole day. The form puts
+    /// it in; the popover does not.
+    pub length: gtk::Label,
     when: Rc<RefCell<Times>>,
     zone: Rc<RefCell<TimeZone>>,
     /// The zone the end is shown in: the start's, unless the event ends in another (a flight).
@@ -98,6 +119,7 @@ impl WhenEditor {
             start_time: time_entry("Start time"),
             end_date: gtk::MenuButton::builder().valign(gtk::Align::Center).build(),
             end_time: time_entry("End time"),
+            length: gtk::Label::builder().css_classes(["dimmed", "caption"]).valign(gtk::Align::Center).width_chars(6).xalign(0.0).build(),
             when: Rc::new(RefCell::new(when.clone())),
             zone: Rc::new(RefCell::new(zone.clone())),
             end_zone: Rc::new(RefCell::new(zone.clone())),
@@ -228,6 +250,7 @@ impl WhenEditor {
                 self.end_date.set_visible(true);
                 self.start_time.set_visible(false);
                 self.end_time.set_visible(false);
+                self.length.set_visible(false);
             }
             Times::Timed { start, end } => {
                 self.all_day.set_active(false);
@@ -237,6 +260,11 @@ impl WhenEditor {
                 self.end_date.set_visible(!self.compact.get() || end.date() != start.date());
                 self.start_time.set_text(&clock(start.time()));
                 self.end_time.set_text(&clock(end.time()));
+                let minutes = (end.timestamp().as_second() - start.timestamp().as_second()) / 60;
+                self.length.set_label(&editing::length_words(minutes, false));
+                self.length.set_tooltip_text(Some(&format!("Length: {}", editing::length_words(minutes, true))));
+                self.length.update_property(&[gtk::accessible::Property::Label(&format!("Length: {}", editing::length_words(minutes, true)))]);
+                self.length.set_visible(true);
                 self.start_time.set_visible(true);
                 self.end_time.set_visible(true);
                 self.start_time.remove_css_class("error");
@@ -333,13 +361,17 @@ impl WhenEditor {
     }
 }
 
-/// The attendees the token field holds, each kept as the event had them (optional, their answer) when they were
-/// invited before, else a new required one.
+/// The attendees the token field holds, each kept as the event had them (their answer) when they were invited before,
+/// else a new one, each as optional or required as the field says (Make Optional).
 fn invitees_of(field: &crate::composer::recipients::Recipients, before: &[Invitee]) -> Vec<Invitee> {
     field
         .addresses()
         .into_iter()
-        .map(|email| before.iter().find(|invitee| invitee.email.eq_ignore_ascii_case(&email)).cloned().unwrap_or_else(|| Invitee::new(email)))
+        .map(|email| {
+            let optional = field.is_optional(&email);
+            let held = before.iter().find(|invitee| invitee.email.eq_ignore_ascii_case(&email)).cloned();
+            Invitee { optional, ..held.unwrap_or_else(|| Invitee::new(email)) }
+        })
         .collect()
 }
 
@@ -348,6 +380,7 @@ pub(super) struct ReminderRow {
     pub(super) row: adw::ActionRow,
     choice: gtk::DropDown,
     kind: gtk::DropDown,
+    remove: gtk::Button,
     choices: Vec<i64>,
 }
 
@@ -378,7 +411,17 @@ impl ReminderRow {
             });
         }
         row.add_suffix(&remove);
-        Self { row, choice, kind, choices }
+        Self { row, choice, kind, remove, choices }
+    }
+
+    /// Calls `changed` when the person changes the reminder's time or kind, or removes it.
+    pub(super) fn on_change(&self, changed: impl Fn() + 'static) {
+        let changed = Rc::new(changed);
+        let again = Rc::clone(&changed);
+        self.choice.connect_selected_notify(move |_| again());
+        let again = Rc::clone(&changed);
+        self.kind.connect_selected_notify(move |_| again());
+        self.remove.connect_clicked(move |_| changed());
     }
 
     pub(super) fn reminder(&self) -> Reminder {
@@ -413,23 +456,22 @@ fn show_at(window: &CalendarWindow, item: &Item, at_attendees: bool) {
             let fields = open.read_target(&target).await?;
             // The account's contacts, for completing attendees; a form without them still opens.
             let suggestions = open.recipient_suggestions().await.unwrap_or_default();
-            Ok::<_, cera_core::mail::MailError>((fields, suggestions))
+            // The calendar's own reminders, said in the form while the event has none of its own (kept for a few
+            // minutes, as Calendar Settings keeps them).
+            let calendar = if fields.reminders.is_none() { open.calendar_details(&target.calendar_id).await.ok() } else { None };
+            Ok::<_, cera_core::mail::MailError>((fields, suggestions, calendar))
         },
         move |read| match read {
-            Ok((fields, suggestions)) => build(&window, &item, fields, suggestions, false, at_attendees),
+            Ok((fields, suggestions, calendar)) => build(&window, &item, fields, suggestions, calendar, How { making: false, at_attendees, cancelled: None }),
             Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
         },
     );
 }
 
-/// Opens the form for an event not made yet, filled with what the one-line field read (Add Details…): saving makes it
-/// in `calendar`, asking first where it invites people; Cancel makes nothing. `people` are the names of those
-/// invited, by address, for their tokens.
-pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, fields: EventFields, people: &[cera_calendar::quick::Contact]) {
-    let Some(open) = edit::account(window, user_id) else { return };
-    let zone = window.zone_of();
+/// The item an event not made yet is shown as: its times, its calendar and those invited.
+fn new_item(user_id: &str, calendar: &CalendarInfo, fields: &EventFields, people: &[cera_calendar::quick::Contact], zone: &TimeZone) -> Item {
     let when: Times = fields.when.clone().into();
-    let item = Item {
+    Item {
         user_id: user_id.to_owned(),
         calendar: calendar.clone(),
         whose: None,
@@ -459,16 +501,54 @@ pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo,
             refused: None,
             booked: None,
         },
-        laid: cera_calendar::view::event_of(&when, &zone),
-    };
+        laid: cera_calendar::view::event_of(&when, zone),
+    }
+}
+
+
+/// Opens the form for an event not made yet, filled with what the one-line field read (Add Details…): saving makes it
+/// in `calendar`, asking first where it invites people; Cancel makes nothing. `people` are the names of those
+/// invited, by address, for their tokens.
+pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, fields: EventFields, people: &[cera_calendar::quick::Contact]) {
+    show_new_or(window, user_id, calendar, fields, people, None);
+}
+
+/// [`show_new`], with `cancelled` called where the form is left without saving, so the placeholder or the line it came
+/// from can be shown again with what was typed.
+pub fn show_new_or(
+    window: &CalendarWindow,
+    user_id: &str,
+    calendar: &CalendarInfo,
+    fields: EventFields,
+    people: &[cera_calendar::quick::Contact],
+    cancelled: Option<Rc<dyn Fn()>>,
+) {
+    let Some(open) = edit::account(window, user_id) else { return };
+    let item = new_item(user_id, calendar, &fields, people, &window.zone_of());
     let window = window.clone();
-    tasks::run(async move { open.recipient_suggestions().await.unwrap_or_default() }, move |suggestions| {
-        build(&window, &item, fields, suggestions, true, false);
-    });
+    let (calendar_id, calendars_own) = (calendar.id.clone(), fields.reminders.is_none());
+    tasks::run(
+        async move {
+            let suggestions = open.recipient_suggestions().await.unwrap_or_default();
+            let calendar = if calendars_own { open.calendar_details(&calendar_id).await.ok() } else { None };
+            (suggestions, calendar)
+        },
+        move |(suggestions, calendar)| {
+            build(&window, &item, fields, suggestions, calendar, How { making: true, at_attendees: false, cancelled });
+        },
+    );
 }
 
 /// The form; `at_attendees` opens it with the attendees' field in view and focused, else on the title.
-fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions: Vec<cera_core::recipients::Suggestion>, making: bool, at_attendees: bool) {
+fn build(
+    window: &CalendarWindow,
+    item: &Item,
+    fields: EventFields,
+    suggestions: Vec<cera_core::recipients::Suggestion>,
+    defaults: Option<cera_core::calendar::CalendarDetails>,
+    how: How,
+) {
+    let How { making, at_attendees, cancelled } = how;
     let original = if making { EventFields { attendees: Vec::new(), ..fields.clone() } } else { fields.clone() };
     // The attendees' names, from the event as the calendar shows it.
     let attendee_names: std::collections::HashMap<String, String> = item
@@ -518,6 +598,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     let ends = adw::ActionRow::builder().title("Ends").build();
     ends.add_suffix(&editor.end_date);
     ends.add_suffix(&editor.end_time);
+    ends.add_suffix(&editor.length);
     when.add(&all_day);
     when.add(&starts);
     when.add(&ends);
@@ -611,91 +692,125 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     when.add(&ask_end_zone);
     page.add(&when);
 
-    // Repeat, Proton's choices and Custom… last, and the calendar.
+    // Repeat in the web calendar's named choices ("Every Week on Wednesday": the names follow the start as it moves),
+    // Custom… last, and the calendar.
     let more = adw::PreferencesGroup::new();
-    let repeats: Vec<Repeat> = Repeat::CHOICES.to_vec();
-    let now = Repeat::of(fields.repeat.as_deref());
-    let mut repeat_words: Vec<&str> = repeats.iter().map(Repeat::title).collect();
-    repeat_words.push("Custom…");
-    let custom_at = repeats.len() as u32;
-    let repeat = adw::ComboRow::builder().title("Repeat").model(&gtk::StringList::new(&repeat_words)).build();
-    // A rule of its own is kept as it is until the person chooses another (DESIGN.md, Repeat's Custom…).
-    let custom_rule: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(match &now {
-        Repeat::Custom(rule) => Some(rule.clone()),
-        _ => None,
-    }));
     let start_day = |when: &Times| match when {
         Times::AllDay { first, .. } => *first,
         Times::Timed { start, .. } => start.date(),
     };
     let first_start = start_day(&times);
-    let say_custom = {
-        let (repeat, custom_rule, editor) = (repeat.clone(), Rc::clone(&custom_rule), editor.clone());
-        Rc::new(move || {
-            let rule = custom_rule.borrow().clone();
-            let words = rule.map(|rule| match cera_calendar::custom::Custom::from_rule(&rule, start_day(&editor.when()), &editor.zone()) {
-                Some(custom) => custom.words(start_day(&editor.when())),
-                None => "A rule of its own, kept as it is".to_owned(),
-            });
-            repeat.set_subtitle(words.as_deref().unwrap_or(""));
-        })
-    };
-    repeat.set_selected(if custom_rule.borrow().is_some() { custom_at } else { repeats.iter().position(|choice| *choice == now).unwrap_or(0) as u32 });
-    say_custom();
+    // What the rule is: none, one the form models, or one beyond it, which is kept as it is (DESIGN.md, Custom…).
+    let chosen_rule = Rc::new(RefCell::new(match fields.repeat.as_deref().map(str::trim).filter(|rule| !rule.is_empty()) {
+        None => Chosen::Never,
+        Some(rule) => match Custom::from_rule(rule, first_start, &editor.zone()) {
+            Some(custom) => Chosen::Model(custom),
+            None => Chosen::Raw(rule.to_owned()),
+        },
+    }));
+    let first_rule = chosen_rule.borrow().clone();
+    let repeat = adw::ComboRow::builder().title("Repeat").build();
     let edit_custom = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Edit Custom Repeat…").build();
-    edit_custom.set_visible(custom_rule.borrow().is_some());
     repeat.add_suffix(&edit_custom);
-    let last_choice = Rc::new(Cell::new(repeat.selected()));
+    let offered: Rc<RefCell<Vec<Preset>>> = Rc::default();
     let quiet_repeat = Rc::new(Cell::new(false));
-    let open_custom = {
-        let (repeat, custom_rule, editor, say_custom, last_choice, quiet, edit_custom) =
-            (repeat.clone(), Rc::clone(&custom_rule), editor.clone(), Rc::clone(&say_custom), Rc::clone(&last_choice), Rc::clone(&quiet_repeat), edit_custom.clone());
+    // The menu again for the start as it is, its choice the rule's.
+    let show_repeat = {
+        let (repeat, chosen, offered, quiet, editor, edit_custom) =
+            (repeat.clone(), Rc::clone(&chosen_rule), Rc::clone(&offered), Rc::clone(&quiet_repeat), editor.clone(), edit_custom.clone());
         Rc::new(move || {
             let start = start_day(&editor.when());
-            let zone = editor.zone();
-            let custom = custom_rule.borrow().as_deref().and_then(|rule| cera_calendar::custom::Custom::from_rule(rule, start, &zone)).unwrap_or_else(|| cera_calendar::custom::Custom::new(start));
-            let all_day = matches!(editor.when(), Times::AllDay { .. });
-            let (chosen, said, editing, last) = (Rc::clone(&custom_rule), Rc::clone(&say_custom), edit_custom.clone(), Rc::clone(&last_choice));
-            let (back, back_quiet, back_last) = (repeat.clone(), Rc::clone(&quiet), Rc::clone(&last_choice));
+            let presets = Preset::offered(start);
+            let mut words = vec![DOES_NOT_REPEAT.to_owned()];
+            words.extend(presets.iter().map(|preset| preset.title(start)));
+            words.push("Custom…".to_owned());
+            let custom_at = words.len() - 1;
+            let at = match &*chosen.borrow() {
+                Chosen::Never => 0,
+                Chosen::Model(custom) => Preset::of(custom, start).and_then(|preset| presets.iter().position(|offered| *offered == preset)).map_or(custom_at, |at| at + 1),
+                Chosen::Raw(_) => custom_at,
+            };
+            quiet.set(true);
+            repeat.set_model(Some(&gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>())));
+            repeat.set_selected(at as u32);
+            let subtitle = match &*chosen.borrow() {
+                Chosen::Model(custom) if at == custom_at => custom.words(start),
+                Chosen::Raw(_) => "A rule of its own, kept as it is".to_owned(),
+                _ => String::new(),
+            };
+            repeat.set_subtitle(&subtitle);
+            edit_custom.set_visible(at == custom_at);
+            offered.replace(presets);
+            quiet.set(false);
+        })
+    };
+    show_repeat();
+    let open_custom = {
+        let (chosen, editor, show) = (Rc::clone(&chosen_rule), editor.clone(), Rc::clone(&show_repeat));
+        let repeat = repeat.clone();
+        Rc::new(move || {
+            let start = start_day(&editor.when());
+            let custom = match &*chosen.borrow() {
+                Chosen::Model(custom) => custom.clone(),
+                Chosen::Never | Chosen::Raw(_) => Custom::new(start),
+            };
+            let (chosen, said) = (Rc::clone(&chosen), Rc::clone(&show));
+            let back = Rc::clone(&show);
             super::repeat::show(
                 &repeat,
                 start,
                 custom,
                 move |custom| {
-                    chosen.replace(Some(custom.rule(start, all_day, &zone)));
-                    editing.set_visible(true);
-                    last.set(custom_at);
+                    chosen.replace(Chosen::Model(custom));
                     said();
                 },
-                move || {
-                    // Cancelled: Repeat as it was.
-                    back_quiet.set(true);
-                    back.set_selected(back_last.get());
-                    back_quiet.set(false);
-                },
+                // Cancelled: Repeat as it was.
+                move || back(),
             );
         })
     };
     {
-        let (open_custom, custom_rule, say_custom, last_choice, quiet, edit_custom) =
-            (Rc::clone(&open_custom), Rc::clone(&custom_rule), Rc::clone(&say_custom), Rc::clone(&last_choice), Rc::clone(&quiet_repeat), edit_custom.clone());
+        let (chosen, offered, editor, open_custom, quiet, hidden) =
+            (Rc::clone(&chosen_rule), Rc::clone(&offered), editor.clone(), Rc::clone(&open_custom), Rc::clone(&quiet_repeat), edit_custom.clone());
         repeat.connect_selected_notify(move |row| {
             if quiet.get() {
                 return;
             }
-            if row.selected() == custom_at {
-                open_custom();
+            let start = start_day(&editor.when());
+            let (at, presets) = (row.selected() as usize, offered.borrow().clone());
+            if at == 0 {
+                chosen.replace(Chosen::Never);
+            } else if let Some(preset) = at.checked_sub(1).and_then(|at| presets.get(at)) {
+                chosen.replace(Chosen::Model(preset.custom(start)));
             } else {
-                custom_rule.replace(None);
-                edit_custom.set_visible(false);
-                last_choice.set(row.selected());
-                say_custom();
+                open_custom();
+                return;
             }
+            // The menu keeps its choices; only what is said under it changes.
+            row.set_subtitle("");
+            hidden.set_visible(false);
         });
     }
     {
         let open_custom = Rc::clone(&open_custom);
         edit_custom.connect_clicked(move |_| open_custom());
+    }
+    // A start moved to another day renames the choices and moves the rule with it (`getFrequencyModelChange`).
+    {
+        let (chosen, show, last) = (Rc::clone(&chosen_rule), Rc::clone(&show_repeat), Rc::new(Cell::new(first_start)));
+        editor.on_changed(move |when| {
+            let (from, to) = (last.replace(start_day(when)), start_day(when));
+            if from != to {
+                let moved = match &*chosen.borrow() {
+                    Chosen::Model(custom) => Some(custom.moved(from, to)),
+                    _ => None,
+                };
+                if let Some(moved) = moved {
+                    chosen.replace(Chosen::Model(moved));
+                }
+                show();
+            }
+        });
     }
     more.add(&repeat);
     let calendars: Vec<(String, String)> = window
@@ -719,44 +834,91 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     more.add(&calendar);
     page.add(&more);
 
-    // Notifications.
+    // Notifications, said in words: the calendar's own while the event has none of its own, which changing any of them
+    // makes the event's, and Use the Calendar's puts back.
     let notifications = adw::PreferencesGroup::builder().title("Notifications").build();
-    let defaults = adw::SwitchRow::builder().title("The Calendar's Own").subtitle("The notifications the calendar gives its events").active(fields.reminders.is_none()).build();
-    notifications.add(&defaults);
+    let own = Rc::new(Cell::new(fields.reminders.is_some()));
     let rows: Rc<RefCell<Vec<ReminderRow>>> = Rc::default();
-    let all_day_now = matches!(times, Times::AllDay { .. });
-    for reminder in fields.reminders.clone().unwrap_or_default() {
-        let row = ReminderRow::new(reminder, all_day_now);
-        notifications.add(&row.row);
-        rows.borrow_mut().push(row);
-    }
+    let use_calendars = gtk::Button::builder().label("Use the Calendar's").css_classes(["flat"]).valign(gtk::Align::Center).build();
+    notifications.set_header_suffix(Some(&use_calendars));
     let add = adw::ButtonRow::builder().title("Add Notification").start_icon_name("list-add-symbolic").build();
     notifications.add(&add);
-    let refresh = {
-        let (rows, add, defaults) = (Rc::clone(&rows), add.clone(), defaults.clone());
+    let filling = Rc::new(Cell::new(false));
+    let says = {
+        let (own, use_calendars, notifications) = (Rc::clone(&own), use_calendars.clone(), notifications.clone());
         Rc::new(move || {
-            let own = !defaults.is_active();
-            add.set_visible(own);
-            for row in rows.borrow().iter().filter(|row| row.row.widget_name() != "removed") {
-                row.row.set_visible(own);
-            }
+            notifications.set_description(Some(if own.get() { "" } else { "From the calendar" }));
+            use_calendars.set_visible(own.get());
         })
     };
-    refresh();
-    {
-        let refresh = Rc::clone(&refresh);
-        defaults.connect_active_notify(move |_| refresh());
-    }
-    {
-        let (rows, group, add_row, editor) = (Rc::clone(&rows), notifications.clone(), add.clone(), editor.clone());
-        add.connect_activated(move |_| {
-            let all_day = matches!(editor.when(), Times::AllDay { .. });
-            let reminder = Reminder { minutes_before: if all_day { ALL_DAY_REMINDERS[1] } else { 10 }, by_email: false };
+    // A row added, changing any part of it making the notifications the event's own.
+    let push_row = {
+        let (rows, group, add_row, own, filling, says) = (Rc::clone(&rows), notifications.clone(), add.clone(), Rc::clone(&own), Rc::clone(&filling), Rc::clone(&says));
+        Rc::new(move |reminder: Reminder, all_day: bool| {
             let row = ReminderRow::new(reminder, all_day);
+            let (own, filling, says) = (Rc::clone(&own), Rc::clone(&filling), Rc::clone(&says));
+            row.on_change(move || {
+                if !filling.get() && !own.get() {
+                    own.set(true);
+                    says();
+                }
+            });
             group.remove(&add_row);
             group.add(&row.row);
             group.add(&add_row);
             rows.borrow_mut().push(row);
+        })
+    };
+    // The calendar's, or the event's, put in the rows for a timed or an all-day event.
+    let calendar_reminders = move |all_day: bool| -> Vec<Reminder> {
+        defaults.as_ref().map(|details| if all_day { details.all_day_reminders.clone() } else { details.timed_reminders.clone() }).unwrap_or_default()
+    };
+    let fill = {
+        let (rows, group, push_row, filling) = (Rc::clone(&rows), notifications.clone(), Rc::clone(&push_row), Rc::clone(&filling));
+        Rc::new(move |reminders: Vec<Reminder>, all_day: bool| {
+            filling.set(true);
+            for row in rows.borrow_mut().drain(..) {
+                group.remove(&row.row);
+            }
+            for reminder in reminders {
+                push_row(reminder, all_day);
+            }
+            filling.set(false);
+        })
+    };
+    let all_day_now = matches!(times, Times::AllDay { .. });
+    let own_first = fields.reminders.clone();
+    fill(own_first.clone().unwrap_or_else(|| calendar_reminders(all_day_now)), all_day_now);
+    says();
+    let calendar_reminders = Rc::new(calendar_reminders);
+    {
+        let (fill, own, says, editor, calendar_reminders) = (Rc::clone(&fill), Rc::clone(&own), Rc::clone(&says), editor.clone(), Rc::clone(&calendar_reminders));
+        use_calendars.connect_clicked(move |_| {
+            own.set(false);
+            let all_day = matches!(editor.when(), Times::AllDay { .. });
+            fill(calendar_reminders(all_day), all_day);
+            says();
+        });
+    }
+    // Another kind of day, another set of the calendar's own.
+    {
+        let (fill, own) = (Rc::clone(&fill), Rc::clone(&own));
+        editor.all_day.connect_active_notify(move |switch| {
+            if !own.get() {
+                fill(calendar_reminders(switch.is_active()), switch.is_active());
+            }
+        });
+    }
+    {
+        let (push_row, editor, own, says) = (Rc::clone(&push_row), editor.clone(), Rc::clone(&own), Rc::clone(&says));
+        add.connect_activated(move |_| {
+            let all_day = matches!(editor.when(), Times::AllDay { .. });
+            // The first of the choices, as it was: ten minutes before, or the day before at nine for a whole day.
+            push_row(Reminder { minutes_before: if all_day { ALL_DAY_REMINDERS[1] } else { 10 }, by_email: false }, all_day);
+            if !own.get() {
+                own.set(true);
+                says();
+            }
         });
     }
     page.add(&notifications);
@@ -775,11 +937,14 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         .map(|invitee| {
             let name = attendee_names.get(&invitee.email.to_lowercase()).cloned().unwrap_or_default();
             let words = answers::answer_words(invitee.answer).to_owned();
-            (cera_core::recipients::Address { name, email: invitee.email.clone() }, if invitee.optional { format!("{words}, optional") } else { words })
+            (cera_core::recipients::Address { name, email: invitee.email.clone() }, words)
         })
         .collect();
     let attendees = crate::composer::recipients::Recipients::attendees("Attendees", &known);
     attendees.set_account(&item.user_id);
+    if !making {
+        attendees.set_optional(&fields.attendees.iter().filter(|invitee| invitee.optional).map(|invitee| invitee.email.clone()).collect::<Vec<_>>());
+    }
     // An attendee's token opens their person popover on a click, as the event's popover's names do.
     attendees.open_people_in(crate::person_popover::Host::calendar(window));
     attendees.set_suggestions(Rc::new(suggestions));
@@ -856,7 +1021,10 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
     }
 
     let foot = adw::PreferencesGroup::new();
-    let delete = adw::ButtonRow::builder().title("Delete Event").css_classes(["destructive-action"]).build();
+    // Its style class added to the row's own: a class list given to the builder replaces them, which drew the row as
+    // a thin bar (seen on the GNOME VM, 2026-12-29).
+    let delete = adw::ButtonRow::builder().title("Delete Event").build();
+    delete.add_css_class("destructive-action");
     foot.add(&delete);
     if !making {
         page.add(&foot);
@@ -887,9 +1055,22 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
             }
         });
     }
+    let saved = Rc::new(Cell::new(false));
     {
-        let window = window.clone();
-        dialog.connect_closed(move |_| window.set_editing(false));
+        let (window, saved, key) = (window.clone(), Rc::clone(&saved), item.key());
+        dialog.connect_closed(move |_| {
+            window.set_editing(false);
+            if making {
+                if !saved.get()
+                    && let Some(cancelled) = &cancelled
+                {
+                    cancelled();
+                }
+            } else {
+                // The focus back on the event in the grid, which the window drew again, not on the day header.
+                edit::focus_back(&window, &key);
+            }
+        });
     }
     {
         let dialog = dialog.clone();
@@ -905,11 +1086,11 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
         });
     }
     let saving = {
-        let (window, item, dialog, editor, rows, attendees) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows), attendees.clone());
-        let (title, place, repeat, calendar, defaults, notes) = (title.clone(), place.clone(), repeat.clone(), calendar.clone(), defaults.clone(), notes.clone());
+        let (window, item, dialog, editor, rows, attendees, saved) = (window.clone(), item.clone(), dialog.clone(), editor.clone(), Rc::clone(&rows), attendees.clone(), Rc::clone(&saved));
+        let (title, place, calendar, own, notes) = (title.clone(), place.clone(), calendar.clone(), Rc::clone(&own), notes.clone());
+        let (chosen_rule, first_rule) = (Rc::clone(&chosen_rule), first_rule.clone());
         let attendee_names = attendee_names.clone();
         let meet = meet.clone();
-        let custom_rule = Rc::clone(&custom_rule);
         Rc::new(move || {
             if meet.as_ref().is_some_and(|meet| meet.busy()) {
                 window.toast("Wait for the Proton Meet link to be made");
@@ -917,25 +1098,26 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
             }
             attendees.finish();
             let buffer = notes.buffer();
-            let reminders = (!defaults.is_active()).then(|| rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect::<Vec<_>>());
-            let chosen = match (repeat.selected() == custom_at, custom_rule.borrow().clone()) {
-                // A custom rule moves with a start moved since it was chosen (its weekday, its month's day, its end).
-                (true, Some(rule)) => {
-                    let (start, zone) = (start_day(&editor.when()), editor.zone());
-                    let all_day = matches!(editor.when(), Times::AllDay { .. });
-                    match cera_calendar::custom::Custom::from_rule(&rule, first_start, &zone) {
-                        Some(custom) if start != first_start => Repeat::Custom(custom.moved(first_start, start).rule(start, all_day, &zone)),
-                        _ => Repeat::Custom(rule),
-                    }
+            let reminders = own.get().then(|| rows.borrow().iter().filter(|row| row.row.is_visible()).map(ReminderRow::reminder).collect::<Vec<_>>());
+            let rule = {
+                let (start, zone) = (start_day(&editor.when()), editor.zone());
+                let all_day = matches!(editor.when(), Times::AllDay { .. });
+                let now = chosen_rule.borrow().clone();
+                let unchanged = now == first_rule && start == first_start;
+                match now {
+                    Chosen::Never => None,
+                    Chosen::Raw(rule) => Some(rule),
+                    // As it was read, with the start where it was: the rule's own words, not a rewrite of them.
+                    Chosen::Model(_) if unchanged => original.repeat.clone(),
+                    Chosen::Model(custom) => Some(custom.rule(start, all_day, &zone)),
                 }
-                _ => repeats.get(repeat.selected() as usize).cloned().unwrap_or(Repeat::Never),
             };
             let changed = EventFields {
                 title: title.text().to_string(),
                 location: place.text().to_string(),
                 description: buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string(),
                 when: editor.when().into(),
-                repeat: chosen.rule(),
+                repeat: rule,
                 reminders,
                 attendees: invitees_of(&attendees, &original.attendees),
                 conference: meet.as_ref().map_or_else(|| original.conference.clone(), |meet| meet.conference()),
@@ -943,6 +1125,7 @@ fn build(window: &CalendarWindow, item: &Item, fields: EventFields, suggestions:
             // A link Proton's setting asks for, made only now the event is saved.
             let adds_meet = meet.as_ref().is_some_and(|meet| meet.adds_on_save());
             let to = calendars.get(calendar.selected() as usize).cloned().filter(|(to, _)| *to != item.calendar.id);
+            saved.set(true);
             dialog.close();
             if making {
                 // Made in the calendar chosen, asking first where people are invited; cancelled, the form is shown again.
@@ -1035,6 +1218,220 @@ fn focus_once_laid_out(group: &gtk::Widget, attendees: crate::composer::recipien
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every widget of type `T` under `widget` that `wanted` says yes to.
+    fn find_all<T: IsA<gtk::Widget>>(widget: &gtk::Widget, wanted: &dyn Fn(&T) -> bool, found: &mut Vec<T>) {
+        if let Some(one) = widget.downcast_ref::<T>()
+            && wanted(one)
+        {
+            found.push(one.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(one) = child {
+            find_all(&one, wanted, found);
+            child = one.next_sibling();
+        }
+    }
+
+    fn only<T: IsA<gtk::Widget>>(widget: &gtk::Widget, what: &str, wanted: &dyn Fn(&T) -> bool) -> T {
+        let mut found = Vec::new();
+        find_all(widget, wanted, &mut found);
+        assert_eq!(found.len(), 1, "one {what}");
+        found.remove(0)
+    }
+
+    fn settle() {
+        let context = glib::MainContext::default();
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            context.iteration(false);
+        }
+    }
+
+    /// The form for a Wednesday event of two hours, open over a window with no account: `reminders` as the event
+    /// holds them (none: the calendar's own, `defaults`), `rule` its repeat; the dialog's content.
+    fn open_form(app_id: &str, rule: Option<&str>, reminders: Option<Vec<Reminder>>, defaults: Option<cera_core::calendar::CalendarDetails>, attendees: Vec<Invitee>) -> (CalendarWindow, gtk::Widget) {
+        let app = adw::Application::builder().application_id(app_id).build();
+        let _ = app.register(gtk::gio::Cancellable::NONE);
+        let window = CalendarWindow::new(&app);
+        window.present();
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let at = |hour| jiff::civil::date(2027, 2, 3).at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+        let fields = EventFields {
+            title: "Lunch".to_owned(),
+            location: String::new(),
+            description: String::new(),
+            when: Times::Timed { start: at(10), end: at(12) }.into(),
+            repeat: rule.map(str::to_owned),
+            reminders,
+            attendees,
+            conference: None,
+        };
+        let calendar = CalendarInfo {
+            id: "c".into(),
+            name: "Work".into(),
+            color: "#273EB2".into(),
+            kind: cera_core::calendar::CalendarKind::Mine,
+            email: "me@proton.me".into(),
+            owner: "me@proton.me".into(),
+            shown_at_proton: true,
+            member_id: "m".into(),
+            description: String::new(),
+            writable: true,
+            disabled: false,
+        };
+        let item = new_item("u", &calendar, &fields, &[], &zone);
+        build(&window, &item, fields, Vec::new(), defaults, How { making: false, at_attendees: false, cancelled: None });
+        settle();
+        let content = window.window().visible_dialog().and_then(|dialog| dialog.child()).expect("the form is shown");
+        (window, content)
+    }
+
+    fn repeat_row(form: &gtk::Widget) -> adw::ComboRow {
+        only::<adw::ComboRow>(form, "Repeat row", &|row| row.title() == "Repeat")
+    }
+
+    fn choices(row: &adw::ComboRow) -> Vec<String> {
+        let model = row.model().and_downcast::<gtk::StringList>().expect("strings");
+        (0..model.n_items()).filter_map(|at| model.string(at)).map(|text| text.to_string()).collect()
+    }
+
+    /// Repeat says its choices as the web calendar does, for the event's start, shows the one the rule is, and
+    /// renames them when the start moves (DESIGN.md, Repeat).
+    #[test]
+    fn repeat_names_its_choices_for_the_start_and_follows_it() {
+        crate::gtk_test::run("repeat_names_its_choices_for_the_start_and_follows_it", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let (window, form) = open_form("dk.hviid.cera.test.form.repeat", Some("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"), Some(Vec::new()), None, Vec::new());
+            let repeat = repeat_row(&form);
+            // 3 February 2027, the first Wednesday.
+            assert_eq!(
+                choices(&repeat),
+                [
+                    "Does Not Repeat",
+                    "Every Day",
+                    "Every Weekday (Monday to Friday)",
+                    "Every Week on Wednesday",
+                    "Every Month on Day 3",
+                    "Every Month on the First Wednesday",
+                    "Every Year",
+                    "Custom…"
+                ]
+            );
+            assert_eq!(repeat.selected(), 2, "Monday to Friday is Every Weekday, not Custom");
+            assert_eq!(repeat.subtitle().unwrap_or_default().as_str(), "");
+            // Every Week on Wednesday, then the start moved to the Saturday: its name follows.
+            repeat.set_selected(3);
+            // The first of the two date buttons is the start's.
+            let mut dates = Vec::new();
+            find_all::<gtk::MenuButton>(&form, &|button| button.label().as_deref() == Some("Wed 3 Feb 2027"), &mut dates);
+            let starts = dates.remove(0);
+            let calendar = starts.popover().and_then(|popover| popover.child()).and_downcast::<gtk::Calendar>().expect("a calendar");
+            calendar.select_day(&glib::DateTime::from_local(2027, 2, 6, 12, 0, 0.0).expect("a day"));
+            settle();
+            let repeat = repeat_row(&form);
+            assert!(choices(&repeat).contains(&"Every Week on Saturday".to_owned()), "{:?}", choices(&repeat));
+            assert!(!choices(&repeat).iter().any(|choice| choice.contains("Weekday")), "a Saturday has no weekday rule");
+            assert_eq!(repeat.selected_item().and_downcast::<gtk::StringObject>().map(|text| text.string().to_string()).as_deref(), Some("Every Week on Saturday"));
+            window.window().destroy();
+        });
+    }
+
+    /// A rule the form does not model is kept and said so; Custom… shows words under Repeat.
+    #[test]
+    fn a_rule_beyond_the_form_is_kept_as_custom() {
+        crate::gtk_test::run("a_rule_beyond_the_form_is_kept_as_custom", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let (window, form) = open_form("dk.hviid.cera.test.form.rule", Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=WE,FR"), Some(Vec::new()), None, Vec::new());
+            let repeat = repeat_row(&form);
+            let at = choices(&repeat).len() - 1;
+            assert_eq!(repeat.selected() as usize, at, "Custom…");
+            assert_eq!(repeat.subtitle().unwrap_or_default().as_str(), "Every 2 weeks on Wednesday and Friday");
+            window.window().destroy();
+        });
+    }
+
+    fn notification_rows(form: &gtk::Widget) -> Vec<adw::ActionRow> {
+        let mut found = Vec::new();
+        find_all::<adw::ActionRow>(form, &|row| row.title() == "Reminder", &mut found);
+        found
+    }
+
+    fn calendars_own() -> cera_core::calendar::CalendarDetails {
+        cera_core::calendar::CalendarDetails {
+            event_minutes: 60,
+            timed_reminders: vec![Reminder { minutes_before: 15, by_email: false }, Reminder { minutes_before: 1_440, by_email: true }],
+            all_day_reminders: vec![Reminder { minutes_before: 900, by_email: false }],
+        }
+    }
+
+    /// The reminders are said in words always: the calendar's own, labelled so, until one is changed, which makes
+    /// them the event's and offers Use the Calendar's, which puts the calendar's back.
+    #[test]
+    fn reminders_are_in_words_and_the_calendars_come_back_with_one_button() {
+        crate::gtk_test::run("reminders_are_in_words_and_the_calendars_come_back_with_one_button", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let (window, form) = open_form("dk.hviid.cera.test.form.reminders", None, None, Some(calendars_own()), Vec::new());
+            let group = only::<adw::PreferencesGroup>(&form, "Notifications group", &|group| group.title() == "Notifications");
+            let use_calendars = only::<gtk::Button>(&form, "Use the Calendar's", &|button| button.label().as_deref() == Some("Use the Calendar's"));
+            assert_eq!(group.description().as_deref(), Some("From the calendar"));
+            assert!(!use_calendars.is_visible(), "the calendar's own need no button to come back");
+            let rows = notification_rows(&form);
+            assert_eq!(rows.len(), 2, "the calendar's two, shown");
+            let words = |row: &adw::ActionRow| {
+                let mut found = Vec::new();
+                find_all::<gtk::DropDown>(row.upcast_ref(), &|_| true, &mut found);
+                found.iter().filter_map(|drop| drop.selected_item().and_downcast::<gtk::StringObject>().map(|text| text.string().to_string())).collect::<Vec<_>>()
+            };
+            assert_eq!(words(&rows[0]), ["15 minutes before", "Notification"]);
+            assert_eq!(words(&rows[1]), ["1 day before", "Email"]);
+
+            // Changing one makes them the event's own.
+            let mut first = Vec::new();
+            find_all::<gtk::DropDown>(rows[0].upcast_ref(), &|_| true, &mut first);
+            first[0].set_selected(first[0].selected() + 1);
+            assert!(use_calendars.is_visible(), "Use the Calendar's, now");
+            assert_ne!(group.description().as_deref(), Some("From the calendar"));
+
+            // Use the Calendar's: the calendar's back, labelled so.
+            use_calendars.emit_clicked();
+            assert!(!use_calendars.is_visible());
+            assert_eq!(group.description().as_deref(), Some("From the calendar"));
+            assert_eq!(words(&notification_rows(&form)[0]), ["15 minutes before", "Notification"]);
+            window.window().destroy();
+        });
+    }
+
+    /// An event with reminders of its own shows them as its own, with Use the Calendar's.
+    #[test]
+    fn an_events_own_reminders_offer_the_calendars() {
+        crate::gtk_test::run("an_events_own_reminders_offer_the_calendars", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let own = Some(vec![Reminder { minutes_before: 10, by_email: false }]);
+            let (window, form) = open_form("dk.hviid.cera.test.form.own", None, own, Some(calendars_own()), Vec::new());
+            let use_calendars = only::<gtk::Button>(&form, "Use the Calendar's", &|button| button.label().as_deref() == Some("Use the Calendar's"));
+            assert!(use_calendars.is_visible());
+            assert_eq!(notification_rows(&form).len(), 1, "its own one");
+            window.window().destroy();
+        });
+    }
+
+    /// The end shows the event's length, and Delete Event is a row of its own height with the destructive style.
+    #[test]
+    fn the_length_is_shown_and_delete_is_a_proper_destructive_row() {
+        crate::gtk_test::run("the_length_is_shown_and_delete_is_a_proper_destructive_row", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let (window, form) = open_form("dk.hviid.cera.test.form.length", None, Some(Vec::new()), None, Vec::new());
+            let length = only::<gtk::Label>(&form, "length", &|label| label.has_css_class("caption") && label.label().as_str() == "2 h");
+            assert!(length.is_visible());
+            assert_eq!(length.tooltip_text().as_deref(), Some("Length: 2 hours"));
+            let delete = only::<adw::ButtonRow>(&form, "Delete Event", &|row| row.title() == "Delete Event");
+            assert!(delete.has_css_class("destructive-action"));
+            let add = only::<adw::ButtonRow>(&form, "Add Notification", &|row| row.title() == "Add Notification");
+            assert!(delete.height() > 0 && delete.height() == add.height(), "a row's height like any button row's, not a thin bar: {} against {}", delete.height(), add.height());
+            window.window().destroy();
+        });
+    }
 
     /// A day chosen in a date button's calendar moves the event and shows on that button, the end moved with it.
     #[test]

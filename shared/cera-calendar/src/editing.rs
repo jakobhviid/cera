@@ -2,10 +2,9 @@
 //! "Making and changing events"; `docs/design/drag-and-drop.md`, 5): the time a drag across empty time makes, a
 //! double click's hour, where a moved or resized event goes, all snapped to a quarter of an hour; an occurrence's
 //! times moved to a new start, by whole days, or given a new end, each end keeping its own zone; a time of day as
-//! typed; Proton's choices for repeating and for reminders; a week's number.
+//! typed; Proton's choices for reminders and an event's length; a week's number.
 //!
-//! Repeating follows the web calendar's form (WebClients, `modelToFrequencyProperties.ts`) and week numbers its grid
-//! (`DayGrid.tsx`).
+//! Week numbers follow the web calendar's grid (`DayGrid.tsx`); what Repeat offers is [`crate::custom`].
 //!
 //! Times are the views' minutes ([`Minutes`]): wall-clock minutes in the zone shown, which [`crate::view::event_of`]
 //! gives the views, so a pointer's place in a grid reads as the same minutes the layout drew it at.
@@ -198,67 +197,33 @@ pub fn parse_clock(text: &str) -> Option<Time> {
     Some(Time::constant(hour as i8, minute as i8, 0, 0))
 }
 
-/// How an event repeats, as Proton's web calendar offers it (`modelToFrequencyProperties`): never, every day, week,
-/// month or year, or a rule of its own, which a change keeps as it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Repeat {
-    Never,
-    Daily,
-    Weekly,
-    Monthly,
-    Yearly,
-    /// Any other rule, as its RRULE value.
-    Custom(String),
-}
-
-impl Repeat {
-    /// The choices a form offers, in the web calendar's order (a custom rule is added where the event has one).
-    pub const CHOICES: [Repeat; 5] = [Repeat::Never, Repeat::Daily, Repeat::Weekly, Repeat::Monthly, Repeat::Yearly];
-
-    /// The choice an event's rule (its RRULE value) is.
-    pub fn of(rule: Option<&str>) -> Repeat {
-        let Some(rule) = rule.map(str::trim).filter(|rule| !rule.is_empty()) else { return Repeat::Never };
-        let mut frequency = None;
-        for part in rule.split(';') {
-            match part.split_once('=') {
-                Some(("FREQ", value)) => frequency = Some(value),
-                // The web calendar writes no interval of 1 and Proton keeps the week's start as it likes.
-                Some(("INTERVAL", "1") | ("WKST", _)) => {}
-                _ => return Repeat::Custom(rule.to_owned()),
-            }
-        }
-        match frequency {
-            Some("DAILY") => Repeat::Daily,
-            Some("WEEKLY") => Repeat::Weekly,
-            Some("MONTHLY") => Repeat::Monthly,
-            Some("YEARLY") => Repeat::Yearly,
-            _ => Repeat::Custom(rule.to_owned()),
-        }
+/// An event's length as Proton's end-time list says it (`TimeInput.tsx`): "30 min", "1 h", "1.5 h"; a quarter past the
+/// hour in whole minutes ("1 h 15 min"), and a day or more as days ("1 d 2 h"). `long` spells the units out, for a
+/// screen reader and a tooltip: "30 minutes", "1.5 hours", "1 hour 15 minutes".
+pub fn length_words(minutes: i64, long: bool) -> String {
+    let minutes = minutes.max(0);
+    let (days, rest) = (minutes / MINUTES_PER_DAY, minutes % MINUTES_PER_DAY);
+    let (hours, mins) = (rest / 60, rest % 60);
+    let unit = |count: i64, short: &str, one: &str, many: &str| match (long, count) {
+        (false, _) => format!("{count} {short}"),
+        (true, 1) => format!("{count} {one}"),
+        (true, _) => format!("{count} {many}"),
+    };
+    // A half hour is Proton's decimal: 1.5 h, 3.5 h.
+    if days == 0 && mins == 30 {
+        return if hours == 0 { unit(30, "min", "minute", "minutes") } else if long { format!("{hours}.5 hours") } else { format!("{hours}.5 h") };
     }
-
-    /// Its RRULE value, as the web calendar writes it: the frequency alone, the day or date coming from the start.
-    pub fn rule(&self) -> Option<String> {
-        match self {
-            Repeat::Never => None,
-            Repeat::Daily => Some("FREQ=DAILY".to_owned()),
-            Repeat::Weekly => Some("FREQ=WEEKLY".to_owned()),
-            Repeat::Monthly => Some("FREQ=MONTHLY".to_owned()),
-            Repeat::Yearly => Some("FREQ=YEARLY".to_owned()),
-            Repeat::Custom(rule) => Some(rule.clone()),
-        }
+    let mut parts = Vec::new();
+    if days > 0 {
+        parts.push(unit(days, "d", "day", "days"));
     }
-
-    /// Its words in a form.
-    pub fn title(&self) -> &'static str {
-        match self {
-            Repeat::Never => "Never",
-            Repeat::Daily => "Every Day",
-            Repeat::Weekly => "Every Week",
-            Repeat::Monthly => "Every Month",
-            Repeat::Yearly => "Every Year",
-            Repeat::Custom(_) => "Custom",
-        }
+    if hours > 0 {
+        parts.push(unit(hours, "h", "hour", "hours"));
     }
+    if mins > 0 || parts.is_empty() {
+        parts.push(unit(mins, "min", "minute", "minutes"));
+    }
+    parts.join(" ")
 }
 
 /// The reminders a form offers for a timed event, in minutes before its start: at the start, minutes, hours, a day,
@@ -402,16 +367,19 @@ mod tests {
     }
 
     #[test]
-    fn repeating_is_protons_choices_and_a_rule_of_its_own_is_kept() {
-        assert_eq!(Repeat::of(None), Repeat::Never);
-        assert_eq!(Repeat::of(Some("FREQ=WEEKLY")), Repeat::Weekly);
-        assert_eq!(Repeat::of(Some("FREQ=DAILY;INTERVAL=1")), Repeat::Daily);
-        let custom = Repeat::of(Some("FREQ=WEEKLY;BYDAY=MO,WE"));
-        assert_eq!(custom, Repeat::Custom("FREQ=WEEKLY;BYDAY=MO,WE".to_owned()));
-        assert_eq!(custom.rule().as_deref(), Some("FREQ=WEEKLY;BYDAY=MO,WE"), "kept as it was");
-        assert_eq!(Repeat::Monthly.rule().as_deref(), Some("FREQ=MONTHLY"));
-        assert_eq!(Repeat::Never.rule(), None);
-        assert_eq!(Repeat::of(Some("FREQ=YEARLY;COUNT=3")).title(), "Custom");
+    fn an_events_length_is_said_as_protons_end_list_says_it() {
+        assert_eq!(length_words(30, false), "30 min");
+        assert_eq!(length_words(60, false), "1 h");
+        assert_eq!(length_words(90, false), "1.5 h");
+        assert_eq!(length_words(120, false), "2 h");
+        assert_eq!(length_words(75, false), "1 h 15 min");
+        assert_eq!(length_words(0, false), "0 min");
+        assert_eq!(length_words(1_440 + 120, false), "1 d 2 h");
+        assert_eq!(length_words(30, true), "30 minutes");
+        assert_eq!(length_words(60, true), "1 hour");
+        assert_eq!(length_words(90, true), "1.5 hours");
+        assert_eq!(length_words(75, true), "1 hour 15 minutes");
+        assert_eq!(length_words(1, true), "1 minute");
     }
 
     #[test]

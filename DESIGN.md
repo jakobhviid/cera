@@ -1838,16 +1838,32 @@ dragging mail in.
   there; only the zones Proton keeps), and a zone per end: Start Time Zone and End Time Zone where the event ends in
   another zone than it starts in (a flight), else Set End Time Zone… under the Time Zone shown, the end then typed
   as the clock there shows it and the start's zone moving the end with it only while both are in one; Repeat
-  (Never, Every Day, Every Week, Every Month, Every Year, and Custom… last, which opens Custom Repeat over the form:
-  Every so many days, weeks, months or years, a week's days with the start's always one, a month's day as the
+  in the web calendar's own named choices for the event's start (`FrequencyInput.tsx`): Does Not Repeat, Every Day,
+  Every Weekday (Monday to Friday; only where the start is a weekday), Every Week on Wednesday, Every Month on Day 30,
+  Every Month on the Second Wednesday (not the fifth), Every Month on the Last Wednesday (only where it is the last),
+  Every Year, and Custom… last; the names follow the start as it moves, and the choice a rule is, is the one shown
+  (Monday to Friday weekly is Every Weekday, not Custom). Cera's Every Weekday is Monday to Friday whatever the week's
+  start, where the web calendar takes the first five days from it (Sunday to Thursday for a Sunday week); Custom… opens Custom Repeat over the form:
+  Every so many days, weeks, months or years, a week's days with the start's always one (shown on and locked, never
+  dimmed, which would read as off; pressing it leaves it on), a month's day as the
   start's date, its weekday's place ("the second Tuesday") or the last such weekday, and Ends Never, After so many
   times (49 at most, Proton's) or On a day (2037 at the latest), the rule said in words under it as it is chosen;
   Done gives it to the form, Cancel leaves Repeat as it was; a custom rule shows its words under Repeat with an Edit
   button, moves with the start as the web calendar's does, and a rule beyond the form is kept as it is until
-  another is chosen); Calendar; Notifications (The Calendar's Own, or the event's own reminders, each
-  a choice and Notification or Email, Remove, Add Notification); Attendees (below, Invitations); Notes; Delete Event at the foot; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A change to a repeating
-  event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event, All Future Events (not
-  from its first event) and All Events (one giving it a new rule not for one event); one with invitees "Send Update
+  another is chosen); Calendar; Notifications said in words, always shown (each a choice, "15 minutes before", and
+  Notification or Email, Remove, Add Notification): the calendar's own while the event has none of its own, labelled
+  "From the calendar", until any is changed, added or removed, which makes them the event's own and shows **Use the
+  Calendar's**, which puts the calendar's back (the calendar's defaults are read once and kept a few minutes, as
+  Calendar Settings keeps them); the end shows the event's length beside it ("2 h", "1.5 h", "30 min", as Proton's end
+  list says it, the full words in its tooltip); Attendees (below, Invitations), each token's menu offering **Make
+  Optional** or **Make Required** (the role Proton keeps, saved and mailed to no one, as the web calendar's
+  participant row does it; the token says ", optional"); Notes; Delete Event at the foot, a button row in the
+  destructive style; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A new event's form left by Cancel or Escape puts
+  the person back in the placeholder's popover, or the one line, with what they typed; leaving any form puts the focus
+  back on the event in the grid. A change to a repeating
+  event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event (what Return does),
+  All Future Events (not from its first event) and All Events (red in a delete; one giving it a new rule not for one
+  event), the narrowest first and Cancel last; one with invitees "Send Update
   to 3 Invitees?" (Send) or "Delete and Notify 3 Invitees?"; a repeating one with invitees both in one alert, changing
   or deleting all its events together, as Proton changes such a series as a whole. A one-off with no invitees asks
   nothing: Undo puts it back. Each change goes through the core at once, one after another (a second waits for the
@@ -1924,7 +1940,9 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   focused (maintainer's report, 2026-12-29: it opened at the top). **The
   form's Attendees** are a token field completed from the account's contacts as the composer's recipients are (rule 6),
   each token with the attendee's answer ("Maybe going", "Invited when saved" for one added), removed as a token is.
-  Saving asks what the change mails, as the core works it out: "Send Invitation to 1 Invitee?", "Send Update to 3
+  Saving asks what the change mails, as the core works it out: an invitation alone "Send Invitation to Jane Doe?" over
+  "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail." (two named, more counted), with Send
+  what Return does; otherwise "Send Update to 3
   Invitees?", "Send Cancellation to 1 Invitee?", or "Send Mail to 4 Invitees?" with each counted; a change only to the
   reminders asks nothing and mails no one; a repeating event with invitees asks once, changing all its events. Checked
   on the GNOME VM with lab accounts A and B (2026-12-27): A invited B from the form, B saw it hatched, in Invitations

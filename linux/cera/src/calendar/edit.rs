@@ -18,7 +18,7 @@ use cera_calendar::editing;
 use cera_calendar::layout::{MINUTES_PER_DAY, Minutes};
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
-use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, Occurrences, Question, Target, Undo, copied, default_calendar, mailing, question};
+use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, Occurrences, Question, Target, Told, Undo, copied, default_calendar, mailing, newly_invited, question, question_told};
 use cera_core::core::OpenAccount;
 use cera_core::drag::{CalendarOnto, Carry, EventDragged, Modifier, Outcome, event_done_words, event_onto};
 use cera_core::mail::MailError;
@@ -120,14 +120,28 @@ pub fn ask(window: &CalendarWindow, question: Option<Question>, then: impl FnOnc
     };
     let dialog = adw::AlertDialog::new(Some(&question.heading), Some(&question.body));
     dialog.add_response("cancel", "_Cancel");
-    for (at, (_, words)) in question.answers.iter().enumerate() {
-        dialog.add_response(&at.to_string(), words);
+    // The choices from the narrowest: Only This Event first, All Events last. A stack of buttons shows the responses
+    // last added first, so several are added the other way round.
+    let order: Vec<usize> = if question.answers.len() > 1 { (0..question.answers.len()).rev().collect() } else { vec![0] };
+    for at in order {
+        if let Some((_, words)) = question.answers.get(at) {
+            dialog.add_response(&at.to_string(), words);
+        }
     }
-    if let Some((at, _)) = question.answers.iter().enumerate().next_back() {
-        let destructive = question.heading.starts_with("Delete") || question.heading.starts_with("Remove");
-        dialog.set_response_appearance(&at.to_string(), if destructive { adw::ResponseAppearance::Destructive } else { adw::ResponseAppearance::Suggested });
+    let deleting = question.heading.starts_with("Delete") || question.heading.starts_with("Remove");
+    if !question.answers.is_empty() {
+        let last = question.answers.len() - 1;
+        if deleting {
+            // All Events is the one that cannot be put back by choosing again.
+            dialog.set_response_appearance(&last.to_string(), adw::ResponseAppearance::Destructive);
+        } else {
+            dialog.set_response_appearance("0", adw::ResponseAppearance::Suggested);
+        }
     }
-    dialog.set_default_response(Some("cancel"));
+    // What Return does is what the alert reads first: the narrowest change, or Send. A delete that notifies people
+    // leaves it on Cancel.
+    let notifying = deleting && question.answers.len() == 1;
+    dialog.set_default_response(Some(if question.answers.is_empty() || notifying { "cancel" } else { "0" }));
     dialog.set_close_response("cancel");
     let then = Rc::new(RefCell::new(Some(then)));
     let answers: Vec<Occurrences> = question.answers.iter().map(|(which, _)| *which).collect();
@@ -279,7 +293,7 @@ fn change_with(
         super::drag::release_ghost(window);
         return;
     };
-    let (target, title) = (target(item), title_of(item));
+    let (target, title, user_id) = (target(item), title_of(item), item.user_id.clone());
     let window = window.clone();
     queued(move || {
         let reading = (Arc::clone(&open), target.clone());
@@ -301,7 +315,12 @@ fn change_with(
                 let asking = Asking { mailing: Some(mailing(&before, &told)), ..asking };
                 // The title as the change leaves it, which the alert names.
                 let named = if fields.title.trim().is_empty() { title.clone() } else { fields.title.trim().to_owned() };
-                let asked = question(asking, &named);
+                let zone = window.zone_of();
+                let told = Told {
+                    who: newly_invited(&before, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)),
+                    when: when_words(&fields.when.clone().into(), &zone),
+                };
+                let asked = question_told(asking, &named, &told);
                 if asked.is_some()
                     && let Some(giving_way) = meet_asking
                 {
@@ -386,6 +405,17 @@ fn day_and_time(when: &Times, zone: &jiff::tz::TimeZone) -> String {
         Times::Timed { start, .. } => {
             let here = start.with_time_zone(zone.clone());
             format!("{}, {}", here.strftime("%A %-d %B"), super::views::clock(here.time()))
+        }
+    }
+}
+
+/// When an event is, as an alert says it: "Wednesday 30 December at 10:00", a whole day "Wednesday 30 December".
+fn when_words(when: &Times, zone: &jiff::tz::TimeZone) -> String {
+    match when {
+        Times::AllDay { first, .. } => first.strftime("%A %-d %B").to_string(),
+        Times::Timed { start, .. } => {
+            let here = start.with_time_zone(zone.clone());
+            format!("{} at {}", here.strftime("%A %-d %B"), super::views::clock(here.time()))
         }
     }
 }
@@ -501,9 +531,14 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
     let said = made_said(window, &fields);
     // What making it mails: the invitation to each person invited.
     let nobody = EventFields { attendees: Vec::new(), ..fields.clone() };
-    let asked = question(
+    let told = Told {
+        who: newly_invited(&nobody, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)),
+        when: when_words(&fields.when.clone().into(), &window.zone_of()),
+    };
+    let asked = question_told(
         Asking { doing: Doing::Change, repeats: false, first: true, new_rule: false, invitees: 0, mailing: Some(mailing(&nobody, &fields)) },
         &fields.title,
+        &told,
     );
     let window = window.clone();
     ask(&window.clone(), asked, move |which| {
@@ -1013,6 +1048,21 @@ fn timed_at(window: &CalendarWindow, at: Minutes) -> Option<Item> {
         .min_by_key(|item| item.laid.start)
 }
 
+/// The focus back on the event `key` in the grid once a form or an alert over it has closed: the window draws the grid
+/// again when editing stops, so the button is looked for after that, a few times, and left alone if the event is gone
+/// (deleted) or the person has moved the focus themselves.
+pub fn focus_back(window: &CalendarWindow, key: &str) {
+    let (window, key, tries) = (window.clone(), key.to_owned(), Rc::new(Cell::new(0)));
+    glib::timeout_add_local(Duration::from_millis(60), move || {
+        tries.set(tries.get() + 1);
+        if let Some(button) = window.inner_button(&key) {
+            button.grab_focus();
+            return glib::ControlFlow::Break;
+        }
+        if tries.get() >= 8 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+    });
+}
+
 /// Gives `item`'s button the focus (it selects the event and shows it), and says what it is.
 fn focus_event(window: &CalendarWindow, item: &Item) {
     let button = window.inner_button(&item.key());
@@ -1135,6 +1185,46 @@ mod arrow_tests {
             },
             laid: event_of(&when, &zone),
         }
+    }
+
+    /// The alert's default is what it reads first (the narrowest change, or Send), All Events is the destructive one of
+    /// a delete, and a delete that tells people leaves the default on Cancel (V7).
+    #[test]
+    fn an_alert_defaults_to_its_first_choice() {
+        crate::gtk_test::run("an_alert_defaults_to_its_first_choice", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.alerts").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            window.present();
+            spin();
+            let asked = |question: Question| {
+                ask(&window, Some(question), |_| {});
+                spin();
+                let dialog = window.window().visible_dialog().and_downcast::<adw::AlertDialog>().expect("the alert");
+                window.window().visible_dialog().expect("shown").force_close();
+                spin();
+                dialog
+            };
+            let series = |heading: &str| Question {
+                heading: heading.to_owned(),
+                body: String::new(),
+                answers: vec![(Occurrences::This, "Only This Event".to_owned()), (Occurrences::ThisAndFollowing, "All Future Events".to_owned()), (Occurrences::All, "All Events".to_owned())],
+            };
+            let delete = asked(series("Delete a Repeating Event?"));
+            assert_eq!(delete.default_response().as_deref(), Some("0"), "Only This Event");
+            assert_eq!(delete.response_appearance("2"), adw::ResponseAppearance::Destructive, "All Events is the red one");
+            assert_eq!(delete.response_appearance("0"), adw::ResponseAppearance::Default);
+            assert_eq!(delete.response_label("0").as_str(), "Only This Event");
+            let change = asked(series("Change a Repeating Event?"));
+            assert_eq!(change.default_response().as_deref(), Some("0"));
+            assert_eq!(change.response_appearance("0"), adw::ResponseAppearance::Suggested);
+            let send = asked(Question { heading: "Send Invitation to Jane Doe?".into(), body: String::new(), answers: vec![(Occurrences::All, "Send".to_owned())] });
+            assert_eq!(send.default_response().as_deref(), Some("0"), "Send is what Return does");
+            let notify = asked(Question { heading: "Delete and Notify 2 Invitees?".into(), body: String::new(), answers: vec![(Occurrences::All, "Delete and Notify".to_owned())] });
+            assert_eq!(notify.default_response().as_deref(), Some("cancel"));
+            window.window().destroy();
+        });
     }
 
     /// The arrows go from an empty time onto an event and off it again, and Return (the button's own) opens it; an

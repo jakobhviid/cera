@@ -399,6 +399,62 @@ pub fn removal_question(answer: Option<crate::invitations::Answer>, cancelled: b
     }
 }
 
+/// Who a change invites and when the event is, so the invitation's question can say them (DESIGN.md, "Invitees told
+/// first"): "Send Invitation to Jane Doe?" over "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by
+/// mail."
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    /// Those newly invited, as the person knows them (their name, else their address).
+    pub who: Vec<String>,
+    /// When the event is: "Wednesday 30 December at 10:00".
+    pub when: String,
+}
+
+/// Those `after` invites that `before` did not, by `name_of` their address, as the invitation names them.
+pub fn newly_invited(before: &EventFields, after: &EventFields, name_of: impl Fn(&str) -> String) -> Vec<String> {
+    after
+        .attendees
+        .iter()
+        .filter(|invitee| !before.attendees.iter().any(|held| same_address(&held.email, &invitee.email)))
+        .map(|invitee| {
+            let name = name_of(&invitee.email);
+            if name.trim().is_empty() { invitee.email.clone() } else { name }
+        })
+        .collect()
+}
+
+/// A list of names in words: "Jane Doe", "Jane Doe and John Smith", "Jane Doe, John Smith and Bo".
+fn names_listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// [`question`], where the change only invites (an event that does not repeat, and no one else to tell) saying who is
+/// invited and when, as the review's V7 words it: the heading names one or two people, or counts more; the body names
+/// the event as the person gave it and when it is, then who gets it by mail.
+pub fn question_told(asking: Asking, title: &str, told: &Told) -> Option<Question> {
+    let asked = question(asking, title)?;
+    let invites_only = asking.doing == Doing::Change
+        && !asking.repeats
+        && asking.invitees == 0
+        && asking.mailing.is_some_and(|mailing| mailing.invited > 0 && mailing.updated == 0 && mailing.cancelled == 0);
+    if !invites_only || told.who.is_empty() {
+        return Some(asked);
+    }
+    let named = if title.trim().is_empty() { "The event".to_owned() } else { format!("“{}”", title.trim()) };
+    let heading = if told.who.len() <= 2 { names_listed(&told.who) } else { invitees_words(told.who.len()) };
+    let gets = if told.who.len() == 1 { "gets" } else { "get" };
+    let when = if told.when.is_empty() { String::new() } else { format!(", {}", told.when) };
+    Some(Question {
+        heading: format!("Send Invitation to {heading}?"),
+        body: format!("{named}{when}. {} {gets} it by mail.", names_listed(&told.who)),
+        ..asked
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +549,54 @@ mod tests {
         let asked = question(Asking { mailing: Some(mailing(&no_one, &invited)), ..asking(Doing::Change, true, false, 0) }, "Standup").expect("asked");
         assert_eq!(answers(&Some(asked.clone())), [Occurrences::All]);
         assert_eq!(asked.heading, "Change All Events and Send Invitation to 1 Invitee?");
+    }
+
+    /// The invitation's question names who and when (V7), and a role changed mails no one (Proton's `getAttendeesDiff`:
+    /// a role alone is saved, never mailed).
+    #[test]
+    fn the_invitation_names_who_is_invited_and_when() {
+        use super::super::Invitee;
+        let nobody = EventFields {
+            title: "Design review".into(),
+            location: String::new(),
+            description: String::new(),
+            when: When::AllDay { first: jiff::civil::date(2026, 12, 30), last: jiff::civil::date(2026, 12, 30) },
+            repeat: None,
+            reminders: None,
+            attendees: Vec::new(),
+            conference: None,
+        };
+        let one = EventFields { attendees: vec![Invitee::new("jane@example.org")], ..nobody.clone() };
+        let told = |before: &EventFields, after: &EventFields| Told {
+            who: newly_invited(before, after, |email| if email == "jane@example.org" { "Jane Doe".to_owned() } else { String::new() }),
+            when: "Wednesday 30 December at 10:00".to_owned(),
+        };
+        let ask = |before: &EventFields, after: &EventFields| {
+            question_told(Asking { mailing: Some(mailing(before, after)), ..asking(Doing::Change, false, true, 0) }, &after.title, &told(before, after)).expect("asked")
+        };
+        let asked = ask(&nobody, &one);
+        assert_eq!(asked.heading, "Send Invitation to Jane Doe?");
+        assert_eq!(asked.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail.");
+        assert_eq!(asked.answers, [(Occurrences::All, "Send".to_owned())]);
+
+        let three = EventFields { attendees: vec![Invitee::new("jane@example.org"), Invitee::new("bo@example.org"), Invitee::new("cy@example.org")], ..nobody.clone() };
+        let asked = ask(&nobody, &three);
+        assert_eq!(asked.heading, "Send Invitation to 3 Invitees?");
+        assert_eq!(asked.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe, bo@example.org and cy@example.org get it by mail.");
+        let two = EventFields { attendees: three.attendees[..2].to_vec(), ..nobody.clone() };
+        assert_eq!(ask(&nobody, &two).heading, "Send Invitation to Jane Doe and bo@example.org?");
+
+        // An update, or a series, is worded as before.
+        let renamed = EventFields { title: "Planning".into(), ..one.clone() };
+        let before = EventFields { attendees: one.attendees.clone(), ..nobody.clone() };
+        let update = question_told(Asking { mailing: Some(mailing(&before, &renamed)), ..asking(Doing::Change, false, true, 1) }, "Planning", &told(&before, &renamed)).expect("asked");
+        assert_eq!(update.heading, "Send Update to 1 Invitee?");
+
+        // Made optional: saved, and no one is mailed or asked.
+        let optional = EventFields { attendees: vec![Invitee { optional: true, ..Invitee::new("jane@example.org") }], ..nobody.clone() };
+        assert_ne!(one, optional, "the role is a change to save");
+        assert_eq!(mailing(&one, &optional), Mailing::default());
+        assert_eq!(question(Asking { mailing: Some(mailing(&one, &optional)), ..asking(Doing::Change, false, true, 1) }, "Design review"), None);
     }
 
     #[test]

@@ -315,6 +315,103 @@ impl Custom {
     }
 }
 
+/// What Repeat says for an event that does not repeat (Proton's own words, as the web calendar's `FrequencyInput.tsx`).
+pub const DOES_NOT_REPEAT: &str = "Does Not Repeat";
+
+/// The days "Every Weekday" is: Monday to Friday.
+const WORKING_DAYS: [Weekday; 5] = [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday];
+
+/// Repeat's named choices for an event starting on a day, as the web calendar's menu offers them (WebClients,
+/// `FrequencyInput.tsx`, `useMonthlyOptions.tsx`): each says the case it is for ("Every Week on Wednesday", "Every
+/// Month on Day 30"), so a name changes as the start moves, and one that does not apply to the start is not offered
+/// (a weekday rule for a Saturday, "the fifth Tuesday"). Anything else is Custom…. "Every Weekday" is Monday to
+/// Friday: the web calendar takes the first five days of the week from the week's start, which for a week starting
+/// on Sunday is Sunday to Thursday, and that is no one's weekday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Daily,
+    Weekdays,
+    Weekly,
+    Monthly(MonthlyOn),
+    Yearly,
+}
+
+impl Preset {
+    /// The choices offered for an event starting on `start`, in the web calendar's order.
+    pub fn offered(start: Date) -> Vec<Preset> {
+        let mut presets = vec![Preset::Daily];
+        if WORKING_DAYS.contains(&start.weekday()) {
+            presets.push(Preset::Weekdays);
+        }
+        presets.push(Preset::Weekly);
+        presets.push(Preset::Monthly(MonthlyOn::Date));
+        // No "the fifth Tuesday", and "the last" only where the start is the last such day.
+        if place_in_month(start) <= 4 {
+            presets.push(Preset::Monthly(MonthlyOn::Weekday));
+        }
+        if last_in_month(start) {
+            presets.push(Preset::Monthly(MonthlyOn::LastWeekday));
+        }
+        presets.push(Preset::Yearly);
+        presets
+    }
+
+    /// Its words in the menu, for an event starting on `start`.
+    pub fn title(self, start: Date) -> String {
+        match self {
+            Preset::Daily => "Every Day".to_owned(),
+            Preset::Weekdays => "Every Weekday (Monday to Friday)".to_owned(),
+            Preset::Weekly => format!("Every Week on {}", weekday_name(start.weekday())),
+            Preset::Monthly(MonthlyOn::Date) => format!("Every Month on Day {}", start.day()),
+            Preset::Monthly(MonthlyOn::Weekday) => {
+                let place = ordinal(place_in_month(start));
+                format!("Every Month on the {}{} {}", place[..1].to_uppercase(), &place[1..], weekday_name(start.weekday()))
+            }
+            Preset::Monthly(MonthlyOn::LastWeekday) => format!("Every Month on the Last {}", weekday_name(start.weekday())),
+            Preset::Yearly => "Every Year".to_owned(),
+        }
+    }
+
+    /// The rule it makes for an event starting on `start`, as the form edits one.
+    pub fn custom(self, start: Date) -> Custom {
+        let new = Custom::new(start);
+        match self {
+            Preset::Daily => Custom { frequency: Frequency::Daily, ..new },
+            Preset::Weekdays => Custom { days: WORKING_DAYS.to_vec(), ..new },
+            Preset::Weekly => new,
+            Preset::Monthly(on) => Custom { frequency: Frequency::Monthly, monthly: on, ..new },
+            Preset::Yearly => Custom { frequency: Frequency::Yearly, ..new },
+        }
+    }
+
+    /// The choice a rule is for an event starting on `start`: every one, no interval, no end, and the start's own
+    /// case. None where it is a Custom rule.
+    pub fn of(custom: &Custom, start: Date) -> Option<Preset> {
+        if custom.interval != 1 || custom.ends != Ends::Never {
+            return None;
+        }
+        match custom.frequency {
+            Frequency::Daily => Some(Preset::Daily),
+            Frequency::Yearly => Some(Preset::Yearly),
+            Frequency::Weekly => {
+                let mut days = custom.days.clone();
+                if !days.contains(&start.weekday()) {
+                    days.push(start.weekday());
+                }
+                let days = sorted(days);
+                if days == [start.weekday()] {
+                    Some(Preset::Weekly)
+                } else if days == WORKING_DAYS {
+                    Some(Preset::Weekdays)
+                } else {
+                    None
+                }
+            }
+            Frequency::Monthly => Self::offered(start).into_iter().find(|preset| *preset == Preset::Monthly(custom.monthly)),
+        }
+    }
+}
+
 /// The day an UNTIL ends on, in the start's zone (`getUntilDate`): a date as it is, a time in UTC read there.
 fn until_day(value: &str, zone: &TimeZone) -> Option<Date> {
     let (day, time) = value.split_once('T').unwrap_or((value, ""));
@@ -685,5 +782,81 @@ mod tests {
             assert_eq!(read, plain, "{week_start} does not change the Custom choice");
             assert_eq!(read.rule(monday, false, &zone), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE");
         }
+    }
+
+    fn titles(start: Date) -> Vec<String> {
+        Preset::offered(start).into_iter().map(|preset| preset.title(start)).collect()
+    }
+
+    /// Repeat's choices name the case, as the web calendar's menu does, and follow the start (WebClients,
+    /// `FrequencyInput.tsx`): a weekday rule only for a weekday, "the last" only for a last such day, never "the fifth".
+    #[test]
+    fn repeat_offers_the_web_calendars_named_choices_for_the_start() {
+        // The last Wednesday of 2026 (30 December) is also the fifth: the fifth is not offered, the last is.
+        assert_eq!(
+            titles(date(2026, 12, 30)),
+            [
+                "Every Day",
+                "Every Weekday (Monday to Friday)",
+                "Every Week on Wednesday",
+                "Every Month on Day 30",
+                "Every Month on the Last Wednesday",
+                "Every Year"
+            ]
+        );
+        // The second Tuesday (9 February 2027): its place, not the last.
+        assert_eq!(
+            titles(date(2027, 2, 9)),
+            ["Every Day", "Every Weekday (Monday to Friday)", "Every Week on Tuesday", "Every Month on Day 9", "Every Month on the Second Tuesday", "Every Year"]
+        );
+        // The fourth and last Friday (26 February 2027): both.
+        assert!(titles(date(2027, 2, 26)).ends_with(&["Every Month on the Fourth Friday".to_owned(), "Every Month on the Last Friday".to_owned(), "Every Year".to_owned()]));
+        // A Saturday has no weekday rule.
+        let saturday = titles(date(2027, 2, 6));
+        assert!(!saturday.iter().any(|title| title.contains("Weekday")), "{saturday:?}");
+        assert_eq!(saturday[1], "Every Week on Saturday");
+    }
+
+    /// Each choice writes the rule the web calendar writes for it and is read back as itself; a rule with an
+    /// interval, an end or other days is Custom.
+    #[test]
+    fn a_choice_writes_the_web_calendars_rule_and_is_read_back() {
+        let zone = copenhagen();
+        for start in [date(2026, 12, 30), date(2027, 2, 9), date(2027, 2, 26), date(2027, 2, 6)] {
+            for preset in Preset::offered(start) {
+                let custom = preset.custom(start);
+                let rule = custom.rule(start, false, &zone);
+                let read = Custom::from_rule(&rule, start, &zone).expect("a rule the form reads");
+                assert_eq!(Preset::of(&read, start), Some(preset), "{rule} on {start}");
+            }
+        }
+        let wednesday = date(2026, 12, 30);
+        let rule = |preset: Preset| preset.custom(wednesday).rule(wednesday, false, &zone);
+        assert_eq!(rule(Preset::Daily), "FREQ=DAILY");
+        assert_eq!(rule(Preset::Weekdays), "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+        assert_eq!(rule(Preset::Weekly), "FREQ=WEEKLY");
+        assert_eq!(rule(Preset::Monthly(MonthlyOn::Date)), "FREQ=MONTHLY");
+        assert_eq!(rule(Preset::Monthly(MonthlyOn::LastWeekday)), "FREQ=MONTHLY;BYDAY=WE;BYSETPOS=-1");
+        assert_eq!(rule(Preset::Yearly), "FREQ=YEARLY");
+
+        let of = |rule: &str, start: Date| Custom::from_rule(rule, start, &zone).and_then(|custom| Preset::of(&custom, start));
+        assert_eq!(of("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;WKST=MO", wednesday), Some(Preset::Weekdays));
+        assert_eq!(of("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", date(2027, 2, 6)), None, "a Saturday start makes it six days");
+        assert_eq!(of("FREQ=WEEKLY;INTERVAL=2", wednesday), None);
+        assert_eq!(of("FREQ=WEEKLY;COUNT=4", wednesday), None);
+        assert_eq!(of("FREQ=WEEKLY;BYDAY=MO,WE", wednesday), None);
+        assert_eq!(of("FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2", date(2027, 2, 9)), Some(Preset::Monthly(MonthlyOn::Weekday)));
+    }
+
+    /// A start moved to a day the choice does not fit makes the rule Custom, as the web calendar's does
+    /// (`getFrequencyModelChange`): the weekday rule moved to a Saturday has six days.
+    #[test]
+    fn a_choice_moved_with_its_start_keeps_the_rule_it_was() {
+        let (wednesday, saturday) = (date(2026, 12, 30), date(2027, 1, 2));
+        let moved = Preset::Weekdays.custom(wednesday).moved(wednesday, saturday);
+        assert_eq!(Preset::of(&moved, saturday), None);
+        assert!(moved.days.contains(&Weekday::Saturday) && moved.days.contains(&Weekday::Monday));
+        let weekly = Preset::Weekly.custom(wednesday).moved(wednesday, saturday);
+        assert_eq!(Preset::of(&weekly, saturday), Some(Preset::Weekly), "its title now names Saturday");
     }
 }
