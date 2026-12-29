@@ -294,6 +294,15 @@ maintainer says; each with where it is and how it shows):
   the viewer's next package: the popover read only what is kept too, by the rule that a window asks nothing.
 - **A website icons fill that panics stops that account's fills until a restart** (its `FILLING` entry is never
   cleared; found by the loose-ends build, 2026-12-29). To fix: the entry cleared on every way out (a guard).
+- **Preferences' pages in the order a person looks for them (SETTLED, maintainer, 2026-12-29).** Who, then the
+  app as a whole, then each app in the windows' order, then trust, then the advanced: **Accounts, General,
+  Appearance, Notifications, Mail, Calendar, Contacts, Privacy and Security, Shortcuts Outside Cera, AI Agents**,
+  with a little space between those groups in the sidebar, as GNOME's Settings has. Appearance and Notifications,
+  which nearly everyone changes, move above the apps' pages. A new **Contacts** page holds Contacts from the System
+  (today on Accounts) and is where Preferences opens from the Contacts window. The Accounts page holds the accounts
+  and Add Account… alone: each account's **Blocked Senders** moves to that account's own page (behind its arrow), as
+  the list is the account's at Proton, rather than one section per account on the overview. Go To's setting rows,
+  DESIGN.md's Preferences table and the Mac's Settings order follow.
 - **A message is marked read as it is passed over.** Done (Settings frame): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays). To check with the viewer's timer (`conversation.rs` `mark_read`): that a message passed over within the
@@ -332,7 +341,9 @@ Each package is gated and merged alone; a beta after each wave.
   - *Vivid colours* (Sonnet): Preferences, Appearance, Colours: Soft, Vivid, for events, calendars and labels.
     `calendar/style.rs`, the label chips' CSS, `preferences.rs` (Appearance), `cera_core::preferences`.
   - *The icon outside the desktop* (Sonnet): `draw.py`'s cut copy, the site, the release page, the software page.
-- *Menus* (Opus, before the viewer's next package, which adds a message's own actions to its "…" menu): the one
+- *Preferences' order* (Sonnet, once Vivid colours has merged, which works on Appearance): the pages' order, the
+    Contacts page, Blocked Senders on each account's page. `preferences.rs` and its pages, `cera_core::settings_rows`.
+  - *Menus* (Opus, before the viewer's next package, which adds a message's own actions to its "…" menu): the one
     order and every right click by the settled rule. `cera_core::commands`, the menus' builders in each window.
 - **Wave 3** (2 agents):
   - *Viewer: Standard, Light, Dark (with "every message light" as a Standard), one message's own actions in its "…"
