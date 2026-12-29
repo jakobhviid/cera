@@ -259,7 +259,8 @@ pub fn email_attendees(open: Arc<OpenAccount>, item: &Item) {
             Ok(_) => return crate::application::toast_in_front("This event invites no one else"),
             Err(problem) => return crate::application::toast_in_front(&format!("The attendees could not be read: {problem}")),
         };
-        crate::application::in_mail(move |mail| {
+        // A composer alone (`cera_core::one_list::needs`), the Mail window left as it was.
+        crate::application::with_mail_for(cera_core::one_list::Needs::Composer, move |mail| {
             match mail.opened().iter().position(|(account, _)| account.user_id == user_id) {
                 Some(at) => crate::composer::Composer::new_message_about(mail, at, to, subject),
                 None => mail.toast("The event’s account is not open in Mail"),
@@ -273,7 +274,14 @@ pub fn email_attendees(open: Arc<OpenAccount>, item: &Item) {
 pub fn show_message(open: Arc<OpenAccount>, item: &Item) {
     let user_id = item.user_id.clone();
     let notes = item.occurrence.description.clone().unwrap_or_default();
+    // From Go To from anywhere, in a viewer of its own (`cera_core::one_list::needs`).
+    let alone = crate::goto::acting_alone();
     tasks::run(async move { open.message_named_in(&notes).await }, move |found| match found {
+        Ok(Some(row)) if alone => crate::application::with_mail_for(cera_core::one_list::Needs::Viewer, move |mail| {
+            if !mail.view_message(&user_id, row) {
+                crate::application::toast_in_front("The message’s account is not open in Mail");
+            }
+        }),
         Ok(Some(row)) => crate::application::in_mail(move |mail| {
             if !mail.show_message(&user_id, row) {
                 mail.toast("The message’s account is not open in Mail");

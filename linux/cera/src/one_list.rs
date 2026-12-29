@@ -206,7 +206,10 @@ pub fn act_on_person(known: &Known, id: &str, learned: &Rc<Learned>) -> Option<L
     let user_id = known.user_id.clone();
     match id {
         "act:show-mail" => crate::application::in_mail(move |mail| mail.search_for(&address)),
-        "act:new-message" => crate::application::in_mail(move |mail| mail.new_message_to_from(user_id.as_deref().unwrap_or_default(), &address)),
+        // A composer alone (`cera_core::one_list::needs`), the Mail window left as it was.
+        "act:new-message" => crate::application::with_mail_for(one_list::Needs::Composer, move |mail| {
+            mail.new_message_to_from(user_id.as_deref().unwrap_or_default(), &address)
+        }),
         "act:show-contact" => match &known.card {
             Some(card) => with_contacts(card, false),
             None => crate::contacts::show_address(&address),
@@ -332,14 +335,10 @@ pub fn picked(here: Here, row: &Row, typed: &str, learned: &Rc<Learned>) -> Pick
             }
             Picked::Done
         }
+        // Preferences alone (`cera_core::one_list::needs`), the Mail window left as it was.
         "set" => {
             if let Some(id) = cera_core::settings_rows::of_row(&row.id) {
-                if let Some(app) = gio::Application::default() {
-                    app.activate_action("mail", None);
-                }
-                if let Some(mail) = crate::application::mail() {
-                    crate::preferences::show_row(&mail, id);
-                }
+                crate::application::with_mail_for(one_list::needs(here, &row.id), move |mail| crate::preferences::show_row(mail, id));
             }
             Picked::Done
         }

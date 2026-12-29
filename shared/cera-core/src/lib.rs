@@ -55,6 +55,7 @@ pub mod mcp;
 pub mod notify;
 pub mod one_list;
 pub mod outside;
+pub mod outside_shortcuts;
 pub mod pace;
 pub mod pickers;
 mod scroll;

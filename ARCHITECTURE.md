@@ -573,7 +573,7 @@ Anything that is not specific to one platform lives in the core, once (PRINCIPLE
 | `cera-bridge` | the Mac | lib | Not built (M3). The bridge the Mac's core process calls through UniFFI: the core opened with the Mac's parts (the Keychain, the folders, notifications) as foreign traits ("The Mac") |
 | `cera-wire` | every platform | lib | Not built (M3). What crosses between the Mac's core process and its three apps, defined once: the views' records, the one command message, Go To, routing; serde's and UniFFI's types at once, with no dependency on the SDK. Served by `cera_core::remote` and tested in the gate on Linux |
 | `cera-client` | the Mac | lib | Not built (M3). The three apps' end of the wire, through UniFFI: views with their changes, reads, commands. It links no SDK and holds no state of its own |
-| `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background portal |
+| `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background, FileTransfer and Global Shortcuts portals |
 | `cera` | Linux (GNOME) | bin | The GTK 4 and libadwaita app over `cera-core` |
 | `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions (`$CERA_DEV_HOME`, or `~/.local/share/cera-dev` and `~/.cache/cera-dev`), never the app's, so the two never rotate one refresh token |
 
@@ -2055,7 +2055,7 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   the application opens by action (`app.mail`, `app.calendar`, `app.contacts`), which the `.desktop` file's actions,
   the tray and the search provider call. The `.desktop` file's actions
   are command-line options of the one program (`cera --mail`, `--calendar`, `--contacts`, `--new-message`, `--new-event`,
-  `--new-contact`, each the action of that name): the application has `HANDLES_COMMAND_LINE`, so a second
+  `--new-contact`, each the action of that name, and `--go-to`, Go To from anywhere, for a shortcut of one's own): the application has `HANDLES_COMMAND_LINE`, so a second
   `cera --calendar` is forwarded to the running one, with the launch's activation token, and ends; a cold start does
   it itself. `DBusActivatable` stays false (no D-Bus service file to install in a tarball); the `Exec` lines do it all. An action that opens a window and then acts in it, the
   tray's items and these options alike, goes through one function, `application::when_open`: at once when the window
@@ -2235,6 +2235,37 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   provider is the app's own bus name. Checked on the lab VM (2026-12-28): signing in, Mail, Calendar, Contacts, the
   tray, notifications, the search provider (once on in Settings), Open at Login, `--background`, Background Apps'
   status line and the file chooser; the drag out to another app is built and not yet tried there.
+- **Shortcuts Outside Cera and Go To from anywhere** (DESIGN.md, "Go To from anywhere"): the desktop's Global
+  Shortcuts portal (`org.freedesktop.portal.GlobalShortcuts`, version 2 on GNOME 48 and newer and on KDE Plasma since
+  5.27; `cera_linux::portal::GlobalShortcuts`, `linux/cera/src/global_keys.rs`). Nothing is bound until the person
+  presses an action's Set… in Preferences; Cera never records a key, the desktop's own dialog does. The pure parts (the
+  seven actions and their stable ids, Go To's suggested `LOGO+k`, the whole set kept in each bind, the row's words,
+  the command per install) are `cera_core::outside_shortcuts`. The portal's rules shape the code:
+  - **A session binds once**, so each Set… opens a new session, binds every action bound already and the new one (never
+    fewer, so binding one cannot drop another, whatever the desktop does with a shorter list), hears its keys, and
+    closes the session before it (`Session.Close`). At the start Cera opens a session, lists what an earlier run bound
+    (the portal's ListShortcuts answers that for a session that has not bound yet) and binds exactly those again, with
+    no suggested key, which the desktop knows and does not ask about; with nothing bound before, it binds nothing.
+  - **Change…** is the portal's ConfigureShortcuts (version 2), the desktop's own settings of Cera's shortcuts; with
+    version 1 it binds again. ShortcutsChanged and a listing as the page opens bring a change made in the desktop's
+    settings into the rows.
+  - **The focus:** an `Activated` key brings `activation_token` in its options; it is handed to GDK
+    (`gdk_wayland_display_set_startup_notification_id`, the call `GtkApplication` makes with a launch's token) before
+    the window the action opens is presented, so it takes the focus on Wayland. Go To's own window then acts on a row
+    while it still has the focus and closes once the window the row opened has taken it, since Wayland grants the
+    focus only from a focused window.
+  - **The dialog's parent** is given as an empty string: a Wayland handle needs `xdg-foreign` through `gdk4-wayland`,
+    which Cera does not link, so the desktop's dialog opens on its own.
+  - **Outside a sandbox** a host program has no app ID the portal can read, so the connection first calls
+    `org.freedesktop.host.portal.Registry.Register` with Cera's ID (xdg-desktop-portal 1.19 and newer); the desktop
+    keeps the shortcuts under it. A Dev build registers as `dev.hviid.Cera.Dev`, so its shortcuts are its own.
+  - **Where the portal is missing** (an older desktop, a window manager without one) the rows are hidden and the
+    page's commands remain: `cera --go-to` and the six launch options, for a shortcut of the person's own.
+  - **No request to Proton:** Go To from anywhere reads the store alone (`OpenAccount::held_events`, the contacts and
+    the senders on this computer; the budget `GO_TO_FROM_ANYWHERE` in `tests/core/guard.rs`, first 0, again 0).
+  **Flatpak impact:** none to the manifest. The portal is `org.freedesktop.portal.Desktop`, which the sandbox reaches
+  with no `talk-name`, and it knows the app's ID there; the page's commands read `flatpak run dev.hviid.Cera --go-to`
+  in the sandbox (`/.flatpak-info`). Not yet tried in a built Flatpak.
 - **The app icon and its choice** (DESIGN.md, "The icon"): `dev.hviid.Cera.svg` (Tablet, red, by day) is the app
   icon in the icon theme, scalable only, as Vox Nubis's (GNOME Shell draws it from the SVG, seen in GNOME 50), and
   `dev.hviid.Cera-symbolic.svg` the symbolic one. What the choice is, and each look's name and default, is the core's

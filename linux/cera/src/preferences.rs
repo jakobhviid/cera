@@ -38,6 +38,7 @@ mod blocked;
 mod folders;
 mod index;
 mod rules;
+mod shortcuts;
 mod system;
 
 use crate::mail_window::MailWindow;
@@ -88,6 +89,7 @@ fn icon(page: Page) -> &'static str {
         Page::Notifications => "cera-preferences-notifications-symbolic",
         Page::Privacy => "cera-preferences-privacy-symbolic",
         Page::Appearance => "cera-preferences-appearance-symbolic",
+        Page::Shortcuts => "preferences-desktop-keyboard-shortcuts-symbolic",
         Page::Agents => "applications-science-symbolic",
     }
 }
@@ -194,6 +196,7 @@ fn build(mail: &MailWindow, accounts: Accounts) {
                 Page::Notifications => notifications_page(mail, &accounts),
                 Page::Privacy => privacy_page(mail, &accounts),
                 Page::Appearance => appearance::page(),
+                Page::Shortcuts => shortcuts::page(mail),
                 Page::Agents => agents::page(&accounts),
             };
             (page, made)
@@ -228,10 +231,13 @@ fn build(mail: &MailWindow, accounts: Accounts) {
         .default_height(640)
         .width_request(360)
         .height_request(294)
-        .transient_for(mail.window())
-        .destroy_with_parent(true)
         .content(&toasts)
         .build();
+    // Over the Mail window where it shows; opened alone (Go To from anywhere, the top bar's menu), a window of its own.
+    if mail.window().is_visible() {
+        preferences.set_transient_for(Some(mail.window()));
+        preferences.set_destroy_with_parent(true);
+    }
     // The app's own window, so its keys (Ctrl+W, Ctrl+Q) reach it.
     if let Some(app) = mail.window().application() {
         preferences.set_application(Some(&app));

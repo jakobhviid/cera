@@ -6225,3 +6225,34 @@ async fn a_dav_client_looping_writes_is_paced() {
     let removed = client.send("DELETE", &item, &[], "").await;
     assert_eq!(removed.status, 503, "a deletion is a write too");
 }
+
+/// Go To opened from outside Cera's windows (the desktop's key, `cera --go-to`; DESIGN.md, "Go To from anywhere"):
+/// everyone known (the contacts and the senders of the mail on this computer) and the events around today, read from
+/// the store alone. A key pressed anywhere, however often: nothing.
+const GO_TO_FROM_ANYWHERE: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_from_anywhere_reads_the_store_only() {
+    let fake = FakeProton::new().await;
+    two_calendars_listed(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let zone = jiff::tz::TimeZone::system();
+    the_windows_first_look(&account, &zone).await;
+    let before = settled_count(&fake).await;
+    let read = async || {
+        account.contacts().await.expect("the contacts");
+        // The senders on this computer: none in this store, and read from it alone either way.
+        let _ = account.gather(None).await;
+        let now = jiff::Timestamp::now().to_zoned(zone.clone());
+        let (from, to) = (now.checked_sub(7.days()).expect("back"), now.checked_add(31.days()).expect("ahead"));
+        let (calendars, _events) = account.held_events(&from, &to).await.expect("the events held");
+        assert_eq!(calendars.len(), 2, "the calendars as last listed");
+    };
+    read().await;
+    let first = settled_count(&fake).await - before;
+    for _ in 0..3 {
+        read().await;
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("Go To from anywhere", &GO_TO_FROM_ANYWHERE, first, again);
+}

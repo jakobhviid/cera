@@ -27,12 +27,24 @@ pub enum Page {
     Notifications,
     Privacy,
     Appearance,
+    /// Shortcuts Outside Cera: keys of the desktop's own that start Go To and the rest from anywhere
+    /// (`crate::outside_shortcuts`).
+    Shortcuts,
     Agents,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] =
-        [Page::Accounts, Page::General, Page::Mail, Page::Calendar, Page::Notifications, Page::Privacy, Page::Appearance, Page::Agents];
+    pub const ALL: [Page; 9] = [
+        Page::Accounts,
+        Page::General,
+        Page::Mail,
+        Page::Calendar,
+        Page::Notifications,
+        Page::Privacy,
+        Page::Appearance,
+        Page::Shortcuts,
+        Page::Agents,
+    ];
 
     /// Its stable name: the window's page, and where Go To opens it.
     pub fn key(self) -> &'static str {
@@ -44,6 +56,7 @@ impl Page {
             Page::Notifications => "notifications",
             Page::Privacy => "privacy",
             Page::Appearance => "appearance",
+            Page::Shortcuts => "shortcuts",
             Page::Agents => "agents",
         }
     }
@@ -58,6 +71,7 @@ impl Page {
             Page::Notifications => "Notifications",
             Page::Privacy => "Privacy and Security",
             Page::Appearance => "Appearance",
+            Page::Shortcuts => "Shortcuts Outside Cera",
             Page::Agents => "AI Agents",
         }
     }
@@ -175,6 +189,7 @@ setting_ids! {
     NewMailNotifies = "new-mail-notifies",
     RemindersNotify = "reminders-notify",
     InvitationsNotify = "invitations-notify",
+    GoToShortcut = "go-to-shortcut",
 }
 
 /// A setting Go To finds.
@@ -218,6 +233,7 @@ pub const MAIL: &str = "Mail";
 pub const LAUNCH: &str = "Launch";
 pub const APP_ICON: &str = "App Icon";
 pub const ACCESS: &str = "Access";
+pub const WITH_THE_DESKTOP: &str = "With the Desktop";
 pub const CALENDAR: &str = "Calendar";
 pub const CONTACTS_FROM_THE_SYSTEM: &str = "Contacts from the System";
 pub const CALENDARS_FROM_THE_SYSTEM: &str = "Calendars from the System";
@@ -501,6 +517,12 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::SealWax, Page::Appearance, APP_ICON, "Seal Wax", Owner::Cera)
     },
     SettingRow {
+        meaning: "A key of the desktop's that opens Go To from anywhere, Super+K suggested; the desktop asks for the key",
+        keywords: "global shortcut, hotkey, super k",
+        platforms: LINUX,
+        ..row(SettingId::GoToShortcut, Page::Shortcuts, WITH_THE_DESKTOP, "Go To Shortcut", Owner::Cera)
+    },
+    SettingRow {
         meaning: "Off until switched on; lets an AI agent on this computer read the accounts chosen under it, and look at Cera's windows",
         keywords: "mcp, assistant, llm",
         ..row(SettingId::AiAgents, Page::Agents, ACCESS, "Allow AI Agents", Owner::Cera)
@@ -781,6 +803,8 @@ mod tests {
             ("allow ai", "ai-agents"),
             ("window at launch", "launch-window"),
             ("default window", "launch-window"),
+            ("global shortcut", "go-to-shortcut"),
+            ("hotkey", "go-to-shortcut"),
         ] {
             let hits = ranker.rank(&Query::parse(typed), &candidates);
             assert_eq!(hits.first().map(|hit| hit.id()), Some(format!("set:{wanted}").as_str()), "{typed}");

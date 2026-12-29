@@ -259,6 +259,18 @@ rule 1): no modifier on Return, no Tab or arrow for a row's actions, no key that
 | The search field's suggestions: list every result; add a token; open a message | Return on the first row ("Search Mail for “…”"), on a token's row, on a message's row; the arrows above move the highlight | the same | rules 1, 7 and 11 | GNOME verified (VM, 2026-12-27) |
 | The search field: take the last token off; empty it and give the place back | BackSpace at the field's start; Escape (the focus goes to the list) | ⌫ at the field's start; Escape | Vox Nubis (a filter chip is taken off with Backspace at the start); DESIGN.md, "Search" | GNOME verified (VM, 2026-12-27) |
 
+### Outside Cera's windows (the desktop's keys)
+
+Opt-in (DESIGN.md, "Go To from anywhere"; maintainer, 2026-12-29): **Cera binds no global key by itself.** A key here
+is bound only when the person presses an action's Set… in Preferences, Shortcuts Outside Cera, through the desktop's
+Global Shortcuts portal, and the desktop's own dialog is where the key is pressed; Cera records none. Each action can
+also be a shortcut of the person's own, with the page's command (`cera --go-to` and the rest).
+
+| Command | GNOME | Mac | Source or reason | Status |
+|---|---|---|---|---|
+| Go To from anywhere (its own window; the front window's Go To when one of Cera's is in front) | Super+K, suggested in the desktop's dialog (Meta+K on KDE Plasma) | a global hotkey in Settings, off by default (planned) | maintainer, 2026-12-29: the global twin of Go To's Ctrl+K, free on GNOME 50 and Plasma 6.8 (section 3) | unverified |
+| New Message, New Event, New Contact, Mail, Calendar, Contacts from anywhere | none suggested: the person picks one in the desktop's dialog | planned | maintainer, 2026-12-29 | unverified |
+
 ## 3. Clash check
 
 ### Against the systems' global shortcuts
@@ -270,7 +282,7 @@ Plasma's sources, and Apple's pages; links at the end.
 |---|---|
 | GNOME: Ctrl+Alt+Left, Right, Up, Down switch workspaces; with Shift they move the window | Calendar's move-event keys are Alt+Shift+arrows, not a Ctrl+Alt mapping of Calendar.app's ⌃⌥ arrows |
 | GNOME: Ctrl+Alt+Delete, Ctrl+Alt+Tab, Ctrl+Alt+Escape, Ctrl+Shift+Alt+R (screencast), Ctrl+Alt+F1 to F12 (sessions) | Not used. Cera's Ctrl+Alt keys are digits 1 to 3, the apostrophe and the letters B, C, F, I, J, N, S, U, Shift+C, none bound by GNOME or Plasma |
-| GNOME and Plasma: Super with anything (Super+1 to 9 launch apps, Super+Ctrl+1 to 9 new windows) | Cera binds no Super key |
+| GNOME and Plasma: Super with anything (Super+1 to 9 launch apps, Super+Ctrl+1 to 9 new windows) | Cera's windows bind no Super key. Super+K is only suggested to the desktop for Go To from anywhere, bound when the person asks (section 2, "Outside Cera's windows"); checked free below |
 | GNOME: Alt+Tab, Alt+`, Alt+Escape, Alt+Space, Alt+F2 to F10; Plasma: Alt+Space and Alt+F2 (KRunner), Alt+F3, Alt+F4 | Cera uses Alt only with digits, arrows, Return and in Ctrl+Alt combinations; GTK's mnemonics keep Alt+letter |
 | Plasma: Ctrl+F1 to F4 (desktops), Ctrl+F7, F9, F10 (Present Windows), Ctrl+F12 (Peek at Desktop) | Cera's F-keys are bare (F5, F9, F10, F11) |
 | **Plasma 6.8.4, read from a running session (2026-12-28):** every global shortcut in `kglobalshortcutsrc` (127 keys: Alt+F1, Alt+F3, Alt+F4, Alt+Tab, Alt+\`, Alt+~, Ctrl+Alt+Delete, Ctrl+F1 to F4, Ctrl+F7, F9, F10, F12, Meta with anything, the media and volume keys; KRunner's Alt+Space and Alt+F2 come from its desktop file) against the 70 accelerators Cera's windows register (Alt and Alt+Shift with the arrows, Ctrl+0 to 4, Ctrl+Alt+1 to 3, Ctrl+Alt+B, C, F, J, L, S, U, ', Ctrl+Alt+Shift+C, Ctrl+Shift+F, H, K, M, N, R, S, T, X, Y, Ctrl+Shift+Delete, Shift+Delete, and the Ctrl letters) | **No clash found.** Ctrl+Alt+L (Lock Session on some desktops) is free in 6.8.4, where it is Meta+L; Ctrl+Alt+2 and Ctrl+Alt+3 opened Calendar and Contacts on the Plasma VM. Distributions' extras and users' own bindings are not checked (open point 8) |

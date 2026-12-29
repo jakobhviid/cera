@@ -17,6 +17,8 @@ mod content_search;
 mod conversation;
 mod finding;
 mod goto;
+mod go_to_window;
+mod global_keys;
 #[cfg(test)]
 mod gtk_test;
 mod header_fit;

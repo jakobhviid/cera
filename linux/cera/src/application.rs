@@ -173,6 +173,50 @@ fn in_mail_now(then: impl FnOnce(&MailWindow) + 'static) {
     });
 }
 
+/// Runs `then` with the Mail window once it shows an account, for a row that `needs` it (`cera_core::one_list::needs`):
+/// shown and raised only where the row is done in it (`Needs::Mail`); for a composer, a viewer or Preferences it is
+/// left as it was, made hidden if it was not open, so only what the row needs comes forward (DESIGN.md, "Go To from
+/// anywhere"). With Run in Background off a hidden window would keep Cera running unseen, so it shows, as at a start.
+pub fn with_mail_for(needs: cera_core::one_list::Needs, then: impl FnOnce(&MailWindow) + 'static) {
+    if needs == cera_core::one_list::Needs::Mail {
+        return in_mail(then);
+    }
+    glib::idle_add_local_once(move || {
+        let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+        if held.mail.borrow().is_none() {
+            present_mail_with(&app, &held, !crate::settings::get().run_in_background);
+        }
+        when_open(&held, Opens::Mail, true, move |held| {
+            let window = held.mail.borrow().clone();
+            if let Some(window) = window {
+                then(&window);
+            }
+        });
+    });
+}
+
+/// **Go To from anywhere** (the desktop's key, `cera --go-to`): with one of Cera's windows in front, that window's own
+/// Go To, the thing in view first (it is the same Go To); else Go To in a window of its own (`crate::go_to_window`),
+/// once the core is open, Cera started in the background first if it was not running.
+pub fn go_to_anywhere() {
+    let (Some(held), Some(app)) = (HELD.with(|held| held.borrow().upgrade()), gio::Application::default().and_downcast::<adw::Application>()) else { return };
+    if let Some(window) = app.active_window().filter(|window| window.is_visible() && window.is_active())
+        && !crate::go_to_window::is_open()
+        && window.downcast_ref::<gtk::ApplicationWindow>().and_then(|window| gio::prelude::ActionMapExt::lookup_action(window, "go-to")).is_some()
+    {
+        let _ = WidgetExt::activate_action(&window, "win.go-to", None);
+        return;
+    }
+    if held.mail.borrow().is_none() {
+        crate::window_state::none_open();
+        present_mail_with(&app, &held, !crate::settings::get().run_in_background);
+    }
+    when_open(&held, Opens::Mail, false, |held| {
+        let model = held.model.borrow().clone();
+        crate::go_to_window::open(None, model);
+    });
+}
+
 /// Opens the conversation `opening` names in a viewer window of its own (Open in New Window), over the accounts `model`
 /// has open. Each asking opens one more; a viewer shows what the store holds, as the reading pane does.
 pub fn open_viewer(model: Rc<Model>, opening: crate::conversation::Opening) {
@@ -219,7 +263,8 @@ pub fn viewers_follow(before: &cera_core::preferences::Preferences, after: &cera
     }
 }
 
-/// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name.
+/// The options of the launcher's actions (`linux/packaging/dev.hviid.Cera.desktop`), each the action of the same name;
+/// `--go-to` beside them (`go_to_anywhere`), for a shortcut of the person's own (Preferences, Shortcuts Outside Cera).
 const OPTIONS: [(&str, &str); 6] = [
     ("mail", "Open the Mail window"),
     ("calendar", "Open the Calendar window"),
@@ -257,6 +302,7 @@ pub fn run() -> glib::ExitCode {
         app.add_main_option(name, glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, help, None);
     }
     // What a login starts (Open at Login): no window, only the top bar icon and the notifications.
+    app.add_main_option("go-to", glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, "Open Go To in a window of its own", None);
     app.add_main_option("background", glib::Char(0), glib::OptionFlags::NONE, glib::OptionArg::None, "Start with no window, for the top bar icon and notifications", None);
     // After an update (`restart`): the cask's postflight asks a running Cera to restart as the new version, and the old
     // one starts the new with `--replacing` and its process id, which waits for the old to end before it registers.
@@ -292,6 +338,10 @@ pub fn run() -> glib::ExitCode {
             return glib::ExitCode::SUCCESS;
         }
         let mut asked = false;
+        if options.contains("go-to") {
+            go_to_anywhere();
+            asked = true;
+        }
         for (name, _) in OPTIONS {
             if options.contains(name) {
                 gio::prelude::ActionGroupExt::activate_action(app, name, None);
@@ -365,6 +415,8 @@ pub fn run() -> glib::ExitCode {
         crate::krunner::register(app);
         // The server for AI agents while Allow AI Agents is on; it reads the accounts once the core is open.
         crate::mcp::follow();
+        // Shortcuts Outside Cera: what the person bound with the desktop before, heard again (nothing is bound unasked).
+        crate::global_keys::start();
     });
     let mail = gio::ActionEntry::builder("mail")
         .activate({
@@ -505,16 +557,11 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
         });
         app.add_action(&action);
     }
-    plain(app, "new-message", {
-        let held = Rc::clone(held);
-        move |app| {
-            present_mail(app, &held);
-            when_open(&held, Opens::Mail, true, |held| {
-                if let Some(mail) = held.mail.borrow().as_ref() {
-                    let _ = WidgetExt::activate_action(mail.window(), "win.new-message", None);
-                }
-            });
-        }
+    // A composer alone (`cera_core::one_list::needs`): the Mail window is left as it was.
+    plain(app, "new-message", |_| {
+        with_mail_for(cera_core::one_list::Needs::Composer, |mail| {
+            let _ = WidgetExt::activate_action(mail.window(), "win.new-message", None);
+        });
     });
     plain(app, "new-event", {
         let held = Rc::clone(held);
@@ -538,10 +585,13 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
             });
         }
     });
+    // Preferences alone, the Mail window left as it was; with no account open it still opens, for Add Account….
     plain(app, "preferences", {
         let held = Rc::clone(held);
         move |app| {
-            present_mail(app, &held);
+            if held.mail.borrow().is_none() {
+                present_mail_with(app, &held, !crate::settings::get().run_in_background);
+            }
             when_open(&held, Opens::Mail, false, |held| {
                 if let Some(mail) = held.mail.borrow().as_ref() {
                     let _ = WidgetExt::activate_action(mail.window(), "win.preferences", None);
@@ -763,6 +813,8 @@ fn open_into_mail(window: MailWindow, held: Rc<Held>) {
             crate::mcp::start(&model);
             // The content index's fill, for each account with Search Message Content on, after the first looks.
             crate::content_search::start(&model);
+            // What Go To from anywhere searches, read from the store for its first opening.
+            crate::go_to_window::warm(&model);
             let calendar = held.calendar.borrow().clone();
             if let Some(calendar) = calendar {
                 calendar.show(Rc::clone(&model));

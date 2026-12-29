@@ -2493,12 +2493,14 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Appearance | App Icon: a look for the light style and one for the dark, each any of the eighteen, and the seal's wax, for the three launchers at once ("The icon"); not in a Flatpak |
+| Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |
 
 Settings the system already has are left out: sounds and banners (System Settings on the Mac; GNOME Settings' per-app
 switch on GNOME, which a line points to); the default mail and calendar app on GNOME (GNOME Settings, Default Apps).
 - **On GNOME:** a window with a sidebar of pages (Vox Nubis, Verso): Accounts, General, Mail, Calendar,
-  Notifications, Privacy and Security, Appearance (app icon), AI Agents; Ctrl+,. An account's
+  Notifications, Privacy and Security, Appearance (app icon), Shortcuts Outside Cera ("Go To from anywhere"), AI
+  Agents; Ctrl+,. An account's
   signature and a filter edit in `AdwPreferencesDialog`s.
 - **On the Mac:** the `Settings` scene, in each of the three apps over the same settings, each setting's title and
   group the core's catalog as on GNOME; ⌘,; Default Email App (Mail's), the attachments' Downloads folder and App Icon
@@ -2506,7 +2508,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   tabs as first drawn (General, Accounts, Notifications, Reading, Composing, Filters, Calendar, Privacy, AI Agents,
   Filters as Mail's Rules pane), or, recommended, GNOME's pages by name.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
-  when asked for again, transient for Mail; Escape closes it. Its sidebar shows the pages that hold something built,
+  when asked for again, transient for Mail where Mail shows (opened from Go To from anywhere or the top bar with Mail closed, a window of its own); Escape closes it. Its sidebar shows the pages that hold something built,
   so a page waiting for its feature is left out until then: **Accounts** (each account kept with its label and display name and its
   own picture, its own contact's, else initials (The Contacts window, "The person's own picture"), one that must sign
   in again marked so, and Add Account…; an account opens its own page, "Accounts, built on GNOME
@@ -2959,6 +2961,54 @@ is done from either. Each list stays its own: nothing of one app is ranked among
 - **Preferences has a switch per app,** "Show Vox Nubis in Go To", on by default while it is installed. With no other
   app of the family installed, or the switch off, Go To is as it is without this.
 - **Later, on the same channel:** Add Talk Meeting in New Event, and Join Meeting opening a Talk link in Vox Nubis.
+
+### Go To from anywhere
+
+Decided with the maintainer on 2026-12-29: Go To can be opened from anywhere, with Cera's windows closed or behind
+others, by a key of the desktop's own. **Opt-in:** the key space is crowded, so nothing is bound until the person asks
+for it. Built on GNOME (2026-12-29).
+
+- **Go To's own window:** a small window, Go To's one list in it ("One list, everywhere": `cera_core::one_list`, the
+  same engine, rows and learning, `Here::Outside`). With no window in front there is no thing in view, so its rows are
+  left out; the places (Mail's), the people, the events, the app's commands (all seven, none being the window it is in),
+  and the settings remain, and no key shows on a row, since no window's key works there. The search row hands its
+  text to Mail's search field, as Ctrl+Shift+K does there. Escape, the key again, or the window losing the focus
+  closes it. Pressed while one of Cera's windows is in front, the key opens that window's own Go To, the thing in view
+  first: it is the same Go To. Cera runs in the background (Run in Background), so it opens at once; a cold start
+  (`cera --go-to` with Cera not running) starts it as at a login, with no window, and shows Go To once the core is
+  open. What it searches is read from the store alone: opening it never asks Proton anything (`GO_TO_FROM_ANYWHERE`,
+  first 0, again 0).
+- **A row opens only what it needs** (`cera_core::one_list::needs`), never the other windows: New Message a composer
+  alone, the Mail window left as it was (hidden behind it if it was not open); a message (an event's Show Message,
+  Show Invitation in Mail) in a viewer window of its own; an event's Open the Calendar at the event; a contact's Show
+  Contact their card in Contacts; a place, a search or a person's Show Mail the Mail window; a setting Preferences alone;
+  Go to Calendar the Calendar window. The same holds from every window: New Message (Go To's, a person's, the top
+  bar's menu, `cera --new-message`), Email Attendees… and Preferences… open alone everywhere (maintainer, 2026-12-29).
+  The row acts while Go To's window still has the focus, so the window it opens takes it (Wayland gives the focus only
+  from a window that has it); Go To's window goes from sight at once and closes as that window takes the focus.
+- **The keys, in Preferences, Shortcuts Outside Cera** (a page of its own, not a group on General: it holds seven
+  rows, seven commands and two sets of steps, and is where a person looks for keys outside the windows): **a row per
+  action**, Go To, New Message, New Event, New Contact, Mail, Calendar and Contacts, each saying the key the desktop
+  gave it, read back from the desktop ("Super+K"), or "Not Set", with **its own button**: **Set…** while it has none,
+  which asks the desktop to bind it in the desktop's own dialog, and **Change…** once it has one, which opens the
+  desktop's own settings of Cera's shortcuts (or the dialog again where the desktop has no such settings). Not one
+  button for all, not a dropdown, and **no key recorder in Cera**: a global key is the desktop's, and its dialog is
+  where a key is pressed and set (maintainer, 2026-12-29). A change made in the desktop's own settings shows in the
+  rows (read again when the page opens, and as the desktop says). The ids are stable (`go-to`, `new-message`,
+  `new-event`, `new-contact`, `mail`, `calendar`, `contacts`), so the desktop's settings keep the same entries.
+- **The suggested key: Super+K, for Go To only** (Meta+K on KDE Plasma): it mirrors Go To's Ctrl+K inside the windows,
+  and is free in GNOME 50's and Plasma 6.8's own keys (docs/shortcuts.md, "Against the systems' global shortcuts").
+  The other actions suggest none, so the person picks any key in the desktop's dialog. Never Ctrl+Space (code
+  completion, input methods). An earlier plan suggested Super+Space with one input source and Ctrl+Alt+Space otherwise;
+  dropped the same day for Super+K (maintainer, 2026-12-29).
+- **A shortcut of one's own:** under the rows, each action's command with a Copy button, written for how Cera is
+  installed: `flatpak run dev.hviid.Cera --new-event` in the Flatpak, the launcher's full path for the tarball
+  (Homebrew's `bin/cera`: a desktop's shortcut may not see Homebrew's PATH), else `cera --new-event`; and where to add
+  it, on GNOME (Settings, Keyboard, View and Customize Shortcuts, Custom Shortcuts, +) and on KDE Plasma (System
+  Settings, Keyboard, Shortcuts, Add New, Command or Script). Where the desktop has no Global Shortcuts portal the rows
+  are hidden and these remain. The launch option `--go-to` sits beside `--mail`, `--calendar`, `--contacts`,
+  `--new-message`, `--new-event` and `--new-contact`.
+- **On the Mac** (planned): a global hotkey in Settings, off by default, as the Mac plan says (docs/parity.md).
 
 ## Keyboard shortcuts
 

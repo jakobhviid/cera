@@ -73,9 +73,16 @@ pub fn answer(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, 
 /// Show Invitation in Mail: the message the invitation came in, found in the account's mail on this computer, opened
 /// in the Mail window; said in a toast when none is kept.
 pub fn show_in_mail(open: Arc<OpenAccount>, user_id: String, calendar_id: String, event_id: String, organizer: Option<String>) {
+    // From Go To from anywhere, in a viewer of its own (`cera_core::one_list::needs`).
+    let alone = crate::goto::acting_alone();
     tasks::run(
         async move { open.invitation_message(&calendar_id, &event_id, organizer.as_deref()).await },
         move |found| match found {
+            Ok(Some(row)) if alone => crate::application::with_mail_for(cera_core::one_list::Needs::Viewer, move |mail| {
+                if !mail.view_message(&user_id, row) {
+                    toast("The Mail window could not show the invitation");
+                }
+            }),
             Ok(Some(row)) => {
                 if let Some(app) = gio::Application::default() {
                     app.activate_action("mail", None);

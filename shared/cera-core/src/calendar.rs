@@ -691,6 +691,15 @@ impl OpenAccount {
         Ok(found)
     }
 
+    /// The calendars as last listed and their occurrences from `from` to `to`, as the store holds them, with **no
+    /// request to Proton**: what Go To opened from outside a window reads (DESIGN.md, "Go To from anywhere"), since a
+    /// key pressed anywhere must never cost a request. Nothing before the calendars were listed once.
+    pub async fn held_events(&self, from: &Zoned, to: &Zoned) -> Result<(Vec<CalendarInfo>, Vec<EventOccurrence>), MailError> {
+        let calendars = self.listed_calendars().await?.unwrap_or_default();
+        let events = self.held_period(&calendars, from, to).await?;
+        Ok((calendars, events))
+    }
+
     /// The invitations waiting for the person's answer in their own calendars among `calendars`, from `from` to
     /// `to` (as [`Self::period`] reads them, from the store): each event once, at its first occurrence not over by
     /// `from`, soonest first, none cancelled. What the Invitations row lists, from every calendar shown or not.

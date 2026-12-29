@@ -32,6 +32,10 @@ pub enum Here {
     Viewer,
     Calendar,
     Contacts,
+    /// Go To in a window of its own, opened from outside Cera's windows (the desktop's global key, `cera --go-to`):
+    /// nothing is in view, no window's own commands are offered, every app command is (none is the window it is in),
+    /// and no key shows, since no window's key works there.
+    Outside,
 }
 
 // People ---------------------------------------------------------------------------------------------------------
@@ -269,6 +273,7 @@ pub fn key_in(here: Here, name: &str, platform: Platform) -> Option<String> {
         Here::Mail | Here::Viewer => commands::definition(name).and_then(|definition| definition.key(platform)),
         Here::Calendar => crate::calendar_commands::definition(name).and_then(|definition| definition.key(platform)),
         Here::Contacts => crate::contacts_commands::definition(name).and_then(|definition| definition.key(platform)),
+        Here::Outside => None,
     }
 }
 
@@ -280,6 +285,7 @@ pub fn app_rows(here: Here, platform: Platform) -> Vec<Row> {
         Here::Mail | Here::Viewer => "mail-window",
         Here::Calendar => "calendar-window",
         Here::Contacts => "contacts-window",
+        Here::Outside => "",
     };
     APP_COMMANDS
         .iter()
@@ -288,6 +294,44 @@ pub fn app_rows(here: Here, platform: Platform) -> Vec<Row> {
             Row::new(format!("cmd:{name}"), RowKind::Command, *title).aliases(aliases.iter().copied()).key(key_in(here, name, platform))
         })
         .collect()
+}
+
+// What a row opens ------------------------------------------------------------------------------------------------
+
+/// What Enter on a row needs on the screen (DESIGN.md, "Go To from anywhere"): only that, never the other windows.
+/// The Mail window is shown only for what is done in it (a place, a search, a person's mail); a composer, a viewer
+/// and Preferences open alone, the Mail window behind them made hidden if it was not open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    /// A list in Go To's place (a person's or an event's actions, Events "›").
+    InPlace,
+    /// A composer alone.
+    Composer,
+    /// A message in a viewer window of its own (from outside Cera's windows; from a window, the Mail window shows it).
+    Viewer,
+    Mail,
+    Calendar,
+    Contacts,
+    /// Preferences alone.
+    Preferences,
+    /// Nothing more on the screen (an answer to an invitation, the address copied, a meeting's link in the browser).
+    Nothing,
+}
+
+/// What Enter on the row `id` needs, from `here`: the rows every window shares, a person's actions and an event's.
+pub fn needs(here: Here, id: &str) -> Needs {
+    let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
+    match (kind, rest) {
+        ("person" | "contact" | "event", _) | ("act", "events-with") => Needs::InPlace,
+        ("cmd", "new-message") | ("act", "new-message" | "email-attendees") => Needs::Composer,
+        ("cmd", "new-event") | ("cmd", "calendar-window") | ("act", "new-event-with" | "open-event" | "duplicate") => Needs::Calendar,
+        ("cmd", "new-contact") | ("cmd", "contacts-window") | ("act", "show-contact" | "edit-contact" | "add-contact") => Needs::Contacts,
+        ("cmd", "preferences") | ("set", _) => Needs::Preferences,
+        ("act", "show-message" | "show-invitation") if here == Here::Outside => Needs::Viewer,
+        ("cmd", "mail-window") | ("place" | "search", _) | ("act", "show-mail" | "show-message" | "show-invitation") => Needs::Mail,
+        (calendar, _) if calendar.starts_with("calendar-") => Needs::Calendar,
+        _ => Needs::Nothing,
+    }
 }
 
 // Keys and the thing in view -------------------------------------------------------------------------------------
@@ -453,6 +497,58 @@ mod tests {
         let app = |here: Here| titles(&app_rows(here, Platform::Linux)).into_iter().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(app(Here::Mail), ["New Message", "New Event", "New Contact", "Go to Calendar", "Go to Contacts", "Preferences…"]);
         assert_eq!(app(Here::Calendar), ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Contacts", "Preferences…"]);
+    }
+
+    /// Go To from outside a window: no thing in view, every app command, no window's key.
+    #[test]
+    fn go_to_from_anywhere_offers_every_app_command_and_no_window_s_key() {
+        let rows = list(Here::Outside, Platform::Linux, shared());
+        let app: Vec<&str> = rows.iter().filter(|row| row.id.starts_with("cmd:")).map(|row| row.title.as_str()).collect();
+        assert_eq!(app, ["New Message", "New Event", "New Contact", "Go to Mail", "Go to Calendar", "Go to Contacts", "Preferences…"]);
+        assert!(rows.iter().all(|row| row.key.is_none() && !row.in_view), "no key works outside a window, nothing is in view");
+        assert_eq!(key_in(Here::Outside, "search-messages", Platform::Linux), None);
+    }
+
+    /// Each kind of row opens only the window it needs: a composer alone for New Message, a viewer for a message from
+    /// outside a window, Preferences alone for a setting, the Mail window only for what is done in it.
+    #[test]
+    fn each_row_needs_only_its_window() {
+        let cases = [
+            ("cmd:new-message", Needs::Composer),
+            ("act:new-message", Needs::Composer),
+            ("act:email-attendees", Needs::Composer),
+            ("cmd:new-event", Needs::Calendar),
+            ("act:open-event", Needs::Calendar),
+            ("act:duplicate", Needs::Calendar),
+            ("act:new-event-with", Needs::Calendar),
+            ("calendar-shown:u/c", Needs::Calendar),
+            ("cmd:calendar-window", Needs::Calendar),
+            ("cmd:new-contact", Needs::Contacts),
+            ("act:show-contact", Needs::Contacts),
+            ("act:edit-contact", Needs::Contacts),
+            ("act:add-contact", Needs::Contacts),
+            ("cmd:contacts-window", Needs::Contacts),
+            ("cmd:preferences", Needs::Preferences),
+            ("set:theme", Needs::Preferences),
+            ("place:inbox", Needs::Mail),
+            ("search:", Needs::Mail),
+            ("act:show-mail", Needs::Mail),
+            ("cmd:mail-window", Needs::Mail),
+            ("person:a@example.org", Needs::InPlace),
+            ("contact:u/7", Needs::InPlace),
+            ("event:u/c/e", Needs::InPlace),
+            ("act:events-with", Needs::InPlace),
+            ("act:copy-address", Needs::Nothing),
+            ("act:accept", Needs::Nothing),
+            ("act:join", Needs::Nothing),
+        ];
+        for (id, wanted) in cases {
+            assert_eq!(needs(Here::Outside, id), wanted, "{id}");
+        }
+        assert_eq!(needs(Here::Outside, "act:show-message"), Needs::Viewer, "outside a window, a message in a viewer");
+        assert_eq!(needs(Here::Outside, "act:show-invitation"), Needs::Viewer);
+        assert_eq!(needs(Here::Calendar, "act:show-message"), Needs::Mail, "from a window, in the Mail window");
+        assert_eq!(needs(Here::Calendar, "cmd:new-message"), Needs::Composer, "the same from every window");
     }
 
     #[test]

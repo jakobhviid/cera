@@ -330,9 +330,56 @@ impl Open {
     }
 }
 
+/// What Go To shows in: a dialog over a window, or a window of its own (Go To from anywhere, `crate::go_to_window`).
+#[derive(Clone, PartialEq)]
+enum Shell {
+    Dialog(adw::Dialog),
+    Window(adw::Window),
+}
+
+impl Shell {
+    fn close(&self) {
+        match self {
+            Shell::Dialog(dialog) => {
+                dialog.close();
+            }
+            Shell::Window(window) => window.close(),
+        }
+    }
+
+    fn set_title(&self, title: &str) {
+        match self {
+            Shell::Dialog(dialog) => dialog.set_title(title),
+            Shell::Window(window) => window.set_title(Some(title)),
+        }
+    }
+}
+
+/// Where Go To opens.
+pub enum Over<'a> {
+    /// Over this window's widget, as a dialog.
+    Widget(&'a gtk::Widget),
+    /// In a window of its own, shown with the desktop's activation token where one came; its search key hands the
+    /// text typed to `search`.
+    Alone { token: Option<String>, search: Rc<dyn Fn(String)> },
+}
+
+thread_local! {
+    /// Go To from anywhere is acting on a row now: what needs to know shows its message in a viewer of its own.
+    static ACTING_ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the row acted on now was picked in Go To from anywhere (`Here::Outside`).
+pub fn acting_alone() -> bool {
+    ACTING_ALONE.with(std::cell::Cell::get)
+}
+
+/// How long Go To's own window waits, unseen, for the window a row opened to take the focus before it closes.
+const ALONE_LINGERS: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// The dialog shown, while one is.
 struct Showing {
-    dialog: adw::Dialog,
+    shell: Shell,
     entry: gtk::SearchEntry,
 }
 
@@ -352,9 +399,9 @@ impl GoTo {
 
     /// Closes what is shown, if anything.
     pub fn close(&self) {
-        let dialog = self.showing.borrow().as_ref().map(|showing| showing.dialog.clone());
-        if let Some(dialog) = dialog {
-            dialog.close();
+        let shell = self.showing.borrow().as_ref().map(|showing| showing.shell.clone());
+        if let Some(shell) = shell {
+            shell.close();
         }
     }
 
@@ -382,6 +429,16 @@ impl GoTo {
     /// Opens `levels` over `parent`, the last shown and Escape going back through the others, with `text` typed: a
     /// popover's row that opens a list (a person's Events) opens Go To at that list, the person's actions behind it.
     pub fn open_levels(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>, levels: Vec<Level>, text: &str) {
+        self.show(Over::Widget(parent.upcast_ref()), levels, text);
+    }
+
+    /// Opens `level` in a window of its own (Go To from anywhere): Escape, the key again or the window losing the
+    /// focus closes it.
+    pub fn open_alone(self: &Rc<Self>, level: Level, token: Option<String>, search: Rc<dyn Fn(String)>) {
+        self.show(Over::Alone { token, search }, vec![level], "");
+    }
+
+    fn show(self: &Rc<Self>, over: Over<'_>, levels: Vec<Level>, text: &str) {
         if levels.is_empty() {
             return;
         }
@@ -415,7 +472,17 @@ impl GoTo {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&top);
         toolbar.set_content(Some(list.widget()));
-        let dialog = adw::Dialog::builder().content_width(560).content_height(440).child(&toolbar).build();
+        let (shell, search_key) = match &over {
+            Over::Widget(_) => (Shell::Dialog(adw::Dialog::builder().content_width(560).content_height(440).child(&toolbar).build()), None),
+            Over::Alone { search, .. } => {
+                let window = adw::Window::builder().title("Go To").default_width(560).default_height(440).resizable(false).content(&toolbar).build();
+                window.add_css_class("cera-go-to-alone");
+                if let Some(app) = gio::Application::default().and_downcast::<gtk::Application>() {
+                    window.set_application(Some(&app));
+                }
+                (Shell::Window(window), Some(Rc::clone(search)))
+            }
+        };
 
         let levels: Rc<RefCell<Vec<Open>>> = Rc::new(RefCell::new(levels.into_iter().map(Open::new).collect()));
         let fill = {
@@ -425,12 +492,12 @@ impl GoTo {
         let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
         // Shows the top level: its words, its header, and the back button below the first.
         let dress = {
-            let (levels, entry, dialog, back, header, name, address) =
-                (Rc::clone(&levels), entry.clone(), dialog.clone(), back.clone(), header.clone(), name.clone(), address.clone());
+            let (levels, entry, shell, back, header, name, address) =
+                (Rc::clone(&levels), entry.clone(), shell.clone(), back.clone(), header.clone(), name.clone(), address.clone());
             move || {
                 let levels = levels.borrow();
                 let Some(open) = levels.last() else { return };
-                dialog.set_title(&open.level.title);
+                shell.set_title(&open.level.title);
                 entry.set_placeholder_text(Some(&open.level.placeholder));
                 entry.update_property(&[gtk::accessible::Property::Label(&open.level.title)]);
                 back.set_visible(levels.len() > 1);
@@ -448,7 +515,7 @@ impl GoTo {
         let dress: Rc<dyn Fn()> = Rc::new(dress);
         // Back a level, with what was typed there; at the top, closes.
         let go_back = {
-            let (levels, entry, dialog, fill, dress) = (Rc::clone(&levels), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
+            let (levels, entry, shell, fill, dress) = (Rc::clone(&levels), entry.clone(), shell.clone(), Rc::clone(&fill), Rc::clone(&dress));
             move || {
                 let typed = {
                     let mut levels = levels.borrow_mut();
@@ -466,16 +533,14 @@ impl GoTo {
                         entry.set_position(-1);
                         fill(&typed);
                     }
-                    None => {
-                        dialog.close();
-                    }
+                    None => shell.close(),
                 }
             }
         };
         let go_back: Rc<dyn Fn()> = Rc::new(go_back);
         let choose = {
-            let (levels, list, entry, dialog, fill, dress) =
-                (Rc::clone(&levels), list.clone(), entry.clone(), dialog.clone(), Rc::clone(&fill), Rc::clone(&dress));
+            let (levels, list, entry, shell, fill, dress) =
+                (Rc::clone(&levels), list.clone(), entry.clone(), shell.clone(), Rc::clone(&fill), Rc::clone(&dress));
             move |at: u32| {
                 let Some(shown) = list.shown(at) else { return };
                 // A held row does nothing, never half (its note says why: an account at its plan's limit).
@@ -505,8 +570,28 @@ impl GoTo {
                     entry.set_text("");
                     fill("");
                 } else {
-                    dialog.close();
-                    act(&shown.row, &typed);
+                    match &shell {
+                        Shell::Dialog(dialog) => {
+                            dialog.close();
+                            act(&shown.row, &typed);
+                        }
+                        // Go To's own window acts while it still has the focus, so the window the row opens may take
+                        // it (Wayland gives the focus only from a window that has it); it goes unseen at once and
+                        // closes as that window takes the focus, or a moment later.
+                        Shell::Window(window) => {
+                            ACTING_ALONE.with(|alone| alone.set(true));
+                            act(&shown.row, &typed);
+                            ACTING_ALONE.with(|alone| alone.set(false));
+                            window.set_opacity(0.0);
+                            window.set_sensitive(false);
+                            let window = window.downgrade();
+                            glib::timeout_add_local_once(ALONE_LINGERS, move || {
+                                if let Some(window) = window.upgrade() {
+                                    window.close();
+                                }
+                            });
+                        }
+                    }
                 }
             }
         };
@@ -533,17 +618,22 @@ impl GoTo {
         // The keys that move the highlight while the focus stays in the field, and Backspace in the empty field.
         let keys = gtk::EventControllerKey::new();
         {
-            let (list, levels, entry, go_back) = (list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back));
+            let (list, levels, entry, go_back, shell) = (list.clone(), Rc::clone(&levels), entry.clone(), Rc::clone(&go_back), shell.clone());
             keys.connect_key_pressed(move |_, key, _, modifiers| {
                 // The keys that open, switch or close the list do not act on a row and stay (rule 1): Ctrl+K closes,
                 // Ctrl+Shift+K hands the text to the window's search field. The window's own shortcuts do not reach
                 // a dialog's field, so they are heard here.
                 let control = modifiers & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
                 if matches!(key.to_lower(), gdk::Key::k) && control.contains(gdk::ModifierType::CONTROL_MASK) && !control.contains(gdk::ModifierType::ALT_MASK) {
-                    if control.contains(gdk::ModifierType::SHIFT_MASK) {
+                    if !control.contains(gdk::ModifierType::SHIFT_MASK) {
+                        shell.close();
+                    } else if let Some(search) = &search_key {
+                        // From Go To's own window, the Mail window's search field takes the text typed.
+                        let typed = entry.text().to_string();
+                        shell.close();
+                        search(typed);
+                    } else {
                         let _ = entry.activate_action("win.search", None);
-                    } else if let Some(dialog) = entry.ancestor(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
-                        dialog.close();
                     }
                     return glib::Propagation::Stop;
                 }
@@ -562,18 +652,44 @@ impl GoTo {
         entry.add_controller(keys);
         dress();
         fill("");
-        self.showing.replace(Some(Showing { dialog: dialog.clone(), entry: entry.clone() }));
-        {
-            let (this, shown) = (Rc::downgrade(self), dialog.downgrade());
-            dialog.connect_closed(move |_| {
+        self.showing.replace(Some(Showing { shell: shell.clone(), entry: entry.clone() }));
+        let forget = {
+            let (this, shown) = (Rc::downgrade(self), shell.clone());
+            move || {
                 let Some(this) = this.upgrade() else { return };
-                let mine = this.showing.borrow().as_ref().is_some_and(|showing| Some(&showing.dialog) == shown.upgrade().as_ref());
+                let mine = this.showing.borrow().as_ref().is_some_and(|showing| showing.shell == shown);
                 if mine {
                     this.showing.replace(None);
                 }
-            });
+            }
+        };
+        match (&shell, over) {
+            (Shell::Dialog(dialog), Over::Widget(parent)) => {
+                dialog.connect_closed(move |_| forget());
+                dialog.present(Some(parent));
+            }
+            (Shell::Window(window), Over::Alone { token, .. }) => {
+                window.connect_close_request(move |_| {
+                    forget();
+                    glib::Propagation::Proceed
+                });
+                // Losing the focus closes it, once it has had it: Go To is for the moment it was asked for.
+                let had = std::cell::Cell::new(false);
+                window.connect_is_active_notify(move |window| {
+                    if window.is_active() {
+                        had.set(true);
+                    } else if had.get() {
+                        window.close();
+                    }
+                });
+                gtk::prelude::GtkWindowExt::set_focus(window, Some(&entry));
+                if let Some(token) = token {
+                    window.set_startup_id(&token);
+                }
+                window.present();
+            }
+            _ => {}
         }
-        dialog.present(Some(parent));
         // The dialog focuses its field once it has opened, which selects the field's text: a letter typed in the list
         // goes in after that, the caret after it, so the next letter adds to it. Should the dialog not focus the
         // field, it is focused here a moment later.

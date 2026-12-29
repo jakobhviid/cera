@@ -75,6 +75,30 @@ impl MailWindow {
         });
     }
 
+    /// Opens the message `row` of the account `user_id` in a viewer window of its own, in its conversation at that
+    /// message, the Mail window left as it was (Go To from anywhere's Show Message). False where the account is not
+    /// open.
+    pub fn view_message(&self, user_id: &str, row: MessageRow) -> bool {
+        let Some(model) = self.model.borrow().clone() else { return false };
+        let opened = self.opened.borrow().clone();
+        let Some(at) = opened.iter().position(|(kept, _)| kept.user_id == user_id) else { return false };
+        let (kept, open) = opened[at].clone();
+        let account_name = (opened.len() > 1).then(|| label(&kept));
+        if row.conversation {
+            crate::application::open_viewer(model, Opening { account: open, place: 0, row, account_name, at: None });
+            return true;
+        }
+        let (reading, id) = (Arc::clone(&open), row.id);
+        tasks::run(async move { reading.conversation_of(id).await }, move |conversation| {
+            let opening = match conversation {
+                Ok(Some(thread)) => Opening { account: open, place: 0, row: MessageRow { id: thread, conversation: true, messages: 0, ..row.clone() }, account_name, at: Some(row.id) },
+                _ => Opening { account: open, place: 0, row, account_name, at: None },
+            };
+            crate::application::open_viewer(model, opening);
+        });
+        true
+    }
+
     /// The places of the open account at `at` as last read, none before the sidebar has read them.
     pub(super) fn places_at(&self, at: usize) -> cera_core::places::Places {
         self.places.borrow().get(at).cloned().unwrap_or_default()

@@ -128,6 +128,16 @@ pub fn seen(items: &[Item]) {
 /// Reads the weeks around today in every shown calendar of `model`'s accounts, in the background, at most once a
 /// minute; the next opening of Go To finds them.
 pub fn refresh(model: &Rc<Model>) {
+    read(model, false);
+}
+
+/// [`refresh`] from the store alone, with no request to Proton (`OpenAccount::held_events`): Go To from anywhere's
+/// read, since a key pressed anywhere never asks Proton.
+pub fn refresh_held(model: &Rc<Model>) {
+    read(model, true);
+}
+
+fn read(model: &Rc<Model>, held: bool) {
     if READ_AT.with(Cell::get).is_some_and(|at| at.elapsed() < AGAIN) {
         return;
     }
@@ -147,12 +157,25 @@ pub fn refresh(model: &Rc<Model>) {
         async move {
             let mut items = Vec::new();
             for (account, open) in accounts {
-                let Ok(calendars) = open.calendars().await else { continue };
-                let visible: Vec<_> = calendars.into_iter().filter(|calendar| shown.is_shown(&account.user_id, calendar)).collect();
-                if visible.is_empty() {
-                    continue;
-                }
-                let Ok(found) = open.period(&visible, &from, &to).await else { continue };
+                let found = if held {
+                    open.held_events(&from, &to).await.map(|(calendars, found)| {
+                        let visible: Vec<_> = calendars.into_iter().filter(|calendar| shown.is_shown(&account.user_id, calendar)).collect();
+                        let found = found.into_iter().filter(|occurrence| visible.iter().any(|calendar| calendar.id == occurrence.calendar_id)).collect::<Vec<_>>();
+                        (visible, found)
+                    })
+                } else {
+                    match open.calendars().await {
+                        Ok(calendars) => {
+                            let visible: Vec<_> = calendars.into_iter().filter(|calendar| shown.is_shown(&account.user_id, calendar)).collect();
+                            if visible.is_empty() {
+                                continue;
+                            }
+                            open.period(&visible, &from, &to).await.map(|found| (visible, found))
+                        }
+                        Err(problem) => Err(problem),
+                    }
+                };
+                let Ok((visible, found)) = found else { continue };
                 for occurrence in found {
                     let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
                     let declined = occurrence
