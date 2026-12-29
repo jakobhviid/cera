@@ -998,6 +998,10 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   it: it does not, Proton makes one through Proton Pass, so it waits until the SDK can (the maintainer, 2026-12-28:
   no link to Pass in its place)), To, Cc and Bcc (revealed by buttons or keys), Subject. The window's title names the account
   with two or more ("New Message, Work"), for the overview; the header shows the subject alone.
+  **Tab goes To, Subject, the body (maintainer, 2026-12-29):** the Cc and Bcc buttons are out of the Tab order
+  (`set_focusable(false)`), still clickable, still in the accessibility tree and still opened by their keys (the
+  composer's show-cc and show-bcc). Once shown, the Cc or Bcc field takes the focus and is in the Tab order, since the
+  person asked for it: To, Cc, Bcc (those shown), Subject, the body.
 - **Recipients** as tokens completed from Contacts across accounts, groups and recent recipients; each shows
   Proton's encryption state: a lock for end to end (Proton or a pinned or published key), none for plain, a warning
   with its reason for a key problem, "Password protected" once a password is set. A token's menu: Edit, Copy

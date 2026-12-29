@@ -246,6 +246,32 @@ thread_local! {
     static OPEN: RefCell<Vec<Weak<Composer>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The Cc and Bcc buttons at the end of the To row, in a box of their own. They are out of the Tab order (Tab goes To,
+/// Subject, the body: maintainer, 2026-12-29) and stay clickable, with their keys (the composer's show-cc and show-bcc
+/// actions) and in the accessibility tree, where a screen reader reaches them as any other button. The field a click or
+/// a key shows is in the Tab order, and takes the focus as it is shown.
+fn quiet_buttons() -> (gtk::Box, gtk::Button, gtk::Button) {
+    let cc = gtk::Button::builder()
+        .label("Cc")
+        .action_name("composer.show-cc")
+        .tooltip_text(crate::tooltips::composer("show-cc", "Show Cc"))
+        .build();
+    let bcc = gtk::Button::builder()
+        .label("Bcc")
+        .action_name("composer.show-bcc")
+        .tooltip_text(crate::tooltips::composer("show-bcc", "Show Bcc"))
+        .build();
+    let quiet = gtk::Box::builder().valign(gtk::Align::Start).height_request(ROW).build();
+    for button in [&cc, &bcc] {
+        button.add_css_class("flat");
+        button.add_css_class("cera-quiet");
+        button.set_valign(gtk::Align::Center);
+        button.set_focusable(false);
+        quiet.append(button);
+    }
+    (quiet, cc, bcc)
+}
+
 impl Composer {
     /// A new message from `account` (its place among the Mail window's open accounts), from its default address, to
     /// `to` (a person's New Message in Go To): a new message with only them in To is still one with nothing written,
@@ -514,23 +540,7 @@ impl Composer {
         let from_row = row("From", from_button.upcast_ref());
         let to = Recipients::new(Field::To, "To");
         let to_row = row("To", to.widget());
-        let cc_button = gtk::Button::builder()
-            .label("Cc")
-            .action_name("composer.show-cc")
-            .tooltip_text(crate::tooltips::composer("show-cc", "Show Cc"))
-            .build();
-        let bcc_button = gtk::Button::builder()
-            .label("Bcc")
-            .action_name("composer.show-bcc")
-            .tooltip_text(crate::tooltips::composer("show-bcc", "Show Bcc"))
-            .build();
-        let quiet = gtk::Box::builder().valign(gtk::Align::Start).height_request(ROW).build();
-        for button in [&cc_button, &bcc_button] {
-            button.add_css_class("flat");
-            button.add_css_class("cera-quiet");
-            button.set_valign(gtk::Align::Center);
-            quiet.append(button);
-        }
+        let (quiet, cc_button, bcc_button) = quiet_buttons();
         to_row.append(&quiet);
         let cc = Recipients::new(Field::Cc, "Cc");
         let cc_row = row("Cc", cc.widget());
@@ -3407,7 +3417,8 @@ fn detach(widget: &gtk::Widget) {
 
 #[cfg(test)]
 mod tests {
-    use super::link_address;
+    use super::{link_address, quiet_buttons};
+    use gtk::prelude::*;
 
     #[test]
     fn links_take_only_what_the_document_holds() {
@@ -3418,5 +3429,51 @@ mod tests {
         for refused in ["", "javascript:alert(1)", "ftp://example.com", "two words", "plain", "https:"] {
             assert_eq!(link_address(refused), None, "{refused}");
         }
+    }
+
+    /// Tab goes To, Subject, the body, past the Cc and Bcc buttons, which stay buttons a click or their keys use; a
+    /// field they show is in the order (maintainer, 2026-12-29).
+    #[test]
+    fn tab_skips_the_cc_and_bcc_buttons() {
+        crate::gtk_test::run("tab_skips_the_cc_and_bcc_buttons", || {
+            let to = super::Recipients::new(super::Field::To, "To");
+            let (quiet, cc, bcc) = quiet_buttons();
+            let subject = gtk::Entry::new();
+            let body = super::Body::new();
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            row.append(to.widget());
+            row.append(&quiet);
+            column.append(&row);
+            column.append(&subject);
+            column.append(body.widget());
+            let window = gtk::Window::builder().default_width(500).default_height(400).child(&column).build();
+            window.present();
+            to.grab_focus();
+            let spin = || {
+                for _ in 0..20 {
+                    gtk::glib::MainContext::default().iteration(false);
+                }
+            };
+            spin();
+            let focus = || gtk::prelude::GtkWindowExt::focus(&window);
+            let within = |inside: &gtk::Widget| focus().is_some_and(|now| now == *inside || now.is_ancestor(inside));
+            assert!(within(to.widget()), "the focus starts in To");
+            let tab = || {
+                window.child_focus(gtk::DirectionType::TabForward);
+                spin();
+            };
+            tab();
+            assert!(focus().is_some_and(|now| now != *cc.upcast_ref::<gtk::Widget>() && now != *bcc.upcast_ref::<gtk::Widget>()), "Tab does not stop on Cc or Bcc");
+            assert!(within(subject.upcast_ref()), "Tab goes from To to Subject");
+            tab();
+            assert!(within(body.widget()), "then to the body");
+            // Still buttons: clickable, labelled, in the tree.
+            assert!(cc.can_target() && bcc.can_target() && cc.is_visible() && bcc.is_visible(), "they stay clickable");
+            assert!(!cc.is_focusable() && !bcc.is_focusable());
+            assert_eq!(cc.action_name().as_deref(), Some("composer.show-cc"));
+            assert_eq!(bcc.action_name().as_deref(), Some("composer.show-bcc"));
+            window.destroy();
+        });
     }
 }
