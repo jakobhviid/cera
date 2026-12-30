@@ -268,7 +268,7 @@ pub enum ComposerRequest {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         anyway: bool,
     },
-    /// Discard Draft, its question answered: the window closes.
+    /// Discard Draft (it never asks): the window closes.
     Discard { composer: ComposerId, written: Written },
     /// The window closed: the draft kept, or thrown away when nothing is written.
     Close { composer: ComposerId, written: Written },

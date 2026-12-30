@@ -22,10 +22,11 @@ pub const SPINNER_AFTER: Duration = Duration::from_millis(300);
 /// The window's commands that mean nothing without an open account: off while none is (the sign-in page shows).
 pub const NEEDS_ACCOUNT: [&str; 6] = ["new-message", "undo", "go-to", "search", "filter", "clear-filter"];
 
-/// The commands whose keys a text field needs (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z and the
-/// rest), off while an inline reply has the focus (`docs/shortcuts.md`, "Against text editing"). GNOME's names.
-pub const TEXT_KEYS: [&str; 16] = [
-    "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
+/// The commands whose keys a text field needs (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+L, Ctrl+Z and the
+/// rest), off while an inline reply has the focus (`docs/shortcuts.md`, "Against text editing"). GNOME's names. Go To is
+/// not among them: Ctrl+K is Go To in every window, a text's too (maintainer, 2026-12-30).
+pub const TEXT_KEYS: [&str; 15] = [
+    "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "filter", "reply",
     "reply-all", "forward", "open-draft", "snooze",
 ];
 
@@ -86,7 +87,13 @@ pub fn commands_on(rows: &[FeedRow], here: Option<Kind>, context: &Context) -> V
     let some = !rows.is_empty();
     let mut on: Vec<(&'static str, bool)> = Vec::new();
     for name in ["archive", "trash", "spam", "read", "star", "move-to", "label-as"] {
-        on.push((name, some));
+        // Archive in Archive and Move to Trash in Trash move nothing: they are off there, as `triage::meaning` says.
+        let moves = match name {
+            "archive" => here != Some(Kind::Archive),
+            "trash" => here != Some(Kind::Trash),
+            _ => true,
+        };
+        on.push((name, some && moves));
     }
     on.push(("delete-forever", some && triage::deletes_forever(here)));
     let answerable = rows.len() == 1 && !matches!(here, Some(Kind::Drafts | Kind::Scheduled));
@@ -181,6 +188,10 @@ pub fn triage_menu(rows: &[FeedRow], here: Option<Kind>, context: &Context, view
                 "mark-unread" | "unstar" | "not-spam" => continue,
                 name if BY_THE_TABLE.contains(&name) && !applies(name, context) => continue,
                 "delete-forever" if !triage::deletes_forever(here) => continue,
+                // What moves nothing here is not offered: a message already in Trash (a draft too) is deleted
+                // forever, not moved to Trash.
+                "trash" if here == Some(Kind::Trash) => continue,
+                "archive" if here == Some(Kind::Archive) => continue,
                 name if row_context && MESSAGE_TOOLS.contains(&name) => continue,
                 other => (commands::definition(other).map_or(other, |definition| definition.title), other),
             };
@@ -531,5 +542,25 @@ mod tests {
         let all: Vec<&str> = first.iter().filter_map(|part| if let Part::Section(entries) = part { Some(entries.iter().map(|entry| entry.command).collect::<Vec<_>>()) } else { None }).flatten().collect();
         assert_eq!(all.first(), Some(&"open-in-window"));
         assert_eq!(all.last(), Some(&"delete-forever"));
+    }
+
+    #[test]
+    fn a_draft_in_trash_is_offered_delete_forever_and_not_move_to_trash() {
+        let context = Context { selected: 1, place: Some(Kind::Trash), ..Context::default() };
+        let mut draft = feed("d", false, true);
+        draft.row.draft = true;
+        let rows = [draft];
+        let menu: Vec<&str> = triage_menu(&rows, Some(Kind::Trash), &context, false, true)
+            .iter()
+            .filter_map(|part| if let Part::Section(entries) = part { Some(entries.iter().map(|entry| entry.command).collect::<Vec<_>>()) } else { None })
+            .flatten()
+            .collect();
+        assert!(menu.contains(&"delete-forever") && !menu.contains(&"trash"), "{menu:?}");
+        let on = commands_on(&rows, Some(Kind::Trash), &context);
+        let is_on = |name: &str| on.iter().any(|(candidate, on)| *candidate == name && *on);
+        assert!(is_on("delete-forever") && !is_on("trash"), "{on:?}");
+        // Elsewhere Move to Trash is offered and on, and Delete Forever is not offered in the Inbox.
+        let inbox = triage_menu(&rows, Some(Kind::Inbox), &context, false, true);
+        assert!(inbox.iter().any(|part| matches!(part, Part::Section(entries) if entries.iter().any(|entry| entry.command == "trash"))));
     }
 }

@@ -501,7 +501,10 @@ pub fn rows(platform: Platform, context: &Context) -> Vec<Row> {
 /// row (`date`, [`date_row`]) before the creation row ("New Event “…”", `new_event`), then "Search Mail for “…”" with the
 /// mail search's key (`mail_key`) and last "Search Events for “…”" with Ctrl+F's (`events_key`). The window's level
 /// sets no search row of its own: these are its last rows. Both apps put them under the ranked rows in this order.
+/// A day or a week typed alone has no title to make an event with: the date row is its one reading, and no New Event
+/// row says "New Event" of a day it names without the year (2026-12-30: "5 march" showed both).
 pub fn typed_rows(typed: &str, date: Option<Row>, new_event: Option<Row>, mail_key: Option<String>, events_key: Option<String>) -> Vec<Row> {
+    let new_event = new_event.filter(|_| date.is_none());
     date.into_iter().chain(new_event).chain(crate::goto::search_row(typed, mail_key)).chain(search_events_row(typed, events_key)).collect()
 }
 
@@ -591,11 +594,13 @@ mod tests {
         let sunday = date_row(Typed::Week { monday: date(2027, 3, 1), number: 9 }, View::Week, today, Weekday::Sunday, 7);
         assert_eq!(sunday.detail.as_deref(), Some("28 February to 6 March 2027, in Week"));
         assert_eq!(date_of_row("cmd:today"), None);
-        let typed: Vec<String> = typed_rows("5 march", Some(row), Some(Row::new("new:event", RowKind::New, "New Event “5 march”")), None, None)
+        let typed: Vec<String> = typed_rows("5 march", Some(row), Some(Row::new("new:event", RowKind::New, "New Event “New Event”")), None, None)
             .into_iter()
             .map(|row| row.title)
             .collect();
-        assert_eq!(typed, ["Show Thursday 31 December", "New Event “5 march”", "Search Mail for “5 march”", "Search Events for “5 march”"], "Search Events last");
+        assert_eq!(typed, ["Show Thursday 31 December", "Search Mail for “5 march”", "Search Events for “5 march”"], "a date alone has no title to make an event with; Search Events last");
+        let titled: Vec<String> = typed_rows("lunch 5 march", None, Some(Row::new("new:event", RowKind::New, "New Event “lunch”")), None, None).into_iter().map(|row| row.title).collect();
+        assert_eq!(titled, ["New Event “lunch”", "Search Mail for “lunch 5 march”", "Search Events for “lunch 5 march”"], "an event with a title keeps its row");
         assert_eq!(search_events_row(" lunch ", Some("<Control>f".into())).map(|row| row.title), Some("Search Events for “lunch”".to_owned()));
         assert_eq!(search_events_row("  ", None), None);
         let go = rows(Platform::Linux, &Context::default()).into_iter().find(|row| row.id == "cmd:go-to-date").expect("Go to Date…");

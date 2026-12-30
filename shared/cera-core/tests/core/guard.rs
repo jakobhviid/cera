@@ -1826,6 +1826,8 @@ const BACKGROUND_POLLS_AN_HOUR: usize = 12;
 /// 2026-12-29): each calendar's change log at Proton's own interval, as its web calendar asks each calendar's while its
 /// tab is open, 30 s, so twice a minute at most.
 const WINDOW_POLLS_A_MINUTE: usize = 2;
+/// With every window minimized or covered the logs are asked as the event loop is, once a minute.
+const BEHIND_POLLS_A_MINUTE: usize = 1;
 
 /// Two calendars shown, each read once, the account's list kept; the plan of the background's rounds on them.
 async fn the_calendar_with_no_window(
@@ -1943,7 +1945,8 @@ async fn the_calendar_with_windows(windows: cera_core::calendar::Windows) -> (Fa
 
 /// With one of Cera's windows open, over ten minutes of rounds, every calendar's change log is asked twice a minute at
 /// most, a hidden one too (the web calendar follows each), and nothing else is asked while nothing changes; the
-/// windows behind (each minimized or covered, the web app's hidden tab) the same. With every window closed, back to the
+/// windows behind (each minimized or covered, the web app's hidden tab) once a minute, as the event loop is
+/// (`BACKGROUND_INTERVAL`; the calendar timer once asked every 30 s then, while the loop went to 60 s). With every window closed, back to the
 /// shown calendars every five minutes, the hidden one not asked at all. (Ten minutes, each on its own fake: the rounds
 /// are played faster than the clock, and the request guard counts by the clock.)
 #[tokio::test(flavor = "multi_thread")]
@@ -1951,7 +1954,7 @@ async fn with_a_window_open_each_log_is_asked_twice_a_minute_and_no_more() {
     use cera_core::calendar::Windows;
     use std::time::Instant;
     let (calendars, minutes) = (2, 10);
-    for windows in [Windows::InUse, Windows::Behind] {
+    for (windows, polls_a_minute) in [(Windows::InUse, WINDOW_POLLS_A_MINUTE), (Windows::Behind, BEHIND_POLLS_A_MINUTE)] {
         let (fake, mut rounds) = the_calendar_with_windows(windows).await;
         let (start, before) = (Instant::now(), settled_count(&fake).await);
         // A round every ten seconds (more often than it needs), as the windows' changes wake it.
@@ -1961,9 +1964,9 @@ async fn with_a_window_open_each_log_is_asked_twice_a_minute_and_no_more() {
         let (cal1, cal2) = (log_asks(&fake, "cal1").await, log_asks(&fake, "cal2").await);
         let (asked, polls) = (settled_count(&fake).await - before, cal1 + cal2);
         eprintln!("The calendar with a window {windows:?}: {polls} polls and {asked} requests in {minutes} minutes for {calendars} calendars");
-        let most = WINDOW_POLLS_A_MINUTE * usize::try_from(minutes).expect("minutes");
+        let most = polls_a_minute * usize::try_from(minutes).expect("minutes");
         for (calendar, polls) in [("cal1", cal1), ("cal2, hidden", cal2)] {
-            assert!(polls <= most, "{calendar}: {polls} polls in {minutes} minutes, over {WINDOW_POLLS_A_MINUTE} a minute");
+            assert!(polls <= most, "{calendar}: {polls} polls in {minutes} minutes, over {polls_a_minute} a minute with the windows {windows:?}");
             assert!(polls >= most - 1, "{calendar}: {polls} polls, not kept at Proton's interval");
         }
         assert_eq!(asked, polls, "something besides the change logs was asked");

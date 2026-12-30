@@ -402,3 +402,46 @@ async fn with_the_signature_in_replies_off_a_reply_and_a_forward_begin_without_i
     let new = account.new_draft().await.expect("a new draft");
     assert!(shape(&new.fields().await.expect("its fields").body).contains(&"signature"), "a new message always has its signature");
 }
+
+/// A signature as Proton's settings write it (several lines, each its own block, a bold name, links, a mail link, a
+/// logo) begins a reply and a forward whole: its words and every link in it, between the place to write and the quote,
+/// the quote intact after it, and nothing but it written (maintainer, 2026-12-30: the signature seemed to do nothing in
+/// replies; the SDK keeps a rich one as it keeps a plain one).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rich_signature_begins_a_reply_and_a_forward_whole() {
+    let rich = concat!(
+        r#"<div style="font-family: Arial, sans-serif; font-size: 14px;"><b>Jane Doe</b>, Test Engineer<br></div>"#,
+        r#"<div style="font-family: Arial, sans-serif; font-size: 14px;">Cera Lab · <a href="https://example.com/lab" rel="noopener noreferrer" target="_blank">example.com/lab</a><br></div>"#,
+        r#"<div style="font-family: Arial, sans-serif; font-size: 14px;"><a href="mailto:jane@example.com" rel="noopener noreferrer" target="_blank">jane@example.com</a> | <a href="https://example.com/cv">CV</a><br></div>"#,
+        r#"<div><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" alt="logo" width="100"><br></div>"#,
+    );
+    let mut message = message_body_test_message_simple();
+    message.metadata.flags = MessageFlags::RECEIVED;
+    message.metadata.sender.address = OUTSIDE.into();
+    message.body.reply_to.address = OUTSIDE.into();
+    let mut params = crate::mail::inbox_of(1, 0);
+    params.addresses[0].signature = rich.to_owned();
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+    fake.proton.core_test_context().mock_get_keys_all(OUTSIDE, no_keys()).await;
+    let (_core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    for how in [Reply::Sender, Reply::All, Reply::Forward] {
+        let draft = account.reply_draft(id, how).await.expect("a draft");
+        let fields = draft.fields().await.expect("its fields");
+        assert_eq!(shape(&fields.body), ["text", "text", "text", "signature", "quote"], "{how:?}");
+        let Block::Kept(signature) = &fields.body.blocks[3] else { panic!("the signature") };
+        for part in ["Jane Doe", "Test Engineer", "https://example.com/lab", "mailto:jane@example.com", "https://example.com/cv", "<img"] {
+            assert!(signature.html.contains(part), "{how:?}: {part} in {}", signature.html);
+        }
+        assert!(fields.body.is_blank(), "nothing but the signature is nothing written ({how:?})");
+        // With words above it, the signature and the quote read back as they went.
+        let mut written = fields.clone();
+        written.body.blocks.splice(0..1, Document::from_text("Thanks!").blocks);
+        draft.write_fields_unsaved(&written).await.expect("written");
+        let read = draft.fields().await.expect("read back");
+        assert_eq!(shape(&read.body), ["text", "text", "text", "signature", "quote"], "{how:?}");
+        assert!(!read.body.is_blank(), "words are written ({how:?})");
+    }
+}

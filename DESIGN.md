@@ -603,7 +603,7 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Read or Unread, Star or Unstar; Move to…, Label As…, Snooze… (Unsnooze in Snoozed); New Event from Message…; Move
   to Spam or Not Spam, Block Sender…, Report Phishing…, Unsubscribe ("I do not want this sender"); Archive, Move to
   Trash, the two ways of "done with this", together at the end; and where it applies (Trash, Spam, Drafts and Sent,
-  as Proton's web app offers its Delete, asking first) Delete Forever… last of all. Each where it applies. Opened by a right click, the Menu key or Shift+F10. A right click on
+  as Proton's web app offers its Delete, asking first) Delete Forever… last of all. Each where it applies: Archive is not offered in Archive, nor Move to Trash in Trash (a draft listed in Trash too: it is deleted forever, not moved), and both are off there in the menu bar and by key (2026-12-30). Opened by a right click, the Menu key or Shift+F10. A right click on
   an unselected row selects it alone first. A right click never marks mail read.
 - **On GNOME:** unread is bold on the sender and the time, no dot (GNOME's mail and chat apps, Vox Nubis). **Touch
   selection has no check buttons** (maintainer, 2026-12-28; a checkbox column is the same kind of mode-in-a-list the
@@ -1065,8 +1065,8 @@ address.
   as a kept block, a forward to no one). Its fields fold to one line, "To Anna Berg", with Pop Out (Ctrl+D) at its
   end; a click on the line, or Return on it, opens them; a forward's start open, at To. Escape (after the format bar)
   leaves it: the draft is saved and stays, and the focus goes to the conversation below. While the reply has the
-  focus the Mail window's keys that are the text's (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z)
-  are the reply's. One reply per conversation: Reply again goes to it; opening another conversation keeps it, and it
+  focus the Mail window's keys that are the text's (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+Z) are the
+  reply's; Go To's Ctrl+K is not one of them (Add Link… is Ctrl+L, 2026-12-30). One reply per conversation: Reply again goes to it; opening another conversation keeps it, and it
   is there when its conversation is opened again (its draft not shown a second time as a message). Pop Out moves it
   to a window of its own with everything kept. Sending or deleting it takes it out of the conversation.
 - **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
@@ -1292,13 +1292,16 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   sending save at once. The SDK's queue replaces a save waiting behind one in flight, and a save of what was saved last
   asks nothing. Budget tests: `tests/core/guard.rs`, a paragraph typed. Closing never asks: the draft is in Drafts, and one with nothing written is
   discarded. The draft's state shows dim: "Saved", "Saving…"; a failure ("Not saved: offline") with a warning icon in
-  the error colour, since not asking on close rests on the draft being safe. **Discard** (a trash button at the start
-  of the footer, as far from Send as it can be, tooltip "Discard Draft", in a window and in the inline reply alike;
-  Discard Draft… in the "…" menu and Ctrl+Shift+Delete) never asks (maintainer, 2026-12-30; built on the Mac, while
-  GNOME still asks "Discard Draft?" of a draft saved to Proton until its next batch). The composer closes at once and the Mail window says "Draft discarded" with Undo; the
+  the error colour, since not asking on close rests on the draft being safe. **Discard** (a trash button at the far
+  left of the footer with the draft's state beside it, `[trash  Saved]`, one group set apart from the formatting
+  tools by clear space and not by a line, as far from Send as it can be; grey at rest and GNOME's destructive red on
+  hover and on keyboard focus; tooltip "Discard Draft (Ctrl+Shift+Delete)", in a window and in the inline reply
+  alike; Discard Draft in the "…" menu too) never asks (maintainer, 2026-12-30). The composer closes at once and the Mail window says "Draft discarded" with Undo; the
   draft goes, at Proton too, only once the toast has gone, so Undo opens it again in a window as it was, with what was
   written since the last save (maintainer, 2026-12-29). A new message with nothing written goes at once, with no toast.
-  A discard Proton refuses says so in a toast.
+  A discard Proton refuses says so in a toast. With the Mail window hidden (Cera in the background, a message begun
+  with `cera --new-message`) a toast would never be seen, so "Draft saved" with Open and "Draft discarded" with Undo
+  are desktop notifications then, with the same buttons; Open brings the draft up in front of the Mail window.
 - **Signatures** per address from Proton, replaced when From changes; quoted and forwarded parts are opaque blocks
   shown with a quote bar, never rewritten. **In a reply or a forward** (Reply, Reply All, Forward) the From address's
   signature sits between the place to write and the quoted part, as the SDK begins one and as Proton's web app does
@@ -1474,8 +1477,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (4) Password and Expiration as buttons with their state, and the row above the body while one is on; (5) Escape
   closes a popover or the format bar before the window; (6) the account's colour in the composer waits for account
   tints; (7) the inline reply's collapsed fields come with it; the view needs nothing of the window but its title and
-  closing; (8) Discard Draft… stays in the "…" menu with its key, and the footer has a trash button for it at the far
-  end from Send (maintainer, 2026-12-29). **Built:** Attach, Password,
+  closing; (8) Discard Draft stays in the "…" menu with its key, and the footer has a trash button for it at the far
+  left with the draft's state beside it, apart from Send (maintainer, 2026-12-29 and 2026-12-30). **Built:** Attach, Password,
   Expiration and Attach Public Key (above).
 - **Settled with the first part on GNOME (2026-12-26):** New Message on Ctrl+N (the window's new item), in the list's
   header bar, the main menu and Go To, from the account whose mailbox shows (the first when merged). The title is the
@@ -1766,9 +1769,11 @@ dragging mail in.
     "2027-03-05") gives "Show Friday 5 March 2027" over "Week, in this window" (the view shown), and Enter shows that
     day there; a week ("week 12", "uge 12", "week 12 2027") gives "Show Week 12" over its days ("22 to 28 March 2027, in
     Week"), and Enter shows it in Week (decided by the agent, 2026-12-30: a week is read in Week). The year shows only
-    where it is not this one, as the card's dates. The row comes after the ranked rows and before "New Event “5
-    march”", which still shows for text that reads as an event; text with anything more in it ("lunch friday") or
-    reading as no date gives no date row (rule 8). A date with no year is this year's, or next year's once passed, as
+    where it is not this one, as the card's dates. The row comes after the ranked rows and before "New Event “…”",
+    which shows for text that reads as an event with a title or a time in it ("lunch friday", "friday 15:00") and
+    never beside a date row: a day or a week alone has no title to make an event with, and a row saying "New Event
+    “New Event”" of a date it names without the year would not tell what Enter does (rule 1; 2026-12-30). Text with
+    anything more in it ("lunch friday") or reading as no date gives no date row (rule 8). A date with no year is this year's, or next year's once passed, as
     the sentence reads it, and the row says which. **Ctrl+Shift+T** (⇧⌘T on the Mac) opens Go To in its date mode, "Go
     to Date", the field's placeholder "Type a date: 5 March, next Friday, week 12", its one row the date the text
     reads as, as Ctrl+Shift+K is its message mode; **Go to Date…** in Go To (with "›") and in the main menu does the
@@ -3917,7 +3922,7 @@ The full table, with each key's source, status and the clashes it was checked ag
   tooltips and the shortcuts dialog say the keys of the layout in use. The Mac's menus are localised by AppKit.
 - Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). GNOME's
   dialog is made from the command tables for the layout in use: each window's keyed commands once, then General (the
-  windows, Go To but in the composer, where Ctrl+K is Add Link…, Preferences…, the dialog itself, Close and Quit);
+  windows, Go To (Ctrl+K, in the composer too, where Add Link… is Ctrl+L), Preferences…, the dialog itself, Close and Quit);
   the composer's list keys, which its text handles itself, are listed too.
 
 ## States

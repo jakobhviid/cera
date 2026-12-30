@@ -172,16 +172,16 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30, ⌘B, ⌘I) |
 | Line break within a paragraph | Shift+Return | ⇧Return | both platforms' text views | GNOME verified (VM, 2026-12-26) |
 | List item deeper, out (Indent, Outdent) | Tab, Shift+Tab (in an item; elsewhere Tab moves on) | Tab, ⇧Tab | TextEdit, Pages, Proton's web composer; the format bar's Indent and Outdent show them | GNOME verified (VM, 2026-12-26) |
-| Numbered List, Bulleted List | Ctrl+Shift+7, Ctrl+Shift+8 | ⇧⌘7, ⇧⌘8 | Gmail's; on GNOME known by the key that types the digit (below, "Against text editing") | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
+| Numbered List, Bulleted List | Ctrl+Shift+7, Ctrl+Shift+8 | ⇧⌘7, ⇧⌘8 | Gmail's; on GNOME known by the key that types the digit (below, "Against text editing") | verified (GNOME on the VM, 2026-12-26 and the button 2026-12-30; Mac on test VM 2, 2026-12-30) |
 | Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
-| Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | verified (GNOME on the VM, 2026-12-26) |
+| Add Link… | Ctrl+L | ⌘K | Mac: Apple's system key "Add a web link", taken in every text view. GNOME: Geary's Ctrl+L, since Ctrl+K is Go To in every window, the composer's body too (maintainer, 2026-12-30) | GNOME verified (VM, 2026-12-30: Ctrl+L opens Add Link…, Ctrl+K opens Go To in a composer's body); Mac verified |
 | Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts, so a Danish keyboard has Ctrl+> and Ctrl+< in their place (section 7) | GNOME verified (VM, 2026-12-26) |
 | Remove Formatting | Ctrl+Shift+Y | ⇧⌘Y | Thunderbird's Remove All Text Styles (`accel, shift` and Y, on both); Gmail's Ctrl+\ needs AltGr on Danish and German layouts, Geary's Ctrl+Space switches input methods | GNOME verified (VM, 2026-12-26) |
 | Paste as quotation; without formatting | none; none (Ctrl+V pastes text alone) | ⇧⌘V; ⌥⇧⌘V | Mail; on GNOME GTK's text view never pastes another app's formatting, so every paste is without it | Mac verified |
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's; the "…" menu's Rich Text and Plain Text show it | verified (GNOME on the VM, 2026-12-27) |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
 | Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27) |
-| Discard Draft… (the footer's trash button too) | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
+| Discard Draft (the footer's trash button too; it never asks) | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
 | In a recipient field: take the highlighted suggestion; make a token of an address typed | Return (a click too); a comma or a semicolon after an address | Return | Go To's rules (DESIGN.md, "What Go To is for, and its rules"); Mail, Geary | GNOME verified (VM, 2026-12-27) |
 | In a recipient field: move in the suggestions; close them | Up, Down, Page Up, Page Down; Escape (then the composer's Escape) | ↑, ↓; Escape | Go To's rules | GNOME verified (VM, 2026-12-27: Up, Down, Escape) |
 | Select the last token; remove a selected token | Backspace at the field's start; Backspace or Delete | ⌫; ⌫, ⌦ | Mail, Geary, Gmail | GNOME verified (VM, 2026-12-27: Backspace) |
@@ -307,10 +307,10 @@ Plasma's sources, and Apple's pages; links at the end.
 
 | Clash found | Resolution |
 |---|---|
-| ⌘K adds a link in any Mac text view (Apple's system list); GNOME's composer takes Ctrl+K for Link… to match | In a rich text body ⌘K and Ctrl+K add a link and Go To's item is disabled; in plain fields (search, To, Subject) they stay Go To. Escape from an inline reply restores Go To |
+| ⌘K adds a link in any Mac text view (Apple's system list) | On the Mac ⌘K adds a link in a rich text body and stays Go To in plain fields (search, To, Subject) and from the menu. On GNOME Ctrl+K is Go To everywhere, the body too (maintainer, 2026-12-30: "ctrl+k is so integral to navigation now"), and Add Link… is Ctrl+L |
 | GNOME Mail's Ctrl+B (Label As), Ctrl+U (Read), Ctrl+D (Star), Ctrl+O (Open in Window), Ctrl+Z (Undo), Delete and BackSpace (Move to Trash) against Bold, Underline, Pop Out, Attach, the text's undo and deleting text in an inline reply | The reply's meaning while it has the focus (Geary does the same): the Mail window's actions on those keys are off while the reply holds the focus, and back as the selection allows once it leaves; Escape gives the keys back (built on GNOME, 2026-12-27) |
 | Geary's Ctrl+I (Show Images) is the HIG's Italic | Not bound; the notice's Load button and Go To |
-| Geary's Ctrl+L (Link…) is the HIG's address key and Cera's list filter | Link… on Ctrl+K, as the Mac |
+| Ctrl+L is the HIG's address key and Cera's list filter in Mail | Link… on Ctrl+L as Geary's, in the composer only: a composer window has no list, and an inline reply holds the Mail window's list filter off while it has the focus (the filter is among the keys that are the text's) |
 | Geary's Ctrl+period and Ctrl+comma (next, previous) are GTK's emoji keys (Ctrl+. and Ctrl+;) in text | Alt+Down and Alt+Up, Vox Nubis's |
 | Ctrl+Shift+U is GTK's and IBus's Unicode entry | Not bound (Geary's second Mark Read key left out) |
 | Geary's Ctrl+Space (Remove Formatting) switches input methods on many setups; ⌃Space switches input sources on the Mac | Remove Formatting on Ctrl+Shift+Y and ⇧⌘Y, Thunderbird's other key for it |
@@ -375,7 +375,7 @@ Plasma's sources, and Apple's pages; links at the end.
 6. **Snooze… added:** ⌃⌘H, Ctrl+H. Proton's own snooze, so no state of Cera's.
 7. **GNOME Load Remote Content Ctrl+I removed:** the HIG's Italic; the notice's button and Go To serve.
 8. **GNOME new viewer window Ctrl+Shift+N → Ctrl+Alt+N;** Ctrl+Shift+N is New Folder…, the container rule.
-9. **Composer Link… on GNOME Ctrl+L → Ctrl+K:** Apple's system key, now on both.
+9. **Composer Link… on GNOME Ctrl+L → Ctrl+K → Ctrl+L:** Ctrl+K was Apple's system key on both, until Go To took Ctrl+K in the composer's body too (maintainer, 2026-12-30); the Mac keeps ⌘K.
 10. **Quote level:** DESIGN.md had Geary's brackets reversed (Geary's Ctrl+[ quotes, Ctrl+] unquotes) and the Mac
     on ⌘[ ⌘] (Mail's indentation). Now Mail's ⌘' ⌥⌘' and GNOME's Ctrl+' Ctrl+Alt+', the brackets kept as well.
 11. **Cc and Bcc:** the Mac's ⌥⌘C removed (Copy Style; Mail shows Cc always); GNOME Ctrl+Shift+C, Ctrl+Shift+B →

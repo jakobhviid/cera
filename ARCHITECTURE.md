@@ -1504,8 +1504,9 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   both 30 s unless Proton's `EventLoopInterval` flag sets more (up to 300 s). Its Mail tab asks none, and a closed tab
   nothing. Cera does the same while one of its windows is open (Mail, Calendar, Contacts, a message, Preferences):
   every calendar of the account with a log, at the flag's foreground interval while a window is on screen and its
-  background one while each is minimized or covered (`Windows::InUse`, `Windows::Behind`), never sooner than 30 s; the
-  flag is read from what the SDK keeps (`OpenAccount::proton_pace`, no request), as for the mail loop
+  background one while each is minimized or covered (`Windows::InUse`, `Windows::Behind`), never sooner than 30 s
+  while one is on screen and than the event loop's own 60 s (`BACKGROUND_INTERVAL`) while each is behind, so the logs
+  slow with the loop (2026-12-30: they had stayed at 30 s behind); the flag is read from what the SDK keeps (`OpenAccount::proton_pace`, no request), as for the mail loop
   (`cera_core::pace`). With no window open (the tray, Run in Background) each shown calendar's log is asked every five
   minutes (`KEPT_INTERVAL`, the longest the flag can set), so the reminders and invitation notifications, which only
   read the store, are within five minutes of a change made elsewhere. One timer per account whatever the windows: the
@@ -2348,7 +2349,7 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   when the store lacks it whole: an event made elsewhere comes from the change log with its alarms but only its times,
   so `reminders_kept_until` says the step is due at once rather than when the span runs out (tested:
   `reminders_come_from_protons_alarms`). Only calendars already listed are asked. What the calendar store holds is
-  kept current by each account's calendar timer (every 30 s with a window open, every five minutes with none,
+  kept current by each account's calendar timer (every 30 s with a window on screen, 60 s with every one behind, every five minutes with none,
   "Calendar", "Kept current"), so a reminder for an event made elsewhere and an invitation sent to the
   person notify within a poll of their being made (seen missing on the lab VM, 2026-12-28, before the poll). A
   reminder due sooner than that poll (an event made elsewhere a few minutes before it starts) comes late, and is
@@ -2707,12 +2708,15 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   the first composer opens, as Vox Nubis does, so the tarball runs where the system lacks them, with GTK's own text
   view. GTK's undo puts text back without its tags, so the body keeps the marks of the text deleted lately and gives
   them back to text put back where it was; GTK's text views take Ctrl+Shift+Delete (delete to the line's end), so
-  Discard Draft's key is caught before them. Discard (the footer's trash, or that key) closes the composer at once
+  Discard Draft's key is caught before them. Discard (the footer's trash, or that key) never asks and closes the composer at once
   and holds the discard until the Mail window's "Draft discarded" toast has gone (eight seconds, or two more if the
   toast is never seen to go), so Undo opens the draft again as it was with no request: Proton deletes a draft for
   good, and the SDK's queue runs an action at once, so a queued discard could not be taken back. What was written
   since the last save goes into the SDK's copy first (`OpenDraft::write_fields_unsaved`), so Undo loses none of it.
-  Cera quitting while the toast shows leaves the draft in Drafts, never gone unasked. The same view is the inline
+  Cera quitting while the toast shows leaves the draft in Drafts, never gone unasked. With the Mail window hidden the
+  toast would never be seen, so "Draft saved" (Open) and "Draft discarded" (Undo) are GNotifications instead
+  (`composer/said.rs`, `app.open-draft` and `app.undo-discard`), as Undo Send's are. Ctrl+K is Go To in a composer
+  too (a shortcut on the window, `go_to_anywhere`); Add Link… is Ctrl+L. The same view is the inline
   reply's card in a conversation and the reading pane's for a draft selected in Drafts (`Composer::in_pane`): opening
   a draft fetches it and looks its recipients up again (`Draft::open`, below), so the pane opens one only once the
   selection has rested on it for 350 ms, and leaving it saves only a change (`OpenDraft::save` asks nothing for a

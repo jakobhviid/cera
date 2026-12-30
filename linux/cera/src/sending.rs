@@ -253,31 +253,25 @@ fn show_failed(key: u64, why: &str, retry: bool, draft: Option<(String, u64)>, s
     }
 }
 
-/// The Mail window, opened if it is not: Open Draft and Undo from a notification open the composer from it.
-fn mail_opened() -> Option<MailWindow> {
-    if let Some(mail) = mail() {
-        return Some(mail);
-    }
-    let app = app()?;
-    app.activate_action("mail", None);
-    crate::application::mail()
-}
-
 /// The account `user_id`'s place among the Mail window's open accounts.
 fn account_in(mail: &MailWindow, user_id: &str) -> Option<usize> {
     mail.opened().iter().position(|(account, _)| account.user_id == user_id)
 }
 
-/// Opens the draft named by `target` ("user_id:id") in a composer.
+/// Opens the draft named by `target` ("user_id:id") in a composer, once the Mail window shows its accounts: a
+/// notification's Open may be the first thing to wake the window (Cera in the background), which then stays hidden
+/// behind the composer (`with_mail_for`).
 pub fn open_draft(target: &str) {
     let Some((user_id, id)) = flights::draft_of(target) else { return };
-    let Some(mail) = mail_opened() else { return };
-    if let Some(app) = app() {
-        app.withdraw_notification(&not_sent_id(user_id, id));
-    }
-    if let Some(account) = account_in(&mail, user_id) {
-        Composer::open_draft(&mail, account, id);
-    }
+    let user_id = user_id.to_owned();
+    crate::application::with_mail_for(cera_core::one_list::Needs::Composer, move |mail| {
+        if let Some(app) = app() {
+            app.withdraw_notification(&not_sent_id(&user_id, id));
+        }
+        if let Some(account) = account_in(mail, &user_id) {
+            Composer::open_draft(mail, account, id);
+        }
+    });
 }
 
 /// Sends the draft named by `target` ("user_id:id") again, as it is.
@@ -316,16 +310,16 @@ pub fn undo(key: u64) {
     let Outgoing { user_id, open, draft, .. } = flight.outgoing;
     let taking = Arc::clone(&open);
     tasks::run(async move { flights::take_back(&taking, id, at, undo_until).await }, move |taken| {
-        let Some(mail) = mail_opened() else { return };
-        match taken {
+        // The Mail window may be asleep (Cera in the background): once it shows its accounts, hidden behind the composer.
+        crate::application::with_mail_for(cera_core::one_list::Needs::Composer, move |mail| match taken {
             Ok(how) => {
-                let Some(account) = account_in(&mail, &user_id) else { return };
+                let Some(account) = account_in(mail, &user_id) else { return };
                 match how {
-                    TakenBack::BeforeSending => Composer::reopen(&mail, account, open, draft, false, Some(id)),
-                    TakenBack::FromProton => Composer::open_draft(&mail, account, id),
+                    TakenBack::BeforeSending => Composer::reopen(mail, account, open, draft, false, Some(id)),
+                    TakenBack::FromProton => Composer::open_draft(mail, account, id),
                 }
             }
             Err(error) => mail.toast(&flights::undo_failed_words(&error, at.is_some())),
-        }
+        });
     });
 }

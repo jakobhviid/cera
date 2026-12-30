@@ -58,7 +58,7 @@ impl AppCommand {
 }
 
 /// The keys registered by the application, plus the window-local keys every window registers for itself (Go To and the
-/// shortcuts dialog). Go To is the composer's Add Link… there, so its row is left out of the composer's dialog.
+/// shortcuts dialog). Go To's Ctrl+K is the same in the composer, its body too (maintainer, 2026-12-30).
 pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand {
         name: "mail-window",
@@ -256,7 +256,7 @@ pub fn for_window_in(window: Window, layout: Layout) -> Vec<ShortcutSection> {
     if let Some(section) = section(title, window_rows) {
         sections.push(section);
     }
-    let general = command_rows(APP_COMMANDS, false, layout).into_iter().filter(|row| window != Window::Composer || row.name != "go-to").collect();
+    let general = command_rows(APP_COMMANDS, false, layout);
     if let Some(section) = section("General", general) {
         sections.push(section);
     }
@@ -317,10 +317,6 @@ mod tests {
         for window in [Window::Mail, Window::Calendar, Window::Contacts, Window::Composer] {
             let sections = for_window(window);
             for command in APP_COMMANDS {
-                if window == Window::Composer && command.name == "go-to" {
-                    assert_eq!(count(&sections, "go-to"), 0, "Ctrl+K is Add Link… in the composer");
-                    continue;
-                }
                 assert_eq!(count(&sections, command.name), 1, "{window:?}: {}", command.name);
                 let row = sections
                     .iter()

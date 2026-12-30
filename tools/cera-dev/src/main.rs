@@ -88,6 +88,12 @@ usage:
                                 the newest threads in the account's inbox, or in a place (its ID)
   cera-dev thread <account> <id>
                                 a thread's messages, oldest first
+  cera-dev signature <account> [<address id> <html>]
+                                each address's signature as Proton keeps it (HTML, from the store), or set one at
+                                Proton as Preferences does (put it back afterwards)
+  cera-dev reply-start <account> <message> [reply|reply-all|forward] [no-signature]
+                                how a reply or a forward begins (its blocks, in order), as the composer is given it,
+                                with nothing saved and no draft left
   cera-dev reply <account> <message> <body>
                                 reply to a message's sender, in its thread
   cera-dev calendars <account>  the account's calendars, each with whether Proton shows it and whether it can be written
@@ -380,6 +386,12 @@ fn command(args: &[&str]) -> ExitCode {
         ["thread", account, id] => match id.parse() {
             Ok(id) => run(thread(account, id)),
             Err(_) => fail(format!("not a thread ID: {id}")),
+        },
+        ["signature", account] => run(signatures(account, None)),
+        ["signature", account, address, html] => run(signatures(account, Some((address, html)))),
+        ["reply-start", account, id, ref rest @ ..] => match id.parse() {
+            Ok(id) => run(reply_start(account, id, rest)),
+            Err(_) => fail(format!("not a message ID: {id}")),
         },
         ["reply", account, id, body] => match id.parse() {
             Ok(id) => run(reply(account, id, body)),
@@ -2340,6 +2352,60 @@ async fn thread(which: &str, id: u64) -> Result<(), String> {
     for message in account.thread(id).await.map_err(|error| error.to_string())? {
         println!("{:>6}  {}  {}  {}", message.id, message.time, message.from, message.subject);
     }
+    Ok(())
+}
+
+/// Each address's signature, or one set.
+async fn signatures(which: &str, set: Option<(&str, &str)>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    if let Some((address, html)) = set {
+        account.set_address_signature(address, html).await.map_err(|error| error.to_string())?;
+        println!("Set.");
+    }
+    for signature in account.address_signatures().await.map_err(|error| error.to_string())? {
+        println!("address {}  ({} characters of HTML)", signature.address_id, signature.html.len());
+        println!("{}", signature.html);
+    }
+    Ok(())
+}
+
+/// How a reply or a forward begins: each block's kind and its start, then the HTML the document writes.
+async fn reply_start(which: &str, id: u64, rest: &[&str]) -> Result<(), String> {
+    use cera_core::composer::{Block, KeptKind};
+    use cera_core::sending::Reply;
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let how = if rest.contains(&"forward") {
+        Reply::Forward
+    } else if rest.contains(&"reply-all") {
+        Reply::All
+    } else {
+        Reply::Sender
+    };
+    let signature = !rest.contains(&"no-signature");
+    let draft = account.reply_draft_with(id, how, signature).await.map_err(|error| error.to_string())?;
+    let fields = draft.fields().await.map_err(|error| error.to_string())?;
+    for (at, block) in fields.body.blocks.iter().enumerate() {
+        match block {
+            Block::Kept(kept) => {
+                let kind = match kept.kind {
+                    KeptKind::Signature => "signature",
+                    KeptKind::Quote => "quote",
+                    KeptKind::Other => "kept",
+                };
+                let start: String = kept.html.chars().take(160).collect();
+                println!("{at}: {kind} ({} characters) {start}", kept.html.len());
+            }
+            _ => println!("{at}: text"),
+        }
+    }
+    println!("blank: {}", fields.body.is_blank());
+    println!("as text, its first lines:");
+    for line in fields.body.to_text().lines().take(14) {
+        println!("  | {line}");
+    }
+    // Nothing was saved; the begun draft goes with the process.
     Ok(())
 }
 

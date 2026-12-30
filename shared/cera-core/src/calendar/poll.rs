@@ -12,7 +12,7 @@ use sqlite_watcher::watcher::TableObserver;
 use super::store;
 use crate::core::{EVENT_INTERVAL, OpenAccount};
 use crate::mail::{MailError, sdk};
-use crate::pace::Pace;
+use crate::pace::{BACKGROUND_INTERVAL, Pace};
 
 /// How often a calendar is asked for its changes with no window open (Cera in the background, its tray or Run in
 /// Background): kept current for its reminders, more slowly. Proton's web calendar, its tab closed, asks nothing.
@@ -49,16 +49,18 @@ impl PollPlan {
 
     /// Follows the pace Proton asks for (`Core::proton_pace`, `OpenAccount::proton_pace`), the one its web calendar
     /// asks each calendar's log at: never sooner than its foreground interval with a window in use, its background
-    /// one with the windows behind. The five minutes with none open is the longest it can set.
+    /// one with the windows behind, and with the windows behind never sooner than the event loop's own background
+    /// interval (`crate::pace::BACKGROUND_INTERVAL`, the same one the design gives every loop behind). The five
+    /// minutes with none open is the longest it can set.
     pub fn follow(&mut self, pace: Option<Pace>) {
         self.pace = pace;
     }
 
     fn interval(&self) -> Duration {
-        let paced = |of: fn(Pace) -> Duration| self.pace.map_or(EVENT_INTERVAL, |pace| of(pace).max(EVENT_INTERVAL));
+        let paced = |floor: Duration, of: fn(Pace) -> Duration| self.pace.map_or(floor, |pace| of(pace).max(floor));
         match self.windows {
-            Windows::InUse => paced(|pace| pace.foreground),
-            Windows::Behind => paced(|pace| pace.background),
+            Windows::InUse => paced(EVENT_INTERVAL, |pace| pace.foreground),
+            Windows::Behind => paced(BACKGROUND_INTERVAL, |pace| pace.background),
             Windows::Closed => KEPT_INTERVAL,
         }
     }
@@ -202,7 +204,7 @@ mod tests {
         assert!(plan.due(&calendars, start + EVENT_INTERVAL - Duration::from_secs(1)).is_empty());
         assert_eq!(plan.due(&calendars, start + EVENT_INTERVAL), calendars, "both on the web app's 30 s");
         plan.windows(Windows::Behind);
-        assert_eq!(plan.wait(&calendars, start), EVENT_INTERVAL, "behind, the web app's hidden tab: also 30 s");
+        assert_eq!(plan.wait(&calendars, start), BACKGROUND_INTERVAL, "behind, no window in use: the event loop's own 60 s, not 30");
     }
 
     #[test]
@@ -242,6 +244,8 @@ mod tests {
         assert_eq!(plan.wait(&calendars, start), minute, "the foreground interval");
         plan.windows(Windows::Behind);
         assert_eq!(plan.wait(&calendars, start), 2 * minute, "the background interval");
+        plan.follow(Some(Pace { foreground: EVENT_INTERVAL, background: EVENT_INTERVAL }));
+        assert_eq!(plan.wait(&calendars, start), BACKGROUND_INTERVAL, "a short background interval of Proton's is raised to the event loop's");
         plan.windows(Windows::Closed);
         assert_eq!(plan.wait(&calendars, start), KEPT_INTERVAL);
     }

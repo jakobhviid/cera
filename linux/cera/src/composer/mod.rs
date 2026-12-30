@@ -3,10 +3,10 @@
 //! reading pane in the same card (`Composer::in_pane`); inline, it pops out to a window.
 //! From (every address of every open account), To, Cc and Bcc, Subject, the body in a text view with its format bar
 //! behind "Aa"; the draft saved as one types, a second and a half after typing stops and on closing, its state in the
-//! footer beside Send. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail window, with
-//! Open to open it again), and one with nothing written is thrown away. Discard (the footer's trash button, at the end
-//! away from Send, and the menu's Discard Draft…) asks only for a draft Proton has, and is held while the Mail window's
-//! "Draft discarded" toast offers Undo.
+//! footer at the far left, beside the trash. Closing never asks: the draft is in Drafts ("Draft saved" in the Mail
+//! window, with Open to open it again), and one with nothing written is thrown away. Discard (the footer's trash
+//! button at the far left, away from Send, and the menu's Discard Draft…) never asks either, and a draft Proton has is
+//! held while the Mail window's "Draft discarded" toast offers Undo.
 //!
 //! The header bar holds only the title and the close button: everything about sending is in the view's bottom bar,
 //! so the view goes into another container (the inline reply) as it is. Recipients are tokens with Proton's
@@ -22,6 +22,7 @@
 mod attachments;
 mod body;
 pub(crate) mod recipients;
+mod said;
 mod spelling;
 mod table;
 
@@ -50,6 +51,7 @@ use gtk::{gdk, gio, glib};
 use self::attachments::{Files, picture_texture};
 use self::body::{Body, Formats, Mark};
 use self::recipients::Recipients;
+pub(crate) use self::said::undo_discard;
 use crate::mail_window::MailWindow;
 use crate::model::label;
 use crate::tasks;
@@ -436,7 +438,11 @@ impl Composer {
             move |opened| {
                 let Some(this) = weak.upgrade() else { return };
                 match opened {
-                    Ok((open, draft)) => this.take(Held { account, open, draft: Arc::new(draft), began_here: false }, false),
+                    Ok((open, draft)) => {
+                        this.take(Held { account, open, draft: Arc::new(draft), began_here: false }, false);
+                        // Asked for from a notification, the Mail window may have come up over it while it loaded.
+                        this.present();
+                    }
                     Err(problem) => this.cannot_open(&problem),
                 }
             },
@@ -988,12 +994,13 @@ impl Composer {
         self.root.add_breakpoint(breakpoint);
     }
 
-    /// The draft's state beside Send: dim while all is well ("Saved", "Saving…"), with a warning icon in the error
+    /// The draft's state beside the trash: dim while all is well ("Saved", "Saving…"), with a warning icon in the error
     /// colour when something failed, and never wider than the room left, the whole text in its tooltip.
     fn set_state(&self, state: &SaveState) {
         let (text, problem) = (state.words(), state.problem());
         let text = text.as_str();
         self.status.set_label(text);
+        self.status.set_visible(!text.is_empty());
         self.status.set_tooltip_text(problem.then_some(text));
         self.status_icon.set_visible(problem);
         if problem {
@@ -1388,8 +1395,12 @@ impl Composer {
         }
         let saving = Arc::clone(&draft);
         let who = user_id.clone();
+        let subject = fields.subject.clone();
+        let user_id_said = user_id.clone();
         // Told once Proton has the save, so the reading pane may show the draft again (`MailWindow::draft_closed`).
         let (settled, on_settled) = async_channel::bounded::<()>(1);
+        // Told the draft's ID once it is saved: a notification names the draft by it (`said`).
+        let (named, on_named) = async_channel::bounded::<u64>(1);
         self.job(self.recipients_job(&draft, async move {
             // Pictures deleted from the text leave the draft only now, so an undo could put one back until then.
             if let Err(error) = saving.detach_pictures_not_in(&fields.body).await {
@@ -1397,8 +1408,12 @@ impl Composer {
             }
             if let Ok(pending) = saving.save(&fields).await {
                 // Queued in the SDK's queue, on disk: a restart may go on, and open the draft again.
+                let saved = saving.id().await.ok();
+                if let Some(id) = saved {
+                    let _ = named.try_send(id);
+                }
                 if let Some(report) = report {
-                    report.done(saving.id().await.ok().map(|id| DraftRef { user_id, id }));
+                    report.done(saved.map(|id| DraftRef { user_id, id }));
                 }
                 tasks::runtime().spawn(async move {
                     if pending.done(Duration::from_secs(60)).await.is_ok() {
@@ -1419,6 +1434,17 @@ impl Composer {
                     mail.draft_closed(&who, id);
                 }
             });
+        }
+        // The Mail window says it while it shows; a toast in one that is hidden (Cera in the background, the composer
+        // begun from the top bar or by `--new-message`) is never seen, so a notification says it, with the same
+        // Open, as `crate::sending` does for a message on its way.
+        if !self.mail.window().is_visible() {
+            glib::spawn_future_local(async move {
+                if let Ok(id) = on_named.recv().await {
+                    said::draft_saved(&user_id_said, id, &subject);
+                }
+            });
+            return;
         }
         let again = RefCell::new(Some(held));
         self.mail.toast_with(window::DRAFT_SAVED, "Open", move || {
@@ -2761,6 +2787,17 @@ impl Composer {
         let window = gtk::ShortcutController::new();
         window.set_scope(gtk::ShortcutScope::Local);
         add(&window, &["save", "show-cc", "show-bcc", "attach", "toggle-format", "escape"]);
+        // Go To's key is the same here as everywhere (maintainer, 2026-12-30): the window's own Go To where the
+        // composer is inline in the Mail window, else Go To in a window of its own. The body leaves Ctrl+K alone.
+        if let Some(keys) = cera_core::shortcuts::APP_COMMANDS.iter().find(|command| command.name == "go-to").and_then(|command| command.linux.first()) {
+            window.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string(keys),
+                Some(gtk::CallbackAction::new(|_, _| {
+                    crate::application::go_to_anywhere();
+                    glib::Propagation::Stop
+                })),
+            ));
+        }
         self.root.add_controller(window);
         let dialog_keys = gtk::ShortcutController::new();
         dialog_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -2838,7 +2875,7 @@ impl Composer {
         }
     }
 
-    /// Link… (Ctrl+K): an address for the selection or the link at the caret, or text and an address at the caret.
+    /// Link… (Ctrl+L): an address for the selection or the link at the caret, or text and an address at the caret.
     fn link(self: &Rc<Self>) {
         let (text, address) = self.body.link_start();
         let dialog = adw::AlertDialog::builder().heading(if address.is_some() { "Edit Link" } else { "Add Link" }).build();
@@ -2929,33 +2966,19 @@ impl Composer {
         self.body.view().grab_focus();
     }
 
-    /// Discard Draft…: asks first only when Proton has the draft; then the window closes and the draft goes.
+    /// Discard Draft: never asks (maintainer, 2026-12-30). The window closes at once; the Mail window's "Draft discarded"
+    /// with Undo covers it.
     fn delete_draft(self: &Rc<Self>) {
-        let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
-        let Some(question) = window::discard_question(draft.at_proton()) else {
-            self.discard_and_close();
+        if self.held.borrow().is_none() {
             return;
-        };
-        let dialog = adw::AlertDialog::builder().heading(&question.title).body(&question.words).build();
-        dialog.add_response("cancel", &question.cancel);
-        dialog.add_response("delete", &question.confirm);
-        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(None, move |_, response| {
-            if response == "delete"
-                && let Some(this) = weak.upgrade()
-            {
-                this.discard_and_close();
-            }
-        });
-        dialog.present(Some(&self.root));
+        }
+        self.discard_and_close();
     }
 
-    /// The window closes at once. A new message with nothing written goes at once and says nothing; any other draft
-    /// is thrown away only once the Mail window's "Draft discarded" toast has gone, so its Undo opens the draft again
-    /// as it was, with what was written since the last save, and nothing was asked of Proton.
+    /// The window closes at once. A draft with nothing written, or one Proton does not have, goes at once and says
+    /// nothing; one Proton has is thrown away only once the Mail window's "Draft discarded" toast has gone, so its Undo
+    /// opens the draft again as it was, with what was written since the last save, and nothing was asked of Proton
+    /// (`window::discard_shows_undo`).
     fn discard_and_close(&self) {
         let fields = (!self.loading.get()).then(|| self.fields());
         let empty = fields.as_ref().is_none_or(|fields| self.nothing_written(fields));
@@ -2965,7 +2988,7 @@ impl Composer {
         }
         if let Some(held) = self.held.borrow_mut().take() {
             match fields {
-                Some(fields) if window::discard_waits(held.began_here, empty) => discard_later(&self.mail, held, self.draft_id.get(), fields),
+                Some(fields) if window::discard_shows_undo(held.draft.at_proton(), held.began_here, empty) => discard_later(&self.mail, held, self.draft_id.get(), fields),
                 _ => {
                     let draft = held.draft;
                     tasks::runtime().spawn(async move {
@@ -3127,7 +3150,7 @@ fn format_bar() -> adw::WrapBox {
         (Face::Icon("cera-quote-less-symbolic"), "Quote Less (Ctrl+Alt+')", "composer.quote-less", false),
     ]));
     bar.append(&group(&[
-        (Face::Icon("cera-insert-link-symbolic"), "Link… (Ctrl+K)", "composer.link", false),
+        (Face::Icon("cera-insert-link-symbolic"), "Link… (Ctrl+L)", "composer.link", false),
         (Face::Icon("cera-format-clear-symbolic"), "Remove Formatting (Ctrl+Shift+Y)", "composer.remove-formatting", false),
     ]));
     bar
@@ -3168,11 +3191,23 @@ fn discard_later(mail: &MailWindow, held: Held, id: Option<u64>, fields: DraftFi
                         },
                         move |done| match done {
                             Ok(()) | Err(MailError::Timeout(_)) => {}
-                            Err(problem) => mail.toast(&window::not_discarded_words(&problem.to_string())),
+                            Err(problem) => {
+                                let words = window::not_discarded_words(&problem.to_string());
+                                if mail.window().is_visible() {
+                                    mail.toast(&words);
+                                } else {
+                                    said::not_discarded(&words);
+                                }
+                            }
                         },
                     );
                 }
             };
+            // A Mail window that is not showing cannot say it: a notification does (`said`).
+            if !mail.window().is_visible() {
+                said::draft_discarded(undo, gone);
+                return;
+            }
             let toast = mail.toast_with(window::DISCARDED, "Undo", undo);
             toast.set_timeout(DISCARD_UNDO.as_secs() as u32);
             let on_dismissed = gone.clone();
@@ -3242,9 +3277,9 @@ fn expiry_row_words(expiry: Expiry, reach: &ExpiryReach) -> String {
     window::expiry_row_words(expiry, reach, &crate::clock::now_zoned(), &crate::clock::clock_of_zoned)
 }
 
-/// The footer: at the start Discard (the trash, as far from Send as it can be, so it is never pressed for Send), "Aa",
-/// Attach, Password, Expiration and the menu; at the end the draft's state and Send, with Schedule Send's choices on its
-/// arrow.
+/// The footer: at the far left one group, Discard (the trash, as far from Send as it can be, so it is never pressed
+/// for Send) with the draft's state beside it; then, set apart by clear space and no line, "Aa", Attach, Password,
+/// Expiration and the menu; at the end Send, with Schedule Send's choices on its arrow.
 fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, ExtrasView, gtk::Box, adw::SplitButton) {
     let format_toggle = gtk::ToggleButton::builder().label("Aa").tooltip_text("Show Formatting").focus_on_click(false).build();
     format_toggle.add_css_class("flat");
@@ -3275,25 +3310,35 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
         .tooltip_text(crate::tooltips::composer("delete-draft", "Discard Draft"))
         .build();
     discard.add_css_class("flat");
+    // Grey at rest, GNOME's destructive red on hover and keyboard focus (`application.rs`'s style).
+    discard.add_css_class("cera-discard");
     discard.update_property(&[gtk::accessible::Property::Label("Discard Draft")]);
-    let start = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    start.append(&discard);
-    start.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-    start.append(&format_toggle);
-    attach.set_tooltip_text(Some(&crate::tooltips::composer("attach", "Attach Files…")));
-    start.append(&attach);
-    password.set_tooltip_text(Some("Password…"));
-    start.append(&password);
-    start.append(&expiration);
-    start.append(&menu);
-
+    // The trash and the draft's state are one group at the far left: the state says whose trash it is. It shortens
+    // first in a narrow window, and the trash never leaves the footer.
     let status_icon = gtk::Image::builder().icon_name("dialog-warning-symbolic").visible(false).build();
     status_icon.add_css_class("error");
-    let status = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).xalign(1.0).build();
+    let status = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).xalign(0.0).build();
     status.add_css_class("dimmed");
-    let state = gtk::Box::builder().spacing(6).hexpand(true).halign(gtk::Align::End).build();
+    let state = gtk::Box::builder().spacing(6).build();
     state.append(&status_icon);
     state.append(&status);
+    let group = gtk::Box::builder().spacing(2).build();
+    group.add_css_class("cera-draft-group");
+    group.append(&discard);
+    group.append(&state);
+    // Clear space, not a line, between the group and the formatting tools.
+    let tools = gtk::Box::builder().spacing(4).margin_start(18).build();
+    tools.append(&format_toggle);
+    attach.set_tooltip_text(Some(&crate::tooltips::composer("attach", "Attach Files…")));
+    tools.append(&attach);
+    password.set_tooltip_text(Some("Password…"));
+    tools.append(&password);
+    tools.append(&expiration);
+    tools.append(&menu);
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    start.append(&group);
+    start.append(&tools);
+
     // Schedule Send's choices come once the account's times are read (`Composer::show_schedule`).
     let send = adw::SplitButton::builder()
         .label("Send")
@@ -3303,7 +3348,6 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
         .build();
     send.add_css_class("suggested-action");
     let end = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    end.append(&state);
     let send_box = explained(&send, "Send (Ctrl+Return): add a recipient mail can go to first");
     end.append(&send_box);
 
@@ -3404,6 +3448,37 @@ fn detach(widget: &gtk::Widget) {
 mod tests {
     use super::quiet_buttons;
     use gtk::prelude::*;
+
+    /// Discard and the draft's state are one group at the far left, the trash first, with clear space (not a line)
+    /// before the formatting tools; Send alone is at the end; the trash is grey at rest and red by the style's class
+    /// (maintainer, 2026-12-30).
+    #[test]
+    fn the_trash_and_the_drafts_state_are_one_group_at_the_far_left() {
+        crate::gtk_test::run("the_trash_and_the_drafts_state_are_one_group_at_the_far_left", || {
+            let (footer, format_toggle, status, _icon, _extras, _send_box, _send) = super::footer();
+            let start = footer.start_widget().and_downcast::<gtk::Box>().expect("the start box");
+            let group = start.first_child().and_downcast::<gtk::Box>().expect("the group");
+            assert!(group.has_css_class("cera-draft-group"));
+            let trash = group.first_child().and_downcast::<gtk::Button>().expect("the trash");
+            assert_eq!(trash.action_name().as_deref(), Some("composer.delete-draft"));
+            assert!(trash.has_css_class("cera-discard") && trash.has_css_class("flat"));
+            assert!(trash.tooltip_text().is_some_and(|tip| tip.starts_with("Discard Draft")));
+            let state = trash.next_sibling().and_downcast::<gtk::Box>().expect("the state beside it");
+            assert!(status.is_ancestor(&state) && state.is_ancestor(&group));
+            // The tools follow the group with clear space, and no separator is drawn between them.
+            let tools = group.next_sibling().and_downcast::<gtk::Box>().expect("the tools");
+            assert!(tools.margin_start() >= 12, "clear space before the formatting tools");
+            assert!(format_toggle.is_ancestor(&tools));
+            let mut child = start.first_child();
+            while let Some(widget) = child {
+                assert!(!widget.is::<gtk::Separator>(), "no line between the group and the tools");
+                child = widget.next_sibling();
+            }
+            // Send alone is at the end.
+            let end = footer.end_widget().expect("the end");
+            assert!(!end.is_ancestor(&start) && !trash.is_ancestor(&end));
+        });
+    }
 
     /// Tab goes To, Subject, the body, past the Cc and Bcc buttons, which stay buttons a click or their keys use; a
     /// field they show is in the order (maintainer, 2026-12-29).

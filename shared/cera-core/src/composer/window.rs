@@ -93,26 +93,9 @@ pub struct Question {
     pub other: Option<(String, String)>,
 }
 
-/// What Discard Draft asks first: only a draft Proton has, or will have, is asked about; any other goes at once.
-pub fn discard_question(at_proton: bool) -> Option<Question> {
-    at_proton.then(|| Question {
-        title: "Discard Draft?".to_owned(),
-        words: "The draft will be removed from Drafts on all your devices.".to_owned(),
-        confirm: "Discard".to_owned(),
-        cancel: "Cancel".to_owned(),
-        other: None,
-    })
-}
-
-/// What a discard does once asked: a draft begun here with nothing written goes at once and says nothing; any other
-/// is held for [`DISCARD_UNDO`] with "Draft discarded" and Undo, and thrown away only then.
-pub fn discard_waits(began_here: bool, nothing_written: bool) -> bool {
-    !(began_here && nothing_written)
-}
-
 /// What Discard Draft does now that it never asks (maintainer, 2026-12-30): a draft with nothing written, or never
 /// saved at Proton, goes at once and says nothing; one Proton has is held for [`DISCARD_UNDO`] with "Draft discarded"
-/// and Undo, and deleted at Proton only then. The Mac's composer follows it; GNOME's moves to it with its next batch.
+/// and Undo, and deleted at Proton only then. Both platforms' composers follow it.
 pub fn discard_shows_undo(at_proton: bool, began_here: bool, nothing_written: bool) -> bool {
     at_proton && !(began_here && nothing_written)
 }
@@ -519,7 +502,7 @@ impl Offer {
 
 /// The composer's menu, in sections: folded in a narrow window, Password… and Expiration first; Rich Text and Plain
 /// Text, a radio pair; Attach Public Key (a check item, the draft's state) and Insert ▸ Booking Link where the account
-/// has a page (each by its name where there are several, `bookings` the pages' IDs and names); Discard Draft…, away
+/// has a page (each by its name where there are several, `bookings` the pages' IDs and names); Discard Draft, away
 /// from Send; Keyboard Shortcuts. Expiration's submenu is [`expiration_choices`] with Remove Expiration while one is
 /// set (`expires`).
 pub fn menu_offers(narrow: bool, expires: bool, bookings: &[(String, String)], expirations: &[Choice]) -> Vec<Vec<Offer>> {
@@ -547,7 +530,7 @@ pub fn menu_offers(narrow: bool, expires: bool, bookings: &[(String, String)], e
         message.push(Offer { words: "Insert".to_owned(), act: "insert", target: None, submenu: vec![insert] });
     }
     menu.push(message);
-    menu.push(vec![Offer::act("Discard Draft…", "delete-draft")]);
+    menu.push(vec![Offer::act("Discard Draft", "delete-draft")]);
     menu.push(vec![Offer::act("Keyboard Shortcuts", "show-shortcuts")]);
     menu
 }
@@ -603,15 +586,6 @@ mod tests {
         assert_eq!(SaveState::Offline.words(), "Not saved: offline");
         assert_eq!(SaveState::Failed("no".into()).words(), "Not saved: no");
         assert!(SaveState::Offline.problem() && !SaveState::Saved.problem());
-    }
-
-    #[test]
-    fn discard_asks_only_for_a_draft_proton_has() {
-        assert_eq!(discard_question(false), None);
-        let asked = discard_question(true).unwrap();
-        assert_eq!((asked.title.as_str(), asked.confirm.as_str()), ("Discard Draft?", "Discard"));
-        assert!(!discard_waits(true, true), "a new message with nothing written goes at once");
-        assert!(discard_waits(true, false) && discard_waits(false, true));
     }
 
     #[test]

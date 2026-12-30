@@ -527,6 +527,14 @@ pub fn run() -> glib::ExitCode {
             }
         });
         app.add_action(&undo_send);
+        // A draft discarded with no Mail window showing: its notification's Undo (`crate::composer::said`).
+        let undo_discard = gio::SimpleAction::new("undo-discard", Some(glib::VariantTy::UINT64));
+        undo_discard.connect_activate(|_, key| {
+            if let Some(key) = key.and_then(|key| key.get::<u64>()) {
+                crate::composer::undo_discard(key);
+            }
+        });
+        app.add_action(&undo_discard);
         for (name, run) in [("open-draft", crate::sending::open_draft as fn(&str)), ("retry-send", crate::sending::retry_send)] {
             let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
             action.connect_activate(move |_, target| {
@@ -1163,6 +1171,9 @@ button.cera-summary { font-weight: normal; }
 button.cera-quiet { font-weight: normal; min-height: 24px; min-width: 0; padding: 2px 6px; color: alpha(currentColor, 0.6); }
 button.cera-letter label { font-size: 15px; min-width: 16px; }
 .cera-on { color: @accent_color; }
+/* The composer's trash: grey at rest, GNOME's destructive red on hover and keyboard focus (DESIGN.md, \"The composer\"). */
+button.cera-discard { color: alpha(currentColor, 0.6); }
+button.cera-discard:hover, button.cera-discard:focus-visible { color: @destructive_color; }
 .cera-extras { background-color: alpha(@accent_bg_color, 0.08); }
 /* A recipient's token: a quiet pill; selected, the accent; being checked or not checked, dimmed; mail that cannot go
    to it, the error colour; the lock in the accent colour, a key problem's warning in the warning colour; one being

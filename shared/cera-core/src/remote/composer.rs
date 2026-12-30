@@ -267,8 +267,7 @@ impl Held {
                     "public-key" => self.public_key,
                     _ => false,
                 },
-                // Discard never asks on the Mac (maintainer, 2026-12-30): no ellipsis.
-                words: if offer.act == "delete-draft" { "Discard Draft".to_owned() } else { offer.words },
+                words: offer.words,
                 act: offer.act.to_owned(),
                 target: offer.target,
                 section: u32::try_from(section).unwrap_or_default(),

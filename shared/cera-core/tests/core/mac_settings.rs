@@ -233,7 +233,9 @@ async fn an_account_proton_signed_out_is_removed_here_and_one_signed_in_cannot_b
     let remove = row(&rows, &format!("account:{TEST_USER_ID}:remove-account"));
     assert_eq!(remove.title, "Remove from This Computer…");
     assert!(matches!(&remove.slots[0].control, Control::Button { destructive: true, asks: Some(_), .. }));
-    assert!(matches!(remote::accounts(&remote::until(&mut accounts, |_| true).await)[0].standing, Standing::SignedOut { .. }));
+    // Wait for the rows that say Signed Out: the next rows may still be the ones from before the session ended.
+    let signed_out = |rows: &_| remote::accounts(rows).first().is_some_and(|account| matches!(account.standing, Standing::SignedOut { .. }));
+    remote::until(&mut accounts, signed_out).await;
     // Removing one that still has a session fails (it is signed in at Proton), leaving it listed.
     let words = refused(&mail, change("remove-account", Some(TEST_USER_ID), Value::Press)).await;
     assert!(words.starts_with("Cera could not sign out of "), "{words}");

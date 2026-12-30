@@ -12,8 +12,18 @@ binary=${1:-$repo/target/debug/cera}
 stripped=$(mktemp)
 trap 'rm -f "$stripped"' EXIT
 objcopy --strip-debug "$binary" "$stripped"
-# A running copy holds the file ("text file busy"): stop it first.
+# A running copy holds the file ("text file busy"): stop it first, with a plain kill, and with kill -9 only if it is
+# still there after a short wait (the app has ignored a plain kill, 2026-12-30).
 vm pkill -x cera 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  vm pgrep -x cera >/dev/null 2>&1 || break
+  sleep 0.5
+done
+if vm pgrep -x cera >/dev/null 2>&1; then
+  step "the app ignored a plain kill: kill -9"
+  vm pkill -9 -x cera 2>/dev/null || true
+  sleep 1
+fi
 vm mkdir -p /opt/cera
 inc file push --project "$P" "$stripped" "$VM/opt/cera/cera" --mode 0755 </dev/null
 step "program -> /opt/cera/cera ($(du -h "$stripped" | cut -f1))"
