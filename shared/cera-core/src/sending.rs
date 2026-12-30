@@ -23,6 +23,8 @@ use mail_common::draft::{CancelScheduleSendError, Draft, Error as DraftError, Op
 use mail_common::models::{DraftMetadata, DraftSendResult, Message};
 use mail_core_common::models::ModelExtension as _;
 
+pub mod flights;
+
 use crate::core::OpenAccount;
 use crate::drafts::{DraftFields, OpenDraft, options};
 use crate::mail::{MailError, Sent, sdk, send_failed};

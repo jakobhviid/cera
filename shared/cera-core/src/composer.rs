@@ -10,6 +10,7 @@
 //! account's font on each paragraph as an inline style.
 
 pub mod lines;
+pub mod remembered;
 
 use kuchikiki::NodeRef;
 use kuchikiki::traits::TendrilSink;

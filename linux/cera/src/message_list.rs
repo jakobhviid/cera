@@ -33,12 +33,8 @@ pub enum Source {
     Search { query: Query, places: Vec<Option<u64>>, narrow: bool },
 }
 
-/// A row as the list finds it again: its account's place in the list's places, its ID, and whether a conversation.
-pub type RowKey = (usize, u64, bool);
-
-pub fn key_of(row: &FeedRow) -> RowKey {
-    (row.account, row.row.id, row.row.conversation)
-}
+// A row as the list finds it again: its account's place in the list's places, its ID, and whether a conversation.
+pub use cera_core::triage::{RowKey, key_of};
 
 /// The row to select once rows leave the list (DESIGN.md, "Go To and the keyboard", the triage flow): `next` once
 /// none of `leaving` is listed any more and `next` is.
@@ -49,8 +45,8 @@ struct MayLeave {
     at: std::time::Instant,
 }
 
-/// How long a [`MayLeave`] holds: a picker's or a question's answer comes within it.
-const MAY_LEAVE: std::time::Duration = std::time::Duration::from_secs(60);
+// How long a [`MayLeave`] holds: a picker's or a question's answer comes within it (the core's rule).
+use cera_core::triage::MAY_LEAVE;
 
 struct Follow {
     next: RowKey,
@@ -1027,15 +1023,8 @@ fn give_back(view: &gtk::ListView, keyboard: &Rc<Keyboard>) {
 /// selected once they have gone (Next by default, the one before at the list's end; Previous), or with Back to the
 /// List the row that only gets the keyboard's focus, nothing selected. None when none of them is listed.
 fn follow_for(keys: &[RowKey], leaving: &[RowKey], after: cera_core::preferences::AfterMove) -> Option<Follow> {
-    use cera_core::preferences::AfterMove;
-    let positions: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
-    if positions.is_empty() {
-        return None;
-    }
-    let select = after != AfterMove::List;
-    let pick = if select { after } else { AfterMove::Next };
-    let next = pick.pick(keys.len(), &positions)?;
-    Some(Follow { next: keys[next], leaving: leaving.to_vec(), waited: 0, select })
+    let (next, select) = cera_core::triage::follows(keys, leaving, after)?;
+    Some(Follow { next, leaving: leaving.to_vec(), waited: 0, select })
 }
 
 /// Every row's key, in the list's order.

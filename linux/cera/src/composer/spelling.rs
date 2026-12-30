@@ -199,7 +199,7 @@ impl Spelling {
         checker.connect_notify_local(Some("language"), move |checker, _| {
             let chosen: Option<String> = checker.property("language");
             if chosen.is_some() {
-                super::remember(|remembered| remembered.spelling_language = if chosen == system { None } else { chosen.clone() });
+                super::remember(|remembered| remembered.spelling_language = cera_core::composer::remembered::spelling_kept(chosen.clone(), system.clone()));
             }
         });
     }

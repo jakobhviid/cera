@@ -3561,37 +3561,19 @@ fn explained(widget: &impl IsA<gtk::Widget>, tip: &str) -> gtk::Box {
     held
 }
 
-/// Where the composer keeps what it remembers across composers and runs: whether the format bar shows and the
-/// spelling language chosen, views of Cera's own ("What Cera may keep itself"), in the data folder.
-fn remembered_path() -> Option<std::path::PathBuf> {
-    cera_linux::paths::paths().map(|paths| paths.data.join("composer.json"))
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Remembered {
-    #[serde(default)]
-    pub format_bar: bool,
-    /// The spelling language the person chose in the composer's menu (`spelling.rs`), none while the system's is used.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spelling_language: Option<String>,
+/// Cera's data folder, where the composer keeps what it remembers (`cera_core::composer::remembered`).
+fn data_folder() -> Option<std::path::PathBuf> {
+    cera_linux::paths::paths().map(|paths| paths.data)
 }
 
 /// What the composer remembered, or nothing yet.
-pub(crate) fn remembered() -> Remembered {
-    remembered_path().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+pub(crate) fn remembered() -> cera_core::composer::remembered::Remembered {
+    cera_core::composer::remembered::remembered(data_folder().as_deref())
 }
 
 /// Remembers what `change` changes of it.
-pub(crate) fn remember(change: impl FnOnce(&mut Remembered)) {
-    let Some(path) = remembered_path() else { return };
-    let mut kept = remembered();
-    change(&mut kept);
-    if let Ok(bytes) = serde_json::to_vec_pretty(&kept) {
-        if let Some(folder) = path.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        let _ = std::fs::write(path, bytes);
-    }
+pub(crate) fn remember(change: impl FnOnce(&mut cera_core::composer::remembered::Remembered)) {
+    cera_core::composer::remembered::remember(data_folder().as_deref(), change);
 }
 
 /// Whether the format bar shows in a new composer: as "Aa" was last left, hidden at first.

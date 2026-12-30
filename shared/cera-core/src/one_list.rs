@@ -21,6 +21,8 @@
 
 use quickpick::Hit;
 
+pub mod people;
+
 use crate::commands::{self, Platform};
 use crate::goto::{Row, RowKind};
 

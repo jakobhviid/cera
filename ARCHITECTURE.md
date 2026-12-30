@@ -735,16 +735,20 @@ opened, a week never fetched) pretends to work.
   rows one coarse tier better but never into the exact tier, and first within their tier, so `quickpick` stays as
   copied from Vox Nubis. A test holds the aliases to it: none is the first words of another row's title in the same
   list, but for a setting's or a destructive row's. A person's row adds, as it shows, what their contact card in the
-  store says (`linux/cera/src/one_list.rs`, `row_facts`: `stored_contact`, decrypted here, never fetched, kept until
+  store says (`one_list::people::row_facts`: `stored_contact`, decrypted here, never fetched; GNOME keeps it until
   the people are read again): their work (`one_list::person_work`) and the card's photo; a sender's picture is not
   asked for there, since its look-up may ask Proton: the row and the person card show what the lists kept for the
   address (`pictures::held`, process memory), else initials. A person row is one per address
   (`person:` and the address, so what is learned carries between windows), a card without one `contact:` and its key.
   What is learned is one copy for the app (`goto::Learned::open` hands every window the same one per file), so
   forgetting it in Preferences reaches Mail, Calendar and Contacts at once.
-  The windows gather their parts (GNOME: `linux/cera/src/one_list.rs`, everyone known read from the store as Go To
-  opens, never from Proton; the events the Calendar read) and the popovers, menus and buttons take their rows and
-  order from the same functions. Why: one list for the hand to learn; a list per window broke muscle memory. Flatpak
+  Everyone known is the core's (`one_list::people`: `gather` reads the contacts, one per address, and the senders who
+  are none from the stores as Go To opens, never from Proton, in `sort_people`'s order; `People` finds a row's person,
+  a name for an address and a person's facts), and so are the levels' words (`person_words`, `existing_contact_words`,
+  `events_with_words`, `top_words`), what shows before anything is typed (`BEFORE_KINDS`, `BEFORE_MOST`) and what a
+  row every window shares does (`people::shared`); a window keeps the list as last read and acts (GNOME:
+  `linux/cera/src/one_list.rs`, with the events the Calendar read), and the popovers, menus and buttons take their rows
+  and order from the same functions. Why: one list for the hand to learn; a list per window broke muscle memory. Flatpak
   impact: none.
 - **Settings are Go To's rows too** (`cera_core::settings_rows::goto_rows`): each setting the platform's window shows,
   kind Setting, `set:<id>`, its page and group on the second line, its keywords as aliases; Enter opens the window at
@@ -807,7 +811,11 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   file serves them all. The rules that are not drawing are the core's and unit-tested (`AfterMove::pick`,
   `MarkRead::delay`, `links::asks`). **Flatpak impact:** none (the style is the app's own, no portal or permission;
   so Appearance shows Style in a Flatpak too, App Icon alone left out): the file sits in the app's own data folder with the
-  others (`list-views.json`, `goto.json`, `pickers.json`, `composer.json`), no permission asked.
+  others (`list-views.json`, `goto.json`, `pickers.json`, `composer.json`), no permission asked. Each of these files
+  is the core's, its name, its form and when it is written (`list_views`: each mailbox's filter and order by its
+  sidebar key, a view back at the default leaving the file; `composer::remembered`: the format bar as "Aa" was last
+  left and the spelling language chosen, none while the system's is used); a window gives the data folder, so GNOME's
+  and the Mac's keep them alike.
 - **The catalog** (`cera_core::settings_rows`, Vox Nubis's of the same name): each setting a person would look for,
   with its page, group, title, meaning, keywords, whose it is and its platforms. GNOME's window names its rows by
   the catalog's ids and titles them from it, so the window and Go To cannot drift apart; which pages GNOME shows is
@@ -1062,10 +1070,18 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   Proton holds it), and a scheduled message's `cancel_scheduled` (to Drafts, only online). Replies, Reply All and
   forwards begin as the SDK's reply drafts (`OpenAccount::reply_draft`), quote and all. **A message sent shows in its
   conversation at once,** open with its text, as in Proton's web app: the SDK lists it in the thread from the moment
-  the send is queued (Sending, then Sent) and keeps its body, so the conversation reads both from the store. The GNOME
-  window remembers the messages sent from it (`sending::sent_here`) and opens their cards when they arrive; nothing is
-  asked of Proton but the send (`a_message_sent_shows_in_its_conversation_with_nothing_more_asked`,
-  `tests/core/guard.rs`).
+  the send is queued (Sending, then Sent) and keeps its body, so the conversation reads both from the store. The
+  messages sent from this run are remembered (`sending::flights::Flights::sent_here`, the last 64) and their cards open
+  when they arrive; nothing is asked of Proton but the send
+  (`a_message_sent_shows_in_its_conversation_with_nothing_more_asked`, `tests/core/guard.rs`). **A message's flight is
+  the core's** (`sending::flights`): each message on its way after its composer closed (its ID once queued, a
+  scheduled time, Proton's undo-send delay, an Undo asked before it was queued, whether it waits for the network),
+  what each word from the queue means for what a window shows (`Flights::heard` gives `Show`: Sending, offline,
+  Scheduled, Sent after Proton's delay, Not Sent with Retry where it may help and the draft to open), `follow` (the
+  outcome waited for three seconds at a time, the account's standing asked between), Undo's request (`take_back`),
+  whether a restart for an update waits (`in_flight`: not for a message waiting for the network, nor one stuck past
+  five minutes) and every word said. GNOME draws it as a toast, or a notification with no Mail window open
+  (`linux/cera/src/sending.rs`).
 - **Files are the SDK's draft attachments** (`OpenDraft::attach`, `attach_picture`, `files`, `detach`, `retry`): the
   SDK copies each into its store and uploads it from the queue, saving the draft first when Proton has none. Cera
   checks Proton's limits itself before anything is copied (`OpenDraft::room_for`, `drafts::room_for`: 25 MB in all,
@@ -1123,9 +1139,19 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   where one is among its messages' recipients, each account by its own addresses in a merged list; read from the store
   as every filter Proton's pages lack (`views::shape`). Addresses are compared as Proton compares mailboxes
   (`mail::canonical`).
-- **Undo is bounded and checked against the store** (review-mail-robustness.md, R12). The window keeps each change
-  Ctrl+Z can take back with the time it was made (`MailWindow::undos`) and drops it after `actions::UNDO_FOR`, ten
-  minutes (`undo_expired`; a send's own entry is not timed). A move or a change of labels carries where it left its rows
+- **Triage is the core's** (`cera_core::triage`): what a command means for the rows and the place (`meaning`: Archive
+  in Archive does nothing, Spam in Spam is Not Spam, Mark as Read and Star turn around as the rows stand, Delete Forever
+  only where `commands::DELETES_FOREVER` says), the menu's words for the commands that turn around, which marks take
+  rows out of the list shown (`takes_rows_out`), the rows a mark changes and its opposite, the rows grouped by account
+  and kind, the requests in order (`mark`, `move_to` and `label` have every account's place or label, made where it
+  lacks one, before any row moves, so nothing is half done; `delete`; `hear` Proton's answers for two minutes), the
+  row selected once rows leave (`follows`, by Preferences' After Archiving or Deleting; `MAY_LEAVE`, a minute, for a
+  message acted on in the pane) and every toast's words. GNOME's window draws the toasts, the dialog and the
+  selection (`linux/cera/src/triage.rs`, `message_list.rs`); the Mac's will draw the same from the same calls.
+- **Undo is bounded and checked against the store** (review-mail-robustness.md, R12). A window's one Undo is the
+  core's `triage::Undos`: the last thirty changes Ctrl+Z can take back (`triage::KEPT`), each with the time it was
+  made, dropped after `actions::UNDO_FOR`, ten minutes (`undo_expired`; a send's own entry is not timed), and with an
+  account Proton signed out (`Undos::keep_open`). A move or a change of labels carries where it left its rows
   (`actions::TakeBack`: the rows, and the place or the labels), and `OpenAccount::undoable` reads the store (one query
   of plain columns, `labels_held`; no request) and says `NotUndone::Moved`, `Relabelled` or `Deleted`, which the window
   turns into a toast. The SDK takes a move Proton has back as the labels from the time of the move, whatever happened
@@ -1134,7 +1160,7 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   dropped with the rest, and checked the same way before any request: `OpenAccount::still_in` (the conversations still in
   Snoozed, else Moved or Deleted) and the store's blocked list (still blocked); one request each, as the change was. Tested:
   `a_move_moved_on_since_is_not_undone`, `the_rows_the_store_still_has_are_told`, the verdict's unit tests
-  (`actions.rs`) and the toast words (`triage.rs`); the checks ask Proton nothing (the first test counts the requests).
+  (`actions.rs`), the list's thirty and ten minutes and the toast words (`triage.rs`, `triage/again.rs`); the checks ask Proton nothing (the first test counts the requests).
   Flatpak impact: none.
 - **A list Cera sorts or filters is kept, not read again** (the review `docs/design/review-mail-robustness.md`, P5,
   R8). Any shape that is not Proton's pages (`Shape::paged`) is read from the store, and the store's watcher says only
@@ -2657,7 +2683,10 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   wire grows with each window, never ahead of it.
 - **Nothing in Swift decides,** and nothing Cera keeps lives outside the core's folders: a command's name, a
   setting's title, the order of the main actions, what reopens and where, are the core's, the same as GNOME's
-  (docs/design/mac.md, "What is the Mac's, what is Proton's, and what is the same on both").
+  (docs/design/mac.md, "What is the Mac's, what is Proton's, and what is the same on both"). GNOME's windows hold
+  none either for Mail's triage and Undo, a message's flight, the list's kept views, the composer's remembered file and
+  Go To's people (`cera_core::triage`, `sending::flights`, `list_views`, `composer::remembered`, `one_list::people`);
+  what they still decide themselves is listed in ROADMAP.md, M3, beside the window's package that moves it.
 - SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing, the mail list
   if SwiftUI's proves too slow for thousands of rows). A `WindowGroup` for Mail (more than one Mail window, and
   composers in windows of their own) in Cera Mail, and a single `Window` each for Calendar and Contacts in their apps;
