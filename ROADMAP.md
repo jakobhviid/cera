@@ -114,6 +114,10 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   check GNOME's too).
 - **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
   `mac/build-rust.sh test` and passes alone (3 of 3).
+- **Flaky under a loaded gate:** `guard::a_bodys_remote_pictures_are_fetched_once_a_run` and
+  `guard::the_trays_menu_with_several_accounts_asks_nothing` (found with 10B).
+- **The SDK's `get_attachment` fails in the Mac core's sandbox** ("Operation not permitted"), cause not found; it
+  matters for any Mac path that still opens files through the disk (found with 10B).
 - **From EV1a (changes shown at once, merged 2026-12-30):** answers from Go To and from a notification do not name
   the organiser in their toast (they call `answers::answer`, not `answer_telling`); the Delete key on an invitation
   says "Only the organiser can change this event" instead of offering Remove from Calendar…; a refusal's toast has no
@@ -1590,17 +1594,20 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10A, left:* search scope, opening a list or a selection, reply rules, New Message's account; the sidebar's row
   menus and keys; Mark All as Read and Empty; the pickers' destinations and a drop's meaning; Snooze's choices and the
   sender dialogs' words.
-- *10B:* mark-read batching (100 ms), four bodies at once, the notices and "N more unread", the head's words, editing
-  a scheduled message, the tools per message, expiring mail never dragged out, the 1 MiB and 200 KiB limits, the
-  attachment and link words.
-- *10B, from 10C:* host the composer's view for the inline reply; open a draft's row in the composer
-  (`Composers.shared.open` with the draft: a double-click on a draft does nothing yet); reply from a conversation's
-  rows by the message's id.
 - *The Mac's composer, left from 10C* (merged 2026-12-30, wire protocol 13): an inserted picture drawn (a placeholder
   mark now), addresses made links as they are typed, Insert (booking links), the person popover and dragging on
   tokens, the ⌘' quote keys, composers reopened after the core restarts, a notification for a send finishing with no
   Mail window. Not run on the VM yet: Password, Expiration, attachments, Attach Public Key, the Plain or Rich switch, a
   reply with Signature in Replies, From with several addresses.
+- *The Mac's conversation, left from 10B* (merged 2026-12-30, wire protocol 14): the person inspector; the lock and
+  shield (with GNOME's); Show Mail and New Message in a person's Go To level (with the Mac's search and composer
+  wiring); the Message menu, Go To and Undo acting on a viewer window; New Viewer Window; the message backgrounds
+  switcher; the link hover bubble; drag out; Save as File and Print; the Move to…, Label As… and Snooze pickers;
+  Report Phishing and Block Sender; the keys acting on the message with focus; a hidden window counted as unseen for
+  marking read; GNOME's rule that leaves messages opened by a restored opening unread; Mark as Read's setting and the
+  newest-first setting in the Mac's Settings. Not seen on the VM yet: a crashed web view, the notices, a deleted
+  conversation seen live, Show Contact, Edit Contact and Add to Contacts…; until 10B2 the Mac opens every reply in a
+  window, as if Reply in a New Window were on (the core's `reply_in_window` is off by default).
 - *10D:* the zone picker on `cera_core::zone_picker` as it is (EV1c); Go To's date row and Search Events row,
   the mini month's marks, the sidebar's headings and the menus' keys from the core as GNOME's (EV2c:
   `calendar_commands::typed_rows`, `date_row`, `cera_calendar::quick::date_alone`, `cera_core::calendar_sidebar`,
@@ -1647,7 +1654,8 @@ first plan had one.
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
 | 10A | **Mail: the sidebar, the list and triage** (merged 2026-12-30: `cera_core::mail_window`, wire protocol 11 with `View::Mailbox`, `Select`, `Follow`, `More` and `Windows`; the list an `NSTableView`, measured against SwiftUI's `List` on 5,000 rows; the core process's event loop paced by the apps' windows) | The Mail rows of docs/parity.md for the sidebar, the list, triage, search and the viewer windows (mac.md 3.1) | `mac/Mail/Viewer/` (sidebar, list, the Mailbox menu, swipes and hover, the search field with Go To's list under it); first of all the list's own check: 5,000 rows taking changes in SwiftUI's `List`, else `NSTableView` (mac-process-model.md, 3) | none | yes | Opus, brief quotes Go To's rules for the search field |
-| 10B | **Mail: the conversation** | The reading rows (mac.md 3.1): the conversation, the body, the lock and shield, attachments and Quick Look, the person inspector, a conversation in its own window | `mac/Mail/Conversation/` (`WKWebView` and its scheme served through the wire, the rule list, the Message menu, the toolbar's order) | none | yes | Opus |
+| 10B | **Mail: the conversation** (merged 2026-12-30: the conversation read over the wire, protocol 14, its words in the core; a card's Reply, Reply All and Forward by the message's id; a draft's row opens in the composer) | The reading rows (mac.md 3.1): the conversation, the body, the lock and shield, attachments and Quick Look, the person inspector, a conversation in its own window | `mac/Mail/Conversation/` (`WKWebView` and its scheme served through the wire, the rule list, the Message menu, the toolbar's order) | none | yes | Opus |
+| 10B2 | **Mail: the inline reply** (after 10B) | The inline reply hosting 10C's composer view: a host for `ComposerModel` in place of its window, so a gone composer removes the card; the fields folded to one line with Pop Out; the bottom bar with Send and Schedule Send, Attach, Password and Expiration; Pop Out handing the open session to a window without opening it again; one reply per conversation, kept while another shows, at the newest end; following the core's `reply_in_window`; a Drafts row edited in the pane in the same card (maintainer, 2026-12-29) | `mac/Mail/Composer/`, `mac/Mail/Conversation/` | none | yes | Sonnet |
 | 10C | **The composer** (merged 2026-12-30: the core's composer rules with GNOME reading them, protocol 13, a window per message on `NSTextView` over the core's lines, the Discard group as decided, Undo Send and schedules at the sidebar's foot, Cera Mail's File menu) | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
 | 10D | **Calendar: seeing** | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
 | 10E | **Calendar: making, changing and invitations** | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
