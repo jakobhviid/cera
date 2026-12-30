@@ -150,6 +150,19 @@ toast is gone. Closing (the close button, Escape, Ctrl+W) never asks: with somet
 the next Linux batch; the Mac's composer (10C, or the package after it) the same grouping in its bottom bar, plain
 (AppKit's bar buttons do not change colour on hover), Discard Draft in the menu bar in the menu's destructive style.
 
+**From the maintainer's use of 2.4.0 (build 202612301246), 2026-12-30, for the next Linux batch:**
+- **The message's text blinks while a reply is written in its conversation:** only the body's own text (the part the
+  dark style recolours), never its links (the accent's fixed rule) or Cera's head. First a quick skim of the code for
+  an obvious cause: the leading guess is that each paced draft save changes the store, the conversation view hears its
+  conversation changed, and reloads or re-styles the body, which shows its own colours for a moment before the dark
+  recolouring is applied again. If so, a draft's save must not touch the other messages' bodies (and never fetch one:
+  bodies come from the store). Less likely: WebKitGTK repainting with the caret's blink, or the recolouring following
+  the window's focus. Compare the message's Light view, which does not recolour.
+- **Signature in Replies and Forwards does nothing on the maintainer's account:** the switch is on, a new message
+  begins with the signature, a reply does not (batch 2 saw the SDK add it with a plain test signature on lab A, in
+  `reply_draft_with`). Check the inline reply and the reply window both, with a signature like the maintainer's
+  (several lines, links), and where the SDK leaves it out, add it in `reply_draft_with`.
+
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
 File, `attachments.rs`, `invitation_card.rs`, `message_tools.rs`, `message_mode.rs`, `person_popover.rs` (defects only,
