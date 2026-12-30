@@ -72,6 +72,15 @@ impl Background {
     }
 }
 
+impl Background {
+    /// Reminders and invitations on or off, told to the notifications running.
+    pub fn want_notifications(&self, reminders: bool, invitations: bool) {
+        if let Some(notes) = &self.notes {
+            notes.want(reminders, invitations);
+        }
+    }
+}
+
 impl Drop for Background {
     fn drop(&mut self) {
         for task in &self.tasks {

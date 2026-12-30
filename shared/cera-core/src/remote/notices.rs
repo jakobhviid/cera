@@ -42,6 +42,9 @@ pub trait Notices: Send + Sync {
     fn hand_ahead(&self, account: String, notices: Vec<Notice>);
     /// The IDs of Cera's notifications the system shows or holds now, from an earlier run too.
     fn shown(&self) -> Vec<String>;
+    /// Asks the person's leave to post, called once a run when an account is first there: after the first sign-in,
+    /// or at a start with one. The platform's own question comes only the first time.
+    fn allow(&self) {}
 }
 
 /// Each open account's notifications followed, and the buttons' work: started with the background, ended with it.
@@ -85,6 +88,13 @@ impl Notes {
             self.withdraw(ids);
         }
         self.notices.hand_ahead(user_id.to_owned(), Vec::new());
+    }
+
+    /// Reminders and invitations on or off, for every account followed (Settings, Notifications).
+    pub fn want(&self, reminders: bool, invitations: bool) {
+        for asks in locked(&self.followed).values() {
+            let _ = asks.send(Ask::Want { reminders, invitations });
+        }
     }
 
     fn open(&self, user_id: &str) -> Option<Arc<OpenAccount>> {
@@ -144,8 +154,14 @@ pub fn start(
             };
             let (told, mut heard) = mpsc::unbounded_channel::<(String, Told)>();
             let signed_out = SaidOnce::default();
+            let mut asked_leave = false;
             loop {
                 let now = served.borrow_and_update().clone();
+                if !asked_leave && !now.is_empty() {
+                    asked_leave = true;
+                    let notices = Arc::clone(&notices);
+                    tokio::task::spawn_blocking(move || notices.allow());
+                }
                 follow_accounts(&notes, &now, &shown, &data, &told);
                 sign_in_notices(&notes, &now, &signed_out);
                 tokio::select! {

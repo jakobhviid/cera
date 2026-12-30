@@ -2239,7 +2239,8 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   from `Notices::shown` at the start), and takes back the ones that leave the set. Unlike GNOME's, what a run posted
   stays when the core ends (Quit Cera, or the last app gone with Keep Running in the Background off), since a click or
   a button starts the core again for its answer (mac-process-model.md, 5); a later run does not keep those current,
-  and an account's go when it is signed out. A click or a button that shows a window brings forward the app
+  and an account's go when it is signed out. The platform's leave to post is asked once an account is there
+  (`Notices::allow`: after the first sign-in, or at a start with one), not at each start of the core. A click or a button that shows a window brings forward the app
   whose window it is (Launch Services starts the core for a click when it is not running) and the core carries it
   the place (`Route::Message`, `Route::Event`, `Route::Reply`, `Route::SignIn`, waiting for the app's hello); work
   with no window is the core's, queued until it is open, and a core started for an answer with Keep Running in the
@@ -2830,10 +2831,11 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   and a command the tables title only for what is selected left out until its window comes. A page's offer is likewise
   a command, an act or a question asked first (`Offer::asks`). Every word of the sign-in is `cera_core::sign_in_page`'s,
   which GNOME's page reads too.
-- **The Settings window's rows** (`View::Settings`, `View::Preferences`; `cera_core::settings_page`, 9A): the pages
-  of the catalog (`settings_rows`) in GNOME's order and by GNOME's names (Accounts, General, Appearance, Mail, Calendar,
-  Privacy and Security, AI Agents; Notifications is left out until the Mac posts them, Calendar's and Contacts' own
-  rows as GNOME has them), as one list: a head for each page, then its settings, each with its group, title, the line
+- **The Settings window's rows** (`View::Settings`, `View::Preferences`; `cera_core::settings_page`, 9A; wire
+  protocol 8): the pages of the catalog (`settings_rows`) in GNOME's order and by GNOME's names (Accounts, General,
+  Appearance, Notifications, Mail, Calendar, Privacy and Security, AI Agents; Notifications holds Calendar Reminders
+  and New Invitations, which tell the notifications running at once (`Asked::Notifications`, `Notes::want`); New
+  Mail's choice per account is not built on the Mac yet, Calendar's and Contacts' own rows as GNOME has them), as one list: a head for each page, then its settings, each with its group, title, the line
   saying what it changes, the **setting's name** a change is made by, "Your setting in Proton, the same on every
   device" where Proton keeps it, and its **slots**, one for a setting of Cera's and one for each open account where
   Proton keeps it and there are two or more (labelled by the account). A slot is a control the window draws

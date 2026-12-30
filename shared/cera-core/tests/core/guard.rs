@@ -4772,6 +4772,8 @@ async fn deciding_notifications_asks_nothing() {
 struct Posted {
     posted: std::sync::Mutex<Vec<cera_core::notify::notice::Notice>>,
     handed: std::sync::Mutex<Vec<(String, usize)>>,
+    /// Times the person's leave was asked for.
+    allowed: std::sync::atomic::AtomicUsize,
 }
 
 impl cera_core::remote::notices::Notices for Posted {
@@ -4784,6 +4786,9 @@ impl cera_core::remote::notices::Notices for Posted {
     }
     fn shown(&self) -> Vec<String> {
         Vec::new()
+    }
+    fn allow(&self) {
+        self.allowed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -4824,6 +4829,8 @@ async fn the_core_process_notifies_asking_nothing_of_its_own() {
     assert!(notice.id.starts_with("mail/") && notice.id.ends_with("/m-new"), "{}", notice.id);
     let all = settled_count(&fake).await - before;
     assert_eq!(all, 0, "notifying asked Proton {all} times");
+    // The person's leave is asked once an account is there, and once only.
+    assert_eq!(posted.allowed.load(std::sync::atomic::Ordering::SeqCst), 1, "the platform's leave asked once");
     task.abort();
     drop(notes);
 }

@@ -108,6 +108,9 @@ pub trait Notifications: Send + Sync {
     fn hand_ahead(&self, account: String, notices: Vec<Posted>);
     /// The IDs of Cera's notifications the system shows or holds now.
     fn shown(&self) -> Vec<String>;
+    /// Asks the person's leave to post, once a person has an account (after the first sign-in, or at a start with
+    /// one): the system asks only the first time.
+    fn allow(&self);
 }
 
 /// A notification as the platform posts it.
@@ -227,6 +230,10 @@ impl cera_core::remote::notices::Notices for Poster {
 
     fn shown(&self) -> Vec<String> {
         self.0.shown()
+    }
+
+    fn allow(&self) {
+        self.0.allow();
     }
 }
 
@@ -694,6 +701,11 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                         process.menu_bar().refresh();
                         Ok(())
                     }
+                    // Calendar Reminders or New Invitations, switched in Settings: the notifications running are told.
+                    Asked::Notifications { reminders, invitations } => {
+                        process.want_notifications(reminders, invitations);
+                        Ok(())
+                    }
                     // Allow AI Agents, switched in Settings: the server on mcp.sock starts, or stops with its agents.
                     Asked::AiAgents(on) => {
                         process.set_agents(on);
@@ -789,6 +801,7 @@ mod tests {
         fn shown(&self) -> Vec<String> {
             Vec::new()
         }
+        fn allow(&self) {}
     }
 
     #[test]
@@ -800,7 +813,7 @@ mod tests {
         assert!(message.buttons.iter().find(|button| button.key == "reply").is_some_and(|reply| reply.opens), "Reply opens");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted)).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
         assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some("https://meet.proton.me/x".into()) });

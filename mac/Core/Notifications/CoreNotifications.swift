@@ -66,6 +66,15 @@ final class CoreNotifications: Notifications, @unchecked Sendable {
         tree.log.notice("reminders handed ahead for an account: \(notices.count), \(gone.count) taken back")
     }
 
+    /// The person's leave, asked once an account is there (the core calls it after the first sign-in, or at a start
+    /// with an account); the system asks only the first time.
+    func allow() {
+        let tree = self.tree
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            tree.log.notice("notifications allowed: \(granted)\(error.map { " (\($0.localizedDescription))" } ?? "", privacy: .public)")
+        }
+    }
+
     func shown() -> [String] {
         let delivered = DispatchSemaphore(value: 0)
         let shown = Heard()

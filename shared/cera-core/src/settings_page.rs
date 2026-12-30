@@ -291,6 +291,8 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         DayStarts => hours(0, 23, now.day_starts, hour),
         DayEnds => hours(1, 24, now.day_ends, hour),
         AiAgents => switch(now.ai_agents),
+        RemindersNotify => switch(now.notify_reminders),
+        InvitationsNotify => switch(now.notify_invitations),
         _ => return None,
     })
 }
@@ -571,6 +573,9 @@ pub struct Follow {
     pub site_icons: Option<bool>,
     /// What the Mac's menu bar item shows changed (it, or its next event's words).
     pub menu_bar: bool,
+    /// Calendar Reminders or New Invitations changed: what the notifications running are to post now (reminders,
+    /// invitations).
+    pub notifications: Option<(bool, bool)>,
 }
 
 impl Follow {
@@ -589,6 +594,8 @@ pub fn follow(before: &Preferences, after: &Preferences) -> Follow {
         avatars: changed(before.sender_avatars, after.sender_avatars),
         site_icons: changed(before.website_icons, after.website_icons),
         menu_bar: before.show_in_top_bar != after.show_in_top_bar || before.next_event_in_menu_bar != after.next_event_in_menu_bar,
+        notifications: (before.notify_reminders != after.notify_reminders || before.notify_invitations != after.notify_invitations)
+            .then_some((after.notify_reminders, after.notify_invitations)),
     }
 }
 
@@ -653,6 +660,8 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
             after.day_starts = after.day_starts.min(after.day_ends - 1);
         }
         AiAgents => after.ai_agents = on(value)?,
+        RemindersNotify => after.notify_reminders = on(value)?,
+        InvitationsNotify => after.notify_invitations = on(value)?,
         _ => return Err("That setting is not one Cera keeps here.".to_owned()),
     }
     Ok(after)
@@ -753,7 +762,7 @@ mod tests {
     #[test]
     fn the_pages_are_gnomes_by_name_in_gnomes_order() {
         let titles: Vec<&str> = pages(Platform::Mac).into_iter().map(Page::title).collect();
-        assert_eq!(titles, ["Accounts", "General", "Appearance", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
+        assert_eq!(titles, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
         let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
         let heads: Vec<&str> = all.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
         assert_eq!(heads, titles);
@@ -949,7 +958,7 @@ mod tests {
     fn a_page_with_nothing_built_on_the_platform_is_left_out() {
         let linux: Vec<&str> = pages(Platform::Linux).into_iter().map(Page::key).collect();
         assert!(!linux.is_empty());
-        assert!(!pages(Platform::Mac).contains(&Page::Notifications), "9C brings Notifications");
+        assert!(pages(Platform::Mac).contains(&Page::Notifications), "the Mac's reminders and invitations are on it");
         assert!(!pages(Platform::Mac).contains(&Page::Shortcuts), "Shortcuts Outside Cera is GNOME's");
     }
 }

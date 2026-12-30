@@ -82,6 +82,8 @@ pub enum Asked {
     AiAgents(bool),
     /// Show in Menu Bar or Show Next Event in Menu Bar was switched in Settings (kept): the menu bar item reads again.
     MenuBar,
+    /// Calendar Reminders or New Invitations was switched in Settings (kept): the notifications running are told.
+    Notifications { reminders: bool, invitations: bool },
 }
 
 /// The core process's own commands, by their names on the wire.
@@ -690,6 +692,14 @@ impl Process {
             return None;
         }
         self.background.as_ref().and_then(|background| background.answer(target))
+    }
+
+    /// Calendar Reminders and New Invitations as the person set them in Settings: told to every account's
+    /// notifications running, which read the settings only as they start.
+    pub fn want_notifications(&self, reminders: bool, invitations: bool) {
+        if let Some(background) = &self.background {
+            background.want_notifications(reminders, invitations);
+        }
     }
 
     /// The core, unless it is not open.

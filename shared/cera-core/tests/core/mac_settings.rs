@@ -79,7 +79,7 @@ async fn the_window_has_gnomes_pages_and_a_change_of_cera_s_own_is_kept_and_foll
     let mut window = mail.open(View::Settings).await.expect("open");
     let rows = remote::until(&mut window, |_| true).await;
     let heads: Vec<&str> = settings(&rows).iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
-    assert_eq!(heads, ["Accounts", "General", "Appearance", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
+    assert_eq!(heads, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
     assert!(switch(row(&rows, "set:keep-running")), "on by default, as GNOME's Run in Background");
     assert_eq!(row(&rows, "set:keep-running").title, "Keep Running in the Background");
 
@@ -104,6 +104,15 @@ async fn the_window_has_gnomes_pages_and_a_change_of_cera_s_own_is_kept_and_foll
     assert_eq!(tokio::time::timeout(WAIT, process.asked()).await.expect("asked"), Asked::AiAgents(true));
     done(&mail, change("ai-agents", None, Value::Switch(true))).await;
     assert!(tokio::time::timeout(Duration::from_millis(300), process.asked()).await.is_err(), "the same value: nothing follows");
+
+    // Calendar Reminders and New Invitations are kept, and the notifications running are told, once per change.
+    assert!(switch(row(&rows, "set:reminders-notify")), "Notifications is a page of the Mac's, reminders on by default");
+    done(&mail, change("reminders-notify", None, Value::Switch(false))).await;
+    assert_eq!(
+        tokio::time::timeout(WAIT, process.asked()).await.expect("asked"),
+        Asked::Notifications { reminders: false, invitations: true }
+    );
+    assert!(!Preferences::load(&fake.paths().data.join(cera_core::preferences::FILE)).notify_reminders);
 
     // What is not a setting, and a value of another kind, is refused in words.
     assert_eq!(refused(&mail, change("frobnicate", None, Value::Press)).await, "Cera has no setting frobnicate.");

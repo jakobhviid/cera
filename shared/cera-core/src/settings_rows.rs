@@ -498,13 +498,11 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "A notification at each reminder's time, with Join and Snooze, while Cera runs",
         keywords: "alarm, remind",
-        platforms: LINUX,
         ..row(SettingId::RemindersNotify, Page::Notifications, CALENDAR, "Calendar Reminders", Owner::Cera)
     },
     SettingRow {
         meaning: "A notification when someone invites you to an event, with Accept, Maybe and Decline",
         keywords: "invite, rsvp",
-        platforms: LINUX,
         ..row(SettingId::InvitationsNotify, Page::Notifications, CALENDAR, "New Invitations", Owner::Cera)
     },
     SettingRow {

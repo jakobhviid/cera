@@ -210,12 +210,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     // MARK: Notifications (section 6; Notifications/CoreNotifications.swift posts them)
 
     private func setUpNotifications() {
-        let center = UNUserNotificationCenter.current()
+        // The person's leave is asked later, by the core, once an account is there (CoreNotifications.allow).
         CoreNotifications.register()
-        let tree = self.tree
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
-            tree.log.notice("notifications allowed: \(granted)\(error.map { " (\($0.localizedDescription))" } ?? "", privacy: .public)")
-        }
     }
 
     func postTestNotification() {

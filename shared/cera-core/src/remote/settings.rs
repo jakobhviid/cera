@@ -254,6 +254,11 @@ fn follow(inner: &Inner, before: &Preferences, after: &Preferences) {
     {
         let _ = owner.send(super::Asked::AiAgents(on));
     }
+    if let Some((reminders, invitations)) = follow.notifications
+        && let Some(owner) = &inner.serving.asked
+    {
+        let _ = owner.send(super::Asked::Notifications { reminders, invitations });
+    }
     if follow.menu_bar
         && let Some(owner) = &inner.serving.asked
     {
