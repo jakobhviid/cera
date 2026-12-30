@@ -9534,16 +9534,16 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
 /// two apps, and nothing opened again. Counted against the same calls on a fake of its own.
 const THE_CALENDAR_APP: Budget = Budget { first: 14, again: 0 };
 /// Stepping quickly through twelve weeks, then through six months (each step a view of its own, the one before
-/// closed, as the Mac's toolbar makes them): for each run the first step's days and the days stopped on (each step
-/// reads its period and mini month), each calendar's four kinds of event once for each, as `QUICK_STEPS` holds GNOME's
-/// window to, never the days passed; and stepped back over them, only the days it stops on that the first run passed
-/// (a step's read is cut short once the next comes, `calendar::while_wanted`), once. A view closed leaves its days read
-/// a moment for the next view of them, from the store alone.
-const THE_CALENDAR_APPS_STEPS: Budget = Budget { first: 32, again: 8 };
+/// closed, as the Mac's toolbar makes them, sent back to back): the days stopped on (each step reads its period and
+/// mini month), each calendar's four kinds of event once for each run, as `QUICK_STEPS` holds GNOME's window to, never
+/// the days passed; and stepped back over them, at most the days it stops on that the first run passed (a step's read
+/// is cut short once the next comes, `calendar::while_wanted`), once. A view closed leaves its days read a moment for
+/// the next view of them, from the store alone.
+const THE_CALENDAR_APPS_STEPS: Budget = Budget { first: 16, again: 8 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread() {
-    use cera_wire::calendar::CalendarView;
+    use cera_wire::calendar::{CalendarView, MonthRoom};
     use cera_wire::hello::App;
     use cera_wire::messages::Command;
     use cera_wire::views::{Rows, View};
@@ -9568,7 +9568,7 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     let fake = remote::kept_calendars().await;
     let process = remote::process(&fake).await;
     let started = settled_count(&fake).await;
-    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, rows: 3 };
+    let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 } };
     let read = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head" && !row.states.iter().any(|state| state == "loading")));
     let look = || async {
         let mut apps = Vec::new();
@@ -9591,14 +9591,15 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     within("the Calendar app's first look", &THE_CALENDAR_APP, looked - started, again);
     assert!(looked - started <= own, "the Calendar app asked {} times, GNOME's look {own}", looked - started);
 
-    // Steps: each a view of its own, the one before closed a moment after, as a held key makes them.
+    // Steps: each a view of its own, the one before closed once the next is open, as a held key makes them. They are
+    // sent back to back, so the core's settle is the only clock: a pause of the test's own on a loaded machine would
+    // be a slow step, which rightly asks for its days.
     let (app, _, _) = &apps[0];
     let walk = |view: CalendarView, dates: Vec<jiff::civil::Date>| async move {
         let mut open = None;
         for date in dates {
             let next = app.open(period(view, date)).await.expect("open");
             drop(open.replace(next));
-            tokio::time::sleep(Duration::from_millis(30)).await;
         }
         let mut last = open.expect("a step");
         remote::until(&mut last, read).await;

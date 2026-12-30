@@ -305,8 +305,8 @@ pub struct Look<'a> {
     pub secondary: Option<(String, TimeZone)>,
     /// The time grid's shortest tile, in minutes (`calendar_zoom::least_minutes`).
     pub least: Minutes,
-    /// Month's lines of bars a week has room for.
-    pub month_rows: usize,
+    /// The room Month's weeks have for bars and dot rows, in the app's unit (`view::lay_out_month`).
+    pub month: view::MonthSizes,
     /// The banner's words, Proton out of reach.
     pub held: Option<String>,
     /// How many calendars are hidden (Show All Calendars).
@@ -397,8 +397,28 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
         area: area.into(),
         start_words,
         lines: card_lines(item, look.zone, look.clock),
+        soft: soft_tints(&item.calendar.color),
         ..PeriodRow::default()
     }
+}
+
+/// How Soft draws `colour` in the light style and then the dark (`colours::Soft::of`), for the wire.
+#[must_use]
+pub fn soft_tints(colour: &str) -> Vec<cera_wire::calendar::Tint> {
+    let thousandths = |part: f64| (part * 1000.0).round() as u32;
+    [false, true]
+        .into_iter()
+        .map(|dark| {
+            let soft = crate::colours::Soft::of(colour, dark);
+            cera_wire::calendar::Tint {
+                edge: format!("#{:02x}{:02x}{:02x}", soft.edge[0], soft.edge[1], soft.edge[2]),
+                fill: thousandths(soft.fill),
+                hover: thousandths(soft.hover),
+                past_fill: thousandths(soft.past_fill),
+                past_hover: thousandths(soft.past_hover),
+            }
+        })
+        .collect()
 }
 
 /// The words of the window's own controls, in this order: the four views' names (the toolbar's Day | Week | Month |
@@ -657,15 +677,19 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
             });
         }
     }
-    let weeks = view::lay_out_weeks(events, &period, look.month_rows.max(1));
+    // All-day and several-day events as bars, timed events as dot rows below them (`view::lay_out_month`).
+    let sizes = look.month;
+    let weeks = view::lay_out_month(events, &period, sizes);
+    let point = |value: f64| u32::try_from(value.max(0.0).round() as i64).unwrap_or(0);
     for (week, laid) in weeks.iter().enumerate() {
-        for strip in &laid.strips {
+        let week_row = u32::try_from(week).unwrap_or(0);
+        for strip in &laid.bars.strips {
             match *strip {
                 Strip::Bar { event, row, first, end } => {
                     let item = &items[event];
                     let past = view::has_ended(&events[event], look.now);
                     let mut bar = event_row(item, look, format!("e:month:{week}:{first}:{}", item.key(look.zone)), "month", past);
-                    bar.row = u32::try_from(week).unwrap_or(0);
+                    bar.row = week_row;
                     bar.line = u32::try_from(row).unwrap_or(0);
                     bar.day = u32::try_from(first).unwrap_or(0);
                     bar.days = u32::try_from(end.saturating_sub(first)).unwrap_or(1);
@@ -673,6 +697,8 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
                 }
                 Strip::More { day, count } => {
                     let date = period.day(i64::try_from(week * 7 + day).unwrap_or(0));
+                    // The line after the day's last bar.
+                    let line = (laid.days[day].top / sizes.bar).round() - 1.0;
                     rows.push(PeriodRow {
                         key: format!("more:month:{week}:{day}"),
                         kind: "more".into(),
@@ -680,13 +706,41 @@ fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::
                         title: format!("{count} more"),
                         spoken: more_spoken(date, count),
                         date: Some(iso(date)),
-                        row: u32::try_from(week).unwrap_or(0),
+                        row: week_row,
                         day: u32::try_from(day).unwrap_or(0),
-                        line: u32::try_from(look.month_rows.max(1)).unwrap_or(1),
+                        line: point(line),
                         count: u32::try_from(count).unwrap_or(0),
                         ..PeriodRow::default()
                     });
                 }
+            }
+        }
+        for (day, dots) in laid.days.iter().enumerate() {
+            for (at, event) in dots.shown.iter().enumerate() {
+                let item = &items[*event];
+                let past = view::has_ended(&events[*event], look.now);
+                let mut dot = event_row(item, look, format!("e:dot:{week}:{day}:{}", item.key(look.zone)), "dot", past);
+                dot.row = week_row;
+                dot.day = u32::try_from(day).unwrap_or(0);
+                dot.days = 1;
+                dot.top = point(dots.top + at as f64 * sizes.dot);
+                rows.push(dot);
+            }
+            if dots.more > 0 {
+                let date = period.day(i64::try_from(week * 7 + day).unwrap_or(0));
+                rows.push(PeriodRow {
+                    key: format!("more:dot:{week}:{day}"),
+                    kind: "more".into(),
+                    area: "dot".into(),
+                    title: format!("{} more", dots.more),
+                    spoken: more_spoken(date, dots.more),
+                    date: Some(iso(date)),
+                    row: week_row,
+                    day: u32::try_from(day).unwrap_or(0),
+                    top: point(dots.top + dots.shown.len() as f64 * sizes.dot),
+                    count: u32::try_from(dots.more).unwrap_or(0),
+                    ..PeriodRow::default()
+                });
             }
         }
     }
@@ -961,7 +1015,7 @@ mod tests {
             week_numbers: true,
             secondary: None,
             least: 15,
-            month_rows: 3,
+            month: view::MonthSizes { room: 100.0, bar: 22.0, dot: 16.0 },
             held: None,
             hidden: 0,
             loading: false,
@@ -1066,7 +1120,10 @@ mod tests {
         let names = DateNames::default();
         let day = date(2026, 12, 14);
         let items: Vec<Item> = (0..5).map(|at| timed(&format!("E{at}"), &zone, day, (8 + at, 0), (8 + at, 30))).collect();
-        let rows = period_rows(&look(View::Month, day, &zone, &names), &items);
+        // Room for four dot rows: three and a count.
+        let mut month = look(View::Month, day, &zone, &names);
+        month.month.room = 64.0;
+        let rows = period_rows(&month, &items);
         let more = rows.iter().find(|row| row.kind == "more").expect("a count");
         assert_eq!(more.title, "2 more");
         assert_eq!(more.spoken, "2 more events on Monday 14 December");
@@ -1082,19 +1139,34 @@ mod tests {
         assert_eq!(fourteenth.spoken, "Monday 14 December 2026, 5 events");
     }
 
+    /// Month (C3, `view::lay_out_month`): a several-day event is a bar, a timed event a dot row under its day's bars,
+    /// with its start; what does not fit is counted in the day's last row; every event carries Soft's two tints.
     #[test]
-    fn a_month_with_one_line_of_bars_shows_its_events() {
+    fn a_month_draws_bars_and_dot_rows_and_counts_what_does_not_fit() {
         let zone = TimeZone::UTC;
         let names = DateNames::default();
         let day = date(2026, 12, 30);
-        for lines in [1, 2, 3] {
-            let items = vec![timed("E0", &zone, day, (10, 0), (11, 0)), timed("E1", &zone, date(2026, 12, 29), (6, 0), (7, 0))];
-            let mut look = look(View::Month, day, &zone, &names);
-            look.month_rows = lines;
-            let rows = period_rows(&look, &items);
-            let bars: Vec<(&str, u32, u32)> = rows.iter().filter(|row| row.kind == "event" || row.kind == "more").map(|row| (row.title.as_str(), row.row, row.day)).collect();
-            assert_eq!(bars.len(), 2, "{lines} lines: {bars:?}");
-        }
+        let mut conference = timed("Conference", &zone, date(2026, 12, 29), (0, 0), (0, 0));
+        conference.occurrence.occurrence.when = When::AllDay { first: date(2026, 12, 29), last: date(2026, 12, 30) };
+        let items = vec![conference, timed("Standup", &zone, day, (9, 30), (10, 0)), timed("Lunch", &zone, date(2026, 12, 28), (12, 0), (13, 0))];
+        let rows = period_rows(&look(View::Month, day, &zone, &names), &items);
+        let bar = rows.iter().find(|row| row.kind == "event" && row.area == "month").expect("the bar");
+        assert_eq!((bar.title.as_str(), bar.day, bar.days, bar.line), ("Conference", 1, 2, 0));
+        let standup = rows.iter().find(|row| row.area == "dot" && row.title == "Standup").expect("a dot row");
+        assert_eq!((standup.day, standup.top, standup.start_words.as_deref()), (2, 22, Some("09:30")), "under the bar");
+        let lunch = rows.iter().find(|row| row.area == "dot" && row.title == "Lunch").expect("a dot row");
+        assert_eq!((lunch.day, lunch.top), (0, 0), "a day with no bar starts at the top");
+        assert!(lunch.states.iter().any(|state| state == "past"), "ended: its dot a ring");
+        assert_eq!(standup.soft.len(), 2, "light and dark");
+        assert_eq!(standup.soft[1].edge, "#5265c1", "the dark style's lifted colour");
+        assert_eq!((standup.soft[0].edge.as_str(), standup.soft[0].fill), ("#273eb2", 220));
+        // No room for a dot row: the day's timed events are counted.
+        let mut tight = look(View::Month, day, &zone, &names);
+        tight.month.room = 10.0;
+        let rows = period_rows(&tight, &items);
+        assert!(!rows.iter().any(|row| row.area == "dot" && row.kind == "event"));
+        let more = rows.iter().find(|row| row.key.starts_with("more:dot:") && row.day == 2).expect("a count");
+        assert_eq!((more.title.as_str(), more.count), ("1 more", 1));
     }
 
     #[test]

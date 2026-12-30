@@ -523,8 +523,8 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
         cera_wire::views::View::Contacts { place, find, order, style } => super::contacts::list(inner, view, place, find, order, style, out).await,
         cera_wire::views::View::Card { key } => super::contacts::card(inner, view, key, out).await,
         cera_wire::views::View::CalendarSidebar => super::calendar::sidebar(inner, view, out).await,
-        cera_wire::views::View::CalendarPeriod { view: kind, date, mini, hour, rows } => {
-            super::calendar::period(inner, view, super::calendar::Asked { view: kind, date, mini, hour, rows }, out).await;
+        cera_wire::views::View::CalendarPeriod { view: kind, date, mini, hour, month } => {
+            super::calendar::period(inner, view, super::calendar::Asked { view: kind, date, mini, hour, month }, out).await;
         }
         cera_wire::views::View::CalendarSearch { find } => super::calendar::search(inner, view, find, out).await,
         cera_wire::views::View::Mailbox { place } => {

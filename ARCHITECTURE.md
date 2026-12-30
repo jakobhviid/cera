@@ -3142,9 +3142,12 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   `lay_out_weeks`, `layout::stack`, `year_months`, `mini_month`), as rows the app draws and never orders: the head (the
   title, the steps' days, today shown or not, the day's hours, the hours the grid shows from `calendar_zoom::snap`),
   the window's own words (`control_words`), a note, the days, the events by area (grid with their column and depth,
-  all-day, month bars on their line, each with its words, spoken line and states), "N more", the hours' labels with a
-  secondary zone's, the mini month (`mini`, its days' marks) and Year's months. `hour` is the grid's hour in points, for
-  the shortest tile (`calendar_zoom::least_minutes`); `rows` is how many lines of bars Month's weeks have room for. The
+  all-day, Month's bars on their line and its timed events as dot rows at their top, `view::lay_out_month`, each with
+  its words, spoken line, states and Soft's light and dark tints from `colours::Soft::of`, so the Mac draws the dark
+  style's lifted colour as GNOME does), "N more", the hours' labels with a secondary zone's, the mini month (`mini`,
+  its days' marks) and Year's months. `hour` is the grid's hour in points, for the shortest tile
+  (`calendar_zoom::least_minutes`); `month` is the room under a Month day's number and the app's bar and dot row
+  heights, in points (`MonthRoom`). The
   period's days are one reading for every view of them (rule 5), the same reading GNOME's window makes
   (`OpenAccount::period_read` over the calendars shown, a step settled by `Steps::settle`), read again when the store
   rings (`ring_wait`, GNOME's 400 ms quiet, 1500 ms at most) and each minute for the now line. A reading stays three

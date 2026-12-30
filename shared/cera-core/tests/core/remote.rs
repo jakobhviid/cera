@@ -1025,7 +1025,7 @@ pub(crate) async fn kept_calendars() -> FakeProton {
 /// out on its day, and a calendar hidden and shown again from the sidebar's check, kept on this computer.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
-    use cera_wire::calendar::{CalendarView, PeriodRow};
+    use cera_wire::calendar::{CalendarView, MonthRoom, PeriodRow};
     let fake = kept_calendars().await;
     let process = process(&fake).await;
     let (calendar, _events) = app(&process, App::Calendar).await;
@@ -1042,7 +1042,7 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
     assert!(cal1.spoken.starts_with("cal1, shown"), "{}", cal1.spoken);
     assert!(cal1.menu.iter().any(|act| act.act == "calendar-only" && act.served), "Show Only This Calendar served: {:?}", cal1.menu);
 
-    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, rows: 3 };
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 } };
     let event = |rows: &Rows| -> Option<PeriodRow> {
         let Rows::CalendarPeriod(rows) = rows else { return None };
         rows.iter().find(|row| row.kind == "event" && row.title == "Lab review").cloned()
@@ -1069,16 +1069,16 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
     until(&mut sidebar, |rows| listed(rows, true)).await;
     until(&mut period, |rows| event(rows).is_some()).await;
 
-    // Month, as the app opens it: a view for its first look, then one with the lines its cells have room for, each
-    // closing the one before once open. The event is a bar in its week, with the week numbers Proton shows.
-    let month = |rows: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, rows };
-    let first = calendar.open(month(3)).await.expect("open");
+    // Month, as the app opens it: a view for its first look, then one with the room its cells have, each closing the
+    // one before once open. The timed event is a dot row in its day (`lay_out_month`).
+    let month = |room: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room, bar: 22, dot: 16 } };
+    let first = calendar.open(month(100)).await.expect("open");
     drop(period);
-    let mut lines = calendar.open(month(1)).await.expect("open");
+    let mut lines = calendar.open(month(60)).await.expect("open");
     drop(first);
     let rows = until(&mut lines, |rows| event(rows).is_some()).await;
-    let lab = event(&rows).expect("the bar");
-    assert_eq!((lab.area.as_str(), lab.row, lab.day), ("month", 4, 0), "the fifth week's Monday");
+    let lab = event(&rows).expect("the dot row");
+    assert_eq!((lab.area.as_str(), lab.row, lab.day, lab.top), ("dot", 4, 0, 0), "the fifth week's Monday");
     // A view closed before the next of the same days opens: the next finds them read, not loading again.
     drop(lines);
     let mut period = calendar.open(week.clone()).await.expect("open");

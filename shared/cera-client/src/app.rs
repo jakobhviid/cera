@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{CalendarAct, CalendarRow, CalendarView, DayCell, PeriodRow};
+use cera_wire::calendar::{CalendarAct, CalendarRow, CalendarView, DayCell, MonthRoom, PeriodRow, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -101,6 +101,24 @@ pub struct PeriodRow {
     pub secondary: Vec<String>,
     pub cells: Vec<DayCell>,
     pub lines: Vec<String>,
+    pub top: u32,
+    pub soft: Vec<Tint>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Tint {
+    pub edge: String,
+    pub fill: u32,
+    pub hover: u32,
+    pub past_fill: u32,
+    pub past_hover: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct MonthRoom {
+    pub room: u32,
+    pub bar: u32,
+    pub dot: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -1006,7 +1024,7 @@ pub enum ViewKind {
     CalendarSidebar,
     /// A period of the Calendar window laid out: `view` holding `date` (`YYYY-MM-DD`), the mini month at `mini`'s
     /// month, an hour `hour` points tall, Month's weeks `rows` lines of bars.
-    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, rows: u32 },
+    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, month: MonthRoom },
     /// Search Events' finds for the line `find`, from the store.
     CalendarSearch { find: String },
 }
@@ -1024,7 +1042,7 @@ impl From<ViewKind> for View {
             ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
             ViewKind::Card { key } => Self::Card { key },
             ViewKind::CalendarSidebar => Self::CalendarSidebar,
-            ViewKind::CalendarPeriod { view, date, mini, hour, rows } => Self::CalendarPeriod { view, date, mini, hour, rows },
+            ViewKind::CalendarPeriod { view, date, mini, hour, month } => Self::CalendarPeriod { view, date, mini, hour, month },
             ViewKind::CalendarSearch { find } => Self::CalendarSearch { find },
         }
     }

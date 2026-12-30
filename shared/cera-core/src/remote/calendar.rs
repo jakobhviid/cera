@@ -488,13 +488,13 @@ fn listed(lists: &Lists) -> Vec<Listed> {
     lists.accounts().iter().map(|account| Listed { user_id: account.user_id.clone(), label: account.label.clone(), calendars: account.calendars.clone() }).collect()
 }
 
-/// What a period view asks: its view, day, mini month, the app's hour height and Month's lines.
+/// What a period view asks: its view, day, mini month, the app's hour height and Month's room.
 pub(super) struct Asked {
     pub(super) view: CalendarView,
     pub(super) date: String,
     pub(super) mini: String,
     pub(super) hour: u32,
-    pub(super) rows: u32,
+    pub(super) month: cera_wire::calendar::MonthRoom,
 }
 
 /// A period's rows: the days read once the accounts are listed, laid out as GNOME's grid.
@@ -521,7 +521,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     let clock = inner.serving.clock.clone();
     let names = DateNames::default();
     let hour = f64::from(asked.hour);
-    let month_rows = usize::try_from(asked.rows).unwrap_or(3).max(1);
+    let month = view::MonthSizes { room: f64::from(asked.month.room), bar: f64::from(asked.month.bar.max(1)), dot: f64::from(asked.month.dot.max(1)) };
     let show_declined = preferences.show_declined;
     let day_hours = (preferences.day_starts, preferences.day_ends);
     let hours = preferences.calendar_hours;
@@ -546,7 +546,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
                 week_numbers: reading.week_numbers,
                 secondary: reading.secondary.clone(),
                 least: crate::calendar_zoom::least_minutes(hour),
-                month_rows,
+                month,
                 held,
                 hidden: reading.hidden,
                 loading: reading.loading,

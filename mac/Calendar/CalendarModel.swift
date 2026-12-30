@@ -45,9 +45,9 @@ final class CalendarModel {
     var hour: UInt32 = 48 {
         didSet { if hour != oldValue { openPeriod() } }
     }
-    /// How many lines of bars Month's weeks have room for, under their day numbers.
-    var monthLines: UInt32 = 3 {
-        didSet { if monthLines != oldValue, view == .month { openPeriod() } }
+    /// The room under a Month day's number, in points, where the core lays out its bars and dot rows.
+    var monthRoom: UInt32 = 100 {
+        didSet { if monthRoom != oldValue, view == .month { openPeriod() } }
     }
     /// What is typed in the search field: the finds take the grid's place while it holds words.
     var find = "" {
@@ -114,7 +114,8 @@ final class CalendarModel {
         // The view before is closed once the next is open, so the reading the two share is kept between them.
         let before = periodView
         periodView = ClientModel.shared.open(
-            .calendarPeriod(view: view, date: date, mini: mini, hour: hour, rows: monthLines),
+            .calendarPeriod(view: view, date: date, mini: mini, hour: hour,
+                            month: MonthRoom(room: monthRoom, bar: UInt32(MonthView.bar), dot: UInt32(MonthView.dot))),
             listener: CalendarListener(kind: .period, generation: periodGeneration))
         before?.close()
     }
@@ -181,9 +182,9 @@ final class CalendarModel {
     /// An event row's occurrence key (`account/calendar/event/minute`), after the area and place the period gives it.
     func eventKey(_ key: String) -> String {
         guard key.hasPrefix("e:") else { return key }
-        // e:grid:<day>:<key>, e:all-day:<day>:<key>, e:month:<week>:<day>:<key>
+        // e:grid:<day>:<key>, e:all-day:<day>:<key>, e:month:<week>:<day>:<key>, e:dot:<week>:<day>:<key>
         let parts = key.split(separator: ":", omittingEmptySubsequences: false)
-        let skip = parts.count > 1 && parts[1] == "month" ? 4 : 3
+        let skip = parts.count > 1 && (parts[1] == "month" || parts[1] == "dot") ? 4 : 3
         return parts.dropFirst(skip).joined(separator: ":")
     }
 

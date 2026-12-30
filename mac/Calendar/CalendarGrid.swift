@@ -117,16 +117,15 @@ struct EventBar: View {
     let calendar: CalendarModel
     let row: PeriodRow
     @State private var open = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let colour = calendarColour(row.colour)
+        let tint = row.soft[safe: scheme == .dark ? 1 : 0]
+        let colour = tint.map { calendarColour($0.edge) } ?? calendarColour(row.colour)
         let past = row.states.contains("past")
+        let fill = Double((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
         Button { open = true } label: {
             HStack(spacing: 3) {
-                if row.area == "month", let start = row.startWords {
-                    Circle().fill(colour).frame(width: 6, height: 6)
-                    Text(start).foregroundStyle(.secondary)
-                }
                 Text(row.title).strikethrough(row.states.contains("cancelled")).lineLimit(1)
                 Spacer(minLength: 0)
                 if row.states.contains("waiting") { Image(systemName: "clock") }
@@ -137,18 +136,15 @@ struct EventBar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 4)
-                if row.area == "month" && row.startWords != nil {
-                    Color.clear
-                } else if row.states.contains("invitation") {
+                if row.states.contains("invitation") {
                     shape.stroke(colour, lineWidth: 1)
                 } else {
-                    shape.fill(colour.opacity(0.28))
+                    shape.fill(colour.opacity(fill))
                 }
                 if row.states.contains("sending") {
                     shape.stroke(colour, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
                 }
             }
-            .opacity(past ? 0.55 : 1)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(row.spoken)
@@ -262,6 +258,11 @@ final class TimeGridView: NSView {
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let head = rows.first { $0.kind == "head" }
         let hours = rows.first { $0.kind == "hours" }
@@ -305,9 +306,12 @@ final class TimeGridView: NSView {
             text.draw(in: rect.insetBy(dx: 3, dy: 2))
             return
         }
-        let colour = calendarNSColour(row.colour)
+        // Soft's tint for the style shown: the edge (lifted in the dark) and its part in the window's ground.
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let tint = row.soft[safe: dark ? 1 : 0]
+        let colour = tint.map { calendarNSColour($0.edge) } ?? calendarNSColour(row.colour)
         let past = row.states.contains("past")
-        let fade: CGFloat = past ? 0.55 : 1
+        let fill = CGFloat((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
         let shape = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
         if row.states.contains("invitation") || row.states.contains("declined") {
             // Hatched, the colour as an outline, until answered.
@@ -315,7 +319,7 @@ final class TimeGridView: NSView {
             shape.fill()
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            colour.withAlphaComponent(0.25 * fade).setStroke()
+            colour.withAlphaComponent(fill).setStroke()
             let hatch = NSBezierPath()
             var x = rect.minX - rect.height
             while x < rect.maxX {
@@ -326,15 +330,15 @@ final class TimeGridView: NSView {
             hatch.lineWidth = 2
             hatch.stroke()
             NSGraphicsContext.restoreGraphicsState()
-            colour.withAlphaComponent(fade).setStroke()
+            colour.setStroke()
             shape.lineWidth = 1
             shape.stroke()
         } else {
             NSColor.windowBackgroundColor.setFill()
             shape.fill()
-            colour.withAlphaComponent(0.28 * fade).setFill()
+            colour.withAlphaComponent(fill).setFill()
             shape.fill()
-            colour.withAlphaComponent(fade).setFill()
+            colour.setFill()
             NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 3, height: rect.height), xRadius: 1.5, yRadius: 1.5).fill()
         }
         if row.states.contains("sending") {
@@ -344,7 +348,8 @@ final class TimeGridView: NSView {
             shape.stroke()
         }
         // Its title, wrapping, and its time where there is room; one line has the time after the title.
-        let ink = past ? NSColor.secondaryLabelColor : NSColor.labelColor
+        // The words are never faded: an ended event is quieter by its fill alone.
+        let ink = NSColor.labelColor
         let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
         var titleAttributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: ink]
         if row.states.contains("cancelled") { titleAttributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -403,7 +408,7 @@ struct MonthView: View {
     private var cells: [PeriodRow] { calendar.rows.filter { $0.kind == "day" } }
     private var weeks: Int { Int((cells.map(\.row).max() ?? 4) + 1) }
     private var weekNumbers: [PeriodRow] { calendar.rows.filter { $0.kind == "week" } }
-    private var bars: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more") && $0.area == "month" } }
+    private var bars: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more") && ($0.area == "month" || $0.area == "dot") } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -419,7 +424,7 @@ struct MonthView: View {
                 MonthBody(calendar: calendar, cells: cells, weekNumbers: weekNumbers, bars: bars, weeks: weeks, size: geometry.size)
             }
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in
-                calendar.monthLines = Self.lines(height: height, weeks: weeks)
+                calendar.monthRoom = Self.room(height: height, weeks: weeks)
             }
         }
     }
@@ -457,11 +462,15 @@ private struct MonthBody: View {
         }
     }
 
+    /// A bar on its line, or a dot row (and its count) at the core's `top`, under the day's number.
     private func place(_ bar: PeriodRow) -> CGRect {
         let x = numbers + CGFloat(bar.day) * width + 2
-        let y = CGFloat(bar.row) * height + 24 + CGFloat(bar.line) * 19
         let w = CGFloat(max(bar.days, 1)) * width - 4
-        return CGRect(x: x, y: y, width: w, height: 17)
+        if bar.area == "dot" {
+            return CGRect(x: x, y: CGFloat(bar.row) * height + MonthView.number + CGFloat(bar.top), width: w, height: MonthView.dot - 1)
+        }
+        let y = CGFloat(bar.row) * height + MonthView.number + CGFloat(bar.line) * MonthView.bar
+        return CGRect(x: x, y: y, width: w, height: MonthView.bar - 2)
     }
 }
 
@@ -480,6 +489,8 @@ private struct MonthBar: View {
             .frame(width: frame.width, height: frame.height, alignment: .leading)
             .offset(x: frame.minX + 4, y: frame.minY)
             .accessibilityLabel(bar.spoken)
+        } else if bar.area == "dot" {
+            DotRow(row: bar).frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
         } else {
             EventBar(calendar: calendar, row: bar).frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
         }
@@ -487,11 +498,58 @@ private struct MonthBar: View {
 }
 
 extension MonthView {
-    /// How many lines of bars a week has room for, under its day number.
-    static func lines(height: CGFloat, weeks: Int) -> UInt32 {
+    /// A Month cell's parts, in points: the day's number at the top, a bar's row and a dot row, each with its gap.
+    static let number: CGFloat = 24
+    static let bar: CGFloat = 19
+    static let dot: CGFloat = 16
+
+    /// The room a week has under its day numbers, to the nearest four points (so a resize asks the core again only when
+    /// it could change what fits).
+    static func room(height: CGFloat, weeks: Int) -> UInt32 {
         let week = height / CGFloat(max(weeks, 1))
-        let room = Int((week - 24) / 19) - 1
-        return UInt32(max(1, room))
+        let room = max(0, week - number - 4)
+        return UInt32(room / 4) * 4
+    }
+}
+
+/// A timed event in Month as a dot row: the calendar's dot (a ring once ended, a dashed ring while unanswered), its
+/// start light and small, its title semibold; no fill, the words never faded, a declined or cancelled title struck
+/// through. Its card shows on a click.
+private struct DotRow: View {
+    let row: PeriodRow
+    @State private var open = false
+
+    var body: some View {
+        let colour = calendarColour(row.colour)
+        Button { open = true } label: {
+            HStack(spacing: 4) {
+                Group {
+                    if row.states.contains("invitation") {
+                        Circle().stroke(colour, style: StrokeStyle(lineWidth: 1.5, dash: [2, 1.5]))
+                    } else if row.states.contains("past") {
+                        Circle().stroke(colour, lineWidth: 1.5)
+                    } else {
+                        Circle().fill(colour)
+                    }
+                }
+                .frame(width: 7, height: 7)
+                if let start = row.startWords {
+                    Text(start).font(.caption2).foregroundStyle(.secondary)
+                }
+                Text(row.title).font(.caption.weight(.semibold))
+                    .strikethrough(row.states.contains("cancelled") || row.states.contains("declined"))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if row.states.contains("waiting") { Image(systemName: "clock").font(.caption2) }
+                if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle").font(.caption2) }
+            }
+            .padding(.horizontal, 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(row.spoken)
+        .popover(isPresented: $open) { EventCard(row: row) }
     }
 }
 

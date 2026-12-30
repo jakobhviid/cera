@@ -83,12 +83,16 @@ pub struct CalendarAct {
 /// - `week`: a Month week's number (`row`), where week numbers show.
 /// - `event`: an event, in `area` `grid` (Day and Week's hours: `day`, `start`..`end` minutes into the day, `left` and
 ///   `width` in ten-thousandths of the day's width, `depth`, `covered_from`), `all-day` (`row`, the days
-///   `day`..`day + days`) or `month` (`row` is the week, `line` the bar's line in it, `day`..`day + days`). `title` is
-///   its title, `detail` its time as the tile shows it ("09:30 to 10:00"), `start_words` its start alone ("09:30") for
-///   a one-line tile; `colour` its calendar's; `states`: `past`, `invitation` (not answered: hatched), `declined`,
+///   `day`..`day + days`), `month` (an all-day or several-day event as a bar: `row` is the week, `line` the bar's line
+///   in it, `day`..`day + days`) or `dot` (a timed event in Month as a dot row: `row` the week, `day`, `top` points
+///   under the day's number; its dot a ring once ended, a hatched ring while unanswered). `title` is its title,
+///   `detail` its time as the tile shows it ("09:30 to 10:00"), `start_words` its start alone ("09:30") for a one-line
+///   tile and a dot row; `colour` its calendar's, `soft` how Soft draws it in the light and dark styles; `states`:
+///   `past`, `invitation` (not answered: hatched), `declined`,
 ///   `cancelled`, `sending` (dashed: not yet at Proton), `waiting` (a clock), `refused` (an exclamation), `read-only`;
 ///   `lines` the read-only card's lines (when, place, calendar, notes).
-/// - `more`: "3 more" in `area` `all-day` or `month` (`row`, `day`), or "+3" in `grid` (placed as an event).
+/// - `more`: "3 more" in `area` `all-day` or `month` (`row`, `day`, `line` the bars' line it takes), `dot` (`row`,
+///   `day`, `top`, the day's last dot row), or "+3" in `grid` (placed as an event).
 /// - `hours`: the hours' labels, `labels` 1 to 23 in the person's clock; `secondary` the secondary zone's for the same
 ///   hours where it shows, `title` and `detail` the two zones' cities.
 /// - `mini`: the sidebar's mini month, `title` its month and year, `labels` its weekdays' letters, `cells` its 42 days,
@@ -147,6 +151,33 @@ pub struct PeriodRow {
     pub cells: Vec<DayCell>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<String>,
+    /// A Month dot row's top, or its "3 more"'s, in points under its day's number (`area` `dot`).
+    #[serde(default)]
+    pub top: u32,
+    /// An event's Soft tints, the light style's then the dark style's (`cera_core::colours::Soft::of`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soft: Vec<Tint>,
+}
+
+/// How Soft draws an event's calendar colour in one style: the edge (`#rrggbb`, the dark style's lifted to 3:1 on the
+/// window) and the parts of it mixed into the window's ground for its fill, hovered, and once ended, in thousandths.
+/// The words on it are the window's own text colour, never faded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tint {
+    pub edge: String,
+    pub fill: u32,
+    pub hover: u32,
+    pub past_fill: u32,
+    pub past_hover: u32,
+}
+
+/// The room Month's weeks have for events, in points: what is under a day's number in a week, and the height of a
+/// bar's row and of a dot row, each with its gap (`cera_calendar::view::MonthSizes`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MonthRoom {
+    pub room: u32,
+    pub bar: u32,
+    pub dot: u32,
 }
 
 impl Keyed for PeriodRow {
