@@ -69,15 +69,18 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     let answered = answer(&hello, &inner.serving.identity);
     let welcome = matches!(answered, hello::Answer::Welcome { .. });
     let Ok(frame) = Frame::of(&answered) else { return };
-    if frame::write(&mut writing, &frame).await.is_err() || !welcome {
-        if !welcome {
-            tracing::info!(app = ?hello.app, "an app of another build or tree was refused");
-        }
+    if !welcome {
+        let _ = frame::write(&mut writing, &frame).await;
+        tracing::info!(app = ?hello.app, "an app of another build or tree was refused");
         return;
     }
 
     let connection = inner.next.fetch_add(1, Ordering::SeqCst);
     let (out, mut queued) = mpsc::channel::<Frame>(super::QUEUE);
+    // The welcome is the writer's first frame, and the app is among the routes before it is sent: what is said to
+    // every app (a stop of the guard) reaches one that has just been welcomed, never only those before it.
+    let _ = out.try_send(frame);
+    let routes = inner.arrived(connection, hello.app, &out);
     let writer = tokio::spawn(async move {
         while let Some(frame) = queued.recv().await {
             if frame::write(&mut writing, &frame).await.is_err() {
@@ -94,7 +97,7 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     {
         let _ = out.send(frame).await;
     }
-    for route in inner.arrived(connection, hello.app, &out) {
+    for route in routes {
         if let Ok(frame) = Frame::of(&FromCore::Routed { route }) {
             let _ = out.send(frame).await;
         }

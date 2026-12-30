@@ -154,6 +154,9 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
     let mut due = true;
     loop {
         let Some(inner) = inner.upgrade() else { return };
+        // Seen before the rows are read, never after: a change kept while they are read rings again below, where one
+        // marked seen after the reading would wait for the next look (two changes in a row lost the second).
+        let before = *revs.borrow_and_update();
         if proton && due {
             let served = Arc::clone(&accounts.borrow_and_update());
             read.again(&served).await;
@@ -168,7 +171,6 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
             moved
         });
         drop(inner);
-        let before = *revs.borrow_and_update();
         tokio::select! {
             changed = accounts.changed() => { if changed.is_err() { return } due = true }
             changed = revs.changed() => {
