@@ -82,6 +82,11 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
+**Proton refuses an alias time zone** (found on the Mac VM by 8A, 2026-12-30): with the system's zone `US/Pacific`,
+the calendar's first look gets 2011, "The time zone is not supported". Cera passes the zone as the system names it;
+map aliases to the names Proton takes, as Proton's web client does (record the port in `third_party/upstream.toml`),
+with a fake-server test. Linux is affected too where a system names an alias.
+
 **Small, for the next package that touches them** (found 2026-12-30): a start asks Proton's feature flags twice (the
 fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`): find whether Cera or the SDK makes the second
 and guard it (AGENTS.md, "Guard every trap"); `linux/cera/src/sidebar.rs`'s `system_name` repeats
@@ -1345,24 +1350,20 @@ than a package holds, the rest is cut into wave 8 beside the window that needs i
 
 **What GNOME's windows still decide, moved with the package that needs it** (7D's inventory, 2026-12-30; each
 package moves these into the core first, with tests and no behaviour change, before its Swift):
-- *8A* (from 7B): the peer check must hold for a bundle outside `/Applications` (the sandbox denies reading a peer's
-  bundle in the home folder; the options are in mac-process-model.md, section 3, "Who may connect").
-- *8B* (from 7B): a wire message for Quit Cera ending the apps (the frame's own `quit` until then); Move to
-  Applications for a copy macOS moved to a temporary place; Open at Login's "requires approval" read as switched off
+- *8B* (from 7B and 8A): the frame's Sign In… and held page are stand-ins for the real windows; Move to
+  Applications for a copy macOS moved to a temporary place and for a tree outside /Applications (8A settled that Cera
+  runs from /Applications alone); Open at Login's "requires approval" read as switched off
   in System Settings.
 - *8C* (from 7B): the MCP server on `mcp.sock` (7B's placeholder carried lines through it).
 - *8E* (from 7B): `mac/release.sh` and `mac/release-profile.py` exist in first versions; `ci/release.sh build` is
-  to call them.
+  to call them. From 8A: `mac/release.sh` runs `build-rust.sh release`; check that a release build links the
+  bridge and that the core's Developer ID profile still covers its Keychain group.
 - *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
-- *8A* (from 7C): the peer's code check in `remote::Service`'s accept (`LOCAL_PEERTOKEN`); Try Again wired to
-  `Start::forgive` and an open again; the platform's `Clock` and the App Group's socket path through the bridge.
-- *8A* (from 7A): the Mac core's first sign-in of a lab account (it is `macos-mail-cera`, a session apart from Linux's),
-  `cera-dev` read-only on it, and the core process's log saying "open files allowed: 10240, from 256" at its start.
 - *8B* (from 7C): UniFFI over `cera-client` (a listener per `Subscription`, async commands); reconnecting stays the
   app model's, with no command sent again.
-- *8A:* the core process's pacing: notifications' follow loop, the start-up order (`application.rs`), one refresh at
-  a time, the picture, avatar and site-icon caches' lifetimes and fills, when the content-search fill is held back,
-  the tray's summary, "must sign in again" said once.
+- *9A* (from 8A): Keep Running in the Background in Settings, General (the menu bar's row is for checks only).
+- *9B, 9C* (from 8A): the tray's summary and notifications in the core process (`cera_core::running::notifications`
+  is ready for them); refresh's one at a time stays Linux's until then.
 - *9A:* Preferences' pages and their order, each setting's effect (`preferences.rs`, `follow`), the choices, the
   filter rules builder.
 - *9D:* Go To's order (`goto::Open::rows`), the learned files and their rule, Go To's assembly in each window, the
@@ -1391,7 +1392,7 @@ package moves these into the core first, with tests and no behaviour change, bef
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 8A | **`cera-bridge` and the core process** | Sign in through Proton's page (the core's side); A locked keyring at the start (the Keychain's side); Run in Background / Keep Running in the Background | new `shared/cera-bridge/` (UniFFI over `cera-core` and `remote`: the Keychain, the folders, opening a URL, the clock, the peer's check as foreign traits), `mac/CoreBridge/` (the generated Swift's module, Swift 5's checking), `mac/Core/` (the lock and the one instance, the socket, the Keychain in the core's own group with the locked lessons, the stores in its own container, the start held after three unclean ends, Keep Running in the Background, Quit Cera, Open at Login's switch) | none | yes | Opus |
+| 8A | **`cera-bridge` and the core process** (merged 2026-12-30: UniFFI bridge, the real core process, wire protocol 2 with sign-in, `cera_core::running`; lab account A signed in on test VM 2 as "Proton Mail for macOS") | Sign in through Proton's page (the core's side); A locked keyring at the start (the Keychain's side); Run in Background / Keep Running in the Background | new `shared/cera-bridge/` (UniFFI over `cera-core` and `remote`: the Keychain, the folders, opening a URL, the clock, the peer's check as foreign traits), `mac/CoreBridge/` (the generated Swift's module, Swift 5's checking), `mac/Core/` (the lock and the one instance, the socket, the Keychain in the core's own group with the locked lessons, the stores in its own container, the start held after three unclean ends, Keep Running in the Background, Quit Cera, Open at Login's switch) | none | yes | Opus |
 | 8B | **`cera-client` for Swift, and the apps' model** | Sign-in waiting page; An account already in Cera; Add an account; An account Proton signs out shown at once; Window-level notices; Empty, loading, offline and error states | `shared/cera-client/` gains UniFFI (views with a listener each, reads, commands, Go To, routed commands), `mac/ClientBridge/`, `mac/Shared/Client/` (the connection, starting the core, hello, "Starting Cera…", "Reconnecting…", the build refused and the restart, another copy named), `mac/Shared/States/`, `mac/Shared/SignIn/`, each app's `App.swift` (scenes, the menus' frame read from the core's command tables, the Dock menu); a first window in each app showing its accounts | none | yes (the lab accounts' web sessions in the VM's browser) | Opus |
 | 8C | **Agents can look: the MCP server on the Mac** | Cera for AI agents on the Mac; AI agents look at Cera itself | the core's `mcp::server` started by the core process on `mcp.sock` in the group's container, the stdio tool in the bundle, `mcp::server::Host` over the wire (each app says its windows and draws one when asked) | none | yes | Sonnet |
 | 8D | **The icons** (merged 2026-12-30: `mac/Icons/`) | App icon choice (the Mac's part); The Dev build's own icon | new `mac/make-icons.py` (from `linux/packaging/icons/draw.py`: Ivory in the rounded square, the default in light and dark, for Cera Mail, Cera Calendar and Cera Contacts, and the core's mark for notifications; Icon Composer documents and an asset catalogue each; the Dev build's blue dot), the menu bar item's template images from the symbolic icon and its states | none | build Mac; the VM to look | Sonnet |
