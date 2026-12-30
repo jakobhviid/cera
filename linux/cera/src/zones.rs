@@ -59,10 +59,13 @@ pub fn level(title: &str, current: &str, learned: Rc<Learned>, chosen: Rc<dyn Fn
     }
 }
 
+/// What a [`ZoneRow`] tells when the person picks a zone.
+type Chosen = Rc<dyn Fn(&str)>;
+
 /// What a [`ZoneRow`] holds, apart from its widgets (which the row's own signals must not keep alive).
 struct State {
     zone: RefCell<String>,
-    chosen: RefCell<Option<Rc<dyn Fn(&str)>>>,
+    chosen: RefCell<Option<Chosen>>,
     goto: Rc<GoTo>,
 }
 

@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(detail("UTC"), "12:00 · UTC+00:00 · Coordinated Universal Time");
         let tokyo = rows.iter().find(|row| row.id == "zone:Asia/Tokyo").expect("a row");
         assert_eq!(tokyo.note.as_ref().map(|note| note.words.as_str()), Some("Current"));
-        assert!(rows.iter().all(|row| row.kind == RowKind::Zone && row.opens == false && !row.is_held() && !row.verb && !row.destructive));
+        assert!(rows.iter().all(|row| row.kind == RowKind::Zone && !row.opens && !row.is_held() && !row.verb && !row.destructive));
     }
 
     /// The same zone is never on the list twice, and no two rows read alike (a person could not tell them apart).
