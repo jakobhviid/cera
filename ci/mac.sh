@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# The build Mac, from the workstation: copies this checkout there and runs commands in the copy. The Mac is the
+# maintainer's everyday laptop, shared with Verso and Vox Nubis: builds, tests and logs only, inside Cera's checkout
+# (Vox Nubis's `mac-dev` skill has the rules, which hold for Cera unchanged). Adapted from Vox Nubis's ci/mac.sh.
+#
+#   ci/mac.sh sync                    this checkout to the Mac, work not yet committed included, without --delete;
+#                                     then the files the Mac's copy has that this checkout has not (git deleted them
+#                                     here), neither tracked nor ignored there, removed, each named
+#   ci/mac.sh get PATH DIRECTORY      a file of the Mac's checkout, copied into DIRECTORY here
+#   ci/mac.sh put FILE DIRECTORY      a file from here into DIRECTORY of the Mac's checkout
+#   ci/mac.sh sh COMMAND              a command in the Mac's checkout, in a login shell
+#
+# Reads from the environment, else from the git-ignored ci/.env.local (KEY=value lines): MAC_HOST, user@address of the
+# Mac; MAC_SSH_OPTIONS, the ssh options that reach it (-i KEY -o IdentitiesOnly=yes); MAC_CHECKOUT, the checkout there
+# (default Developer/Private/cera, under the home folder); MAC_SYNC_SOURCE, the tree `sync` copies (default this
+# checkout).
+# --dry-run, anywhere on the line, prints what would change on the Mac instead.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dry_run=no
+arguments=()
+for argument in "$@"; do
+  case $argument in
+    --dry-run) dry_run=yes ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+set -- ${arguments[@]+"${arguments[@]}"}
+
+if [ -f ci/.env.local ]; then
+  set -a
+  # shellcheck source=/dev/null
+  . ci/.env.local
+  set +a
+fi
+: "${MAC_HOST:?MAC_HOST (user@address of the Mac) is not set: put it in ci/.env.local}"
+checkout=${MAC_CHECKOUT:-Developer/Private/cera}
+# One connection, kept for ten minutes, so each call costs a round trip and not a handshake.
+# shellcheck disable=SC2206 # the options are words
+ssh_options=(${MAC_SSH_OPTIONS:-} -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30
+  -o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-cera-mac-%C" -o ControlPersist=10m)
+
+die() {
+  echo "ci/mac.sh: $*" >&2
+  exit 1
+}
+
+# remote COMMAND: run it in a login zsh in the Mac's checkout (Homebrew's tools and rustup are found only there).
+remote() {
+  # shellcheck disable=SC2029 # expanded here, on purpose
+  ssh "${ssh_options[@]}" "$MAC_HOST" "zsh -lc $(printf '%q' "cd $checkout && $1")" </dev/null
+}
+
+sync_checkout() {
+  [ $# -eq 0 ] || die "usage: ci/mac.sh sync"
+  local stale git_dir common_dir branch head
+  # What only the Mac has stays: its builds (target/, mac/build/), its signing team (mac/Config/Local.xcconfig). The
+  # lab's credentials never go (.env.local, .lab-accounts/), nor agents' worktrees, nor the workstation's own builds
+  # or the lab's screenshots.
+  local rsync_command=(rsync -a --exclude /target/ --exclude /mac/build/ --exclude '/mac/*.xcodeproj/'
+    --exclude '.env*.local' --exclude /.lab-accounts/ --exclude /.claude/settings.local.json --exclude __pycache__
+    --exclude /.claude/worktrees/ --exclude 'lab/**/screenshots/' --exclude 'lab/**/evidence/' --exclude /.git)
+  if [ "$dry_run" = yes ]; then
+    echo "dry run, would copy this checkout to $MAC_HOST:$checkout/ with rsync, then remove what git deleted here"
+    return
+  fi
+  cd "${MAC_SYNC_SOURCE:-.}" || die "no tree $MAC_SYNC_SOURCE to copy"
+  ssh "${ssh_options[@]}" "$MAC_HOST" "mkdir -p $checkout" </dev/null
+  "${rsync_command[@]}" -e "ssh ${ssh_options[*]}" ./ "$MAC_HOST:$checkout/"
+  # The history with its tags (ci/version.sh, which mac/build-rust.sh runs, reads them), as a repository of its own on
+  # the Mac: a worktree's .git is a file naming the main checkout's, so its shared part goes, with this worktree's
+  # index and branch.
+  git_dir=$(git rev-parse --absolute-git-dir)
+  common_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+  rsync -a --delete --exclude /worktrees/ --exclude /index --exclude /HEAD -e "ssh ${ssh_options[*]}" \
+    "$common_dir/" "$MAC_HOST:$checkout/.git/"
+  rsync -a -e "ssh ${ssh_options[*]}" "$git_dir/index" "$MAC_HOST:$checkout/.git/index"
+  if branch=$(git symbolic-ref -q HEAD); then head="ref: $branch"; else head=$(git rev-parse HEAD); fi
+  printf '%s\n' "$head" | ssh "${ssh_options[@]}" "$MAC_HOST" "cat > $checkout/.git/HEAD"
+  # A file deleted here stays on the Mac after a copy without --delete: there it is neither tracked nor ignored, and
+  # here it is not at all. Untracked work copied from here is in both lists, and stays.
+  stale=$(comm -13 <(git ls-files --others --exclude-standard | sort) \
+    <(remote 'git ls-files --others --exclude-standard' | sort))
+  stale=$(printf '%s\n%s\n' "$stale" "$(git ls-files --deleted)" | sed '/^$/d' | sort -u)
+  if [ -n "$stale" ]; then
+    echo "Removed on the Mac, as git deleted them here:"
+    printf '%s\n' "$stale" | sed 's/^/  /'
+    # shellcheck disable=SC2029
+    printf '%s\n' "$stale" | tr '\n' '\0' | ssh "${ssh_options[@]}" "$MAC_HOST" "cd $checkout && xargs -0 rm -f --"
+  fi
+  echo "The Mac's checkout is this one: $(git log -1 --format='%h %s')"
+}
+
+get_file() {
+  local path=${1:?usage: ci/mac.sh get PATH DIRECTORY} directory=${2:?usage: ci/mac.sh get PATH DIRECTORY}
+  mkdir -p "$directory"
+  scp -q "${ssh_options[@]}" "$MAC_HOST:$checkout/$path" "$directory/"
+  echo "$directory/$(basename "$path")"
+}
+
+put_file() {
+  local file=${1:?usage: ci/mac.sh put FILE DIRECTORY} directory=${2:?usage: ci/mac.sh put FILE DIRECTORY}
+  if [ "$dry_run" = yes ]; then
+    echo "dry run, would copy $file to the Mac's $directory/"
+    return
+  fi
+  remote "mkdir -p $(printf '%q' "$directory")"
+  scp -q "${ssh_options[@]}" "$file" "$MAC_HOST:$checkout/$directory/"
+}
+
+case ${1:-} in
+  sync) shift; sync_checkout "$@" ;;
+  get) shift; get_file "$@" ;;
+  put) shift; put_file "$@" ;;
+  sh) shift; remote "$*" ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
+esac

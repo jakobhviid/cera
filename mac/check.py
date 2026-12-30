@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""The Mac apps' offline checks, on a Mac: `python3 mac/check.py`. From Vox Nubis's.
+
+- The entitlements and Info.plists against docs/design/mac-process-model.md, section 6: every process sandboxed in the
+  App Group; only the core holds a Keychain group, its own; no network entitlement in Cera Calendar and Cera Contacts,
+  and network.client alone in Cera Mail (for WKWebView); the core with no Dock icon; the non-affiliation notice in each.
+- `--entitlements APP`: the same rules on a signed tree, read from its signatures (mac/release.sh runs it).
+- Each Swift check (Tests/) compiled with the sources it checks, then run.
+"""
+from pathlib import Path
+import os
+import plistlib
+import subprocess
+import sys
+
+mac = Path(__file__).resolve().parent
+out = mac / 'build/checks'
+os.environ.setdefault('DEVELOPER_DIR', '/Applications/Xcode.app/Contents/Developer')
+SANDBOX = 'com.apple.security.app-sandbox'
+GROUPS = 'com.apple.security.application-groups'
+KEYCHAIN = 'keychain-access-groups'
+NOTICE = 'Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.'
+failures = []
+
+
+def entitlement_rules(kind, entitlements, where):
+    """Section 6's rules for one process's entitlements."""
+    def fail(text):
+        failures.append(f'{where}: {text}')
+    if entitlements.get(SANDBOX) is not True:
+        fail('not sandboxed')
+    if len(entitlements.get(GROUPS, [])) != 1:
+        fail('not in exactly one App Group')
+    network = sorted(key for key in entitlements if key.startswith('com.apple.security.network.'))
+    keychain = entitlements.get(KEYCHAIN, [])
+    if kind == 'core':
+        # In Config/, the build setting project.yml sets to the core's identifier's group.
+        if len(keychain) != 1 or not (keychain[0].endswith('.Core') or keychain[0] == '$(CERA_KEYCHAIN_GROUP)'):
+            fail(f'the core holds {keychain}, not its own Keychain group alone')
+        if network != ['com.apple.security.network.client']:
+            fail(f'the core has {network}, not network.client alone')
+    else:
+        if keychain:
+            fail(f'an app holds the Keychain groups {keychain}')
+        wanted = ['com.apple.security.network.client'] if kind == 'mail' else []
+        if network != wanted:
+            fail(f'has {network or "no network entitlement"}, not {wanted or "none"}')
+
+
+def source_checks():
+    for kind, name in (('mail', 'Mail'), ('calendar', 'Calendar'), ('contacts', 'Contacts'), ('core', 'Core')):
+        with open(mac / f'Config/{name}.entitlements', 'rb') as stream:
+            entitlement_rules(kind, plistlib.load(stream), f'Config/{name}.entitlements')
+        with open(mac / f'Config/{name}-Info.plist', 'rb') as stream:
+            info = plistlib.load(stream)
+        if info.get('NSHumanReadableCopyright') != NOTICE:
+            failures.append(f'Config/{name}-Info.plist: no non-affiliation notice')
+        if info.get('CeraKind') != kind:
+            failures.append(f'Config/{name}-Info.plist: CeraKind is not {kind}')
+        if bool(info.get('LSUIElement')) != (kind == 'core'):
+            failures.append(f'Config/{name}-Info.plist: LSUIElement wrong (only the core has no Dock icon)')
+
+
+def signed_checks(app):
+    app = Path(app)
+    pieces = {'mail': app, 'calendar': app / 'Contents/Applications/Cera Calendar.app',
+              'contacts': app / 'Contents/Applications/Cera Contacts.app',
+              'core': app / 'Contents/Helpers/Cera.app'}
+    for kind, bundle in pieces.items():
+        signed = subprocess.run(['codesign', '-d', '--entitlements', '-', '--xml', str(bundle)],
+                                capture_output=True, check=True).stdout
+        entitlement_rules(kind, plistlib.loads(signed) if signed else {}, bundle.name)
+
+
+def swift_checks():
+    out.mkdir(parents=True, exist_ok=True)
+    cases = {'frame': ['Shared/Frame/Tree.swift', 'Shared/Frame/Socket.swift', 'Shared/Frame/PeerCheck.swift',
+                       'Tests/FrameChecks.swift']}
+    for name, sources in cases.items():
+        binary = out / name
+        built = subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-parse-as-library', '-module-name', 'Checks',
+                                *sources, '-o', str(binary)], cwd=mac, capture_output=True, text=True)
+        if built.returncode:
+            failures.append(f'{name} did not build:\n{built.stdout}{built.stderr}')
+            continue
+        ran = subprocess.run([str(binary)], capture_output=True, text=True)
+        print(ran.stdout, end='')
+        if ran.returncode:
+            failures.append(f'{name} failed:\n{ran.stderr}')
+
+
+if len(sys.argv) == 3 and sys.argv[1] == '--entitlements':
+    signed_checks(sys.argv[2])
+elif len(sys.argv) == 1:
+    source_checks()
+    swift_checks()
+else:
+    sys.exit('usage: mac/check.py [--entitlements APP]')
+for failure in failures:
+    print('FAILED:', failure)
+if failures:
+    sys.exit(1)
+print('entitlements and Info.plists: as section 6 says')

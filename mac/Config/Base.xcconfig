@@ -1,0 +1,11 @@
+// Settings for every target of Cera's Mac apps (mac/project.yml). A build is signed with the developer's own team, from
+// the git-ignored Config/Local.xcconfig (`DEVELOPMENT_TEAM = <team>`, copied on the build Mac from Verso's; Vox Nubis's
+// mac-dev skill), which the repository never holds.
+
+// The version, until mac/dev-app.sh or mac/release.sh has written the release line's into build/Version.xcconfig
+// (CERA_VERSION and CERA_BUILD, as ci/release.sh build gives them; AGENTS.md, "Versioning").
+MARKETING_VERSION = 0.0.0
+CURRENT_PROJECT_VERSION = 1
+CERA_FULL_VERSION = 0.0.0
+#include? "../build/Version.xcconfig"
+#include? "Local.xcconfig"

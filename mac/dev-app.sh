@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Cera Mail Dev: the Debug build of the bundle tree (Cera Mail Dev.app holding Cera Calendar.app, Cera Contacts.app and
+# the core, Cera.app, shown as Cera Calendar Dev, Cera Contacts Dev and Cera Dev), signed with the developer's own team
+# (Config/Local.xcconfig). Its identities are dev.hviid.Cera.Dev.*, with containers, an App Group and Keychain items of
+# their own, so it lives beside a release. From Vox Nubis's.
+#
+#   mac/dev-app.sh [--mail-without-network]                build, install as /Applications/Cera Mail Dev.app, start
+#   mac/dev-app.sh --build-only [--mail-without-network]   build and sign only: the tree stays in build/DevData (for
+#                                    the test VMs), nothing installed or started on this Mac
+#   mac/dev-app.sh --remove          quit it, unregister it and delete it
+#
+# --mail-without-network signs Cera Mail without network.client (Config/Mail-NoNetwork.entitlements), in
+# build/DevDataNoNetwork: a measurement of mac-process-model.md, section 11, row 8, never a release's.
+#
+# Signing needs the login keychain, which an SSH session cannot reach: from SSH, run mac/dev-app.command in the
+# developer's session (`open -g -a Terminal mac/dev-app.command`, its arguments in build/dev-app.args) and read
+# build/dev-app.log. Where Xcode has no account on the Mac, the git-ignored mac/.env.local names the App Store Connect
+# API key (ASC_KEY_ID, ASC_ISSUER_ID; the key in ~/.appstoreconnect/private_keys/), through which xcodebuild provisions
+# the App IDs and profiles.
+set -euo pipefail
+cd "$(dirname "$0")"
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+installed="/Applications/Cera Mail Dev.app"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+mode=install
+data=build/DevData
+settings=()
+for argument in "$@"; do
+  case $argument in
+    --build-only) mode=build ;;
+    --remove) mode=remove ;;
+    --mail-without-network) data=build/DevDataNoNetwork; settings+=(MAIL_ENTITLEMENTS=Config/Mail-NoNetwork.entitlements) ;;
+    *) echo "usage: mac/dev-app.sh [--build-only] [--mail-without-network] | --remove" >&2; exit 2 ;;
+  esac
+done
+built="$data/Build/Products/Debug/Cera Mail Dev.app"
+
+if [ "$mode" = remove ]; then
+  # Only the Dev tree stops, matched by its path; a release keeps running.
+  pkill -f "Cera Mail Dev.app/Contents/" || true
+  for app in "$installed" build/DevData/Build/Products/Debug/"Cera Mail Dev.app" \
+    build/DevDataNoNetwork/Build/Products/Debug/"Cera Mail Dev.app"; do
+    if [ -d "$app" ]; then "$lsregister" -u "$app"; fi
+  done
+  rm -rf "$installed" build/DevData build/DevDataNoNetwork
+  echo "removed Cera Mail Dev"
+  exit 0
+fi
+
+authentication=()
+if [ -f .env.local ]; then
+  # shellcheck source=/dev/null
+  . ./.env.local
+  if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ]; then
+    authentication=(-authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
+      -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+  fi
+fi
+./version.sh
+xcodegen -q
+# ${array[@]+...}: macOS's bash 3.2 calls an empty array unbound under `set -u`.
+xcodebuild -project CeraMail.xcodeproj -scheme CeraMail -configuration Debug -destination platform=macOS \
+  -derivedDataPath "$data" -allowProvisioningUpdates ${authentication[@]+"${authentication[@]}"} \
+  ${settings[@]+"${settings[@]}"} build -quiet
+if [ "$mode" = build ]; then
+  echo "built $PWD/$built"
+  exit 0
+fi
+pkill -f "Cera Mail Dev.app/Contents/" || true
+ditto "$built" "$installed.new"
+rm -rf "$installed"
+mv "$installed.new" "$installed"
+touch "$installed"  # macOS caches an app's icon by its path (Vox Nubis's mac-dev skill)
+open "$installed"
+echo "installed and started $installed"

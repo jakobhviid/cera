@@ -61,6 +61,32 @@ a cached managed profile from before a VM was added: move that `.provisionprofil
 `~/Library/Developer/Xcode/UserData/Provisioning Profiles` into the checkout's git-ignored build folder, and build
 again with `-allowProvisioningUpdates`.
 
+## Cera's tree on a VM (learned in 7B, 2026-12-30)
+
+- **The tree:** `Cera Mail Dev.app` (or `Cera Mail.app`) in Applications holds `Contents/Applications/Cera
+  Calendar.app`, `Cera Contacts.app` and `Contents/Helpers/Cera.app`, the core; the nested names are the same in a Dev
+  build. Build it with `mac/dev-app.sh --build-only` on the build Mac (through `mac/dev-app.command`), copy it with
+  `ditto -c -k --keepParent` there and `ditto -x -k` into the VM's Applications, through the workstation.
+- **The log** is the subsystem `dev.hviid.Cera` (`dev.hviid.Cera.Dev` for a Dev build), one category per process
+  (`mail`, `calendar`, `contacts`, `core`): `/usr/bin/log show --last 2m --style compact --predicate 'subsystem
+  BEGINSWITH "dev.hviid.Cera"'`.
+- **Quit Cera** is the menu bar item's last row (left of the input menu in the menu bar); `pgrep -fl Cera` after it.
+  `pkill` of the core alone makes the apps reopen it within a second, by design.
+- **Open at Login** is switched by the core: `open ".../Contents/Helpers/Cera.app" --args -openAtLogin off` with
+  **no core running** (`open --args` to a running app passes nothing), then `sudo sfltool dumpbtm` shows the
+  disposition. Leave it `disabled` before the lock is released.
+- **A fresh bundle's notifications** are off until allowed in System Settings, Notifications (the request's banner
+  goes unanswered over SSH); choose Persistent there to click them at leisure. On macOS 27 a notification's buttons
+  are under its Options, which shows on hover.
+- **What a person's terminal meets:** SSH has Full Disk Access on the VMs and Terminal.app has not, so a check of a
+  prompt (a group container read from outside the app) runs as a `.command` file opened in Terminal
+  (`open -a Terminal x.command`, its output to a file).
+- **A reboot clears `/tmp`** on the VM; servers and files a check put there are gone after one. macOS reopens the apps
+  that were running (and not quit) at the reboot, which starts the core on its own: Quit Cera before rebooting to test
+  the login start.
+- **A disk image as a download:** `xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;" FILE.dmg`
+  before mounting; Gatekeeper's first-open question is then answered by a click on Open.
+
 ## The Mac rules (Vox Nubis's AGENTS.md, Verso's mac-dev skill)
 
 - No `osascript` over SSH, ever.

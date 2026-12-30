@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Build Cera for the Mac as it is released (docs/design/mac-process-model.md, section 7): the bundle tree (Cera Mail.app
+# holding Cera Calendar, Cera Contacts and the core, Cera) archived for Apple silicon and signed with Developer ID under
+# the hardened runtime, inside out, each bundle with its own entitlements; the core with a Developer ID provisioning
+# profile, which its Keychain group and notification entitlements need; notarised with an App Store Connect API key and
+# stapled, in a disk image signed, notarised and stapled in turn, and judged as Gatekeeper will judge a downloaded
+# copy. Run on the build Mac in a Terminal window of the maintainer's session (mac/release.command), where signing
+# reaches the login keychain (Vox Nubis's mac-dev skill). Adapted from Vox Nubis's. `ci/release.sh build` calls it with
+# 8E; Sparkle joins it with 11A.
+#
+#   mac/release.sh [--unsigned | --not-notarized]
+#
+# The version is CERA_VERSION where given, else the release line's (ci/version.sh); the build number CERA_BUILD where
+# given, else the build's UTC time to the minute. Neither has a channel in it (AGENTS.md, "Versioning"). --unsigned
+# builds the same disk image without signing it; --not-notarized signs it but skips the notary service.
+#
+# Signed, it reads from the environment, each with a default on the build Mac:
+#   TEAM_ID         the Apple Developer Program team; default Config/Local.xcconfig's DEVELOPMENT_TEAM
+#   CORE_PROFILE    the UUID of the core's Developer ID provisioning profile, installed; default the one
+#                   mac/release-profile.py saved in build/release-profile/ (`make`, or `fetch` on another Mac). Xcode
+#                   cannot make a Developer ID profile itself with the team's API key ("cloud-managed distribution
+#                   certificates"), so a release needs one. The three apps carry no profile: their one group is
+#                   team-prefixed, which needs none.
+#   ASC_KEY_ID, ASC_ISSUER_ID   the App Store Connect API key, for provisioning and the notary service; default the
+#                   git-ignored mac/.env.local's, the key in ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
+#
+# The result: mac/build/release/Cera-VERSION-BUILD.dmg
+set -euo pipefail
+cd "$(dirname "$0")"
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+
+usage() { echo "usage: mac/release.sh [--unsigned | --not-notarized]" >&2; exit 2; }
+[ $# -le 1 ] || usage
+signed=yes
+notarized=yes
+case "${1:-}" in
+  "") ;;
+  --unsigned) signed=no; notarized=no ;;
+  --not-notarized) notarized=no ;;
+  *) usage ;;
+esac
+CERA_VERSION=${CERA_VERSION:-$(../ci/version.sh)}
+CERA_BUILD=${CERA_BUILD:-$(date -u +%Y%m%d%H%M)}
+export CERA_VERSION CERA_BUILD
+version=$CERA_VERSION
+build=$CERA_BUILD
+
+out=build/release
+archive="$out/CeraMail.xcarchive"
+app_name="Cera Mail.app"
+# Each bundle of the tree: its path inside Cera Mail.app and its identifier.
+pieces=(
+  ".|dev.hviid.Cera"
+  "Contents/Applications/Cera Calendar.app|dev.hviid.Cera.Calendar"
+  "Contents/Applications/Cera Contacts.app|dev.hviid.Cera.Contacts"
+  "Contents/Helpers/Cera.app|dev.hviid.Cera.Core"
+)
+dmg="$out/Cera-$version-$build.dmg"
+saved_profile=build/release-profile/CeraCore.provisionprofile
+rm -rf "$out"
+mkdir -p "$out"
+
+if [ -z "${TEAM_ID:-}" ] && [ -f Config/Local.xcconfig ]; then
+  TEAM_ID=$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' Config/Local.xcconfig | tr -d ' ')
+fi
+if [ -f .env.local ]; then
+  # shellcheck source=/dev/null
+  . ./.env.local
+fi
+authentication=()
+if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ]; then
+  key=$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+  [ -f "$key" ] || { echo "no App Store Connect API key at $key" >&2; exit 1; }
+  authentication=(-authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID"
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+fi
+if [ "$signed" = yes ]; then
+  : "${TEAM_ID:?TEAM_ID is the Apple Developer Program team}"
+  # The certificate by its fingerprint, so a Mac that also holds development certificates signs the image right.
+  identity=$(security find-identity -v -p codesigning | awk -v team="($TEAM_ID)" \
+    '/"Developer ID Application: / && index($0, team) { print $2; exit }')
+  [ -n "$identity" ] || { echo "no Developer ID Application certificate of team $TEAM_ID in the keychain" >&2; exit 1; }
+fi
+if [ "$signed" = yes ] && [ -z "${CORE_PROFILE:-}" ]; then
+  [ -f "$saved_profile" ] || { echo "no Developer ID profile for the core: mac/release-profile.py make" >&2; exit 1; }
+  CORE_PROFILE=$(security cms -D -i "$saved_profile" | plutil -extract UUID raw -o - -)
+fi
+if [ "$notarized" = yes ]; then
+  [ ${#authentication[@]} -gt 0 ] || { echo "notarising needs ASC_KEY_ID and ASC_ISSUER_ID (mac/.env.local)" >&2; exit 1; }
+  notary=(--key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+fi
+
+# Send a file to Apple's notary service and wait; on a refusal, print the service's log, which names each problem.
+notarize() {
+  local result status submission
+  result=$(xcrun notarytool submit "$1" "${notary[@]}" --wait --output-format json)
+  status=$(plutil -extract status raw -o - - <<<"$result")
+  submission=$(plutil -extract id raw -o - - <<<"$result")
+  echo "notarization of $(basename "$1"): $status ($submission)"
+  if [ "$status" != Accepted ]; then
+    xcrun notarytool log "$submission" "${notary[@]}" >&2 || true
+    exit 1
+  fi
+}
+
+./version.sh
+xcodegen --quiet
+python3 check.py
+
+settings=()
+provisioning=()
+if [ "$signed" = no ]; then
+  settings+=(CODE_SIGNING_ALLOWED=NO)
+else
+  # Signed by hand with Developer ID: the core with its profile (project.yml's CORE_PROFILE), the apps without one.
+  settings+=(DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application"
+    CORE_PROFILE="$CORE_PROFILE" OTHER_CODE_SIGN_FLAGS=--timestamp)
+fi
+# ${array[@]+...}: macOS's bash 3.2 calls an empty array unbound under `set -u`.
+xcodebuild archive -quiet -project CeraMail.xcodeproj -scheme CeraMail -configuration Release \
+  -destination 'generic/platform=macOS' -archivePath "$archive" ${provisioning[@]+"${provisioning[@]}"} \
+  ${settings[@]+"${settings[@]}"}
+
+if [ "$signed" = yes ]; then
+  # Export signs the tree again for distribution, inside out, with a secure timestamp and the hardened runtime: the core
+  # with its Developer ID profile, the apps with the certificate alone.
+  style=manual
+  profiles="<key>provisioningProfiles</key><dict><key>dev.hviid.Cera.Core</key><string>$CORE_PROFILE</string></dict>"
+  cat >"$out/export.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key><string>developer-id</string>
+  <key>signingStyle</key><string>$style</string>
+  <key>teamID</key><string>$TEAM_ID</string>
+  <key>signingCertificate</key><string>Developer ID Application</string>
+  $profiles
+</dict>
+</plist>
+EOF
+  xcodebuild -exportArchive -quiet -archivePath "$archive" -exportPath "$out/export" \
+    -exportOptionsPlist "$out/export.plist" ${provisioning[@]+"${provisioning[@]}"}
+  app="$out/export/$app_name"
+else
+  app="$archive/Products/Applications/$app_name"
+fi
+
+# What a release must carry, before anything is sent to Apple: the four bundles where the design puts them, each its
+# identifier, the version and build asked for, arm64 alone, and the entitlements section 6 gives each.
+info() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+[ -d "$app" ] || { echo "no $app_name in the build" >&2; exit 1; }
+for piece in "${pieces[@]}"; do
+  path=${piece%%|*} identifier=${piece##*|}
+  bundle="$app/$path"
+  [ -d "$bundle" ] || { echo "$app_name lacks $path" >&2; exit 1; }
+  [ "$(info "$bundle" CFBundleIdentifier)" = "$identifier" ] ||
+    { echo "$path is $(info "$bundle" CFBundleIdentifier), not $identifier" >&2; exit 1; }
+  [ "$(info "$bundle" CeraFullVersion)" = "$version" ] ||
+    { echo "$path says it is $(info "$bundle" CeraFullVersion), not $version" >&2; exit 1; }
+  [ "$(info "$bundle" CFBundleVersion)" = "$build" ] ||
+    { echo "$path is build $(info "$bundle" CFBundleVersion), not $build" >&2; exit 1; }
+  architectures=$(lipo -archs "$bundle/Contents/MacOS/$(info "$bundle" CFBundleExecutable)")
+  [ "$architectures" = arm64 ] || { echo "$path is built for $architectures, not arm64 alone" >&2; exit 1; }
+done
+echo "$app_name $version (build $build), four bundles, arm64"
+
+if [ "$signed" = yes ]; then
+  codesign --verify --deep --strict --verbose=2 "$app"
+  for piece in "${pieces[@]}"; do
+    path=${piece%%|*}
+    # Read whole before matching: `grep -q` ending the pipe early fails it under pipefail, runtime or not.
+    signature=$(codesign --display --verbose=2 "$app/$path" 2>&1)
+    case $signature in
+      *flags=*runtime*) ;;
+      *) echo "$path is not signed with the hardened runtime" >&2; exit 1 ;;
+    esac
+  done
+  python3 check.py --entitlements "$app"
+  embedded=$(security cms -D -i "$app/Contents/Helpers/Cera.app/Contents/embedded.provisionprofile" 2>/dev/null |
+    plutil -extract UUID raw -o - - 2>/dev/null || true)
+  [ "$embedded" = "$CORE_PROFILE" ] || { echo "the core carries the profile ${embedded:-none}, not $CORE_PROFILE" >&2; exit 1; }
+  if [ "$notarized" = yes ]; then
+    # The tree is notarised and stapled first, so a copy taken out of the disk image passes Gatekeeper offline too.
+    ditto -c -k --keepParent "$app" "$out/app.zip"
+    notarize "$out/app.zip"
+    xcrun stapler staple -q "$app"
+    xcrun stapler validate -q "$app"
+  fi
+fi
+
+# The disk image: Cera Mail beside a link to Applications, to drag it onto.
+stage="$out/disk"
+mkdir -p "$stage"
+ditto "$app" "$stage/$app_name"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname "Cera" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+if [ "$signed" = yes ]; then
+  codesign --sign "$identity" --timestamp "$dmg"
+  codesign --verify --strict --verbose=2 "$dmg"
+fi
+if [ "$notarized" = yes ]; then
+  notarize "$dmg"
+  xcrun stapler staple -q "$dmg"
+  xcrun stapler validate "$dmg"
+  # What Gatekeeper decides on a downloaded copy: both must say "Notarized Developer ID".
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+  spctl --assess --type execute --verbose=2 "$app"
+fi
+if [ "$notarized" = yes ]; then state="signed and notarised"; elif [ "$signed" = yes ]; then state="signed, not notarised"
+else state=unsigned; fi
+echo "built $dmg ($state)"

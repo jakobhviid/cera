@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Sandboxed from the start, with the hardened runtime (mac-process-model.md, section 6). -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Proton, and Sparkle's feed. The local CalDAV and CardDAV server's network.server comes with it. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- The App Group's container: core.sock, attachments/, mcp.sock. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(CERA_APP_GROUP)</string>
+	</array>
+	<!-- The core's own Keychain group, which no app holds by any route (section 6, "The Keychain"). It needs a
+	     provisioning profile: Xcode's for a Dev build, a Developer ID one for a release. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(CERA_KEYCHAIN_GROUP)</string>
+	</array>
+	<!-- A message's notification as a communication notification, and a reminder that breaks through a Focus. -->
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
+</dict>
+</plist>

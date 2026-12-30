@@ -2784,10 +2784,12 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   Rust's work runs on Rust's runtimes and every callback is taken to Swift's main actor, where one observable model
   per view applies the core's changes.
 - Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
-  Cera Mail very likely carries the network client entitlement for the web view alone; the rule list, not the
-  sandbox, is then what keeps a body from the network, as on Linux.
+  Cera Mail carries the network client entitlement for the web view alone, since without it WebKit's content process
+  ends and nothing is drawn (measured, 2026-12-30); the rule list, not the sandbox, is what keeps a body from the
+  network, as on Linux, and on the VM it did (docs/design/mac-process-model.md, 11, row 8).
 - The Keychain for the one session key, the core process's alone, in an access group named after the core and never
-  after the App Group, which every process holds; notifications through `UNUserNotificationCenter`, posted by the core
+  after the App Group, which every process holds (an app asking for it is refused, measured in a Dev and a Developer ID
+  build); the core is the one bundle with a provisioning profile; notifications through `UNUserNotificationCenter`, posted by the core
   process; Spotlight later, opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
 - Signed and notarized, updated with Sparkle, as Vox Nubis. The identifiers a person's Mac keeps (the four bundle
@@ -2799,6 +2801,20 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   Nubis's are. Every other look is an image in the app, set as the Dock's and the app switcher's icon while Cera runs
   (`NSApplication.applicationIconImage`), at launch and when the choice or the appearance changes, as Vox Nubis's
   `AppIconChoice` does. The menu bar item's template images are the symbolic icon (the solid letter, its flap cut) and its states.
+- **The frame** (`mac/`, 7B, 2026-12-30): `mac/project.yml` (XcodeGen, `CeraMail.xcodeproj`, not committed) builds
+  the four bundles from `mac/Config/` (an Info.plist and entitlements each, `Base.xcconfig`; the team in the git-ignored
+  `Config/Local.xcconfig`), Cera Mail embedding the other three. The nested three keep one file name in every build
+  (`Cera Calendar.app`, `Cera Contacts.app`, `Cera.app`), since the embedding names them before a configuration
+  applies; a Debug build's identities are `dev.hviid.Cera.Dev.*`, its display names end in " Dev", and its outer bundle
+  is `Cera Mail Dev.app`. `mac/dev-app.sh` makes the signed Dev build (through `mac/dev-app.command` in the build Mac's
+  session, where signing reaches the login keychain; Xcode provisions through the App Store Connect API key),
+  `mac/release.sh` the Developer ID one, notarised, in `Cera-VERSION-BUILD.dmg`. Xcode cannot make a Developer ID
+  profile with the team's API key ("cloud-managed distribution certificates"), so the core's is made through the API by
+  `mac/release-profile.py` and the release is signed by hand with it; the apps' one group is team-prefixed and needs no
+  profile. `mac/check.py` holds the entitlements and Info.plists to the design (only the core with a Keychain group,
+  no network entitlement in Calendar and Contacts, the notice in each) and runs the frame's Swift checks. Until
+  `cera-client` is bridged (8B) the apps and the core say hello over the socket with a placeholder of their own
+  (`mac/Shared/Frame/`, JSON lines), which proved section 11 of the process model on the test VM.
 
 ## Testing
 

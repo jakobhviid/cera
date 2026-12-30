@@ -1,0 +1,157 @@
+# Cera's Mac apps (docs/design/mac-process-model.md): Cera Mail, which holds Cera Calendar, Cera Contacts and the core
+# process, Cera, in one bundle tree (section 7). `xcodegen` here writes CeraMail.xcodeproj from this file; it is not
+# committed. The four are empty for now: each app connects to the core over a socket in the App Group's container and
+# says hello (mac/Shared/Frame/, a placeholder until cera-client is bridged).
+name: CeraMail
+options:
+  bundleIdPrefix: dev.hviid
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # Apple silicon alone (mac-process-model.md, decision 5).
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+    # The identities, which the Info.plists and entitlements read (mac-process-model.md, "Names fixed for good"). A
+    # Debug build is Cera Mail Dev and its siblings, dev.hviid.Cera.Dev.*, with containers, an App Group and Keychain
+    # items of their own, so it never opens a release's.
+    CERA_ID: dev.hviid.Cera
+    CERA_NAME_SUFFIX: ""
+    CERA_APP_GROUP: $(TeamIdentifierPrefix)$(CERA_ID)
+    # The core's own Keychain group, never the App Group's name (section 6, "The Keychain").
+    CERA_KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(CERA_ID).Core
+    # Cera Mail's entitlements; a measurement names another (mac/dev-app.sh --mail-without-network).
+    MAIL_ENTITLEMENTS: Config/Mail.entitlements
+  configs:
+    Debug:
+      CERA_ID: dev.hviid.Cera.Dev
+      CERA_NAME_SUFFIX: " Dev"
+
+targets:
+  # Cera Mail, the outer bundle: the other two apps in Contents/Applications, where Spotlight's Apps view finds them,
+  # and the core in Contents/Helpers, where it does not (section 7).
+  CeraMail:
+    type: application
+    platform: macOS
+    sources:
+      - Mail
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID)
+        PRODUCT_NAME: Cera Mail$(CERA_NAME_SUFFIX)
+        PRODUCT_MODULE_NAME: CeraMail
+        INFOPLIST_FILE: Config/Mail-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: $(MAIL_ENTITLEMENTS)
+        PROVISIONING_PROFILE_SPECIFIER: $(MAIL_PROFILE)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_MAIL
+    dependencies:
+      - target: CeraCalendar
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Applications
+      - target: CeraContacts
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Applications
+      - target: CeraCore
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+      - sdk: WebKit.framework
+      - sdk: Security.framework
+
+  CeraCalendar:
+    type: application
+    platform: macOS
+    sources:
+      - Calendar
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Calendar
+        # One file name in both configurations: Cera Mail embeds it by this name (Cera Calendar Dev is its
+        # display name in a Dev build).
+        PRODUCT_NAME: Cera Calendar
+        PRODUCT_MODULE_NAME: CeraCalendar
+        INFOPLIST_FILE: Config/Calendar-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: Config/Calendar.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(CALENDAR_PROFILE)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_CALENDAR
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: Security.framework
+
+  CeraContacts:
+    type: application
+    platform: macOS
+    sources:
+      - Contacts
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Contacts
+        # One file name in both configurations, as Cera Calendar's.
+        PRODUCT_NAME: Cera Contacts
+        PRODUCT_MODULE_NAME: CeraContacts
+        INFOPLIST_FILE: Config/Contacts-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: Config/Contacts.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(CONTACTS_PROFILE)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_CONTACTS
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: Security.framework
+
+  # The core process, "Cera" (section 2): an app with no Dock icon, which owns the socket, the lock, the Keychain
+  # item, the notifications, the menu bar item and Open at Login.
+  CeraCore:
+    type: application
+    platform: macOS
+    sources:
+      - Core
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Core
+        # One file name in both configurations, as Cera Calendar's (Cera Dev is its display name in a Dev build).
+        PRODUCT_NAME: Cera
+        PRODUCT_MODULE_NAME: CeraCore
+        INFOPLIST_FILE: Config/Core-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: Config/Core.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(CORE_PROFILE)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_CORE
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: Security.framework
+      - sdk: ServiceManagement.framework
+      - sdk: UserNotifications.framework
+
+schemes:
+  CeraMail:
+    build:
+      targets:
+        CeraMail: all
+    run:
+      config: Debug
+    archive:
+      config: Release

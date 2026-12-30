@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- No network entitlement and no Keychain entitlement: no code of Cera's here opens a connection, and the app
+	     holds no secret (section 6). The socket to the core needs neither (section 11, row 1). -->
+	<!-- Sandboxed from the start, with the hardened runtime (mac-process-model.md, section 6). -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- The App Group the four share, team-prefixed: it holds core.sock, attachments/ and mcp.sock alone. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(CERA_APP_GROUP)</string>
+	</array>
+	<!-- Attach, save and import, where the person chooses; Save to Downloads; Print. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.files.downloads.read-write</key>
+	<true/>
+	<key>com.apple.security.print</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Cera Calendar$(CERA_NAME_SUFFIX)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Cera Calendar$(CERA_NAME_SUFFIX)</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
+	<key>NSHumanReadableCopyright</key>
+	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>
+	<!-- What the frame reads at run time (mac/Shared/Frame/Tree.swift): which of the four this is, the identities'
+	     stem, the App Group, the core's Keychain group, the team the peers are held to, and the version. -->
+	<key>CeraKind</key>
+	<string>calendar</string>
+	<key>CeraIdentity</key>
+	<string>$(CERA_ID)</string>
+	<key>CeraNameSuffix</key>
+	<string>$(CERA_NAME_SUFFIX)</string>
+	<key>CeraAppGroup</key>
+	<string>$(CERA_APP_GROUP)</string>
+	<key>CeraKeychainGroup</key>
+	<string>$(CERA_KEYCHAIN_GROUP)</string>
+	<key>CeraTeam</key>
+	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>CeraFullVersion</key>
+	<string>$(CERA_FULL_VERSION)</string>
+</dict>
+</plist>
