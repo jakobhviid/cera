@@ -195,7 +195,8 @@ impl OpenAccount {
                 event.exdates = one_to_a_line(exdates);
             }
             if !fields.attendees.is_empty() {
-                return self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields).await;
+                // On the heap, so a caller deep in futures already (the DAV server's) keeps its stack.
+                return Box::pin(self.create_invited(calendar_id, &bootstrap, &pgp, &keys, event, fields)).await;
             }
             let mut item = create_item(&pgp, &keys, &event, fields.conference.as_ref(), reminders_json(fields.reminders.as_ref()), false)?;
             self.with_meet_title(&bootstrap, &mut item, fields, None).await?;
@@ -301,7 +302,8 @@ impl OpenAccount {
             let keys = Keys::unlock(self, &pgp, &bootstrap).await?;
             let raw = self.stored_event(calendar_id, event_id).await?;
             if !fields.attendees.is_empty() || invite::has_attendees(&raw) {
-                return self.update_invited(calendar_id, &bootstrap, &pgp, &keys, raw, fields).await;
+                // On the heap, so a caller deep in futures already (the DAV server's) keeps its stack.
+                return Box::pin(self.update_invited(calendar_id, &bootstrap, &pgp, &keys, raw, fields)).await;
             }
             let opened = self.open_event(&pgp, &keys, &bootstrap, raw, "changing an event with attendees").await?;
             self.rewrite(calendar_id, &bootstrap, &pgp, &keys, opened, fields, None).await
