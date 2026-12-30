@@ -74,7 +74,7 @@ struct State {
     views: HashMap<ViewId, watch::Sender<Option<Rows>>>,
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
-    contacts: HashMap<Ask, oneshot::Sender<ContactsAnswer>>,
+    contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     ended: bool,
 }
@@ -240,6 +240,12 @@ impl Client {
     /// Asks for a change of contacts (`cera_wire::messages::ContactsRequest`), and gives the core's answer; never sent
     /// again.
     pub async fn contacts(&self, request: ContactsRequest) -> Result<ContactsAnswer, Lost> {
+        Ok(self.contacts_with(request, Vec::new()).await?.0)
+    }
+
+    /// [`Client::contacts`] with a file's bytes as the request's tail (an import's files, a key), and the file the answer
+    /// brings (an export's) as its tail.
+    pub async fn contacts_with(&self, request: ContactsRequest, tail: Vec<u8>) -> Result<(ContactsAnswer, Vec<u8>), Lost> {
         let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
         let (answer, answered) = oneshot::channel();
         {
@@ -249,7 +255,11 @@ impl Client {
             }
             state.contacts.insert(ask, answer);
         }
-        self.shared.send(&ToCore::Contacts { ask, request }).await?;
+        let frame = Frame::with_tail(&ToCore::Contacts { ask, request }, tail).map_err(|_| Lost)?;
+        {
+            let mut writer = self.shared.writer.lock().await;
+            frame::write(&mut *writer, &frame).await.map_err(|_| Lost)?;
+        }
         answered.await.map_err(|_| Lost)
     }
 
@@ -369,8 +379,8 @@ impl Drop for Subscription {
 /// Reads what the core sends until the connection ends, keeping each view and answering each ask.
 async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>, events: mpsc::UnboundedSender<Event>) {
     loop {
-        let message = match frame::read(&mut reading).await.and_then(|frame| frame.message::<FromCore>()) {
-            Ok(message) => message,
+        let (message, mut tail) = match frame::read(&mut reading).await.and_then(|frame| Ok((frame.message::<FromCore>()?, frame.tail))) {
+            Ok(read) => read,
             Err(error) => {
                 if !matches!(error, FrameError::Ended) {
                     tracing::warn!(%error, "the core process's connection failed");
@@ -401,7 +411,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::Contacts { ask, answer } => {
                 if let Some(answered) = shared.state().contacts.remove(&ask) {
-                    let _ = answered.send(answer);
+                    let _ = answered.send((answer, std::mem::take(&mut tail)));
                 }
             }
             FromCore::Failed { ask, words } => {

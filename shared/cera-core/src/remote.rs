@@ -18,6 +18,7 @@ mod background;
 mod commands;
 mod connection;
 mod contacts;
+mod contacts_files;
 mod contacts_write;
 mod goto;
 pub mod lock;
@@ -189,6 +190,8 @@ pub(crate) struct Inner {
     contact_undos: Mutex<contacts_write::Undos>,
     /// The Mail lists open, each read once for every app that has it open.
     mailboxes: mailbox::Mailboxes,
+    /// The imports of contacts read and waiting for a yes, or under way (`contacts_files`).
+    imports: Mutex<contacts_files::Imports>,
 }
 
 impl Inner {
@@ -331,6 +334,7 @@ impl Service {
             undos: Mutex::new(crate::triage::Undos::default()),
             contact_undos: Mutex::new(Vec::new()),
             mailboxes: mailbox::Mailboxes::default(),
+            imports: Mutex::new(contacts_files::Imports::default()),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -721,6 +725,7 @@ impl Process {
             undos: Mutex::new(crate::triage::Undos::default()),
             contact_undos: Mutex::new(Vec::new()),
             mailboxes: mailbox::Mailboxes::default(),
+            imports: Mutex::new(contacts_files::Imports::default()),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }

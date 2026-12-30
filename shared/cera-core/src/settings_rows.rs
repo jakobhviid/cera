@@ -489,7 +489,6 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "Where a new contact goes, and whose card is read first: the account in use, or always one account; the others' cards are read only where it has none",
         keywords: "default account, main account, new contacts",
-        platforms: LINUX,
         ..row(SettingId::SaveContactsIn, Page::Contacts, SAVING_CONTACTS, "Save Contacts In", Owner::Cera)
     },
     SettingRow {

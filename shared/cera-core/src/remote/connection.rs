@@ -209,7 +209,8 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::Contacts { ask, request } => {
                 // The request's kind alone: what it changes is the person's.
                 tracing::debug!("an app's change of contacts");
-                tokio::spawn(contacts_run(Arc::clone(&inner), ask, request, out.clone()));
+                // A file's bytes (an import's, a key's) are the frame's tail.
+                tokio::spawn(contacts_run(Arc::clone(&inner), ask, request, std::mem::take(&mut frame.tail), out.clone()));
             }
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
@@ -278,9 +279,9 @@ async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::
 }
 
 /// A change of contacts, in a task of its own as a command is: done once, its answer going nowhere where the app went.
-async fn contacts_run(inner: Arc<Inner>, ask: u64, request: cera_wire::messages::ContactsRequest, out: mpsc::Sender<Frame>) {
-    let answer = super::contacts_write::run(&inner, request).await;
-    if let Ok(frame) = Frame::of(&FromCore::Contacts { ask, answer }) {
+async fn contacts_run(inner: Arc<Inner>, ask: u64, request: cera_wire::messages::ContactsRequest, tail: Vec<u8>, out: mpsc::Sender<Frame>) {
+    let reply = super::contacts_write::run(&inner, request, tail).await;
+    if let Ok(frame) = Frame::with_tail(&FromCore::Contacts { ask, answer: reply.answer }, reply.tail) {
         let _ = out.send(frame).await;
     }
 }

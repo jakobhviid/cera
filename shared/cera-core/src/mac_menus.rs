@@ -54,11 +54,37 @@ pub const SERVED: &[&str] = &["archive", "trash", "spam", "not-spam", "mark-read
 /// keys, which know the selection, and out of Go To until its session knows it.
 const ON_SELECTION: &[&str] = &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
 
-/// The commands a window does from its menu with what it has selected or shows, which Go To does not offer yet (Go To's
-/// commands on the selection come with their window's Go To work, rule 10): enabled in the Contacts app's menus, left out
-/// of Go To (10F). Each is [`SERVED`] once Go To can do it too.
-pub const CONTACTS_IN_THE_MENUS: &[&str] =
-    &["new-contact", "new-group", "edit-contact", "delete-contacts", "sidebar", "sort-first-name", "sort-surname", "names-first-last", "names-last-first"];
+/// The commands the Contacts app does from its menu with what it has selected or shows (10F, 10F2): enabled in its menus
+/// and, over its window, offered by Go To (`contacts_go_to_serves`). The commands that need the Mail or the Calendar app
+/// (Show Mail With, New Event With…) wait for them (10G).
+pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
+    "new-contact",
+    "new-group",
+    "new-contact-from-clipboard",
+    "edit-contact",
+    "delete-contacts",
+    "add-to-group",
+    "merge-contacts",
+    "look-for-duplicates",
+    "rename-group",
+    "delete-group",
+    "import-contacts",
+    "export-contacts",
+    "share-contact",
+    "new-message-to",
+    "copy-address",
+    "undo",
+    "sidebar",
+    "sort-first-name",
+    "sort-surname",
+    "names-first-last",
+    "names-last-first",
+];
+
+/// Whether Go To over the Contacts window offers the row `id`: one of the commands the Contacts app does itself.
+pub fn contacts_go_to_serves(id: &str) -> bool {
+    id.strip_prefix("cmd:").is_some_and(|name| CONTACTS_IN_THE_MENUS.contains(&name))
+}
 
 /// The actions of a person's and an event's level that the Mac does now with no window of the core's (the address put
 /// on the pasteboard, the events found with them in place, a meeting's link in the browser).

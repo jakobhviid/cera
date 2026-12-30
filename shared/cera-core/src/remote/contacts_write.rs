@@ -19,37 +19,37 @@ use crate::mail::MailError;
 /// What the changes of contacts can take back (⌘Z): in the core, since the Mac's windows come and go.
 pub(super) type Undos = Vec<Kept>;
 
-fn refused(words: impl Into<String>, retry: bool) -> ContactsAnswer {
+pub(super) fn refused(words: impl Into<String>, retry: bool) -> ContactsAnswer {
     ContactsAnswer::Refused { words: words.into(), retry }
 }
 
-fn failed(what: &str, error: &MailError) -> ContactsAnswer {
+pub(super) fn failed(what: &str, error: &MailError) -> ContactsAnswer {
     refused(format!("{what}: {}", undo::why(error)), undo::retry_helps(error))
 }
 
 /// The open account `user_id`, and its label.
-fn open_of(inner: &Inner, user_id: &str) -> Option<(Arc<OpenAccount>, String)> {
+pub(super) fn open_of(inner: &Inner, user_id: &str) -> Option<(Arc<OpenAccount>, String)> {
     inner.accounts.borrow().iter().find(|served| served.account.user_id == user_id).and_then(|served| served.open.clone().map(|open| (open, served.label.clone())))
 }
 
-fn accounts_open(inner: &Inner) -> Vec<(String, String)> {
+pub(super) fn accounts_open(inner: &Inner) -> Vec<(String, String)> {
     inner.accounts.borrow().iter().filter(|served| served.open.is_some()).map(|served| (served.account.user_id.clone(), served.label.clone())).collect()
 }
 
 /// A contact's key (`Entry::key`) as its account and number.
-fn contact_of(key: &str) -> Option<(&str, u64)> {
+pub(super) fn contact_of(key: &str) -> Option<(&str, u64)> {
     let (user, id) = key.rsplit_once('/')?;
     Some((user, id.parse().ok()?))
 }
 
 /// A group's key (`sidebar::group_key`) as its account, found among those open, and its ID at Proton.
-fn group_of(inner: &Inner, key: &str) -> Option<(String, String)> {
+pub(super) fn group_of(inner: &Inner, key: &str) -> Option<(String, String)> {
     let rest = key.strip_prefix("group:")?;
     let accounts = inner.accounts.borrow();
     accounts.iter().find_map(|served| rest.strip_prefix(served.account.user_id.as_str()).and_then(|id| id.strip_prefix('/')).map(|id| (served.account.user_id.clone(), id.to_owned())))
 }
 
-fn key_of(user: &str, id: u64) -> String {
+pub(super) fn key_of(user: &str, id: u64) -> String {
     format!("{user}/{id}")
 }
 
@@ -58,18 +58,40 @@ fn kept(inner: &Inner) -> std::sync::MutexGuard<'_, Undos> {
 }
 
 /// What Undo has to take back now, with the changes of accounts no longer open forgotten.
-fn undoable(inner: &Inner) -> bool {
+pub(super) fn undoable(inner: &Inner) -> bool {
     let open: Vec<String> = accounts_open(inner).into_iter().map(|(user, _)| user).collect();
     let mut undos = kept(inner);
     undo::fresh(&mut undos, Instant::now(), |user| open.iter().any(|open| open == user));
     !undos.is_empty()
 }
 
-fn remember(inner: &Inner, change: Undo) {
+pub(super) fn remember(inner: &Inner, change: Undo) {
     undo::push(&mut kept(inner), change, Instant::now());
 }
 
-pub(super) async fn run(inner: &Inner, request: ContactsRequest) -> ContactsAnswer {
+pub(super) async fn run(inner: &Inner, request: ContactsRequest, tail: Vec<u8>) -> super::contacts_files::Reply {
+    use super::contacts_files as files;
+    match request {
+        ContactsRequest::NewFrom { name, address, pasted, account } => files::new_from(inner, &name, &address, pasted.as_deref(), account.as_deref()).into(),
+        ContactsRequest::Paste { text, form } => files::paste(&text, form).into(),
+        ContactsRequest::Pictures { keys } => files::pictures(inner, &keys).await.into(),
+        ContactsRequest::Groups { keys, style } => files::groups(inner, &keys, style).await.into(),
+        ContactsRequest::AddToGroup { keys, group } => files::add_to_group(inner, &keys, &group).await.into(),
+        ContactsRequest::Duplicates => files::duplicates(inner).into(),
+        ContactsRequest::Merge { sets, asked, style } => files::merge(inner, &sets, asked, style).await.into(),
+        ContactsRequest::Share { key } => files::share(inner, &key).await.into(),
+        ContactsRequest::Encryption { key, address, change } => files::encryption(inner, &key, &address, &change, tail).await.into(),
+        ContactsRequest::ExportName { keys } => files::export_name(inner, &keys).into(),
+        ContactsRequest::Export { keys, file } => files::export(inner, &keys, &file).await,
+        ContactsRequest::ImportRead { files: chosen, hint } => files::import_read(inner, &chosen, hint.as_deref(), &tail).into(),
+        ContactsRequest::ImportRun { session, account } => files::import_run(inner, session, &account).await.into(),
+        ContactsRequest::ImportStop { session, account } => files::import_stop(inner, session, &account).await.into(),
+        ContactsRequest::ImportCancel { session } => files::import_cancel(inner, session).into(),
+        other => run_changes(inner, other).await.into(),
+    }
+}
+
+async fn run_changes(inner: &Inner, request: ContactsRequest) -> ContactsAnswer {
     match request {
         ContactsRequest::Form { key, account } => form_for(inner, key, account).await,
         ContactsRequest::Save { account, id, shown, typed } => save(inner, &account, id, &shown, &typed).await,
@@ -79,6 +101,7 @@ pub(super) async fn run(inner: &Inner, request: ContactsRequest) -> ContactsAnsw
         ContactsRequest::SaveGroup { group, account, name, color } => save_group(inner, group, account, &name, &color).await,
         ContactsRequest::DeleteGroup { group, asked } => delete_group(inner, &group, asked).await,
         ContactsRequest::Undo { anyway } => take_back(inner, anyway).await,
+        _ => refused("This change is not one the contacts make here", false),
     }
 }
 
@@ -109,15 +132,10 @@ async fn form_for(inner: &Inner, key: Option<String>, account: Option<String>) -
             Err(words) => refused(words, false),
         };
     }
-    let accounts = accounts_open(inner);
+    // Save Contacts In's account first when it is open, else the one asked for, else the first.
+    let accounts = super::contacts_files::ordered(inner, account.as_deref());
     if accounts.is_empty() {
         return refused("No account is signed in, so a contact cannot be made", false);
-    }
-    // The account asked for first, so the form's choice starts there.
-    let mut accounts: Vec<ContactsAccount> = accounts.into_iter().map(|(user_id, label)| ContactsAccount { user_id, label }).collect();
-    if let Some(at) = account.and_then(|asked| accounts.iter().position(|account| account.user_id == asked)) {
-        let chosen = accounts.remove(at);
-        accounts.insert(0, chosen);
     }
     ContactsAnswer::Form { account: accounts[0].user_id.clone(), id: None, title: "New Contact".to_owned(), form: form::of(&ContactFields::default()), accounts, note: None }
 }

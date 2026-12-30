@@ -135,6 +135,8 @@ pub enum GoTo {
     /// Opens Go To's top level over the app's window `here` (`mail`, `calendar`, `contacts`), `text` in its field:
     /// what it searches is gathered now (rule 7), from the store alone.
     Open { here: String, text: String },
+    /// [`GoTo::Open`] over the Contacts window, with what it shows and has selected, for the commands that act on it.
+    OpenContacts { text: String, facts: ContactsFacts },
     /// The text in the field now: the level's rows for it.
     Type { text: String },
     /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `text`. Where the two
@@ -145,6 +147,23 @@ pub enum GoTo {
     Back,
     /// Closed: ⌘K again, a click outside the card, the window gone.
     Close,
+}
+
+/// What the Contacts window is showing, for Go To's commands over it (`cera_core::contacts_commands::Context` is made
+/// from it and from the core's own stores): the keys the list has selected, the place and the order. The window decides
+/// none of what applies.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactsFacts {
+    /// The contacts selected, by key, in the list's order.
+    pub selection: Vec<String>,
+    /// The place the list shows: `all`, or a group's key.
+    pub place: String,
+    /// The sidebar is shown.
+    pub sidebar: bool,
+    /// A form is open: nothing else is changed meanwhile.
+    pub editing: bool,
+    pub order: crate::views::ListOrder,
+    pub style: crate::views::NameStyle,
 }
 
 /// The core's answer to a [`GoTo`].
@@ -569,6 +588,103 @@ pub enum ContactsRequest {
     DeleteGroup { group: String, asked: bool },
     /// Takes back the last change, asking first where another device changed what it set unless `anyway`.
     Undo { anyway: bool },
+    /// A new contact's form with `name` and `address` filled (Add to Contacts…) or the fields read from `pasted` text
+    /// (New Contact from the clipboard), in `account` where the person is in one: the account chosen in Save Contacts
+    /// In, else this one, else the first. Reads nothing from Proton.
+    NewFrom { name: String, address: String, pasted: Option<String>, account: Option<String> },
+    /// The fields of `text` as a contact's form (the new contact's paste box): `form` as it is now, which the text
+    /// fills where it has something and leaves alone where it has not.
+    Paste { text: String, form: crate::views::ContactForm },
+    /// The pictures the store holds of the contacts `keys` (the rows in sight); the store only.
+    Pictures { keys: Vec<String> },
+    /// The groups the contacts `keys` can join (Add to Group…), with the words of the sheet.
+    Groups { keys: Vec<String>, style: crate::views::NameStyle },
+    /// Puts every address of the contacts `keys` in the group `group`.
+    AddToGroup { keys: Vec<String>, group: String },
+    /// The sets of duplicates in every account's contacts, from the stores (Look for Duplicates…).
+    Duplicates,
+    /// Merges each set of contacts (by keys, the first of a set the one kept), asking first where `asked` is not set.
+    Merge { sets: Vec<Vec<String>>, asked: bool, style: crate::views::NameStyle },
+    /// The QR code of the contact `key`'s card.
+    Share { key: String },
+    /// Changes how a message to `address` of the contact `key` is encrypted.
+    Encryption { key: String, address: String, change: EncryptionAsk },
+    /// What an export of the contacts `keys` is to be called, and how many there are.
+    ExportName { keys: Vec<String> },
+    /// Exports the contacts `keys` as one file, the text of it the answer's tail, their cards fetched first where the store
+    /// lacks them; `file` is what it is called, for the toast.
+    Export { keys: Vec<String>, file: String },
+    /// Reads `files` for an import (their bytes the frame's tail, one file after another, those the system could read):
+    /// how many contacts there are and what cannot be made one. `hint` is the account the window shows (the group's or the
+    /// card's), where Save Contacts In chose none.
+    ImportRead { files: Vec<ImportFile>, hint: Option<String> },
+    /// Makes the next contacts of the import `session` in `account`, one request, after the pause the core keeps
+    /// between two; asked again until it is done. Asked again after a stop, it goes on from where it stopped.
+    ImportRun { session: u64, account: String },
+    /// Ends the import `session` where it is: what was made stays.
+    ImportStop { session: u64, account: String },
+    /// Forgets the import `session`: the person said no.
+    ImportCancel { session: u64 },
+}
+
+/// A file chosen to import: its name, how long it is, and why the system could not read it where it could not (in the
+/// system's words; its bytes are then not in the tail). A file longer than the core takes is not read: `length` says so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportFile {
+    pub name: String,
+    pub length: u64,
+    pub unreadable: Option<String>,
+}
+
+/// A change of an address's encryption (`cera_core::contacts::EncryptionChange`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+pub enum EncryptionAsk {
+    /// Pins the key in the file that is the frame's tail.
+    PinKey,
+    /// Removes the key with this fingerprint.
+    RemoveKey { fingerprint: String },
+    Encrypt { on: bool },
+    Sign { on: bool },
+    /// `mime` for PGP/MIME, else inline.
+    Scheme { mime: bool },
+}
+
+/// A small thing said in a dialog: its heading and its body.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub title: String,
+    pub words: String,
+}
+
+/// A contact's picture as the store holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyedPicture {
+    pub key: String,
+    /// The picture's bytes as the card keeps them (a JPEG of at most 180 pixels), base64.
+    pub picture: String,
+}
+
+/// A group a contact can join.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupChoice {
+    /// The group's key (`SidebarRow::key`).
+    pub key: String,
+    pub name: String,
+    /// `#rrggbb`.
+    pub colour: String,
+    pub members: u64,
+}
+
+/// A set of contacts that may be one person: their keys, the first the one a merge keeps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateSet {
+    pub keys: Vec<String>,
+    /// The first's name, and the line under it: "With Anna B., a contact with no name".
+    pub name: String,
+    pub others: String,
+    /// The account's label, with two accounts or more.
+    pub whose: Option<String>,
 }
 
 /// The core's answer to a [`ContactsRequest`].
@@ -592,6 +708,32 @@ pub enum ContactsAnswer {
     Ask { question: Question },
     /// Not done, in the core's words; `retry` where asking again as it was may help.
     Refused { words: String, retry: bool },
+    /// The fields a pasted text gave, in the form as it was with them filled in.
+    Pasted { form: crate::views::ContactForm },
+    /// The pictures the store holds of the contacts asked about; a contact with none is not listed.
+    Pictures { found: Vec<KeyedPicture> },
+    /// The groups to choose from, with the sheet's heading and body.
+    Groups { title: String, words: String, groups: Vec<GroupChoice> },
+    /// The sets of duplicates now, with the sheet's words; `empty` says so where there are none.
+    Duplicates { title: String, words: String, sets: Vec<DuplicateSet>, empty: Option<Note> },
+    /// The code for a card: `side` modules a side, `dark` its modules row by row (`side * side`), what to call the card,
+    /// what a screen reader says of the code and the line that says what is not in it. Where the card has more than a code
+    /// holds, `side` is 0 and `note` says so.
+    Shared { name: String, label: String, caption: String, side: u32, dark: Vec<bool>, note: Option<Note> },
+    /// What an export is called, and how many it has.
+    ExportName { name: String, count: u64 },
+    /// The contacts as a file (its text the frame's tail): `said` the toast, `told` what was left out, where something was.
+    /// Nothing exported has no tail.
+    Exported { count: u64, said: Option<String>, told: Option<Note> },
+    /// An import read: the question to ask, and the accounts to make them in, the first chosen.
+    ImportAsk { session: u64, question: Question, accounts: Vec<ContactsAccount> },
+    /// Nothing to import: said in a dialog.
+    ImportNothing { note: Note },
+    /// One request of the import done: how far it is.
+    ImportProgress { done: u64, of: u64, words: String },
+    /// An import ended, or stopped: what it says, whether Undo has it, what it offers (the rest again, in the words of a
+    /// question whose yes asks [`ContactsRequest::ImportRun`] again) and what Proton refused.
+    ImportEnded { said: String, key: Option<String>, undo: bool, offer: Option<Question>, told: Option<Note>, retry: bool },
 }
 
 /// An account a new contact may be made in.

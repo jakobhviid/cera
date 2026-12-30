@@ -12,6 +12,8 @@ cera-calendar = { workspace = true }
 # The wire the Mac's apps reach the core process by (`remote`).
 cera-wire = { workspace = true }
 jiff = { workspace = true }
+# The QR code a card is shared as (`contacts::qr`), drawn by each window from its modules.
+qrcode = { workspace = true }
 mail-calendar-api-v1 = { workspace = true }
 mail-calendar-common = { workspace = true }
 mail-crypto-calendar = { workspace = true }

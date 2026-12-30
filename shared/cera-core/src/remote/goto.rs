@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
-use cera_wire::messages::{Ask, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, Route};
+use cera_wire::messages::{Ask, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, Route};
 use cera_wire::views::PlaceRow;
 use tokio::sync::mpsc;
 
@@ -110,12 +110,14 @@ struct Session {
     here: Here,
     levels: Vec<Level>,
     learned: Arc<Learned>,
+    /// What the Contacts window showed when Go To opened over it, for its commands.
+    contacts: Option<ContactsFacts>,
 }
 
 /// Serves the Go To asks of one connection of `app`, in the order they come, until the connection closes.
 pub(super) async fn session(inner: Arc<Inner>, app: App, mut asked: mpsc::UnboundedReceiver<(Ask, GoTo)>, out: mpsc::Sender<Frame>) {
     let learned = Learned::of(inner.serving.data.as_deref(), GO_TO);
-    let mut session = Session { inner, here: here_of(app, None), levels: Vec::new(), learned };
+    let mut session = Session { inner, here: here_of(app, None), levels: Vec::new(), learned, contacts: None };
     while let Some((ask, go)) = asked.recv().await {
         let answer = session.answer(go).await;
         let Ok(frame) = Frame::of(&FromCore::GoTo { ask, answer }) else { continue };
@@ -139,6 +141,14 @@ impl Session {
         match go {
             GoTo::Open { here, text } => {
                 self.here = here_of(App::Mail, Some(&here));
+                self.contacts = None;
+                let top = self.top().await;
+                self.levels = vec![Level::new(top, About::Top)];
+                self.listed(&text)
+            }
+            GoTo::OpenContacts { text, facts } => {
+                self.here = Here::Contacts;
+                self.contacts = Some(facts);
                 let top = self.top().await;
                 self.levels = vec![Level::new(top, About::Top)];
                 self.listed(&text)
@@ -234,6 +244,11 @@ impl Session {
         if let Some(key) = row.id.strip_prefix("place:") {
             return show(App::Mail, Route::ShowPlace { key: key.to_owned() });
         }
+        // One of the Contacts window's own commands: the app does it, as its menu does.
+        if self.here == Here::Contacts && crate::mac_menus::contacts_go_to_serves(&row.id) {
+            let name = row.id.strip_prefix("cmd:").unwrap_or_default();
+            return Picked::Done(Some(GoToThen::Act { act: "command".to_owned(), value: name.to_owned(), said: None }));
+        }
         match people::shared(self.here, &row.id) {
             Shared::Person => self.people().known_of(row).map_or(Picked::Gone, |known| self.person(known)),
             Shared::Event(key) => match self.event(key) {
@@ -301,11 +316,16 @@ impl Session {
                 .filter(|(_, event)| !event.level().rows.is_empty())
                 .map(|(key, event)| event_row(&key, &event.title, &event.when, &event.calendar))
                 .collect(),
+            commands: match (&self.contacts, self.here) {
+                (Some(facts), Here::Contacts) => super::contacts_files::go_to_commands(&self.inner, facts).await,
+                _ => Vec::new(),
+            },
             settings: crate::settings_rows::goto_rows_for(Platform::Mac, &accounts),
             ..Parts::default()
         };
         let mut top = one_list::top(self.here, Platform::Mac, parts);
-        top.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id));
+        let over_contacts = self.here == Here::Contacts && self.contacts.is_some();
+        top.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id) || (over_contacts && crate::mac_menus::contacts_go_to_serves(&row.id)));
         if !crate::mac_menus::go_to_serves("search:") {
             top.search = None;
         }

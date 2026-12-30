@@ -8637,5 +8637,126 @@ async fn the_core_processs_event_loop_follows_the_apps_windows() {
     paced(BACKGROUND_INTERVAL, "no app").await;
     let again = settled_count(&fake).await - before - switched;
     within("the apps' windows switched", &WINDOWS_SWITCHED, switched, again);
+/// The Contacts app's import over the wire: reading the files and the question asked before anything is made ask Proton
+/// nothing; each ten contacts made are one request, the core keeping the pause between two (`CONTACTS_IMPORTED`, the same
+/// calls as GNOME's import); a cancelled import asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_apps_import_asks_proton_only_for_the_contacts_it_makes() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest, ImportFile};
+    let fake = remote::kept_contacts().await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(fake.server()).await;
+    let process = remote::process(&fake).await;
+    let (app, _) = remote::app(&process, App::Contacts).await;
+    let bytes = crate::contacts::vcf_of(25).into_bytes();
+    let files = vec![ImportFile { name: "lab.vcf".into(), length: bytes.len() as u64, unreadable: None }];
+    let before = settled_count(&fake).await;
+
+    // Read, asked and cancelled: nothing asked of Proton.
+    let (read, _) = app.contacts_with(ContactsRequest::ImportRead { files: files.clone(), hint: None }, bytes.clone()).await.expect("answered");
+    let ContactsAnswer::ImportAsk { session, question, accounts } = read else { panic!("asked: {read:?}") };
+    assert_eq!(question.title, "Import 25 contacts?");
+    assert_eq!(accounts.len(), 1);
+    app.contacts(ContactsRequest::ImportCancel { session }).await.expect("answered");
+    assert_eq!(settled_count(&fake).await, before, "reading the files and asking first ask Proton nothing");
+    let (nothing, _) = app.contacts_with(ContactsRequest::ImportRead { files: vec![ImportFile { name: "empty.vcf".into(), length: 0, unreadable: None }], hint: None }, Vec::new()).await.expect("answered");
+    assert!(matches!(nothing, ContactsAnswer::ImportNothing { .. }), "{nothing:?}");
+
+    // Run: ten to a request, one answer of progress each, the last the end.
+    let (read, _) = app.contacts_with(ContactsRequest::ImportRead { files, hint: None }, bytes).await.expect("answered");
+    let ContactsAnswer::ImportAsk { session, accounts, .. } = read else { panic!("asked") };
+    let account = accounts[0].user_id.clone();
+    let mut steps = 0;
+    let ended = loop {
+        let answer = app.contacts(ContactsRequest::ImportRun { session, account: account.clone() }).await.expect("answered");
+        steps += 1;
+        match answer {
+            ContactsAnswer::ImportProgress { done, of, .. } => assert_eq!((of, done % 10), (25, 0)),
+            other => break other,
+        }
+    };
+    let ContactsAnswer::ImportEnded { said, undo, offer, told, retry, .. } = ended else { panic!("ended") };
+    assert_eq!((steps, said.as_str(), undo, offer, told, retry), (3, "25 contacts imported", true, None, None, false));
+    let made = settled_count(&fake).await - before;
+    within("contacts imported over the wire", &CONTACTS_IMPORTED, made, 0);
+    // The import is gone with its end: running it again is refused, asking nothing.
+    let again = app.contacts(ContactsRequest::ImportRun { session, account }).await.expect("answered");
+    assert!(matches!(again, ContactsAnswer::Refused { .. }), "{again:?}");
+    assert_eq!(settled_count(&fake).await - before, made);
+    process.quit();
+}
+
+/// An import stopped by the person after its first ten: what was made stays, and is said.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_apps_import_can_be_stopped_after_its_first_request() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest, ImportFile};
+    let fake = remote::kept_contacts().await;
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(crate::contacts::Batch).mount(fake.server()).await;
+    let process = remote::process(&fake).await;
+    let (app, _) = remote::app(&process, App::Contacts).await;
+    let bytes = crate::contacts::vcf_of(25).into_bytes();
+    let files = vec![ImportFile { name: "lab.vcf".into(), length: bytes.len() as u64, unreadable: None }];
+    let (read, _) = app.contacts_with(ContactsRequest::ImportRead { files, hint: None }, bytes).await.expect("answered");
+    let ContactsAnswer::ImportAsk { session, accounts, .. } = read else { panic!("asked") };
+    let account = accounts[0].user_id.clone();
+    let first = app.contacts(ContactsRequest::ImportRun { session, account: account.clone() }).await.expect("answered");
+    assert!(matches!(first, ContactsAnswer::ImportProgress { done: 10, of: 25, .. }), "{first:?}");
+    let before = settled_count(&fake).await;
+    let stopped = app.contacts(ContactsRequest::ImportStop { session, account }).await.expect("answered");
+    let ContactsAnswer::ImportEnded { said, undo, .. } = stopped else { panic!("ended") };
+    assert_eq!((said.as_str(), undo), ("10 contacts imported; stopped at your request", true));
+    assert_eq!(settled_count(&fake).await, before, "stopping asks Proton nothing");
+    process.quit();
+}
+
+/// Looking for duplicates, a set's merge asked about, the pictures of the rows, the groups to choose from, the QR code of
+/// a card and a pasted text's form ask Proton nothing; the merge asks what a merge asks (`THREE_MERGED`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_apps_duplicates_and_merge_ask_proton_what_a_merge_asks() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    use cera_wire::views::{ListOrder, NameStyle, Rows, View};
+    let fake = crate::contacts::duplicate_contacts().await;
+    let (core, account) = fake.sign_in().await;
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    let process = remote::process(&fake).await;
+    let (app, _) = remote::app(&process, App::Contacts).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = app.open(list).await.expect("open");
+    let rows = remote::until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() > 1)).await;
+    let Rows::Contacts(rows) = rows else { panic!("the list") };
+    assert_eq!(rows[0].kind, "duplicates", "the banner is the list's first row: {rows:?}");
+    assert_eq!(rows[0].title, "Possible duplicates: two or more contacts may be one person");
+    let before = settled_count(&fake).await;
+
+    let ContactsAnswer::Duplicates { sets, empty, .. } = app.contacts(ContactsRequest::Duplicates).await.expect("answered") else { panic!("duplicates") };
+    assert!(empty.is_none());
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    assert_eq!(sets[0].keys.len(), 3);
+    assert_eq!((sets[0].name.as_str(), sets[0].whose.as_deref()), ("Anna Berg", None));
+    let asked = app.contacts(ContactsRequest::Merge { sets: vec![sets[0].keys.clone()], asked: false, style: NameStyle::FirstLast }).await.expect("answered");
+    let ContactsAnswer::Ask { question } = asked else { panic!("asked first: {asked:?}") };
+    assert_eq!(question.title, "Merge 3 Contacts?");
+    let contact = sets[0].keys[0].clone();
+    for request in [
+        ContactsRequest::Pictures { keys: sets[0].keys.clone() },
+        ContactsRequest::Groups { keys: vec![contact.clone()], style: NameStyle::FirstLast },
+        ContactsRequest::Share { key: contact.clone() },
+        ContactsRequest::Paste { text: "Cera test: Eve eve@example.com".into(), form: Default::default() },
+        ContactsRequest::NewFrom { name: "Cera test: Eve".into(), address: "eve@example.com".into(), pasted: None, account: None },
+        ContactsRequest::ExportName { keys: vec![contact.clone()] },
+    ] {
+        app.contacts(request).await.expect("answered");
+    }
+    assert_eq!(settled_count(&fake).await, before, "looking for duplicates and the sheets that read the stores ask Proton nothing");
+
+    let merged = app.contacts(ContactsRequest::Merge { sets: vec![sets[0].keys.clone()], asked: true, style: NameStyle::FirstLast }).await.expect("answered");
+    let ContactsAnswer::Done { said, key, .. } = merged else { panic!("merged: {merged:?}") };
+    assert_eq!(said, "Merged into “Anna Berg”");
+    assert_eq!(key.as_deref(), Some(sets[0].keys[0].as_str()));
+    within("three duplicates merged over the wire", &THREE_MERGED, settled_count(&fake).await - before, 0);
     process.quit();
 }

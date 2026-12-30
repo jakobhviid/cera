@@ -824,6 +824,7 @@ dependencies = [
  "percent-encoding",
  "proton-crypto-subtle",
  "psl",
+ "qrcode",
  "quick-xml",
  "quickpick",
  "regex",

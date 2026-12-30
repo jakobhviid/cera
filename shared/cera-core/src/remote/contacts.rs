@@ -56,6 +56,57 @@ impl Data {
         self.book.get(key)
     }
 
+    /// Every account's sets of duplicates (`contacts::duplicates`), the account's label with two accounts or more: from
+    /// what the stores hold, no request.
+    pub(super) fn duplicate_sets(&self) -> Vec<cera_wire::messages::DuplicateSet> {
+        let several = self.held.len() > 1;
+        let mut found = Vec::new();
+        for held in &self.held {
+            for set in crate::contacts::duplicates(&held.rows) {
+                let named: Vec<(u64, String)> = set.iter().map(|id| (*id, crate::contacts::words::name_of(&held.rows, *id))).collect();
+                found.push(cera_wire::messages::DuplicateSet {
+                    keys: set.iter().map(|id| format!("{}/{id}", held.user_id)).collect(),
+                    name: named.first().map(|(_, name)| name.clone()).unwrap_or_default(),
+                    others: crate::contacts::words::others_line(&named),
+                    whose: several.then(|| held.label.clone()),
+                });
+            }
+        }
+        found
+    }
+
+    /// A contact's name by its key, its first address where it has none: as a set of duplicates names it.
+    pub(super) fn name_of(&self, key: &str) -> String {
+        let Some((user, id)) = key.rsplit_once('/') else { return String::new() };
+        let Ok(id) = id.parse::<u64>() else { return String::new() };
+        self.held.iter().find(|held| held.user_id == user).map(|held| crate::contacts::words::name_of(&held.rows, id)).unwrap_or_default()
+    }
+
+    /// How many sets of duplicates there are, for the list's banner.
+    fn duplicate_count(&self) -> usize {
+        self.held.iter().map(|held| crate::contacts::duplicates(&held.rows).len()).sum()
+    }
+
+    /// Whether the account `user_id`'s plan has contact groups and it has one, and the name of the group `place` (its
+    /// key) where `place` is a group of that plan.
+    pub(super) fn grouping(&self, user_id: &str) -> bool {
+        self.held.iter().any(|held| held.user_id == user_id && held.paid && !held.groups.is_empty())
+    }
+
+    /// An open account's plan has groups, so one can be made.
+    pub(super) fn can_make_groups(&self) -> bool {
+        self.held.iter().any(|held| held.paid)
+    }
+
+    /// The name of the group the list shows at `place`, where its account's plan allows changing it.
+    pub(super) fn group_named(&self, place: &str) -> Option<String> {
+        let rest = place.strip_prefix("group:")?;
+        self.held.iter().filter(|held| held.paid).find_map(|held| {
+            let id = rest.strip_prefix(held.user_id.as_str())?.strip_prefix('/')?;
+            held.groups.iter().find(|group| group.id == id).map(|group| group.name.clone())
+        })
+    }
+
     fn accounts(&self) -> Vec<sidebar::Account<'_>> {
         self.held.iter().map(|held| sidebar::Account { user_id: &held.user_id, label: &held.label, paid: held.paid, groups: &held.groups }).collect()
     }
@@ -217,6 +268,22 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
         None => !in_group,
     };
     let mut rows = Vec::new();
+    // The banner atop All Contacts, read from the stores (GNOME's "Possible duplicates").
+    let sets = data.duplicate_count();
+    if sets > 0 && !in_group && find.trim().is_empty() {
+        rows.push(ContactRow {
+            key: "duplicates".into(),
+            kind: "duplicates".into(),
+            account: String::new(),
+            id: 0,
+            heading: String::new(),
+            title: crate::contacts::words::banner(sets),
+            detail: None,
+            whose: None,
+            spoken: crate::contacts::words::banner(sets),
+            initials: None,
+        });
+    }
     for section in data.book.sections(order, find, keep) {
         for entry in section.entries {
             let title = entry.title(style);
@@ -232,10 +299,12 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
                 detail,
                 whose: entry.whose.clone(),
                 spoken,
+                initials: Some(crate::initials::initials(&crate::initials::avatar_name(&entry.title(Style::FirstLast)))),
             });
         }
     }
-    if rows.is_empty() {
+    if !rows.iter().any(|row| row.kind == "contact") {
+        rows.clear();
         let (title, words) = sidebar::empty_words(!find.trim().is_empty(), in_group);
         rows.push(ContactRow {
             key: "note".into(),
@@ -247,6 +316,7 @@ fn list_rows(data: &Data, place: &str, find: &str, order: ListOrder, style: Name
             detail: Some(words.into()),
             whose: None,
             spoken: format!("{title}. {words}"),
+            initials: None,
         });
     }
     rows

@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsRequest, Drawn, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
@@ -123,6 +123,7 @@ pub struct ContactRow {
     pub detail: Option<String>,
     pub whose: Option<String>,
     pub spoken: String,
+    pub initials: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -218,6 +219,75 @@ pub enum ContactsRequest {
     SaveGroup { group: Option<String>, account: Option<String>, name: String, color: String },
     DeleteGroup { group: String, asked: bool },
     Undo { anyway: bool },
+    NewFrom { name: String, address: String, pasted: Option<String>, account: Option<String> },
+    Paste { text: String, form: ContactForm },
+    Pictures { keys: Vec<String> },
+    Groups { keys: Vec<String>, style: NameStyle },
+    AddToGroup { keys: Vec<String>, group: String },
+    Duplicates,
+    Merge { sets: Vec<Vec<String>>, asked: bool, style: NameStyle },
+    Share { key: String },
+    Encryption { key: String, address: String, change: EncryptionAsk },
+    ExportName { keys: Vec<String> },
+    Export { keys: Vec<String>, file: String },
+    ImportRead { files: Vec<ImportFile>, hint: Option<String> },
+    ImportRun { session: u64, account: String },
+    ImportStop { session: u64, account: String },
+    ImportCancel { session: u64 },
+}
+
+#[uniffi::remote(Record)]
+pub struct ImportFile {
+    pub name: String,
+    pub length: u64,
+    pub unreadable: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum EncryptionAsk {
+    PinKey,
+    RemoveKey { fingerprint: String },
+    Encrypt { on: bool },
+    Sign { on: bool },
+    Scheme { mime: bool },
+}
+
+#[uniffi::remote(Record)]
+pub struct Note {
+    pub title: String,
+    pub words: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct KeyedPicture {
+    pub key: String,
+    pub picture: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct GroupChoice {
+    pub key: String,
+    pub name: String,
+    pub colour: String,
+    pub members: u64,
+}
+
+#[uniffi::remote(Record)]
+pub struct DuplicateSet {
+    pub keys: Vec<String>,
+    pub name: String,
+    pub others: String,
+    pub whose: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ContactsFacts {
+    pub selection: Vec<String>,
+    pub place: String,
+    pub sidebar: bool,
+    pub editing: bool,
+    pub order: ListOrder,
+    pub style: NameStyle,
 }
 
 #[uniffi::remote(Enum)]
@@ -228,6 +298,17 @@ pub enum ContactsAnswer {
     Unchanged,
     Ask { question: Question },
     Refused { words: String, retry: bool },
+    Pasted { form: ContactForm },
+    Pictures { found: Vec<KeyedPicture> },
+    Groups { title: String, words: String, groups: Vec<GroupChoice> },
+    Duplicates { title: String, words: String, sets: Vec<DuplicateSet>, empty: Option<Note> },
+    Shared { name: String, label: String, caption: String, side: u32, dark: Vec<bool>, note: Option<Note> },
+    ExportName { name: String, count: u64 },
+    Exported { count: u64, said: Option<String>, told: Option<Note> },
+    ImportAsk { session: u64, question: Question, accounts: Vec<ContactsAccount> },
+    ImportNothing { note: Note },
+    ImportProgress { done: u64, of: u64, words: String },
+    ImportEnded { said: String, key: Option<String>, undo: bool, offer: Option<Question>, told: Option<Note>, retry: bool },
 }
 
 #[uniffi::remote(Record)]
@@ -786,6 +867,17 @@ impl AppClient {
         }
     }
 
+    /// [`AppClient::contacts`] with a file: `tail` is the request's file (the files of an import one after another, a
+    /// key), and the answer's file (an export's text) comes with it.
+    pub async fn contacts_file(&self, request: ContactsRequest, tail: Vec<u8>) -> ContactsFiled {
+        let lost = || ContactsFiled { answer: ContactsAnswer::Refused { words: words::LOST.to_owned(), retry: true }, file: Vec::new() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.contacts_with(request, tail).await }).await {
+            Ok(Ok((answer, file))) => ContactsFiled { answer, file },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
     /// Changes one setting (the Settings window), and gives the core's answer; never sent again. Proton's refusal comes
     /// as [`Answer::Refused`], the setting as it was.
     pub async fn change(&self, change: SettingChange) -> Answer {
@@ -999,6 +1091,13 @@ enum Asked {
     Go(GoTo),
 }
 
+/// The core's answer to a request that carried a file, and the file it brought (an export's text; none otherwise).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactsFiled {
+    pub answer: ContactsAnswer,
+    pub file: Vec<u8>,
+}
+
 /// Go To's card: the text typed, sent as it changes; Enter, Escape and closing, sent in the order they came. The rows,
 /// their order and what Enter does are the core's (`cera_core::remote`, Go To).
 #[derive(uniffi::Object)]
@@ -1014,6 +1113,12 @@ impl GoToCard {
     pub fn open(&self, here: String, text: String) {
         locked(&self.typed).clone_from(&text);
         let _ = self.asks.send(Asked::Go(GoTo::Open { here, text }));
+    }
+
+    /// [`GoToCard::open`] over the Contacts window, with what it shows and has selected, for the commands that act on it.
+    pub fn open_contacts(&self, text: String, facts: ContactsFacts) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::OpenContacts { text, facts }));
     }
 
     /// The text in the field now.

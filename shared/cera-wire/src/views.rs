@@ -461,7 +461,8 @@ impl Keyed for SidebarRow {
 pub struct ContactRow {
     /// `<account>/<id>`: the key a [`View::Card`] is opened with, and a command names the contact by.
     pub key: String,
-    /// `contact`, or `note` where the list has none to show: `title` then holds the words ("No Contacts").
+    /// `contact`; `note` where the list has none to show (`title` then holds the words, "No Contacts"); or `duplicates`
+    /// first in All Contacts when there are sets of duplicates (`title` holds the banner's words).
     pub kind: String,
     pub account: String,
     pub id: u64,
@@ -475,6 +476,8 @@ pub struct ContactRow {
     pub whose: Option<String>,
     /// What a screen reader says for it.
     pub spoken: String,
+    /// The initials the avatar shows where the contact has no picture (the core's rule, as the card's head).
+    pub initials: Option<String>,
 }
 
 impl Keyed for ContactRow {
