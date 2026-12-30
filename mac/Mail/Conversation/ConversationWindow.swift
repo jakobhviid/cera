@@ -34,7 +34,7 @@ struct ConversationToolbar: ToolbarContent {
         }
         guard let command = item.command else { return }
         if ConversationModel.answers.contains(command) {
-            if let newest = viewer.newest { viewer.answer(command, to: newest) }
+            if let target = viewer.replyTarget { viewer.answer(command, to: target) }
         } else if item.served {
             viewer.run(command, onRow: viewer.key)
         }

@@ -180,7 +180,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Paste as quotation; without formatting | none; none (Ctrl+V pastes text alone) | ⇧⌘V; ⌥⇧⌘V | Mail; on GNOME GTK's text view never pastes another app's formatting, so every paste is without it | Mac verified |
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's; the "…" menu's Rich Text and Plain Text show it | verified (GNOME on the VM, 2026-12-27) |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
-| Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27) |
+| Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none (its button beside the fields; Return or a double click on a draft's row) | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27); Mac button verified (test VM 2, 2026-12-30) |
 | Discard Draft (the footer's trash button too; it never asks) | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
 | In a recipient field: take the highlighted suggestion; make a token of an address typed | Return (a click too); a comma or a semicolon after an address | Return | Go To's rules (DESIGN.md, "What Go To is for, and its rules"); Mail, Geary | GNOME verified (VM, 2026-12-27) |
 | In a recipient field: move in the suggestions; close them | Up, Down, Page Up, Page Down; Escape (then the composer's Escape) | ↑, ↓; Escape | Go To's rules | GNOME verified (VM, 2026-12-27: Up, Down, Escape) |
@@ -189,7 +189,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | A token's menu (Edit, Copy Address, Move to To, Cc or Bcc, Remove) | Menu, Shift+F10, a secondary click | a secondary click | GNOME HIG's context menu keys | GNOME verified (VM, 2026-12-27: a secondary click; Move to Bcc) |
 | A person's token: open the person popover (the card and the person's actions; DESIGN.md, "Moving between the windows", 1) | Return, Space (a click too) | Return, Space | as a name's button in a message's head | GNOME verified (VM, 2026-12-29: Return and a click; a drag still moves the token) |
 | Close (the draft is kept) | Ctrl+W, Escape (after an open popover, then the format bar) | ⌘W | Geary; HIG; the review's Escape order (DESIGN.md, "The composer") | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30, ⌘W) |
-| Leave an inline reply | Escape (after the format bar) | Escape | the focus goes to the conversation, draft kept | GNOME verified (VM, 2026-12-27) |
+| Leave an inline reply | Escape (after the format bar) | Escape | the focus goes to the conversation, draft kept | GNOME verified (VM, 2026-12-27); Mac verified (test VM 2, 2026-12-30) |
 | Emoji | Ctrl+. | ⌃⌘Space | GTK; macOS | Mac verified |
 
 ### Calendar
@@ -307,7 +307,7 @@ Plasma's sources, and Apple's pages; links at the end.
 
 | Clash found | Resolution |
 |---|---|
-| ⌘K adds a link in any Mac text view (Apple's system list) | On the Mac ⌘K adds a link in a rich text body and stays Go To in plain fields (search, To, Subject) and from the menu. On GNOME Ctrl+K is Go To everywhere, the body too (maintainer, 2026-12-30: "ctrl+k is so integral to navigation now"), and Add Link… is Ctrl+L |
+| ⌘K adds a link in any Mac text view (Apple's system list) | On the Mac ⌘K adds a link in a rich text body of a window and stays Go To in plain fields (search, To, Subject), in an inline reply's card (its Link… button adds one, 10B2) and from the menu. On GNOME Ctrl+K is Go To everywhere, the body too (maintainer, 2026-12-30: "ctrl+k is so integral to navigation now"), and Add Link… is Ctrl+L |
 | GNOME Mail's Ctrl+B (Label As), Ctrl+U (Read), Ctrl+D (Star), Ctrl+O (Open in Window), Ctrl+Z (Undo), Delete and BackSpace (Move to Trash) against Bold, Underline, Pop Out, Attach, the text's undo and deleting text in an inline reply | The reply's meaning while it has the focus (Geary does the same): the Mail window's actions on those keys are off while the reply holds the focus, and back as the selection allows once it leaves; Escape gives the keys back (built on GNOME, 2026-12-27) |
 | Geary's Ctrl+I (Show Images) is the HIG's Italic | Not bound; the notice's Load button and Go To |
 | Ctrl+L is the HIG's address key and Cera's list filter in Mail | Link… on Ctrl+L as Geary's, in the composer only: a composer window has no list, and an inline reply holds the Mail window's list filter off while it has the focus (the filter is among the keys that are the text's) |

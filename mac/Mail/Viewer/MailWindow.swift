@@ -52,7 +52,9 @@ struct MailWindow: View {
             .navigationSubtitle(mail.head?.words ?? "")
         } detail: {
             Group {
-                if let conversation = mail.conversation {
+                if let draft = mail.paneDraft {
+                    PaneDraftView(draft: draft).id("\(draft.account)/\(draft.id)")
+                } else if let conversation = mail.conversation {
                     ConversationView(model: conversation).id(conversation.key)
                 } else if let none = model.pages["no-message"] {
                     Text(none.title ?? "").font(.title3).foregroundStyle(.secondary)

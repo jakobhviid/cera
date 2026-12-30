@@ -31,6 +31,8 @@ final class MailModel {
     var follow: (key: String, select: Bool)?
     /// The conversation of the one row selected, beside the list (mac/Mail/Conversation/); none for none or several.
     private(set) var conversation: ConversationModel?
+    /// The draft the pane writes in under Drafts: the one message row selected there (docs/design/mac.md, 3.2).
+    private(set) var paneDraft: Composers.PaneDraft?
     /// Opens the row `key`'s conversation in a window of its own: set by the window, which has SwiftUI's openWindow.
     var openViewer: ((String) -> Void)?
 
@@ -65,6 +67,8 @@ final class MailModel {
         selected = []
         selection = nil
         read([])
+        // The cards written in (inline replies, a draft of the pane) are closed, their drafts kept.
+        Composers.shared.closeCards()
     }
 
     /// The list of the sidebar row `key`, its selection empty.
@@ -120,10 +124,26 @@ final class MailModel {
     /// or several selected.
     private func read(_ keys: [String]) {
         let key = keys.count == 1 ? keys[0] : nil
+        // A draft under Drafts is written in the pane, in the card of an inline reply, where it is selected.
+        let draft = key.flatMap(draftRow)
+        paneDraft = draft
+        Composers.shared.pane(on: draft)
+        guard draft == nil else {
+            conversation?.stop()
+            conversation = nil
+            return
+        }
         guard conversation?.key != key else { return }
         conversation?.stop()
         conversation = key.map { ConversationModel(key: $0, viewer: false) }
         conversation?.start()
+    }
+
+    /// The draft a row of Drafts is: a message (Drafts lists single messages), not a conversation.
+    private func draftRow(_ key: String) -> Composers.PaneDraft? {
+        guard places.first(where: { $0.key == place })?.kind == "drafts",
+              let line = messages.first(where: { $0.key == key }), !line.conversation else { return nil }
+        return Composers.PaneDraft(account: line.account, id: line.id)
     }
 
     /// The commands the window does itself on the row selected: its conversation in a window of its own (a draft's in
@@ -132,8 +152,11 @@ final class MailModel {
         switch name {
         case "open-in-window":
             guard let key = keys.first else { return true }
-            if let shown = conversation, shown.key == key, shown.cards.count == 1, let draft = shown.cards.first, draft.draft {
-                Composers.shared.open(.draft(account: draft.account, id: draft.id))
+            if let draft = paneDraft {
+                Composers.shared.openDraft(account: draft.account, id: draft.id)
+            } else if let shown = conversation, shown.key == key, shown.cards.count == 1, let draft = shown.cards.first,
+                      draft.draft {
+                Composers.shared.openDraft(account: draft.account, id: draft.id)
             } else {
                 openViewer?(key)
             }

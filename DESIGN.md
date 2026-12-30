@@ -1512,8 +1512,23 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   saved" with Open and "Draft discarded" with Undo are rows at the Mail window sidebar's foot, the newest Undo on ⌘Z.
   The text is an NSTextView over the core's lines (`mac/Mail/Composer/BodyText.swift`): kept parts refuse edits, list
   markers are the core's, a paste is plain text. It keeps spelling, substitutions, Dictation, Services and Writing
-  Tools (maintainer, 2026-12-26), which run only when asked. Not yet: the inline reply (the same view, hosted by the
-  conversation), Insert, the person popover on tokens, dragging tokens, linking an address as it is typed.
+  Tools (maintainer, 2026-12-26), which run only when asked. Not yet: Insert, the person popover on tokens, dragging
+  tokens, linking an address as it is typed.
+- **On the Mac, the inline reply and a draft in the pane (10B2, 2026-12-30):** the same view, hosted by the conversation
+  (`mac/Mail/Composer/ComposerView.swift`, `InlineReply`). Reply, Reply All and Forward open a card at the newest end
+  of the conversation (the top, the foot when it reads oldest first), its fields folded to one line ("To Anna Berg")
+  with Pop Out beside them (a click on the line unfolds them; Forward starts unfolded, having no one to answer), the
+  text, the format tools and the bottom bar `[trash  Saved]` ... Attach, Password, Expiration, "…", Send with Schedule
+  Send in its menu: the card has no toolbar. The reply's own draft is not also shown as a message (the core tells the
+  draft's id with the state). One reply per conversation: another Reply goes to the one begun, and it stays while
+  another conversation shows. Escape leaves the card with the draft kept; Pop Out hands the open session to a window
+  without opening it again; with Reply in a New Window on (Settings, Mail, Composing) each opens in a window at once.
+  Cmd+K stays Go To's in the card (Add Link is its button there). Closing the card's session in the core (Discard,
+  Send, an account gone) removes the card and never the Mail window. A draft selected in Drafts shows in the pane in
+  the same card after a short rest on the row, so a list scrolled with the arrow keys opens none; a draft being
+  written in a window or as a reply says so, with Show Window (the core's pages `draft-in-window` and
+  `draft-in-reply`). Pop Out and a double click on the row move it to a window; closing that window brings the card
+  back. Not yet: Return on a row, Pop Out on a key, reopening the inline composers after the core restarts.
 
 ## The Calendar window
 

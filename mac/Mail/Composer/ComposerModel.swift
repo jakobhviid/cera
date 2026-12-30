@@ -3,6 +3,10 @@
 // tokens and their words, the schedule's and expiry's choices, the list markers), as `ComposerState` says it whole.
 // The text view holds the live text; each keystroke is only counted by the core, which asks for the document at its
 // save pace (`ComposerListener.wants`), on Send and on closing. Nothing here decides.
+//
+// The model outlives its view: in a window of its own, as the inline reply in its conversation's pane (kept while
+// another conversation shows), or as a draft edited in the pane under Drafts. Pop Out hands the open session from the
+// card to a window, which shows the same model and does not open it again.
 #if CERA_MAIL
 import AppKit
 import CeraClientBridge
@@ -35,15 +39,46 @@ final class ComposerModel {
     var passwordWords = ""
     var passwordAllowed = false
 
+    /// Where it is shown: a window of its own, the inline reply of the conversation `conversation` (its identity,
+    /// `ConversationModel.identity`), or the draft the reading pane shows under Drafts.
+    enum Host: Equatable {
+        case window
+        case inline(conversation: String)
+        case pane
+    }
+
+    private(set) var host: Host = .window
+    /// Counted up to give the text the focus (Reply again, a reply begun).
+    private(set) var focusing = 0
+    /// How tall the text is to be in a card: what it holds, between a few lines and what the pane can spare.
+    private(set) var bodyHeight: CGFloat = 120
+    /// The focus is in the card (its text or a field): its keys act only then, since the list is in the same window.
+    var cardFocused = false
+    /// The fields shown whole (a click on the folded line, a forward's start): the card's, which folds them to one
+    /// line, "To Anna Berg", with Pop Out beside it.
+    var unfolded = false
+
     /// The text view, kept with the model so its text outlives a redraw.
     @ObservationIgnored let text = BodyText()
     /// The window, to close when the core says the composer is gone.
     @ObservationIgnored weak var window: NSWindow?
+    @ObservationIgnored private var opening = false
+    /// Closed before the core had opened it: closes as soon as it has (and whether quietly).
+    @ObservationIgnored private var closeWhenOpen: Bool?
 
-    init(key: ComposerKey) {
+    init(key: ComposerKey, host: Host = .window) {
         self.key = key
+        self.host = host
+        unfolded = key.forward
         text.typed = { [weak self] in self?.typed() }
         text.listsChanged = { [weak self] in self?.markLists() }
+        text.resized = { [weak self] in self?.measure() }
+        if host != .window { text.escaped = { [weak self] in self?.leaveCard() } }
+    }
+
+    private func measure() {
+        let height = min(max(text.contentHeight, 120), 420)
+        if abs(height - bodyHeight) > 0.5 { bodyHeight = height }
     }
 
     private var client: AppClient? { ClientModel.shared.client }
@@ -51,11 +86,13 @@ final class ComposerModel {
     // MARK: Opening and closing
 
     func open() {
-        guard composer == nil, refusal == nil, let client else { return }
+        guard composer == nil, refusal == nil, !opening, !gone, let client else { return }
+        opening = true
         let listener = ComposerHeard(token: key.token)
         let opening = key.opening
         Task {
             let answer = await client.openComposer(how: opening, listener: listener)
+            self.opening = false
             switch answer {
             case .opened(let composer, let state, let lines):
                 self.composer = composer
@@ -63,27 +100,96 @@ final class ComposerModel {
                 self.subject = state.subject
                 self.text.show(lines, plain: state.plain)
                 ClientModel.shared.note("a composer opened")
+                if let quiet = closeWhenOpen {
+                    closeWhenOpen = nil
+                    closed(quiet: quiet)
+                }
             case .refused(let words):
                 refusal = words
+                // A card has no place to say it: the words go to the window's line, and the card goes.
+                if host != .window {
+                    ClientModel.shared.say(words)
+                    Composers.shared.hostedGone(self)
+                }
             default:
                 refusal = "The message could not be opened."
+                if host != .window {
+                    ClientModel.shared.say(refusal ?? "")
+                    Composers.shared.hostedGone(self)
+                }
             }
         }
     }
 
-    /// The window closed (⌘W, its close button): the draft kept, or thrown away when nothing is written.
-    func closed() {
+    /// The window closed (⌘W, its close button), or the card was left (the Mail window closed, another draft chosen):
+    /// the draft kept, or thrown away when nothing is written. `quiet` for a draft of the pane left for another row,
+    /// which is still in Drafts and says nothing at the sidebar's foot.
+    func closed(quiet: Bool = false) {
         defer { Composers.shared.gone(key.token) }
+        if composer == nil, opening {
+            // Not open yet: it closes the moment it is.
+            closeWhenOpen = quiet
+            return
+        }
         guard !gone, let composer, let client else { return }
         gone = true
         let written = written()
-        Task { _ = await client.composer(request: .close(composer: composer, written: written)) }
+        Task { _ = await client.composer(request: .close(composer: composer, written: written, quiet: quiet)) }
     }
 
     private func leave() {
         gone = true
-        window?.close()
+        switch host {
+        // The window found by its reader, or else the one the text view is in.
+        case .window: (window ?? text.window)?.close()
+        case .inline, .pane: Composers.shared.hostedGone(self)
+        }
     }
+
+    // MARK: In a card
+
+    /// Pop Out (⌃D, Open in Window): the open session moves to a window of its own, everything in it kept, and the
+    /// window does not open it again.
+    func popOut() {
+        guard host != .window, !gone else { return }
+        // What was typed since the last save goes with it: the window shows the same text view.
+        saveNow()
+        Composers.shared.popOut(self)
+    }
+
+    /// A model for a window that closed: nothing to open, nothing to say to the core.
+    func retire() { gone = true }
+
+    /// Hands the model to a window (`Composers.popOut`).
+    func movedToWindow() {
+        host = .window
+        unfolded = true
+        text.escaped = nil
+    }
+
+    /// Escape in the card: the draft saved and kept, the focus given back to the conversation below.
+    func leaveCard() {
+        guard host != .window, !gone else { return }
+        saveNow()
+        ClientModel.shared.note("left an inline reply with Escape")
+        guard let window = text.window ?? window else { return }
+        // The focus goes to the list beside the conversation: the keys of Mail's window act again.
+        if let list = Self.list(in: window.contentView), window.makeFirstResponder(list) { return }
+        window.makeFirstResponder(nil)
+    }
+
+    /// The first table in `view`, which is the message list.
+    private static func list(in view: NSView?) -> NSTableView? {
+        guard let view else { return nil }
+        if let table = view as? NSTableView, !(table is NSOutlineView) { return table }
+        for sub in view.subviews {
+            if let found = list(in: sub) { return found }
+        }
+        return nil
+    }
+
+    /// The text takes the focus once it is in a window (Reply begun, Reply again).
+    func focus() { focusing += 1 }
 
     // MARK: What the core says
 
@@ -378,7 +484,7 @@ final class ComposerModel {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         let chosen: ([URL]) -> Void = { [weak self] urls in self?.attach(urls, inline: false) }
-        if let window {
+        if let window = window ?? text.window {
             panel.beginSheetModal(for: window) { response in
                 if response == .OK { chosen(panel.urls) }
             }

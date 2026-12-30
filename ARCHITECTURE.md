@@ -3179,6 +3179,18 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   nothing written or never saved goes at once; Close keeps the draft and says "Draft saved" with Open. A connection's
   end closes its sessions as their windows would. Budget: a minute of typing, a send, its undo and a schedule
   (`a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget`). Flatpak: no change.
+  **The inline reply and a draft in the pane (10B2, protocol 17)** ask Proton what a composer in a window asks, no more:
+  the same session, hosted by a card of the Mail window instead of a window (`ComposerModel.host`: a window, the
+  inline reply of a conversation, the pane under Drafts), so a composer the core says is gone removes the card, not
+  the window. `ComposerState.draft` is the draft's local ID, told once Proton has it (a reply has none before its first
+  save), which the conversation uses not to show the reply's own draft a second time as a message (GNOME's
+  `reply_drafts`). `Close { quiet }` is a draft of the pane left for another row: kept as it was, with no "Draft saved"
+  at the sidebar's foot, since it is still in Drafts (GNOME's `closed_quietly`). Pop Out hands the open session to a
+  window: the same model, which the window does not open again. The pane's pages for a draft another composer is
+  writing (`draft-in-window` with its Show Window, `draft-in-reply`) are the core's words (`reading::DRAFT_IN_WINDOW`),
+  GNOME's too. Whether a reply is inline is the core's `reply_in_window` setting, read from the app's preferences
+  rows, and the newest end the `newest-first` setting's; one reply per conversation and the pane's rest of 350 ms
+  before a draft opens are the app's, as GNOME's window has them.
 - **The Calendar app** (10D; wire protocol 15; `remote::calendar`, `cera_core::calendar_window`, `cera_wire::calendar`).
   Three views. `View::CalendarSidebar`: the calendars under their headings (`calendar_window::sidebar_rows`), each with
   its colour, whether it is shown, its mark (`calendar_mark`, the words GNOME's sidebar says), its spoken line and its

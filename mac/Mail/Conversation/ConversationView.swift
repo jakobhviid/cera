@@ -15,22 +15,36 @@ struct ConversationView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                ForEach(model.listed, id: \.key) { row in
-                    switch row.kind {
-                    case "message": if let card = row.message { MessageCardView(model: model, card: card) }
-                    case "more": MoreUnreadRow(model: model, row: row)
-                    case "loading": ProgressView().frame(maxWidth: .infinity).padding(40)
-                    default: ConversationNote(model: model, row: row)
+            let reply = model.viewer ? nil : Composers.shared.inlineReply(for: model.identity)
+            let top = ClientModel.shared.switchOn("newest-first") ?? true
+            VStack(alignment: .leading, spacing: 10) {
+                // The inline reply is at the newest end: above the messages, or at the foot with the oldest first.
+                if let reply, top { InlineReply(model: reply).id(reply.key.token) }
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(shown(model.listed, hiding: reply), id: \.key) { row in
+                        switch row.kind {
+                        case "message": if let card = row.message { MessageCardView(model: model, card: card) }
+                        case "more": MoreUnreadRow(model: model, row: row)
+                        case "loading": ProgressView().frame(maxWidth: .infinity).padding(40)
+                        default: ConversationNote(model: model, row: row)
+                        }
                     }
                 }
+                if let reply, !top { InlineReply(model: reply).id(reply.key.token) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
         }
         .quickLookPreview(Binding(get: { model.preview }, set: { model.preview = $0 }))
         .onChange(of: active, initial: true) { _, now in front(now == .key) }
         .onDisappear { front(false) }
         .accessibilityLabel(model.head?.title ?? "")
+    }
+
+    /// The rows, without the message that is the inline reply's own draft (the card shows it, not a second message).
+    private func shown(_ rows: [ReadingRow], hiding reply: ComposerModel?) -> [ReadingRow] {
+        guard let draft = reply?.state?.draft else { return rows }
+        return rows.filter { !($0.message?.draft == true && $0.message?.id == draft) }
     }
 
     /// The conversation in the key window is the one in front: new mail in it does not notify.

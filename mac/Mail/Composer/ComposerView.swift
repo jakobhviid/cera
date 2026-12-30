@@ -1,8 +1,9 @@
 // A composer window (docs/design/mac.md, 3.2): From, To, Cc, Bcc and Subject as Mail has them, the text, the files,
 // and at the foot the trash and the draft's state as one group at the far left, apart from the formatting tools
 // (maintainer, 2026-12-30). The toolbar: Send with Schedule Send's choices in its menu, Attach, Password and
-// Expiration. Every word, choice and rule is the core's (ComposerModel); this view draws them. The inline reply in
-// the Mail window's conversation hosts `ComposerView` too.
+// Expiration. Every word, choice and rule is the core's (ComposerModel); this view draws them. `InlineReply` draws the
+// same model as a card (the inline reply of a conversation, a draft written in the pane): its fields folded to one
+// line with Pop Out beside them, and the bottom bar carrying what the toolbar carries in a window.
 #if CERA_MAIL
 import AppKit
 import CeraClientBridge
@@ -42,28 +43,53 @@ struct ComposerView: View {
                 Foot(model: model, state: state)
             }
             .toolbar { Tools(model: model, state: state) }
-            .sheet(isPresented: $model.passwordShown) { PasswordSheet(model: model, state: state) }
-            .sheet(item: $model.picking) { picking in TimeSheet(model: model, picking: picking) }
+            .composerSheets(model, state)
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
 
-    private func wire(_ model: ComposerModel) {
-        model.text.askLink = { [weak model] in
-            guard let model else { return }
-            let alert = NSAlert()
-            alert.messageText = "Add Link"
-            alert.informativeText = "A web address, or an email address."
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-            alert.accessoryView = field
-            alert.addButton(withTitle: "Add Link")
-            alert.addButton(withTitle: "Cancel")
-            alert.window.initialFirstResponder = field
-            if alert.runModal() == .alertFirstButtonReturn { model.link(field.stringValue) }
-        }
-        model.text.dropped = { [weak model] urls, inline in model?.attach(urls, inline: inline) }
+extension View {
+    /// A key that acts only while `live`: a button stays pressable by the pointer either way.
+    @ViewBuilder
+    func keyWhen(_ key: KeyEquivalent, _ modifiers: EventModifiers, live: Bool) -> some View {
+        if live { keyboardShortcut(key, modifiers: modifiers) } else { self }
     }
+
+    /// The password's sheet and the time dialog of a composer, over whichever window shows it.
+    func composerSheets(_ model: ComposerModel, _ state: ComposerState) -> some View {
+        modifier(ComposerSheets(model: model, state: state))
+    }
+}
+
+private struct ComposerSheets: ViewModifier {
+    @Bindable var model: ComposerModel
+    let state: ComposerState
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $model.passwordShown) { PasswordSheet(model: model, state: state) }
+            .sheet(item: $model.picking) { picking in TimeSheet(model: model, picking: picking) }
+    }
+}
+
+/// What the text view calls for: Add Link…'s question, and files dropped on it.
+@MainActor
+private func wire(_ model: ComposerModel) {
+    model.text.askLink = { [weak model] in
+        guard let model else { return }
+        let alert = NSAlert()
+        alert.messageText = "Add Link"
+        alert.informativeText = "A web address, or an email address."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Add Link")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn { model.link(field.stringValue) }
+    }
+    model.text.dropped = { [weak model] urls, inline in model?.attach(urls, inline: inline) }
 }
 
 extension TimePicking: @retroactive Identifiable {
@@ -210,10 +236,15 @@ private struct Files: View {
     private func colour(_ file: ComposerFile) -> Color { file.look == "failed" ? .orange : .secondary }
 }
 
-/// The foot: the trash and the draft's state as one group at the far left, then the formatting tools apart.
+/// The foot: the trash and the draft's state as one group at the far left, then the formatting tools apart; in a card,
+/// the card having no toolbar, Attach, Password, Expiration and the "…" menu, and Send at the end.
 private struct Foot: View {
     let model: ComposerModel
     let state: ComposerState
+    var card = false
+
+    /// In a card the keys act only while the focus is in it: the list is in the same window.
+    private var live: Bool { !card || model.cardFocused }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -226,7 +257,7 @@ private struct Foot: View {
                 .buttonStyle(.borderless)
                 .help("Discard Draft (⌘⌫)")
                 .accessibilityLabel("Discard Draft")
-                .keyboardShortcut(.delete, modifiers: .command)
+                .keyWhen(.delete, .command, live: live)
                 if !state.saved.isEmpty {
                     if state.problem {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -238,20 +269,30 @@ private struct Foot: View {
                 }
             }
             Spacer(minLength: 24)
-            if !state.plain { FormatTools(text: model.text) }
+            if card {
+                AttachButton(model: model, card: true)
+                PasswordButton(model: model, state: state, card: true)
+                ExpirationMenu(model: model, state: state, card: true)
+                MoreMenu(model: model, state: state, card: true)
+                SendButton(model: model, state: state, card: true).padding(.leading, 6)
+            } else if !state.plain {
+                FormatTools(text: model.text)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background {
             // ⌘S saves now (drafts also save as one types); ⇧⌘T Plain Text or Rich.
             Button("Save Now") { model.saveNow() }.keyboardShortcut("s", modifiers: .command).hidden()
+                .disabled(!live)
             // Send: ⌘Return (Mimestream's, Spark's) and ⇧⌘D (Mail's), held while the core says it cannot.
             Button("Send") { model.send() }.keyboardShortcut(.return, modifiers: .command).hidden()
-                .disabled(!state.canSend)
+                .disabled(!state.canSend || !live)
             Button("Send") { model.send() }.keyboardShortcut("d", modifiers: [.command, .shift]).hidden()
-                .disabled(!state.canSend)
+                .disabled(!state.canSend || !live)
             Button("Plain Text or Rich") { model.format(plain: !state.plain) }
                 .keyboardShortcut("t", modifiers: [.command, .shift]).hidden()
+                .disabled(!live)
         }
     }
 }
@@ -259,6 +300,8 @@ private struct Foot: View {
 /// Bold, Italic, Underline, Strikethrough, the lists, Link… and Remove Formatting, on the text view.
 private struct FormatTools: View {
     let text: BodyText
+    /// In a card: ⌘K stays Go To's, as GNOME's Ctrl+K does in an inline reply; Add Link… is the button.
+    var card = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -272,7 +315,7 @@ private struct FormatTools: View {
             tool("decrease.indent", "Outdent (⇧Tab)") { text.deeper(-1) }
             tool("increase.indent", "Indent (Tab)") { text.deeper(1) }
             Divider().frame(height: 16)
-            tool("link", "Add Link… (⌘K)", key: "k", modifiers: .command) { text.askLink?() }
+            tool("link", card ? "Add Link…" : "Add Link… (⌘K)", key: card ? nil : "k", modifiers: .command) { text.askLink?() }
             tool("textformat", "Remove Formatting (⇧⌘Y)", key: "y", modifiers: [.command, .shift]) { text.plainSelection() }
         }
     }
@@ -305,64 +348,131 @@ private struct Tools: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Section("Schedule Send") {
-                    ForEach(state.schedule, id: \.words) { offer in
-                        Button(offer.words) { model.choose(offer) }
-                    }
-                }
-                Section {
-                    ForEach(state.menu.filter { $0.act == "public-key" }, id: \.words) { offer in
-                        Toggle(offer.words, isOn: Binding(get: { offer.checked }, set: { _ in model.choose(offer) }))
-                    }
-                }
-            } label: {
-                Label("Send", systemImage: "paperplane")
-            } primaryAction: {
-                model.send()
-            }
-            .disabled(!state.canSend)
-            .help(state.sendTip)
+            SendButton(model: model, state: state, card: false)
         }
         ToolbarItemGroup(placement: .secondaryAction) {
-            Button {
-                model.chooseFiles()
-            } label: {
-                Label("Attach Files…", systemImage: "paperclip")
+            AttachButton(model: model, card: false)
+            PasswordButton(model: model, state: state, card: false)
+            ExpirationMenu(model: model, state: state, card: false)
+            MoreMenu(model: model, state: state, card: false)
+        }
+    }
+}
+
+/// Send, with Schedule Send's choices and Attach Public Key in its menu.
+private struct SendButton: View {
+    let model: ComposerModel
+    let state: ComposerState
+    let card: Bool
+
+    var body: some View {
+        let menu = Menu {
+            Section("Schedule Send") {
+                ForEach(state.schedule, id: \.words) { offer in
+                    Button(offer.words) { model.choose(offer) }
+                }
             }
-            .help("Attach Files… (⇧⌘A)")
-            .keyboardShortcut("a", modifiers: [.command, .shift])
-            Button {
-                model.openPassword()
-            } label: {
-                Label("Password", systemImage: state.password ? "lock.fill" : "lock")
-            }
-            .help(state.passwordTip)
-            Menu {
-                ForEach(state.expiration, id: \.words) { offer in
-                    if offer.section > 0 { Divider() }
+            Section {
+                ForEach(state.menu.filter { $0.act == "public-key" }, id: \.words) { offer in
                     Toggle(offer.words, isOn: Binding(get: { offer.checked }, set: { _ in model.choose(offer) }))
                 }
-            } label: {
-                Label(state.expiryButton ?? "Expiration", systemImage: "hourglass")
             }
-            .help(state.expiryButton ?? "Expiration")
-            Menu {
-                ForEach(Array(groups(state.menu).enumerated()), id: \.offset) { at, offers in
-                    if at > 0 { Divider() }
-                    ForEach(offers, id: \.words) { offer in
-                        if offer.act == "format" || offer.act == "public-key" {
-                            Toggle(offer.words, isOn: Binding(get: { offer.checked }, set: { _ in model.choose(offer) }))
-                        } else {
-                            Button(offer.words, role: offer.act == "delete-draft" ? .destructive : nil) {
-                                model.choose(offer)
-                            }
+        } label: {
+            Label("Send", systemImage: "paperplane")
+        } primaryAction: {
+            model.send()
+        }
+        .disabled(!state.canSend)
+        .help(state.sendTip)
+        if card { menu.menuStyle(.button).fixedSize() } else { menu }
+    }
+}
+
+/// Attach Files… (⇧⌘A).
+private struct AttachButton: View {
+    let model: ComposerModel
+    let card: Bool
+
+    var body: some View {
+        let button = Button {
+            model.chooseFiles()
+        } label: {
+            Label("Attach Files…", systemImage: "paperclip")
+        }
+        .help("Attach Files… (⇧⌘A)")
+        .keyWhen("a", [.command, .shift], live: !card || model.cardFocused)
+        if card { button.buttonStyle(.borderless).labelStyle(.iconOnly) } else { button }
+    }
+}
+
+/// Password: its sheet, the lock filled while one is set.
+private struct PasswordButton: View {
+    let model: ComposerModel
+    let state: ComposerState
+    let card: Bool
+
+    var body: some View {
+        let button = Button {
+            model.openPassword()
+        } label: {
+            Label("Password", systemImage: state.password ? "lock.fill" : "lock")
+        }
+        .help(state.passwordTip)
+        if card { button.buttonStyle(.borderless).labelStyle(.iconOnly) } else { button }
+    }
+}
+
+/// Expiration's choices, the one in force marked; its button says it while one is set.
+private struct ExpirationMenu: View {
+    let model: ComposerModel
+    let state: ComposerState
+    let card: Bool
+
+    var body: some View {
+        let menu = Menu {
+            ForEach(state.expiration, id: \.words) { offer in
+                if offer.section > 0 { Divider() }
+                Toggle(offer.words, isOn: Binding(get: { offer.checked }, set: { _ in model.choose(offer) }))
+            }
+        } label: {
+            Label(state.expiryButton ?? "Expiration", systemImage: "hourglass")
+        }
+        .help(state.expiryButton ?? "Expiration")
+        if card {
+            menu.menuStyle(.borderlessButton).menuIndicator(.hidden).labelStyle(.iconOnly).fixedSize()
+        } else {
+            menu
+        }
+    }
+}
+
+/// The composer's own menu, the core's offers in its groups.
+private struct MoreMenu: View {
+    let model: ComposerModel
+    let state: ComposerState
+    let card: Bool
+
+    var body: some View {
+        let menu = Menu {
+            ForEach(Array(groups(state.menu).enumerated()), id: \.offset) { at, offers in
+                if at > 0 { Divider() }
+                ForEach(offers, id: \.words) { offer in
+                    if offer.act == "format" || offer.act == "public-key" {
+                        Toggle(offer.words, isOn: Binding(get: { offer.checked }, set: { _ in model.choose(offer) }))
+                    } else {
+                        Button(offer.words, role: offer.act == "delete-draft" ? .destructive : nil) {
+                            model.choose(offer)
                         }
                     }
                 }
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
             }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+        }
+        if card {
+            menu.menuStyle(.borderlessButton).menuIndicator(.hidden).labelStyle(.iconOnly).fixedSize()
+        } else {
+            menu
         }
     }
 
@@ -434,18 +544,180 @@ private struct TimeSheet: View {
     private var seconds: UInt64 { UInt64(max(0, chosen.timeIntervalSince1970)) }
 }
 
-/// The NSWindow a view is in, for the model to close it when the core says the composer is gone.
+// MARK: In a card
+
+/// A composer as a card in the Mail window: the inline reply at the newest end of its conversation, or the draft the
+/// pane writes under Drafts. The fields fold to one line ("To Anna Berg") with Pop Out beside them; the bar at the foot
+/// holds what a window's toolbar holds. Escape leaves it (the draft kept); Pop Out moves it to a window.
+struct InlineReply: View {
+    @Bindable var model: ComposerModel
+
+    var body: some View {
+        Group {
+            if let state = model.state {
+                card(state)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 90)
+            }
+        }
+        .background(FocusWatcher { model.cardFocused = $0 })
+    }
+
+    private func card(_ state: ComposerState) -> some View {
+        VStack(spacing: 0) {
+            CardHead(model: model, state: state)
+            Divider()
+            if let line = state.expiryLine { InfoLine(symbol: "hourglass", words: line) }
+            if let line = state.passwordLine { InfoLine(symbol: "lock.fill", words: line) }
+            BodyTextView(text: model.text)
+                .frame(height: model.bodyHeight)
+                .onAppear { wire(model) }
+            if !state.files.isEmpty { Files(model: model, files: state.files) }
+            if !state.plain {
+                HStack {
+                    FormatTools(text: model.text, card: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+            }
+            Divider()
+            Foot(model: model, state: state, card: true)
+        }
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+        .composerSheets(model, state)
+        .onExitCommand { model.leaveCard() }
+        .onChange(of: model.focusing, initial: true) { _, now in
+            // A reply begun or asked for again takes the focus; a draft shown in the pane never does.
+            guard now > 0 else { return }
+            DispatchQueue.main.async { model.text.window?.makeFirstResponder(model.text) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reply")
+    }
+}
+
+/// The card's fields: folded to one line while the person has not opened them, then the whole header.
+private struct CardHead: View {
+    @Bindable var model: ComposerModel
+    let state: ComposerState
+
+    var body: some View {
+        if model.unfolded {
+            Head(model: model, state: state)
+                .overlay(alignment: .topTrailing) { PopOut(model: model).padding(8) }
+        } else {
+            HStack(spacing: 8) {
+                Button {
+                    model.unfolded = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("To").foregroundStyle(.secondary)
+                        Text(people).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("To \(people)")
+                .accessibilityHint("Shows the fields")
+                PopOut(model: model)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private var people: String { model.tokens(.to).map(\.title).joined(separator: ", ") }
+}
+
+private struct PopOut: View {
+    let model: ComposerModel
+
+    var body: some View {
+        Button {
+            model.popOut()
+        } label: {
+            Image(systemName: "arrow.up.forward.square")
+        }
+        .buttonStyle(.borderless)
+        .help("Pop Out")
+        .accessibilityLabel("Pop Out")
+    }
+}
+
+/// Tells whether the focus is in the card: the text or a field of it is the window's first responder. The list is in
+/// the same window, and the card's keys (Discard, Send, Attach, Save) must not act while it is the list's turn.
+private struct FocusWatcher: NSViewRepresentable {
+    let changed: (Bool) -> Void
+
+    func makeNSView(context: Context) -> WatchingView {
+        let view = WatchingView()
+        view.changed = changed
+        return view
+    }
+
+    func updateNSView(_ view: WatchingView, context: Context) { view.changed = changed }
+
+    final class WatchingView: NSView {
+        var changed: ((Bool) -> Void)?
+        private var last = false
+        nonisolated(unsafe) private var token: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            if let token { NotificationCenter.default.removeObserver(token) }
+            token = nil
+            guard let window else { return }
+            token = NotificationCenter.default.addObserver(
+                forName: NSWindow.didUpdateNotification, object: window, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
+        }
+
+        deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+
+        private func check() {
+            guard let window, window.isKeyWindow else { return set(false) }
+            var responder = window.firstResponder
+            // A field being edited is the window's field editor, which answers for its field.
+            if let editor = responder as? NSText, let field = editor.delegate as? NSView { responder = field }
+            guard let view = responder as? NSView else { return set(false) }
+            let mine = convert(bounds, to: nil)
+            let theirs = view.convert(view.bounds, to: nil)
+            set(mine.contains(CGPoint(x: theirs.midX, y: theirs.midY)))
+        }
+
+        private func set(_ now: Bool) {
+            guard now != last else { return }
+            last = now
+            changed?(now)
+        }
+    }
+}
+
+/// The NSWindow a view is in, for the model to close it when the core says the composer is gone: told when the view
+/// is put in its window, which SwiftUI does after it makes the view.
 private struct WindowReader: NSViewRepresentable {
     let found: (NSWindow?) -> Void
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { [weak view] in found(view?.window) }
+        let view = Reading()
+        view.found = found
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
+        (view as? Reading)?.found = found
         if view.window != nil { found(view.window) }
+    }
+
+    private final class Reading: NSView {
+        var found: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found?(window)
+        }
     }
 }
 #endif

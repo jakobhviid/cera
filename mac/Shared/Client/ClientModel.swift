@@ -119,6 +119,14 @@ final class ClientModel {
         }
     }
 
+    /// A switch of Cera's own settings as the core says it now (`reply-in-window`, `newest-first`), by its name; `none`
+    /// before the core has said.
+    func switchOn(_ setting: String) -> Bool? {
+        guard let row = preferences.first(where: { $0.setting == setting }),
+              case .switch(let on, _)? = row.slots.first?.control else { return nil }
+        return on
+    }
+
     /// Style (Follow System, Light, Dark) as the core's Preferences say it; the Mac's way of showing each.
     private func applyStyle() {
         guard let row = preferences.first(where: { $0.setting == "style" }),

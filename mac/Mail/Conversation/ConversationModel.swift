@@ -47,7 +47,21 @@ final class ConversationModel {
         self.viewer = viewer
     }
 
+    /// The conversation or message it is, whatever place it is read in (`<account>/c<id>`): what its inline reply is
+    /// kept by, so the reply is there when the same conversation is opened again from another place.
+    var identity: String {
+        let parts = key.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, let last = parts.last else { return key }
+        return parts.dropLast(2).joined(separator: "/") + "/" + last
+    }
+
     var cards: [MessageCard] { rows.compactMap(\.message) }
+    /// The message a reply answers: the newest that is not a draft (a reply is never to a draft, GNOME's rule), in
+    /// the order the core read the conversation in.
+    var replyTarget: MessageCard? {
+        let newestFirst = ClientModel.shared.switchOn("newest-first") ?? true
+        return (newestFirst ? cards : cards.reversed()).first(where: { !$0.draft })
+    }
     /// The newest message, as the core marks it: what Show Headers on the list's row reads.
     var newest: MessageCard? { cards.first(where: \.newest) }
     /// What an agent's `get_state` reads of it: its subject and how many messages, open and unread.
@@ -219,7 +233,7 @@ final class ConversationModel {
         guard Self.answers.contains(command), !card.draft, command != "reply-all" || card.replyAllOff == nil else {
             return false
         }
-        Composers.shared.open(.reply(account: card.account, id: card.id, how: command))
+        Composers.shared.reply(command, account: card.account, id: card.id, in: self)
         return true
     }
 
@@ -228,8 +242,10 @@ final class ConversationModel {
 
     /// Whether the conversation's newest message takes `command` (one of [`answers`]).
     func answers(_ command: String) -> Bool {
-        guard let newest, !newest.draft else { return false }
-        return command != "reply-all" || newest.replyAllOff == nil
+        // One reply per conversation: Reply again goes to the one begun.
+        if !viewer, Composers.shared.inlineReply(for: identity) != nil { return true }
+        guard let target = replyTarget else { return false }
+        return command != "reply-all" || target.replyAllOff == nil
     }
 
     /// The core's command on the message of `card` alone, by its key.

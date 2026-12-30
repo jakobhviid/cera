@@ -62,6 +62,10 @@ final class BodyText: NSTextView {
     var askLink: (@MainActor () -> Void)?
     /// Files or a picture dropped or pasted.
     var dropped: (@MainActor ([URL], Bool) -> Void)?
+    /// Escape, where the text is in a card (the inline reply leaves it); in a window it does what it does.
+    var escaped: (@MainActor () -> Void)?
+    /// The text's height or its width changed: an inline card measures how tall to be.
+    var resized: (@MainActor () -> Void)?
 
     static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
     static let indent: CGFloat = 26
@@ -107,6 +111,7 @@ final class BodyText: NSTextView {
         undoManager?.removeAllActions()
         typingAttributes = Self.attributes(.paragraph)
         setSelectedRange(NSRange(location: 0, length: 0))
+        resized?()
     }
 
     private func separator(after line: TextLine, in text: NSAttributedString) -> [NSAttributedString.Key: Any] {
@@ -349,6 +354,7 @@ final class BodyText: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
+        resized?()
         typed?()
         if hasItems { listsChanged?() }
     }
@@ -382,12 +388,30 @@ final class BodyText: NSTextView {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch (event.keyCode, flags) {
+        case (53, []) where escaped != nil: escaped?()  // Escape: an inline reply leaves its card
         case (36, .shift): insertLineBreak(nil)  // ⇧Return: a line break within the paragraph
         case (48, []) where currentShape.kind == "item": deeper(1)  // Tab in an item
         case (48, .shift) where currentShape.kind == "item": deeper(-1)
         case (36, []) where currentShape.kind == "item" && currentLineIsEmpty: endList(at: selectedRange().location)
         default: super.keyDown(with: event)
         }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if let escaped { escaped() } else { super.cancelOperation(sender) }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let before = frame.width
+        super.setFrameSize(newSize)
+        if before != newSize.width { DispatchQueue.main.async { [weak self] in self?.resized?() } }
+    }
+
+    /// How tall the text is as laid out now, with its insets.
+    var contentHeight: CGFloat {
+        guard let layoutManager, let textContainer else { return 0 }
+        layoutManager.ensureLayout(for: textContainer)
+        return ceil(layoutManager.usedRect(for: textContainer).height + textContainerInset.height * 2)
     }
 
     override func insertTab(_ sender: Any?) {
