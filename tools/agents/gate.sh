@@ -13,8 +13,8 @@ DIR=.; HELD=
 for a in "$@"; do case $a in --held) HELD=1 ;; *) DIR=$a ;; esac; done
 W=$(cd "$DIR" && git rev-parse --show-toplevel) || exit 1
 # Two gate slots, each its own toolbox (the task limit is per container), so two gates run at once and never share a
-# toolbox with an agent's own builds, which run in `cera`: slot 1 is the toolbox `cera-2` under gate-2.lock, slot 2
-# `cera-3` under gate-3.lock, both clones of `cera` (`podman container commit cera <image>`, `toolbox create -i <image>
+# toolbox with an agent's own builds, which run in `cera`: slot 1 is the toolbox `cera-2` under gate-slot-2.lock, slot 2
+# `cera-3` under gate-slot-3.lock, both clones of `cera` (`podman container commit cera <image>`, `toolbox create -i <image>
 # cera-2`, the same for cera-3). Without the clones the gate runs in `cera` under gate.lock.
 # Each clone's task limit is raised from podman's 2048 (`podman update --pids-limit 8192 cera-2`, the same for cera-3,
 # 2026-12-30): the SDK's runtimes start blocking threads for SQLite, and the core tests reached 2048 on a 14-core
@@ -27,7 +27,11 @@ for b in cera-2 cera-3; do toolbox list --containers 2>/dev/null | grep -qw "$b"
 [ ${#BOXES[@]} -gt 0 ] || BOXES=(cera)
 SLOTS=${#BOXES[@]}
 slot_box() { echo "${BOXES[$(($1 - 1))]}"; }
-slot_lock() { local b; b=$(slot_box "$1"); [ "$b" = cera ] && echo "${CERA_GATE_LOCK:-$DIRL/gate.lock}" || echo "$DIRL/gate-${b#cera-}.lock"; }
+slot_lock() { local b; b=$(slot_box "$1"); [ "$b" = cera ] && echo "${CERA_GATE_LOCK:-$DIRL/gate.lock}" || echo "$DIRL/gate-slot-${b#cera-}.lock"; }
+# What toolbox starts never inherits a lock: on 2026-12-30 toolbox's own p11-kit-server, started by a gate's toolbox
+# run, kept fd 9 and so held gate-2.lock for good, and every gate queued on the other slot. The locks are renamed
+# gate-slot-N.lock since, so the old holder no longer matters.
+tb() { toolbox run "$@" 8>&- 9>&-; }
 TB=cera
 if [ -z "$HELD" ]; then
     got=
@@ -45,7 +49,7 @@ echo "GATING $W at $(git rev-parse --short HEAD) on $(git branch --show-current)
 # A clean checkout's tree, once green, is written down: tools/agents/merge.sh gates no tree twice.
 START=$(git rev-parse HEAD); CLEAN=; [ -z "$(git status --porcelain)" ] && CLEAN=1
 NAME=$(basename "$W")
-toolbox run -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
+tb -c "$TB" bash -c 'export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc CC_x86_64_unknown_linux_gnu=cc CXX_x86_64_unknown_linux_gnu=c++ AR_x86_64_unknown_linux_gnu=ar
 set -e
 # The docs that are checked against the code (AGENTS.md, "The docs"): fast, so first.
 python3 tools/parity-count.py --check >/dev/null

@@ -101,15 +101,15 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
 
 - The toolbox `cera` allows 2048 tasks per container and 8 MiB of locked memory per process: the core tests at
   fourteen threads beside other builds ran out of both (EAGAIN, SQLCipher's mlock). Hence six test threads, and one
-  gate per toolbox: `tools/agents/gate.sh` takes whichever of two slots is free, the toolboxes `cera-2` (gate-2.lock)
-  and `cera-3` (gate-3.lock), clones of `cera`, so two gates run at once and never beside an agent's own builds (in
+  gate per toolbox: `tools/agents/gate.sh` takes whichever of two slots is free, the toolboxes `cera-2` (gate-slot-2.lock)
+  and `cera-3` (gate-slot-3.lock), clones of `cera`, so two gates run at once and never beside an agent's own builds (in
   `cera`, where a gate once died of EAGAIN); merges go one at a time under merge.lock. Remake the clones after a package
   is added to `cera` (`podman container commit cera <image>`, `toolbox create -i <image> cera-2`, the same for cera-3).
 - A clean build is about 15 GB and 7 minutes (split debug info and line tables, measured 2026-12-28); a worktree grows
   to 40 to 90 GB over a day of rebuilds. Release a worktree's build once merged; check `df -h /var/home` at each
   heartbeat and clear spare worktrees' builds and `~/scratch` leftovers below 60 GB free. sccache was measured and
   not taken: Proton's SDK and Cera's crates build incrementally, so it saved a minute.
-- The locks (`merge.lock`, `gate.lock`, `gate-2.lock`, `gate-3.lock`) and the merge train's logs
+- The locks (`merge.lock`, `gate.lock`, `gate-slot-2.lock`, `gate-slot-3.lock`) and the merge train's logs
   (`merge-WORKTREE.log`) are in `~/.local/state/cera-agents/` (`CERA_AGENTS_STATE` moves the folder, `CERA_GATE_LOCK`
   the gate's lock alone), never in `~/scratch`, which is wiped now and then; the scripts make the folder.
   Background commands that wait on the gate lock need a long limit (`timeout` up to 7200000 ms); the default 30
