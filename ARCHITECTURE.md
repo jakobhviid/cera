@@ -2934,7 +2934,21 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   (`the_contacts_apps_views_read_the_stores_and_a_card_is_fetched_once`). Menu items the Contacts app serves itself
   (`mac_menus::CONTACTS_IN_THE_MENUS`: New Contact, New Group, Edit Contact, Delete Contacts, the sidebar, the sort
   and the name order) are enabled in its menus but not offered by Go To, which waits for the same commands on a
-  selection (`SERVED`). Flatpak: no change.
+  selection (`SERVED`); 10F2 gives Go To those commands (`go_to_commands`, below). Flatpak: no change.
+  **10F2 (wire protocol 12):** the words of import, export, merge, share, encryption and Add to Group are the core's
+  (`contacts::words`), which GNOME reads unchanged. The rest of the requests are in `remote::contacts_files`
+  (`ContactsRequest`: the paste box, `NewFrom`, `Paste`, `Pictures`, `Groups`, `AddToGroup`, `Duplicates`, `Merge`, `Share`
+  as a QR code in modules the core draws, `Encryption`, `Export`, and the import session: `ImportRead` asks
+  ("Import 3 contacts?"), `ImportRun` makes ten and the core waits 2 s before the next step, `ImportStop` ends a session
+  and `ImportCancel` forgets it). File bytes ride a frame's raw tail, not its JSON head, and only for files up to
+  `LONGEST_IMPORT_FILE` (10 MB; a key `LONGEST_KEY_FILE`, 1 MB), which the apps read from the core, never their own
+  number. The card's Encryption rows (`remote::contacts::encryption_rows`: `encryption`, `key`, `remove-key`, `switch`,
+  `scheme` and its `choice` rows, `import-key`) say what each address does and what may be changed, the app drawing them.
+  Go To over the Contacts window is `GoTo::OpenContacts { text, facts }`: the app sends what is selected (`ContactsFacts`)
+  and the core lists the commands that apply (`contacts_commands::rows`, filtered by `mac_menus::contacts_go_to_serves`),
+  each a `command` act the window performs as its menu does. Save Contacts In is `Preferences::save_contacts_in`, a Settings
+  row on the Mac too. Budgets: an import of N contacts costs the contacts' creations and one read of the store, a merge
+  one update and the deletes (`tests/core/guard.rs`); the views and pictures ask nothing.
 - **Undo** is the command `undo`: the last mark the core did put back (`triage::Undo::Marks`), or the last move
   taken back to where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo"
   otherwise; ten minutes at most, as GNOME's. The Mac has no toasts, so ⌘Z is its only way (Edit ▸ Undo with the

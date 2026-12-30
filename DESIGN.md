@@ -2263,7 +2263,7 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   most 560sp; with one account and no groups, no sidebar (GNOME Contacts' two panes). Duplicates also as a "Possible
   Duplicates" row atop All Contacts (GNOME Contacts' link suggestions). Share as QR Code in the card's menu.
 - **On the Mac:** Contacts.app's three columns and Edit button at the card's foot; the action buttons as Contacts.app
-  draws them; the system's picture picker; Share (a `.vcf`) through the system's sharing.
+  draws them; the system's picture picker; Share as a QR code, as GNOME's.
 - **Built on the Mac (10F, 2026-12-30):** `NavigationSplitView` with the sidebar, the list under its letters and the
   card; the search field and a plus (New Contact) in the toolbar. Every row and word is the core's views and answers
   (ARCHITECTURE.md, "The Contacts app"). New Contact and Edit Contact open a **sheet** over the window (not the card in
@@ -2271,6 +2271,22 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   Address, Work, Dates, Website, Other and Notes, each list with its own Add row. Cancel is Escape, Save Return. Delete
   asks first, naming the contact; Undo is the Edit menu's, ⌘Z, and asks again where another device changed what it
   set. Saved, deleted and undone are said in a line at the window's foot for six seconds.
+- **Built on the Mac (10F2, 2026-12-30), the rest of the window:** the list's rows have an avatar (the contact's
+  picture, else initials; pictures are asked for the first rows on screen, and Proton is asked nothing by drawing). A
+  "Possible duplicates" row sits atop the list while the core finds some, opening the **Duplicates sheet** (one row a
+  set with its own Merge, Merge All, Done); a merge asks the core's question over the sheet and takes the set off it.
+  File holds New Contact, New Group…, New Contact from Clipboard, Import Contacts… (⌘O) and Export Contacts…; Card holds
+  Edit Contact, Add to Group…, Merge Contacts…, Look for Duplicates…, New Message, Copy Address, Share as QR Code… and
+  Delete Contacts…, each enabled by what is selected. Import and export are the core's words and questions (`contacts::words`),
+  files read by the app and sent to the core, which makes the contacts ten at a time with Stop; the card has the
+  **Encryption** section (per address: the lock and what it means, the key with Remove Key, Encrypt and Sign emails,
+  the PGP scheme picker where it applies, Import Key…), all decided in the core. A new contact's form has the paste box
+  (Cardhop's pasted text) and Add to Contacts… from a message comes as a route. **Go To** over the Contacts window lists
+  the commands that apply to what is selected, naming the card ("Share “Name” as QR Code…", "Export 2 Contacts…"),
+  and a row does what its words say. This meets the test of "What Go To is for, and its rules": from what is on the
+  screen, the person can tell exactly what Enter will do, without remembering anything done earlier in the list; there is
+  no checkbox, no Apply button, no modifier on Enter and no hidden key. Show Mail and New Event With… wait for 10G.
+  Settings has a Contacts page with Save Contacts In (two accounts or more). Flatpak impact: none.
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
   raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
