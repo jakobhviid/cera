@@ -158,6 +158,14 @@ the next Linux batch; the Mac's composer (10C, or the package after it) the same
   recolouring is applied again. If so, a draft's save must not touch the other messages' bodies (and never fetch one:
   bodies come from the store). Less likely: WebKitGTK repainting with the caret's blink, or the recolouring following
   the window's focus. Compare the message's Light view, which does not recolour.
+- **Ctrl+K is Go To everywhere on GNOME, the composer's body too (maintainer, 2026-12-30: "ctrl+k is so integral to
+  navigation now, that its very bad that the key gets taken over").** Add Link… moves to Ctrl+L, as Geary's. Today the
+  rich text body takes Ctrl+K for Add Link… and disables Go To's item (docs/shortcuts.md, the conflicts' table); the
+  maintainer pressed it in the body and got no Go To. docs/shortcuts.md first (Add Link… Ctrl+L on GNOME; the
+  conflict's row rewritten; check Ctrl+L is free in the composer and the inline reply), then the binding, the menu's
+  shown key and the tooltip, and `tools/shortcuts-check.py --check`. The Mac keeps ⌘K for Add Link in the body,
+  Apple's system key in every text view (the orchestrator's recommendation, 2026-12-30), Go To from the menu and from
+  plain fields.
 - **Signature in Replies and Forwards does nothing on the maintainer's account:** the switch is on, a new message
   begins with the signature, a reply does not (batch 2 saw the SDK add it with a plain test signature on lab A, in
   `reply_draft_with`). Check the inline reply and the reply window both, with a signature like the maintainer's
