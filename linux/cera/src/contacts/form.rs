@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::contacts::{Birthday, ContactFields, ContactPicture, NameParts, Organization, PostalAddress};
+use cera_core::contacts::form::{AddressForm, ContactForm, OrganizationForm};
 
 use super::photo::PhotoRow;
 
@@ -198,10 +199,6 @@ pub struct Form {
     parts: [adw::EntryRow; 5],
     /// The name shown (Display Name), which follows the parts until the person types one of their own.
     name: adw::EntryRow,
-    /// The parts the rows were filled with, and what they stand for: the card's own, or none for a card with only its
-    /// name shown, whose rows show it split. Rows left as filled give back what they stand for, so a card without parts
-    /// gets none from a save that did not change them.
-    filled_parts: RefCell<(NameParts, NameParts)>,
     /// The parts before the latest change of one, which the name shown is held against (`NameParts::follow`).
     last_parts: RefCell<NameParts>,
     /// The work fields, always shown: Job Title, Role, Organisation and Department (the first of each the card has;
@@ -375,7 +372,6 @@ impl Form {
             accounts: RefCell::default(),
             parts,
             name,
-            filled_parts: RefCell::default(),
             last_parts: RefCell::default(),
             title,
             role,
@@ -666,7 +662,6 @@ impl Form {
             row.set_text(part);
         }
         self.last_parts.replace(shown.trimmed());
-        self.filled_parts.replace((shown.trimmed(), fields.name_parts.clone()));
         self.name.set_text(&fields.name);
         self.title.set_text(fields.titles.first().map_or("", String::as_str));
         self.role.set_text(fields.roles.first().map_or("", String::as_str));
@@ -772,68 +767,57 @@ impl Form {
         Some(first)
     }
 
-    /// What the form says now, or what is wrong with it in words.
+    /// What the form says now, or what is wrong with it in words: the text in its rows, read back by the core
+    /// (`contacts::form::read_back`).
     pub fn fields(&self) -> Result<ContactFields, String> {
-        let base = self.base.borrow();
         let (start, end) = self.notes.buffer().bounds();
-        let notes_text = self.notes.buffer().text(&start, &end, false).to_string();
-        // Notes the person did not touch stay as the card has them, several notes as several.
-        let notes = if notes_text.trim() == base.notes.join("\n\n").trim() {
-            base.notes.clone()
-        } else if notes_text.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![notes_text.trim().to_owned()]
-        };
-        let typed = self.birthday.text().to_string();
-        // A birthday left as it was keeps its form (a date's year, words).
-        let birthday = match &base.birthday {
-            Some(kept) if kept.text() == typed.trim() => Some(kept.clone()),
-            _ => Birthday::parse(&typed)?,
-        };
-        let trimmed = |values: Vec<String>| values.into_iter().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty()).collect::<Vec<_>>();
-        // Parts left as filled give back what they stand for: none, for a card that had none.
+        let notes = self.notes.buffer().text(&start, &end, false).to_string();
         let typed = self.typed_parts();
-        let name_parts = match &*self.filled_parts.borrow() {
-            (filled, meant) if *filled == typed => meant.clone(),
-            _ => typed,
-        };
-        // The first of each work field is the row's; another client's second title or role stays.
-        let first_and_rest = |row: &adw::EntryRow, kept: &[String]| trimmed(std::iter::once(row.text().to_string()).chain(kept.iter().skip(1).cloned()).collect());
-        let mut organizations = vec![Organization { name: self.organization.text().trim().to_owned(), department: self.department.text().trim().to_owned() }];
-        organizations.extend(self.more_organizations.borrow().iter().map(OrganizationRows::organization));
-        organizations.retain(|organization| !organization.is_empty());
         let others = self.others.borrow();
-        let of = |kind: Other| trimmed(others.iter().filter(|(other, _)| *other == kind).map(|(_, row)| row.text().to_string()).collect());
-        let typed_anniversary = of(Other::Anniversary).into_iter().next().unwrap_or_default();
-        // An anniversary left as it was keeps its form, as the birthday does.
-        let anniversary = match &base.anniversary {
-            Some(kept) if kept.text() == typed_anniversary => Some(kept.clone()),
-            _ => Birthday::parse(&typed_anniversary).map_err(|_| "the anniversary is not a day".to_owned())?,
-        };
-        let fields = ContactFields {
-            name: self.name.text().trim().to_owned(),
-            name_parts,
-            emails: trimmed(self.emails.values()),
-            phones: trimmed(self.phones.values()),
-            addresses: self.addresses.borrow().iter().map(AddressRows::address).filter(|address| !address.is_empty()).collect(),
-            birthday,
-            picture: self.picture.borrow().clone(),
-            titles: first_and_rest(&self.title, &base.titles),
-            roles: first_and_rest(&self.role, &base.roles),
-            organizations,
+        let of = |kind: Other| others.iter().filter(|(other, _)| *other == kind).map(|(_, row)| row.text().to_string()).collect::<Vec<_>>();
+        let form = ContactForm {
+            name: self.name.text().to_string(),
+            prefix: typed.prefix,
+            first: typed.first,
+            middle: typed.middle,
+            last: typed.last,
+            suffix: typed.suffix,
+            emails: self.emails.values(),
+            phones: self.phones.values(),
+            addresses: self
+                .addresses
+                .borrow()
+                .iter()
+                .map(AddressRows::address)
+                .map(|address| AddressForm { street: address.street, postal_code: address.postal_code, city: address.city, region: address.region, country: address.country })
+                .collect(),
+            birthday: self.birthday.text().to_string(),
+            title: self.title.text().to_string(),
+            role: self.role.text().to_string(),
+            organization: self.organization.text().to_string(),
+            department: self.department.text().to_string(),
+            more_organizations: self
+                .more_organizations
+                .borrow()
+                .iter()
+                .map(OrganizationRows::organization)
+                .map(|organization| OrganizationForm { name: organization.name, department: organization.department })
+                .collect(),
             notes,
             nicknames: of(Other::Nickname),
             websites: of(Other::Website),
-            anniversary,
-            gender: of(Other::Gender).into_iter().next(),
+            anniversary: of(Other::Anniversary).into_iter().find(|text| !text.trim().is_empty()).unwrap_or_default(),
+            gender: of(Other::Gender).into_iter().find(|text| !text.trim().is_empty()).unwrap_or_default(),
             languages: of(Other::Language),
             time_zones: of(Other::TimeZone),
+            picture: self.picture.borrow().as_ref().map(ContactPicture::uri),
         };
-        match fields.problem() {
-            Some(problem) => Err(problem),
-            None => Ok(fields),
-        }
+        cera_core::contacts::form::read_back(&form, &self.base.borrow())
+            .map(|mut fields| {
+                // The picture is the form's own, whatever its form on the wire.
+                fields.picture = self.picture.borrow().clone();
+                fields
+            })
     }
 
     /// What was filled in, as the window read the card: what the core's `update_contact` is told was shown.

@@ -417,8 +417,12 @@ mod tests {
     #[test]
     fn the_apps_own_acts_are_served_and_the_commands_wait_for_their_windows() {
         for item in items(App::Contacts) {
-            assert_eq!(item.served, item.act.is_some(), "{}", item.title);
+            let in_the_menus = item.command.as_deref().is_some_and(|command| CONTACTS_IN_THE_MENUS.contains(&command));
+            assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
         }
+        // The Contacts app's own commands are not Calendar's: its sidebar command is Calendar's and waits for it.
+        let calendar_sidebar = items(App::Calendar).into_iter().find(|item| item.command.as_deref() == Some("sidebar")).expect("Calendar's sidebar");
+        assert!(!calendar_sidebar.served);
     }
 
     #[test]

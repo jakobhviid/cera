@@ -19,6 +19,7 @@ mod edit;
 mod fields;
 mod fill;
 mod follow;
+pub mod form;
 mod groups;
 mod keys;
 mod merge;
@@ -33,6 +34,7 @@ mod signature;
 pub mod sidebar;
 mod sync;
 mod transfer;
+pub mod undo;
 mod vcard;
 pub use book::{Book, ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::{ContactFields, UndoStanding};
@@ -192,7 +194,7 @@ impl ContactPicture {
     }
 
     /// The picture as a card's PHOTO value.
-    pub(crate) fn uri(&self) -> String {
+    pub fn uri(&self) -> String {
         use base64::Engine as _;
         match self {
             Self::Data { mime, data } => format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data)),

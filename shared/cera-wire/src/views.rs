@@ -56,6 +56,54 @@ pub enum NameStyle {
     LastFirst,
 }
 
+/// A contact's form as the person types it: every field as text (`cera_core::contacts::form` fills it from a card and
+/// reads it back, ROADMAP.md, "What GNOME's windows still decide": the form read back).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactForm {
+    /// The name shown; empty while the parts make it.
+    pub name: String,
+    pub prefix: String,
+    pub first: String,
+    pub middle: String,
+    pub last: String,
+    pub suffix: String,
+    pub emails: Vec<String>,
+    pub phones: Vec<String>,
+    pub addresses: Vec<AddressForm>,
+    /// "1815-12-10", "12-10" with no year, "10 December 1815", or words.
+    pub birthday: String,
+    pub title: String,
+    pub role: String,
+    pub organization: String,
+    pub department: String,
+    /// The organisations after the first.
+    pub more_organizations: Vec<OrganizationForm>,
+    pub notes: String,
+    pub nicknames: Vec<String>,
+    pub websites: Vec<String>,
+    pub anniversary: String,
+    pub gender: String,
+    pub languages: Vec<String>,
+    pub time_zones: Vec<String>,
+    /// The picture as a `data:` URI (a JPEG of at most 180 pixels), or the address a card names on the web; none for none.
+    pub picture: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressForm {
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationForm {
+    pub name: String,
+    pub department: String,
+}
+
 /// A row with a stable key, by which its changes are said.
 pub trait Keyed {
     fn key(&self) -> &str;
