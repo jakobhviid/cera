@@ -123,8 +123,6 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   Try Again; the delete toast reads "… John Smith was told. This change cannot be undone" (to say in fewer words, with
   EV3b's telling). Decided by the orchestrator (2026-12-30, reversible): the cards in the bottom sheet and the
   agenda follow the grid as the popover's do (with EV3a, whose pane replaces them).
-- **The now-line is drawn under the events** in Day and Week, so it is hidden behind an event in progress (Google's
-  and Apple's draw it over): `views.rs`, the grid's draw (found with EV2b). Small; with C2.
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Add to Contacts… end to end, and Show Mail and
 New Event With… on the card, with 10G's Mail window; drag and drop for Contacts (a `.vcf` or text dropped on the list,
@@ -336,11 +334,8 @@ Each package is gated and merged alone; a beta after each wave.
     line, the default button naming Return, the title shown, the opaque placeholder dragged past midnight, the
     non-grabbing card, `popovers::unparent_when_closed`).
     *EV2b, C1* merged 2026-12-30 (`cera_calendar::layout::stack`). *EV2c, C4 and
-    C5* merged 2026-12-30. Then *C2* (the dark Soft colours) and
-    *C3* (Month and the narrow Agenda) on C1's track (Sonnet). For C2: Soft is now
-    `mix(@window_bg_color, #hex, SOFT_FILL)` and the `past` rule uses `PAST_FILL` with a `#hex` edge; in the dark style
-    both take the lifted colour. For C3: Month's bars already take `past`; dot rows need their own quieter look (no
-    fill to make paler, and words never fade). **A beta after EV2.**
+    C5* merged 2026-12-30. *C2 and C3* merged 2026-12-30 (`colours::Soft`, the now-line over events,
+    `view::lay_out_month`'s dot rows, the agenda opening at today with the earlier days folded). **A beta after EV2.**
   - **EV3, after EV2a:** *EV3a, The Pane* (Opus): the pane replacing the form and Details…, people as rows with their
     answers and notes, the sub-pages, the bottom sheet, Day's pane open by default, the form's dates without this
     year, and **Delete as an icon in the event card's header** (maintainer, 2026-12-30: "I need delete often. The
@@ -1603,7 +1598,8 @@ package moves these into the core first, with tests and no behaviour change, bef
   newest-first setting in the Mac's Settings. Not seen on the VM yet: a crashed web view, the notices, a deleted
   conversation seen live, Show Contact, Edit Contact and Add to Contacts…; until 10B2 the Mac opens every reply in a
   window, as if Reply in a New Window were on (the core's `reply_in_window` is off by default).
-- *10D:* the zone picker on `cera_core::zone_picker` as it is (EV1c); Go To's date row and Search Events row,
+- *10D:* Month on `cera_calendar::view::lay_out_month` and the colours on `colours::Soft` (C3, C2), Today's state
+  dimmed only while today is in sight; the zone picker on `cera_core::zone_picker` as it is (EV1c); Go To's date row and Search Events row,
   the mini month's marks, the sidebar's headings and the menus' keys from the core as GNOME's (EV2c:
   `calendar_commands::typed_rows`, `date_row`, `cera_calendar::quick::date_alone`, `cera_core::calendar_sidebar`,
   `one_list::event_menu_key`); the overlap layout as it is (EV2b, `cera_calendar::layout::stack`); time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
@@ -1810,6 +1806,10 @@ Each passes alone and has failed in a gate while other agents built on the machi
   time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
+
+- **Month scrolling continuously** from one month to the next (the calendar review's finding 5 asked for it): C3
+  kept Month paged, its weeks sharing the window's height so nothing is cut and today's week is always in view
+  (decided by the agent, 2026-12-30, in DESIGN.md). Is continuous scrolling wanted?
 
 - **Rust on the build Mac** (7A, 2026-12-30): rustup's stable there is 1.99.1 against the toolbox's 1.100.1, and
   clippy 1.99 flags `async_trait`'s code, so `mac/build-rust.sh clippy` uses Homebrew's newer Rust. Update rustup on
