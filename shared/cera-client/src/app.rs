@@ -430,7 +430,7 @@ pub struct MessageCard {
     pub account: String,
     pub id: u64,
     pub sender: String,
-    pub first: String,
+    pub initials: String,
     pub address: Option<String>,
     pub recipients: String,
     pub people: Vec<Person>,
@@ -441,12 +441,14 @@ pub struct MessageCard {
     pub starred: bool,
     pub draft: bool,
     pub opens: bool,
+    pub newest: bool,
     pub folded_unread: bool,
     pub account_label: Option<String>,
     pub tint: Option<String>,
     pub answers: Vec<MenuItem>,
     pub reply_all_off: Option<String>,
     pub menu: Vec<MenuItem>,
+    pub try_again: String,
     pub kept_in: Option<String>,
 }
 
@@ -501,12 +503,13 @@ pub struct FileCard {
     pub size: String,
     pub spoken: String,
     pub tooltip: String,
+    pub save: String,
     pub open: String,
 }
 
 #[uniffi::remote(Enum)]
 pub enum LinkOpening {
-    Open { href: String },
+    Open { href: String, failed: String },
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
     Refused { href: String, words: String, copy: String },
 }

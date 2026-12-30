@@ -1,6 +1,6 @@
-// Cera Mail's window (docs/design/mac.md, 3.1): the sidebar of places beside the list of the one chosen, titled by the
-// list's head. While no account is in Cera, the sign-in's page in its place; the conversation beside the list is
-// 10B's. Every row and word is the core's (MailModel).
+// Cera Mail's window (docs/design/mac.md, 3.1): three columns, the sidebar of places, the list of the one chosen
+// titled by the list's head, and the conversation of the row selected (mac/Mail/Conversation/) with its toolbar.
+// While no account is in Cera, the sign-in's page in its place. Every row and word is the core's (MailModel).
 #if CERA_MAIL
 import CeraClientBridge
 import SwiftUI
@@ -32,6 +32,7 @@ struct MailWindow: View {
             model.dismissWindow = { dismiss(id: $0) }
             let settings = openSettings
             model.openSettings = { settings() }
+            mail.openViewer = { open(id: "conversation", value: $0) }
             model.start()
         }
         .onDisappear { mail.close() }
@@ -41,13 +42,24 @@ struct MailWindow: View {
         NavigationSplitView {
             Sidebar(mail: mail, accounts: accounts)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-        } detail: {
+        } content: {
             VStack(spacing: 0) {
                 if let said = model.said { SaidLine(model: model, words: said) }
                 MailList(mail: mail)
             }
+            .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 520)
             .navigationTitle(mail.head?.title ?? "")
             .navigationSubtitle(mail.head?.words ?? "")
+        } detail: {
+            Group {
+                if let conversation = mail.conversation {
+                    ConversationView(model: conversation).id(conversation.key)
+                } else if let none = model.pages["no-message"] {
+                    Text(none.title ?? "").font(.title3).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .toolbar { ConversationToolbar(model: model) }
         }
         .onAppear { mail.open() }
         .onChange(of: model.place, initial: true) { _, place in

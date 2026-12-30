@@ -1,0 +1,412 @@
+// One conversation read (docs/design/mac.md, 3.1, "The conversation"; DESIGN.md, "The conversation"): beside Mail's
+// list, or in a window of its own. Its rows are the core's (View::Conversation, `cera_core::remote::conversation`):
+// the head, the notes, the row of the folded unread and each message's card, with every word, button and order. This
+// model asks the core for what a card shows (its body, pictures, files, a link's judgement), says which bodies show
+// so the core marks them read, and draws nothing; a body never reaches the network (ConversationBody.swift).
+#if CERA_MAIL
+import AppKit
+import CeraClientBridge
+import Observation
+
+@MainActor
+@Observable
+final class ConversationModel {
+    /// The mailbox row it reads (`MessageLine.key`): `<account>/<place>/c<id>` or `m<id>` for a message alone.
+    let key: String
+    /// In a window of its own (the gone page's way out is Close, not Back to the List).
+    let viewer: Bool
+    /// Every message shown, those left out where it is read too (the left-out line's Show Messages).
+    private(set) var whole = false
+    private(set) var rows: [ReadingRow] = []
+    /// The messages whose bodies are open, by ID: those the core opens with it, then the person's.
+    private(set) var open: Set<UInt64> = []
+    /// Each open message's body as the core last gave it.
+    private(set) var bodies: [UInt64: Body] = [:]
+    /// The files fetched for Quick Look and Open, kept until the conversation closes.
+    var preview: URL?
+
+    private var view: OpenView?
+    private var listening: ConversationListening?
+    /// The core's first cards have opened what they open; after, a card opens only by the person.
+    private var seeded = false
+    private var files: URL?
+
+    /// A body: the core's words and files above and under it, its HTML, and how it was asked for.
+    struct Body {
+        var shown: BodyShown?
+        var html = ""
+        var showing: BodyShowing
+        /// Not shown: the core's words, and whether Try Again may help.
+        var failed: (words: String, retry: Bool)?
+        /// Counts each body asked for, so the web view loads the newest.
+        var generation = 0
+    }
+
+    init(key: String, viewer: Bool) {
+        self.key = key
+        self.viewer = viewer
+    }
+
+    var cards: [MessageCard] { rows.compactMap(\.message) }
+    /// The newest message, as the core marks it: what Show Headers on the list's row reads.
+    var newest: MessageCard? { cards.first(where: \.newest) }
+    /// What an agent's `get_state` reads of it: its subject and how many messages, open and unread.
+    var shows: [String: String] {
+        ["conversation": head?.title ?? "", "conversation messages": "\(cards.count)",
+         "open": "\(open.count)", "unread": "\(cards.filter(\.unread).count)"]
+    }
+    var head: ReadingRow? { rows.first { $0.kind == "head" } }
+    /// The rows under the head, in the core's order.
+    var listed: [ReadingRow] { rows.filter { $0.kind != "head" } }
+
+    /// Opens the view; again with `whole` for the left-out line's Show or Hide Messages.
+    func start(whole: Bool = false) {
+        guard let client = ClientModel.shared.client else { return }
+        stop()
+        self.whole = whole
+        let listening = ConversationListening(model: self)
+        self.listening = listening
+        view = client.openConversation(key: key, whole: whole, listener: listening)
+    }
+
+    /// The conversation closed: nothing shows, nothing is kept.
+    func stop() {
+        for id in open { view?.showing(message: id, shown: false) }
+        view?.close()
+        view = nil
+        rows = []
+        open = []
+        bodies = [:]
+        seeded = false
+        preview = nil
+        if let files { try? FileManager.default.removeItem(at: files) }
+        files = nil
+    }
+
+    // MARK: What the core says
+
+    fileprivate func told(_ rows: [ReadingRow]) {
+        self.rows = rows
+        let ids = Set(cards.map(\.id))
+        for gone in open.subtracting(ids) {
+            open.remove(gone)
+            bodies[gone] = nil
+        }
+        guard !seeded, !cards.isEmpty else { return }
+        seeded = true
+        for card in cards where card.opens { unfold(card.id) }
+    }
+
+    // MARK: The bodies
+
+    /// The card `id` opened by a click on its head, or folded again.
+    func toggle(_ id: UInt64) {
+        if open.contains(id) {
+            open.remove(id)
+            view?.showing(message: id, shown: false)
+        } else {
+            unfold(id)
+        }
+    }
+
+    /// The card `id` opened, its body asked for.
+    func unfold(_ id: UInt64) {
+        guard !open.contains(id) else { return }
+        open.insert(id)
+        load(id, showing: BodyShowing(
+            quote: false, remote: nil, embedded: nil, background: "", linkLight: nil, linkDark: nil))
+    }
+
+    /// The body of `id` asked for as `showing` says, with the window's link colours; the core fetches four at a time.
+    func load(_ id: UInt64, showing: BodyShowing) {
+        var asked = showing
+        asked.linkLight = Self.hex(NSColor.linkColor, in: .aqua)
+        asked.linkDark = Self.hex(NSColor.linkColor, in: .darkAqua)
+        let generation = (bodies[id]?.generation ?? 0) + 1
+        var body = bodies[id] ?? Body(showing: asked)
+        body.showing = asked
+        body.generation = generation
+        body.failed = nil
+        bodies[id] = body
+        guard let view else { return }
+        Task {
+            let reply = await view.reading(ask: .body(message: id, showing: asked))
+            guard self.open.contains(id), self.bodies[id]?.generation == generation else { return }
+            switch reply.answer {
+            case .body(let shown):
+                self.bodies[id]?.shown = shown
+                self.bodies[id]?.html = String(decoding: reply.tail, as: UTF8.self)
+            case .refused(let words, let retry):
+                self.bodies[id]?.failed = (words, retry)
+            default:
+                break
+            }
+        }
+    }
+
+    /// A body is drawn on the screen, or stopped being: the core marks it read once it has shown for Mark Messages as
+    /// Read's delay, if it still shows then.
+    func shows(_ id: UInt64, _ shown: Bool) {
+        view?.showing(message: id, shown: shown && open.contains(id))
+    }
+
+    /// A picture the body `id` asks for, through the core (and Proton's proxy for one from the web).
+    func picture(_ id: UInt64, url: String) async -> (Data, String)? {
+        guard let view else { return nil }
+        let reply = await view.reading(ask: .picture(message: id, url: url))
+        if case .picture(let mime) = reply.answer { return (reply.tail, mime) }
+        return nil
+    }
+
+    // MARK: The buttons
+
+    /// A note's button: Try Again, the way out, Show or Hide Messages, the folded unread opened.
+    func choose(_ offer: Offer, of row: ReadingRow) {
+        switch offer.act {
+        case "try-again": start(whole: whole)
+        case "whole": start(whole: true)
+        case "in-place": start(whole: false)
+        case "unfold":
+            for card in cards where row.unfolds.contains(card.key) { unfold(card.id) }
+        case "back":
+            if viewer { NSApp.keyWindow?.performClose(nil) } else { MailModel.shared.select([]) }
+        default:
+            if let command = offer.command { ClientModel.shared.command(command) }
+        }
+    }
+
+    /// A notice's or the quote's button on the body of `card`: the body asked again another way, the core's command on
+    /// the message, or what the core asks first.
+    func choose(_ offer: BodyOffer, on card: MessageCard) {
+        if let showing = offer.showing {
+            load(card.id, showing: showing)
+            return
+        }
+        if let command = offer.command {
+            run(command, on: card)
+            return
+        }
+        switch offer.act {
+        case "edit-scheduled":
+            if let question = offer.asks, !ClientModel.shared.confirm(question) { return }
+            ask(.editScheduled(message: card.id))
+        case "unsubscribe":
+            ask(.unsubscribe(message: card.id))
+        default:
+            break
+        }
+    }
+
+    /// An item of a card's own menu or its answers: the core's command on that message alone, or a tool the window does.
+    func choose(_ item: MenuItem, on card: MessageCard) {
+        guard item.served else { return }
+        if let command = item.command, answer(command, to: card) { return }
+        if let act = item.act {
+            switch act {
+            case "show-headers": text(of: card, original: false)
+            case "show-original": text(of: card, original: true)
+            default: break
+            }
+            return
+        }
+        if let command = item.command { run(command, on: card) }
+    }
+
+    /// Reply, Reply All or Forward of `card` in a composer window (10C); false for any other command, and for Reply All
+    /// where no one else is on it.
+    @discardableResult
+    func answer(_ command: String, to card: MessageCard) -> Bool {
+        guard Self.answers.contains(command), !card.draft, command != "reply-all" || card.replyAllOff == nil else {
+            return false
+        }
+        Composers.shared.open(.reply(account: card.account, id: card.id, how: command))
+        return true
+    }
+
+    /// The conversation's own answers, on its newest message (GNOME's header bar's Reply).
+    static let answers = ["reply", "reply-all", "forward"]
+
+    /// Whether the conversation's newest message takes `command` (one of [`answers`]).
+    func answers(_ command: String) -> Bool {
+        guard let newest, !newest.draft else { return false }
+        return command != "reply-all" || newest.replyAllOff == nil
+    }
+
+    /// The core's command on the message of `card` alone, by its key.
+    func run(_ name: String, on card: MessageCard) { run(name, onRow: card.key) }
+
+    /// The core's command on a mailbox row by its key: a message's, or the conversation's own (its window's toolbar).
+    func run(_ name: String, onRow key: String) {
+        guard let client = ClientModel.shared.client else { return }
+        ClientModel.shared.note("asked: \(name) on a message")
+        let command = Command(
+            name: name, account: nil, ids: [], threads: false, place: nil, rows: [key], view: nil, to: nil)
+        Task {
+            switch await client.command(command: command) {
+            case .done: ClientModel.shared.note("done: \(name)")
+            case .refused(let words), .lost(let words): ClientModel.shared.say(words)
+            }
+        }
+    }
+
+    /// Show Headers or Show Original: the core's text, in a window of its own.
+    func text(of card: MessageCard, original: Bool) {
+        guard let view else { return }
+        Task {
+            let reply = await view.reading(ask: .text(message: card.id, original: original))
+            switch reply.answer {
+            case .text(let title): TextWindow.show(title: title, text: String(decoding: reply.tail, as: UTF8.self))
+            case .refused(let words, _): ClientModel.shared.say(words)
+            default: break
+            }
+        }
+    }
+
+    /// Asks the core something of a message and says its answer: done with its words, or refused.
+    private func ask(_ asking: ReadingAsk) {
+        guard let view else { return }
+        Task {
+            let reply = await view.reading(ask: asking)
+            switch reply.answer {
+            case .done(let said): if let said { ClientModel.shared.say(said) }
+            case .refused(let words, _): ClientModel.shared.say(words)
+            default: break
+            }
+        }
+    }
+
+    // MARK: Links
+
+    /// A link clicked in the body of `id`: opened at once, or asked first in the core's words, or refused.
+    func link(_ id: UInt64, href: String) {
+        guard let view else { return }
+        Task {
+            let reply = await view.reading(ask: .link(message: id, href: href))
+            guard case .link(let opening) = reply.answer else {
+                if case .refused(let words, _) = reply.answer { ClientModel.shared.say(words) }
+                return
+            }
+            switch opening {
+            case .open(let href, let failed):
+                if let url = URL(string: href), !NSWorkspace.shared.open(url) { ClientModel.shared.say(failed) }
+            case .ask(let href, let title, let words, let before, let host, let after, let cancel, let copy, let open):
+                LinkQuestion.ask(
+                    href: href, title: title, words: words, address: (before, host, after),
+                    cancel: cancel, copy: copy, open: open)
+            case .refused(let href, let words, let copy):
+                LinkQuestion.refused(href: href, words: words, copy: copy)
+            }
+        }
+    }
+
+    // MARK: Files
+
+    /// The file `file` of the message `id`, fetched from the core and kept for this conversation: its place on disk,
+    /// and what the core asks before it is opened.
+    func file(_ id: UInt64, _ file: UInt64) async -> (URL, Question?)? {
+        guard let view else { return nil }
+        let reply = await view.reading(ask: .file(message: id, file: file))
+        switch reply.answer {
+        case .file(let name, _, let asks):
+            let folder = files ?? FileManager.default.temporaryDirectory
+                .appendingPathComponent("attachments", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            files = folder
+            let place = folder.appendingPathComponent("\(id)-\(file)", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+                let url = place.appendingPathComponent(name)
+                try reply.tail.write(to: url, options: .atomic)
+                return (url, asks)
+            } catch {
+                ClientModel.shared.say(error.localizedDescription)
+                return nil
+            }
+        case .refused(let words, _):
+            ClientModel.shared.say(words)
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// Quick Look on a file: fetched, then shown in the system's preview.
+    func look(at card: MessageCard, _ file: FileCard) {
+        Task {
+            guard let (url, _) = await self.file(card.id, file.id) else { return }
+            preview = url
+        }
+    }
+
+    /// Open: fetched, asked first where it runs when opened, then opened in the app the Mac gives it.
+    func openFile(_ card: MessageCard, _ file: FileCard) {
+        Task {
+            guard let (url, asks) = await self.file(card.id, file.id) else { return }
+            if let asks, !ClientModel.shared.confirm(asks) { return }
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Save…: the file where the person chooses.
+    func save(_ card: MessageCard, _ file: FileCard) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = file.name
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+        Task {
+            guard let (url, _) = await self.file(card.id, file.id) else { return }
+            Self.copy(url, to: target)
+        }
+    }
+
+    /// Save All…: every file of the message into a folder the person chooses.
+    func saveAll(_ card: MessageCard, _ files: [FileCard]) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        Task {
+            for file in files {
+                guard let (url, _) = await self.file(card.id, file.id) else { return }
+                Self.copy(url, to: folder.appendingPathComponent(url.lastPathComponent))
+            }
+        }
+    }
+
+    private static func copy(_ url: URL, to target: URL) {
+        do {
+            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+            try FileManager.default.copyItem(at: url, to: target)
+        } catch {
+            ClientModel.shared.say(error.localizedDescription)
+        }
+    }
+
+    /// A colour as `#rrggbb` in the appearance `name`, for the core to put on a body drawn on the window.
+    private static func hex(_ colour: NSColor, in name: NSAppearance.Name) -> String? {
+        var written: String?
+        NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+            guard let rgb = colour.usingColorSpace(.sRGB) else { return }
+            written = String(
+                format: "#%02x%02x%02x", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255),
+                Int(rgb.blueComponent * 255))
+        }
+        return written
+    }
+}
+
+/// What cera-client says of a conversation's view, taken to the main actor in the order it came.
+private final class ConversationListening: ViewListener, @unchecked Sendable {
+    private weak var model: ConversationModel?
+
+    @MainActor init(model: ConversationModel) { self.model = model }
+
+    func rows(rows: ViewRows) {
+        guard case .conversation(let rows) = rows else { return }
+        onMain { [weak self] in self?.model?.told(rows) }
+    }
+
+    func selected(selection: Selection) {}
+    func follow(key: String, select: Bool) {}
+}
+#endif

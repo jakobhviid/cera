@@ -74,7 +74,7 @@ final class Composers {
     func gone(_ token: UUID) { models[token] = nil }
 
     /// The commands of the menus a composer does (New Message; Reply, Reply All and Forward on a message selected in
-    /// the list, the conversation's own being the conversation view's): on, where the selection says.
+    /// the list, or on the newest message of the conversation shown): on, where the selection says.
     private static let composing = ["new-message", "reply", "reply-all", "forward"]
 
     func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
@@ -89,17 +89,22 @@ final class Composers {
             open(.new(to: [], subject: ""))
             return true
         }
-        guard let line = replying(command) else { return false }
-        open(.reply(account: line.account, id: line.id, how: command))
+        guard let answered = replying(command) else { return false }
+        open(.reply(account: answered.account, id: answered.id, how: command))
         return true
     }
 
-    /// The message selected in the list that `command` answers: one message's row, where the core says it is on.
-    private func replying(_ command: String) -> MessageLine? {
+    /// The message that `command` answers, where the core says it is on for the one row selected: that message's row,
+    /// or the newest message of the conversation shown for it (as GNOME's header bar's Reply).
+    private func replying(_ command: String) -> (account: String, id: UInt64)? {
         let mail = MailModel.shared
         guard mail.selection?.on.contains(command) == true, mail.selected.count == 1,
-              let line = mail.messages.first(where: { $0.key == mail.selected[0] }), !line.conversation else { return nil }
-        return line
+              let line = mail.messages.first(where: { $0.key == mail.selected[0] }) else { return nil }
+        guard line.conversation else { return (line.account, line.id) }
+        guard let shown = mail.conversation, shown.key == line.key, shown.answers(command), let newest = shown.newest else {
+            return nil
+        }
+        return (newest.account, newest.id)
     }
 
     /// The newest flight's Undo, for ⌘Z in the Mail window.

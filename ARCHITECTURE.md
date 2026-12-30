@@ -516,6 +516,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | Kept across runs, an attachment's file on disk could be cut short or changed (a crash while writing, a disk fault), and the SDK read a file it found as it was | Patch 0017 writes each kept file with a magic line and the SHA-256 of Proton's packet; read back, a file that fails the check or does not decrypt is removed with its record and fetched again, once, and never shown broken (`guard.rs`, `a_broken_kept_picture_is_fetched_again_once`; the SDK's `a_kept_file_opens_only_whole`) |
 | Decrypting each attachment to a file, the SDK wrote an inline picture's bytes and an invitation's `.ics` to disk in the clear to read them back | Patch 0017 decrypts an inline picture and an invitation into memory (`content_data`); only a file opened or saved is decrypted to a file (`content_path`), in the account's private folder cleared at each start and stop. Cera's Forward as Attachment and its reading of an attendee's answer read into memory too (`guard.rs`, `no_decrypted_picture_is_on_disk_after_a_run`) |
 | The SDK's way to give a file for saving (`get_attachment`) decrypts it to a file in the account's folder, so Save and a drag out would have left a decrypted copy beside the one the person asked for; a drag out would have written one before any app asked for it, and for a message that expires | `cera_core::files`: Save and the preview read the bytes into memory (`content_data`, from the kept encrypted copy or one fetch) and write them only to the place the file chooser gave; a drag out is a waiting content provider, so the file (or the message's `.eml`) is written, into the runtime folder's own `drag` folder (`0700`, files `0600`, names made safe, cleared at each start and stop), only when the receiving app asks, and not at all for a message with an expiry; only Open uses the SDK's private folder. Save All writes each card once under a free name and a file that fails never stops the rest. Showing, previewing, saving, saving all and staging each ask Proton for a file once, at most, and for nothing a second time or after a restart (`guard.rs`, `a_file_is_fetched_once_when_the_person_asks`, `saving_all_a_messages_files_keeps_to_its_budget`, `a_messages_headers_and_original_ask_nothing`; `tests/core/files.rs`) |
+| In the Mac core's sandbox the SDK's way to decrypt a file for opening (`Attachment::get_attachment`, to its `attachments` folder) failed with "Operation not permitted (os error 1)" (seen on test VM 2, 2026-12-30; the cause not yet found), and a path in the core's container is no use to an app in its own | The conversation over the wire asks for a file's bytes in memory (`OpenAccount::message_file_data`, under `files::FileLocks`) and the core reads its risk from the name and first bytes (`files::risk`); the app writes its own copy for Quick Look and Open |
 | The SDK sees two fetches of one attachment at once only after both have downloaded it (`fetch_and_keep`: "someone else won the race"): a preview still loading and then Open, a double click, a drag whose receiving app asks twice, each fetched it again | `files::FileLocks`: one lock per attachment, held by Open, the preview, Save, Save All and a drag while the file is fetched or read from its kept copy, so the second waits and finds it kept (`guard.rs`, `a_file_asked_for_at_once_is_fetched_once`: three asks at once, one request) |
 | The SDK's image loader keeps no remote picture (`ImageLoader::load` asks the proxy every time) and the web views' session is ephemeral, so every reload of a body (Load, Show Quoted Text, the light or dark switch, the conversation opened again) asked Proton's proxy for each picture again | `bodies::KeptPictures`: each picture from the web kept in memory for the run by its address, at most 64 MB an account, the oldest let go first; asked for twice at once, fetched once; one that failed not asked again for five minutes. Never on the disk (`guard.rs`, `a_bodys_remote_pictures_are_fetched_once_a_run`: two pictures, three asks at once, two requests; shown again twice, none) |
 | Reading a message as an invitation (`identify_rsvp`, then `RsvpEventId::fetch`) or as an attendee's answer (`apply_reply`) asks Proton each time, so a card read again on every reload of its body asked again, and an answer was looked up (and might be put in) again | `invitations::in_message` reads afresh when the conversation opens and keeps what it read for the run; a body shown again gives what was kept, an answer from the card updates it, Remove from Calendar forgets it; reads of one message wait for each other (`guard.rs`, `a_messages_calendar_card_is_read_once_per_opening`: three requests, then none for two reloads, then one look-up on the next opening) |
@@ -2990,6 +2991,28 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   rows selected answers `follow` first, the row to select next as Settings' After Archiving or Deleting says
   (`triage::follows`). Opening it again, selecting and the rows' changes ask Proton nothing; `more` the next page
   only (`a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page`).
+- **A conversation** (`View::Conversation`, a list row's key and whether to show the messages its place leaves out;
+  `remote::conversation`, 10B, protocol 14): one reading for every app with the same key open, as GNOME's pane reads
+  it (the thread watched before its first read, `OpenAccount::thread`, the recipients and expiry from the store). Its
+  rows are the head (`reading::head_time`), a note (gone, loading after a moment, failed with Try Again, the messages
+  left out with Show or Hide Messages), "N more unread messages" with the cards it unfolds, and the message cards in
+  the order Settings gives, each with its initials, sender, recipients as people, time, unread and star, whether it is
+  open, its answers (Reply All off with "No one else to reply to") and its "…" menu in one order, the core's commands
+  served on that message and the tools the window does (`mail_window::MESSAGE_TOOLS`, as `mac_menus::SERVED` says).
+  **What a card shows** is asked by `ToCore::Reading` and answered `FromCore::Reading` with its bytes in the frame's
+  tail: a body (`BodyShowing`: remote content and pictures as asked, the link colours) with its notices and their
+  offers, the quote's offer, its files' cards and its links, four bodies at once per conversation
+  (`reading::BODIES_AT_ONCE`); a picture through the core (an inline one by its `cid`, a remote one through Proton's
+  proxy, `bodies::KeptPictures`); a file's bytes from memory with what the core asks first; Show Headers' and Show
+  Original's text, cut at 1 MiB; a link's opening (`links::opening`: open, ask with the reason, refuse); Edit… on a
+  scheduled message and Unsubscribe, done by the core. **What showed** is said by `ToCore::Showing`: the core marks
+  read what stayed shown for the delay Settings gives, gathering 100 ms of them into one request per account
+  (`reading::READS_TOGETHER`), and never what was hidden first. **Which conversation is in front** is said by
+  `ToCore::Front` (a conversation's key or none, kept per connection, cleared when it leaves): new mail in it is not
+  notified (`notices`). Opening one asks Proton what GNOME's pane asks and three apps with it open no more
+  (`a_conversation_over_the_wire_asks_what_gnomes_pane_does_in_one_app_or_three`); reading on asks the bodies it
+  shows and one mark for what showed together
+  (`a_long_conversation_over_the_wire_reads_on_and_marks_what_showed_in_one_request`).
 - **The window's pages and menus** (`View::Pages`, `View::Menus`, read from the accounts' view, so they ask nothing
   either): `pages`, by key, the sign-in window's first page (`sign-in`, naming the accounts Proton signed out), the
   notice naming them with Sign In… while there are some (`signed-out`), and the most pressing of the accounts' notices
@@ -3256,7 +3279,12 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   `mac/build-rust.sh`, XcodeGen for the project, the generated Swift in modules of their own, as Verso and Vox Nubis.
   Rust's work runs on Rust's runtimes and every callback is taken to Swift's main actor, where one observable model
   per view applies the core's changes.
-- Mail bodies in `WKWebView` with JavaScript off and a content rule list that blocks every load but Cera's scheme.
+- Mail bodies in `WKWebView` with JavaScript off, an ephemeral data store and a content rule list that blocks every
+  load but Cera's schemes (`cera-body` for the body, `cid` for an inline picture, `proton-http` and `proton-https` for
+  remote content), each served by the core through the wire (`ToCore::Reading`), so the web view itself reaches no
+  network; a user script in its own world measures the body's height for the card. A file is read from the core's
+  memory into the app's own temporary folder for Quick Look and Open (the core's attachments folder is not the
+  app's), and Save writes it only where the person chose.
   Cera Mail carries the network client entitlement for the web view alone, since without it WebKit's content process
   ends and nothing is drawn (measured, 2026-12-30); the rule list, not the sandbox, is what keeps a body from the
   network, as on Linux, and on the VM it did (docs/design/mac-process-model.md, 11, row 8).

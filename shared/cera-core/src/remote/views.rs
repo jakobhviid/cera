@@ -192,6 +192,15 @@ pub(super) fn page_rows(accounts: &[AccountState], app: App, clock: &Clock) -> V
         let page = cera_wire::messages::Page { kind: Some(notice.kind), title: None, words: notice.words, offers: Vec::new() };
         rows.push(PageRow { key: "notice".to_owned(), page });
     }
+    if app == App::Mail {
+        let page = cera_wire::messages::Page {
+            kind: Some("no-message".to_owned()),
+            title: Some(crate::reading::NONE_SELECTED.to_owned()),
+            words: String::new(),
+            offers: Vec::new(),
+        };
+        rows.push(PageRow { key: "no-message".to_owned(), page });
+    }
     rows
 }
 

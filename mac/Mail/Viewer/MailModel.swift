@@ -29,6 +29,10 @@ final class MailModel {
     private var named: Set<String> = []
     /// A row the core said to select after rows left, for the list to take.
     var follow: (key: String, select: Bool)?
+    /// The conversation of the one row selected, beside the list (mac/Mail/Conversation/); none for none or several.
+    private(set) var conversation: ConversationModel?
+    /// Opens the row `key`'s conversation in a window of its own: set by the window, which has SwiftUI's openWindow.
+    var openViewer: ((String) -> Void)?
 
     private var placesView: OpenView?
     private var list: OpenView?
@@ -60,6 +64,7 @@ final class MailModel {
         rows = []
         selected = []
         selection = nil
+        read([])
     }
 
     /// The list of the sidebar row `key`, its selection empty.
@@ -71,6 +76,7 @@ final class MailModel {
         rows = []
         selected = []
         selection = nil
+        read([])
         list = client.openMailbox(place: key, listener: listening)
     }
 
@@ -107,6 +113,37 @@ final class MailModel {
         guard keys != selected else { return }
         selected = keys
         list?.select(rows: keys)
+        read(keys)
+    }
+
+    /// The conversation of the one row selected opened beside the list, read as GNOME's pane reads it; none with none
+    /// or several selected.
+    private func read(_ keys: [String]) {
+        let key = keys.count == 1 ? keys[0] : nil
+        guard conversation?.key != key else { return }
+        conversation?.stop()
+        conversation = key.map { ConversationModel(key: $0, viewer: false) }
+        conversation?.start()
+    }
+
+    /// The commands the window does itself on the row selected: its conversation in a window of its own (a draft's in
+    /// its composer), and the newest message's headers and original.
+    private func own(_ name: String, on keys: [String]) -> Bool {
+        switch name {
+        case "open-in-window":
+            guard let key = keys.first else { return true }
+            if let shown = conversation, shown.key == key, shown.cards.count == 1, let draft = shown.cards.first, draft.draft {
+                Composers.shared.open(.draft(account: draft.account, id: draft.id))
+            } else {
+                openViewer?(key)
+            }
+        case "show-headers", "show-original":
+            guard let conversation, let newest = conversation.newest else { return true }
+            conversation.text(of: newest, original: name == "show-original")
+        default:
+            return false
+        }
+        return true
     }
 
     /// The list was scrolled to its end: the core's next page, where there is one.
@@ -114,7 +151,7 @@ final class MailModel {
 
     /// A command on rows: the selection's (a menu, a key), or one row's (a swipe, a hover button), by their keys.
     func run(_ name: String, on keys: [String]) {
-        guard let client = ClientModel.shared.client, !keys.isEmpty else { return }
+        guard let client = ClientModel.shared.client, !keys.isEmpty, !own(name, on: keys) else { return }
         ClientModel.shared.note("asked: \(name) on \(keys.count)")
         let command = Command(
             name: name, account: nil, ids: [], threads: false, place: nil, rows: keys, view: list?.wire(), to: nil)
@@ -172,7 +209,9 @@ final class MailModel {
         default: nil
         }
         if let whose, !seen.contains(whose) { return [:] }
-        return ["place": head.title ?? "", "messages": "\(messages.count)", "selected": "\(selected.count)"]
+        var shown = ["place": head.title ?? "", "messages": "\(messages.count)", "selected": "\(selected.count)"]
+        if let conversation { shown.merge(conversation.shows) { _, new in new } }
+        return shown
     }
 
     // MARK: The menus

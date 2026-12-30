@@ -12,6 +12,11 @@ struct MailApp: App {
         MenuServing.stands = { Composers.shared.stands($0) ?? MailModel.shared.stands($0) }
         ClientModel.shared.windowCommand = { Composers.shared.choose($0) || MailModel.shared.choose($0) }
         Looking.shows = { _, seen in MailModel.shared.shows(seen: seen) }
+        // A conversation's own window is a viewer, for an agent's look.
+        let classify = Looking.classify
+        Looking.classify = { window, app in
+            window.identifier?.rawValue.hasPrefix("conversation") == true ? "viewer" : classify(window, app)
+        }
     }
 
     var body: some Scene {
@@ -29,6 +34,10 @@ struct MailApp: App {
         }
         .restorationBehavior(.disabled)
         .defaultSize(width: 720, height: 620)
+        // A conversation in a window of its own, by its mailbox row's key (Open in New Window).
+        WindowGroup(id: "conversation", for: String.self) { $key in
+            if let key { ConversationWindow(key: key).goToCard() }
+        }
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)
         SettingsWindow(model: model)

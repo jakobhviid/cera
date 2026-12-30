@@ -218,6 +218,8 @@ pub struct FileCard {
     pub size: String,
     pub spoken: String,
     pub tooltip: String,
+    /// Its menu's Save….
+    pub save: String,
     /// "Open" or "Open…" where it asks first.
     pub open: String,
 }
@@ -226,8 +228,8 @@ pub struct FileCard {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "opening", rename_all = "kebab-case")]
 pub enum LinkOpening {
-    /// Opened at once in the browser.
-    Open { href: String },
+    /// Opened at once in the browser; `failed` what to say where the platform cannot open it.
+    Open { href: String, failed: String },
     /// Asked first: the reason, the address split around its host to bold it where it stands, and the question's
     /// heading and buttons (`cancel` the default, `open` the destructive one).
     Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },

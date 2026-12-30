@@ -279,6 +279,12 @@ pub fn files_title(count: usize) -> String {
 }
 
 /// Save All…, offered over two files or more, and its tooltip.
+/// The conversation's pane with no message selected.
+pub const NONE_SELECTED: &str = "No Message Selected";
+
+/// How a file's card is previewed on the Mac, for its tooltip.
+pub const QUICK_LOOK: &str = "Click to preview with Quick Look";
+
 pub const SAVE_ALL: (&str, &str) = ("Save All…", "Save every attachment into a folder");
 
 /// A file's card: what a screen reader says for it, and its tooltip.

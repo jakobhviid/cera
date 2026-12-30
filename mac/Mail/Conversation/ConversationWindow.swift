@@ -1,0 +1,80 @@
+// The conversation's toolbar, and a conversation in a window of its own (docs/design/mac.md, 3.1; Open in New Window,
+// Return or a double click on a row). The toolbar's groups and their order are the core's (`mac_menus`, its
+// `toolbar` row): Reply, Reply All, Forward; Archive, Trash; Move To, Label As, Snooze, each dimmed until its command
+// is served or as the list's selection says. The answers open a composer on the conversation's newest message.
+#if CERA_MAIL
+import CeraClientBridge
+import SwiftUI
+
+struct ConversationToolbar: ToolbarContent {
+    let model: ClientModel
+    /// In a conversation's own window: its commands act on its row, not on the list's selection.
+    var viewer: ConversationModel?
+
+    var body: some ToolbarContent {
+        let items = model.menus["toolbar"]?.items ?? []
+        ForEach(Array(groups(items).enumerated()), id: \.offset) { _, group in
+            ToolbarItemGroup(placement: .primaryAction) {
+                ForEach(group, id: \.title) { item in
+                    let stands = viewer.map { Self.stands(item, in: $0) } ?? MenuServing.stands?(item)
+                    Button { choose(item) } label: {
+                        Label(item.title, systemImage: Self.symbol(item.command))
+                    }
+                    .help(item.title)
+                    .disabled(!(stands?.enabled ?? item.served))
+                }
+            }
+        }
+    }
+
+    private func choose(_ item: MenuItem) {
+        guard let viewer else {
+            ClientModel.shared.choose(item)
+            return
+        }
+        guard let command = item.command else { return }
+        if ConversationModel.answers.contains(command) {
+            if let newest = viewer.newest { viewer.answer(command, to: newest) }
+        } else if item.served {
+            viewer.run(command, onRow: viewer.key)
+        }
+    }
+
+    /// In a viewer: the answers by its newest message, the rest as the core serves them.
+    private static func stands(_ item: MenuItem, in viewer: ConversationModel) -> (shown: Bool, enabled: Bool)? {
+        guard let command = item.command, ConversationModel.answers.contains(command) else { return nil }
+        return (true, viewer.answers(command))
+    }
+
+    /// The Mac's symbol for the core's command.
+    private static func symbol(_ command: String?) -> String {
+        switch command {
+        case "reply": "arrowshape.turn.up.left"
+        case "reply-all": "arrowshape.turn.up.left.2"
+        case "forward": "arrowshape.turn.up.right"
+        case "archive": "archivebox"
+        case "trash": "trash"
+        case "move-to": "folder"
+        case "label-as": "tag"
+        case "snooze": "clock"
+        default: "questionmark"
+        }
+    }
+}
+
+/// A conversation in a window of its own, by its mailbox row's key: closed with the window.
+struct ConversationWindow: View {
+    @State private var model: ConversationModel
+
+    init(key: String) { _model = State(initialValue: ConversationModel(key: key, viewer: true)) }
+
+    var body: some View {
+        ConversationView(model: model)
+            .frame(minWidth: 480, minHeight: 360)
+            .navigationTitle(model.head?.title ?? "")
+            .toolbar { ConversationToolbar(model: ClientModel.shared, viewer: model) }
+            .onAppear { model.start() }
+            .onDisappear { model.stop() }
+    }
+}
+#endif

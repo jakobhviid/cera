@@ -47,12 +47,26 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
 }
 
 /// The commands the apps can do now, through the wire. Each window's package adds those it serves (ROADMAP.md, M3):
-/// Mail's list (10A), the triage of the rows selected, on their keys.
-pub const SERVED: &[&str] = &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
+/// Mail's list (10A), the triage of the rows selected, on their keys; the conversation (10B), the row selected opened in
+/// a window of its own and its message's headers and original.
+pub const SERVED: &[&str] = &[
+    "archive",
+    "trash",
+    "spam",
+    "not-spam",
+    "mark-read",
+    "mark-unread",
+    "star",
+    "unstar",
+    "open-in-window",
+    "show-headers",
+    "show-original",
+];
 
 /// The served commands that act on the rows selected in a Mail window: served through the window's own menus and
 /// keys, which know the selection, and out of Go To until its session knows it.
-const ON_SELECTION: &[&str] = &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
+const ON_SELECTION: &[&str] =
+    &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar", "open-in-window", "show-headers", "show-original"];
 
 /// The commands the Contacts app does from its menu with what it has selected or shows (10F, 10F2): enabled in its menus
 /// and, over its window, offered by Go To (`contacts_go_to_serves`). The commands that need the Mail or the Calendar app
@@ -260,7 +274,22 @@ fn mail_menus() -> Vec<MenuRow> {
         menu("message", "Message", message),
         menu("window", "Window", apps(None)),
         help(),
+        conversation_toolbar(),
     ]
+}
+
+/// The toolbar over Mail's conversation (docs/design/mac.md, 3.1, "The toolbar"), not a menu: its three groups in the
+/// order GNOME's header bar has them, each item dimmed until its command is served, as the menus' are.
+fn conversation_toolbar() -> MenuRow {
+    let groups: [&[&str]; 3] = [&["reply", "reply-all", "forward"], &["archive", "trash"], &["move-to", "label-as", "snooze"]];
+    let mut items = Vec::new();
+    for (at, group) in groups.iter().enumerate() {
+        if at > 0 {
+            items.push(separator());
+        }
+        items.extend(group.iter().map(|name| command(Table::Mail, name)));
+    }
+    menu("toolbar", "", items)
 }
 
 fn calendar_menus() -> Vec<MenuRow> {

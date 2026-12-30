@@ -357,8 +357,8 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
     let answers = if message.draft {
         Vec::new()
     } else {
-        // Reply, Reply All and Forward are the composer's (10C): dimmed until it comes.
-        ["reply", "reply-all", "forward"].into_iter().map(|name| item(name, None, false)).collect()
+        // Reply, Reply All and Forward open the window's composer on this message (10C).
+        ["reply", "reply-all", "forward"].into_iter().map(|name| item(name, None, true)).collect()
     };
     let mut menu: Vec<MenuItem> = Vec::new();
     for name in MESSAGE_OWN {
@@ -371,7 +371,9 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
         menu.push(item(name, None, super::mailbox::ON_ROWS.contains(&name)));
     }
     menu.push(MenuItem { separator: true, ..MenuItem::default() });
-    for (name, served) in MESSAGE_TOOLS {
+    // Its tools, those the Mac's window serves on (Show Headers and Show Original read the store), the others dimmed.
+    for name in crate::mail_window::MESSAGE_TOOLS {
+        let served = crate::mac_menus::SERVED.contains(&name);
         menu.push(item(name, served.then_some(name), served));
     }
     let others = crate::mail::has_others_to_reply_to(&message.from, &message.recipients, &state.own);
@@ -379,7 +381,8 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
         key,
         account: state.user.clone(),
         id: message.id,
-        first: sender.clone(),
+        initials: crate::initials::initials(&sender),
+        try_again: "Try Again".to_owned(),
         address: (!named.is_empty()).then(|| message.from.clone()),
         recipients: reading::recipients_line(&shown),
         people,
@@ -391,6 +394,7 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
         starred: message.starred,
         draft: message.draft,
         opens: state.first.open.contains(&message.id),
+        newest: state.messages.last().is_some_and(|newest| newest.id == message.id),
         folded_unread: folded.contains(&message.id),
         account_label: state.label.clone(),
         tint: state.tint.map(str::to_owned),
@@ -404,9 +408,6 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
 /// A message's own actions in its "…" menu, on it alone, in the one order (DESIGN.md, "A message's own actions").
 const MESSAGE_OWN: [&str; 6] = ["mark-read", "move-to", "label-as", "archive", "trash", "delete-forever"];
 
-/// Its tools, and whether the Mac's window serves each yet (Show Headers and Show Original read the store; Save as
-/// File and Print wait for their panels).
-const MESSAGE_TOOLS: [(&str, bool); 4] = [("show-headers", true), ("show-original", true), ("save-as-file", false), ("print", false)];
 
 /// The answer to a reading request on `conversation`, with what it carries in the frame's tail.
 pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: ReadingRequest) -> (ReadingAnswer, Vec<u8>) {
@@ -468,7 +469,8 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                         name: file.name.clone(),
                         mime: file.mime.clone(),
                         spoken: reading::file_spoken(&file.name, &size),
-                        tooltip: reading::file_tooltip(&file.name, &size, "Click to preview, or press Space"),
+                        tooltip: reading::file_tooltip(&file.name, &size, reading::QUICK_LOOK),
+                        save: reading::OPEN_RISKY.3.to_owned(),
                         open: reading::open_file_words(&file.name).to_owned(),
                         size,
                     }
@@ -500,19 +502,22 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
             let Some(found) = files.iter().find(|known| known.id == file) else {
                 return refused("This file is not in the message.".to_owned(), false);
             };
-            match open.message_file_to_open(file, &found.name).await {
-                Ok((path, risk)) => match tokio::fs::read(&path).await {
-                    Ok(bytes) => {
-                        let asks = risk.map(|risk| {
-                            let (title, cancel, confirm, _) = reading::OPEN_RISKY;
-                            Question { title: title.to_owned(), words: risk.words(&found.name), confirm: confirm.to_owned(), cancel: cancel.to_owned() }
-                        });
-                        let name = crate::files::safe_name(&found.name);
-                        (ReadingAnswer::File { name, mime: found.mime.clone(), asks }, bytes)
-                    }
-                    Err(error) => refused(format!("{} could not be read: {error}", found.name), false),
-                },
-                Err(error) => refused(format!("{} could not be opened: {}", found.name, crate::sending::flights::words(&error)), reading::retry_helps(&error)),
+            // Decrypted into memory and handed over in the frame's tail: the SDK's decrypted copy on disk
+            // (`message_file`) is refused in the Mac core's sandbox ("Operation not permitted"), and the app keeps its
+            // own copy for Quick Look.
+            match open.message_file_data(file).await {
+                Ok(bytes) => {
+                    let asks = crate::files::risk(&found.name, &bytes).map(|risk| {
+                        let (title, cancel, confirm, _) = reading::OPEN_RISKY;
+                        Question { title: title.to_owned(), words: risk.words(&found.name), confirm: confirm.to_owned(), cancel: cancel.to_owned() }
+                    });
+                    let name = crate::files::safe_name(&found.name);
+                    (ReadingAnswer::File { name, mime: found.mime.clone(), asks }, bytes)
+                }
+                Err(error) => {
+                    open.note(&error);
+                    refused(format!("{} could not be opened: {}", found.name, crate::sending::flights::words(&error)), reading::retry_helps(&error))
+                }
             }
         }
         ReadingRequest::Text { original, .. } => {
@@ -563,7 +568,7 @@ pub(super) fn link_opening(href: &str, warnings: &[(String, crate::links::Warnin
     }
     let found = crate::links::found(href, warnings, suspect);
     match crate::links::opening(href, found, asking) {
-        crate::links::Opening::Open => LinkOpening::Open { href: href.to_owned() },
+        crate::links::Opening::Open => LinkOpening::Open { href: href.to_owned(), failed: reading::link_not_opened("") },
         crate::links::Opening::Ask(warning) => {
             let (before, host, after) = crate::links::address_parts(href).unwrap_or_else(|| (href.to_owned(), String::new(), String::new()));
             LinkOpening::Ask {
@@ -701,7 +706,10 @@ mod tests {
     #[test]
     fn a_link_opens_asks_or_is_refused_in_the_cores_words() {
         use crate::preferences::AskLinks;
-        assert_eq!(link_opening("https://example.org/", &[], false, AskLinks::default()), LinkOpening::Open { href: "https://example.org/".into() });
+        assert_eq!(
+            link_opening("https://example.org/", &[], false, AskLinks::default()),
+            LinkOpening::Open { href: "https://example.org/".into(), failed: "The link could not be opened".into() }
+        );
         let LinkOpening::Ask { title, host, .. } = link_opening("https://example.org/a", &[], true, AskLinks::default()) else {
             panic!("a suspect message's link asks");
         };

@@ -89,7 +89,7 @@ final class ClientModel {
         case .preferences(let rows):
             preferences = rows
             applyStyle()
-        case .places, .mailbox: break
+        case .places, .mailbox, .conversation: break
         // The Contacts app's views are opened by its own model, each with a listener of its own (mac/Contacts/).
         case .contactsSidebar, .contacts, .card: break
         }

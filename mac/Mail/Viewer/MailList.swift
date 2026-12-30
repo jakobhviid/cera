@@ -24,6 +24,10 @@ struct MailList: NSViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.coordinator = context.coordinator
+        // A double click opens the row in a window of its own (Mail's), a draft in its composer; Return stays the way
+        // into the conversation.
+        table.target = context.coordinator
+        table.doubleAction = #selector(Coordinator.opened(_:))
         table.setAccessibilityLabel("Messages")
         let menu = NSMenu()
         // Each item's own state, the core's, not AppKit's guess from its target.
@@ -208,6 +212,14 @@ struct MailList: NSViewRepresentable {
                 entry.isEnabled = item.served
                 menu.addItem(entry)
             }
+        }
+
+        /// A double click: the row in a window of its own (Open in New Window).
+        @objc func opened(_ sender: Any?) {
+            guard let table else { return }
+            let at = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
+            guard shown.indices.contains(at), case .message(let line) = shown[at] else { return }
+            mail.run("open-in-window", on: [line.key])
         }
 
         @objc private func chosen(_ sender: NSMenuItem) {

@@ -2419,7 +2419,7 @@ impl MailWindow {
         if let Some(reading) = &*self.reading.borrow() {
             reading.title.set_title("");
             reading.page.set_title("Message");
-            reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", "No Message Selected", None)));
+            reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", cera_core::reading::NONE_SELECTED, None)));
         }
         self.zoom_actions_follow();
         self.keep_place();

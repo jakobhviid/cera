@@ -682,8 +682,8 @@ pub struct MessageCard {
     pub id: u64,
     /// The sender by a card's name where their address is on one, else by the name the message gives, else the address.
     pub sender: String,
-    /// The first person, for the picture's initials.
-    pub first: String,
+    /// The sender's initials, for their picture.
+    pub initials: String,
     /// The address beside a name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
@@ -702,6 +702,9 @@ pub struct MessageCard {
     pub draft: bool,
     /// It opens with the conversation (the newest and the newest unread): its body is asked for at once.
     pub opens: bool,
+    /// The newest of the conversation, whichever end it is drawn at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub newest: bool,
     /// It is one of the folded unread that the `more` row opens.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folded_unread: bool,
@@ -710,8 +713,8 @@ pub struct MessageCard {
     pub account_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<String>,
-    /// Its own Reply, Reply All and Forward (none on a draft), dimmed until their window comes; Reply All with why
-    /// not where no one else is on it.
+    /// Its own Reply, Reply All and Forward (none on a draft), each opening a composer on it; Reply All with why not
+    /// where no one else is on it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<MenuItem>,
     /// Reply All's tooltip where it is dimmed for having no one else to reply to.
@@ -720,6 +723,8 @@ pub struct MessageCard {
     /// Its "…" menu: its own actions on it alone, then its tools, in the one order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<MenuItem>,
+    /// The button under a body that failed where trying again may help.
+    pub try_again: String,
     /// Why it is not dragged out (it expires: a copy would outlive it); none where it may be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_in: Option<String>,
