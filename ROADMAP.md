@@ -1334,11 +1334,40 @@ Sparkle and installed by the cask. From here a feature reaches both apps in the 
 | 7A | **The core on a Mac** | none (M0, item 3: the core has never been built there) | `mac/build-rust.sh` (from Vox Nubis's: arm64, the version), whatever `cfg` the core and the SDK need for SQLCipher on CommonCrypto and the SDK's C code; the whole of `cargo test --workspace` run on the build Mac against the fake Proton, the request budgets among them; `cera-dev` built there and run once on a lab account's kept session | none | build Mac | Opus |
 | 7B | **The process frame, proved** | none yet (mac-process-model.md, section 11, in its order) | `mac/project.yml`, `mac/Config/` (the four Info.plists and entitlements, `Base.xcconfig`, Dev identities `dev.hviid.Cera.Dev.*`), `mac/Core/`, `mac/Mail/`, `mac/Calendar/`, `mac/Contacts/` (empty apps that connect and say hello), `mac/dev-app.sh`, `mac/check.py`, a first `mac/release.sh` that signs with Developer ID and notarises the empty tree | none | yes: each row of section 11 (the socket in the group's container from three sandboxed apps; one core from Launch Services and the lock; the peer check; the Keychain item refused to an app; a notification's click and buttons with the core running and not, and the app brought forward; Open at Login through `SMAppService.mainApp`; the nested apps in Spotlight, the Apps view and the Dock; `WKWebView` with and without `network.client`; Sparkle replacing the tree; the same on a release-signed build; translocation; the MCP tool from a terminal), written back into the design; the launchd agent measured only if row 1 fails | Opus |
 | 7C | **The wire's frame, and one slice** | none (the frame every Mac row stands on) | new `shared/cera-wire/` (frames with a JSON head and a tail of bytes, hello and the build, a view's subscription with snapshot, changes and the snapshot again when behind, the one command message, routing to an app), new `shared/cera-core/src/remote.rs` and `remote/` (the service on a Unix socket, as `mcp::server`), new `shared/cera-client/` (no UniFFI yet), `cera-dev` speaking the wire; one slice end to end: the accounts and their standing, the sidebar's places with counts, Mark as Read; `tests/core/remote.rs`, `tests/core/guard.rs` (three clients ask what one window does; a reconnect asks nothing; a feed reads the store only; a held start asks nothing) | none | no (Linux, the gate) | Opus |
-| 7D | **What GNOME's windows decide, into the core** | none new (the rows stay Built on GNOME; checked again on the GNOME VM) | an inventory of every rule and kept state in `linux/cera/src` that is not drawing (a window's Undo and its ten minutes in `triage.rs`, the selection after a move, a message's flight in `sending.rs`, the mailbox's filter and order kept by `finding.rs`, `composer.json`, what `one_list.rs` gathers), each moved into `cera-core` with its test or named as drawing in the package's report; no behaviour changes | none | no (the GNOME VM, to see nothing changed) | Opus |
+| 7D | **What GNOME's windows decide, into the core** (merged 2026-12-30: Mail's triage and its Undo, the selection after a move, a message's flight, the list's filter and order, `composer.json`, Go To's people, as `cera_core::triage`, `sending::flights`, `list_views`, `composer::remembered`, `one_list::people`) | none new (the rows stay Built on GNOME; checked again on the GNOME VM) | an inventory of every rule and kept state in `linux/cera/src` that is not drawing (a window's Undo and its ten minutes in `triage.rs`, the selection after a move, a message's flight in `sending.rs`, the mailbox's filter and order kept by `finding.rs`, `composer.json`, what `one_list.rs` gathers), each moved into `cera-core` with its test or named as drawing in the package's report; no behaviour changes | none | no (the GNOME VM, to see nothing changed) | Opus |
 
 Why first, and together: each settles something everything later rests on, and they share no file. 7A and 7B are the
 only packages that may change the design. 7D is sized by its inventory, which comes first in it: if it finds more
 than a package holds, the rest is cut into wave 8 beside the window that needs it.
+
+**What GNOME's windows still decide, moved with the package that needs it** (7D's inventory, 2026-12-30; each
+package moves these into the core first, with tests and no behaviour change, before its Swift):
+- *8A:* the core process's pacing: notifications' follow loop, the start-up order (`application.rs`), one refresh at
+  a time, the picture, avatar and site-icon caches' lifetimes and fills, when the content-search fill is held back,
+  the tray's summary, "must sign in again" said once.
+- *9A:* Preferences' pages and their order, each setting's effect (`preferences.rs`, `follow`), the choices, the
+  filter rules builder.
+- *9D:* Go To's order (`goto::Open::rows`), the learned files and their rule, Go To's assembly in each window, the
+  calendar event cache (28 days back, 84 ahead, 60 s).
+- *10A:* which commands are on and the triage menu (`mail_window.rs`); search scope, opening a list or a selection,
+  reply rules, New Message's account, the signed-out words; row dates, page size, loading and empty notes, the
+  selection kept as rows move; the sidebar's entries, keys, menus and counts; Mark All as Read and Empty; the pickers'
+  destinations and a drop's meaning; Snooze's choices and the sender dialogs' words; rows' fallbacks and chips.
+- *10B:* mark-read batching (100 ms), four bodies at once, the notices and "N more unread", the head's words, editing
+  a scheduled message, the tools per message, expiring mail never dragged out, the 1 MiB and 200 KiB limits, the
+  attachment and link words.
+- *10C:* the draft's life (nothing written, close, discard with 8 s Undo, save states), when Send is allowed and why
+  not, the send-without-expiration question, expiry and schedule words, `link_address`, recipient splitting, merged
+  suggestions, the footer menu's offers, list numbering and markers.
+- *10D:* time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
+  search words, the sidebar's menu.
+- *10E:* editable and removable, the change queue, the question's order and defaults, paste, nudges, the card's line
+  order, the form read back, drag outcomes, Meet's state, share, manage and import words. The Calendar's Undo has no
+  cap or lifetime where Mail keeps 30 and Contacts 10, each for ten minutes: decided by the orchestrator (2026-12-30)
+  that it keeps 30 for ten minutes as Mail's, set when it moves.
+- *10F:* Contacts' Undo (10, ten minutes), grouping, the card's sections, the form read back, import, export and merge
+  words, when a card is fetched.
+- *10G:* drops' meanings and New Event with's invitees (`calendar/with_mail.rs`), the names of files dragged out.
 
 ### Wave 8: the core process and the apps' frame (5 packages; 8A first, then 8B, 8C and 8E at once; 8D any time)
 
@@ -1446,6 +1475,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **Two seen in 7D's sweep, not confirmed:** a new event made by a drag may take its colour (`calendar/drag.rs`,
+  `new_colour`) from another calendar than the one `new_event_calendar` picks; the conversation's head time
+  (`conversation.rs`, `when`) may ignore the 12-hour clock.
 - **The reading pane's header bar cut off on KDE Plasma after a login start** (seen 2026-12-29 on `ind-cera-kde-1`,
   not fixed): Mail made hidden by `cera --background` and shown later (`cera --mail`, the tray) at 1050 pixels kept
   Move to, Label As and Snooze in the bar, and Plasma's close button was cut off at the window's edge; a window shown
