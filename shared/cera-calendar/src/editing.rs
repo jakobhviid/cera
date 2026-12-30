@@ -198,30 +198,25 @@ pub fn parse_clock(text: &str) -> Option<Time> {
 }
 
 /// An event's length as Proton's end-time list says it (`TimeInput.tsx`): "30 min", "1 h", "1.5 h"; a quarter past the
-/// hour in whole minutes ("1 h 15 min"), and a day or more as days ("1 d 2 h"). `long` spells the units out, for a
-/// screen reader and a tooltip: "30 minutes", "1.5 hours", "1 hour 15 minutes".
-pub fn length_words(minutes: i64, long: bool) -> String {
+/// hour in whole minutes ("1 h 15 min"), and a day or more as days ("1 d 2 h"). The words spelled out, for a screen
+/// reader and a tooltip, are `card::length`'s.
+pub fn length_words(minutes: i64) -> String {
     let minutes = minutes.max(0);
     let (days, rest) = (minutes / MINUTES_PER_DAY, minutes % MINUTES_PER_DAY);
     let (hours, mins) = (rest / 60, rest % 60);
-    let unit = |count: i64, short: &str, one: &str, many: &str| match (long, count) {
-        (false, _) => format!("{count} {short}"),
-        (true, 1) => format!("{count} {one}"),
-        (true, _) => format!("{count} {many}"),
-    };
     // A half hour is Proton's decimal: 1.5 h, 3.5 h.
-    if days == 0 && mins == 30 {
-        return if hours == 0 { unit(30, "min", "minute", "minutes") } else if long { format!("{hours}.5 hours") } else { format!("{hours}.5 h") };
+    if days == 0 && mins == 30 && hours > 0 {
+        return format!("{hours}.5 h");
     }
     let mut parts = Vec::new();
     if days > 0 {
-        parts.push(unit(days, "d", "day", "days"));
+        parts.push(format!("{days} d"));
     }
     if hours > 0 {
-        parts.push(unit(hours, "h", "hour", "hours"));
+        parts.push(format!("{hours} h"));
     }
     if mins > 0 || parts.is_empty() {
-        parts.push(unit(mins, "min", "minute", "minutes"));
+        parts.push(format!("{mins} min"));
     }
     parts.join(" ")
 }
@@ -368,18 +363,13 @@ mod tests {
 
     #[test]
     fn an_events_length_is_said_as_protons_end_list_says_it() {
-        assert_eq!(length_words(30, false), "30 min");
-        assert_eq!(length_words(60, false), "1 h");
-        assert_eq!(length_words(90, false), "1.5 h");
-        assert_eq!(length_words(120, false), "2 h");
-        assert_eq!(length_words(75, false), "1 h 15 min");
-        assert_eq!(length_words(0, false), "0 min");
-        assert_eq!(length_words(1_440 + 120, false), "1 d 2 h");
-        assert_eq!(length_words(30, true), "30 minutes");
-        assert_eq!(length_words(60, true), "1 hour");
-        assert_eq!(length_words(90, true), "1.5 hours");
-        assert_eq!(length_words(75, true), "1 hour 15 minutes");
-        assert_eq!(length_words(1, true), "1 minute");
+        assert_eq!(length_words(30), "30 min");
+        assert_eq!(length_words(60), "1 h");
+        assert_eq!(length_words(90), "1.5 h");
+        assert_eq!(length_words(120), "2 h");
+        assert_eq!(length_words(75), "1 h 15 min");
+        assert_eq!(length_words(0), "0 min");
+        assert_eq!(length_words(1_440 + 120), "1 d 2 h");
     }
 
     #[test]

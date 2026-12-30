@@ -283,9 +283,9 @@ impl WhenEditor {
                 self.start_time.set_text(&clock(start.time()));
                 self.end_time.set_text(&clock(end.time()));
                 let minutes = (end.timestamp().as_second() - start.timestamp().as_second()) / 60;
-                self.length.set_label(&editing::length_words(minutes, false));
-                self.length.set_tooltip_text(Some(&format!("Length: {}", editing::length_words(minutes, true))));
-                self.length.update_property(&[gtk::accessible::Property::Label(&format!("Length: {}", editing::length_words(minutes, true)))]);
+                self.length.set_label(&editing::length_words(minutes));
+                self.length.set_tooltip_text(Some(&format!("Length: {}", cera_calendar::card::length(minutes))));
+                self.length.update_property(&[gtk::accessible::Property::Label(&format!("Length: {}", cera_calendar::card::length(minutes)))]);
                 self.length.set_visible(true);
                 self.start_time.set_visible(true);
                 self.end_time.set_visible(true);
