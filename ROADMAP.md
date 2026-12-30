@@ -856,6 +856,34 @@ and again at `Ran::next`, resumed at the start from `standing`; the Sync page ch
 is still Save Contacts In's, offering to turn the follower off when it is not. Groups copied by name are tested on
 the fake Proton only (the lab accounts are free): for the maintainer's live check.
 
+## Proton Meet inside Cera: a spike first (maintainer, 2026-12-30)
+
+Cera opens a Proton Meet link itself and joins the meeting with no second sign-in and no permission questions: a Meet
+window running Proton's own Meet web client, loaded from `meet.proton.me` as Proton's Meet desktop app does
+(`WebClients/applications/meet-desktop`, Electron), so it follows Proton's updates by itself. It is the one exception
+to Cera holding no web content of Proton's (maintainer, 2026-12-30: "meet would be the only exception"); no battery
+gain is expected, the gain is no other app and no web link. Before any of it is built, **a spike on its own branch
+(`spike/meet-window`), never merged, ending in a note (`docs/design/meet-spike.md`, merged alone) for the maintainer
+to decide on.** One Opus agent, read and try only, when the usage allows, after the current wave. It answers:
+1. **Does WebKitGTK run a Meet call?** `meet.proton.me` in a WebKitGTK window on the GNOME VM, lab A and lab B in one
+   meeting (two windows or two VMs): audio, video, screen share, and Proton's end-to-end encryption (LiveKit's
+   encoded frame transforms, `@proton-meet/proton-meet-core`). What works, what does not, and why (WebKitGTK's
+   WebRTC through GStreamer, Fedora's build options). The same with WKWebView on a Mac test VM.
+2. **No second sign-in:** Proton's session fork (one signed-in client hands a session to another; `packages/shared`'s
+   authentication) from the account's kept session into the window, its requests counted (a few at joining, within
+   PRINCIPLES.md, 13), the forked session ended when the window closes.
+3. **Permissions granted by themselves:** camera, microphone and screen granted without asking for
+   `meet.proton.me` only (WebKitGTK's permission requests; on GNOME the camera and screen still pass the desktop's
+   portals, which may ask once: say what remains), refused for any other origin; the window never navigates away
+   from Meet (links open in the browser).
+4. **Taking over links:** inside Cera (Join on an event, a Meet link in a message, the invitation card) and from
+   outside: Proton's desktop app registers `proton-meet:` (`x-scheme-handler/proton-meet`, `DEEPLINK_PROTOCOL`), which
+   Cera could register too; plain `https://meet.proton.me/...` links from other apps go to the browser on Linux and to
+   Safari on the Mac unless the person routes them (what is possible on each, without a browser extension).
+5. **If WebKitGTK cannot:** the cost of a Chromium helper process inside Cera, based on Proton's meet-desktop (GPL):
+   its size, its security updates becoming Cera's, and the Flatpak (`zypak`); measured or read, not built.
+The lab accounts are free plans: say what a free account may do in Meet, and clean up every meeting made.
+
 ## Cera for AI agents (MCP)
 
 Wanted by the maintainer (2026-12-25): Cera serves AI agents, **off until switched on**, the design Verso's widened as
