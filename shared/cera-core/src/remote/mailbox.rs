@@ -407,7 +407,8 @@ pub(super) const MOVES: [&str; 5] = ["archive", "trash", "spam", "not-spam", "de
 pub(super) const ON_ROWS: [&str; 8] = ["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
 
 /// What the rows `keys` selected in `state` can have done to them: the commands on, by the core's names (a verb with
-/// an opposite by the way that applies), the other way of each such verb left out, and the rows' context menu.
+/// an opposite by the way that applies), those a selection turns that are off now, the other way of each such verb
+/// left out, and the rows' context menu.
 pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_wire::messages::Selection {
     use cera_wire::views::MenuItem;
     let rows: Vec<FeedRow> = keys.iter().filter_map(|key| state.row(key).cloned()).collect();
@@ -427,6 +428,7 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_
     // A verb that turns is on by the way that applies, its other way left out while rows are selected.
     let mut on: Vec<String> = Vec::new();
     let mut hidden: Vec<String> = Vec::new();
+    let mut off: Vec<String> = Vec::new();
     for (name, enabled) in mail_window::commands_on(&rows, here, &context) {
         let (way, other) = match name {
             "read" => (mail_window::way_of("mark-read", &rows, here), Some(["mark-read", "mark-unread"])),
@@ -436,6 +438,8 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_
         };
         if enabled {
             on.push(way.to_owned());
+        } else {
+            off.extend(other.map_or_else(|| vec![way.to_owned()], |pair| pair.into_iter().map(str::to_owned).collect()));
         }
         if let (Some(pair), false) = (other, rows.is_empty()) {
             hidden.extend(pair.into_iter().filter(|name| *name != way).map(str::to_owned));
@@ -458,7 +462,7 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_
             });
         }
     }
-    cera_wire::messages::Selection { on, hidden, menu: items }
+    cera_wire::messages::Selection { on, off, hidden, menu: items }
 }
 
 /// The row to select once the rows `leaving` (keys) leave `state`'s list, as Settings' After Archiving or Deleting

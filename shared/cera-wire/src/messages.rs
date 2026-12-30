@@ -99,12 +99,15 @@ pub enum FromCore {
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
-/// way that applies: `mark-unread` where every row is read), which are left out of the menus (the other way of such a
+/// way that applies: `mark-unread` where every row is read), which that a selection turns are off now (dimmed), which
+/// are left out of the menus (the other way of such a
 /// verb, while there is a selection), and the context menu of the rows, in the one order, its sections split by
 /// separators.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     pub on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
     pub menu: Vec<crate::views::MenuItem>,

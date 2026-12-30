@@ -321,6 +321,7 @@ pub struct NoteLine {
 #[uniffi::remote(Record)]
 pub struct Selection {
     pub on: Vec<String>,
+    pub off: Vec<String>,
     pub hidden: Vec<String>,
     pub menu: Vec<MenuItem>,
 }

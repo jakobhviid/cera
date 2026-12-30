@@ -246,6 +246,7 @@ async fn a_mailbox_lists_its_rows_and_archive_takes_the_selected_out_with_the_ne
     .await;
     assert!(selection.on.iter().any(|name| name == "archive") && selection.on.iter().any(|name| name == "mark-read"), "{selection:?}");
     assert!(selection.hidden.iter().any(|name| name == "mark-unread") && !selection.on.iter().any(|name| name == "mark-unread"));
+    assert!(selection.off.iter().any(|name| name == "delete-forever") && selection.off.iter().all(|name| !selection.on.contains(name)), "{selection:?}");
     let titles: Vec<&str> = selection.menu.iter().filter(|item| !item.separator).map(|item| item.title.as_str()).collect();
     assert!(titles.contains(&"Mark as Read") && titles.contains(&"Archive") && titles.contains(&"Move to Spam"), "{titles:?}");
     assert!(selection.menu.iter().find(|item| item.title == "Archive").is_some_and(|item| item.served));
