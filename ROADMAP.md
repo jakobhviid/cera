@@ -108,10 +108,10 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **Flaky under a loaded gate:** `scale::a_row_that_changed_is_read_alone_and_put_in_its_place` and
   `senders::a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_nothing` (both pass alone; found with
   EV2a).
-- **From EV1a (changes shown at once, merged 2026-12-30):** answers from Go To and from a notification do not name
-  the organiser in their toast (they call `answers::answer`, not `answer_telling`); a refusal's toast has no
-  Try Again; the delete toast reads "… John Smith was told. This change cannot be undone" (to say in fewer words, with
-  EV3b's telling).
+- **From EV3b (telling people with Undo, merged 2026-12-30), seen on the VM:** the Mail invitation card's refused
+  answer has no Try Again (its toast says "The answer was not sent"); the pane's This Event | All Events goes back to
+  This Event once a change is saved; the pane's held bar wraps its words narrowly beside Discard and Send Now at 360
+  wide; the Delete key acts on an invitation still selected after the pane has emptied.
 - **From EV3a (the pane, merged 2026-12-30):** the pane's person rows open no person popover yet (the card's
   invitation list does); a person sub-page, as E4a drew it, is left. A store saved before EV3a lacks the calendar's
   reminders until its settings are read again or change, and the card and pane say "Reminders from the calendar"
@@ -331,8 +331,8 @@ Each package is gated and merged alone; a beta after each wave.
     `view::lay_out_month`'s dot rows, the agenda opening at today with the earlier days folded). **A beta after EV2.**
   - **EV3, after EV2a:** *EV3a, The Pane* merged 2026-12-30 (`cera_calendar::pane`: the pane in place of the form and
     Details…, its sub-pages and the held bar, Delete as an icon in the card's and the pane's header).
-    *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
-    person's terms. *EV3c, The Invitee* (Opus, beside EV3b): their reminders and calendar, overlap, a note with the
+    *EV3b, Telling People, with Undo* merged 2026-12-30 (the change waits the Undo Send delay in memory, the series
+    popover, the pane's This Event | All Events, the core's `series_question`, `told_in`, `put_back`). *EV3c, The Invitee* (Opus, beside EV3b): their reminders and calendar, overlap, a note with the
     answer (an SDK patch through `third_party/`), what changed, the Maybe mark, the cancelled card, Join always, other
     services' links, Mail's Meet line. *EV3d, The Calendar in Mail* (Sonnet, low priority, any time): the reply that
     moves the invitation card, notifications and rows naming the event. Last, *E6, Busy Times* (Opus).
@@ -1582,7 +1582,8 @@ package moves these into the core first, with tests and no behaviour change, bef
   zoom of the hours and Refresh (not served yet); a calendar row's settings, share, import, export and delete (dimmed
   in its menu now); the date names in the person's language (English now) and ⌥⌘-click for Show Only. To check on
   the VM: VoiceOver over the grid, a secondary zone shown, a notification's click opening its event.
-- *10E:* the inspector on `cera_calendar::pane` as it is (its groups, words, the delete button and the held bar,
+- *10E:* EV3b's waiting change and its toast's words (`told_in`, `put_back`, `answer_taken_back`, `not_sent`,
+  `held_under`), the series popover (`series_question`, `occurrences_for`); the inspector on `cera_calendar::pane` as it is (its groups, words, the delete button and the held bar,
   EV3a); the new event's card on `cera_calendar::new_card` (its lines, people rows, Meet line and default button,
   EV2a); editable and removable, the change queue, the question's order and defaults, paste, nudges, the card's line
   order, the form read back, drag outcomes, Meet's state, share, manage and import words. The Calendar's Undo has no
@@ -1787,6 +1788,10 @@ Each passes alone and has failed in a gate while other agents built on the machi
   time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
+
+- **A change waiting to tell people is lost if Cera crashes** (EV3b, 2026-12-30): the wait is Cera's, in memory, so
+  nothing reached Proton and nothing is half done, but the change is gone. Keep it so, or keep waiting changes on
+  disk? And an account's Undo Send delay above 20 s, if Proton allows one, gives an equally long toast.
 
 - **Month scrolling continuously** from one month to the next (the calendar review's finding 5 asked for it): C3
   kept Month paged, its weeks sharing the window's height so nothing is cut and today's week is always in view
