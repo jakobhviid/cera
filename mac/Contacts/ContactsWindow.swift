@@ -41,7 +41,9 @@ struct ContactsWindow: View {
             model.openSettings = { settings() }
             model.start()
             contacts.start()
+            contacts.take(model.place)
         }
+        .onChange(of: model.place) { _, route in contacts.take(route) }
     }
 }
 

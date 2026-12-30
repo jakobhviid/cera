@@ -68,6 +68,18 @@ final class ContactsModel {
         return rows.first { $0.key == key && $0.kind == "contact" }
     }
 
+    /// What the core carried to this window (`ClientModel.place`): a new contact, or a place by its sidebar key. Taken, so
+    /// it is not done twice; any other route is not this window's.
+    func take(_ route: Route?) {
+        guard let route else { return }
+        switch route {
+        case .newContact: newContact()
+        case .showPlace(let key): place = key
+        default: return
+        }
+        ClientModel.shared.place = nil
+    }
+
     /// Starts the views once the connection is the core's: the sidebar and the list.
     func start() {
         guard !started else { return }
