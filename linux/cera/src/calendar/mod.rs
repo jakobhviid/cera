@@ -26,6 +26,7 @@ mod month_tests;
 mod start_tests;
 pub mod goto;
 mod invitations;
+mod invitee;
 mod line;
 pub mod manage;
 mod marks;

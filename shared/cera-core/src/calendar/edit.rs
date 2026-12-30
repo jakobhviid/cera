@@ -12,9 +12,12 @@ mod answer;
 mod cancelled;
 mod export;
 mod invite;
+mod own_copy;
 mod reply;
 mod series;
 pub use answer::Answered;
+pub use own_copy::OwnCopy;
+pub(crate) use own_copy::forget_earlier_copy;
 pub use series::{Occurrences, Split};
 pub use reply::{Reply, ReplyState};
 pub use ahead::{OfflineChange, RefusedChange};
@@ -447,6 +450,12 @@ impl OpenAccount {
             let event_id = &self.resolved(from, event_id).await?;
             if from == to {
                 return Ok(event_id.to_owned());
+            }
+            // An invitation the person did not organise is theirs to move, its organiser's parts as they are.
+            if let Some(kept) = store::kept_event(&mut self.context().user_stash().connection(), from, event_id).await?
+                && kept["IsOrganizer"].as_u64() == Some(0)
+            {
+                return self.move_invitation(from, event_id, to, kept).await;
             }
             let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
             let old_bootstrap = self.bootstrap(from).await?;

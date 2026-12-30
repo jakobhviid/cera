@@ -40,6 +40,13 @@ pub fn unanswered(occurrence: &EventOccurrence) -> bool {
     !occurrence.cancelled && occurrence.invited.is_some_and(|invited| invited.answer.is_none())
 }
 
+/// Answered Maybe by the person, not cancelled: its tile marked "?" and filled at half strength
+/// (`cera_calendar::invitee::MAYBE_MARK`), so the mark is never colour alone.
+#[must_use]
+pub fn maybe(occurrence: &EventOccurrence) -> bool {
+    !occurrence.cancelled && occurrence.invited.is_some_and(|invited| invited.answer == Some(Answer::Maybe))
+}
+
 /// Declined by the person: hidden unless Show Declined Events is on (DESIGN.md, "Grid").
 #[must_use]
 pub fn declined(occurrence: &EventOccurrence) -> bool {
@@ -73,6 +80,9 @@ pub fn event_spoken(occurrence: &EventOccurrence, calendar: &str, zone: &TimeZon
     }
     if declined(occurrence) {
         parts.push("declined".to_owned());
+    }
+    if maybe(occurrence) {
+        parts.push(cera_calendar::invitee::MAYBE_SAID.to_owned());
     }
     if let Some(mark) = mark_words(occurrence) {
         parts.push(mark.to_owned());
@@ -344,6 +354,7 @@ fn states_of(item: &Item, past: bool) -> Vec<String> {
     on(past, "past");
     on(unanswered(occurrence), "invitation");
     on(declined(occurrence), "declined");
+    on(maybe(occurrence), "maybe");
     on(occurrence.cancelled, "cancelled");
     on(occurrence.sending, "sending");
     on(occurrence.waiting, "waiting");
@@ -1178,6 +1189,12 @@ mod tests {
         assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, invitation not answered, not yet at Proton");
         assert_eq!(more_spoken(date(2026, 12, 28), 1), "1 more event on Monday 28 December");
         assert_eq!(day_spoken(date(2026, 12, 28), date(2026, 12, 29)), "Monday 28 December");
+        item.occurrence.invited = Some(crate::calendar::Invited { answer: Some(Answer::Maybe) });
+        item.occurrence.sending = false;
+        assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, you said maybe");
+        assert!(maybe(&item.occurrence));
+        item.occurrence.cancelled = true;
+        assert!(!maybe(&item.occurrence), "a cancelled event has no answer to mark");
         assert_eq!(city_of("America/New_York"), "New York");
     }
 }

@@ -16,6 +16,9 @@
 //! (`cera_core::colours::PAST_FILL`) with its colour's edge and the window's text, never faded words. Fills are mixed
 //! into the window's ground rather than laid over it, so an event drawn over another hides the one under it.
 //!
+//! An invitation the person answered Maybe is filled at half Soft's tint in both styles, with the window's text, and
+//! says "?" before its time.
+//!
 //! An event with a change on its way to Proton (`EventOccurrence::sending`), and a change the card holds shown on the
 //! grid, are outlined dashed in its colour (in Vivid, in its text's colour, which reads on the fill in light and
 //! dark), over whatever else marks it.
@@ -67,6 +70,14 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
         fill = ground(soft.past_fill),
         hover = ground(soft.past_hover)
     );
+    // Maybe (`cera_calendar::invitee::MAYBE_FILL`): Soft's tint at half its strength in both styles, the window's text
+    // and the colour's edge, with "?" before its time in the words, so it is never told by colour alone.
+    let maybe = format!(
+        ".{name}.cera-event.maybe:not(.past):not(.dotted) {{ background-color: {fill}; color: @window_fg_color; border-left: 3px solid {lifted}; }}
+         .{name}.cera-event.maybe:not(.past):not(.dotted):hover {{ background-color: {hover}; }}",
+        fill = ground(soft.fill * cera_calendar::invitee::MAYBE_FILL),
+        hover = ground(soft.hover * cera_calendar::invitee::MAYBE_FILL)
+    );
     let events = match how {
         Colours::Soft => format!(
             ".{name}.cera-event {{ background-color: {fill}; border-left: 3px solid {lifted}; }}
@@ -111,6 +122,7 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
     );
     format!(
         "{events}
+         {maybe}
          {dotted}
          .{name}.cera-dot {{ background-color: {lifted}; }}
          checkbutton.{name} check {{ border-color: #{hex}; }}

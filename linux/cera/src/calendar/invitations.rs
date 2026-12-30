@@ -99,7 +99,8 @@ pub fn show(window: &CalendarWindow, at: &gtk::Widget) {
     }
 }
 
-/// One invitation's row: its title, when, from whom and in which calendar; its answers and Show Invitation in Mail.
+/// One invitation's row: its title, when, from whom and in which calendar, "Changed: Moved to 13:00 (was 10:00)" where
+/// an update changed it since; its answers and Show Invitation in Mail.
 fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk::ListBox) -> gtk::ListBoxRow {
     let zone = window.zone_of();
     let when = &item.occurrence.occurrence.when;
@@ -120,6 +121,8 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
     texts.append(&title);
     texts.append(&under);
+    // Changed since the person last had it: what changed, from the store (`invitee::changed_line`).
+    texts.append(&super::invitee::changed_caption(window, item));
     let buttons = gtk::Box::builder().spacing(6).build();
     let linked = gtk::Box::builder().css_classes(["linked"]).build();
     let row = gtk::ListBoxRow::builder().activatable(true).build();

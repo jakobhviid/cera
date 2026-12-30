@@ -24,12 +24,12 @@ pub fn turn_off_automatic(window: &CalendarWindow, open: Arc<OpenAccount>) {
     });
 }
 
-/// The card's meeting line (DESIGN.md, "The event line"), right under When: where the event has a link, the meeting's
-/// service by name ("Proton Meet") and never the link, which carries the meeting's password; while joining is on offer
-/// (from ten minutes before until the end, as the notification and the tray offer it) **Join** with the service's name
-/// as the card's one prominent button, and pressing the line joins too. Its menu (also the Menu key and Shift+F10 on
-/// the line): Join Meeting while the button is not shown, Copy Link, and Remove Meet Link where the link is the
-/// event's conference and the person organizes it. Where the person organizes an event with no link, the line says
+/// The card's meeting line (DESIGN.md, "The event line"), right under When: where the event has a link (Proton Meet,
+/// Zoom, Teams, Google Meet and the like, `cera_calendar::links`), **Join** with the meeting's service by name ("Join
+/// Proton Meet") and never the link, which carries the meeting's password; from ten minutes before until the end (as
+/// the notification and the tray offer it) the card's one prominent button, with when it starts beside it, and
+/// pressing the line joins too. Its menu (also the Menu key and Shift+F10 on the line): Copy Link, and Remove Meet
+/// Link where the link is the event's conference and the person organizes it. Where the person organizes an event with no link, the line says
 /// "Add Proton Meet Link", dimmed, and pressing it makes one with the change (`edit::add_meet_link`) while the card
 /// waits, saying "Adding a Proton Meet link…", then shows the link's line; a change that asks first ("Send Update?")
 /// closes the card for the question, and one cancelled or refused offers Add Proton Meet Link again. None for an event
@@ -58,29 +58,15 @@ pub fn card_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Opti
     }
 }
 
-/// When joining `item` is on offer now, in words: "starts in 6 min", "on now".
-fn on_offer(item: &Item, now: &jiff::Zoned) -> Option<String> {
-    let cera_calendar::recurrence::When::Timed { start, end } = &item.occurrence.occurrence.when else { return None };
-    let event = cera_core::tray::Event {
-        title: String::new(),
-        start: start.clone(),
-        end: end.clone(),
-        all_day: false,
-        link: Some(String::new()),
-        account: String::new(),
-        calendar_id: String::new(),
-        event_id: String::new(),
-    };
-    if item.occurrence.cancelled || !cera_core::tray::join_open(&event, now) {
-        return None;
-    }
-    Some(if start.timestamp() > now.timestamp() { format!("starts {}", cera_core::tray::in_words(start, now)) } else { "on now".to_owned() })
-}
-
-/// Fills `line` with the meeting at `link`: Join while it is on offer, the service's name otherwise, and its menu.
+/// Fills `line` with the meeting at `link` (`cera_calendar::links::meeting_line`): **Join** with the service's name
+/// always, a plain button, and from ten minutes before until the end the card's one prominent button with when it
+/// starts beside it; pressing the line joins too. Then its menu.
 fn show_link(window: &CalendarWindow, item: &Item, line: &Line, link: &str, removable: bool) {
-    let service = cera_calendar::links::service_name(link);
-    let offered = on_offer(item, &jiff::Zoned::now());
+    let times = match &item.occurrence.occurrence.when {
+        cera_calendar::recurrence::When::Timed { start, end } => Some((start, end)),
+        cera_calendar::recurrence::When::AllDay { .. } => None,
+    };
+    let said = cera_calendar::links::meeting_line(link, times, &jiff::Zoned::now());
     let open = {
         let (link, window) = (link.to_owned(), window.clone());
         Rc::new(move |widget: &gtk::Widget| {
@@ -88,45 +74,30 @@ fn show_link(window: &CalendarWindow, item: &Item, line: &Line, link: &str, remo
             gtk::UriLauncher::new(&link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {});
         })
     };
-    match &offered {
-        Some(when) => {
-            let join = gtk::Button::builder().label(format!("Join {service}")).css_classes(["suggested-action"]).halign(gtk::Align::Start).build();
-            let open_now = Rc::clone(&open);
-            join.connect_clicked(move |button| open_now(button.upcast_ref()));
-            let content = gtk::Box::builder().spacing(12).build();
-            content.append(&join);
-            content.append(&gtk::Label::builder().label(when).xalign(0.0).css_classes(["dimmed"]).build());
-            line.set_content(&content);
-            line.set_text(&format!("Join {service}"), when);
-            line.set_does(Does::Acts);
-            let open_now = Rc::clone(&open);
-            line.on_press(move |line| open_now(line.row().upcast_ref()));
-        }
-        None => {
-            line.set_hint(false);
-            line.set_text(service, "");
-            line.set_does(Does::Reads);
-        }
+    let join = gtk::Button::builder().label(&said.join).halign(gtk::Align::Start).build();
+    if said.prominent {
+        join.add_css_class("suggested-action");
     }
+    let open_now = Rc::clone(&open);
+    join.connect_clicked(move |button| open_now(button.upcast_ref()));
+    let content = gtk::Box::builder().spacing(12).build();
+    content.append(&join);
+    if let Some(when) = &said.when {
+        content.append(&gtk::Label::builder().label(when).xalign(0.0).css_classes(["dimmed"]).build());
+    }
+    line.set_hint(false);
+    line.set_content(&content);
+    line.set_text(&said.join, said.when.as_deref().unwrap_or_default());
+    line.set_does(Does::Acts);
+    let open_now = Rc::clone(&open);
+    line.on_press(move |line| open_now(line.row().upcast_ref()));
     let menu = gio::Menu::new();
-    if offered.is_none() {
-        menu.append(Some("Join Meeting"), Some("meet.join"));
-    }
     menu.append(Some("Copy Link"), Some("meet.copy"));
     if removable {
         menu.append(Some("Remove Meet Link"), Some("meet.remove"));
     }
     let button = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).css_classes(["flat"]).tooltip_text("Meeting Menu").valign(gtk::Align::Center).build();
     let actions = gio::SimpleActionGroup::new();
-    let join = gio::SimpleAction::new("join", None);
-    {
-        let (open, weak) = (Rc::clone(&open), button.downgrade());
-        join.connect_activate(move |_, _| {
-            if let Some(button) = weak.upgrade() {
-                open(button.upcast_ref());
-            }
-        });
-    }
     let copy = gio::SimpleAction::new("copy", None);
     {
         let (link, window) = (link.to_owned(), window.clone());
@@ -145,7 +116,7 @@ fn show_link(window: &CalendarWindow, item: &Item, line: &Line, link: &str, remo
             remove_from(&window, &item);
         });
     }
-    for action in [join, copy, remove] {
+    for action in [copy, remove] {
         actions.add_action(&action);
     }
     button.insert_action_group("meet", Some(&actions));

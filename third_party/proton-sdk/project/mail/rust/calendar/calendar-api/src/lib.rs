@@ -67,6 +67,17 @@ pub trait ProtonCalendar {
         update_time: &Zoned,
     ) -> impl Future<Output = ApiServiceResult<()>> + Send;
 
+    /// [`Self::update_calendar_event_attendee_status`], with a note given with the answer.
+    fn update_calendar_event_attendee_answer(
+        &self,
+        cal_id: &CalendarId,
+        event_id: &CalendarEventId,
+        att_id: &CalendarAttendeeId,
+        status: CalendarAttendeeStatus,
+        update_time: &Zoned,
+        comment: Option<CalendarAttendeeComment>,
+    ) -> impl Future<Output = ApiServiceResult<()>> + Send;
+
     /// <https://protonmail.gitlab-pages.protontech.ch/Slim-API/calendar/#tag/Event/operation/put_calendar-%7B_version%7D-%7BcalID%7D-events-%7BeventID%7D-personal>
     fn update_calendar_event_personal_part(
         &self,
@@ -166,11 +177,23 @@ impl<This: ?Sized + Sender<ProtonRequest, ProtonResponse>> ProtonCalendar for Th
         status: CalendarAttendeeStatus,
         update_time: &Zoned,
     ) -> ApiServiceResult<()> {
+        self.update_calendar_event_attendee_answer(cal_id, event_id, att_id, status, update_time, None).await
+    }
+
+    async fn update_calendar_event_attendee_answer(
+        &self,
+        cal_id: &CalendarId,
+        event_id: &CalendarEventId,
+        att_id: &CalendarAttendeeId,
+        status: CalendarAttendeeStatus,
+        update_time: &Zoned,
+        comment: Option<CalendarAttendeeComment>,
+    ) -> ApiServiceResult<()> {
         PUT!("{CALENDAR_V1}/{cal_id}/events/{event_id}/attendees/{att_id}")
             .body_json(UpdateCalendarEventAttendee {
                 status,
                 update_time: update_time.timestamp().as_second(),
-                comment: None,
+                comment,
             })?
             .send_with(self)
             .await?

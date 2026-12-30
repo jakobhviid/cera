@@ -7,7 +7,8 @@ use indoc::indoc;
 use itertools::Itertools;
 use jiff::civil::Weekday;
 use mail_calendar_api_v1::{
-    CalendarAttendeeStatus, CalendarNotificationsUpdate, ProtonCalendarMock,
+    CalendarAttendeeStatus, CalendarNotification, CalendarNotificationType,
+    CalendarNotificationsUpdate, ProtonCalendarMock,
 };
 use mail_calendar_common::{RsvpAnswer, RsvpEventId, RsvpMail};
 use mail_ical::ics;
@@ -21,6 +22,15 @@ struct TestCase {
     expected_mail: &'static str,
     expected_notifs: CalendarNotificationsUpdate,
     expected_status: CalendarAttendeeStatus,
+    // Reminders the person set on the event before answering (Cera).
+    own_notifs: Option<Vec<CalendarNotification>>,
+}
+
+fn own_notifs() -> Vec<CalendarNotification> {
+    vec![CalendarNotification {
+        ty: CalendarNotificationType::Push,
+        trigger: "-PT10M".parse().unwrap(),
+    }]
 }
 
 const TEST_YES: fn() -> TestCase = || TestCase {
@@ -29,6 +39,18 @@ const TEST_YES: fn() -> TestCase = || TestCase {
     expected_mail: "bar@pm.me accepted your invitation to some title",
     expected_notifs: CalendarNotificationsUpdate::SetToDefault,
     expected_status: CalendarAttendeeStatus::Yes,
+    own_notifs: None,
+};
+
+// Cera: the reminders the person set are sent back as they are, since Proton
+// takes a personal part without them as asking for the calendar's.
+const TEST_YES_OWN: fn() -> TestCase = || TestCase {
+    answer: RsvpAnswer::Yes,
+    expected_ics: "ACCEPTED",
+    expected_mail: "bar@pm.me accepted your invitation to some title",
+    expected_notifs: CalendarNotificationsUpdate::SetTo(own_notifs()),
+    expected_status: CalendarAttendeeStatus::Yes,
+    own_notifs: Some(own_notifs()),
 };
 
 const TEST_MAYBE: fn() -> TestCase = || TestCase {
@@ -37,17 +59,20 @@ const TEST_MAYBE: fn() -> TestCase = || TestCase {
     expected_mail: "bar@pm.me tentatively accepted your invitation to some title",
     expected_notifs: CalendarNotificationsUpdate::SetToDefault,
     expected_status: CalendarAttendeeStatus::Maybe,
+    own_notifs: None,
 };
 
 const TEST_NO: fn() -> TestCase = || TestCase {
     answer: RsvpAnswer::No,
     expected_ics: "DECLINED",
     expected_mail: "bar@pm.me declined your invitation to some title",
-    expected_notifs: CalendarNotificationsUpdate::Skip,
+    expected_notifs: CalendarNotificationsUpdate::SetToDefault,
     expected_status: CalendarAttendeeStatus::No,
+    own_notifs: None,
 };
 
 #[test_case(TEST_YES)]
+#[test_case(TEST_YES_OWN)]
 #[test_case(TEST_MAYBE)]
 #[test_case(TEST_NO)]
 #[tokio::test]
@@ -55,7 +80,8 @@ const TEST_NO: fn() -> TestCase = || TestCase {
 async fn basic(case: fn() -> TestCase) {
     let case = case();
     let world = world().await;
-    let event = world.event(|event| event.basic().using_address_key());
+    let mut event = world.event(|event| event.basic().using_address_key());
+    event.notifications.clone_from(&case.own_notifs);
 
     world
         .ctx
@@ -574,7 +600,8 @@ async fn recurring_with_single_edits() {
         .await;
 
     // Since the parent event had notifications already set up before[1], we
-    // don't expect them to change when the reply is changed to `Yes`
+    // don't expect them to change when the reply is changed to `Yes` (Cera:
+    // they are sent back as the event has them, here the calendar's)
     //
     // [1] our test starts with the parent event having a mocked `Maybe` answer
     //     and in reality answering `Maybe` already creates notifications, i.e.
@@ -586,7 +613,7 @@ async fn recurring_with_single_edits() {
             CALENDAR_ID,
             PARENT_EVENT_ID,
             Some("#aabbcc"),
-            CalendarNotificationsUpdate::Skip,
+            CalendarNotificationsUpdate::SetToDefault,
         )
         .await;
 
@@ -607,7 +634,7 @@ async fn recurring_with_single_edits() {
     // Since the second single edit had no notifications set up before[1] and
     // doesn't require to have any notifications now (`Unanswered` status is
     // notification-less, so to say), we don't expect for notifications to
-    // change here.
+    // change here (Cera: sent back as the event has them, the calendar's).
     //
     // [1] our test starts with the second single edit event having a mocked
     //     `No` answer
@@ -618,7 +645,7 @@ async fn recurring_with_single_edits() {
             CALENDAR_ID,
             CHILD1_EVENT_ID,
             Some("#aabbcc"),
-            CalendarNotificationsUpdate::Skip,
+            CalendarNotificationsUpdate::SetToDefault,
         )
         .await;
 

@@ -20,6 +20,7 @@ mod dav;
 mod drafts;
 mod exporting;
 mod importing;
+mod invitee;
 mod locating;
 mod extras;
 mod files;

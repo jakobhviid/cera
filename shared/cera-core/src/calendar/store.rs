@@ -121,6 +121,80 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            // An invitation's copy as the store held it before an update from its organiser changed what it says,
+            // kept until the person answers, so the card can say what changed with no request (`was_of`).
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_was (calendar_id TEXT NOT NULL, event_id TEXT NOT NULL, \
+                 raw TEXT NOT NULL, PRIMARY KEY (calendar_id, event_id))",
+                vec![],
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// An invitation the person did not organise, with people on it: only such a copy is kept as it was.
+fn is_invitation(event: &Value) -> bool {
+    event["IsOrganizer"].as_u64() == Some(0) && event["Attendees"].as_array().is_some_and(|attendees| !attendees.is_empty())
+}
+
+/// Whether the organiser's parts of the event (what it says, and when) differ between two of Proton's copies of it:
+/// someone's answer changes neither.
+fn says_otherwise(before: &Value, after: &Value) -> bool {
+    let parts = |event: &Value| event["SharedEvents"].as_array().map(|parts| parts.iter().map(|part| part["Data"].clone()).collect::<Vec<_>>());
+    before["StartTime"] != after["StartTime"] || before["EndTime"] != after["EndTime"] || parts(before) != parts(after)
+}
+
+/// Keeps the invitation `id`'s copy as the store held it, before `after` (none: its new parts are yet to be fetched)
+/// replaces it, where the organiser's update changed it; and lets an earlier copy go once Proton's copy says what it
+/// said again.
+async fn remember_was(tx: &mail_stash::stash::WriteTx<'_>, calendar: &str, id: &str, after: Option<&Value>) -> Result<(), StashError> {
+    let key = || params(vec![Box::new(calendar.to_owned()), Box::new(id.to_owned())]);
+    let held: Option<String> =
+        tx.query_value_opt("SELECT raw AS value FROM cera_calendar_events WHERE calendar_id = ? AND event_id = ? AND raw IS NOT NULL", key()).await?;
+    let was: Option<String> = tx.query_value_opt("SELECT raw AS value FROM cera_calendar_was WHERE calendar_id = ? AND event_id = ?", key()).await?;
+    let parse = |raw: Option<String>| raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let (held, was) = (parse(held), parse(was));
+    if let (Some(was), Some(after)) = (&was, after)
+        && !says_otherwise(was, after)
+    {
+        tx.execute("DELETE FROM cera_calendar_was WHERE calendar_id = ? AND event_id = ?", key()).await?;
+        return Ok(());
+    }
+    let Some(held) = held.filter(|held| was.is_none() && is_invitation(held)) else { return Ok(()) };
+    if after.is_none_or(|after| says_otherwise(&held, after)) {
+        tx.execute(
+            "INSERT INTO cera_calendar_was (calendar_id, event_id, raw) VALUES (?, ?, ?) ON CONFLICT (calendar_id, event_id) DO NOTHING",
+            params(vec![Box::new(calendar.to_owned()), Box::new(id.to_owned()), Box::new(held.to_string())]),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The invitation `event_id`'s copy as it was before its organiser's last update, kept until the person answers.
+pub(crate) async fn was_of(tether: &mut Tether, calendar_id: &str, event_id: &str) -> Result<Option<Value>, MailError> {
+    tables(tether).await?;
+    let raw = tether
+        .query_value_opt::<String>(
+            "SELECT raw AS value FROM cera_calendar_was WHERE calendar_id = ? AND event_id = ?",
+            params(vec![Box::new(calendar_id.to_owned()), Box::new(event_id.to_owned())]),
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(raw.and_then(|raw| serde_json::from_str(&raw).ok()))
+}
+
+/// Lets the invitation's earlier copy go: the person has answered what it says now.
+pub(crate) async fn forget_was(tether: &mut Tether, calendar_id: &str, event_id: &str) -> Result<(), MailError> {
+    tables(tether).await?;
+    let key = (calendar_id.to_owned(), event_id.to_owned());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            let (calendar, id) = key;
+            tx.execute("DELETE FROM cera_calendar_was WHERE calendar_id = ? AND event_id = ?", params(vec![Box::new(calendar), Box::new(id)])).await?;
             Ok(())
         })
         .await
@@ -324,6 +398,7 @@ pub(crate) async fn keep_event(tether: &mut Tether, calendar_id: &str, event: &V
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id, modified, raw) = row;
+            remember_was(tx, &calendar, &id, Some(event)).await?;
             tx.execute(
                 "INSERT INTO cera_calendar_events (calendar_id, event_id, start, end, modified, raw) \
                  VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (calendar_id, event_id) DO UPDATE SET \
@@ -348,6 +423,16 @@ pub(crate) async fn keep_times(tether: &mut Tether, calendar_id: &str, event: &V
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id, modified) = row;
+            // Its parts are fetched again: the copy held is kept first, should the organiser have changed it.
+            let newer: Option<i64> = tx
+                .query_value_opt(
+                    "SELECT modified AS value FROM cera_calendar_events WHERE calendar_id = ? AND event_id = ? AND raw IS NOT NULL AND modified < ?",
+                    params(vec![Box::new(calendar.clone()), Box::new(id.clone()), Box::new(modified)]),
+                )
+                .await?;
+            if newer.is_some() {
+                remember_was(tx, &calendar, &id, None).await?;
+            }
             tx.execute(
                 "INSERT INTO cera_calendar_events (calendar_id, event_id, start, end, modified, raw) \
                  VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (calendar_id, event_id) DO UPDATE SET \
@@ -382,7 +467,7 @@ pub(crate) async fn forget_event(tether: &mut Tether, calendar_id: &str, event_i
     tether
         .write_tx(async |tx| -> Result<(), StashError> {
             let (calendar, id) = key;
-            for table in ["cera_calendar_events", "cera_calendar_alarms", "cera_calendar_uids"] {
+            for table in ["cera_calendar_events", "cera_calendar_alarms", "cera_calendar_uids", "cera_calendar_was"] {
                 tx.execute(
                     format!("DELETE FROM {table} WHERE calendar_id = ? AND event_id = ?"),
                     params(vec![Box::new(calendar.clone()), Box::new(id.clone())]),
@@ -412,6 +497,7 @@ pub(crate) async fn forget_calendar(tether: &mut Tether, calendar_id: &str) -> R
                 "cera_calendar_alarm_windows",
                 "cera_calendar_whole",
                 "cera_calendar_uids",
+                "cera_calendar_was",
             ]
             {
                 tx.execute(format!("DELETE FROM {table} WHERE calendar_id = ?"), params(vec![Box::new(calendar.clone())]))

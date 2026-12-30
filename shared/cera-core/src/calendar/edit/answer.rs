@@ -49,7 +49,17 @@ impl OpenAccount {
     /// Answers the invitation `event_id` in `calendar` (the person's own calendar the event is in, its address the
     /// one invited) as `answer`: see the module's notes. The event as Proton keeps it afterwards is kept in the store.
     pub async fn answer_event(&self, calendar: &CalendarInfo, event_id: &str, answer: Answer) -> Result<Answered, MailError> {
-        self.editing(async move {
+        self.answer_event_noted(calendar, event_id, answer, None).await
+    }
+
+    /// [`Self::answer_event`], with a note to every participant (DESIGN.md, "The event's card": Reply with a Note):
+    /// sealed with the event's key and sent with the answer in the same request, and in the reply mailed to the
+    /// organizer (`third_party/patches/0028`). An answer given already is sent again when a note goes with it.
+    pub async fn answer_event_noted(&self, calendar: &CalendarInfo, event_id: &str, answer: Answer, note: Option<String>) -> Result<Answered, MailError> {
+        let note = note.map(|note| note.trim().to_owned()).filter(|note| !note.is_empty());
+        // On the heap: the answer's future is large in a debug build, and two held at once (a second answer taking
+        // the first's place) overflowed a test thread's stack.
+        Box::pin(self.editing(async move {
             let calendar_id = calendar.id.as_str();
             let event_id = &self.resolved(calendar_id, event_id).await?;
             let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
@@ -62,7 +72,7 @@ impl OpenAccount {
             if let Some(why) = unanswerable(&vevent, invited.is_some()) {
                 return Err(MailError::Invitation(why));
             }
-            if invited.is_some_and(|invited| invited.answer == Some(answer)) {
+            if note.is_none() && invited.is_some_and(|invited| invited.answer == Some(answer)) {
                 return Ok(Answered::Already);
             }
             if self.context().network_monitor_service().is_os_offline() {
@@ -80,6 +90,7 @@ impl OpenAccount {
             store::mark_sending(&mut tether, calendar_id, &ids).await?;
             let sent = async {
                 let mut event = self.rsvp_event(calendar, &bootstrap, &pgp, &vevent).await?;
+                keep_own_reminders(&mut event, &stored);
                 if !event.can_be_answered() {
                     return Err(MailError::Invitation(match event.progress {
                         cal::RsvpProgress::Cancelled => "The organiser cancelled this event",
@@ -91,7 +102,7 @@ impl OpenAccount {
                 let cache = Bootstraps(calendar_id, bootstrap.clone());
                 let mail = AnswerMail { account: self, bootstrap: &bootstrap, event: &vevent };
                 let now = Zoned::now();
-                event.answer(context.session(), &pgp, &rsvp_keys, &cache, mail, &now, answer.into()).await.map_err(|error| match error {
+                event.answer_with_note(context.session(), &pgp, &rsvp_keys, &cache, mail, &now, answer.into(), note.as_deref()).await.map_err(|error| match error {
                     RsvpAnswerError::Keys(error) => sdk(error),
                     RsvpAnswerError::Mail(error) => error,
                     RsvpAnswerError::Rsvp(error) => sdk(error),
@@ -110,8 +121,10 @@ impl OpenAccount {
             let read = self.read_again(calendar_id, event_id).await;
             store::unmark_sending(&mut tether, calendar_id, &ids).await?;
             read?;
+            // Answered as it is now: what the organiser's last update changed has been seen.
+            store::forget_was(&mut tether, calendar_id, event_id).await?;
             Ok(Answered::Sent)
-        })
+        }))
         .await
     }
 
@@ -161,6 +174,20 @@ impl OpenAccount {
             store::keep_event(&mut tether, calendar_id, event).await?;
         }
         Ok(())
+    }
+}
+
+/// An answer sends the person's reminders back with it (`third_party/patches/0029`), as the SDK read them from the
+/// event it fetched by UID, and a first Accept or Maybe sets the calendar's where that event has none. The store's
+/// copy, read from the event itself and shown on the card, has the ones the person set: they stand in where the
+/// fetched event has none, as the web calendar answers with the reminders the event shows (found on the VM,
+/// 2026-12-31: an Accept set the calendar's in place of the person's own).
+fn keep_own_reminders(event: &mut cal::RsvpEvent, stored: &CalendarEvent) {
+    let Some(own) = stored.notifications.as_ref().filter(|own| !own.is_empty()) else { return };
+    if let Some(fetched) = event.raw.as_deref_mut()
+        && fetched.notifications.as_ref().is_none_or(Vec::is_empty)
+    {
+        fetched.notifications = Some(own.clone());
     }
 }
 

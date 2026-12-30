@@ -570,6 +570,49 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar/edit/answer.rs"
+source = "sdk"
+how = "follows"
+# The note sent with an answer, through patch 0028: sealed with the event's session key and sent in the answer's own
+# request, and in the reply's body and COMMENT. The person's own reminders sent back with an answer, through patch
+# 0029, the store's copy standing in where the event fetched by UID has none.
+paths = [
+    "project/mail/rust/calendar/calendar-api/src/lib.rs",
+    "project/mail/rust/calendar/calendar-api/src/requests.rs",
+    "project/mail/rust/calendar/calendar-common/src/rsvp/answer.rs",
+    "project/mail/rust/crypto/crypto-calendar/src/event_decryptor.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/edit/answer.rs"
+source = "webclients"
+how = "follows"
+# Reply with a Note as the web calendar sends one: the note's limit, its sealing and signing context, the attendee's
+# Comment of the answer's request; and the reminders an answer keeps, as the web calendar's answer sends the ones the
+# event has.
+paths = [
+    "applications/calendar/src/app/components/events/RsvpSection.tsx",
+    "applications/calendar/src/app/containers/calendar/eventActions/getChangePartstatActions.ts",
+    "packages/shared/lib/calendar/crypto/encrypt.ts",
+    "packages/shared/lib/calendar/crypto/helpers.ts",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/calendar/edit/own_copy.rs"
+source = "webclients"
+how = "ported"
+# The invitee's own copy: their reminders through the personal part (an auto-added copy sealed to the calendar first),
+# their copy moved to another of their calendars (made there from the same event, the old deleted as moved), and the
+# notes each attendee sent with their answer (Type 0, in clear; a sealed one opened with the event's session key).
+paths = [
+    "applications/calendar/src/app/containers/calendar/eventActions/getUpdatePersonalPartActions.ts",
+    "applications/calendar/src/app/containers/calendar/eventActions/getSaveSingleEventActions.ts",
+    "applications/calendar/src/app/containers/calendar/getSyncMultipleEventsPayload.ts",
+    "applications/calendar/src/app/components/events/helpers/handleGetPartstatEncryptedComments.ts",
+    "packages/calendar/serialize.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/setup.rs"
 source = "webclients"
 how = "ported"

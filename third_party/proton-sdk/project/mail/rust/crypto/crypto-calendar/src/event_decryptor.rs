@@ -106,8 +106,9 @@ where
         })
     }
 
+    /// The event's session key, which also seals what its attendees write to one another (an answer's note).
     #[must_use]
-    pub(crate) fn session_key(&self) -> &P::SessionKey {
+    pub fn session_key(&self) -> &P::SessionKey {
         &self.session_key
     }
 

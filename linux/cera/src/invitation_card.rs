@@ -150,7 +150,13 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
         let own = invitation.calendar_event().map(|(_, event_id)| event_id);
         inner.append(&day_strip(account, start, end, own));
     }
-    if let Some(place) = invitation.location.as_deref().filter(|place| !place.trim().is_empty()) {
+    // The meeting by its service, with Join, never its link (`cera_calendar::links::meeting_line`); a place that is
+    // only the link is not shown either.
+    let link = cera_calendar::links::meeting_link(None, invitation.location.as_deref(), invitation.description.as_deref());
+    if let Some(link) = &link {
+        inner.append(&meet_line(link, &invitation.when));
+    }
+    if let Some(place) = invitation.location.as_deref().and_then(|place| cera_calendar::links::place_shown(place, link.as_deref())) {
         inner.append(&dim(place));
     }
     // By the card's name where the organiser's address is on one (`cera_core::card_names`).
@@ -261,6 +267,33 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
     inner.append(&buttons);
     frame.append(&inner);
     frame.update_property(&[gtk::accessible::Property::Label(&format!("Invitation: {title}, {when}"))]);
+}
+
+/// The meeting's line: its service by name ("Proton Meet", "Zoom Meeting") and Join, a plain button, the prominent
+/// one from ten minutes before until the end, as the event's card in the Calendar window has it.
+fn meet_line(link: &str, when: &When) -> gtk::Widget {
+    let times = match when {
+        When::Timed { start, end } => Some((start, end)),
+        _ => None,
+    };
+    let said = cera_calendar::links::meeting_line(link, times, &jiff::Zoned::now());
+    let row = gtk::Box::builder().spacing(8).build();
+    row.append(&gtk::Image::from_icon_name("camera-video-symbolic"));
+    row.append(&gtk::Label::builder().label(said.service).xalign(0.0).css_classes(["dimmed"]).build());
+    let join = gtk::Button::builder().label(&said.join).valign(gtk::Align::Center).build();
+    if said.prominent {
+        join.add_css_class("suggested-action");
+    }
+    let link = link.to_owned();
+    join.connect_clicked(move |button| {
+        let window = button.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new(&link).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+    });
+    row.append(&join);
+    if let Some(soon) = &said.when {
+        row.append(&gtk::Label::builder().label(soon).xalign(0.0).css_classes(["dimmed"]).build());
+    }
+    row.upcast()
 }
 
 /// "15:00 to 16:00 in New York" where the event's zone is not the person's; none where it is, or for all day.

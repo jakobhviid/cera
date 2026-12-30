@@ -43,6 +43,8 @@ struct PeopleInner {
     rows: RefCell<Vec<(String, Line)>>,
     /// Add People, after the rows; hidden for an invitation.
     add: Line,
+    /// The note each person sent with their answer, by address in lower case (`invitee::CopyLines`).
+    notes: RefCell<HashMap<String, String>>,
 }
 
 /// The people's rows in the pane.
@@ -92,6 +94,7 @@ impl People {
             names: RefCell::new(names),
             rows: RefCell::default(),
             add,
+            notes: RefCell::default(),
         }));
         this.show();
         this.add_editor();
@@ -117,13 +120,24 @@ impl People {
         }
     }
 
+    /// Each person's note sent with their answer, under their answer, once the store is read.
+    pub fn show_notes(&self, notes: &HashMap<String, String>) {
+        if *self.0.notes.borrow() == *notes {
+            return;
+        }
+        self.0.notes.replace(notes.clone());
+        self.show();
+    }
+
     /// The rows made again for the people as they are now.
     fn show(&self) {
         let inner = &self.0;
         for (_, line) in inner.rows.take() {
             inner.lines.remove(&line);
         }
-        let own = own_address(&inner.window, &inner.item.user_id).map(|address| address.to_lowercase());
+        // The person is the address the calendar was invited at, else the account's own.
+        let calendar_address = Some(inner.item.calendar.email.clone()).filter(|address| !address.is_empty());
+        let own = calendar_address.or_else(|| own_address(&inner.window, &inner.item.user_id)).map(|address| address.to_lowercase());
         let names = inner.names.borrow().clone();
         let name_of = |email: &str| names.get(&email.to_lowercase()).cloned().filter(|name| !name.eq_ignore_ascii_case(email)).unwrap_or_default();
         let mut rows: Vec<PersonRow> = Vec::new();
@@ -161,6 +175,10 @@ impl People {
     /// Remove), which pressing the row opens too.
     fn row(&self, person: &PersonRow) -> Line {
         let (primary, secondary) = person.words();
+        let secondary = match self.0.notes.borrow().get(&person.email.to_lowercase()) {
+            Some(note) => format!("{secondary} · “{note}”"),
+            None => secondary,
+        };
         let icon = if person.organiser { Icon::Named("avatar-default-symbolic", "Organiser") } else { Icon::Named("avatar-default-symbolic", "Invited") };
         let changes = self.0.organizing && !person.organiser;
         let line = Line::new(icon, &primary, Some(&secondary), if changes { Does::Acts } else { Does::Reads });
@@ -386,6 +404,12 @@ impl Reminders {
         if before == now {
             return;
         }
+        // An invitation's reminders are the person's alone: set at once, with Undo, no one told.
+        if super::edit::owns_copy(&inner.item) {
+            super::edit::set_own_reminders(&inner.window, &inner.item, now);
+            self.show();
+            return;
+        }
         let said = format!("Changed the reminders of “{}”", title_of(&inner.item));
         popover::save(&inner.window, &inner.item, &inner.pending, cera_calendar::pane::REMINDERS_CHANGED, said, move |fields| fields.reminders = now);
         self.show();
@@ -398,11 +422,14 @@ impl Reminders {
         }
         let own = inner.own.borrow().is_some();
         let shown = self.shown();
+        let owns = super::edit::owns_copy(&inner.item);
         if !own && inner.calendars.borrow().is_none() {
             // The calendar's own are not held yet: said so, never "No reminders".
-            inner.head.set_text(words::FROM_CALENDAR_UNKNOWN, "");
+            inner.head.set_text(words::FROM_CALENDAR_UNKNOWN, if owns { cera_calendar::invitee::YOURS_TO_SET } else { "" });
         } else {
-            inner.head.set_text(if shown.is_empty() { words::NO_REMINDERS } else { words::REMINDERS }, if own { "" } else { words::FROM_CALENDAR });
+            let under = if own { "" } else { words::FROM_CALENDAR };
+            let under = if owns { cera_calendar::invitee::with_yours_to_set(under) } else { under.to_owned() };
+            inner.head.set_text(if shown.is_empty() { words::NO_REMINDERS } else { words::REMINDERS }, &under);
         }
         let mut made = Vec::new();
         for (at, reminder) in shown.iter().enumerate() {

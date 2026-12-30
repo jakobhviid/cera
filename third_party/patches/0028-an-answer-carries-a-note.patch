@@ -1,0 +1,424 @@
+diff --git a/project/mail/rust/calendar/calendar-api/src/lib.rs b/project/mail/rust/calendar/calendar-api/src/lib.rs
+index 498e0d60..36f6e3ad 100644
+--- a/project/mail/rust/calendar/calendar-api/src/lib.rs
++++ b/project/mail/rust/calendar/calendar-api/src/lib.rs
+@@ -67,6 +67,17 @@ pub trait ProtonCalendar {
+         update_time: &Zoned,
+     ) -> impl Future<Output = ApiServiceResult<()>> + Send;
+ 
++    /// [`Self::update_calendar_event_attendee_status`], with a note given with the answer.
++    fn update_calendar_event_attendee_answer(
++        &self,
++        cal_id: &CalendarId,
++        event_id: &CalendarEventId,
++        att_id: &CalendarAttendeeId,
++        status: CalendarAttendeeStatus,
++        update_time: &Zoned,
++        comment: Option<CalendarAttendeeComment>,
++    ) -> impl Future<Output = ApiServiceResult<()>> + Send;
++
+     /// <https://protonmail.gitlab-pages.protontech.ch/Slim-API/calendar/#tag/Event/operation/put_calendar-%7B_version%7D-%7BcalID%7D-events-%7BeventID%7D-personal>
+     fn update_calendar_event_personal_part(
+         &self,
+@@ -165,12 +176,24 @@ impl<This: ?Sized + Sender<ProtonRequest, ProtonResponse>> ProtonCalendar for Th
+         att_id: &CalendarAttendeeId,
+         status: CalendarAttendeeStatus,
+         update_time: &Zoned,
++    ) -> ApiServiceResult<()> {
++        self.update_calendar_event_attendee_answer(cal_id, event_id, att_id, status, update_time, None).await
++    }
++
++    async fn update_calendar_event_attendee_answer(
++        &self,
++        cal_id: &CalendarId,
++        event_id: &CalendarEventId,
++        att_id: &CalendarAttendeeId,
++        status: CalendarAttendeeStatus,
++        update_time: &Zoned,
++        comment: Option<CalendarAttendeeComment>,
+     ) -> ApiServiceResult<()> {
+         PUT!("{CALENDAR_V1}/{cal_id}/events/{event_id}/attendees/{att_id}")
+             .body_json(UpdateCalendarEventAttendee {
+                 status,
+                 update_time: update_time.timestamp().as_second(),
+-                comment: None,
++                comment,
+             })?
+             .send_with(self)
+             .await?
+diff --git a/project/mail/rust/calendar/calendar-api/src/requests.rs b/project/mail/rust/calendar/calendar-api/src/requests.rs
+index eebd5c78..2339ec8e 100644
+--- a/project/mail/rust/calendar/calendar-api/src/requests.rs
++++ b/project/mail/rust/calendar/calendar-api/src/requests.rs
+@@ -7,7 +7,19 @@ use serde::{Serialize, Serializer};
+ pub struct UpdateCalendarEventAttendee {
+     pub status: CalendarAttendeeStatus,
+     pub update_time: i64,
+-    pub comment: Option<String>,
++    pub comment: Option<CalendarAttendeeComment>,
++}
++
++/// A note given with an answer, which every participant reads: sealed with the event's session key and signed by its
++/// author in the context `calendar.rsvp.comment.{UID}` (the web calendar's `getEncryptedRSVPComment`).
++#[derive(Clone, Debug, PartialEq, Serialize)]
++#[serde(rename_all = "PascalCase")]
++pub struct CalendarAttendeeComment {
++    /// The OpenPGP message, binary, in base64.
++    pub message: String,
++    /// `ATTENDEE_COMMENT_ENCRYPTION_TYPE`: 1, encrypted and signed.
++    #[serde(rename = "Type")]
++    pub ty: u8,
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Serialize)]
+diff --git a/project/mail/rust/calendar/calendar-common/Cargo.toml b/project/mail/rust/calendar/calendar-common/Cargo.toml
+index 348253d3..fe4b5cf2 100644
+--- a/project/mail/rust/calendar/calendar-common/Cargo.toml
++++ b/project/mail/rust/calendar/calendar-common/Cargo.toml
+@@ -5,6 +5,7 @@ edition.workspace = true
+ rust-version.workspace = true
+ 
+ [dependencies]
++base64 = { workspace = true }
+ derive_more = { workspace = true }
+ itertools = { workspace = true }
+ jiff = { workspace = true }
+diff --git a/project/mail/rust/calendar/calendar-common/src/rsvp.rs b/project/mail/rust/calendar/calendar-common/src/rsvp.rs
+index e18b1f0f..1a284c5c 100644
+--- a/project/mail/rust/calendar/calendar-common/src/rsvp.rs
++++ b/project/mail/rust/calendar/calendar-common/src/rsvp.rs
+@@ -203,7 +203,31 @@ impl RsvpEvent {
+         K: RsvpKeys,
+         M: RsvpMail,
+     {
+-        answer::run(api, pgp, keys, cache, sender, self, now, answer).await
++        answer::run(api, pgp, keys, cache, sender, self, now, answer, None).await
++    }
++
++    /// [`Self::answer`], with a note to every participant (Proton's web calendar's "Reply with a note"): sealed with
++    /// the event's session key and signed by the person's address key, it goes with the answer at Proton, and as the
++    /// reply's `COMMENT` to the organizer. Answering with the answer given already sends the note alone.
++    #[instrument(skip_all)]
++    #[allow(clippy::too_many_arguments)]
++    pub async fn answer_with_note<P, K, M>(
++        &mut self,
++        api: &Session,
++        pgp: &P,
++        keys: &K,
++        cache: &impl RsvpCache,
++        sender: M,
++        now: &Zoned,
++        answer: RsvpAnswer,
++        note: Option<&str>,
++    ) -> RsvpAnswerResult<(), K, M>
++    where
++        P: PGPProviderSync,
++        K: RsvpKeys,
++        M: RsvpMail,
++    {
++        answer::run(api, pgp, keys, cache, sender, self, now, answer, note).await
+     }
+ 
+     #[must_use]
+@@ -656,6 +680,9 @@ pub enum RsvpError {
+     #[error("Invitation can't be answered")]
+     NonAnswerable,
+ 
++    #[error("The note could not be sealed: {0}")]
++    NoteNotSealed(String),
++
+     #[error("{0}")]
+     Api(#[from] ApiServiceError),
+ 
+diff --git a/project/mail/rust/calendar/calendar-common/src/rsvp/answer.rs b/project/mail/rust/calendar/calendar-common/src/rsvp/answer.rs
+index 908c9b4d..a7702f40 100644
+--- a/project/mail/rust/calendar/calendar-common/src/rsvp/answer.rs
++++ b/project/mail/rust/calendar/calendar-common/src/rsvp/answer.rs
+@@ -5,14 +5,17 @@ use crate::{
+ };
+ use itertools::Itertools;
+ use jiff::Zoned;
++use base64::Engine as _;
+ use mail_calendar_api_v1::{
+-    CalendarAttendeeId, CalendarAttendeeStatus, CalendarAttendeeToken, CalendarBootstrap,
+-    CalendarColor, CalendarEvent, CalendarNotificationsUpdate, ProtonCalendar,
++    CalendarAttendeeComment, CalendarAttendeeId, CalendarAttendeeStatus, CalendarAttendeeToken,
++    CalendarBootstrap, CalendarColor, CalendarEvent, CalendarNotificationsUpdate, ProtonCalendar,
+ };
+ use mail_core_api::session::Session;
+ use mail_crypto_calendar::{CalendarKeyPacketUpgrader, KeyPacketRef, LockedCalendarKey};
+ use mail_ical as ical;
+-use proton_crypto::crypto::PGPProviderSync;
++use proton_crypto::crypto::{
++    DataEncoding, Encryptor as _, EncryptorSync as _, PGPProviderSync,
++};
+ use std::{iter, ops};
+ use tracing::{debug, error, info, instrument, warn};
+ 
+@@ -26,13 +29,14 @@ pub(super) async fn run<P, K, M>(
+     event: &mut RsvpEvent,
+     now: &Zoned,
+     answer: RsvpAnswer,
++    note: Option<&str>,
+ ) -> RsvpAnswerResult<(), K, M>
+ where
+     P: PGPProviderSync,
+     K: RsvpKeys,
+     M: RsvpMail,
+ {
+-    info!(?now, ?answer, "Answering");
++    info!(?now, ?answer, noted = note.is_some(), "Answering");
+ 
+     let Init {
+         event,
+@@ -40,9 +44,14 @@ where
+         keys,
+     } = init::<P, K, M>(api, pgp, keys, cache, event).await?;
+ 
+-    let steps = plan(pgp, &keys, &calendar, &event, answer)?;
++    let note = note.map(str::trim).filter(|note| !note.is_empty());
++    let steps = plan(pgp, &keys, &calendar, &event, answer, note.is_some())?;
++    let sealed = note
++        .map(|note| seal_note(pgp, &keys, &calendar, &event, note))
++        .transpose()?;
++    let note = note.zip(sealed);
+ 
+-    exec::<P, K, M>(api, pgp, &keys, sender, calendar, event, now, answer, steps).await?;
++    exec::<P, K, M>(api, pgp, &keys, sender, calendar, event, now, answer, steps, note).await?;
+ 
+     Ok(())
+ }
+@@ -58,6 +67,8 @@ enum Step {
+         att_id: CalendarAttendeeId,
+         att_old_status: CalendarAttendeeStatus,
+         att_new_status: CalendarAttendeeStatus,
++        /// The note goes with this answer (the event answered, never its single edits).
++        noted: bool,
+     },
+ 
+     /// See [`exec_update_event()`].
+@@ -122,6 +133,7 @@ fn plan<P>(
+     calendar: &CalendarBootstrap,
+     event: &AnswerableRsvpEvent,
+     answer: RsvpAnswer,
++    noted: bool,
+ ) -> RsvpResult<Vec<Step>>
+ where
+     P: PGPProviderSync,
+@@ -152,7 +164,7 @@ where
+         .filter(|(event, _, _)| event.calendar_id == *parent_calendar_id)
+         .map(|(event, event_ty, event_idx)| {
+             plan_event(
+-                pgp, keys, calendar, event, event_ty, event_idx, answer, token,
++                pgp, keys, calendar, event, event_ty, event_idx, answer, token, noted,
+             )
+         })
+         .flatten_ok();
+@@ -185,6 +197,7 @@ fn plan_event<P>(
+     event_idx: Option<usize>,
+     answer: RsvpAnswer,
+     token: &CalendarAttendeeToken,
++    noted: bool,
+ ) -> RsvpResult<Vec<Step>>
+ where
+     P: PGPProviderSync,
+@@ -273,6 +286,7 @@ where
+         let answer = CalendarAttendeeStatus::from(answer);
+ 
+         match event_ty {
++            // A note given with the answer given already is sent all the same: it is what changed.
+             EventType::Parent => answer,
+ 
+             EventType::Child => {
+@@ -308,6 +322,7 @@ where
+         att_id,
+         att_old_status,
+         att_new_status,
++        noted: noted && event_ty == EventType::Parent,
+     });
+ 
+     steps.push({
+@@ -384,6 +399,7 @@ async fn exec<P, K, M>(
+     now: &Zoned,
+     answer: RsvpAnswer,
+     steps: Vec<Step>,
++    note: Option<(&str, CalendarAttendeeComment)>,
+ ) -> RsvpAnswerResult<(), K, M>
+ where
+     P: PGPProviderSync,
+@@ -416,7 +432,13 @@ where
+                 att_id,
+                 att_old_status,
+                 att_new_status,
++                noted,
+             } => {
++                let comment = note
++                    .as_ref()
++                    .filter(|_| noted)
++                    .map(|(_, sealed)| sealed.clone());
++
+                 exec_update_attendee(
+                     api,
+                     now,
+@@ -424,6 +446,7 @@ where
+                     &att_id,
+                     att_old_status,
+                     att_new_status,
++                    comment,
+                 )
+                 .await?;
+ 
+@@ -464,7 +487,15 @@ where
+                     .expect("tried to notify the organizer multiple times");
+ 
+                 exec_notify_organizer::<P, K, M>(
+-                    api, pgp, keys, sender, &calendar, &event, now, answer,
++                    api,
++                    pgp,
++                    keys,
++                    sender,
++                    &calendar,
++                    &event,
++                    now,
++                    answer,
++                    note.as_ref().map(|(clear, _)| *clear),
+                 )
+                 .await?;
+             }
+@@ -551,20 +582,23 @@ async fn exec_update_attendee(
+     att_id: &CalendarAttendeeId,
+     att_old_status: CalendarAttendeeStatus,
+     att_new_status: CalendarAttendeeStatus,
++    comment: Option<CalendarAttendeeComment>,
+ ) -> RsvpResult<()> {
+     debug!(
+         ?att_id,
+         ?att_old_status,
+         ?att_new_status,
++        noted = comment.is_some(),
+         "Updating attendee",
+     );
+ 
+-    api.update_calendar_event_attendee_status(
++    api.update_calendar_event_attendee_answer(
+         &event.calendar_id,
+         &event.id,
+         att_id,
+         att_new_status,
+         now,
++        comment,
+     )
+     .await?;
+ 
+@@ -618,6 +652,7 @@ async fn exec_notify_organizer<P, K, M>(
+     event: &AnswerableRsvpEvent<'_>,
+     now: &Zoned,
+     answer: RsvpAnswer,
++    note: Option<&str>,
+ ) -> RsvpAnswerResult<(), K, M>
+ where
+     P: PGPProviderSync,
+@@ -637,10 +672,17 @@ where
+ 
+         let summary = event.summary.as_deref().unwrap_or("(no title)");
+ 
+-        format!("{email} {verb} your invitation to {summary}")
++        match note {
++            Some(note) => format!("{email} {verb} your invitation to {summary}\n\nNOTE:\n{note}"),
++            None => format!("{email} {verb} your invitation to {summary}"),
++        }
+     };
+ 
+     let ics = build_ics(api, pgp, keys, calendar, event, now, answer).await?;
++    let ics = match note {
++        Some(note) => with_comment(&ics, note),
++        None => ics,
++    };
+ 
+     sender
+         .send(&event.organizer.reply_email, &body, &ics)
+@@ -650,6 +692,69 @@ where
+     Ok(())
+ }
+ 
++/// Seals `note` for every participant of `event`, as the web calendar's `getEncryptedRSVPComment` does: with the
++/// event's session key, signed by the primary key of the calendar's address with the critical context
++/// `calendar.rsvp.comment.{UID}`, a binary message in base64.
++fn seal_note<P>(
++    pgp: &P,
++    keys: &CalendarDecryptorKeys<P>,
++    calendar: &CalendarBootstrap,
++    event: &AnswerableRsvpEvent<'_>,
++    note: &str,
++) -> RsvpResult<CalendarAttendeeComment>
++where
++    P: PGPProviderSync,
++{
++    let decryptor = calendar.create_decryptor(pgp, keys, event.raw())?;
++    let mut uid = None;
++    for part in &event.raw().shared_events {
++        uid = uid.or(part.decrypt_and_parse(pgp, &decryptor)?.uid);
++    }
++    let uid = uid.ok_or(RsvpError::IcsEventHasNoUid)?;
++    let author = keys
++        .cal_addr_keys
++        .primary_default()
++        .ok_or_else(|| RsvpError::NoteNotSealed("the address has no primary key".to_owned()))?;
++    let context = pgp.new_signing_context(format!("calendar.rsvp.comment.{}", uid.value.as_str()), true);
++    let sealed = pgp
++        .new_encryptor()
++        .with_session_key_ref(decryptor.session_key())
++        .with_signing_key(&author.private_key)
++        .with_signing_context(&context)
++        .with_utf8()
++        .encrypt_raw(note, DataEncoding::Bytes)
++        .map_err(|err| RsvpError::NoteNotSealed(err.to_string()))?;
++    Ok(CalendarAttendeeComment {
++        message: base64::prelude::BASE64_STANDARD.encode(sealed),
++        ty: 1,
++    })
++}
++
++/// `ics` with `note` as its event's `COMMENT` (RFC 5545, 3.8.1.4), escaped and folded, as the web calendar puts the
++/// note into a reply (`createInviteVevent` keeps `comment`).
++fn with_comment(ics: &str, note: &str) -> String {
++    let escaped: String = note
++        .replace('\\', "\\\\")
++        .replace(';', "\\;")
++        .replace(',', "\\,")
++        .replace("\r\n", "\\n")
++        .replace('\n', "\\n");
++    let mut line = String::new();
++    let mut width = 0;
++    for character in format!("COMMENT:{escaped}").chars() {
++        if width + character.len_utf8() > 75 {
++            line.push_str("\r\n ");
++            width = 1;
++        }
++        line.push(character);
++        width += character.len_utf8();
++    }
++    match ics.find("END:VEVENT") {
++        Some(at) => format!("{}{line}\r\n{}", &ics[..at], &ics[at..]),
++        None => ics.to_owned(),
++    }
++}
++
+ /// Builds an `invite.ics` file that's attached to email sent to the organizer.
+ async fn build_ics<P>(
+     api: &Session,
+diff --git a/project/mail/rust/crypto/crypto-calendar/src/event_decryptor.rs b/project/mail/rust/crypto/crypto-calendar/src/event_decryptor.rs
+index 2d603d61..ad4b414e 100644
+--- a/project/mail/rust/crypto/crypto-calendar/src/event_decryptor.rs
++++ b/project/mail/rust/crypto/crypto-calendar/src/event_decryptor.rs
+@@ -106,8 +106,9 @@ where
+         })
+     }
+ 
++    /// The event's session key, which also seals what its attendees write to one another (an answer's note).
+     #[must_use]
+-    pub(crate) fn session_key(&self) -> &P::SessionKey {
++    pub fn session_key(&self) -> &P::SessionKey {
+         &self.session_key
+     }
+ 

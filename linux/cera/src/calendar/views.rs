@@ -573,8 +573,13 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
             When::AllDay { .. } => None,
         })
         .flatten();
+    // Maybe's mark ("?" before the time, before the title where no time shows), with its paler fill (`style`).
+    let maybe = cera_core::calendar_window::maybe(&item.occurrence);
+    let marked = |words: &str| if maybe { cera_calendar::invitee::maybe_time(words) } else { words.to_owned() };
+    let time_shown = !compact || one_line_time.is_some();
+    let title = if maybe && !time_shown { marked(&title) } else { title };
     match one_line_time {
-        Some(time) => title_label.set_markup(&one_line_markup(&title, &time, timed_prefix, crate::settings::get().colours)),
+        Some(time) => title_label.set_markup(&one_line_markup(&title, &marked(&time), timed_prefix, crate::settings::get().colours)),
         None => title_label.set_label(&title),
     }
     // The calendar review's finding 2: a tile with room for more than one line wraps its title over them.
@@ -587,7 +592,7 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     content.append(&line);
     if !compact {
         let time = gtk::Label::builder()
-            .label(when_text(&item.occurrence.occurrence.when, &zone))
+            .label(marked(&when_text(&item.occurrence.occurrence.when, &zone)))
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .width_chars(1)
@@ -606,6 +611,9 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     }
     if item.declined() {
         button.add_css_class("declined");
+    }
+    if maybe {
+        button.add_css_class("maybe");
     }
     if item.occurrence.sending {
         button.add_css_class("sending");
@@ -669,11 +677,14 @@ fn dot_row_button(window: &CalendarWindow, item: &Item) -> gtk::Button {
     }
     let title = title_of(item);
     let title_label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).hexpand(true).css_classes(["cera-event-title"]).build();
+    let maybe = cera_core::calendar_window::maybe(&item.occurrence);
     match &item.occurrence.occurrence.when {
         When::Timed { start, .. } => {
             let time = clock(start.with_time_zone(zone.clone()).time());
+            let time = if maybe { cera_calendar::invitee::maybe_time(&time) } else { time };
             title_label.set_markup(&one_line_markup(&title, &time, true, cera_core::preferences::Colours::Soft));
         }
+        When::AllDay { .. } if maybe => title_label.set_label(&cera_calendar::invitee::maybe_time(&title)),
         When::AllDay { .. } => title_label.set_label(&title),
     }
     line.append(&title_label);
@@ -690,6 +701,9 @@ fn dot_row_button(window: &CalendarWindow, item: &Item) -> gtk::Button {
     }
     if item.declined() {
         button.add_css_class("declined");
+    }
+    if maybe {
+        button.add_css_class("maybe");
     }
     if item.occurrence.sending {
         button.add_css_class("sending");
@@ -1850,6 +1864,47 @@ mod tests {
             name_event(&button, &item, &zone);
             accessible_text(&button, Label, &said).expect("the event's name");
             assert_eq!(button.tooltip_text().as_deref(), Some(said.as_str()));
+        });
+    }
+
+    /// Maybe is marked on the tile by more than its colour: "?" before its time, the `maybe` class's paler fill, and
+    /// "you said maybe" to a screen reader; a Yes has none of them.
+    #[test]
+    fn maybe_is_marked_with_a_question_mark() {
+        crate::gtk_test::run("maybe_is_marked_with_a_question_mark", || {
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.views.maybe").build();
+            let _ = app.register(gtk::gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            let zone = window.zone_of();
+            let start = jiff::civil::date(2026, 12, 28).at(14, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let end = jiff::civil::date(2026, 12, 28).at(15, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let mut item = invitation(start, end);
+            item.occurrence.invited = Some(cera_core::calendar::Invited { answer: Some(cera_core::invitations::Answer::Maybe) });
+            let words = |button: &gtk::Button| {
+                let mut found = Vec::new();
+                let mut stack = vec![button.clone().upcast::<gtk::Widget>()];
+                while let Some(widget) = stack.pop() {
+                    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                        found.push(label.text().to_string());
+                    }
+                    let mut child = widget.first_child();
+                    while let Some(each) = child {
+                        child = each.next_sibling();
+                        stack.push(each);
+                    }
+                }
+                found
+            };
+            let tile = event_button(&window, &item, false, false, 1);
+            assert!(tile.has_css_class("maybe"));
+            assert!(words(&tile).iter().any(|words| words.starts_with("? ")), "{:?}", words(&tile));
+            assert!(spoken(&item, &zone).ends_with("you said maybe"));
+            let row = dot_row_button(&window, &item);
+            assert!(row.has_css_class("maybe") && words(&row).iter().any(|words| words.starts_with("? ")), "{:?}", words(&row));
+            item.occurrence.invited = Some(cera_core::calendar::Invited { answer: Some(cera_core::invitations::Answer::Yes) });
+            let tile = event_button(&window, &item, false, false, 1);
+            assert!(!tile.has_css_class("maybe") && words(&tile).iter().all(|words| !words.starts_with("? ")));
+            window.window().close();
         });
     }
 

@@ -7,7 +7,19 @@ use serde::{Serialize, Serializer};
 pub struct UpdateCalendarEventAttendee {
     pub status: CalendarAttendeeStatus,
     pub update_time: i64,
-    pub comment: Option<String>,
+    pub comment: Option<CalendarAttendeeComment>,
+}
+
+/// A note given with an answer, which every participant reads: sealed with the event's session key and signed by its
+/// author in the context `calendar.rsvp.comment.{UID}` (the web calendar's `getEncryptedRSVPComment`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct CalendarAttendeeComment {
+    /// The OpenPGP message, binary, in base64.
+    pub message: String,
+    /// `ATTENDEE_COMMENT_ENCRYPTION_TYPE`: 1, encrypted and signed.
+    #[serde(rename = "Type")]
+    pub ty: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

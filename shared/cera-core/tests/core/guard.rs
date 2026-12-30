@@ -9804,3 +9804,45 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
     within("the Calendar app's checks and search", &Budget { first: 0, again: 0 }, checked, 0);
     process.quit();
 }
+
+/// An invitation's own copy (DESIGN.md, "An invitation is yours"): what the card says of it (what an update changed,
+/// the notes sent with the answers) is read from the store, nothing asked; the person's own reminders are one write
+/// of the copy's personal part and the copy read again, and the same reminders again ask nothing; an answer with a
+/// note costs what an answer does, the note in the answer's own request.
+const OWN_COPY_READ: Budget = Budget { first: 0, again: 0 };
+const OWN_REMINDERS: Budget = Budget { first: 2, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitations_own_copy_keeps_to_its_budget() {
+    use crate::invitee::{answering, copies, info, invited, read_again_as};
+    let fake = calendar().await;
+    let (_core, account) = fake.sign_in().await;
+    let made = copies(&fake, &account, &[invited("Cera lab test", 10, 11)]).await;
+    let first = &made[0];
+    let info = info();
+    let week = (at(0), at(0).checked_add(jiff::Span::new().days(7)).expect("a week"));
+    crate::calendar::listing(&fake, first, 4).await;
+    account.period(std::slice::from_ref(&info), &week.0, &week.1).await.expect("read");
+    let attendee = first["Attendees"][0]["ID"].as_str().expect("an attendee ID").to_owned();
+    answering(&fake, &attendee, first).await;
+    // Proton's copy once the reminders are set, as read again.
+    let mut kept = first.clone();
+    kept["Notifications"] = json!([{ "Type": 1, "Trigger": "-PT30M" }]);
+    read_again_as(&fake, &kept).await;
+
+    let before = settled_count(&fake).await;
+    account.own_copy(&info, "ev1").await.expect("read");
+    let read = settled_count(&fake).await;
+    account.own_copy(&info, "ev1").await.expect("read");
+    let again = settled_count(&fake).await;
+    within("an invitation's own copy read", &OWN_COPY_READ, read - before, again - read);
+
+    let target = cera_core::calendar::Target { calendar_id: CALENDAR.to_owned(), event_id: "ev1".to_owned(), moment: None };
+    let reminders = Some(vec![cera_core::calendar::Reminder { minutes_before: 30, by_email: false }]);
+    let before = settled_count(&fake).await;
+    account.set_copy_reminders(&target, reminders.clone()).await.expect("set");
+    let set = settled_count(&fake).await;
+    account.set_copy_reminders(&target, reminders).await.expect("the same again");
+    let again = settled_count(&fake).await;
+    within("an invitation's own reminders", &OWN_REMINDERS, set - before, again - set);
+}

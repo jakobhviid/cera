@@ -148,7 +148,7 @@ impl PersonRow {
     /// where so. A note sent with an answer is EV3c's (the SDK's answering keeps none yet).
     pub fn words(&self) -> (String, String) {
         let shown = if self.name.trim().is_empty() { self.email.clone() } else { self.name.clone() };
-        let name = if self.you { format!("{shown} (you)") } else { shown };
+        let name = crate::invitee::you(&shown, self.you);
         if self.organiser {
             return (name, "Organiser".to_owned());
         }
@@ -251,6 +251,8 @@ pub enum Deleting {
     /// An invitation the person did not organise, taken off their calendar at once, its organiser's word waiting for
     /// Undo where they are told.
     Remove,
+    /// A cancelled invitation's copy, taken off their calendar at once: no one is told and nothing is lost.
+    RemoveCancelled,
 }
 
 /// The delete button of an event's card header, the pane's too (the maintainer, 2026-12-30: "I need delete often.
@@ -268,7 +270,15 @@ pub struct DeleteButton {
 /// did not organise, in a calendar they can write to; `repeats`, it repeats (or is one occurrence of a series);
 /// `invites`, people are invited to it, who are told. None for an event that cannot be changed or removed.
 pub fn delete_button(can_change: bool, removable: bool, repeats: bool, invites: bool) -> Option<DeleteButton> {
-    let (act, words) = if removable {
+    delete_button_of(can_change, removable, false, repeats, invites)
+}
+
+/// [`delete_button`] for an event `cancelled` by its organiser: a cancelled invitation's copy is removed with no one to
+/// tell (`crate::invitee::REMOVE_CANCELLED`).
+pub fn delete_button_of(can_change: bool, removable: bool, cancelled: bool, repeats: bool, invites: bool) -> Option<DeleteButton> {
+    let (act, words) = if removable && cancelled {
+        (Deleting::RemoveCancelled, crate::invitee::REMOVE_CANCELLED)
+    } else if removable {
         (Deleting::Remove, "Remove from Calendar")
     } else if !can_change {
         return None;
@@ -376,6 +386,8 @@ mod tests {
         assert_eq!(act(true, false, true, true), Some((Deleting::Delete, "Delete")), "Proton deletes a series with people whole");
         assert_eq!(act(false, true, false, false), Some((Deleting::Remove, "Remove from Calendar")));
         assert_eq!(act(false, false, false, false), None);
+        let cancelled = delete_button_of(false, true, true, true, true).map(|button| (button.act, button.words));
+        assert_eq!(cancelled, Some((Deleting::RemoveCancelled, "Remove from Calendar")), "at once, no question");
         assert_eq!(delete_button(true, false, false, false).map(|button| button.command), Some("delete-event"));
     }
 

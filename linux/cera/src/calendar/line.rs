@@ -87,6 +87,8 @@ struct Inner {
     open: RefCell<Option<(Editor, glib::SignalHandlerId, gtk::Root)>>,
     /// The editor is being closed: the focus moving as it goes does not close it twice.
     closing: Cell<bool>,
+    /// Widgets outside the line that count as in it while its editor is open (an invitation's answers, for its note).
+    inside: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
 }
 
 /// A line of an event's card.
@@ -152,6 +154,7 @@ impl Line {
             act: RefCell::new(None),
             open: RefCell::new(None),
             closing: Cell::new(false),
+            inside: RefCell::default(),
         }));
         line.set_secondary(secondary.unwrap_or_default());
         line.set_does(does);
@@ -268,6 +271,18 @@ impl Line {
         self.0.act.replace(Some(Rc::new(act)));
     }
 
+    /// The focus moving into `widget` leaves the line's editor open, as if it were in the line: pressing an answer while
+    /// its note is typed chooses the answer the note goes with.
+    pub fn counts_inside(&self, widget: &impl IsA<gtk::Widget>) {
+        self.0.inside.borrow_mut().push(widget.upcast_ref::<gtk::Widget>().downgrade());
+    }
+
+    /// The focus is on the line or in it, or in a widget that counts as in it.
+    fn holds(&self, focus: &gtk::Widget) -> bool {
+        let row = self.0.row.upcast_ref::<gtk::Widget>();
+        focus == row || focus.is_ancestor(row) || self.0.inside.borrow().iter().filter_map(glib::WeakRef::upgrade).any(|widget| *focus == widget || focus.is_ancestor(&widget))
+    }
+
     /// The line's editor is open.
     pub fn is_editing(&self) -> bool {
         self.0.open.borrow().is_some()
@@ -321,12 +336,12 @@ impl Line {
             if line.0.closing.get() {
                 return;
             }
-            let inside = gtk::prelude::RootExt::focus(root).is_some_and(|focus| focus == *line.0.row.upcast_ref::<gtk::Widget>() || focus.is_ancestor(&line.0.row));
+            let inside = gtk::prelude::RootExt::focus(root).is_some_and(|focus| line.holds(&focus));
             if !inside {
                 // After the focus has settled: closing changes the widgets the focus is moving through.
                 let line = line.clone();
                 glib::idle_add_local_once(move || {
-                    let away = line.0.row.root().and_then(|root| gtk::prelude::RootExt::focus(&root)).is_none_or(|focus| focus != *line.0.row.upcast_ref::<gtk::Widget>() && !focus.is_ancestor(&line.0.row));
+                    let away = line.0.row.root().and_then(|root| gtk::prelude::RootExt::focus(&root)).is_none_or(|focus| !line.holds(&focus));
                     if away {
                         line.close(false);
                     }

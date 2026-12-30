@@ -6,6 +6,7 @@ pub mod conference;
 pub mod custom;
 pub mod editing;
 pub mod import;
+pub mod invitee;
 pub mod layout;
 pub mod links;
 pub mod new_card;

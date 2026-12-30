@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+base64 = { workspace = true }
 derive_more = { workspace = true }
 itertools = { workspace = true }
 jiff = { workspace = true }

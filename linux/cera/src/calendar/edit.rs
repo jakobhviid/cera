@@ -96,6 +96,12 @@ pub fn removable(item: &Item) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether `item` is the person's own copy of an invitation still standing, in a calendar they can write to: its
+/// calendar and reminders are theirs to change (DESIGN.md, "An invitation is yours"), the rest the organiser's.
+pub fn owns_copy(item: &Item) -> bool {
+    item.occurrence.invited.is_some() && !item.occurrence.cancelled && item.calendar.writable
+}
+
 thread_local! {
     /// A change is on its way; the changes asked for meanwhile wait their turn.
     static BUSY: Cell<bool> = const { Cell::new(false) };
@@ -844,6 +850,10 @@ pub fn remove_invitation(window: &CalendarWindow, item: &Item) {
         window.toast(why);
         return;
     }
+    if item.occurrence.cancelled {
+        remove_cancelled(window, item);
+        return;
+    }
     let Some(open) = account(window, &item.user_id) else { return };
     let (target, title) = (target(item), title_of(item));
     let answer = item.occurrence.invited.and_then(|invited| invited.answer);
@@ -863,9 +873,41 @@ pub fn remove_invitation(window: &CalendarWindow, item: &Item) {
     });
 }
 
-/// Moves `item`'s event (every occurrence of one that repeats) to another calendar of its account.
+/// Takes a cancelled invitation's copy off the person's calendar at once, with no question: nothing is lost and no
+/// one is told (`cera_calendar::invitee::REMOVE_CANCELLED`).
+pub fn remove_cancelled(window: &CalendarWindow, item: &Item) {
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, title) = (target(item), title_of(item));
+    let said = cera_calendar::invitee::removed_words(&title);
+    let writing = Arc::clone(&open);
+    let window = window.clone();
+    window.select(None);
+    let removing = move || {
+        let (writing, target) = (Arc::clone(&writing), target.clone());
+        async move { writing.remove_cancelled_copy(&target).await }
+    };
+    queued(move || run(&window, &open, ("Remove from Calendar", &quoted(&title)), said, removing, |_| {}));
+}
+
+/// Sets the person's own reminders on the invitation `item` shows (none: the calendar's), at once with Undo: they are
+/// the person's alone, so no one is told and nothing is held.
+pub fn set_own_reminders(window: &CalendarWindow, item: &Item, reminders: Option<Vec<cera_core::calendar::Reminder>>) {
+    let Some(open) = account(window, &item.user_id) else { return };
+    let (target, named) = (target(item), quoted(&title_of(item)));
+    let said = format!("Changed your reminders for {named}");
+    let writing = Arc::clone(&open);
+    let window = window.clone();
+    let setting = move || {
+        let (writing, target, reminders) = (Arc::clone(&writing), target.clone(), reminders.clone());
+        async move { writing.set_copy_reminders(&target, reminders).await }
+    };
+    queued(move || run(&window, &open, ("Reminders", &named), said, setting, |_| {}));
+}
+
+/// Moves `item`'s event (every occurrence of one that repeats) to another calendar of its account: the person's own
+/// copy of an invitation too, which only they see.
 pub fn move_to_calendar(window: &CalendarWindow, item: &Item, to: &str, name: &str) {
-    if let Err(why) = editable(item) {
+    if let Err(why) = editable(item).or_else(|why| if owns_copy(item) { Ok(()) } else { Err(why) }) {
         window.toast(why);
         return;
     }
@@ -1089,7 +1131,9 @@ fn undo_told(undo: &Undo, user_id: &str) -> (Shown, Vec<String>, (String, String
         }
         Undo::Remake { calendar_id, fields } => (Shown::Made { calendar_id: calendar_id.clone(), fields: fields.clone() }, names(fields), (calendar_id.clone(), String::new())),
         Undo::Restore { calendar_id, edit, .. } => (Shown::Nothing, edit.as_ref().map(&names).unwrap_or_default(), (calendar_id.clone(), String::new())),
-        Undo::Delete { calendar_id, event_id } | Undo::MoveBack { calendar_id, event_id, .. } => (Shown::Nothing, Vec::new(), (calendar_id.clone(), event_id.clone())),
+        Undo::Delete { calendar_id, event_id } | Undo::MoveBack { calendar_id, event_id, .. } | Undo::OwnReminders { calendar_id, event_id, .. } => {
+            (Shown::Nothing, Vec::new(), (calendar_id.clone(), event_id.clone()))
+        }
         Undo::Rejoin { calendar_id, .. } => (Shown::Nothing, Vec::new(), (calendar_id.clone(), String::new())),
     }
 }

@@ -1949,20 +1949,24 @@ dragging mail in.
 - **The event's card** (click, Return; the review's read-first popover, built on GNOME 2026-12-30): a popover beside
   the event, 360 pixels wide, or under 600sp a bottom sheet (the event's pane as a sheet, below). It reads first:
   nothing is selected and nothing is a field until a line is pressed, and the focus starts on the title's line, so a
-  key typed to do something else replaces nothing. Its lines, in order: the title as a heading (edits in place); for
-  an invitation the answer first, Accept, Maybe and Decline as one toggle group (choosing another sends it and closes
-  the card), and "Cancelled by the organiser" for one called off, which then has no meeting line and counts no answers
-  (its people are named, nothing says "1 going"), and whose row in a list says "Cancelled", never "Invitation, not
-  answered"; as a bottom sheet the card scrolls where the window is shorter than it, never cut at the foot
+  key typed to do something else replaces nothing. Its lines, in order: the title as a heading (edits in place), for
+  an invitation "Jane Doe invited you" under it; for an invitation the answer first, Accept, Maybe and Decline as one
+  toggle group (choosing another sends it and closes the card), then what an update changed and Reply with a Note
+  ("An invitation is yours", below), and "Cancelled by Jane Doe" for one called off, which then has no meeting line,
+  counts no answers (its people are named, nothing says "1 going") and has **Remove from Calendar** in the answers'
+  place, and whose row in a list says "Cancelled", never "Invitation, not answered"; as a bottom sheet the card scrolls where the window is shorter than it, never cut at the foot
   (2026-12-30); **When** as one sentence, "Wednesday 30 December" over "10:00 to 11:00 · 1 hour · every week on
   Wednesday", the year only where it is not this one, the event's own zone under it where it differs (edits in place:
   the start's day, its time "to" the end's time, the end's day only where it differs, All Day, and the length beside
   the end, "1.5 h", as Proton's end list says it; a day's button says "Wed 30 Dec", the year only where it is not
-  this one); the **meeting** right under it, named by its service ("Proton Meet") and never by its link, which
-  carries the meeting's password, with **Join Proton Meet** as the card's one prominent button and "starts in 6 min"
-  beside it only while joining is on offer (ten minutes before until the end; pressing the line joins too), and its
-  own menu (Join Meeting while the button is not shown, Copy Link, Remove Meet Link where the person organises it;
-  also the Menu key and Shift+F10 on the line), or "Add Proton Meet Link" where the person organises an event with
+  this one); for an invitation what it overlaps under it ("Overlaps “Standup” 13:15 to 14:00", or "Nothing else
+  then"); the **meeting** right under it, named by its service ("Proton Meet", "Zoom Meeting", "Microsoft Teams",
+  "Google Meet") and never by its link, which carries the meeting's password, with **Join Proton Meet** always, a
+  plain button, and the card's one prominent button with "starts in 6 min" beside it from ten minutes before until
+  the end (B's question 4, maintainer, 2026-12-30; `cera_calendar::links::meeting_line`), pressing the line joining
+  too, and its own menu (Copy Link, Remove Meet Link where the person organises it; also the Menu key and Shift+F10
+  on the line); a place that is only the meeting's link is not shown again as the place
+  (`cera_calendar::links::place_shown`), or "Add Proton Meet Link" where the person organises an event with
   none, made at once while the card waits ("Adding a Proton Meet link…"); the **place** (edits in place); the
   **calendar** with its dot and its account with two or more (where the account has other calendars the event can go
   to, pressing it opens their list in place and one chosen moves the event at once); the **invitees** summarised,
@@ -1973,15 +1977,17 @@ dragging mail in.
   person popover; Back or Escape returns to the lines); the **reminders** in words ("15 minutes before, 1 day before
   at 09:00 by email"; "From the calendar" under the calendar's own, which Cera keeps with the calendar, so they are
   said from the first reading; a store kept before Cera kept them says "Reminders from the calendar" until the
-  calendar's settings are read or change, never guessing them), "›" opening the pane at them; the **notes**, cut at four lines with "…", pressed to
+  calendar's settings are read or change, never guessing them), "›" opening the pane at them, for an invitation too
+  ("Yours to set" under them); the **notes**, cut at four lines with "…", pressed to
   edit them whole ("Add Notes" with none); then the marks of a booked, waiting or refused event. **Its header**, at its
   top end: **Delete** as an icon (a trash, grey, red on hover and on the keyboard's focus as the composer's Discard),
   then **Edit…** (the event's pane, Ctrl+E) and the event's menu (maintainer, 2026-12-30: "I need delete often. The
   others stay in the menu"). The icon follows the event (`cera_calendar::pane::delete_button`): "Delete (Delete)" for
   a one-off or one with people, deleted at once with Undo (the cancellations waiting for it, "Telling people, with
   Undo"); "Delete… (Delete)" for a series with no one invited, which asks which of its events in a popover on the
-  event; "Remove from Calendar (Delete)" for an invitation the person did not organise; none for an event that
-  cannot be changed. The menu is the right click's list without what
+  event; "Remove from Calendar (Delete)" for an invitation the person did not organise, and for a cancelled one,
+  which tells no one (`cera_calendar::pane::delete_button_of`); none for an event that cannot be changed. The menu
+  is the right click's list without what
   the card shows (Open, Edit…, Join Meeting, the answers while they show, and Delete or Remove from Calendar, which
   are the icon): Duplicate, Copy; Show Invitation in Mail, Show Message, Email Attendees…. One that cannot be changed
   has the same lines, read only (the place and notes whole, to be selected and copied), and says why at its foot.
@@ -1996,6 +2002,49 @@ dragging mail in.
   calendar's own are read from the store (`tests/core/guard.rs`, "an event's popover read"). Where Cera differs from
   GNOME Calendar: its preview popover reads only and opens the editor for any change; Cera's edits the simple lines in
   place, as Calendar.app's does.
+- **An invitation is yours** (the events plan's EV3c, the maintainer's "the invitee owns their copy", A's question 3,
+  2026-12-30; built on GNOME 2026-12-30, every word and rule `cera_calendar::invitee`'s for the Mac's 10E). What the
+  organiser wrote is theirs and reads only; the copy in the person's calendar is the person's:
+  - **Their calendar:** the calendar line edits in place as an organiser's does, "Yours to move" under it, moving the
+    copy (every occurrence) to another of the account's calendars at once, with Undo. Proton's web calendar moves an
+    attendee's copy the same way: made in the other calendar from the same event, without the organiser's parts, and
+    deleted from the first as moved; no one is told. A drag onto another calendar stays refused for an invitation, as
+    before (decided by the agent, 2026-12-30: the line is the one way, so a slip of the mouse never moves a meeting).
+  - **Their reminders:** the reminders' line (the pane's rows) for an invitation too, "Yours to set" under it; a change
+    goes at once with Undo, never held and never mailed ("Changed your reminders for “Lunch”"), to the copy's own part
+    at Proton, as the web calendar sets an attendee's. An answer keeps them: Accept or Maybe after them never puts the
+    calendar's in their place (Decline clears them, as Proton's answer does).
+  - **Who:** "Jane Doe invited you" under the title, and in the people's rows and the card's list the person themself
+    as "John Smith (you)", by the address the calendar was invited at.
+  - **What it overlaps,** under When: "Overlaps “Standup” 13:15 to 14:00" ("… and 2 more"), or "Nothing else then",
+    from the events the window holds (no request), the person's own event kept in two accounts counted once and the
+    invitation's own copy in another account not counted at all; none for an all-day invitation, or one outside the
+    period shown (decided by the agent, 2026-12-30: said for every timed invitation, as Mail's card says it, so the
+    answer can be given from the card alone).
+  - **What changed:** after an update from the organiser, a line under the answers says what changed since the copy
+    the person last had ("Moved to 13:00 (was 10:00)", "Moved to Fri 1 Jan, 13:00 (was Thu 31 Dec, 10:00)", "Now
+    at Room 4 (was Room 2)", "Renamed from “Planning”", "The notes changed", then "You had said Maybe; Proton asks
+    again" where the update took the answer back), until they answer it, in the card, the pane or Mail. Read from the
+    store, which keeps the copy it held before the update (ARCHITECTURE.md, "Invitations"); nothing asked.
+  - **A note with the answer:** "Reply with a Note" under the answers (Proton's web calendar's "Reply with a note")
+    opens a field in its line: "Leave a note for all participants", at most 128 characters, counted beside it ("12/128"),
+    and **Send**, the line's default, which sends the answer chosen with the note; while the field is open the answers
+    choose the answer for Send rather than send it (pressing one leaves the field open, what was typed kept), and Send waits until an answer is chosen and the note or the answer
+    differs from what Proton holds. Leaving the field sends nothing and keeps what was typed (decided by the agent,
+    2026-12-30: a note mails every participant, so it goes only when Send or Return says so). Sent, the line says
+    "Note: Running ten minutes late". The note waits with the answer, as every answer waits ("Telling people, with
+    Undo": "Accepted “Lunch” with a note. Jane Doe is told in 10 s", Undo taking both back), and goes with it: sealed
+    with the event's key in the answer's own request, and in the reply mailed to the organiser (SDK patch 0028). Each
+    attendee's note shows under their answer in quotes, in the pane's rows (the organiser's pane too) and the
+    invitation card's list.
+  - **Maybe** is marked on the grid, Cera's own (Proton's web calendar draws Maybe as Yes): the tile filled at half
+    Soft's tint in both colour styles with the window's text, and "?" before its time ("? 10:00"; before its title
+    where no time shows), so it is never told by colour alone; a screen reader hears "you said maybe" (decided by the
+    agent, 2026-12-30).
+  - **A cancelled copy** says "Cancelled by Jane Doe" and has one button in the answers' place, **Remove from
+    Calendar**, which takes it off at once with no question: nothing is lost and no one is told (the first review's
+    step 7). The header's icon, Delete and Go To do the same.
+  Flatpak impact: none.
 - **An event's menu** (maintainer, 2026-12-29; built on GNOME 2026-12-29): a right click on an event in Day, Week,
   Month and the agenda, or the Menu key or Shift+F10 on the event with the focus, selects it and opens its menu, by
   the menus' rule (the frequent first, Delete last in a group of its own): Open (its popover), Join Meeting where it
@@ -2095,8 +2144,9 @@ dragging mail in.
   rows (M3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
 - **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each), in a
   popover on the event, and **people are told with Undo**, never asked ("Telling people, with Undo").
-- **Join Meeting** from 10 minutes before until the end, in the popover, the notification and the tray, for Proton
-  Meet and links the core recognises. Ctrl+J and Go To's "Join “Standup”" join the event selected where it has a
+- **Join Meeting** on every event with a meeting link (Proton Meet, Zoom, Teams, Google Meet, Slack, Webex and the
+  like, `cera_calendar::links`), a plain button in the card and in Mail's invitation card at any time, the prominent
+  one from 10 minutes before until the end (maintainer, 2026-12-30), and from then in the notification and the tray. Ctrl+J and Go To's "Join “Standup”" join the event selected where it has a
   link, else the soonest shown whose Join is on offer now; with neither, a toast says there is no meeting to join
   (built on GNOME, 2026-12-28).
 - **Proton Meet links,** made as the web calendar makes them (maintainer, 2026-12-27: "it is nothing new, so port
@@ -2312,7 +2362,8 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   which nothing could put back once Proton has it. Where they had said yes or maybe (and it was not cancelled) the
   toast names the organiser, "Removed “Lunch” from your calendar. Jane Doe is told in 10 s", and once the wait is over
   it declines first as the web calendar does (the reply mailed, the answer put at Proton) and then deletes in the one
-  sync; otherwise it tells no one and only deletes. Undo inside the wait puts it back with nothing sent; after it,
+  sync; otherwise it tells no one and only deletes. A cancelled one goes at once, no one told ("An invitation is
+  yours"). Undo inside the wait puts it back with nothing sent; after it,
   there is no Undo. Each answer shows at once, waits for Undo the same way and is said in a toast naming the organiser
   ("Accepted “Lunch”. Jane Doe is told in 10 s"; the Mail card's buttons too, Undo choosing the answer before); the
   organiser gets Proton's reply mail, as the web calendar sends it; the answer given already sends nothing. An event's "›" list in Go To has Accept, Maybe and
@@ -2327,8 +2378,8 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   all its events. Checked
   on the GNOME VM with lab accounts A and B (2026-12-27): A invited B, B saw it hatched, in Invitations
   and as a card in his mail (Proton filed that mail as spam), answered Maybe in the popover, Accept on the card and
-  Maybe from Go To's "›" list, A saw each answer, and A took B off, B's copy then showing cancelled. Left: a note with
-  an answer (Proton keeps one; the SDK's answering sends none); answering an invitation from outside Proton, which
+  Maybe from Go To's "›" list, A saw each answer, and A took B off, B's copy then showing cancelled. A note with an
+  answer is built ("An invitation is yours"). Left: answering an invitation from outside Proton, which
   asks which calendar; the invitation notification. Email Attendees… is built (Moving between the windows, 3).
 
 **Calendars, Proton's extras:**
@@ -2830,7 +2881,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    Maybe and Decline as one toggle group, and Show in Calendar (the Calendar window at the event, its popover open),
    the answer in words on a line of its own and the buttons wrapping under it where there is no room in a row, so
    none is ever cut to "A…" (2026-12-30);
-   a cancelled, outdated or reminder message says so instead of the answers. An outside attendee's answer to an event
+   a cancelled, outdated or reminder message says so instead of the answers. Where the event has a meeting link, a
+   line names its service with **Join** ("Proton Meet", Join Proton Meet), never the link, prominent from ten minutes
+   before as the event's card has it, and a place that is only the link is not shown (built on GNOME, 2026-12-30). An outside attendee's answer to an event
    the person organises is put in the event as the message opens, and a line says it ("Anna accepted “Lunch”"). Under a
    timed event's time, its time in its own zone where that is not the person's ("15:00 to 16:00 in New York"), and a
    strip of the person's own day from two hours before to two after, within the day: their events in their

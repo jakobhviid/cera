@@ -387,6 +387,8 @@ impl OpenAccount {
             if let Err(error) = self.read_again(&calendar_id, &event_id).await {
                 tracing::warn!(%error, "the answered event could not be read again");
             }
+            // Answered as it is now: what the organiser's last update changed has been seen.
+            crate::calendar::forget_earlier_copy(self, &calendar_id, &event_id).await?;
         }
         Ok(())
     }

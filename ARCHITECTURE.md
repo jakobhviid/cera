@@ -548,6 +548,8 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | `DecryptedMessageBody::transformed` takes `utm_stripped` out of its output for its tracker service before it returns it, so the output never says which links it cleaned | `cera_core::privacy` reads what the tracker service wrote to the store instead (`TrackerService::get_info`, and `watch` for what it writes after the body opens): the links cleaned, and, with Block Email Trackers on, the trackers among the pictures, which the service asks Proton's proxy about at most once in three days a message, as it did already. The shield asks nothing (`tests/core/bodies.rs`, `the_links_cleaned_are_read_for_the_shield`) |
 | The SDK cleans every draft's body on each save and each opening (`maybe_sanitize`) with the paste's whole clean-up, `strip_utm` with it, so the UTM tracking parameters of the person's own links were taken out before the draft reached Proton or the recipient (found with `cera-dev save-draft`, 2026-12-29); Proton's web app cleans links only when a message is read, never in its composer | Patch 0025 leaves the links of a draft as written and does the rest of the clean-up (Proton's schemes, `noreferrer`, the allowed tags, the dark mode's inline colours); a paste is still cleaned by the SDK's `sanitize_pasted_content`, and reading still cleans and counts the links for the shield (tested: `tests/core/drafts.rs`, `a_draft_keeps_its_links_as_written`) |
 | The SDK's feature flag task asks for the flags of no account as soon as the context starts, before a kept account has opened, then the account's own when it opens: Unleash's flags (`/feature/v2/frontend`) twice at every start; and each account opened made it ask every open account's flags again (`OnUserContextMapChanged`), so a second account asked the first one's twice (found 2026-12-30: the fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`) | Patch 0026: the task waits five seconds for an account before it asks the flags of no account, and asks each open account once a round (every ten minutes, or back in the foreground after a minute), an account added asking its own alone. A start with a kept account asks Unleash's flags and the legacy ones once each, as Proton's web app does once a load (`guard.rs`, `FLAGS_AT_A_START`: 2, and `CORE_PROCESS_STARTED` 6 where it was 7). The fake holds one account to a core, so the second account's part is read, not run |
+| The SDK's answering sends no note with an answer, though Proton keeps one per attendee and its web calendar sends it (Reply with a Note), and the event's session key it needs is private to the SDK's decryptor | Patch 0028: `RsvpEvent::answer_with_note` seals the note with the event's session key (`CalendarEventDecryptor::session_key`, made public), signs it as the web calendar does and sends it as the attendee's `Comment` in the answer's own request; the reply mailed carries it too. A note that cannot be sealed is `RsvpError::NoteNotSealed`, never an answer sent without it (tested: `an_update_says_what_changed_and_an_answer_carries_a_note`) |
+| The SDK's answering leaves the reminders out of the personal part it sends when it plans to keep them (`CalendarNotificationsUpdate::Skip`), and Proton takes a personal part without them as asking for the calendar's: a first Accept or Maybe, or Yes after Maybe, put the calendar's reminders in place of the ones the person set on their copy (found on the VM, 2026-12-31) | Patch 0029: a skipped update sends back the reminders the event has, as the web calendar's answer does; and Cera hands the SDK the store's copy's own reminders where the event it fetched by UID has none (`answer::keep_own_reminders`). Same one request (tested: `an_invitations_reminders_are_the_persons_own`, and the SDK's `rsvp::answer::basic`) |
 
 ### The request guard
 
@@ -1438,8 +1440,32 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   reminders turned on or off as the answer asks, single edits brought along, the key packet upgraded), the answer
   mailed to the organizer from the calendar's address, a new message "Re: Invitation for an event …" as the web
   calendar sends one from the calendar. An answer the event holds asks nothing; the event is read again into the store
-  afterwards. A note with the answer, which Proton keeps (the attendee's `Comment`, encrypted with the event's session
-  key), is not sent: the SDK's request sends none, and adding it means a patch to its answering.
+  afterwards. A note with the answer (`answer_event_noted`, Reply with a Note) waits with the answer it goes
+  with (the window's `answers::answer_telling_noted`, the same hold and Undo) and goes in the answer's own request, as
+  the web calendar sends one: the attendee's `Comment`, sealed with the event's session key and signed by the address
+  under the critical context `calendar.rsvp.comment.{UID}` (Type 1), and in the reply mailed to the organizer, in its
+  body and as the ics's `COMMENT` (SDK patch 0028); an answer given already is sent again when a note goes with it.
+- **The invitee's own copy** (`calendar/edit/own_copy.rs`, DESIGN.md, "An invitation is yours"): what the organiser
+  wrote is theirs, the copy in the person's calendar the person's. `OwnCopy` is read from the store alone
+  (`OpenAccount::own_copy`): what an update changed, from the copy the store held before it, and each attendee's note
+  (a sealed one opened with the event's session key, a Type 0 one in clear), keyed by their address. Proton gives the
+  notes where the web calendar reads them, `AttendeesInfo.Attendees[].Comment`, not in the event's top-level
+  `Attendees` the SDK reads (found on the VM, 2026-12-31); the organiser's pane reads them the same way. The store keeps
+  that earlier copy (`cera_calendar_was`) when an invitation's organiser parts (its times, its shared parts) change
+  under it, from a range read, a single event read or the change log's times, and lets it go once the person answers
+  (in the calendar or on Mail's card) or Proton's copy says again what it said; someone else's answer changes neither
+  part, so it keeps nothing. The notes are shown unverified: verifying each would ask Proton for every attendee's
+  keys each time a card opens, and a note is the attendee's word beside their answer, which Proton keeps unsigned too.
+  The person's reminders (`set_own_reminders`, `set_copy_reminders` with Undo) go to the copy's personal part
+  (`PUT …/personal`), with a `PUT …/upgrade` first where the copy is still sealed to the address (an invitation Proton
+  added by itself), as the web calendar's `getUpdatePersonalPartActions` does: shown at once, marked while Proton is
+  asked, put back if it refuses, the copy read again after (two requests, `guard.rs`,
+  `an_invitations_own_copy_keeps_to_its_budget`). Moved to another calendar (`move_event`, which sees the copy is not
+  the organiser's), it is made there from the same event, its session key sealed to the new calendar's key, its own
+  calendar part signed by the person, without the organiser's or the attendees' parts (an attendee may not send them),
+  Proton told where it came from (`SourceCalendarID`, `SharedEventID`, `IsOrganizer: 0`); then deleted from the first
+  as moved (`DeletionReason: 1`), two requests as the organiser's move. A cancelled copy goes with no question and no
+  mail (`remove_cancelled_copy`).
 - **Invitations waiting** (`OpenAccount::waiting_invitations`): the occurrences of the person's own calendars (shown
   or not) they are invited to and have not answered, not cancelled and not over, each event once, read from the store
   over whole days half a year ahead (`INVITATIONS_AHEAD_DAYS`; three of Proton's ranges per calendar the first time,

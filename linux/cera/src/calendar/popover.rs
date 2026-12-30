@@ -1,7 +1,7 @@
 //! An event's card (DESIGN.md, "The event line" and "Making and changing events"), opened by a click or Return on an
 //! event: a popover beside it, or under 600sp a bottom sheet. It is read first: the title as a heading, then one line
 //! each, made of the event line (`line`), for when (a sentence: the day, the times, the length and the repeat in
-//! words, with the event's own zone where it differs), the meeting (Join while it is on offer, `meet::card_line`), the
+//! words, with the event's own zone where it differs), the meeting (Join, `meet::card_line`), the
 //! place, the calendar, the invitees ("Jane Doe, John Smith and 3 others", their answers counted), the reminders in
 //! words, the notes, and the marks of a booked or waiting event. Nothing is selected and nothing is a field until a
 //! line is pressed: the focus starts on the heading, so a key typed to do something else replaces nothing. A line with
@@ -28,6 +28,7 @@
 //! there (`following`), as a bottom sheet and an agenda's card do too.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -133,17 +134,22 @@ pub(super) fn close_popover(widget: &impl IsA<gtk::Widget>) {
 }
 
 /// Accept, Maybe and Decline as one toggle group, the answer given chosen: choosing another sends it, and the card
-/// closes (a declined event leaves the grid unless Show Declined Events is on).
-fn answer_buttons(window: &CalendarWindow, item: &Item, given: Option<Answer>) -> adw::ToggleGroup {
+/// closes (a declined event leaves the grid unless Show Declined Events is on); while the note's field is open, it is
+/// chosen for the note's Send instead (`invitee::Noting`).
+fn answer_buttons(window: &CalendarWindow, item: &Item, given: Option<Answer>, noting: &Rc<super::invitee::Noting>) -> adw::ToggleGroup {
     let group = adw::ToggleGroup::builder().hexpand(true).build();
     group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Your answer")]);
     for (answer, words) in ANSWERS {
         group.add(adw::Toggle::builder().name(name_of(answer)).label(words).build());
     }
     group.set_active_name(given.map(name_of));
-    let (window, item) = (window.clone(), item.clone());
+    let (window, item, noting) = (window.clone(), item.clone(), Rc::clone(noting));
     group.connect_active_name_notify(move |group| {
         let Some(chosen) = group.active_name().and_then(|name| ANSWERS.iter().map(|(answer, _)| *answer).find(|answer| name_of(*answer) == name)) else { return };
+        // While Reply with a Note's field is open the answer is chosen for its Send, not sent.
+        if noting.chose(chosen) {
+            return;
+        }
         if Some(chosen) == item.occurrence.invited.and_then(|invited| invited.answer) {
             return;
         }
@@ -569,6 +575,8 @@ impl Card {
     pub(super) fn new(window: &CalendarWindow, item: &Item, pending: &Pending, place: Place, _group: Option<Group>) -> Self {
         let editable = edit::editable(item);
         let can = editable.is_ok();
+        // An invitation's calendar and reminders are the person's own (DESIGN.md, "An invitation is yours").
+        let owns = edit::owns_copy(item);
         let zone = window.zone_of();
         let occurrence = &item.occurrence;
         let lines = Lines::new("Event");
@@ -579,7 +587,8 @@ impl Card {
         let named = Rc::new(RefCell::new(title_of(item)));
 
         // The heading: the title, which edits in place.
-        let heading = Line::new(Icon::None, &title_of(item), None, if can { Does::Edits } else { Does::Reads });
+        let invited_by = super::invitee::invited_words(item);
+        let heading = Line::new(Icon::None, &title_of(item), invited_by.as_deref(), if can { Does::Edits } else { Does::Reads });
         heading.row().add_css_class("cera-line-heading");
         heading.primary().add_css_class("title-2");
         let head_room = if pane { HEAD_BUTTONS - 44 } else { HEAD_BUTTONS };
@@ -614,15 +623,30 @@ impl Card {
         lines.append(&heading);
         groups.push((Group::Title, heading.row().clone().upcast()));
 
-        // An invitation's answer first, under the title.
+        // An invitation's answer first, under the title, then what an update changed since and Reply with a Note.
+        let noting: Rc<super::invitee::Noting> = Rc::default();
         let answering = occurrence.invited.filter(|_| !occurrence.cancelled);
-        if let Some(invited) = answering {
-            let answers = answer_buttons(window, item, invited.answer);
-            lines.append_widget(&answers);
-            groups.push((Group::Answer, answers.upcast()));
+        let answers = answering.map(|invited| answer_buttons(window, item, invited.answer, &noting));
+        if let Some(answers) = &answers {
+            lines.append_widget(answers);
+            groups.push((Group::Answer, answers.clone().upcast()));
         }
+        let copy = super::invitee::copy_lines(window, item, &noting);
+        if let Some(copy) = &copy {
+            lines.append(copy.changed());
+            lines.append(copy.note());
+            // Pressing an answer while the note is typed chooses the answer it goes with, the note kept open.
+            if let Some(answers) = &answers {
+                copy.note().counts_inside(answers);
+            }
+        }
+        // A cancelled copy says who called it off, and its one button takes it off the calendar.
         if occurrence.cancelled {
-            lines.append(&Line::new(Icon::Named("dialog-information-symbolic", "Cancelled"), "Cancelled by the organiser", None, Does::Reads));
+            lines.append(&Line::new(Icon::Named("dialog-information-symbolic", "Cancelled"), &super::invitee::cancelled_words(item), None, Does::Reads));
+            if let Some(remove) = super::invitee::remove_button(window, item) {
+                lines.append_widget(&remove);
+                groups.push((Group::Answer, remove.upcast()));
+            }
         }
 
         // When.
@@ -680,6 +704,10 @@ impl Card {
         }
         lines.append(&when_line);
         groups.push((Group::When, when_line.row().clone().upcast()));
+        // What an invitation overlaps, under when.
+        if let Some(line) = super::invitee::overlap_line(window, item) {
+            lines.append(&line);
+        }
 
         // In the pane: the time zone, then Repeat.
         if pane {
@@ -744,8 +772,9 @@ impl Card {
             });
             lines.append(&line);
             groups.push((Group::Place, line.row().clone().upcast()));
-        } else if let Some(place) = place_now {
-            let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), &place, None, Does::Reads);
+        } else if let Some(place) = place_now.as_deref().and_then(|place| cera_calendar::links::place_shown(place, occurrence.link.as_deref())) {
+            // A place that is only the meeting's link is the meeting's line's, named by its service.
+            let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), place, None, Does::Reads);
             line.set_selectable(true);
             lines.append(&line);
             groups.push((Group::Place, line.row().clone().upcast()));
@@ -753,7 +782,7 @@ impl Card {
 
         // The calendar, with its dot, and its account with two or more; another of the account's that can be written
         // chosen in place.
-        let calendar = calendar_line(window, item, can);
+        let calendar = calendar_line(window, item, can || owns, owns);
         lines.append(&calendar);
         groups.push((Group::Calendar, calendar.row().clone().upcast()));
 
@@ -767,7 +796,7 @@ impl Card {
             (None, people)
         } else {
             (
-                people_line(window, item, organizing).inspect(|line| {
+                people_line(window, item, organizing, copy.as_ref().map(|copy| Rc::clone(&copy.notes))).inspect(|line| {
                     lines.append(line);
                     groups.push((Group::People, line.row().clone().upcast()));
                 }),
@@ -777,8 +806,9 @@ impl Card {
 
         // The reminders, for an event the person may change: in words once read; in the card "›" to the pane, in the
         // pane each one, Add Reminder and Use the Calendar's.
-        let reminders = can.then(|| {
-            let line = Line::new(Icon::Named("alarm-symbolic", cera_calendar::pane::REMINDERS), cera_calendar::pane::REMINDERS, None, if pane { Does::Reads } else { Does::Opens });
+        let reminders = (can || owns).then(|| {
+            let yours = owns.then_some(cera_calendar::invitee::YOURS_TO_SET);
+            let line = Line::new(Icon::Named("alarm-symbolic", cera_calendar::pane::REMINDERS), cera_calendar::pane::REMINDERS, yours, if pane { Does::Reads } else { Does::Opens });
             if !pane {
                 let (window, item) = (window.clone(), item.clone());
                 line.on_press(move |line| {
@@ -803,6 +833,19 @@ impl Card {
             lines.append(&line);
         }
 
+        // An invitation's copy as the store keeps it: what changed, the notes sent with the answers.
+        if let Some(copy) = &copy {
+            let (rows, notes) = (people_rows.clone(), Rc::clone(&copy.notes));
+            copy.fill(window, item, move || {
+                if let Some(rows) = &rows {
+                    rows.show_notes(&notes.borrow());
+                }
+            });
+        } else if let Some(rows) = people_rows.clone().filter(|_| !occurrence.attendees.is_empty()) {
+            // The organiser's: the notes the attendees sent with their answers, under each of them in the pane.
+            super::invitee::read_notes(window, item, move |notes| rows.show_notes(&notes));
+        }
+
         // The repeat in words, the reminders and who is optional, read from the store once the card shows: nothing
         // asked of Proton.
         let filled: Rc<dyn Fn()> = {
@@ -817,6 +860,7 @@ impl Card {
                 if let Some(line) = reminders.as_ref().and_then(super::line::WeakLine::upgrade).filter(|_| reminder_rows.is_none()) {
                     let all_day = matches!(item.occurrence.occurrence.when, When::AllDay { .. });
                     let (words, under) = reminders_said(&read, all_day);
+                    let under = if edit::owns_copy(&item) { cera_calendar::invitee::with_yours_to_set(&under) } else { under };
                     line.set_text(&words, &under);
                 }
                 if let Some(line) = people_summary.as_ref().and_then(super::line::WeakLine::upgrade) {
@@ -913,12 +957,13 @@ fn hold_time(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc
     }
 }
 
-/// The delete button of the card's header (`cera_calendar::pane::delete_button`): grey, red on hover and focus as the
-/// composer's Discard, its words and act the event's (Delete at once with Undo, Delete… asking which of a
-/// series without people, Remove from Calendar for an invitation); none for an event that cannot be changed.
+/// The delete button of the card's header (`cera_calendar::pane::delete_button_of`): grey, red on hover and focus as
+/// the composer's Discard, its words and act the event's (Delete at once with Undo, Delete… asking which of a series
+/// without people, Remove from Calendar for an invitation, at once with no one told for a cancelled one); none for an
+/// event that cannot be changed.
 fn delete_button(window: &CalendarWindow, item: &Item, pending: &Pending) -> Option<gtk::Button> {
     let repeats = item.occurrence.recurring || item.occurrence.changed_occurrence;
-    let button = cera_calendar::pane::delete_button(edit::editable(item).is_ok(), edit::removable(item).is_ok(), repeats, !item.occurrence.attendees.is_empty())?;
+    let button = cera_calendar::pane::delete_button_of(edit::editable(item).is_ok(), edit::removable(item).is_ok(), item.occurrence.cancelled, repeats, !item.occurrence.attendees.is_empty())?;
     let delete = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
         .valign(gtk::Align::Center)
@@ -1125,7 +1170,7 @@ pub(super) fn when_editor(editor: &WhenEditor) -> gtk::Grid {
 /// The calendar's line: its colour as a dot, its name, and its account with two or more. Where the account has other
 /// calendars the event can go to, pressing it opens the list of them in place, each with its dot; one chosen moves the
 /// event there at once.
-fn calendar_line(window: &CalendarWindow, item: &Item, can: bool) -> Line {
+fn calendar_line(window: &CalendarWindow, item: &Item, can: bool, owns: bool) -> Line {
     let name = match &item.whose {
         Some(whose) => format!("{} · {whose}", item.calendar.name),
         None => item.calendar.name.clone(),
@@ -1141,7 +1186,9 @@ fn calendar_line(window: &CalendarWindow, item: &Item, can: bool) -> Line {
     } else {
         Vec::new()
     };
-    let line = Line::new(Icon::Dot(&class), &name, None, if calendars.len() > 1 { Does::Edits } else { Does::Reads });
+    // An invitation's copy is the person's to move: said under it where there is somewhere to move it.
+    let under = (owns && calendars.len() > 1).then_some(cera_calendar::invitee::YOURS_TO_MOVE);
+    let line = Line::new(Icon::Dot(&class), &name, under, if calendars.len() > 1 { Does::Edits } else { Does::Reads });
     line.row().update_property(&[gtk::accessible::Property::Label(&format!("Calendar: {name}"))]);
     if calendars.len() > 1 {
         let calendars = Rc::new(calendars);
@@ -1167,7 +1214,7 @@ fn calendar_line(window: &CalendarWindow, item: &Item, can: bool) -> Line {
 /// The invitees' line: their names summarised and their answers counted. For the organiser, "›" opens the pane at
 /// them, and with none invited yet it says "Add Attendees"; for an invitation it opens their list in the card, the
 /// organiser first, each name opening the person's popover.
-fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option<Line> {
+fn people_line(window: &CalendarWindow, item: &Item, organizing: bool, notes: Option<Rc<RefCell<HashMap<String, String>>>>) -> Option<Line> {
     let occurrence = &item.occurrence;
     let icon = Icon::Named("system-users-symbolic", "Attendees");
     if occurrence.attendees.is_empty() {
@@ -1201,7 +1248,7 @@ fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option
             close_popover(line.row());
             super::pane::open_at(&window, &item, Some(Group::People));
         } else {
-            show_people(&window, &item, line);
+            show_people(&window, &item, line, notes.as_ref().map(|notes| notes.borrow().clone()).unwrap_or_default());
         }
     });
     Some(line)
@@ -1210,7 +1257,7 @@ fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option
 /// An invitation's people in the card, in place of its lines (Go To's "›": a list opened in the same place): the
 /// organiser, then each attendee with their answer, each opening the person's popover. Back or Escape returns to the
 /// lines, the focus on the invitees' line.
-fn show_people(window: &CalendarWindow, item: &Item, line: &Line) {
+fn show_people(window: &CalendarWindow, item: &Item, line: &Line, notes: HashMap<String, String>) {
     let Some(pages) = line.row().ancestor(gtk::Stack::static_type()).and_downcast::<gtk::Stack>() else { return };
     let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_start(4).margin_end(4).margin_top(4).margin_bottom(8).build();
     let head = gtk::Box::builder().spacing(6).build();
@@ -1222,10 +1269,14 @@ fn show_people(window: &CalendarWindow, item: &Item, line: &Line) {
     page.append(&head);
     let host = crate::person_popover::Host::calendar(window);
     if let Some(organizer) = &occurrence.organizer {
-        page.append(&person_button(&host, item, organizer, &shown_name(&item.user_id, organizer), Some("organiser")));
+        page.append(&person_button(&host, item, organizer, &super::invitee::named(item, organizer), Some("organiser")));
     }
     for attendee in &occurrence.attendees {
-        page.append(&person_button(&host, item, &attendee.person, &shown_name(&item.user_id, &attendee.person), Some(short_answer(attendee.answer))));
+        page.append(&person_button(&host, item, &attendee.person, &super::invitee::named(item, &attendee.person), Some(short_answer(attendee.answer))));
+        // The note they sent with their answer, under them.
+        if let Some(note) = notes.get(&attendee.person.email.to_lowercase()) {
+            page.append(&gtk::Label::builder().label(format!("“{note}”")).xalign(0.0).wrap(true).margin_start(12).margin_bottom(4).css_classes(["dimmed", "caption"]).build());
+        }
     }
     if let Some(old) = pages.child_by_name("people") {
         pages.remove(&old);
@@ -1667,17 +1718,75 @@ mod tests {
             let rows = all::<gtk::ListBoxRow>(&card);
             assert!(rows[0].has_css_class("cera-line-heading"));
             assert!(!all::<adw::ToggleGroup>(&rows[1]).is_empty(), "the answer first under the title");
-            assert!(rows.iter().filter(|row| row.has_css_class("cera-line")).all(|row| all::<gtk::Image>(row).iter().all(|image| !image.has_css_class("cera-line-pencil"))), "nothing edits in place");
+            // What the organiser wrote reads only; the note to send with the answer is the person's own.
+            let editing: Vec<&gtk::ListBoxRow> = rows.iter().filter(|row| row.has_css_class("cera-line") && all::<gtk::Image>(*row).iter().any(|image| image.has_css_class("cera-line-pencil"))).collect();
+            let edits_words = |row: &gtk::ListBoxRow| all::<gtk::Label>(row).iter().map(|label| label.label().to_string()).collect::<Vec<_>>();
+            assert_eq!(editing.len(), 1, "only Reply with a Note edits in place");
+            assert!(edits_words(editing[0]).iter().any(|words| words == "Reply with a Note"), "{:?}", edits_words(editing[0]));
             assert!(all::<gtk::Button>(&card).iter().all(|button| button.label().as_deref() != Some("Edit…")), "no Edit…");
             let words: Vec<String> = all::<gtk::Label>(&card).iter().map(|label| label.label().to_string()).collect();
             assert!(words.iter().any(|words| words == "Only the organiser can change this event"), "why, at its foot: {words:?}");
             assert!(words.iter().any(|words| words.starts_with("Organised by Jane Doe")), "the organiser: {words:?}");
+            assert!(words.iter().any(|words| words == "Jane Doe invited you"), "whose invitation, under the title: {words:?}");
+            // Its reminders are the person's own; Join is there however far off the meeting is.
+            assert!(words.iter().any(|words| words.contains("Yours to set")), "{words:?}");
+            assert!(all::<gtk::Button>(&card).iter().any(|button| button.label().as_deref() == Some("Join Proton Meet")), "Join always");
             shown.destroy();
             window.window().close();
         });
     }
 
-    /// A cancelled copy (D8, A12): no meeting line, no answers counted, and the card says it was cancelled.
+    /// Pressing an answer while the note is typed chooses the answer the note goes with: the field stays open, what was
+    /// typed kept, and Send sends them together (found on the VM: the press moved the focus out of the note's line,
+    /// which closed it, so the answer went at once without the note).
+    #[test]
+    fn an_answer_pressed_while_noting_goes_with_the_note() {
+        crate::gtk_test::run("an_answer_pressed_while_noting_goes_with_the_note", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("noting");
+            let (shown, card) = open_in(&window, &meeting(true), Place::Pane);
+            let note = all::<gtk::ListBoxRow>(&card).into_iter().find(|row| all::<gtk::Label>(row).iter().any(|label| label.label() == "Reply with a Note")).expect("Reply with a Note");
+            note.emit_by_name::<()>("activate", &[]);
+            spin();
+            let entry = all::<gtk::Entry>(&card).into_iter().find(|entry| entry.placeholder_text().as_deref() == Some(cera_calendar::invitee::NOTE_PLACEHOLDER)).expect("the note's field");
+            entry.set_text("Might be late");
+            let answers = all::<adw::ToggleGroup>(&card).into_iter().next().expect("the answers");
+            let press = all::<gtk::Widget>(&answers).into_iter().find(|widget| widget.is_focusable()).expect("an answer to focus");
+            assert!(press.grab_focus(), "the answer takes the focus, as a click does");
+            spin();
+            answers.set_active_name(Some("maybe"));
+            spin();
+            assert!(entry.is_mapped(), "the note's field is still open");
+            assert_eq!(entry.text(), "Might be late");
+            let send = all::<gtk::Button>(&card).into_iter().find(|button| button.label().as_deref() == Some(cera_calendar::invitee::SEND_NOTE)).expect("Send");
+            assert!(send.is_sensitive(), "Send goes with the answer chosen");
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
+    /// Join is on every event with a meeting link, a plain button until ten minutes before (B's question 4).
+    #[test]
+    fn join_is_plain_until_ten_minutes_before() {
+        crate::gtk_test::run("join_is_plain_until_ten_minutes_before", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("join-later");
+            let mut item = meeting(false);
+            let later = |at: &jiff::Zoned| at.checked_add(jiff::SignedDuration::from_hours(2)).expect("a time");
+            if let When::Timed { start, end } = &item.occurrence.occurrence.when {
+                item.occurrence.occurrence.when = When::Timed { start: later(start), end: later(end) };
+            }
+            let (shown, card) = open_card(&window, &item);
+            let join: Vec<gtk::Button> = all::<gtk::Button>(&card).into_iter().filter(|button| button.label().as_deref() == Some("Join Proton Meet")).collect();
+            assert_eq!(join.len(), 1, "Join, two hours before");
+            assert!(!join[0].has_css_class("suggested-action"), "plain until ten minutes before");
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
+    /// A cancelled copy (D8, A12): no meeting line, no answers counted, the card says who cancelled it, and its one
+    /// button removes it.
     #[test]
     fn a_cancelled_copy_has_no_meeting_and_no_answers_counted() {
         crate::gtk_test::run("a_cancelled_copy_has_no_meeting_and_no_answers_counted", || {
@@ -1687,9 +1796,13 @@ mod tests {
             item.occurrence.cancelled = true;
             let (shown, card) = open_card(&window, &item);
             let words: Vec<String> = all::<gtk::Label>(&card).iter().map(|label| label.label().to_string()).collect();
-            assert!(words.iter().any(|words| words == "Cancelled by the organiser"), "{words:?}");
+            assert!(words.iter().any(|words| words == "Cancelled by Jane Doe"), "{words:?}");
             assert!(words.iter().all(|words| words != "Proton Meet" && !words.contains("going")), "no meeting, no \"1 going\": {words:?}");
-            assert!(all::<gtk::Button>(&card).iter().all(|button| button.label().as_deref() != Some("Join Proton Meet")), "nothing to join");
+            assert!(words.iter().all(|words| words != "Reply with a Note" && words != "Jane Doe invited you"), "nothing to answer: {words:?}");
+            let buttons = all::<gtk::Button>(&card);
+            assert!(buttons.iter().all(|button| button.label().as_deref() != Some("Join Proton Meet")), "nothing to join");
+            assert!(buttons.iter().any(|button| button.label().as_deref() == Some("Remove from Calendar")), "its one button, in the answers' place");
+            assert!(all::<adw::ToggleGroup>(&card).is_empty(), "no answers");
             shown.destroy();
             window.window().close();
         });

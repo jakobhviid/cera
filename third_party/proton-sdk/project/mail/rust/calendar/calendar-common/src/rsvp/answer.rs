@@ -5,14 +5,17 @@ use crate::{
 };
 use itertools::Itertools;
 use jiff::Zoned;
+use base64::Engine as _;
 use mail_calendar_api_v1::{
-    CalendarAttendeeId, CalendarAttendeeStatus, CalendarAttendeeToken, CalendarBootstrap,
-    CalendarColor, CalendarEvent, CalendarNotificationsUpdate, ProtonCalendar,
+    CalendarAttendeeComment, CalendarAttendeeId, CalendarAttendeeStatus, CalendarAttendeeToken,
+    CalendarBootstrap, CalendarColor, CalendarEvent, CalendarNotificationsUpdate, ProtonCalendar,
 };
 use mail_core_api::session::Session;
 use mail_crypto_calendar::{CalendarKeyPacketUpgrader, KeyPacketRef, LockedCalendarKey};
 use mail_ical as ical;
-use proton_crypto::crypto::PGPProviderSync;
+use proton_crypto::crypto::{
+    DataEncoding, Encryptor as _, EncryptorSync as _, PGPProviderSync,
+};
 use std::{iter, ops};
 use tracing::{debug, error, info, instrument, warn};
 
@@ -26,13 +29,14 @@ pub(super) async fn run<P, K, M>(
     event: &mut RsvpEvent,
     now: &Zoned,
     answer: RsvpAnswer,
+    note: Option<&str>,
 ) -> RsvpAnswerResult<(), K, M>
 where
     P: PGPProviderSync,
     K: RsvpKeys,
     M: RsvpMail,
 {
-    info!(?now, ?answer, "Answering");
+    info!(?now, ?answer, noted = note.is_some(), "Answering");
 
     let Init {
         event,
@@ -40,9 +44,14 @@ where
         keys,
     } = init::<P, K, M>(api, pgp, keys, cache, event).await?;
 
-    let steps = plan(pgp, &keys, &calendar, &event, answer)?;
+    let note = note.map(str::trim).filter(|note| !note.is_empty());
+    let steps = plan(pgp, &keys, &calendar, &event, answer, note.is_some())?;
+    let sealed = note
+        .map(|note| seal_note(pgp, &keys, &calendar, &event, note))
+        .transpose()?;
+    let note = note.zip(sealed);
 
-    exec::<P, K, M>(api, pgp, &keys, sender, calendar, event, now, answer, steps).await?;
+    exec::<P, K, M>(api, pgp, &keys, sender, calendar, event, now, answer, steps, note).await?;
 
     Ok(())
 }
@@ -58,6 +67,8 @@ enum Step {
         att_id: CalendarAttendeeId,
         att_old_status: CalendarAttendeeStatus,
         att_new_status: CalendarAttendeeStatus,
+        /// The note goes with this answer (the event answered, never its single edits).
+        noted: bool,
     },
 
     /// See [`exec_update_event()`].
@@ -122,6 +133,7 @@ fn plan<P>(
     calendar: &CalendarBootstrap,
     event: &AnswerableRsvpEvent,
     answer: RsvpAnswer,
+    noted: bool,
 ) -> RsvpResult<Vec<Step>>
 where
     P: PGPProviderSync,
@@ -152,7 +164,7 @@ where
         .filter(|(event, _, _)| event.calendar_id == *parent_calendar_id)
         .map(|(event, event_ty, event_idx)| {
             plan_event(
-                pgp, keys, calendar, event, event_ty, event_idx, answer, token,
+                pgp, keys, calendar, event, event_ty, event_idx, answer, token, noted,
             )
         })
         .flatten_ok();
@@ -185,6 +197,7 @@ fn plan_event<P>(
     event_idx: Option<usize>,
     answer: RsvpAnswer,
     token: &CalendarAttendeeToken,
+    noted: bool,
 ) -> RsvpResult<Vec<Step>>
 where
     P: PGPProviderSync,
@@ -273,6 +286,7 @@ where
         let answer = CalendarAttendeeStatus::from(answer);
 
         match event_ty {
+            // A note given with the answer given already is sent all the same: it is what changed.
             EventType::Parent => answer,
 
             EventType::Child => {
@@ -308,6 +322,7 @@ where
         att_id,
         att_old_status,
         att_new_status,
+        noted: noted && event_ty == EventType::Parent,
     });
 
     steps.push({
@@ -317,14 +332,23 @@ where
         // empty.
         let event_color = event.color.clone();
 
-        let event_notifs = plan_event_notifications(
+        let event_notifs = match plan_event_notifications(
             att_old_status,
             att_new_status,
             event
                 .notifications
                 .as_ref()
                 .is_some_and(|notifs| !notifs.is_empty()),
-        );
+        ) {
+            // Cera: Proton takes a personal part without `Notifications` as
+            // asking for the calendar's, so a skipped update reset the
+            // reminders the person set; they are sent back as they are.
+            CalendarNotificationsUpdate::Skip => match &event.notifications {
+                Some(notifs) => CalendarNotificationsUpdate::SetTo(notifs.clone()),
+                None => CalendarNotificationsUpdate::SetToDefault,
+            },
+            planned => planned,
+        };
 
         Step::UpdateEvent {
             event_idx,
@@ -384,6 +408,7 @@ async fn exec<P, K, M>(
     now: &Zoned,
     answer: RsvpAnswer,
     steps: Vec<Step>,
+    note: Option<(&str, CalendarAttendeeComment)>,
 ) -> RsvpAnswerResult<(), K, M>
 where
     P: PGPProviderSync,
@@ -416,7 +441,13 @@ where
                 att_id,
                 att_old_status,
                 att_new_status,
+                noted,
             } => {
+                let comment = note
+                    .as_ref()
+                    .filter(|_| noted)
+                    .map(|(_, sealed)| sealed.clone());
+
                 exec_update_attendee(
                     api,
                     now,
@@ -424,6 +455,7 @@ where
                     &att_id,
                     att_old_status,
                     att_new_status,
+                    comment,
                 )
                 .await?;
 
@@ -464,7 +496,15 @@ where
                     .expect("tried to notify the organizer multiple times");
 
                 exec_notify_organizer::<P, K, M>(
-                    api, pgp, keys, sender, &calendar, &event, now, answer,
+                    api,
+                    pgp,
+                    keys,
+                    sender,
+                    &calendar,
+                    &event,
+                    now,
+                    answer,
+                    note.as_ref().map(|(clear, _)| *clear),
                 )
                 .await?;
             }
@@ -551,20 +591,23 @@ async fn exec_update_attendee(
     att_id: &CalendarAttendeeId,
     att_old_status: CalendarAttendeeStatus,
     att_new_status: CalendarAttendeeStatus,
+    comment: Option<CalendarAttendeeComment>,
 ) -> RsvpResult<()> {
     debug!(
         ?att_id,
         ?att_old_status,
         ?att_new_status,
+        noted = comment.is_some(),
         "Updating attendee",
     );
 
-    api.update_calendar_event_attendee_status(
+    api.update_calendar_event_attendee_answer(
         &event.calendar_id,
         &event.id,
         att_id,
         att_new_status,
         now,
+        comment,
     )
     .await?;
 
@@ -618,6 +661,7 @@ async fn exec_notify_organizer<P, K, M>(
     event: &AnswerableRsvpEvent<'_>,
     now: &Zoned,
     answer: RsvpAnswer,
+    note: Option<&str>,
 ) -> RsvpAnswerResult<(), K, M>
 where
     P: PGPProviderSync,
@@ -637,10 +681,17 @@ where
 
         let summary = event.summary.as_deref().unwrap_or("(no title)");
 
-        format!("{email} {verb} your invitation to {summary}")
+        match note {
+            Some(note) => format!("{email} {verb} your invitation to {summary}\n\nNOTE:\n{note}"),
+            None => format!("{email} {verb} your invitation to {summary}"),
+        }
     };
 
     let ics = build_ics(api, pgp, keys, calendar, event, now, answer).await?;
+    let ics = match note {
+        Some(note) => with_comment(&ics, note),
+        None => ics,
+    };
 
     sender
         .send(&event.organizer.reply_email, &body, &ics)
@@ -648,6 +699,69 @@ where
         .map_err(RsvpAnswerError::Mail)?;
 
     Ok(())
+}
+
+/// Seals `note` for every participant of `event`, as the web calendar's `getEncryptedRSVPComment` does: with the
+/// event's session key, signed by the primary key of the calendar's address with the critical context
+/// `calendar.rsvp.comment.{UID}`, a binary message in base64.
+fn seal_note<P>(
+    pgp: &P,
+    keys: &CalendarDecryptorKeys<P>,
+    calendar: &CalendarBootstrap,
+    event: &AnswerableRsvpEvent<'_>,
+    note: &str,
+) -> RsvpResult<CalendarAttendeeComment>
+where
+    P: PGPProviderSync,
+{
+    let decryptor = calendar.create_decryptor(pgp, keys, event.raw())?;
+    let mut uid = None;
+    for part in &event.raw().shared_events {
+        uid = uid.or(part.decrypt_and_parse(pgp, &decryptor)?.uid);
+    }
+    let uid = uid.ok_or(RsvpError::IcsEventHasNoUid)?;
+    let author = keys
+        .cal_addr_keys
+        .primary_default()
+        .ok_or_else(|| RsvpError::NoteNotSealed("the address has no primary key".to_owned()))?;
+    let context = pgp.new_signing_context(format!("calendar.rsvp.comment.{}", uid.value.as_str()), true);
+    let sealed = pgp
+        .new_encryptor()
+        .with_session_key_ref(decryptor.session_key())
+        .with_signing_key(&author.private_key)
+        .with_signing_context(&context)
+        .with_utf8()
+        .encrypt_raw(note, DataEncoding::Bytes)
+        .map_err(|err| RsvpError::NoteNotSealed(err.to_string()))?;
+    Ok(CalendarAttendeeComment {
+        message: base64::prelude::BASE64_STANDARD.encode(sealed),
+        ty: 1,
+    })
+}
+
+/// `ics` with `note` as its event's `COMMENT` (RFC 5545, 3.8.1.4), escaped and folded, as the web calendar puts the
+/// note into a reply (`createInviteVevent` keeps `comment`).
+fn with_comment(ics: &str, note: &str) -> String {
+    let escaped: String = note
+        .replace('\\', "\\\\")
+        .replace(';', "\\;")
+        .replace(',', "\\,")
+        .replace("\r\n", "\\n")
+        .replace('\n', "\\n");
+    let mut line = String::new();
+    let mut width = 0;
+    for character in format!("COMMENT:{escaped}").chars() {
+        if width + character.len_utf8() > 75 {
+            line.push_str("\r\n ");
+            width = 1;
+        }
+        line.push(character);
+        width += character.len_utf8();
+    }
+    match ics.find("END:VEVENT") {
+        Some(at) => format!("{}{line}\r\n{}", &ics[..at], &ics[at..]),
+        None => ics.to_owned(),
+    }
 }
 
 /// Builds an `invite.ics` file that's attached to email sent to the organizer.

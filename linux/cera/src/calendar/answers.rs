@@ -58,11 +58,25 @@ pub fn answer_telling(
     answer: Answer,
     then: impl FnOnce(bool) + 'static,
 ) {
-    answer_held(open, calendar, event_id, (title, organiser), answer, Box::new(then));
+    answer_held(open, calendar, event_id, (title, organiser), answer, None, Box::new(then));
+}
+
+/// [`answer_telling`] with a note to every participant (Reply with a Note, `invitee`): the note waits with the
+/// answer and goes with it, in the same request (`OpenAccount::answer_event_noted`); Undo takes both back.
+pub fn answer_telling_noted(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, (title, organiser): (String, Option<String>), answer: Answer, note: String) {
+    answer_held(open, calendar, event_id, (title, organiser), answer, Some(note), Box::new(|_| {}));
 }
 
 /// [`answer_telling`], not generic, so its Try Again can answer again.
-fn answer_held(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, (title, organiser): (String, Option<String>), answer: Answer, then: Box<dyn FnOnce(bool)>) {
+fn answer_held(
+    open: Arc<OpenAccount>,
+    calendar: CalendarInfo,
+    event_id: String,
+    (title, organiser): (String, Option<String>),
+    answer: Answer,
+    note: Option<String>,
+    then: Box<dyn FnOnce(bool)>,
+) {
     let shown = Shown::Answered { calendar_id: calendar.id.clone(), event_id: event_id.clone(), answer };
     let holding = Arc::clone(&open);
     tasks::run(async move { holding.hold(shown).await }, move |hold| {
@@ -75,7 +89,9 @@ fn answer_held(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String,
             }
         };
         let told: Vec<String> = organiser.clone().into_iter().collect();
-        let said = cera_core::calendar::said_told(&cera_core::calendar::answered_words(answer, &title), cera_core::calendar::told_in(&told, hold.seconds).as_deref());
+        let answered = cera_core::calendar::answered_words(answer, &title);
+        let answered = if note.is_some() { cera_calendar::invitee::with_note(&answered) } else { answered };
+        let said = cera_core::calendar::said_told(&answered, cera_core::calendar::told_in(&told, hold.seconds).as_deref());
         // In front at once, never queued behind another toast while its wait runs out unseen.
         let undo = adw::Toast::builder().title(&said).button_label("Undo").timeout(hold.seconds).priority(adw::ToastPriority::High).build();
         {
@@ -88,9 +104,9 @@ fn answer_held(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String,
         }
         crate::application::toast_in_front_with(undo.clone());
         let sending = Arc::clone(&open);
-        let (calendar_sent, event_sent) = (calendar.clone(), event_id.clone());
+        let (calendar_sent, event_sent, note_sent) = (calendar.clone(), event_id.clone(), note.clone());
         tasks::run(
-            async move { sending.after_hold(hold, async { sending.answer_event(&calendar_sent, &event_sent, answer).await }).await },
+            async move { sending.after_hold(hold, async { sending.answer_event_noted(&calendar_sent, &event_sent, answer, note_sent).await }).await },
             move |ended| {
                 // Gone or taken back: its "told in 10 s" no longer holds.
                 undo.dismiss();
@@ -99,7 +115,7 @@ fn answer_held(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String,
                     Ok(Telling::Undone | Telling::Replaced) => false,
                     Err(problem) => {
                         let again = adw::Toast::builder().title(cera_core::calendar::not_sent(&title, &problem)).button_label("Try Again").build();
-                        again.connect_button_clicked(move |_| answer_held(Arc::clone(&open), calendar.clone(), event_id.clone(), (title.clone(), organiser.clone()), answer, Box::new(|_| {})));
+                        again.connect_button_clicked(move |_| answer_held(Arc::clone(&open), calendar.clone(), event_id.clone(), (title.clone(), organiser.clone()), answer, note.clone(), Box::new(|_| {})));
                         crate::application::toast_in_front_with(again);
                         if let Some(window) = super::open_window() {
                             window.read();

@@ -11,7 +11,7 @@
 
 use cera_calendar::recurrence::Moment;
 
-use super::edit::{EventFields, Occurrences, Split, When, same_address};
+use super::edit::{EventFields, Occurrences, Reminder, Split, When, same_address};
 use crate::core::OpenAccount;
 use crate::mail::MailError;
 
@@ -40,6 +40,8 @@ pub enum Undo {
     /// Join a series split from one occurrence on back as it was: `made`, the series the change started there, is
     /// deleted (none for a deletion from there on), the series given its rule again and its single edits made again.
     Rejoin { calendar_id: String, split: Split, made: Option<String> },
+    /// Give an invitation's copy the reminders it had (none: the calendar's).
+    OwnReminders { calendar_id: String, event_id: String, reminders: Option<Vec<Reminder>> },
 }
 
 impl Undo {
@@ -50,7 +52,8 @@ impl Undo {
             Undo::Rewrite { fields, .. } | Undo::Remake { fields, .. } => fields.attendees.len(),
             Undo::Restore { edit, .. } => edit.as_ref().map_or(0, |edit| edit.attendees.len()),
             // Only a series with no one invited is split; one with invitees changes as a whole.
-            Undo::Delete { .. } | Undo::MoveBack { .. } | Undo::Rejoin { .. } => 0,
+            // An invitation's own reminders are the person's alone.
+            Undo::Delete { .. } | Undo::MoveBack { .. } | Undo::Rejoin { .. } | Undo::OwnReminders { .. } => 0,
         }
     }
 }
@@ -187,6 +190,22 @@ impl OpenAccount {
         Ok(Done { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), undo: None })
     }
 
+    /// Sets the person's own reminders on the invitation `target` names (none: the calendar's), every occurrence of
+    /// one that repeats, as the web calendar sets an attendee's: undone by giving it the ones it had.
+    pub async fn set_copy_reminders(&self, target: &Target, reminders: Option<Vec<Reminder>>) -> Result<Done, MailError> {
+        let Target { calendar_id, event_id, .. } = target;
+        let before = self.set_own_reminders(calendar_id, event_id, reminders).await?;
+        let undo = Undo::OwnReminders { calendar_id: calendar_id.clone(), event_id: event_id.clone(), reminders: before };
+        Ok(Done { calendar_id: calendar_id.clone(), event_id: event_id.clone(), undo: Some(undo) })
+    }
+
+    /// Takes the cancelled invitation `target` names off the person's calendar, no one told and nothing to undo
+    /// (`remove_cancelled`).
+    pub async fn remove_cancelled_copy(&self, target: &Target) -> Result<Done, MailError> {
+        self.remove_cancelled(&target.calendar_id, &target.event_id).await?;
+        Ok(Done { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), undo: None })
+    }
+
     /// Puts a change back as `undo` says.
     pub async fn undo(&self, undo: &Undo) -> Result<(), MailError> {
         match undo {
@@ -196,6 +215,7 @@ impl OpenAccount {
             Undo::Restore { calendar_id, uid, moment, edit } => self.restore_occurrence(calendar_id, uid, *moment, edit.as_ref()).await,
             Undo::MoveBack { calendar_id, event_id, to } => self.move_event(calendar_id, event_id, to).await.map(drop),
             Undo::Rejoin { calendar_id, split, made } => self.rejoin(calendar_id, split, made.as_deref()).await,
+            Undo::OwnReminders { calendar_id, event_id, reminders } => self.set_own_reminders(calendar_id, event_id, reminders.clone()).await.map(drop),
         }
     }
 }

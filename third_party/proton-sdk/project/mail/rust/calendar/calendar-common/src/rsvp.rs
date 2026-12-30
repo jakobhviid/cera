@@ -203,7 +203,31 @@ impl RsvpEvent {
         K: RsvpKeys,
         M: RsvpMail,
     {
-        answer::run(api, pgp, keys, cache, sender, self, now, answer).await
+        answer::run(api, pgp, keys, cache, sender, self, now, answer, None).await
+    }
+
+    /// [`Self::answer`], with a note to every participant (Proton's web calendar's "Reply with a note"): sealed with
+    /// the event's session key and signed by the person's address key, it goes with the answer at Proton, and as the
+    /// reply's `COMMENT` to the organizer. Answering with the answer given already sends the note alone.
+    #[instrument(skip_all)]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn answer_with_note<P, K, M>(
+        &mut self,
+        api: &Session,
+        pgp: &P,
+        keys: &K,
+        cache: &impl RsvpCache,
+        sender: M,
+        now: &Zoned,
+        answer: RsvpAnswer,
+        note: Option<&str>,
+    ) -> RsvpAnswerResult<(), K, M>
+    where
+        P: PGPProviderSync,
+        K: RsvpKeys,
+        M: RsvpMail,
+    {
+        answer::run(api, pgp, keys, cache, sender, self, now, answer, note).await
     }
 
     #[must_use]
@@ -655,6 +679,9 @@ pub enum RsvpError {
 
     #[error("Invitation can't be answered")]
     NonAnswerable,
+
+    #[error("The note could not be sealed: {0}")]
+    NoteNotSealed(String),
 
     #[error("{0}")]
     Api(#[from] ApiServiceError),
