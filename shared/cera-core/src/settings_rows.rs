@@ -160,6 +160,9 @@ setting_ids! {
     GetBetaVersions = "get-beta-versions",
     RunInBackground = "run-in-background",
     ShowInTopBar = "show-in-top-bar",
+    // The Mac's name for the same setting (`Preferences::show_in_top_bar`), and the Mac's alone beside it.
+    ShowInMenuBar = "show-in-menu-bar",
+    ShowNextEventInMenuBar = "show-next-event-in-menu-bar",
     OpenAtLogin = "open-at-login",
     UnreadCount = "unread-count",
     TopBarColour = "top-bar-colour",
@@ -255,6 +258,7 @@ pub const INVITATIONS: &str = "Invitations";
 pub const SYSTEM_CALENDAR: &str = "System Calendar";
 pub const BACKGROUND: &str = "Background";
 pub const TOP_BAR: &str = "Top Bar";
+pub const MENU_BAR: &str = "Menu Bar";
 pub const BLOCKED_SENDERS: &str = "Blocked Senders";
 pub const MAIL: &str = "Mail";
 pub const LAUNCH: &str = "Launch";
@@ -290,6 +294,18 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "tray, status icon, indicator",
         platforms: LINUX,
         ..row(SettingId::ShowInTopBar, Page::General, TOP_BAR, "Show in Top Bar", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "The icon with your next event, unread mail and the apps, in the menu bar",
+        keywords: "menu extra, status item",
+        platforms: MAC,
+        ..row(SettingId::ShowInMenuBar, Page::General, MENU_BAR, "Show in Menu Bar", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Your next event's title and time beside the icon in the menu bar",
+        keywords: "upcoming, headline, bar title",
+        platforms: MAC,
+        ..row(SettingId::ShowNextEventInMenuBar, Page::General, MENU_BAR, "Show Next Event in Menu Bar", Owner::Cera)
     },
     SettingRow {
         meaning: "Cera opens when you log in, with no window, and keeps checking your mail and calendar",

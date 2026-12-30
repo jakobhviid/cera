@@ -19,6 +19,7 @@ mod commands;
 mod connection;
 pub mod lock;
 mod looks;
+pub mod menu_bar;
 mod sign_in;
 pub mod starts;
 mod views;
@@ -394,6 +395,8 @@ pub struct Process {
     service: Service,
     core: Option<Arc<Core>>,
     background: Option<Background>,
+    /// The menu bar item's reading of the store, fed once the accounts are open.
+    menu_bar: menu_bar::MenuBar,
     start: starts::Start,
     signed_out: Option<tokio::task::AbortHandle>,
     standing: Standing,
@@ -420,6 +423,11 @@ impl Process {
         let start = starts::begin(&opening.paths.data, jiff::Timestamp::now().as_second());
         let (asking, asked) = mpsc::unbounded_channel();
         let held = start.held();
+        let menu_bar = menu_bar::MenuBar::new(
+            opening.paths.data.join(crate::preferences::FILE),
+            Arc::clone(&opening.clock),
+            crate::running::SUMMARY_EVERY,
+        );
         let agents_allowed = crate::preferences::Preferences::load(&opening.paths.data.join(crate::preferences::FILE)).ai_agents;
         // Held, the page at once; else nothing is bound until the accounts are open.
         let service = if held { Self::serve(&opening, &asking, Some(held_page()))? } else { Self::serve_nowhere(&opening, &asking) };
@@ -428,6 +436,7 @@ impl Process {
             service,
             core: None,
             background: None,
+            menu_bar,
             start,
             signed_out: None,
             standing: if held { Standing::Held } else { Standing::Open },
@@ -512,6 +521,7 @@ impl Process {
                 *pacing,
             ));
         }
+        self.menu_bar.feed(self.service.inner.accounts.subscribe());
         self.core = Some(core);
         self.standing = Standing::Open;
         self.follow_agents();
@@ -555,6 +565,7 @@ impl Process {
     /// "Reconnecting…" and connect again to what is served now.
     fn replace_service(&mut self, page: Option<Page>) -> io::Result<()> {
         self.background = None;
+        self.menu_bar.stop();
         // The agents' server serves the accounts of the service it was started with.
         self.agents = None;
         if let Some(task) = self.signed_out.take() {
@@ -591,6 +602,11 @@ impl Process {
 
     pub fn service(&self) -> &Service {
         &self.service
+    }
+
+    /// The menu bar item: what it says now, kept current while the core is open.
+    pub fn menu_bar(&self) -> &menu_bar::MenuBar {
+        &self.menu_bar
     }
 
     /// Whether this start holds back.

@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adw::prelude::*;
-use cera_core::tray::{Command, NextRow, Reading, SignIn, Summary};
+use cera_core::tray::{Accounts, Command, NextRow, Reading, SignIn, Summary};
 use cera_linux::tray::{Tray, View};
 use gtk::{gio, glib};
 
@@ -158,26 +158,12 @@ fn watch_places(model: &Rc<Model>) {
 /// The summary of what was read, with the accounts the model knows of.
 fn compose(model: &Rc<Model>, readings: &[Reading]) -> Summary {
     let closed = model.closed_accounts();
-    let mut summary = Summary {
-        unread: readings.iter().map(|reading| reading.unread).sum(),
-        unread_all: readings.iter().map(|reading| reading.unread_all).sum(),
+    let accounts = Accounts {
         count: crate::settings::get().unread_count,
-        quiet_unread: readings.iter().filter(|reading| !reading.notifies).map(|reading| reading.unread).sum(),
-        quiet_unread_all: readings.iter().filter(|reading| !reading.notifies).map(|reading| reading.unread_all).sum(),
         sign_in: closed.iter().map(|(account, _)| SignIn { key: account.user_id.clone(), name: shown_name(account) }).collect(),
-        offline: !readings.is_empty() && readings.iter().all(|reading| reading.offline),
-        has_accounts: !readings.is_empty() || !closed.is_empty() || !model.open_accounts().is_empty(),
-        ..Summary::default()
+        open: model.open_accounts().into_iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(&account))).collect(),
     };
-    summary.take_calendar(readings);
-    summary.take_mail(readings);
-    // A message's row names its account while two or more are open, as a notification does.
-    let open = model.open_accounts();
-    if open.len() > 1 {
-        for message in &mut summary.messages {
-            message.whose = open.iter().find(|(account, _)| account.user_id == message.account).map(|(account, _)| crate::model::label(account));
-        }
-    }
+    let summary = Summary::compose(readings, &accounts);
     LAST.with(|last| last.replace(summary.clone()));
     tell_next_row(&summary);
     summary

@@ -139,6 +139,16 @@ pub struct Command {
 pub enum Route {
     Present,
     Quit,
+    Inbox,
+    Message { account: String, id: u64 },
+    Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
+    Tomorrow,
+    Invitations,
+    NewMessage,
+    NewEvent,
+    NewContact,
+    SignIn { account: String },
+    Settings,
 }
 
 #[uniffi::remote(Enum)]

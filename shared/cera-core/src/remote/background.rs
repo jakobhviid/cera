@@ -5,8 +5,8 @@
 //! and its auto-reply. Every step is the same call GNOME's makes, with the same checks first, so the requests are
 //! GNOME's (`tests/core/guard.rs`).
 //!
-//! Not run here until their packages bring them to the Mac: the menu bar item's summary (9B), the notifications'
-//! follow loop (9C; `running::notifications`), the system's calendars and contacts, the local CalDAV and CardDAV
+//! Not run here until their packages bring them to the Mac: the notifications' follow loop (9C;
+//! `running::notifications`; the menu bar item's summary is [`super::menu_bar`]'s, 9B), the system's calendars and contacts, the local CalDAV and CardDAV
 //! server, the desktop's search and the AI agents' server (8C). Whether "a window is in use" is, until the apps say
 //! which of their windows show (8B), whether an app is connected.
 

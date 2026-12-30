@@ -434,6 +434,10 @@ pub struct Preferences {
     /// says it is passive and the desktop hides it.
     #[serde(default = "on")]
     pub show_in_top_bar: bool,
+    /// The next event's title and time beside the Mac's menu bar item (Settings, General: Show Next Event in Menu
+    /// Bar), off by default. The Mac's only: GNOME's tray shows icons alone.
+    #[serde(default)]
+    pub next_event_in_menu_bar: bool,
     /// The one notice "Cera is still running" has been given (DESIGN.md): it is said once, at the first close that
     /// leaves Cera running with no tray to show it. Kept here so it is said once, ever, on this computer.
     #[serde(default)]
@@ -524,6 +528,7 @@ impl Default for Preferences {
             calendar_hours: crate::calendar_zoom::DEFAULT_HOURS,
             run_in_background: true,
             show_in_top_bar: true,
+            next_event_in_menu_bar: false,
             told_running: false,
             unread_count: UnreadCount::default(),
             top_bar_colour: false,
@@ -580,6 +585,7 @@ impl Preferences {
             calendar_hours: crate::calendar_zoom::snap(field(&kept, "calendarHours", defaults.calendar_hours)),
             run_in_background: field(&kept, "runInBackground", defaults.run_in_background),
             show_in_top_bar: field(&kept, "showInTopBar", defaults.show_in_top_bar),
+            next_event_in_menu_bar: field(&kept, "nextEventInMenuBar", defaults.next_event_in_menu_bar),
             told_running: field(&kept, "toldRunning", defaults.told_running),
             unread_count: field(&kept, "unreadCount", defaults.unread_count),
             top_bar_colour: field(&kept, "topBarColour", defaults.top_bar_colour),
@@ -740,6 +746,7 @@ mod tests {
             calendar_hours: 6,
             run_in_background: false,
             show_in_top_bar: false,
+            next_event_in_menu_bar: true,
             told_running: true,
             unread_count: UnreadCount::AllUnread,
             top_bar_colour: true,

@@ -9,6 +9,7 @@
 use jiff::Zoned;
 
 use crate::calendar::{self, CalendarKind, EventOccurrence};
+use crate::commands::Platform;
 use crate::core::OpenAccount;
 use crate::places::Kind;
 use crate::mail::MailError;
@@ -35,6 +36,9 @@ pub const STATUS_LINE_LONGEST: usize = 96;
 /// How long since a change log last answered before the menu, its poll held back, says its events are not updated:
 /// the background's own interval, so a poll held back a moment after it answered says nothing.
 pub const NOT_UPDATED_AFTER: std::time::Duration = crate::calendar::KEPT_INTERVAL;
+
+/// The longest an event's title is in the bar itself before an ellipsis (the bar is narrow; the menu has room).
+pub const BAR_TITLE_LONGEST: usize = 24;
 
 /// One event the menu says: the person's own, from the store, not cancelled and not over.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +82,17 @@ pub struct SignIn {
     pub key: String,
     /// What the person calls it: its display name, or its address.
     pub name: String,
+}
+
+/// The accounts' standing a summary is composed with ([`Summary::compose`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Accounts {
+    /// Which unread mail the icon counts (Preferences, General: Unread Count).
+    pub count: UnreadCount,
+    /// The accounts that must sign in again, in the order they were added.
+    pub sign_in: Vec<SignIn>,
+    /// The open accounts in the order they were added, each with the label it is told apart by.
+    pub open: Vec<(String, String)>,
 }
 
 /// What the item says, as the app last read it.
@@ -143,15 +158,31 @@ pub enum Command {
     Quit,
 }
 
+/// The mark a row carries beside its words, drawn from the platform's own set (the desktop's icon theme, the Mac's
+/// symbols): the alert's warning sign and Join's camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Warning,
+    Camera,
+}
+
 impl Command {
-    /// The icon a row carries, by the desktop's icon theme: the alert's warning sign and Join's camera, so the two rows
-    /// a glance looks for are found first; none on the rest, as GNOME's menus have none.
-    pub fn icon(&self) -> Option<&'static str> {
+    /// The mark a row carries, so the two rows a glance looks for are found first; none on the rest, as the menus of
+    /// GNOME and the Mac have none.
+    pub fn mark(&self) -> Option<Mark> {
         match self {
-            Command::SignIn(_) => Some("dialog-warning-symbolic"),
-            Command::Join(_) => Some("camera-web-symbolic"),
+            Command::SignIn(_) => Some(Mark::Warning),
+            Command::Join(_) => Some(Mark::Camera),
             _ => None,
         }
+    }
+
+    /// The mark's icon by the desktop's icon theme.
+    pub fn icon(&self) -> Option<&'static str> {
+        self.mark().map(|mark| match mark {
+            Mark::Warning => "dialog-warning-symbolic",
+            Mark::Camera => "camera-web-symbolic",
+        })
     }
 }
 
@@ -334,6 +365,47 @@ impl Summary {
         self.messages.truncate(NEWEST_UNREAD);
     }
 
+    /// The summary of what `accounts` read, with the accounts the person has: the one every platform makes the same
+    /// way (the sums over the accounts, the sign-in rows, an account's label on a message while two or more are open,
+    /// the calendar's and the mail's parts).
+    pub fn compose(readings: &[Reading], accounts: &Accounts) -> Self {
+        let quiet = |count: fn(&Reading) -> u64| readings.iter().filter(|reading| !reading.notifies).map(count).sum();
+        let mut summary = Self {
+            unread: readings.iter().map(|reading| reading.unread).sum(),
+            unread_all: readings.iter().map(|reading| reading.unread_all).sum(),
+            count: accounts.count,
+            quiet_unread: quiet(|reading| reading.unread),
+            quiet_unread_all: quiet(|reading| reading.unread_all),
+            sign_in: accounts.sign_in.clone(),
+            offline: !readings.is_empty() && readings.iter().all(|reading| reading.offline),
+            has_accounts: !readings.is_empty() || !accounts.sign_in.is_empty() || !accounts.open.is_empty(),
+            ..Self::default()
+        };
+        summary.take_calendar(readings);
+        summary.take_mail(readings);
+        if accounts.open.len() > 1 {
+            for message in &mut summary.messages {
+                message.whose = accounts.open.iter().find(|(user_id, _)| *user_id == message.account).map(|(_, label)| label.clone());
+            }
+        }
+        summary
+    }
+
+    /// The next event's words for the bar itself (Show Next Event in Menu Bar, off by default): the Next event row's
+    /// line without its lead, "Design review, 14:00", "Design review, until 15:00" once begun, "Standup, tomorrow
+    /// 09:00" when today holds no more; the title is what is cut, at [`BAR_TITLE_LONGEST`] characters, never the time.
+    pub fn bar_words(&self, now: &Zoned, clock: Clock<'_>) -> Option<String> {
+        let row = self.next_row(now, clock)?;
+        let title = row.event.title.trim();
+        let title = if title.chars().count() <= BAR_TITLE_LONGEST {
+            title.to_owned()
+        } else {
+            let cut: String = title.chars().take(BAR_TITLE_LONGEST - 1).collect();
+            format!("{}…", cut.trim_end())
+        };
+        Some(format!("{title}, {}", row.when))
+    }
+
     /// What the menu says under its events while they are not being updated: a poll held back, and no answer for
     /// [`NOT_UPDATED_AFTER`].
     pub fn not_updated(&self, now: &Zoned, clock: Clock<'_>) -> Option<String> {
@@ -401,6 +473,12 @@ impl Summary {
     /// invitations and, dimmed, since when they are not updated while the poll is held back; New Message, New Event,
     /// New Contact; the three windows; Preferences…; Quit Cera alone.
     pub fn lines(&self, now: &Zoned, clock: Clock<'_>) -> Vec<Line> {
+        self.lines_on(Platform::Linux, now, clock)
+    }
+
+    /// [`lines`](Self::lines) as `platform` words them: the one place they differ is the Preferences row, which the
+    /// Mac calls Settings….
+    pub fn lines_on(&self, platform: Platform, now: &Zoned, clock: Clock<'_>) -> Vec<Line> {
         let mut lines = Vec::new();
         for account in &self.sign_in {
             lines.push(Line::Action(sign_in_words(&account.name), Command::SignIn(account.key.clone())));
@@ -459,7 +537,7 @@ impl Summary {
         lines.push(Line::Action("Calendar".into(), Command::Calendar));
         lines.push(Line::Action("Contacts".into(), Command::Contacts));
         lines.push(Line::Separator);
-        lines.push(Line::Action("Preferences…".into(), Command::Preferences));
+        lines.push(Line::Action(if platform == Platform::Mac { "Settings…" } else { "Preferences…" }.into(), Command::Preferences));
         // Quit ends every window and the notifications with them: last, in a group of its own (the menus' rule,
         // maintainer, 2026-12-29), so it is never reached for Preferences….
         lines.push(Line::Separator);

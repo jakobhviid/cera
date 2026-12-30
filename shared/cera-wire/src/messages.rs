@@ -202,6 +202,26 @@ pub enum Route {
     /// Quit Cera: the app quits (a composer saves its draft as closing does), before the core does, since an app
     /// whose core went away starts it again (docs/design/mac-process-model.md, 5).
     Quit,
+    /// The Inbox in Mail's window, the merged one (the menu bar item's "Inbox: 12 Unread").
+    Inbox,
+    /// One message in Mail's window, opened as its notification's click opens it: `account` is Proton's user ID, `id`
+    /// the message's id in the store.
+    Message { account: String, id: u64 },
+    /// One event in Calendar's window, its popover open: where the event is kept, and when it starts (Unix seconds)
+    /// and whether it lasts all day, to show its day.
+    Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
+    /// Tomorrow in Calendar's window ("Tomorrow: 2 events").
+    Tomorrow,
+    /// Calendar's Invitations ("Invitations (2)…").
+    Invitations,
+    /// A new message, event or contact, in the window of the app that makes it.
+    NewMessage,
+    NewEvent,
+    NewContact,
+    /// The account that must sign in again, `account` its user ID: the app brings its page forward.
+    SignIn { account: String },
+    /// Settings, in the app last in front.
+    Settings,
 }
 
 #[cfg(test)]
@@ -236,6 +256,18 @@ mod tests {
             FromCore::Answer { ask: 2, outcome: Outcome::Refused { words: "No.".into() } },
             FromCore::Routed { route: Route::Present },
             FromCore::Routed { route: Route::Quit },
+            FromCore::Routed { route: Route::Inbox },
+            FromCore::Routed { route: Route::Message { account: "u1".into(), id: 9 } },
+            FromCore::Routed {
+                route: Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false },
+            },
+            FromCore::Routed { route: Route::Tomorrow },
+            FromCore::Routed { route: Route::Invitations },
+            FromCore::Routed { route: Route::NewMessage },
+            FromCore::Routed { route: Route::NewEvent },
+            FromCore::Routed { route: Route::NewContact },
+            FromCore::Routed { route: Route::SignIn { account: "u1".into() } },
+            FromCore::Routed { route: Route::Settings },
             FromCore::Holding {
                 page: Page {
                     words: "Held.".into(),

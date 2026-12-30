@@ -2000,6 +2000,53 @@ async fn the_trays_menu_with_several_accounts_asks_nothing() {
     assert_eq!(after, (0, 0), "the tray's menu asked Proton for {after:?} requests");
 }
 
+/// The Mac's menu bar item (`remote::menu_bar`), kept by the core process over two open accounts: it reads each
+/// account's store on its tick, when the places change, when a setting changes and when asked, and asks Proton for
+/// nothing, however often (ROADMAP.md, 9B). Its rows are the tray's, and a message's row names its account.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_bar_item_with_two_accounts_asks_nothing() {
+    use cera_core::remote::Served;
+    use cera_core::remote::menu_bar::{Kind, MenuBar};
+    let messages = |who: &str, later: u64| -> Vec<_> {
+        (0..5u64).map(|n| inbox_message(&format!("{who}{n}"), &format!("{who} {n}"), 1_700_000_000 + later - n * 60, n % 2 == 0)).collect()
+    };
+    let (jane, john) = (inbox_with(messages("j", 30)).await, inbox_with(messages("o", 0)).await);
+    let ((jane_core, jane_account), (john_core, john_account)) = tokio::join!(jane.sign_in(), john.sign_in());
+    for account in [&jane_account, &john_account] {
+        let mut view = inbox_view(account).await;
+        settled(&mut view, 5).await;
+    }
+    let jane_kept = jane_core.accounts().await.expect("kept").remove(0);
+    let john_kept = john_core.accounts().await.expect("kept").remove(0);
+    let served = vec![
+        Served { account: jane_kept, label: "Jane".into(), tint: None, open: Some(std::sync::Arc::new(jane_account)) },
+        Served { account: john_kept, label: "John".into(), tint: None, open: Some(std::sync::Arc::new(john_account)) },
+    ];
+    let before = (settled_count(&jane).await, settled_count(&john).await);
+    let (_accounts, watching) = tokio::sync::watch::channel(std::sync::Arc::new(served));
+    let folder = tempfile::tempdir().expect("a folder");
+    let clock: cera_core::remote::Clock = std::sync::Arc::new(|time: &Zoned| format!("{:02}:{:02}", time.hour(), time.minute()));
+    let mut bar = MenuBar::new(folder.path().join("settings.json"), clock, Duration::from_millis(300));
+    let mut seen = bar.subscribe();
+    bar.feed(watching);
+    let first = tokio::time::timeout(WAIT, seen.wait_for(|view| view.items.iter().any(|item| item.title.starts_with("Inbox: "))))
+        .await
+        .expect("the menu bar item read the stores")
+        .expect("still serving")
+        .clone();
+    let rows: Vec<&str> = first.items.iter().filter(|item| item.kind == Kind::Action).map(|item| item.title.as_str()).collect();
+    // (Both fakes sign in as the one test user, so both accounts' rows find the first label.)
+    assert!(rows.iter().any(|row| row.ends_with(" · Jane")), "a message's row names its account: {rows:?}");
+    assert!(rows.contains(&"Settings…") && rows.contains(&"Quit Cera"), "the Mac's words: {rows:?}");
+    // Several ticks, a refresh as a setting changed and a change of the preferences' file: each reads the store again.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    bar.refresh();
+    std::fs::write(folder.path().join("settings.json"), r#"{"nextEventInMenuBar": true}"#).expect("a setting");
+    tokio::time::sleep(Duration::from_millis(2600)).await;
+    let after = (settled_count(&jane).await - before.0, settled_count(&john).await - before.1);
+    assert_eq!(after, (0, 0), "the menu bar item asked Proton for {after:?} requests");
+}
+
 /// A message opened from the tray's row costs exactly what opening it in Mail costs: the row names the message the
 /// store holds (`OpenAccount::message_row`, no request), and the Mail window opens it as it opens a row of its list.
 #[tokio::test(flavor = "multi_thread")]

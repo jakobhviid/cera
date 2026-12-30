@@ -21,6 +21,10 @@ use cera_core::remote::{Asked, Conditions, Identity, Opening, Pacing, PeerCheck,
 use cera_core::preferences::Preferences;
 use tokio::sync::{Notify, mpsc};
 
+mod menu_bar;
+
+pub use menu_bar::{Chosen, MenuBadge, MenuBarListener, MenuBarView, MenuMark, MenuRow};
+
 uniffi::setup_scaffolding!();
 
 /// How long Quit Cera waits for the apps to go before the core quits all the same.
@@ -250,6 +254,10 @@ pub struct CoreProcess {
     presenting: Mutex<Option<mpsc::UnboundedReceiver<AppKind>>>,
     switches: mpsc::UnboundedSender<Switch>,
     switching: Mutex<Option<mpsc::UnboundedReceiver<Switch>>>,
+    /// What the menu bar item says, and the routes a row chosen carries to an app (`menu_bar`).
+    menu: Arc<menu_bar::Menu>,
+    routes: mpsc::UnboundedSender<(cera_wire::hello::App, cera_wire::messages::Route)>,
+    routing: Mutex<Option<mpsc::UnboundedReceiver<(cera_wire::hello::App, cera_wire::messages::Route)>>>,
 }
 
 /// What Swift switches in the running core process.
@@ -258,6 +266,8 @@ enum Switch {
     Agents(bool),
     /// An agent sees every account (a stand-in for the AI Agents page's switch per account, ROADMAP.md, 9A), or none.
     EveryAccount(bool),
+    /// A setting the menu bar item shows changed: it reads again at once.
+    MenuBar,
 }
 
 #[uniffi::export]
@@ -292,6 +302,12 @@ impl CoreProcess {
         let settings = paths.data.join(cera_core::preferences::FILE);
         let (present, presenting) = mpsc::unbounded_channel();
         let (switches, switching) = mpsc::unbounded_channel();
+        let (routes, routing) = mpsc::unbounded_channel();
+        let menu = Arc::new(menu_bar::Menu::new(cera_core::remote::menu_bar::View::bare(
+            &Preferences::load(&settings),
+            &jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system()),
+            &*clock,
+        )));
         let opening = Opening {
             paths,
             keyring,
@@ -323,19 +339,26 @@ impl CoreProcess {
             presenting: Mutex::new(Some(presenting)),
             switches,
             switching: Mutex::new(Some(switching)),
+            menu,
+            routes,
+            routing: Mutex::new(Some(routing)),
         }))
     }
 
     /// Starts the core process on the bridge's runtime: its log, its start noted, the accounts opened and served (or
     /// the page of a held start or of the Keychain's trouble), and the background work. A second call does nothing.
     pub fn start(&self) {
-        let (Some(opening), Some(presenting), Some(switching)) =
-            (locked(&self.opening).take(), locked(&self.presenting).take(), locked(&self.switching).take())
-        else {
+        let (Some(opening), Some(presenting), Some(switching), Some(routing)) = (
+            locked(&self.opening).take(),
+            locked(&self.presenting).take(),
+            locked(&self.switching).take(),
+            locked(&self.routing).take(),
+        ) else {
             return;
         };
         let (platform, quit, standing) = (Arc::clone(&self.platform), Arc::clone(&self.quit), Arc::clone(&self.standing));
-        self.runtime.spawn(drive(opening, platform, Ends { quit, presenting, switching }, standing));
+        let menu = Arc::clone(&self.menu);
+        self.runtime.spawn(drive(opening, platform, Ends { quit, presenting, switching, routing, menu }, standing));
     }
 
     /// Present to `app`: its window brought forward (the menu bar item's rows, a notification's click), held for its
@@ -374,6 +397,57 @@ impl CoreProcess {
         let _ = self.switches.send(Switch::EveryAccount(on));
     }
 
+    /// What the menu bar item says now (`cera_core::remote::menu_bar`): its rows, icon state, tooltip and the next
+    /// event's words. Told again, as it changes, to the listener.
+    pub fn menu_bar(&self) -> MenuBarView {
+        self.menu.view()
+    }
+
+    pub fn set_menu_bar_listener(&self, listener: Arc<dyn MenuBarListener>) {
+        self.menu.listen(listener);
+    }
+
+    /// A row of the menu chosen by its key: its place is carried to the app it opens (held for the app's hello while it
+    /// is not running), and what Swift does is answered: open that app, open an address, quit, or nothing.
+    pub fn choose_menu_item(&self, key: String) -> Chosen {
+        let (chosen, route) = self.menu.choose(&key);
+        if let Some(route) = route {
+            let _ = self.routes.send(route);
+        }
+        chosen
+    }
+
+    /// The app that came to the front last, none when it is something else (the rows that go "to the app in front":
+    /// Settings…, an account to sign in again).
+    pub fn set_app_in_front(&self, app: Option<AppKind>) {
+        self.menu.in_front(app.map(Into::into));
+    }
+
+    /// Show in Menu Bar (Settings, General; `Preferences::show_in_top_bar`, on by default): off, the item is not in
+    /// the menu bar and the core runs on.
+    pub fn show_in_menu_bar(&self) -> bool {
+        Preferences::load(&self.settings).show_in_top_bar
+    }
+
+    pub fn set_show_in_menu_bar(&self, on: bool) -> Result<(), BridgeError> {
+        let preferences = Preferences { show_in_top_bar: on, ..Preferences::load(&self.settings) };
+        preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
+        let _ = self.switches.send(Switch::MenuBar);
+        Ok(())
+    }
+
+    /// Show Next Event in Menu Bar (`Preferences::next_event_in_menu_bar`, off by default).
+    pub fn next_event_in_menu_bar(&self) -> bool {
+        Preferences::load(&self.settings).next_event_in_menu_bar
+    }
+
+    pub fn set_next_event_in_menu_bar(&self, on: bool) -> Result<(), BridgeError> {
+        let preferences = Preferences { next_event_in_menu_bar: on, ..Preferences::load(&self.settings) };
+        preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
+        let _ = self.switches.send(Switch::MenuBar);
+        Ok(())
+    }
+
     /// Quit Cera: every app is asked to quit, and once they have gone (or [`QUIT_PATIENCE`] has passed) the core
     /// closes, notes a clean end and says it has ended.
     pub fn quit_cera(&self) {
@@ -405,6 +479,8 @@ struct Ends {
     quit: Arc<Notify>,
     presenting: mpsc::UnboundedReceiver<AppKind>,
     switching: mpsc::UnboundedReceiver<Switch>,
+    routing: mpsc::UnboundedReceiver<(cera_wire::hello::App, cera_wire::messages::Route)>,
+    menu: Arc<menu_bar::Menu>,
 }
 
 /// The core process from its start to its end.
@@ -419,6 +495,18 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
         }
     };
     *locked(&standing) = standing_of(&process);
+    // The menu bar item's words, told to Swift as the core says them.
+    let mut said = process.menu_bar().subscribe();
+    let menu = Arc::clone(&asks.menu);
+    let following = tokio::spawn(async move {
+        loop {
+            let view = Arc::clone(&said.borrow_and_update());
+            menu.said(view);
+            if said.changed().await.is_err() {
+                return;
+            }
+        }
+    });
     let why = loop {
         let alone = process.alone_and_not_kept();
         tokio::select! {
@@ -438,14 +526,17 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
             Some(app) = asks.presenting.recv() => {
                 process.service().route(app.into(), cera_wire::messages::Route::Present);
             }
+            Some((app, route)) = asks.routing.recv() => process.service().route(app, route),
             Some(switch) = asks.switching.recv() => match switch {
                 Switch::Agents(on) => process.set_agents(on),
                 Switch::EveryAccount(on) => process.set_agents_see_every_account(on),
+                Switch::MenuBar => process.menu_bar().refresh(),
             },
         }
     };
     tracing::info!(why, "the core process ends: any app still open is asked to quit first");
     process.service().quit_apps(QUIT_PATIENCE).await;
+    following.abort();
     process.quit();
     *locked(&standing) = CoreStanding::Ended;
     platform.ended();
