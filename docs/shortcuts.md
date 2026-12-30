@@ -196,7 +196,7 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app. On GNOME it opens the one-line field (also the header's "+"), whose event goes over the empty time chosen, else an hour from the next whole hour, where the line gives no time; Return makes it, Escape leaves | verified; GNOME's built (2026-12-27) |
+| New Event | Ctrl+N | ⌘N | GNOME Calendar; Calendar.app. On GNOME it opens the new event's card (also the header's "+"), whose event goes over the empty time chosen, else an hour from the next whole hour, where the sentence gives no time; Return makes it, Escape adds nothing | verified; GNOME's built (2026-12-27; the card 2026-12-30) |
 | Undo the last change to an event | Ctrl+Z | ⌘Z | both HIGs' Undo. On GNOME the window's, after a text field's own (its text's undo) | GNOME verified (VM, 2026-12-27) |
 | Day, Week, Month, Year | Ctrl+1 to Ctrl+4 | ⌘1 to ⌘4 | Calendar.app; GNOME Calendar's Alt+1, Alt+2 are the areas here. Narrow on GNOME, Ctrl+2 is Agenda and Ctrl+4 does nothing (Agenda takes Year's place) | Mac verified; GNOME's Ctrl+1 to Ctrl+4 on the VM (2026-12-27) |
 | Next, previous view | Ctrl+Page Down, Ctrl+Page Up | none | GNOME Calendar. On GNOME in the table too, so Go To names the view it goes to ("Next View: Month") and the dialog lists both | GNOME verified (built 2026-12-27; Go To's rows and the dialog's lines on the VM, 2026-12-28) |

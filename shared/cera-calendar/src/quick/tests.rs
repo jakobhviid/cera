@@ -31,11 +31,12 @@ struct Setup {
     week_start: Weekday,
     chosen: Option<Chosen>,
     directory: Directory,
+    dismissed: Vec<Dismissed>,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { now: now(), twelve_hour: false, day_first: true, week_start: Weekday::Monday, chosen: None, directory: directory() }
+        Setup { now: now(), twelve_hour: false, day_first: true, week_start: Weekday::Monday, chosen: None, directory: directory(), dismissed: Vec::new() }
     }
 }
 
@@ -50,6 +51,7 @@ impl Setup {
                 day_first: self.day_first,
                 chosen: self.chosen.as_ref(),
                 directory: &self.directory,
+                dismissed: &self.dismissed,
             },
         )
     }
@@ -898,9 +900,10 @@ fn lines_people_type() {
     assert_eq!((r.title.as_str(), when(&r).as_str()), ("Doctor", "2027-03-12 14:30 to 15:30"));
     let r = reading("Birthday party Saturday 8pm at Sofie's place");
     assert_eq!((r.title.as_str(), r.place.as_deref(), when(&r).as_str()), ("Birthday party", Some("Sofie's place"), "2027-01-02 20:00 to 21:00"));
-    // What is not read stays where it was typed.
+    // "Tonight" is this evening, at 19:00 where no time is said.
     let r = reading("Call mom tonight");
-    assert_eq!(r.title, "Call mom tonight");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Call mom", "2026-12-30 19:00 to 20:00"));
+    // What is not read stays where it was typed.
     let r = reading("Pay rent 1st");
     assert!(!r.reads_when);
 }
@@ -1132,4 +1135,188 @@ fn an_evening_hour_is_after_noon() {
     let r = reading("Middag om aftenen kl. 7");
     assert_eq!(r.title, "Middag");
     assert!(when(&r).ends_with("19:00 to 20:00"), "{}", when(&r));
+}
+
+fn rule(r: &Reading) -> String {
+    r.repeat.as_ref().map(|repeat| repeat.rule(&r.when)).unwrap_or_default()
+}
+
+#[test]
+fn repeats_in_both_languages() {
+    // 09:30 has passed at 10:00: tomorrow, a weekday.
+    let r = reading("Standup every weekday at 9:30");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Standup", "2026-12-31 09:30 to 10:30"));
+    assert_eq!(rule(&r), "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+    assert_eq!(r.repeat.as_ref().map(|repeat| repeat.words(date(2026, 12, 30))).as_deref(), Some("Every Weekday (Monday to Friday)"));
+    assert!(r.reads_when);
+    // A repeat on a weekday starts on the first of them.
+    let r = reading("Gym every Tuesday at 18");
+    assert_eq!((r.title.as_str(), when(&r).as_str(), rule(&r).as_str()), ("Gym", "2027-01-05 18:00 to 19:00", "FREQ=WEEKLY"));
+    let r = reading("Yoga hver tirsdag og torsdag kl. 17");
+    assert_eq!((r.title.as_str(), when(&r).as_str(), rule(&r).as_str()), ("Yoga", "2026-12-31 17:00 to 18:00", "FREQ=WEEKLY;BYDAY=TU,TH"));
+    let r = reading("Team lunch every other week");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Team lunch", "FREQ=WEEKLY;INTERVAL=2"));
+    assert!(!r.reads_when, "the time stays the chosen one");
+    let r = reading("Planlægning hver anden uge");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Planlægning", "FREQ=WEEKLY;INTERVAL=2"));
+    let r = reading("Rengøring på hverdage");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Rengøring", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"));
+    let r = reading("Climbing on Thursdays at 19");
+    assert_eq!((r.title.as_str(), when(&r).as_str(), rule(&r).as_str()), ("Climbing", "2026-12-31 19:00 to 20:00", "FREQ=WEEKLY"));
+    let r = reading("Rent every month");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Rent", "FREQ=MONTHLY"));
+    let r = reading("Fødselsdag 3. marts hvert år");
+    assert_eq!((r.title.as_str(), when(&r).as_str(), rule(&r).as_str()), ("Fødselsdag", "2027-03-03 all day", "FREQ=YEARLY"));
+    let r = reading("Sprint planning every 3 weeks");
+    assert_eq!(rule(&r), "FREQ=WEEKLY;INTERVAL=3");
+    let r = reading("Vand planter dagligt");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Vand planter", "FREQ=DAILY"));
+}
+
+#[test]
+fn a_repeat_ends_on_a_day_or_after_so_many_times() {
+    let r = reading("Backup daily until 3 March");
+    assert_eq!(r.title, "Backup");
+    assert_eq!(r.repeat.as_ref().map(|repeat| repeat.ends), Some(Ends::On(date(2027, 3, 3))));
+    assert_eq!(rule(&r), "FREQ=DAILY;UNTIL=20270303T225959Z", "the end of that day in the start's zone, in UTC");
+    let r = reading("Course every Tuesday until March");
+    assert_eq!(r.repeat.as_ref().map(|repeat| repeat.ends), Some(Ends::On(date(2027, 2, 28))), "until March: the end of February");
+    let r = reading("Review monthly, 10 times");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Review", "FREQ=MONTHLY;COUNT=10"));
+    let r = reading("Kursus hver mandag indtil 1. februar");
+    assert_eq!(r.repeat.as_ref().map(|repeat| repeat.ends), Some(Ends::On(date(2027, 2, 1))));
+    let r = reading("Træning ugentligt 8 gange");
+    assert_eq!((r.title.as_str(), rule(&r).as_str()), ("Træning", "FREQ=WEEKLY;COUNT=8"));
+    // With no repeat, "until" and "times" are no part: the date is the event's day.
+    let r = reading("Lunch until 3 March");
+    assert!(r.repeat.is_none());
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Lunch until", "2027-03-03 all day"));
+    let r = reading("Read it 3 times");
+    assert_eq!(r.title, "Read it 3 times");
+}
+
+#[test]
+fn reminders_in_both_languages() {
+    let r = reading("Dentist tomorrow 14 remind me 1 day and 10 min before");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Dentist", "2026-12-31 14:00 to 15:00"));
+    assert_eq!(r.reminders, [1_440, 10]);
+    let r = reading("Call Peter alert 30 minutes");
+    assert_eq!((r.title.as_str(), r.reminders.as_slice()), ("Call Peter", [30].as_slice()));
+    let r = reading("Tandlæge i morgen kl. 9 påmind mig 1 time før");
+    assert_eq!((r.title.as_str(), r.reminders.as_slice()), ("Tandlæge", [60].as_slice()));
+    let r = reading("Party Saturday remind me the day before");
+    assert_eq!(r.reminders, [1_440]);
+    let r = reading("Flight reminder 2 hours before, 1 week before");
+    assert_eq!(r.reminders, [120, 10_080]);
+    // A reminder with no amount is no reminder.
+    let r = reading("Pay rent remind me");
+    assert!(r.reminders.is_empty());
+    assert_eq!(r.title, "Pay rent remind me");
+    assert_eq!(super::reminder_words(10_080), "1 week before");
+    assert_eq!(super::reminder_words(90), "90 minutes before");
+}
+
+#[test]
+fn ranges_of_dates() {
+    for text in ["Conference 3-5 March", "Conference 3.-5. marts", "Conference March 3-5", "Conference from 3 to 5 March", "Conference fra 3. til 5. marts", "Conference 3 March to 5 March"] {
+        let r = reading(text);
+        assert_eq!((r.title.as_str(), when(&r).as_str()), ("Conference", "2027-03-03 to 2027-03-05 all day"), "{text}");
+    }
+    let r = reading("Skiing 30 December to 2 January");
+    assert_eq!(when(&r), "2026-12-30 to 2027-01-02 all day", "the last day in the next year");
+    let r = reading("Course 3-5 March 9-16");
+    assert_eq!(when(&r), "2027-03-03 09:00 to 2027-03-05 16:00");
+    // The last before the first is no range.
+    let r = reading("Room 5-3 March");
+    assert_ne!(when(&r), "2027-03-05 to 2027-03-03 all day");
+}
+
+#[test]
+fn tonight_and_from_now() {
+    let r = reading("Drinks tonight at 8");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Drinks", "2026-12-30 20:00 to 21:00"));
+    let r = reading("Middag i aften kl. 7");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Middag", "2026-12-30 19:00 to 20:00"));
+    let r = reading("Call Peter in 2 hours");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Call Peter", "2026-12-30 12:00 to 13:00"));
+    let r = reading("Ring om en time");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Ring", "2026-12-30 11:00 to 12:00"));
+    let r = reading("Break in half an hour for 15 min");
+    assert_eq!(when(&r), "2026-12-30 10:30 to 10:45");
+    let r = reading("Check in 3 days");
+    assert_eq!((r.title.as_str(), when(&r).as_str()), ("Check", "2027-01-02 all day"));
+    let r = reading("Lunch in Copenhagen");
+    assert_eq!(r.title, "Lunch in Copenhagen");
+    assert!(!r.reads_when);
+}
+
+#[test]
+fn a_proton_meet_link_only_from_its_own_words() {
+    let r = reading("Design review with Peter on Meet");
+    assert!(r.meet);
+    assert_eq!((r.title.as_str(), emails(&r)), ("Design review with Peter", vec!["peter@example.com"]));
+    for text in ["Sync via Proton Meet", "Sync on Proton Meet", "Sync med Meet", "Sync på Meet", "Sync with Proton Meet"] {
+        let r = reading(text);
+        assert!(r.meet, "{text}");
+        assert_eq!(r.title, "Sync", "{text}");
+    }
+    for text in ["Meet Anna", "Lunch with Meet", "Meet the team"] {
+        assert!(!reading(text).meet, "{text}");
+    }
+}
+
+#[test]
+fn each_reading_is_a_chip_and_taken_back_its_words_stay_in_the_title() {
+    let clock = |time: Time| time.strftime("%H:%M").to_string();
+    let text = "Lunch with Peter at Café Noir tomorrow 12 on Meet";
+    let setup = Setup::default();
+    let r = setup.read(text);
+    let chips = r.chips(text, &clock);
+    let words: Vec<&str> = chips.iter().map(|chip| chip.words.as_str()).collect();
+    assert_eq!(words, ["Invites Peter Holm", "At Café Noir", "Thu 31 Dec, 12:00 to 13:00", "Proton Meet link"], "in the line's order");
+    let chip = |kind: PartKind| chips.iter().find(|chip| chip.kind == kind).expect("the chip").dismiss.clone();
+
+    let without = |dismissed: Vec<Dismissed>| Setup { dismissed, ..Setup::default() }.read(text);
+    let r = without(chip(PartKind::Place));
+    assert_eq!((r.title.as_str(), r.place.as_deref()), ("Lunch with Peter at Café Noir", None));
+    assert_eq!(when(&r), "2026-12-31 12:00 to 13:00", "the rest still read");
+    let r = without(chip(PartKind::Invitee));
+    assert!(r.invitees.is_empty());
+    assert_eq!(r.title, "Lunch with Peter", "the name stays in the title as it did");
+    let r = without(chip(PartKind::Day));
+    assert!(!r.reads_when);
+    assert_eq!((r.title.as_str(), r.place.as_deref()), ("Lunch with Peter tomorrow 12", Some("Café Noir")), "the place stops at the words taken back");
+    let r = without(chip(PartKind::Meet));
+    assert!(!r.meet);
+    assert_eq!(r.title, "Lunch with Peter on Meet");
+
+    let r = reading("Gym every Tuesday at 18 remind me 10 min before");
+    let words: Vec<String> = r.chips("Gym every Tuesday at 18 remind me 10 min before", &clock).into_iter().map(|chip| chip.words).collect();
+    assert_eq!(words, ["Every Week on Tuesday", "Tue 5 Jan, 18:00 to 19:00", "Reminder 10 minutes before"]);
+}
+
+#[test]
+fn the_foot_says_what_return_does() {
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    assert_eq!(return_words(false, &[], false), "Return: nothing to add yet");
+    assert_eq!(return_words(true, &[], false), "Return: adds it");
+    assert_eq!(return_words(true, &[], true), "Return: adds it with a Proton Meet link");
+    assert_eq!(return_words(true, &names(&["Jane Doe"]), false), "Return: asks to send Jane Doe the invitation, then adds it");
+    assert_eq!(return_words(true, &names(&["Jane Doe", "John Smith"]), true), "Return: asks to send Jane Doe and John Smith the invitation, then adds it with a Proton Meet link");
+    assert_eq!(return_words(true, &names(&["Jane Doe", "John Smith", "Anna"]), false), "Return: asks to send Jane Doe and 2 others the invitation, then adds it");
+}
+
+#[test]
+fn a_new_event_says_what_of_the_persons_own_it_overlaps() {
+    let clock = |time: Time| time.strftime("%H:%M").to_string();
+    let at = |hour: i8, minute: i8| date(2026, 12, 30).at(hour, minute, 0, 0).to_zoned(zone()).expect("a time");
+    let timed = |from: (i8, i8), to: (i8, i8)| When::Timed { start: at(from.0, from.1), end: at(to.0, to.1) };
+    let new = timed((10, 0), (11, 0));
+    let standup = timed((9, 30), (10, 15));
+    let lunch = timed((10, 45), (12, 0));
+    let before = timed((9, 0), (10, 0));
+    let day = When::AllDay { first: date(2026, 12, 30), last: date(2026, 12, 30) };
+    assert_eq!(overlaps(&new, &[("Standup", &standup)], &zone(), &clock).as_deref(), Some("Overlaps “Standup” 09:30 to 10:15"));
+    assert_eq!(overlaps(&new, &[("Lunch", &lunch), ("Standup", &standup), ("Before", &before), ("Holiday", &day)], &zone(), &clock).as_deref(), Some("Overlaps “Standup” 09:30 to 10:15 and 1 more"), "the first by its start; one ending as it starts and one all day are none");
+    assert_eq!(overlaps(&day, &[("Standup", &standup)], &zone(), &clock), None, "an all-day event overlaps nothing");
 }

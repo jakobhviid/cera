@@ -249,7 +249,7 @@ mod tests {
         let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
         let now = jiff::civil::date(2026, 12, 30).at(10, 0, 0, 0).to_zoned(zone).expect("a time");
         let directory = Directory::default();
-        let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory };
+        let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory, dismissed: &[] };
         let taken = |subject: &str| time_in_subject(&read(subject, &settings), now.timestamp());
         let Some(When::Timed { start, .. }) = taken("Lunch Friday 12:30?") else { panic!("a day and a time") };
         assert_eq!((start.day(), start.hour(), start.minute()), (1, 12, 30));
@@ -316,7 +316,7 @@ mod tests {
         let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
         let now = jiff::civil::date(2026, 12, 30).at(10, 0, 0, 0).to_zoned(zone).expect("a time");
         let directory = Directory::default();
-        let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory };
+        let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory, dismissed: &[] };
         let reading = read("Lunch today 9:00", &settings);
         assert!(reading.reads_when);
         let cera_calendar::recurrence::When::Timed { start, .. } = &reading.when else { panic!("a day and a time") };

@@ -5067,6 +5067,17 @@ async fn the_wider_fill_and_a_window_reading_the_same_weeks_ask_each_part_once()
     }
 }
 
+/// A new event's sentence typed into its card (DESIGN.md, "The new event's card"): read as it is typed, from the
+/// account's contacts in the store, so typing asks Proton nothing however long the sentence and however often it is
+/// typed again.
+const SENTENCE_TYPED: Budget = Budget { first: 0, again: 0 };
+/// Return on a new event's card whose sentence invites one person and asks for a Proton Meet link: what Proton's web
+/// app asks for the same event (Add Proton Meet conferencing, then Save with one invitee), and what Cera's own form
+/// asks for it: the meeting ([`MEET_LINK_MADE`]: the calendar's bootstrap the first time, the SRP modulus, the
+/// meeting), the event's create, the invitee's address and keys, the zone, the invitation sent and the sync that
+/// records it; a second, the same less the bootstrap, which is kept.
+const SENTENCE_MADE: Budget = Budget { first: 9, again: 8 };
+
 /// An event made from a message (New Event from Message…): what the form starts from (its title, its people, the line
 /// naming the message) read from the store, nothing asked, however often.
 const EVENT_FROM_MESSAGE_READ: Budget = Budget { first: 0, again: 0 };
@@ -7631,4 +7642,84 @@ async fn a_held_start_asks_nothing() {
     let asked = settled_count(&fake).await - before;
     within("a held start", &A_HELD_START, asked, 0);
     process.quit();
+}
+
+/// Typing a new event's sentence asks Proton nothing, and its Return asks exactly what the web app asks to make the
+/// same event with its Proton Meet link: the sentence's event is the one typed in by hand, and costs what it costs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sentence_typed_asks_nothing_and_its_return_what_the_web_app_asks() {
+    use cera_calendar::quick::{self, Contact, Directory, Settings};
+    use cera_core::calendar::{EventFields, Invitee, Reminder, fields_of_reading};
+    use cera_core::recipients::SuggestionKind;
+    use mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL;
+    let fake = calendar().await;
+    crate::calendar::invitations(&fake).await;
+    crate::meet::meet(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let zone = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
+    let now = Zoned::now().with_time_zone(zone);
+    let sentence = |title: &str| format!("{title} with {TEST_OTHER_USER_EMAIL} every Tuesday at 10 remind me 10 min before on Meet");
+
+    // The card reads the account's contacts once as it opens, then the sentence at each key.
+    let type_it = || async {
+        let contacts: Vec<Contact> = account
+            .recipient_suggestions()
+            .await
+            .expect("the contacts")
+            .into_iter()
+            .filter_map(|suggestion| match suggestion.kind {
+                SuggestionKind::Person { email, .. } => Some(Contact { name: suggestion.name, email }),
+                SuggestionKind::Group { .. } => None,
+            })
+            .collect();
+        let directory = Directory::new(contacts);
+        let text = sentence("Design review");
+        let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory, dismissed: &[] };
+        let mut reading = None;
+        for (at, _) in text.char_indices().skip(1).chain(std::iter::once((text.len(), ' '))) {
+            reading = Some(quick::read(&text[..at], &settings));
+        }
+        reading.expect("read")
+    };
+    let before = settled_count(&fake).await;
+    let reading = type_it().await;
+    let typed = settled_count(&fake).await - before;
+    type_it().await;
+    let again = settled_count(&fake).await - before - typed;
+    within("a sentence typed", &SENTENCE_TYPED, typed, again);
+    assert!(reading.meet && reading.invitees.len() == 1 && reading.repeat.is_some(), "{reading:?}");
+
+    // Return: the meeting, then the event with it, as the card makes them (the window's `Meet::Add`).
+    let fields = fields_of_reading(&reading);
+    let typed_in = EventFields {
+        title: format!("Design review with {TEST_OTHER_USER_EMAIL}"),
+        location: String::new(),
+        description: String::new(),
+        when: fields.when.clone(),
+        repeat: Some("FREQ=WEEKLY".to_owned()),
+        reminders: Some(vec![Reminder { minutes_before: 10, by_email: false }]),
+        attendees: vec![Invitee::new(TEST_OTHER_USER_EMAIL)],
+        conference: None,
+    };
+    assert_eq!(fields, typed_in, "the sentence makes the event typed in by hand");
+    async fn make(account: &cera_core::core::OpenAccount, fields: EventFields) {
+        let conference = account.create_meet_link(CALENDAR, &fields.title).await.expect("the meeting");
+        account.make(CALENDAR, &EventFields { conference: Some(conference), ..fields }).await.expect("made");
+    }
+    let before = settled_count(&fake).await;
+    make(&account, fields.clone()).await;
+    let returned = settled_count(&fake).await - before;
+    make(&account, EventFields { title: "Design review, again".to_owned(), ..fields }).await;
+    let second = settled_count(&fake).await - before - returned;
+    within("a sentence made", &SENTENCE_MADE, returned, second);
+
+    // The web app's own steps for the same event, on an account in the same state.
+    let by_hand_fake = calendar().await;
+    crate::calendar::invitations(&by_hand_fake).await;
+    crate::meet::meet(&by_hand_fake).await;
+    let (_by_hand_core, by_hand) = by_hand_fake.sign_in().await;
+    let before = settled_count(&by_hand_fake).await;
+    make(&by_hand, typed_in).await;
+    let web = settled_count(&by_hand_fake).await - before;
+    assert_eq!(returned, web, "Return costs what making the event by hand costs");
 }

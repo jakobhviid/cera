@@ -143,6 +143,10 @@ row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 button.cera-person { font-weight: normal; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
 .cera-time-entry { min-width: 0; }
 entry.cera-new-title { min-height: 40px; font-size: 1.2em; font-weight: 600; }
+/* The new event's card: what the sentence read, each a chip with its ×; what the event overlaps, under When. */
+button.cera-reading { min-height: 24px; padding: 0 6px 0 10px; border-radius: 999px; font-weight: normal; font-size: 0.9em; background-color: alpha(@accent_bg_color, 0.14); }
+button.cera-reading:hover { background-color: alpha(@accent_bg_color, 0.24); }
+.cera-clash { font-size: 0.9em; }
 .cera-notes { background-color: alpha(currentColor, 0.1); border-radius: 6px; }
 .cera-notes:focus-within { outline: 2px solid alpha(@accent_color, 0.5); outline-offset: -2px; }
 .cera-notes textview, .cera-notes textview text { background: none; }

@@ -553,7 +553,7 @@ impl Card {
 
 /// The When editor's fields in its line: the start's day; the start's time, "to", the end's day where it differs and its
 /// time; All Day with its switch. The zone and the rest are the full form's.
-fn when_editor(editor: &WhenEditor) -> gtk::Grid {
+pub(super) fn when_editor(editor: &WhenEditor) -> gtk::Grid {
     let grid = gtk::Grid::builder().column_spacing(8).row_spacing(8).build();
     editor.start_date.set_halign(gtk::Align::Start);
     grid.attach(&editor.start_date, 0, 0, 4, 1);

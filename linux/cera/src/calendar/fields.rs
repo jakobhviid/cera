@@ -1,76 +1,17 @@
-//! What the New Event placeholder's popover (`placeholder`) is made of, and the fields an event's card opens in its
-//! lines (`popover`): DESIGN.md, "Its popover's look" (maintainer, 2026-12-29). Two columns, as GNOME Calendar's
-//! popovers and libadwaita's forms: the groups' icons, and one edge where every label and field starts. The fields are
-//! libadwaita's entries (the notes a text view drawn as one); All Day's switch keeps its natural size; the times sit
-//! under a clock and the calendar under a calendar icon, its picker showing each calendar's colour as a dot.
+//! The fields an event's card opens in its lines (`popover`, `placeholder`): the calendar's picker, each calendar
+//! shown by its colour as a dot, and the notes, a text view drawn as one of libadwaita's entries.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
 
-use super::form::WhenEditor;
 use super::style;
 
 /// A calendar an event can go to: its ID, name and colour.
 pub type Choice = (String, String, String);
 
-/// The grid's columns: the icons, then one edge where every label and field starts, the dates and the times.
-pub const ICONS: i32 = 0;
-pub const LINES: i32 = 1;
-pub const DATES: i32 = 2;
-pub const TIMES: i32 = 3;
-/// The pixels between two columns, and between a line's icon and its words.
+/// The pixels between a calendar's dot and its name.
 const SPACING: i32 = 8;
-/// An icon's width, the first column's.
-const ICON: i32 = 16;
-/// The pixels between two groups of lines, over the row spacing.
-pub const GAP: i32 = 10;
-/// The popover's width, its lines' and fields'.
-pub const WIDTH: i32 = 340;
-
-/// The grid of a popover's fields.
-pub fn grid() -> gtk::Grid {
-    gtk::Grid::builder().column_spacing(SPACING).row_spacing(SPACING).width_request(WIDTH).build()
-}
-
-/// `widget` in `grid` at column `at` of line `line`, `span` columns wide, `top` pixels below the line above.
-pub fn put(grid: &gtk::Grid, widget: &impl IsA<gtk::Widget>, at: i32, line: i32, span: i32, top: i32) {
-    widget.set_margin_top(top);
-    grid.attach(widget, at, line, span, 1);
-}
-
-/// A group's icon for the first column, dimmed, centred on its line: a clock for the times, a calendar for the
-/// calendar.
-pub fn icon(name: &str, spoken: &str) -> gtk::Image {
-    let image = gtk::Image::builder().icon_name(name).pixel_size(ICON).valign(gtk::Align::Center).css_classes(["dimmed"]).build();
-    image.update_property(&[gtk::accessible::Property::Label(spoken)]);
-    image
-}
-
-/// A line's label: All Day, Starts, Ends.
-pub fn label(words: &str) -> gtk::Label {
-    gtk::Label::builder().label(words).xalign(0.0).valign(gtk::Align::Center).build()
-}
-
-/// The times in `grid` from line `line`: All Day with its switch at its own size at the group's right end, then Starts
-/// and Ends, each a date button and a typed time, under a clock. Gives the line after them.
-pub fn times(grid: &gtk::Grid, line: i32, editor: &WhenEditor) -> i32 {
-    put(grid, &icon("preferences-system-time-symbolic", "When"), ICONS, line, 1, GAP);
-    put(grid, &label("All Day"), LINES, line, 2, GAP);
-    editor.all_day.set_halign(gtk::Align::End);
-    editor.all_day.set_valign(gtk::Align::Center);
-    editor.all_day.set_hexpand(false);
-    put(grid, &editor.all_day, TIMES, line, 1, GAP);
-    let mut line = line + 1;
-    for (words, date, time) in [("Starts", &editor.start_date, &editor.start_time), ("Ends", &editor.end_date, &editor.end_time)] {
-        put(grid, &label(words), LINES, line, 1, 0);
-        date.set_hexpand(true);
-        put(grid, date, DATES, line, 1, 0);
-        put(grid, time, TIMES, line, 1, 0);
-        line += 1;
-    }
-    line
-}
 
 /// A calendar as the popovers show it: its colour as a dot (how calendars are told apart in the grid), its name.
 pub fn calendar_line(name: &str, colour: &str) -> gtk::Box {
@@ -165,13 +106,3 @@ pub fn notes(text: &str) -> (gtk::Overlay, gtk::TextView) {
     field.add_overlay(&hint);
     (field, notes)
 }
-
-/// The notes' icon, on their first line as the entries' icons are on theirs: put it `NOTES_ICON_TOP` pixels down.
-pub fn notes_icon() -> gtk::Image {
-    let image = icon("document-edit-symbolic", "Notes");
-    image.set_valign(gtk::Align::Start);
-    image
-}
-
-/// How far down the notes' icon sits, on their first line.
-pub const NOTES_ICON_TOP: i32 = 9;

@@ -1,13 +1,19 @@
-//! New Event's one line (DESIGN.md, "Making and changing events"; ARCHITECTURE.md, "Commands, Go To and typed times"):
-//! "Lunch with Anna Friday 12:30 at Café Noir" read into a title, a time, a place and the people invited, in English
-//! and Danish, each part with the span of the text it came from so the field can show what was read before Return.
+//! The sentence a new event's title reads (DESIGN.md, "The new event's card"; ARCHITECTURE.md, "Commands, Go To and
+//! typed times"): "Lunch with Anna Friday 12:30 at Café Noir" read into a title, a time, a place and the people
+//! invited, in English and Danish, each part with the span of the text it came from so the card can show what was read
+//! before Return, and each reading one the person can take back ([`Reading::chips`], [`Dismissed`]).
 //!
 //! **What it reads.** The days ("today", "tomorrow", "monday", "next friday", "i dag", "i morgen", "på fredag",
 //! "næste fredag"), dates ("3 March", "March 3rd", "3. marts", "3/3" in the locale's order, "3.3.", "2027-03-03", each
 //! with or without a year; "den 5." for this month's fifth, or next month's once it has passed), times ("12:30",
 //! "12.30", "5pm", "noon", "kl. 12", "at 3", "friday 9", "om eftermiddagen kl. 3", "om aftenen kl. 7"), ranges ("12-13",
 //! "from 12 to 13", "fra 12 til 13", "9-5"), durations ("for 2 hours", "i 2 timer", "for 90 min", "for a day"), "all
-//! day", a place ("at Café Noir", "på kontoret", "i kantinen", a lower-case "i" only) and people ("with Anna", "med Anna og Peter").
+//! day", a place ("at Café Noir", "på kontoret", "i kantinen", a lower-case "i" only) and people ("with Anna", "med Anna og Peter");
+//! date ranges ("3-5 March", "3.-5. marts", "March 3-5", "from 3 to 5 March", "30 December to 2 January"), "tonight"
+//! ("i aften"), a start from now ("in 2 hours", "om en time"; "in 3 days" a day); repeats ("every Tuesday", "every
+//! weekday", "every other week", "daily until 3 March", "weekly, 10 times", "hver tirsdag", "hver anden uge", "på
+//! hverdage"), reminders ("remind me 10 min before", "alert 1 hour", "påmind mig 1 time før") and a Proton Meet link
+//! ("on Meet", "via Proton Meet", "med Meet"; never a bare "meet": "Meet Anna" is a title).
 //!
 //! **What it never does.** It never reads what it cannot show: text it cannot read stays in the title, a date that does
 //! not exist ("31 February") is left in the title and noted, a weekday that is not the date beside it ("Friday 3
@@ -38,7 +44,20 @@
 //! - A name after **with** or **med** is a contact's full name, else a first name that one contact has (several
 //!   people with it say so and invite no one), else an address typed. The name stays in the title too ("Lunch with
 //!   Anna").
-//! - Where two parts of a kind are given, the first is read and the second stays in the title.
+//! - Where two parts of a kind are given, the first is read and the second stays in the title. Reminders are the
+//!   exception: each is read, ten at most (Proton's `MAX_NOTIFICATIONS`).
+//! - **Tonight** is today, a bare hour with it the evening's ("tonight at 8" is 20:00); with no time it is 19:00.
+//! - **In 2 hours** starts two hours from now, to the minute; "in 3 days" is a day, as "tomorrow" is.
+//! - A **range of dates** with no time is an all-day event over its days; with a time it runs from the first day's
+//!   start to the last day's end. A last day before the first in the year is the next year's ("30 December to 2
+//!   January").
+//! - A **repeat** follows the event's start. One on weekdays ("every Tuesday", "every weekday") starts on the first of
+//!   them from the day read or chosen, today included, so "Gym every Tuesday 18" is the next Tuesday's. "Until" and "10
+//!   times" are read only where a repeat is: "until 3 March" alone is no part of the event.
+//! - A **reminder** of whole days for an all-day event is at 09:00 that many days before, as Proton's own choices are
+//!   (the core's `calendar::sentence`).
+//! - **Taken back** ([`Settings::dismissed`]): a reading the person removed is not read again, its words stay in the
+//!   title, and nothing else reads them; a person removed is not invited.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -46,6 +65,7 @@ use std::ops::Range;
 use jiff::civil::{Date, Time, Weekday};
 use jiff::{ToSpan as _, Zoned};
 
+use crate::custom::{Custom, Ends, Frequency, Preset};
 use crate::editing::DEFAULT_LENGTH;
 use crate::recurrence::When;
 
@@ -113,6 +133,74 @@ pub struct Settings<'a> {
     pub day_first: bool,
     pub chosen: Option<&'a Chosen>,
     pub directory: &'a Directory,
+    /// What the person took back ([`Reading::chips`]): not read again.
+    pub dismissed: &'a [Dismissed],
+}
+
+/// A reading the person took back, by its chip's ×: the words it was read from (folded), or a person invited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dismissed {
+    Words(String),
+    Person(String),
+}
+
+/// A reading of the sentence shown as a chip with ×, to be taken back: what it reads as ("Invites Jane Doe", "Proton
+/// Meet link"), and what removing it takes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub kind: PartKind,
+    pub words: String,
+    pub dismiss: Vec<Dismissed>,
+}
+
+/// How an event repeats, as the sentence read it: the custom rule's frequency, interval, a weekly rule's days (none
+/// for the start's own) and its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repeat {
+    pub frequency: Frequency,
+    pub interval: u32,
+    pub days: Vec<Weekday>,
+    pub ends: Ends,
+}
+
+/// Monday to Friday.
+const WEEKDAYS_ONLY: [Weekday; 5] = [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday];
+
+impl Repeat {
+    fn every(frequency: Frequency, interval: u32) -> Self {
+        Repeat { frequency, interval, days: Vec::new(), ends: Ends::Never }
+    }
+
+    /// The rule as Repeat's Custom… edits it, for an event starting on `start`.
+    pub fn custom(&self, start: Date) -> Custom {
+        let mut custom = Custom::new(start);
+        custom.frequency = self.frequency;
+        custom.interval = self.interval.clamp(1, self.frequency.interval_max());
+        if !self.days.is_empty() {
+            custom.days = self.days.clone();
+        }
+        custom.ends = self.ends;
+        custom
+    }
+
+    /// The RRULE value for an event over `when`, as the web calendar writes it.
+    pub fn rule(&self, when: &When) -> String {
+        match when {
+            When::Timed { start, .. } => self.custom(start.date()).rule(start.date(), false, start.time_zone()),
+            When::AllDay { first, .. } => self.custom(*first).rule(*first, true, &jiff::tz::TimeZone::UTC),
+        }
+    }
+
+    /// In words, for an event starting on `start`, as the form's Repeat says it: a preset's name ("Every Week on
+    /// Tuesday", "Every Weekday (Monday to Friday)"), else the custom rule's words ("Every 2 weeks on Monday, until 3
+    /// March 2027").
+    pub fn words(&self, start: Date) -> String {
+        let custom = self.custom(start);
+        match Preset::of(&custom, start) {
+            Some(preset) => preset.title(start),
+            None => custom.words(start),
+        }
+    }
 }
 
 /// What a part of the line is.
@@ -127,6 +215,11 @@ pub enum PartKind {
     Place,
     /// A name (or address) read as someone invited; it lies inside the title's text.
     Invitee,
+    /// How it repeats, with its end ("until 3 March", "10 times").
+    Repeat,
+    Reminder,
+    /// A Proton Meet link asked for.
+    Meet,
 }
 
 /// A part of the line and the bytes of the text it was read from.
@@ -167,6 +260,11 @@ pub struct Reading {
     pub reads_when: bool,
     pub place: Option<String>,
     pub invitees: Vec<Contact>,
+    pub repeat: Option<Repeat>,
+    /// Its reminders, each in minutes before the start, as said.
+    pub reminders: Vec<i64>,
+    /// A Proton Meet link was asked for.
+    pub meet: bool,
     pub parts: Vec<Part>,
     pub notes: Vec<Note>,
 }
@@ -180,14 +278,46 @@ impl Reading {
 
 /// Reads `text` as an event, as `settings` says.
 pub fn read(text: &str, settings: &Settings) -> Reading {
-    let mut scan = Scan { text, words: words(text), settings, bare_range: false };
-    let mut found = scan.run();
-    // Bare ranges ("12-13") count as times only where a day or date was read: "Room 3-4" is a room.
-    if !scan.bare_range && found.pieces.iter().any(|piece| matches!(piece.what, What::Day(_))) {
-        scan.bare_range = true;
+    let words = words(text);
+    let blocked = vec![false; words.len()];
+    let mut scan = Scan { text, words, settings, bare_range: false, repeats: true, blocked };
+    let mut found;
+    let mut rounds = 0;
+    loop {
         found = scan.run();
+        // Bare ranges ("12-13") count as times only where a day or date was read: "Room 3-4" is a room.
+        if !scan.bare_range && found.pieces.iter().any(|piece| matches!(piece.what, What::Day(_))) {
+            scan.bare_range = true;
+            found = scan.run();
+        }
+        // "Until 3 March" and "10 times" end a repeat: with none, they are read as if they were not.
+        if scan.repeats
+            && !found.pieces.iter().any(|piece| matches!(piece.what, What::Repeat(_)))
+            && found.pieces.iter().any(|piece| matches!(piece.what, What::Until { .. } | What::Count(_)))
+        {
+            scan.repeats = false;
+            found = scan.run();
+        }
+        // A reading the person took back: its words are no part, and the line is read again without it.
+        let mut newly = false;
+        for piece in &found.pieces {
+            if scan.is_dismissed(piece) {
+                for at in piece.words.clone() {
+                    newly |= !std::mem::replace(&mut scan.blocked[at], true);
+                }
+            }
+        }
+        rounds += 1;
+        if !newly || rounds > 4 {
+            break;
+        }
     }
     scan.resolve(found)
+}
+
+/// The words of `text` as a reading taken back remembers them: folded, without the spaces and punctuation around them.
+fn words_key(text: &str) -> String {
+    fold(text).trim_matches(|c: char| !c.is_alphanumeric()).to_owned()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -362,6 +492,10 @@ enum Day {
     /// A weekday, "next" the one in the next week.
     Weekday(Weekday, bool),
     Date { day: i8, month: i8, year: Option<i16> },
+    /// From one date to another, both days whole: "3-5 March".
+    Span { day: i8, month: i8, year: Option<i16>, last_day: i8, last_month: i8 },
+    /// Today, in the evening.
+    Tonight,
     /// A date that does not exist.
     Impossible,
 }
@@ -488,6 +622,76 @@ fn date_of(day: i8, month: i8, year: Option<i16>) -> Day {
     if exists { Day::Date { day, month, year } } else { Day::Impossible }
 }
 
+/// A range of dates, the last given by its day and month and found from the first; none where the last is before the
+/// first in the same month ("5-3 March"), and [`Day::Impossible`] where either does not exist.
+fn span_of(day: i8, month: i8, year: Option<i16>, last_day: i8, last_month: i8) -> Option<Day> {
+    if matches!(date_of(day, month, year), Day::Impossible) || matches!(date_of(last_day, last_month, None), Day::Impossible) {
+        return Some(Day::Impossible);
+    }
+    if last_month == month && last_day <= day {
+        return None;
+    }
+    Some(Day::Span { day, month, year, last_day, last_month })
+}
+
+/// The last day of a range beginning on `first`: this year's, or the next's where it would come before `first`.
+fn span_last(first: Date, last_day: i8, last_month: i8) -> Option<Date> {
+    let this = Date::new(first.year(), last_month, last_day).ok();
+    match this {
+        Some(last) if last > first => Some(last),
+        _ => Date::new(first.year() + 1, last_month, last_day).ok(),
+    }
+}
+
+/// The most reminders an event may have (Proton's `MAX_NOTIFICATIONS`).
+const MAX_REMINDERS: usize = 10;
+
+/// The day `when` starts on, in its own zone.
+fn first_date(when: &When) -> Date {
+    match when {
+        When::Timed { start, .. } => start.date(),
+        When::AllDay { first, .. } => *first,
+    }
+}
+
+/// `when` moved `days` later, its times of day kept.
+fn shifted(when: &When, days: i64) -> When {
+    match when {
+        When::Timed { start, end } => match (start.checked_add(days.days()), end.checked_add(days.days())) {
+            (Ok(start), Ok(end)) => When::Timed { start, end },
+            _ => when.clone(),
+        },
+        When::AllDay { first, last } => match (first.checked_add(days.days()), last.checked_add(days.days())) {
+            (Ok(first), Ok(last)) => When::AllDay { first, last },
+            _ => when.clone(),
+        },
+    }
+}
+
+/// A weekday after "every" or "on": "tuesday", "tue" (not where `plural_only`), "tuesdays", "tirsdage".
+fn weekday_plural(low: &str, plural_only: bool) -> Option<Weekday> {
+    for suffix in ["s", "e"] {
+        if let Some((day, false)) = low.strip_suffix(suffix).and_then(weekday_word) {
+            return Some(day);
+        }
+    }
+    if plural_only { None } else { weekday_word(low).map(|(day, _)| day) }
+}
+
+const DAY_MINUTES: i64 = 1_440;
+
+/// The minutes in a unit a reminder or a start from now is said in.
+fn unit_minutes(low: &str) -> Option<f64> {
+    match low {
+        "week" | "weeks" | "uge" | "uger" | "w" => Some(7.0 * 1_440.0),
+        _ => match unit_of(low)? {
+            Unit::Minute => Some(1.0),
+            Unit::Hour => Some(60.0),
+            Unit::Day => Some(1_440.0),
+        },
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Pieces
 
@@ -505,6 +709,16 @@ enum What {
     AllDay,
     Place(String),
     With { people: Vec<Contact> },
+    Repeat(Repeat),
+    /// A repeat's last day; `before`: the day before it ("until March" is until the end of February).
+    Until { day: Day, before: bool },
+    /// A repeat's number of times.
+    Count(u32),
+    /// Reminders, in minutes before.
+    Reminders(Vec<i64>),
+    Meet,
+    /// A start so many minutes from now.
+    FromNow(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -531,6 +745,10 @@ struct Scan<'a> {
     settings: &'a Settings<'a>,
     /// Bare ranges ("12-13") are times (a day or date was read).
     bare_range: bool,
+    /// "Until" and "10 times" are read (a repeat was).
+    repeats: bool,
+    /// Words a reading taken back was read from: no part, and no part reads across them.
+    blocked: Vec<bool>,
 }
 
 type Hit<T> = Option<(usize, T)>;
@@ -552,6 +770,10 @@ impl Scan<'_> {
         let mut day_ended = None;
         let mut at = 0;
         while at < self.words.len() {
+            if self.is_blocked(at) {
+                at += 1;
+                continue;
+            }
             if let Some((next, what)) = self.part_at(at, day_ended == Some(at)) {
                 if let What::Day(Day::Impossible) = what {
                     notes.push(Note { span: self.span(at..next), kind: NoteKind::NotADate });
@@ -579,8 +801,50 @@ impl Scan<'_> {
         self.words[words.start].raw.start..self.words[words.end - 1].raw.end
     }
 
-    /// Whatever part but a place begins at `at`; `after_day`: a day or date ended just before it.
+    fn is_blocked(&self, at: usize) -> bool {
+        self.blocked.get(at).copied().unwrap_or(false)
+    }
+
+    /// Whether `piece` was read from words the person took back (a person invited is taken back by address).
+    fn is_dismissed(&self, piece: &Piece) -> bool {
+        if matches!(piece.what, What::With { .. }) || self.settings.dismissed.is_empty() {
+            return false;
+        }
+        let key = words_key(&self.text[self.span(piece.words.clone())]);
+        self.settings.dismissed.iter().any(|dismissed| matches!(dismissed, Dismissed::Words(words) if *words == key))
+    }
+
+    /// Whatever part but a place begins at `at`; `after_day`: a day or date ended just before it. None across words
+    /// taken back.
     fn part_at(&self, at: usize, after_day: bool) -> Hit<What> {
+        if self.is_blocked(at) {
+            return None;
+        }
+        let (next, what) = self.part_here(at, after_day)?;
+        if (at..next).any(|word| self.is_blocked(word)) {
+            return None;
+        }
+        Some((next, what))
+    }
+
+    fn part_here(&self, at: usize, after_day: bool) -> Hit<What> {
+        if let Some(next) = self.meet_at(at) {
+            return Some((next, What::Meet));
+        }
+        if let Some((next, repeat)) = self.repeat_at(at) {
+            return Some((next, What::Repeat(repeat)));
+        }
+        if self.repeats
+            && let Some(hit) = self.ends_at(at)
+        {
+            return Some(hit);
+        }
+        if let Some((next, minutes)) = self.reminder_at(at) {
+            return Some((next, What::Reminders(minutes)));
+        }
+        if let Some(hit) = self.ahead_at(at) {
+            return Some(hit);
+        }
         // "on friday", "på fredag", "on the 3rd of March".
         if matches!(self.low(at), "on" | "pa" | "paa")
             && let Some((next, day)) = self.day_at(at + 1, true)
@@ -623,6 +887,17 @@ impl Scan<'_> {
         if let Some(days) = relative {
             return Some((at + 1, Day::Relative(days)));
         }
+        match (low, self.low(at + 1)) {
+            ("tonight" | "tonite" | "iaften", _) => return Some((at + 1, Day::Tonight)),
+            ("this", "evening") | ("i", "aften") => return Some((at + 2, Day::Tonight)),
+            // "from 3 to 5 March", "fra 3. til 5. marts".
+            ("from" | "fra", _) => {
+                if let Some((next, span @ Day::Span { .. })) = self.date_at(at + 1) {
+                    return Some((next, span));
+                }
+            }
+            _ => {}
+        }
         if low == "i" {
             let days = match self.low(at + 1) {
                 "dag" => Some(0),
@@ -654,7 +929,58 @@ impl Scan<'_> {
         self.date_at(at)
     }
 
+    /// A date, or a range of dates.
     fn date_at(&self, at: usize) -> Hit<Day> {
+        if let Some(span) = self.span_at(at) {
+            return Some(span);
+        }
+        let (next, day) = self.single_date_at(at)?;
+        // "30 December to 2 January", "3. marts - 5. marts".
+        if let Day::Date { day: first, month, year } = day
+            && matches!(self.low(next), "-" | "to" | "til")
+            && let Some((end, Day::Date { day: last_day, month: last_month, year: last_year })) = self.single_date_at(next + 1)
+            && let Some(span) = span_of(first, month, year.or(last_year), last_day, last_month)
+        {
+            return Some((end, span));
+        }
+        Some((next, day))
+    }
+
+    /// "3-5 March", "3.-5. marts", "3 to 5 March", "3. til 5. marts", "March 3-5".
+    fn span_at(&self, at: usize) -> Hit<Day> {
+        let low = self.low(at);
+        let month_after = |month_at: usize| -> Option<(usize, i8, Option<i16>)> {
+            let month_at = if self.low(month_at) == "of" { month_at + 1 } else { month_at };
+            let month = month_word(self.low(month_at))?;
+            let year = self.words.get(month_at + 1).and_then(|word| year_word(&word.low));
+            Some((month_at + 1 + usize::from(year.is_some()), month, year))
+        };
+        let pair = |word: &str| -> Option<(i8, i8)> {
+            let (first, last) = word.split_once('-')?;
+            Some((ordinal(first)?, ordinal(last)?))
+        };
+        if let Some((first, last)) = pair(low)
+            && let Some((end, month, year)) = month_after(at + 1)
+        {
+            return Some((end, span_of(first, month, year, last, month)?));
+        }
+        if let Some(first) = ordinal(low)
+            && matches!(self.low(at + 1), "-" | "to" | "til")
+            && let Some(last) = ordinal(self.low(at + 2))
+            && let Some((end, month, year)) = month_after(at + 3)
+        {
+            return Some((end, span_of(first, month, year, last, month)?));
+        }
+        if let Some(month) = month_word(low)
+            && let Some((first, last)) = pair(self.low(at + 1))
+        {
+            let year = self.words.get(at + 2).and_then(|word| year_word(&word.low));
+            return Some((at + 2 + usize::from(year.is_some()), span_of(first, month, year, last, month)?));
+        }
+        None
+    }
+
+    fn single_date_at(&self, at: usize) -> Hit<Day> {
         let low = self.low(at);
         // "2027-03-03"
         if low.len() == 10
@@ -904,11 +1230,11 @@ impl Scan<'_> {
                 return None;
             }
         }
-        if first >= self.words.len() || self.part_at(first, false).is_some() {
+        if first >= self.words.len() || self.is_blocked(first) || self.part_at(first, false).is_some() {
             return None;
         }
         let mut end = first + 1;
-        while end < self.words.len() && self.part_at(end, false).is_none() {
+        while end < self.words.len() && !self.is_blocked(end) && self.part_at(end, false).is_none() {
             end += 1;
         }
         let span = self.span(first..end);
@@ -927,7 +1253,7 @@ impl Scan<'_> {
         let mut missed = Vec::new();
         let mut next = at + 1;
         let mut consumed = at + 1;
-        while let Some(word) = self.words.get(next) {
+        while let Some(word) = self.words.get(next).filter(|_| !self.is_blocked(next)) {
             match self.person_at(next) {
                 Ok((end, person)) => {
                     if !people.iter().any(|known| known.email.eq_ignore_ascii_case(&person.email)) {
@@ -999,6 +1325,191 @@ impl Scan<'_> {
         }
     }
 
+    // ---- Meet, repeats, reminders, from now
+
+    /// "on Meet", "on Proton Meet", "via Meet", "med Meet", "på Meet", "with Proton Meet": a Proton Meet link. Never a
+    /// bare "meet", and "with Meet" only with "Proton" (a name may follow "with").
+    fn meet_at(&self, at: usize) -> Option<usize> {
+        let marker = self.low(at);
+        if !matches!(marker, "on" | "via" | "med" | "pa" | "paa" | "over" | "using" | "with") {
+            return None;
+        }
+        let (proton, word) = if self.low(at + 1) == "proton" { (true, at + 2) } else { (false, at + 1) };
+        let meet = self.low(word);
+        if meet.strip_suffix('.').unwrap_or(meet) != "meet" || (marker == "with" && !proton) {
+            return None;
+        }
+        Some(word + 1)
+    }
+
+    /// "daily", "every week", "every other Tuesday", "every 2 months", "every weekday", "on Tuesdays", "hver dag",
+    /// "hver anden uge", "hver tirsdag og torsdag", "på hverdage", "hvert år".
+    fn repeat_at(&self, at: usize) -> Hit<Repeat> {
+        let low = self.low(at);
+        let single = match low {
+            "daily" | "dagligt" | "daglig" => Some(Frequency::Daily),
+            "weekly" | "ugentligt" | "ugentlig" => Some(Frequency::Weekly),
+            "monthly" | "manedligt" | "maanedligt" | "manedlig" => Some(Frequency::Monthly),
+            "yearly" | "annually" | "arligt" | "aarligt" | "arlig" => Some(Frequency::Yearly),
+            _ => None,
+        };
+        if let Some(frequency) = single {
+            return Some((at + 1, Repeat::every(frequency, 1)));
+        }
+        let weekdays = |interval: u32| Repeat { frequency: Frequency::Weekly, interval, days: WEEKDAYS_ONLY.to_vec(), ends: Ends::Never };
+        if matches!(low, "on" | "pa" | "paa") {
+            if matches!(self.low(at + 1), "weekdays" | "hverdage") {
+                return Some((at + 2, weekdays(1)));
+            }
+            let (next, days) = self.weekday_list(at + 1, true)?;
+            return Some((next, Repeat { frequency: Frequency::Weekly, interval: 1, days, ends: Ends::Never }));
+        }
+        if !matches!(low, "every" | "each" | "hver" | "hvert") {
+            return None;
+        }
+        let mut next = at + 1;
+        let interval = match self.low(next) {
+            "other" | "anden" | "andet" | "second" => Some(2),
+            "third" | "tredje" => Some(3),
+            "fourth" | "fjerde" => Some(4),
+            word => ordinal(word).map(|count| u32::try_from(count).unwrap_or(1)),
+        };
+        if interval.is_some() {
+            next += 1;
+        }
+        let interval = interval.unwrap_or(1);
+        let frequency = match self.low(next) {
+            "day" | "days" | "dag" | "dage" | "dogn" => Some(Frequency::Daily),
+            "week" | "weeks" | "uge" | "uger" => Some(Frequency::Weekly),
+            "month" | "months" | "maned" | "maneder" | "maaned" | "maaneder" => Some(Frequency::Monthly),
+            "year" | "years" | "ar" | "aar" => Some(Frequency::Yearly),
+            _ => None,
+        };
+        if let Some(frequency) = frequency {
+            return Some((next + 1, Repeat::every(frequency, interval)));
+        }
+        if matches!(self.low(next), "weekday" | "weekdays" | "hverdag" | "hverdage") {
+            return Some((next + 1, weekdays(interval)));
+        }
+        let (end, days) = self.weekday_list(next, false)?;
+        Some((end, Repeat { frequency: Frequency::Weekly, interval, days, ends: Ends::Never }))
+    }
+
+    /// Weekdays from `at`, joined by "and", "og", "&" or commas; `plural_only`: written in the plural ("Tuesdays",
+    /// "tirsdage"), as after "on".
+    fn weekday_list(&self, at: usize, plural_only: bool) -> Hit<Vec<Weekday>> {
+        let mut days = Vec::new();
+        let mut next = at;
+        let mut end = at;
+        while let Some(day) = weekday_plural(self.low(next), plural_only) {
+            if !days.contains(&day) {
+                days.push(day);
+            }
+            next += 1;
+            end = next;
+            if matches!(self.low(next), "and" | "og" | "&") && weekday_plural(self.low(next + 1), plural_only).is_some() {
+                next += 1;
+            } else if !self.words[next - 1].comma {
+                break;
+            }
+        }
+        (!days.is_empty()).then_some((end, days))
+    }
+
+    /// A repeat's end: "until 3 March", "until Friday", "until March" (its 1st not included), "indtil 3. marts", "10
+    /// times", "for 10 times", "10 gange".
+    fn ends_at(&self, at: usize) -> Hit<What> {
+        let low = self.low(at);
+        if matches!(low, "until" | "till" | "indtil") {
+            if let Some((next, day)) = self.day_at(at + 1, true)
+                && matches!(day, Day::Date { .. } | Day::Weekday(..) | Day::Relative(_))
+            {
+                return Some((next, What::Until { day, before: false }));
+            }
+            let month = month_word(self.low(at + 1))?;
+            return Some((at + 2, What::Until { day: Day::Date { day: 1, month, year: None }, before: true }));
+        }
+        let start = if low == "for" { at + 1 } else { at };
+        let count = int(self.low(start)).filter(|count| *count >= 1)?;
+        matches!(self.low(start + 1), "times" | "gange" | "x").then_some((start + 2, What::Count(count)))
+    }
+
+    /// "remind me 10 min before", "reminder 1 hour before", "alert 30 minutes", "remind me 1 day and 10 min before",
+    /// "remind me the day before", "påmind mig 1 time før", "påmindelse dagen før": each in minutes.
+    fn reminder_at(&self, at: usize) -> Hit<Vec<i64>> {
+        let mut next = match self.low(at) {
+            "remind" | "pamind" | "paamind" => at + 1 + usize::from(matches!(self.low(at + 1), "me" | "mig" | "us" | "os")),
+            "reminder" | "reminders" | "alert" | "alerts" | "alarm" | "pamindelse" | "pamindelser" | "paamindelse" => at + 1,
+            _ => return None,
+        };
+        let mut minutes = Vec::new();
+        let mut end = None;
+        while let Some((after, amount)) = self.amount_at(next, true) {
+            minutes.push(amount);
+            next = after;
+            // "før" is folded to "for".
+            if matches!(self.low(next), "before" | "earlier" | "ahead" | "prior" | "for" | "inden") {
+                next += 1;
+            }
+            end = Some(next);
+            if matches!(self.low(next), "and" | "og" | "&") && self.amount_at(next + 1, true).is_some() {
+                next += 1;
+            } else if !(self.words[next - 1].comma && self.amount_at(next, true).is_some()) {
+                break;
+            }
+        }
+        Some((end?, minutes))
+    }
+
+    /// An amount of time at `at`, in minutes: "10 min", "an hour", "1.5 hours", "half an hour", "2 days", "a week",
+    /// "10m"; `the_day`: also "the day" and "dagen" (a reminder's "the day before").
+    fn amount_at(&self, at: usize, the_day: bool) -> Hit<i64> {
+        let first = self.low(at);
+        if the_day {
+            match (first, self.low(at + 1)) {
+                ("the", "day") | ("dagen", _) => return Some((at + 1 + usize::from(first == "the"), DAY_MINUTES)),
+                ("the", "week") | ("ugen", _) => return Some((at + 1 + usize::from(first == "the"), 7 * DAY_MINUTES)),
+                _ => {}
+            }
+        }
+        let halves: &[&[&str]] = &[&["half", "an", "hour"], &["half", "hour"], &["a", "half", "hour"], &["halv", "time"], &["en", "halv", "time"]];
+        for words in halves {
+            if words.iter().enumerate().all(|(offset, word)| self.low(at + offset) == *word) {
+                return Some((at + words.len(), 30));
+            }
+        }
+        let count = match first {
+            "a" | "an" | "en" | "et" | "one" => Some(1.0),
+            _ if !first.is_empty() && first.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.' || byte == b',') => first.replace(',', ".").parse::<f64>().ok(),
+            _ => None,
+        };
+        let minutes = match count {
+            Some(count) => count * unit_minutes(self.low(at + 1))?,
+            None => match compact_length(first)? {
+                Length::Minutes(minutes) => minutes as f64,
+                Length::Days(days) => (days * DAY_MINUTES) as f64,
+            },
+        };
+        let next = if count.is_some() { at + 2 } else { at + 1 };
+        #[allow(clippy::cast_possible_truncation, reason = "bounded below")]
+        (0.0..=f64::from(52 * 7 * 1_440)).contains(&minutes).then(|| (next, minutes.round() as i64))
+    }
+
+    /// "in 2 hours", "in half an hour", "om en time": a start from now; "in 3 days", "om en uge": a day.
+    fn ahead_at(&self, at: usize) -> Hit<What> {
+        if !matches!(self.low(at), "in" | "om") {
+            return None;
+        }
+        let (next, minutes) = self.amount_at(at + 1, false)?;
+        if minutes == 0 {
+            return None;
+        }
+        if minutes % DAY_MINUTES == 0 {
+            return Some((next, What::Day(Day::Relative(minutes / DAY_MINUTES))));
+        }
+        Some((next, What::FromNow(minutes)))
+    }
+
     // ---- putting it together
 
     fn resolve(&self, found: Found) -> Reading {
@@ -1056,10 +1567,76 @@ impl Scan<'_> {
         let mut all_day_at = first_of(&|what| matches!(what, What::AllDay), &mut dropped);
         let place_at = first_of(&|what| matches!(what, What::Place(_)), &mut dropped);
         let with_at = first_of(&|what| matches!(what, What::With { .. }), &mut dropped);
-        let (start_clock, end_clock) = match time_at.map(|at| &pieces[at].what) {
+        let repeat_at = first_of(&|what| matches!(what, What::Repeat(_)), &mut dropped);
+        let until_at = first_of(&|what| matches!(what, What::Until { .. } | What::Count(_)), &mut dropped);
+        let meet_at = first_of(&|what| matches!(what, What::Meet), &mut dropped);
+        let mut from_now_at = first_of(&|what| matches!(what, What::FromNow(_)), &mut dropped);
+        // A time said beside "in 2 hours" wins; "in 2 hours" beside a day says the day.
+        if let Some(at) = from_now_at
+            && time_at.is_some()
+        {
+            dropped[at] = true;
+            from_now_at = None;
+        }
+        if from_now_at.is_some() {
+            for &at in &day_pieces {
+                dropped[at] = true;
+            }
+            day = None;
+        }
+        let from_now = from_now_at.and_then(|at| match pieces[at].what {
+            What::FromNow(minutes) => Some(minutes),
+            _ => None,
+        });
+        let (mut start_clock, mut end_clock) = match time_at.map(|at| &pieces[at].what) {
             Some(What::Time { start, end }) => (Some(*start), *end),
             _ => (None, None),
         };
+        // Tonight: a bare hour is the evening's, and no time 19:00.
+        if day == Some(Day::Tonight) {
+            match start_clock {
+                Some(start) => {
+                    start_clock = Some(DayPart::Evening.clock(start));
+                    end_clock = end_clock.map(|end| DayPart::Evening.clock(end));
+                }
+                None => start_clock = Some(Clock { hour: 19, minute: 0, pm: None, bare: false }),
+            }
+        }
+        // The repeat, its end, the reminders (each, ten at most) and the meeting.
+        let mut repeat = repeat_at.and_then(|at| match &pieces[at].what {
+            What::Repeat(repeat) => Some(repeat.clone()),
+            _ => None,
+        });
+        match (&mut repeat, until_at) {
+            (Some(repeat), Some(at)) => {
+                repeat.ends = match pieces[at].what {
+                    What::Count(count) => Ends::After(count.min(crate::rules::COUNT_MAX)),
+                    What::Until { day, before } => match self.date_of_day(&day, None) {
+                        Some(last) if before => last.yesterday().map_or(Ends::Never, Ends::On),
+                        Some(last) => Ends::On(last),
+                        None => Ends::Never,
+                    },
+                    _ => Ends::Never,
+                };
+            }
+            (None, Some(at)) => dropped[at] = true,
+            _ => {}
+        }
+        let mut reminders: Vec<i64> = Vec::new();
+        for (at, piece) in pieces.iter().enumerate() {
+            if let What::Reminders(minutes) = &piece.what {
+                if reminders.len() >= MAX_REMINDERS {
+                    dropped[at] = true;
+                    continue;
+                }
+                for minutes in minutes {
+                    if !reminders.contains(minutes) && reminders.len() < MAX_REMINDERS {
+                        reminders.push(*minutes);
+                    }
+                }
+            }
+        }
+        let meet = meet_at.is_some();
         // "All day" says nothing beside a time, and a length beside a range or in days beside a time says nothing.
         if time_at.is_some()
             && let Some(at) = all_day_at.take()
@@ -1076,10 +1653,14 @@ impl Scan<'_> {
             What::Length(length) => Some(length),
             _ => None,
         });
-        let invitees = with_at.map_or_else(Vec::new, |at| match &pieces[at].what {
-            What::With { people, .. } => people.clone(),
-            _ => Vec::new(),
-        });
+        let invitees: Vec<Contact> = with_at
+            .map_or_else(Vec::new, |at| match &pieces[at].what {
+                What::With { people, .. } => people.clone(),
+                _ => Vec::new(),
+            })
+            .into_iter()
+            .filter(|person| !self.settings.dismissed.iter().any(|dismissed| matches!(dismissed, Dismissed::Person(email) if email.eq_ignore_ascii_case(&person.email))))
+            .collect();
         let place = place_at.and_then(|at| match &pieces[at].what {
             What::Place(place) => Some(place.clone()),
             _ => None,
@@ -1093,8 +1674,15 @@ impl Scan<'_> {
         notes.sort_by_key(|note| note.span.start);
         notes.dedup();
 
-        let reads_when = day.is_some() || start_clock.is_some() || length.is_some() || all_day_at.is_some();
-        let when = self.when_of(day, start_clock, end_clock, length, all_day_at.is_some());
+        let mut when = self.when_of(day, start_clock, end_clock, length, all_day_at.is_some(), from_now);
+        // A repeat on weekdays starts on the first of them.
+        let weekly_days = repeat.as_ref().filter(|repeat| repeat.frequency == Frequency::Weekly).map(|repeat| repeat.days.clone()).unwrap_or_default();
+        if let Some(ahead) = weekly_days.iter().map(|wanted| i64::from(first_date(&when).weekday().until(*wanted))).min()
+            && ahead > 0
+        {
+            when = shifted(&when, ahead);
+        }
+        let reads_when = day.is_some() || start_clock.is_some() || length.is_some() || all_day_at.is_some() || from_now.is_some() || !weekly_days.is_empty();
 
         // The parts, and the title from the words no part but a name took.
         let mut parts = Vec::new();
@@ -1105,15 +1693,18 @@ impl Scan<'_> {
             }
             let kind = match &piece.what {
                 What::Day(_) => PartKind::Day,
-                What::Time { .. } => PartKind::Time,
+                What::Time { .. } | What::FromNow(_) => PartKind::Time,
                 What::Length(_) => PartKind::Duration,
                 What::AllDay => PartKind::AllDay,
                 What::Place(_) => PartKind::Place,
                 What::With { .. } => PartKind::Invitee,
+                What::Repeat(_) | What::Until { .. } | What::Count(_) => PartKind::Repeat,
+                What::Reminders(_) => PartKind::Reminder,
+                What::Meet => PartKind::Meet,
             };
             if kind == PartKind::Invitee {
-                if let What::With { people, .. } = &piece.what {
-                    if people.is_empty() {
+                if let What::With { .. } = &piece.what {
+                    if invitees.is_empty() {
                         continue;
                     }
                     // The names' own words (not "with"), where each was read.
@@ -1150,7 +1741,7 @@ impl Scan<'_> {
             }
         }
         parts.sort_by_key(|part| (part.span.start, part.span.end));
-        Reading { title, when, reads_when, place, invitees, parts, notes }
+        Reading { title, when, reads_when, place, invitees, repeat, reminders, meet, parts, notes }
     }
 
     /// `day` as a date, today's and the clock's helping a bare weekday or a date with no year to the next one that has
@@ -1178,16 +1769,44 @@ impl Scan<'_> {
                 let date = Date::new(today.year().checked_add(ahead)?, month, day).ok()?;
                 (date >= today).then_some(date)
             }),
+            Day::Span { day, month, year, .. } => self.date_of_day(&Day::Date { day, month, year }, None),
+            Day::Tonight => Some(today),
             Day::Impossible => None,
         }
     }
 
     /// The time of the event: what the line says, else what was chosen, else an hour from the next whole hour.
-    fn when_of(&self, day: Option<Day>, start: Option<Clock>, end: Option<Clock>, length: Option<Length>, all_day: bool) -> When {
+    fn when_of(&self, day: Option<Day>, start: Option<Clock>, end: Option<Clock>, length: Option<Length>, all_day: bool, from_now: Option<i64>) -> When {
+        let made = self.when_of_day(day, start, end, length, all_day, from_now);
+        // A range of dates runs to its last day.
+        let (Some(Day::Span { last_day, last_month, .. }), None) = (day, from_now) else { return made };
+        let Some(last) = span_last(first_date(&made), last_day, last_month) else { return made };
+        match made {
+            When::AllDay { first, .. } => When::AllDay { first, last },
+            When::Timed { start, end } => {
+                let end = last.to_datetime(end.datetime().time()).to_zoned(end.time_zone().clone()).unwrap_or(end);
+                When::Timed { start, end }
+            }
+        }
+    }
+
+    fn when_of_day(&self, day: Option<Day>, start: Option<Clock>, end: Option<Clock>, length: Option<Length>, all_day: bool, from_now: Option<i64>) -> When {
         let settings = self.settings;
         let now = settings.now;
         let zone = now.time_zone().clone();
         let twelve = settings.twelve_hour;
+        // "In 2 hours": from now, to the minute.
+        if let Some(minutes) = from_now
+            && let Ok(start) = now.checked_add(minutes.minutes()).and_then(|start| start.with().second(0).subsec_nanosecond(0).build())
+        {
+            let length = match length {
+                Some(Length::Minutes(minutes)) => minutes,
+                _ => DEFAULT_LENGTH,
+            };
+            if let Ok(end) = start.checked_add(length.minutes()) {
+                return When::Timed { start, end };
+            }
+        }
         // What the grid chose, or the next whole hour.
         let next_hour = now
             .date()
@@ -1409,6 +2028,15 @@ impl Reading {
             let names: Vec<&str> = self.invitees.iter().map(|person| if person.name.is_empty() { person.email.as_str() } else { person.name.as_str() }).collect();
             parts.push((PartKind::Invitee, format!("Invites {}", join_names(&names))));
         }
+        if let Some(repeat) = &self.repeat {
+            parts.push((PartKind::Repeat, repeat.words(first_date(&self.when))));
+        }
+        if !self.reminders.is_empty() {
+            parts.push((PartKind::Reminder, reminders_words(&self.reminders)));
+        }
+        if self.meet {
+            parts.push((PartKind::Meet, MEET_WORDS.to_owned()));
+        }
         let notes = self
             .notes
             .iter()
@@ -1420,6 +2048,124 @@ impl Reading {
             })
             .collect();
         Said { parts, notes }
+    }
+}
+
+/// What a Proton Meet link read says.
+pub const MEET_WORDS: &str = "Proton Meet link";
+
+/// A reminder in words, as the form says it, with a small first letter: "10 minutes before", "1 day before", "2 weeks
+/// before", "at the start".
+pub fn reminder_words(minutes: i64) -> String {
+    let words = crate::editing::reminder_words(minutes, false, |time: Time| time.strftime("%H:%M").to_string());
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
+}
+
+/// "Reminder 10 minutes before", "Reminders 1 day and 10 minutes before".
+fn reminders_words(minutes: &[i64]) -> String {
+    let words: Vec<String> = minutes.iter().map(|minutes| reminder_words(*minutes)).collect();
+    if let [one] = words.as_slice() {
+        return format!("Reminder {one}");
+    }
+    // "1 day and 10 minutes before": "before" said once.
+    let all_before = words.iter().all(|words| words.ends_with(" before"));
+    let words: Vec<String> = if all_before { words.iter().map(|words| words.trim_end_matches(" before").to_owned()).collect() } else { words };
+    let names: Vec<&str> = words.iter().map(String::as_str).collect();
+    format!("Reminders {}{}", join_names(&names), if all_before { " before" } else { "" })
+}
+
+/// When, in the chip's short words: "Thu 31 Dec, 10:00 to 11:00", "Thu 31 Dec, all day", "Tue 3 Mar to Thu 5 Mar,
+/// all day".
+fn short_when(when: &When, clock: &dyn Fn(Time) -> String) -> String {
+    let day = |date: Date| date.strftime("%a %-d %b").to_string();
+    match when {
+        When::AllDay { first, last } if first == last => format!("{}, all day", day(*first)),
+        When::AllDay { first, last } => format!("{} to {}, all day", day(*first), day(*last)),
+        When::Timed { start, end } => {
+            let end = end.with_time_zone(start.time_zone().clone());
+            if start.date() == end.date() {
+                format!("{}, {} to {}", day(start.date()), clock(start.time()), clock(end.time()))
+            } else {
+                format!("{}, {} to {}, {}", day(start.date()), clock(start.time()), day(end.date()), clock(end.time()))
+            }
+        }
+    }
+}
+
+impl Reading {
+    /// Each thing read from `text` (the line this reading is of) as a chip to take back, in the order the line says
+    /// them: when, the place, each person invited, the repeat, the reminders, the meeting. Removing one keeps its words
+    /// in the title and drops what was read from them.
+    pub fn chips(&self, text: &str, clock: &dyn Fn(Time) -> String) -> Vec<Chip> {
+        let of = |kinds: &[PartKind]| -> Vec<&Part> { self.parts.iter().filter(|part| kinds.contains(&part.kind)).collect() };
+        let keys = |parts: &[&Part]| -> Vec<Dismissed> { parts.iter().filter_map(|part| text.get(part.span.clone())).map(|words| Dismissed::Words(words_key(words))).collect() };
+        let mut chips: Vec<(usize, Chip)> = Vec::new();
+        let mut add = |parts: Vec<&Part>, kind: PartKind, words: String| {
+            if let Some(first) = parts.iter().map(|part| part.span.start).min() {
+                chips.push((first, Chip { kind, words, dismiss: keys(&parts) }));
+            }
+        };
+        if self.reads_when {
+            add(of(&[PartKind::Day, PartKind::Time, PartKind::Duration, PartKind::AllDay]), PartKind::Day, short_when(&self.when, clock));
+        }
+        if let Some(place) = &self.place {
+            add(of(&[PartKind::Place]), PartKind::Place, format!("At {place}"));
+        }
+        if let Some(repeat) = &self.repeat {
+            add(of(&[PartKind::Repeat]), PartKind::Repeat, repeat.words(first_date(&self.when)));
+        }
+        if !self.reminders.is_empty() {
+            add(of(&[PartKind::Reminder]), PartKind::Reminder, reminders_words(&self.reminders));
+        }
+        if self.meet {
+            add(of(&[PartKind::Meet]), PartKind::Meet, MEET_WORDS.to_owned());
+        }
+        let people_at = self.parts.iter().find(|part| part.kind == PartKind::Invitee).map_or(0, |part| part.span.start);
+        for (offset, person) in self.invitees.iter().enumerate() {
+            let name = if person.name.is_empty() { person.email.clone() } else { person.name.clone() };
+            chips.push((people_at + offset, Chip { kind: PartKind::Invitee, words: format!("Invites {name}"), dismiss: vec![Dismissed::Person(person.email.to_lowercase())] }));
+        }
+        chips.sort_by_key(|(at, _)| *at);
+        chips.into_iter().map(|(_, chip)| chip).collect()
+    }
+}
+
+/// What a new event over `when` overlaps among `others` (each a title and its times), in the card's words:
+/// "Overlaps “Standup” 09:30 to 10:15", "… and 2 more"; none where nothing does, or `when` is all day. Others all day
+/// are no overlap. The times are said in `zone`, with `clock` as the desktop writes them.
+pub fn overlaps(when: &When, others: &[(&str, &When)], zone: &jiff::tz::TimeZone, clock: &dyn Fn(Time) -> String) -> Option<String> {
+    let When::Timed { start, end } = when else { return None };
+    let mut hits: Vec<(&str, &Zoned, &Zoned)> = others
+        .iter()
+        .filter_map(|(title, other)| match other {
+            When::Timed { start: other_start, end: other_end } if other_start.timestamp() < end.timestamp() && start.timestamp() < other_end.timestamp() => Some((*title, other_start, other_end)),
+            _ => None,
+        })
+        .collect();
+    hits.sort_by_key(|(_, start, _)| start.timestamp());
+    let (title, first_start, first_end) = hits.first()?;
+    let (first_start, first_end) = (first_start.with_time_zone(zone.clone()), first_end.with_time_zone(zone.clone()));
+    let more = match hits.len() - 1 {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    Some(format!("Overlaps “{title}” {} to {}{more}", clock(first_start.time()), clock(first_end.time())))
+}
+
+/// What Return does on a new event's card, in the words its foot says (DESIGN.md, "The new event's card"; Go To's
+/// test): `changed`, whether there is anything to add; `invitees`, the names of those it invites; `meet`, whether a
+/// Proton Meet link is made with it.
+pub fn return_words(changed: bool, invitees: &[String], meet: bool) -> String {
+    if !changed {
+        return "Return: nothing to add yet".to_owned();
+    }
+    let adds = if meet { "adds it with a Proton Meet link" } else { "adds it" };
+    match invitees {
+        [] => format!("Return: {adds}"),
+        [one] => format!("Return: asks to send {one} the invitation, then {adds}"),
+        [one, two] => format!("Return: asks to send {one} and {two} the invitation, then {adds}"),
+        [one, rest @ ..] => format!("Return: asks to send {one} and {} others the invitation, then {adds}", rest.len()),
     }
 }
 

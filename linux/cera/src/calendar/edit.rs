@@ -162,13 +162,30 @@ fn run<F>(window: &CalendarWindow, open: &Arc<OpenAccount>, what: &'static str, 
 where
     F: Future<Output = Result<Done, MailError>> + Send + 'static,
 {
+    run_showing(window, open, what, said, change, after, None);
+}
+
+/// [`run`] for an event made on `away`, a day the period shown does not hold: its toast offers Show, which takes the
+/// grid there, and Ctrl+Z (or Go To's Undo) undoes it.
+fn run_showing<F>(window: &CalendarWindow, open: &Arc<OpenAccount>, what: &'static str, said: String, change: F, after: impl FnOnce(&Done) + 'static, away: Option<jiff::civil::Date>)
+where
+    F: Future<Output = Result<Done, MailError>> + Send + 'static,
+{
     let (window, open) = (window.clone(), Arc::clone(open));
     tasks::run(change, move |done| match done {
         Ok(done) => {
             match done.undo.clone() {
                 Some(undo) => {
                     window.undo_stack().borrow_mut().push(Undoable { account: open, what, undo });
-                    let toast = adw::Toast::builder().title(&said).button_label("Undo").action_name("win.undo").build();
+                    let toast = match away {
+                        Some(day) => {
+                            let toast = adw::Toast::builder().title(&said).button_label("Show").build();
+                            let window = window.clone();
+                            toast.connect_button_clicked(move |_| window.go_to_date(day));
+                            toast
+                        }
+                        None => adw::Toast::builder().title(&said).button_label("Undo").action_name("win.undo").build(),
+                    };
                     window.add_toast(toast);
                 }
                 None => window.toast(&format!("{said}. This change cannot be undone")),
@@ -443,27 +460,26 @@ pub(super) fn new_event_calendar(window: &CalendarWindow) -> Option<(String, Str
     })
 }
 
-/// Makes an event over `when` in the default calendar: a placeholder in the grid with its popover waiting for a
-/// title, on this computer only. Nothing is sent to Proton until it is named ([`make_draft`]); closed with no title it
-/// is gone, with nothing to undo (DESIGN.md, "Making and changing events"; maintainer, 2026-12-27).
+/// Makes an event over `when` in the default calendar: a placeholder in the grid with the new event's card waiting
+/// for its sentence, on this computer only. Nothing is sent to Proton until Return ([`make_draft`], [`make_event`]);
+/// closed otherwise it is gone, with nothing to undo (DESIGN.md, "The new event's card"; maintainer, 2026-12-27).
 pub fn new_event(window: &CalendarWindow, when: Times) {
+    new_event_with(window, when, "");
+}
+
+/// [`new_event`] with the sentence already typed: text dropped on the grid, a line to be answered again.
+pub fn new_event_titled(window: &CalendarWindow, when: Times, title: &str) {
+    new_event_with(window, when, title);
+}
+
+/// [`new_event`] over `when` with `text` typed in its title.
+pub fn new_event_with(window: &CalendarWindow, when: Times, text: &str) {
     let Some((user_id, calendar_id)) = new_event_calendar(window) else {
         window.toast("No calendar shown can take new events");
         super::drag::release_ghost(window);
         return;
     };
-    super::placeholder::open(window, user_id, Draft::new(calendar_id, when.into()));
-}
-
-/// [`new_event`] with the title already typed: text dropped on the grid that reads as no day or time of its own.
-pub fn new_event_titled(window: &CalendarWindow, when: Times, title: &str) {
-    let Some((user_id, calendar_id)) = new_event_calendar(window) else {
-        window.toast("No calendar shown can take new events");
-        return;
-    };
-    let mut draft = Draft::new(calendar_id, when.into());
-    draft.set_title(title);
-    super::placeholder::open(window, user_id, draft);
+    super::placeholder::open(window, user_id, Draft::new(calendar_id, when.into()), text);
 }
 
 /// Makes the event a placeholder named: through the core, which sends nothing for one with no title, with its Undo and
@@ -484,26 +500,31 @@ pub fn make_draft(window: &CalendarWindow, user_id: String, draft: Draft) {
         let writing = Arc::clone(&open);
         let change = async move { writing.make_draft(&draft).await?.ok_or(MailError::Unsupported("making an event nobody named")) };
         let this = window.clone();
-        run(&window, &open, "New Event", said, change, move |done| shown(&this, &user_id, &calendar_id, &fields, done));
+        let away = away_day(&window, &fields);
+        run_showing(&window, &open, "New Event", said, change, move |done| shown(&this, &user_id, &calendar_id, &fields, done), away);
     });
 }
 
-/// "Made “Lunch”, Friday 5 February, 14:15".
+/// "Added “Lunch”, Friday 5 February, 14:15".
 fn made_said(window: &CalendarWindow, fields: &EventFields) -> String {
     let when: Times = fields.when.clone().into();
-    format!("Made {}, {}", quoted(&fields.title), day_and_time(&when, &window.zone_of()))
+    format!("Added {}, {}", quoted(&fields.title), day_and_time(&when, &window.zone_of()))
 }
 
-/// An event just made is chosen and shown, its day brought into view where it is not.
+/// The day a new event over `fields`' times starts on, where the period shown does not hold it: its toast offers Show
+/// rather than the grid moving under the person (DESIGN.md, "The new event's card").
+fn away_day(window: &CalendarWindow, fields: &EventFields) -> Option<jiff::civil::Date> {
+    let when: Times = fields.when.clone().into();
+    let date = super::views::first_day(&when, &window.zone_of());
+    (!window.period().contains(date)).then_some(date)
+}
+
+/// An event just made is chosen, shown where the period holds it, and there once Show takes the grid to its day.
 fn shown(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &EventFields, done: &Done) {
     let zone = window.zone_of();
     let when: Times = fields.when.clone().into();
     let key = format!("{user_id}/{calendar_id}/{}/{}", done.event_id, event_of(&when, &zone).start);
     window.select(Some(key));
-    let date = super::views::first_day(&when, &zone);
-    if !window.period().contains(date) {
-        window.go_to_date(date);
-    }
 }
 
 /// Whether saving gives the event a Proton Meet link Proton's setting asks for (DESIGN.md, "Making and changing
@@ -513,9 +534,10 @@ fn shown(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &Eve
 pub enum Meet {
     No,
     /// Where it invites people and the setting asks (`OpenAccount::adds_meet_link`): an event made straight from the
-    /// one-line field, which a toast then tells of, with Turn Off.
+    /// new event's card, whose foot says so first and a toast after, with Turn Off.
     IfAsked,
-    /// The form said it would be added (a new event's form, a placeholder's Add Details… included).
+    /// The form said it would be added (a new event's form, the card's Details… included), or the sentence asked for
+    /// one ("on Meet").
     Add,
 }
 
@@ -568,7 +590,8 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
                 writing.make(&calendar, &fields).await
             };
             let open_now = Arc::clone(&open);
-            run(&window, &open, "New Event", said, making, move |done| {
+            let away = away_day(&window, &made);
+            run_showing(&window, &open, "New Event", said, making, move |done| {
                 if told.load(std::sync::atomic::Ordering::Relaxed) {
                     let toast = adw::Toast::builder().title("Added a Proton Meet link automatically").button_label("Turn Off").build();
                     let (window, open) = (this.clone(), open_now);
@@ -576,7 +599,7 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
                     this.add_toast(toast);
                 }
                 shown(&this, &user_id, &calendar_id, &made, done);
-            });
+            }, away);
         });
     });
 }

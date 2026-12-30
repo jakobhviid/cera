@@ -770,16 +770,21 @@ opened, a week never fetched) pretends to work.
   account that the results list holds; Enter on a match the store lacks fetches that one message
   (`OpenAccount::found_message`). Return lists the results through the SDK's search (`OpenAccount::open_search`).
   Flatpak impact: none (no new permission; nothing new is kept).
-- **The Calendar's one line is read in the core** (`cera_calendar::quick`, DESIGN.md, "Making and changing events"):
-  "Lunch with Anna Friday 12:30 at Café Noir" becomes a title, a time, a place and the people invited, in English and
-  Danish, each part with the bytes of the text it came from, so a window shows what was read before Return. It
-  takes the text, now in the person's zone, the week's first day, whether the clock is 12-hour, whether numeric dates
-  are day first, what the grid has chosen (an empty time, or a Month day) and the account's contacts
-  (`Directory`, from the SDK's store with no request); a window knows the locale, the core does not ask. What it
-  reads: days ("friday", "next friday", "i morgen", "på fredag"), dates ("3 March", "3. marts", "3/3" in the
+- **The Calendar's sentence is read in the core** (`cera_calendar::quick`, DESIGN.md, "The new event's card"):
+  "Lunch with Anna Friday 12:30 at Café Noir every Friday remind me 10 min before on Meet" becomes a title, a time, a
+  place, the people invited, a repeat, reminders and a Proton Meet link, in English and Danish, each part with the
+  bytes of the text it came from, so a window shows what was read before Return. It takes the text, now in the
+  person's zone, the week's first day, whether the clock is 12-hour, whether numeric dates are day first, what the
+  grid has chosen (an empty time, or a Month day), the account's contacts (`Directory`, from the SDK's store with no
+  request) and the readings the person took back (`Dismissed`: the words of a chip removed, or a person not to
+  invite), which are then read as title; a window knows the locale, the core does not ask. What it reads: days ("friday", "next friday", "i morgen", "på fredag"), dates ("3 March", "3. marts", "3/3" in the
   locale's order, "3.3.", ISO), times ("12:30", "12.30", "5pm", "noon", "kl. 12", "at 3", "friday 9"), ranges
   ("12-13", "from 12 to 13", "fra 12 til 13", "9-5"), lengths ("for 2 hours", "i 2 timer", "for 90 min", "for 3
-  days"), "all day", a place after "at" or "på", and people after "with" or "med". **Never a guess the person cannot
+  days"), "all day", a place after "at" or "på", people after "with" or "med", ranges of days ("3-5 March", "fra 3. til
+  5. marts"), "tonight" and "i aften", "in 2 hours" and "om 3 dage", repeats ("every other Tuesday", "on weekdays",
+  "hver mandag", with "until 3 March" or "10 times" only after one, the rule built as `cera_calendar::custom` builds
+  the form's and named as the form names it), reminders ("remind me 10 min and 1 hour before", "påmind mig 15 min
+  før", ten at most) and a Proton Meet link from its own words ("on Meet", "via Proton Meet", "med Meet"). **Never a guess the person cannot
   see:** text it cannot read stays in the title; a date that does not exist, a weekday that is not the date beside
   it, a name that is no contact and a first name two contacts share are noted and read as nothing; a name read stays
   in the title too ("Lunch with Anna") and is also invited. The rules where it could go either way are in the
@@ -790,10 +795,14 @@ opened, a week never fetched) pretends to work.
   after "at", "kl.", "from", "fra" or a day or date, a range whose end is not after its start the afternoon's or the
   next day's. The parser is the one place these rules live, so GNOME and the Mac cannot read a line differently.
   Typed times for Snooze's and Schedule Send's Custom… ("friday 9", "fredag 9") are the same reading with no title.
-  GNOME's field and Go To's "New Event “…”" row (`linux/cera/src/calendar/quick.rs`) read a line the same way and
-  make it through the one making (`edit::make_event`: the core's `make` with its Undo, the question of mailing
-  invitees asked first as for any change); the contacts come from the SDK's store (`recipient_suggestions`) when the
-  window shows and when the field opens, never per keystroke. Flatpak impact: none (no new permission; nothing new
+  The same module says the card's words, so the Mac's say the same: each reading as a chip (`Reading::chips`), what
+  a new event overlaps among the person's own (`overlaps`, from what the window holds) and what Return will do
+  (`return_words`). GNOME's card (`linux/cera/src/calendar/placeholder.rs`) and Go To's "New Event “…”" row
+  (`quick.rs`) read a sentence the same way and make it through the one making (`edit::make_event`: the meeting first
+  where the sentence asks for one, then the core's `make` with its Undo, the question of mailing invitees asked first
+  as for any change; `cera_core::calendar::add_reading` puts a reading's repeat, reminders and invitees on the
+  event's fields); the contacts come from the SDK's store (`recipient_suggestions`) when the window shows and when
+  the card opens, never per keystroke. Flatpak impact: none (no new permission; nothing new
   is kept).
 
 ### Settings

@@ -128,7 +128,7 @@ pub fn read_time(text: &str, now: &Zoned, week_start: Weekday, twelve_hour: bool
     let directory = Directory::default();
     let reading = quick::read(
         text,
-        &Settings { now, week_start, twelve_hour, day_first, chosen: None, directory: &directory },
+        &Settings { now, week_start, twelve_hour, day_first, chosen: None, directory: &directory, dismissed: &[] },
     );
     if !reading.reads_when
         || !reading.title.is_empty()

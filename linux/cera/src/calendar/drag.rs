@@ -562,7 +562,7 @@ fn show_drag(window: &CalendarWindow, copy: bool) {
 
 /// What a drag's ghost says under its title: the times and the length, "10:00 to 11:30 · 1.5 hours", and "Copy" last
 /// while Ctrl is held.
-fn ghost_rest(times: &Times, zone: &jiff::tz::TimeZone, copy: bool) -> String {
+pub fn ghost_rest(times: &Times, zone: &jiff::tz::TimeZone, copy: bool) -> String {
     let mut words = when_text(times, zone);
     if let Some(length) = length_words(times) {
         words = format!("{words} \u{b7} {length}");
@@ -611,10 +611,21 @@ fn place_drag_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i6
     if label.parent().is_none() {
         window.ghost_layer().put(&label, 0.0, 0.0);
     }
-    label.set_use_markup(false);
-    if !place_label(window, &label, area, start, end, rest, colour) {
+    if !dress_ghost(window, &label, area, start, end, title, rest, colour) {
         clear_ghost(window);
         return;
+    }
+    place_tails(window, area, start, end, colour);
+}
+
+/// Puts `label` (made by [`ghost_label`]) over `start` to `end` of `area` with the drag's ghost's words: `title`
+/// (semibold) over `rest` ([`ghost_rest`]), or `rest` alone where it is too short for two lines. The drag's ghost and a
+/// new event's placeholder (`placeholder`) are one look. Hidden, and false, where the view does not show those times.
+#[allow(clippy::too_many_arguments, reason = "place_label's, and the two lines of words")]
+pub fn dress_ghost(window: &CalendarWindow, label: &gtk::Label, area: AreaKind, start: i64, end: i64, title: &str, rest: &str, colour: &str) -> bool {
+    label.set_use_markup(false);
+    if !place_label(window, label, area, start, end, rest, colour) {
+        return false;
     }
     let (title, rest) = (glib::markup_escape_text(title), glib::markup_escape_text(rest));
     if label.height_request() >= GHOST_TWO_LINES {
@@ -625,7 +636,7 @@ fn place_drag_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i6
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_markup(&rest);
     }
-    place_tails(window, area, start, end, colour);
+    true
 }
 
 /// The ghost of an end past midnight goes on in the next days' columns (as far as the view shows them), a tint of the
@@ -941,7 +952,7 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
     };
     // The ghost stays where the event goes until the change shows it there (`hold_ghost`).
     match (drag.kind, drag.item) {
-        // A new event is a placeholder of its own on this computer (`placeholder`), its popover waiting for a title.
+        // A new event is a placeholder of its own on this computer (`placeholder`), its card waiting for a sentence.
         (Kind::Create, _) => {
             clear_ghost(window);
             edit::new_event(window, times);
