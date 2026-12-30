@@ -343,7 +343,13 @@ Each package is gated and merged alone; a beta after each wave.
     fill to make paler, and words never fade). **A beta after EV2.**
   - **EV3, after EV2a:** *EV3a, The Pane* (Opus): the pane replacing the form and Details…, people as rows with their
     answers and notes, the sub-pages, the bottom sheet, Day's pane open by default, the form's dates without this
-    year. *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
+    year, and **Delete as an icon in the event card's header** (maintainer, 2026-12-30: "I need delete often. The
+    others stay in the menu"): a trash button before Edit… and the menu, grey and destructive red on hover and keyboard
+    focus as the composer's Discard; its tooltip and act follow the event ("Delete (Delete)" at once with Undo for a
+    one-off, "Delete…" with the series question for a repeating one, "Remove from Calendar…" for an invitation one did
+    not organise, none for an event that cannot be changed); the card's menu then leaves Delete out, Duplicate and
+    Copy staying in it, the right click's list unchanged; DESIGN.md's "The event's card" changes with it, and the Mac's
+    card in 10E. *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
     person's terms. *EV3c, The Invitee* (Opus, beside EV3b): their reminders and calendar, overlap, a note with the
     answer (an SDK patch through `third_party/`), what changed, the Maybe mark, the cancelled card, Join always, other
     services' links, Mail's Meet line. *EV3d, The Calendar in Mail* (Sonnet, low priority, any time): the reply that
