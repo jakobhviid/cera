@@ -37,19 +37,6 @@ pub(super) fn mark(item: &Item, size: Option<i32>) -> Option<gtk::Image> {
     Some(image)
 }
 
-/// What a screen reader adds for the mark, after the event's title, time and calendar.
-pub(super) fn spoken(item: &Item) -> Option<&'static str> {
-    if item.occurrence.refused.is_some() {
-        Some("a change made offline was refused by Proton")
-    } else if item.occurrence.waiting {
-        Some("waiting to be sent")
-    } else if item.occurrence.sending {
-        Some("not yet at Proton")
-    } else {
-        None
-    }
-}
-
 /// The card's line for the mark: the wait, or the refusal in Proton's words with Dismiss at its end.
 pub(super) fn card_line(window: &CalendarWindow, item: &Item) -> Option<Line> {
     if let Some(why) = &item.occurrence.refused {

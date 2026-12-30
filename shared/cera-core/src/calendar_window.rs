@@ -1,0 +1,1079 @@
+//! **The Calendar window's words and rows, for both platforms** (DESIGN.md, "The Calendar window"; docs/design/mac.md,
+//! 3.3; 10D): what GNOME's window decided itself and the Mac's must say the same, moved here so both read one copy.
+//! The words a screen reader says for an event, a day's head and a count; the marks a calendar carries in the
+//! sidebar and its menu; how long the window waits for a burst of the store's rings; and, for the Mac's window, the
+//! sidebar's and a period's rows (`cera_wire::calendar`), laid out by `cera_calendar::view` as GNOME's grid lays it
+//! out. GNOME draws its widgets from the same words.
+
+use std::time::Duration;
+
+use cera_calendar::layout::Minutes;
+use cera_calendar::recurrence::When;
+use cera_calendar::view::{self, DateNames, Period, Strip, View};
+use cera_wire::calendar::{CalendarAct, CalendarRow, DayCell, PeriodRow};
+use jiff::civil::{Date, Time};
+use jiff::tz::TimeZone;
+
+use crate::calendar::found::{title_words, when_text};
+use crate::calendar::{CalendarInfo, CalendarKind, EventOccurrence};
+use crate::calendar_sidebar::{Mark, day_name as mini_day_name, kind_headings, kind_title, marks};
+use crate::invitations::Answer;
+
+/// How long the store's rings must be quiet before a window reads its period again, and how long after a burst's
+/// first ring it reads at the latest: a change rings two or three times (written before Proton answers, then with its
+/// answer), and is read once (DESIGN.md, "One read per change").
+pub const RING_QUIET: Duration = Duration::from_millis(400);
+pub const RING_LONGEST: Duration = Duration::from_millis(1500);
+
+/// The wait before the next read after a burst that began `since_first` ago: [`RING_QUIET`], never past
+/// [`RING_LONGEST`] from the burst's first ring.
+#[must_use]
+pub fn ring_wait(since_first: Duration) -> Duration {
+    RING_QUIET.min(RING_LONGEST.saturating_sub(since_first))
+}
+
+// ---- an event's words ----
+
+/// An invitation still waiting for the person's answer: a cancelled one waits for none (it says it is cancelled).
+#[must_use]
+pub fn unanswered(occurrence: &EventOccurrence) -> bool {
+    !occurrence.cancelled && occurrence.invited.is_some_and(|invited| invited.answer.is_none())
+}
+
+/// Declined by the person: hidden unless Show Declined Events is on (DESIGN.md, "Grid").
+#[must_use]
+pub fn declined(occurrence: &EventOccurrence) -> bool {
+    occurrence.invited.is_some_and(|invited| invited.answer == Some(Answer::No))
+}
+
+/// The words a screen reader adds for an event's mark (a refusal before a wait, as the refusal is what to look at; a
+/// change on its way said last).
+#[must_use]
+pub fn mark_words(occurrence: &EventOccurrence) -> Option<&'static str> {
+    if occurrence.refused.is_some() {
+        Some("a change made offline was refused by Proton")
+    } else if occurrence.waiting {
+        Some("waiting to be sent")
+    } else if occurrence.sending {
+        Some("not yet at Proton")
+    } else {
+        None
+    }
+}
+
+/// The words for an event booked through the person's booking page.
+pub const BOOKED_WORDS: &str = "booked through your booking page";
+
+/// What a screen reader says for an event, and its tooltip: "Lunch, 12:30 to 13:30, Work, invitation not answered".
+#[must_use]
+pub fn event_spoken(occurrence: &EventOccurrence, calendar: &str, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
+    let mut parts = vec![title_words(&occurrence.summary), when_text(&occurrence.occurrence.when, zone, clock), calendar.to_owned()];
+    if unanswered(occurrence) {
+        parts.push("invitation not answered".to_owned());
+    }
+    if declined(occurrence) {
+        parts.push("declined".to_owned());
+    }
+    if let Some(mark) = mark_words(occurrence) {
+        parts.push(mark.to_owned());
+    }
+    if occurrence.booked.is_some() {
+        parts.push(BOOKED_WORDS.to_owned());
+    }
+    if occurrence.cancelled {
+        parts.push("cancelled".to_owned());
+    }
+    parts.join(", ")
+}
+
+/// What a screen reader says for a day's head or Month's number: its whole name, and "today" on today.
+#[must_use]
+pub fn day_spoken(date: Date, today: Date) -> String {
+    let name = date.strftime("%A %-d %B").to_string();
+    if date == today { format!("{name}, today") } else { name }
+}
+
+/// A day's head's tooltip and what choosing it does: "Show Monday 28 December".
+#[must_use]
+pub fn show_day_words(date: Date) -> String {
+    date.strftime("Show %A %-d %B").to_string()
+}
+
+/// What a screen reader says for a count of events that do not fit, drawn "+3" or "3 more".
+#[must_use]
+pub fn more_spoken(date: Date, count: usize) -> String {
+    let events = if count == 1 { "event" } else { "events" };
+    format!("{count} more {events} on {}", date.strftime("%A %-d %B"))
+}
+
+/// A zone's city as the grid's head names it: "America/New_York" as "New York".
+#[must_use]
+pub fn city_of(zone: &str) -> String {
+    zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
+}
+
+// ---- the sidebar ----
+
+/// A calendar's mark beside its name, and its words: a shared one's owner, a subscribed one read-only.
+#[must_use]
+pub fn calendar_mark(calendar: &CalendarInfo) -> Option<(&'static str, String)> {
+    match calendar.kind {
+        CalendarKind::Shared => Some(("shared", format!("Shared by {}", calendar.owner))),
+        CalendarKind::Subscribed => Some(("subscribed", "Subscribed, read-only".to_owned())),
+        CalendarKind::Mine | CalendarKind::Holidays => None,
+    }
+}
+
+/// What a screen reader says for a calendar's row in its kind's group: "Work, My Calendars", "Team, Shared with Me,
+/// Shared by anna@example.com".
+#[must_use]
+pub fn calendar_spoken(calendar: &CalendarInfo) -> String {
+    let group = kind_title(calendar.kind);
+    match calendar_mark(calendar) {
+        Some((_, words)) => format!("{}, {group}, {words}", calendar.name),
+        None => format!("{}, {group}", calendar.name),
+    }
+}
+
+/// One entry of a calendar's menu: its words and the act's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub title: &'static str,
+    pub act: &'static str,
+    /// It opens Proton's page in the browser (password-scoped): the external-link mark.
+    pub outside: bool,
+}
+
+const fn entry(title: &'static str, act: &'static str) -> MenuEntry {
+    MenuEntry { title, act, outside: false }
+}
+
+/// A calendar's menu (DESIGN.md, "The Calendar window", Sidebar), in sections: Show Only This Calendar; Calendar
+/// Settings…, Share… for one of the person's own, Import… for one they may write to, Export… for one of their own or
+/// shared with them; Delete Calendar…, which opens Proton's page (deleting asks for the password, which stays with
+/// Proton).
+#[must_use]
+pub fn calendar_menu(calendar: &CalendarInfo) -> Vec<Vec<MenuEntry>> {
+    let mut settings = vec![entry("Calendar Settings…", "calendar-settings")];
+    if calendar.kind == CalendarKind::Mine {
+        settings.push(entry("Share…", "calendar-share"));
+    }
+    if calendar.writable {
+        settings.push(entry("Import…", "calendar-import"));
+    }
+    if matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared) {
+        settings.push(entry("Export…", "calendar-export"));
+    }
+    vec![vec![entry("Show Only This Calendar", "calendar-only")], settings, vec![MenuEntry { title: "Delete Calendar…", act: "calendar-delete", outside: true }]]
+}
+
+/// The acts of a calendar's menu the Mac's window does now (10D: showing; the sheets are 10E's).
+pub const MAC_CALENDAR_ACTS: &[&str] = &["calendar-only"];
+
+/// An account's calendars as the window lists them.
+#[derive(Clone, Debug)]
+pub struct Listed {
+    pub user_id: String,
+    pub label: String,
+    /// The calendars, or why they could not be read.
+    pub calendars: Result<Vec<CalendarInfo>, String>,
+}
+
+/// The sidebar's rows: each account under its heading where there are two or more, its kinds' headings where they
+/// tell groups apart (`calendar_sidebar::kind_headings`), each calendar with its check as `shows` says; an account
+/// whose calendars could not be read a note in words.
+pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> bool) -> Vec<CalendarRow> {
+    let several = accounts.len() > 1;
+    let mut rows = Vec::new();
+    for listed in accounts {
+        let user = &listed.user_id;
+        if several {
+            rows.push(CalendarRow {
+                key: format!("account:{user}"),
+                kind: "account".into(),
+                name: listed.label.clone(),
+                account: Some(user.clone()),
+                spoken: listed.label.clone(),
+                ..CalendarRow::default()
+            });
+        }
+        let calendars = match &listed.calendars {
+            Ok(calendars) => calendars,
+            Err(why) => {
+                let words = format!("The calendars of {} could not be read: {why}", listed.label);
+                rows.push(CalendarRow { key: format!("note:{user}"), kind: "note".into(), name: words.clone(), account: Some(user.clone()), spoken: words, ..CalendarRow::default() });
+                continue;
+            }
+        };
+        let kinds: Vec<CalendarKind> = calendars.iter().map(|calendar| calendar.kind).collect();
+        let headed = kind_headings(&kinds, several);
+        for kind in [CalendarKind::Mine, CalendarKind::Shared, CalendarKind::Subscribed, CalendarKind::Holidays] {
+            let of_kind: Vec<&CalendarInfo> = calendars.iter().filter(|calendar| calendar.kind == kind).collect();
+            if of_kind.is_empty() {
+                continue;
+            }
+            if headed {
+                rows.push(CalendarRow {
+                    key: format!("heading:{user}:{}", kind_key(kind)),
+                    kind: "heading".into(),
+                    name: kind_title(kind).into(),
+                    account: Some(user.clone()),
+                    spoken: kind_title(kind).into(),
+                    ..CalendarRow::default()
+                });
+            }
+            for calendar in of_kind {
+                let shown = shows(user, calendar);
+                let state = if shown { "shown" } else { "hidden" };
+                let spoken = calendar_spoken(calendar);
+                let spoken = match spoken.split_once(", ") {
+                    Some((name, rest)) => format!("{name}, {state}, {rest}"),
+                    None => format!("{spoken}, {state}"),
+                };
+                rows.push(CalendarRow {
+                    key: format!("calendar:{user}/{}", calendar.id),
+                    kind: "calendar".into(),
+                    name: calendar.name.clone(),
+                    account: Some(user.clone()),
+                    calendar: Some(format!("{user}/{}", calendar.id)),
+                    colour: Some(calendar.color.clone()),
+                    mark: calendar_mark(calendar).map(|(mark, _)| mark.to_owned()),
+                    shown,
+                    spoken,
+                    menu: calendar_menu(calendar)
+                        .into_iter()
+                        .enumerate()
+                        .flat_map(|(at, section)| {
+                            let separator = (at > 0).then(|| CalendarAct { title: String::new(), act: "separator".into(), served: true });
+                            separator.into_iter().chain(section.into_iter().map(|entry| CalendarAct {
+                                title: entry.title.into(),
+                                act: entry.act.into(),
+                                served: MAC_CALENDAR_ACTS.contains(&entry.act),
+                            }))
+                        })
+                        .collect(),
+                });
+            }
+        }
+    }
+    rows
+}
+
+fn kind_key(kind: CalendarKind) -> &'static str {
+    match kind {
+        CalendarKind::Mine => "mine",
+        CalendarKind::Shared => "shared",
+        CalendarKind::Subscribed => "subscribed",
+        CalendarKind::Holidays => "holidays",
+    }
+}
+
+// ---- a period ----
+
+/// One occurrence shown, with its calendar.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub user_id: String,
+    pub calendar: CalendarInfo,
+    /// Its account's label, with two accounts or more.
+    pub whose: Option<String>,
+    pub occurrence: EventOccurrence,
+}
+
+impl Item {
+    /// This occurrence's key, as GNOME's window keys it: its account, calendar, event and the minute it starts.
+    #[must_use]
+    pub fn key(&self, zone: &TimeZone) -> String {
+        let laid = view::event_of(&self.occurrence.occurrence.when, zone);
+        format!("{}/{}/{}/{}", self.user_id, self.occurrence.calendar_id, self.occurrence.event_id, laid.start)
+    }
+}
+
+/// What a period's rows are made from beside its events.
+pub struct Look<'a> {
+    pub period: Period,
+    /// The sidebar's mini month (`view::mini_month`).
+    pub mini: Period,
+    pub today: Date,
+    /// The minute it is, as the layout counts minutes (`view::minutes_of`).
+    pub now: Minutes,
+    pub zone: &'a TimeZone,
+    pub clock: &'a dyn Fn(Time) -> String,
+    pub names: &'a DateNames,
+    pub week_numbers: bool,
+    /// The secondary time zone's name and zone, where an open account shows one.
+    pub secondary: Option<(String, TimeZone)>,
+    /// The time grid's shortest tile, in minutes (`calendar_zoom::least_minutes`).
+    pub least: Minutes,
+    /// Month's lines of bars a week has room for.
+    pub month_rows: usize,
+    /// The banner's words, Proton out of reach.
+    pub held: Option<String>,
+    /// How many calendars are hidden (Show All Calendars).
+    pub hidden: usize,
+    /// Nothing of the period read yet.
+    pub loading: bool,
+    /// The hours the person keeps (Day Starts, Day Ends), the rest tinted.
+    pub day_hours: (u8, u8),
+}
+
+fn iso(date: Date) -> String {
+    date.strftime("%Y-%m-%d").to_string()
+}
+
+/// Minutes into a day, as the layout gives them.
+fn minutes(minute: Minutes) -> i32 {
+    i32::try_from(minute).unwrap_or(0)
+}
+
+fn fraction(part: f64) -> u32 {
+    (part.clamp(0.0, 1.0) * 10_000.0).round() as u32
+}
+
+/// An event's states, as the grid marks it.
+fn states_of(item: &Item, past: bool) -> Vec<String> {
+    let occurrence = &item.occurrence;
+    let mut states = Vec::new();
+    let mut on = |on: bool, name: &str| {
+        if on {
+            states.push(name.to_owned());
+        }
+    };
+    on(past, "past");
+    on(unanswered(occurrence), "invitation");
+    on(declined(occurrence), "declined");
+    on(occurrence.cancelled, "cancelled");
+    on(occurrence.sending, "sending");
+    on(occurrence.waiting, "waiting");
+    on(occurrence.refused.is_some(), "refused");
+    on(occurrence.booked.is_some(), "booked");
+    on(!item.calendar.writable, "read-only");
+    states
+}
+
+/// The read-only card's lines (10D; the card that edits is 10E's): when, the place, the calendar with its account,
+/// the notes, and the mark's words.
+fn card_lines(item: &Item, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<String> {
+    let occurrence = &item.occurrence;
+    let mut lines = vec![crate::calendar::found::when_words(&occurrence.occurrence.when, zone, clock)];
+    if let Some(place) = occurrence.location.as_deref().map(str::trim).filter(|place| !place.is_empty()) {
+        lines.push(place.to_owned());
+    }
+    lines.push(crate::calendar::found::calendar_words(&item.calendar.name, item.whose.as_deref()));
+    if unanswered(occurrence) {
+        lines.push("Invitation, not answered".to_owned());
+    }
+    if let Some(why) = &occurrence.refused {
+        lines.push(format!("Proton refused the change made offline, so the event is as Proton keeps it: {why}"));
+    } else if occurrence.waiting {
+        lines.push("Waiting to be sent".to_owned());
+    } else if occurrence.sending {
+        lines.push("Not yet at Proton: shown as it will be once Proton has it".to_owned());
+    }
+    if let Some(notes) = occurrence.description.as_deref().map(str::trim).filter(|notes| !notes.is_empty()) {
+        lines.push(notes.to_owned());
+    }
+    lines
+}
+
+/// An event's row, its place set by the caller.
+fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) -> PeriodRow {
+    let occurrence = &item.occurrence;
+    let start_words = match &occurrence.occurrence.when {
+        When::Timed { start, .. } => Some((look.clock)(start.with_time_zone(look.zone.clone()).time())),
+        When::AllDay { .. } => None,
+    };
+    PeriodRow {
+        key,
+        kind: "event".into(),
+        title: title_words(&occurrence.summary),
+        detail: Some(when_text(&occurrence.occurrence.when, look.zone, look.clock)),
+        spoken: event_spoken(occurrence, &item.calendar.name, look.zone, look.clock),
+        date: Some(iso(crate::calendar::found::first_day(&occurrence.occurrence.when, look.zone))),
+        colour: Some(item.calendar.color.clone()),
+        states: states_of(item, past),
+        area: area.into(),
+        start_words,
+        lines: card_lines(item, look.zone, look.clock),
+        ..PeriodRow::default()
+    }
+}
+
+/// The head: the period's title in steps, its long title, and the window's states.
+fn head_row(look: &Look<'_>) -> PeriodRow {
+    let period = &look.period;
+    let mut states = Vec::new();
+    if period.contains(look.today) {
+        states.push("today-shown".to_owned());
+    }
+    if look.hidden > 0 {
+        states.push("hidden".to_owned());
+    }
+    if look.loading {
+        states.push("loading".to_owned());
+    }
+    if look.week_numbers {
+        states.push("week-numbers".to_owned());
+    }
+    let title = period.title(look.week_numbers);
+    PeriodRow {
+        key: "head".into(),
+        kind: "head".into(),
+        steps: period.title_steps(look.today, look.week_numbers, look.names),
+        spoken: title.clone(),
+        title,
+        date: Some(iso(period.anchor)),
+        states,
+        day: u32::try_from(period.days).unwrap_or(0),
+        start: i32::from(look.day_hours.0) * 60,
+        end: i32::from(look.day_hours.1) * 60,
+        ..PeriodRow::default()
+    }
+}
+
+/// The mini month: its title, weekday letters and 42 days, marked for the period shown, dotted where an event is.
+fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodRow {
+    let mini = &look.mini;
+    let mini_marks = marks(mini, &look.period);
+    let busy = view::busy_days(events, mini);
+    let cells = (0..mini.days)
+        .map(|at| {
+            let date = mini.day(at);
+            let mark = mini_marks.get(usize::try_from(at).unwrap_or(0)).copied().unwrap_or_default();
+            let mut states = Vec::new();
+            if date.month() != mini.anchor.month() {
+                states.push("other-month".to_owned());
+            }
+            if date == look.today {
+                states.push("today".to_owned());
+            }
+            match mark {
+                Mark::Band { first, last } => {
+                    states.push("band".to_owned());
+                    if first {
+                        states.push("band-first".to_owned());
+                    }
+                    if last {
+                        states.push("band-last".to_owned());
+                    }
+                }
+                Mark::Ring => states.push("ring".to_owned()),
+                Mark::None => {}
+            }
+            if busy.get(usize::try_from(at).unwrap_or(0)).copied().unwrap_or(false) {
+                states.push("dot".to_owned());
+            }
+            DayCell { date: iso(date), number: date.day().to_string(), states, heat: 0, spoken: mini_day_name(date, look.today, mark) }
+        })
+        .collect();
+    let labels = (0..7).map(|at| look.names.short_weekdays[usize::from(mini.day(at).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(2).collect()).collect();
+    let weeks: Vec<String> = (0..6).map(|week| cera_calendar::editing::week_number(mini.day(week * 7), 7).to_string()).collect();
+    PeriodRow {
+        key: "mini".into(),
+        kind: "mini".into(),
+        title: format!("{} {}", look.names.months[usize::from(mini.anchor.month().unsigned_abs()) - 1], mini.anchor.year()),
+        date: Some(iso(mini.anchor)),
+        labels,
+        secondary: if look.week_numbers { weeks } else { Vec::new() },
+        cells,
+        ..PeriodRow::default()
+    }
+}
+
+/// The hours' labels, and the secondary zone's for the same hours (each read on the period's first day, so summer
+/// time is that day's).
+fn hours_row(look: &Look<'_>) -> PeriodRow {
+    let labels = (1..24).map(|hour| (look.clock)(Time::constant(hour, 0, 0, 0))).collect();
+    let (secondary, title, detail) = match &look.secondary {
+        Some((name, other)) => {
+            let first = look.period.first;
+            let secondary = (1..24)
+                .map(|hour| first.at(hour, 0, 0, 0).to_zoned(look.zone.clone()).map(|here| (look.clock)(here.with_time_zone(other.clone()).time())).unwrap_or_default())
+                .collect();
+            (secondary, city_of(name), Some(city_of(look.zone.iana_name().unwrap_or(""))))
+        }
+        None => (Vec::new(), String::new(), None),
+    };
+    PeriodRow { key: "hours".into(), kind: "hours".into(), title, detail, labels, secondary, ..PeriodRow::default() }
+}
+
+/// A period's rows for the Mac's grid (`cera_wire::calendar::PeriodRow`): the head, the banner, the mini month, and the
+/// view's days and events laid out as GNOME's are (`view::lay_out_days`, `lay_out_weeks`, `day_counts`). `items` are
+/// the occurrences of the shown calendars touching the period or the mini month, declined ones already left out where
+/// Show Declined Events is off.
+#[must_use]
+pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
+    let period = look.period;
+    let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| view::event_of(&item.occurrence.occurrence.when, look.zone)).collect();
+    let mut rows = vec![head_row(look)];
+    if let Some(words) = &look.held {
+        rows.push(PeriodRow { key: "note".into(), kind: "note".into(), title: words.clone(), spoken: words.clone(), ..PeriodRow::default() });
+    }
+    rows.push(mini_row(look, &events));
+    match period.view {
+        View::Day | View::Week => days_rows(look, items, &events, &mut rows),
+        View::Month | View::Agenda => month_rows(look, items, &events, &mut rows),
+        View::Year => year_rows(look, &events, &mut rows),
+    }
+    rows
+}
+
+fn days_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::Event], rows: &mut Vec<PeriodRow>) {
+    let period = look.period;
+    for index in 0..period.days {
+        let date = period.day(index);
+        let mut states = Vec::new();
+        if date == look.today {
+            states.push("today".to_owned());
+        }
+        rows.push(PeriodRow {
+            key: format!("day:{}", iso(date)),
+            kind: "day".into(),
+            title: look.names.short_weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())].clone(),
+            detail: Some(date.day().to_string()),
+            spoken: day_spoken(date, look.today),
+            date: Some(iso(date)),
+            states,
+            day: u32::try_from(index).unwrap_or(0),
+            labels: vec![show_day_words(date)],
+            ..PeriodRow::default()
+        });
+    }
+    rows.push(hours_row(look));
+    let laid = view::lay_out_days(events, &period, look.least);
+    for strip in &laid.all_day.strips {
+        match *strip {
+            Strip::Bar { event, row, first, end } => {
+                let item = &items[event];
+                let past = view::has_ended(&events[event], look.now);
+                let mut bar = event_row(item, look, format!("e:all-day:{first}:{}", item.key(look.zone)), "all-day", past);
+                bar.row = u32::try_from(row).unwrap_or(0);
+                bar.day = u32::try_from(first).unwrap_or(0);
+                bar.days = u32::try_from(end.saturating_sub(first)).unwrap_or(1);
+                rows.push(bar);
+            }
+            Strip::More { day, count } => {
+                let date = period.day(i64::try_from(day).unwrap_or(0));
+                rows.push(PeriodRow {
+                    key: format!("more:all-day:{day}"),
+                    kind: "more".into(),
+                    area: "all-day".into(),
+                    title: format!("{count} more"),
+                    spoken: more_spoken(date, count),
+                    date: Some(iso(date)),
+                    day: u32::try_from(day).unwrap_or(0),
+                    row: u32::try_from(view::ALL_DAY_ROWS).unwrap_or(3),
+                    count: u32::try_from(count).unwrap_or(0),
+                    ..PeriodRow::default()
+                });
+            }
+        }
+    }
+    for block in &laid.blocks {
+        let item = &items[block.event];
+        let past = view::has_ended(&events[block.event], look.now);
+        let mut tile = event_row(item, look, format!("e:grid:{}:{}", block.day, item.key(look.zone)), "grid", past);
+        tile.day = u32::try_from(block.day).unwrap_or(0);
+        tile.start = minutes(block.start);
+        tile.end = minutes(block.end);
+        tile.left = fraction(block.left);
+        tile.width = fraction(block.width);
+        tile.depth = u32::try_from(block.depth).unwrap_or(0);
+        tile.covered_from = block.covered_from.map(minutes);
+        rows.push(tile);
+    }
+    for (at, more) in laid.more.iter().enumerate() {
+        let date = period.day(i64::try_from(more.day).unwrap_or(0));
+        rows.push(PeriodRow {
+            key: format!("more:grid:{}:{at}", more.day),
+            kind: "more".into(),
+            area: "grid".into(),
+            title: format!("+{}", more.count),
+            spoken: more_spoken(date, more.count),
+            date: Some(iso(date)),
+            day: u32::try_from(more.day).unwrap_or(0),
+            start: minutes(more.start),
+            end: minutes(more.end),
+            left: fraction(more.left),
+            width: fraction(more.width),
+            depth: u32::try_from(more.depth).unwrap_or(0),
+            count: u32::try_from(more.count).unwrap_or(0),
+            ..PeriodRow::default()
+        });
+    }
+}
+
+fn month_rows(look: &Look<'_>, items: &[Item], events: &[cera_calendar::layout::Event], rows: &mut Vec<PeriodRow>) {
+    let period = look.period;
+    for index in 0..period.days {
+        let date = period.day(index);
+        let mut states = Vec::new();
+        if date == look.today {
+            states.push("today".to_owned());
+        }
+        if date.month() != period.anchor.month() {
+            states.push("other-month".to_owned());
+        }
+        rows.push(PeriodRow {
+            key: format!("day:{}", iso(date)),
+            kind: "day".into(),
+            title: date.day().to_string(),
+            detail: (index < 7).then(|| look.names.short_weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())].clone()),
+            spoken: day_spoken(date, look.today),
+            date: Some(iso(date)),
+            states,
+            row: u32::try_from(index / 7).unwrap_or(0),
+            day: u32::try_from(index % 7).unwrap_or(0),
+            labels: vec![show_day_words(date)],
+            ..PeriodRow::default()
+        });
+    }
+    if look.week_numbers {
+        for week in 0..period.weeks() {
+            let number = cera_calendar::editing::week_number(period.day(week * 7), 7);
+            rows.push(PeriodRow {
+                key: format!("week:{week}"),
+                kind: "week".into(),
+                title: number.to_string(),
+                spoken: format!("Week {number}"),
+                row: u32::try_from(week).unwrap_or(0),
+                ..PeriodRow::default()
+            });
+        }
+    }
+    let weeks = view::lay_out_weeks(events, &period, look.month_rows.max(1));
+    for (week, laid) in weeks.iter().enumerate() {
+        for strip in &laid.strips {
+            match *strip {
+                Strip::Bar { event, row, first, end } => {
+                    let item = &items[event];
+                    let past = view::has_ended(&events[event], look.now);
+                    let mut bar = event_row(item, look, format!("e:month:{week}:{first}:{}", item.key(look.zone)), "month", past);
+                    bar.row = u32::try_from(week).unwrap_or(0);
+                    bar.line = u32::try_from(row).unwrap_or(0);
+                    bar.day = u32::try_from(first).unwrap_or(0);
+                    bar.days = u32::try_from(end.saturating_sub(first)).unwrap_or(1);
+                    rows.push(bar);
+                }
+                Strip::More { day, count } => {
+                    let date = period.day(i64::try_from(week * 7 + day).unwrap_or(0));
+                    rows.push(PeriodRow {
+                        key: format!("more:month:{week}:{day}"),
+                        kind: "more".into(),
+                        area: "month".into(),
+                        title: format!("{count} more"),
+                        spoken: more_spoken(date, count),
+                        date: Some(iso(date)),
+                        row: u32::try_from(week).unwrap_or(0),
+                        day: u32::try_from(day).unwrap_or(0),
+                        line: u32::try_from(look.month_rows.max(1)).unwrap_or(1),
+                        count: u32::try_from(count).unwrap_or(0),
+                        ..PeriodRow::default()
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn year_rows(look: &Look<'_>, events: &[cera_calendar::layout::Event], rows: &mut Vec<PeriodRow>) {
+    let period = look.period;
+    let counts = view::day_counts(events, &period);
+    let week_start = look.mini.first.weekday();
+    for (at, month) in view::year_months(&period, week_start).into_iter().enumerate() {
+        let cells = (0..month.days)
+            .map(|index| {
+                let date = month.day(index);
+                if date.month() != month.anchor.month() {
+                    return DayCell { date: iso(date), number: String::new(), states: vec!["blank".to_owned()], heat: 0, spoken: String::new() };
+                }
+                let count = usize::try_from(view::day_number(date) - view::day_number(period.first)).ok().and_then(|at| counts.get(at)).copied().unwrap_or(0);
+                let mut states = Vec::new();
+                if date == look.today {
+                    states.push("today".to_owned());
+                }
+                let events = match count {
+                    0 => "no events".to_owned(),
+                    1 => "1 event".to_owned(),
+                    count => format!("{count} events"),
+                };
+                DayCell { date: iso(date), number: date.day().to_string(), states, heat: view::heat(count), spoken: format!("{}, {events}", date.strftime("%A %-d %B %Y")) }
+            })
+            .collect();
+        let mut states = Vec::new();
+        if (look.today.year(), look.today.month()) == (month.anchor.year(), month.anchor.month()) {
+            states.push("today".to_owned());
+        }
+        let weeks: Vec<String> = if look.week_numbers { (0..month.weeks()).map(|week| cera_calendar::editing::week_number(month.day(week * 7), 7).to_string()).collect() } else { Vec::new() };
+        rows.push(PeriodRow {
+            key: format!("month:{at}"),
+            kind: "month".into(),
+            title: look.names.months[at].clone(),
+            date: Some(iso(month.anchor)),
+            states,
+            row: u32::try_from(at).unwrap_or(0),
+            labels: (0..7).map(|day| look.names.short_weekdays[usize::from(month.day(day).weekday().to_monday_zero_offset().unsigned_abs())].chars().take(2).collect()).collect(),
+            secondary: weeks,
+            cells,
+            ..PeriodRow::default()
+        });
+    }
+}
+
+// ---- search ----
+
+/// Search Events' field and its pages' words (DESIGN.md, "Search"), both platforms'.
+pub const SEARCH_PLACEHOLDER: &str = "Search events by title, place or notes";
+pub const SEARCH_TITLE: &str = "Search Events";
+pub const SEARCH_READING: &str = "Reading the events on this computer…";
+pub const SEARCH_NONE: &str = "No Events Found";
+pub const SEARCH_EARLIER: &str = "Earlier";
+/// The most finds listed; the rest are counted ([`search_more`]).
+pub const SEARCH_LIMIT: usize = 200;
+
+/// A found day's heading: "Today", "Tomorrow" or the day with its weekday, its year only when it is not this one.
+#[must_use]
+pub fn search_day_name(date: Date, today: Date) -> String {
+    if date == today {
+        "Today".to_owned()
+    } else if Some(date) == today.tomorrow().ok() {
+        "Tomorrow".to_owned()
+    } else if date.year() == today.year() {
+        date.strftime("%A %-d %B").to_string()
+    } else {
+        date.strftime("%A %-d %B %Y").to_string()
+    }
+}
+
+/// What the limit left out, and what to do about it.
+#[must_use]
+pub fn search_more(left_out: usize) -> String {
+    let more = if left_out == 1 { "1 more event is not shown.".to_owned() } else { format!("{left_out} more events are not shown.") };
+    format!("{more} Add a word to narrow the search.")
+}
+
+/// What was searched, and what was not: every event once the shown calendars are whole, else how far the fill has
+/// come, else the weeks already looked at (`span`); Proton cannot search events on its server.
+#[must_use]
+pub fn search_scope(filled: &crate::calendar::Filled, span: Option<(&jiff::Zoned, &jiff::Zoned)>) -> String {
+    const PROTON: &str = "Proton cannot search calendar events on its server, as they are encrypted.";
+    if let Some(says) = filled.says() {
+        return format!("{says} {PROTON}");
+    }
+    match span {
+        Some((from, to)) => {
+            let (from, to) = (from.strftime("%B %Y").to_string(), to.strftime("%B %Y").to_string());
+            let weeks = if from == to { from } else { format!("{from} to {to}") };
+            format!("Searching the weeks already loaded, {weeks}, while every event is brought onto this computer. {PROTON}")
+        }
+        None => format!("No weeks are loaded yet, and every event is being brought onto this computer. {PROTON}"),
+    }
+}
+
+/// An event's line under its title in a list (Search's finds, Agenda): its time, its place, an invitation not
+/// answered, cancelled, and its calendar where `calendar` is given.
+#[must_use]
+pub fn event_line(occurrence: &EventOccurrence, calendar: Option<&str>, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
+    let mut line = when_text(&occurrence.occurrence.when, zone, clock);
+    if let Some(place) = &occurrence.location {
+        line = format!("{line} · {place}");
+    }
+    if unanswered(occurrence) {
+        line = format!("{line} · Invitation, not answered");
+    }
+    if occurrence.cancelled {
+        line = format!("{line} · Cancelled");
+    }
+    if let Some(calendar) = calendar {
+        line = format!("{line} · {calendar}");
+    }
+    line
+}
+
+/// What the store held of the shown calendars when Search last read it.
+pub struct Searched<'a> {
+    pub items: &'a [Item],
+    pub filled: &'a crate::calendar::Filled,
+    pub span: Option<(&'a jiff::Zoned, &'a jiff::Zoned)>,
+}
+
+/// **Search Events' rows** for the line `find` (DESIGN.md, "Search"): until the store is read, a note saying so
+/// ([`SEARCH_READING`]); with nothing typed or nothing found, a note titled [`SEARCH_TITLE`] or [`SEARCH_NONE`] over
+/// what was searched; else the finds by day, from today on first, then under "Earlier" the days before, nearest first,
+/// each day a `day` row and its events `event` rows (keyed as the grid keys them, so choosing one shows it there),
+/// what the limit left out (`more`) and what was searched (`scope`). The items are in time order. No request: the
+/// store alone is read.
+#[must_use]
+pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<PeriodRow> {
+    let note = |title: &str, detail: Option<String>| PeriodRow {
+        key: "note".into(),
+        kind: "note".into(),
+        title: title.to_owned(),
+        spoken: detail.as_ref().map_or_else(|| title.to_owned(), |detail| format!("{title}. {detail}")),
+        detail,
+        ..PeriodRow::default()
+    };
+    let Some(searched) = searched else { return vec![note(SEARCH_READING, None)] };
+    let scope = search_scope(searched.filled, searched.span);
+    let Some(query) = cera_calendar::search::Query::new(find) else { return vec![note(SEARCH_TITLE, Some(scope))] };
+    let finds: Vec<&Item> = searched
+        .items
+        .iter()
+        .filter(|item| {
+            let occurrence = &item.occurrence;
+            let (place, notes) = (occurrence.location.clone().unwrap_or_default(), occurrence.description.clone().unwrap_or_default());
+            query.matches(&[&title_words(&occurrence.summary), &place, &notes])
+        })
+        .collect();
+    if finds.is_empty() {
+        return vec![note(SEARCH_NONE, Some(scope))];
+    }
+    let days: Vec<Date> = finds.iter().map(|item| crate::calendar::found::first_day(&item.occurrence.occurrence.when, zone)).collect();
+    let laid = cera_calendar::search::by_day(&days, today, SEARCH_LIMIT);
+    let mut rows = Vec::new();
+    let section = |heading: Option<&str>, groups: &[(Date, Vec<usize>)], rows: &mut Vec<PeriodRow>| {
+        if groups.is_empty() {
+            return;
+        }
+        if let Some(heading) = heading {
+            rows.push(PeriodRow { key: format!("section:{heading}"), kind: "section".into(), title: heading.to_owned(), spoken: heading.to_owned(), ..PeriodRow::default() });
+        }
+        for (date, at) in groups {
+            let name = search_day_name(*date, today);
+            let states = if *date == today { vec!["today".to_owned()] } else { Vec::new() };
+            rows.push(PeriodRow { key: format!("day:{date}"), kind: "day".into(), spoken: name.clone(), title: name, date: Some(iso(*date)), states, ..PeriodRow::default() });
+            for at in at {
+                let item = finds[*at];
+                let occurrence = &item.occurrence;
+                let calendar = match &item.whose {
+                    Some(whose) => format!("{} · {whose}", item.calendar.name),
+                    None => item.calendar.name.clone(),
+                };
+                rows.push(PeriodRow {
+                    key: item.key(zone),
+                    kind: "event".into(),
+                    title: title_words(&occurrence.summary),
+                    detail: Some(event_line(occurrence, Some(&calendar), zone, clock)),
+                    spoken: event_spoken(occurrence, &item.calendar.name, zone, clock),
+                    date: Some(iso(*date)),
+                    colour: Some(item.calendar.color.clone()),
+                    states: states_of(item, false),
+                    area: "list".into(),
+                    ..PeriodRow::default()
+                });
+            }
+        }
+    };
+    section(None, &laid.upcoming, &mut rows);
+    section(Some(SEARCH_EARLIER), &laid.earlier, &mut rows);
+    if laid.left_out > 0 {
+        let more = search_more(laid.left_out);
+        rows.push(PeriodRow { key: "more".into(), kind: "more".into(), spoken: more.clone(), title: more, ..PeriodRow::default() });
+    }
+    rows.push(PeriodRow { key: "scope".into(), kind: "scope".into(), spoken: scope.clone(), title: scope, ..PeriodRow::default() });
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cera_calendar::recurrence::Occurrence;
+    use jiff::civil::{Weekday, date};
+
+    fn clock(time: Time) -> String {
+        time.strftime("%H:%M").to_string()
+    }
+
+    fn calendar(id: &str, kind: CalendarKind) -> CalendarInfo {
+        CalendarInfo {
+            id: id.into(),
+            name: id.into(),
+            color: "#273EB2".into(),
+            kind,
+            email: "me@example.com".into(),
+            owner: if kind == CalendarKind::Shared { "anna@example.com".into() } else { "me@example.com".into() },
+            shown_at_proton: true,
+            member_id: "m".into(),
+            description: String::new(),
+            writable: matches!(kind, CalendarKind::Mine | CalendarKind::Shared),
+            disabled: false,
+        }
+    }
+
+    fn timed(id: &str, zone: &TimeZone, day: Date, from: (i8, i8), to: (i8, i8)) -> Item {
+        let start = day.at(from.0, from.1, 0, 0).to_zoned(zone.clone()).expect("start");
+        let end = day.at(to.0, to.1, 0, 0).to_zoned(zone.clone()).expect("end");
+        let when = When::Timed { start: start.clone(), end };
+        Item {
+            user_id: "u".into(),
+            calendar: calendar("work", CalendarKind::Mine),
+            whose: None,
+            occurrence: EventOccurrence {
+                calendar_id: "work".into(),
+                event_id: id.into(),
+                summary: id.into(),
+                location: None,
+                description: None,
+                recurring: false,
+                changed_occurrence: false,
+                cancelled: false,
+                occurrence: Occurrence { moment: cera_calendar::recurrence::Moment::At(start.timestamp()), when },
+                organizer: None,
+                attendees: Vec::new(),
+                invited: None,
+                link: None,
+                conference: false,
+                waiting: false,
+                sending: false,
+                created: 0,
+                refused: None,
+                booked: None,
+            },
+        }
+    }
+
+    fn look<'a>(view: View, anchor: Date, zone: &'a TimeZone, names: &'a DateNames) -> Look<'a> {
+        let period = Period::new(view, anchor, Weekday::Monday, 7);
+        Look {
+            period,
+            mini: view::mini_month(anchor, Weekday::Monday),
+            today: date(2026, 12, 30),
+            now: view::minutes_of(date(2026, 12, 30).at(12, 0, 0, 0)),
+            zone,
+            clock: &clock,
+            names,
+            week_numbers: true,
+            secondary: None,
+            least: 15,
+            month_rows: 3,
+            held: None,
+            hidden: 0,
+            loading: false,
+            day_hours: (8, 18),
+        }
+    }
+
+    #[test]
+    fn a_burst_of_rings_is_read_once_after_it_is_quiet_and_never_later_than_its_longest() {
+        assert_eq!(ring_wait(Duration::ZERO), RING_QUIET);
+        assert_eq!(ring_wait(Duration::from_millis(1300)), Duration::from_millis(200));
+        assert_eq!(ring_wait(Duration::from_secs(3)), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_sidebar_heads_accounts_and_kinds_only_where_they_tell_groups_apart() {
+        let one = vec![Listed { user_id: "u".into(), label: "Jane".into(), calendars: Ok(vec![calendar("a", CalendarKind::Mine), calendar("b", CalendarKind::Mine)]) }];
+        let rows = sidebar_rows(&one, &|_, calendar| calendar.id == "a");
+        let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
+        assert_eq!(kinds, ["heading", "calendar", "calendar"], "one account: its kind heads the list");
+        assert!(rows[1].shown && !rows[2].shown);
+        assert_eq!(rows[2].spoken, "b, hidden, My Calendars");
+        assert_eq!(rows[1].menu[0].title, "Show Only This Calendar");
+        assert!(rows[1].menu[0].served);
+        let two = vec![
+            one[0].clone(),
+            Listed { user_id: "v".into(), label: "Work".into(), calendars: Ok(vec![calendar("c", CalendarKind::Mine), calendar("d", CalendarKind::Shared)]) },
+        ];
+        let rows = sidebar_rows(&two, &|_, _| true);
+        let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
+        assert_eq!(kinds, ["account", "calendar", "calendar", "account", "heading", "calendar", "heading", "calendar"]);
+        assert_eq!(rows.last().expect("the shared one").mark.as_deref(), Some("shared"));
+        assert!(rows.last().expect("the shared one").spoken.ends_with("Shared by anna@example.com"));
+    }
+
+    #[test]
+    fn a_calendars_menu_offers_what_its_kind_allows() {
+        let titles = |kind| calendar_menu(&calendar("x", kind)).into_iter().flatten().map(|entry| entry.title).collect::<Vec<_>>();
+        assert_eq!(titles(CalendarKind::Mine), ["Show Only This Calendar", "Calendar Settings…", "Share…", "Import…", "Export…", "Delete Calendar…"]);
+        assert_eq!(titles(CalendarKind::Shared), ["Show Only This Calendar", "Calendar Settings…", "Import…", "Export…", "Delete Calendar…"]);
+        assert_eq!(titles(CalendarKind::Subscribed), ["Show Only This Calendar", "Calendar Settings…", "Delete Calendar…"]);
+    }
+
+    #[test]
+    fn a_week_lays_its_events_out_as_gnomes_grid_does_with_the_cores_words() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let monday = date(2026, 12, 28);
+        let items = vec![timed("Standup", &zone, monday, (9, 30), (10, 0)), timed("Review", &zone, monday, (9, 30), (11, 0)), timed("Lunch", &zone, date(2026, 12, 31), (12, 0), (13, 0))];
+        let rows = period_rows(&look(View::Week, date(2026, 12, 30), &zone, &names), &items);
+        let head = &rows[0];
+        assert_eq!(head.kind, "head");
+        assert_eq!(head.steps[0], "Week 53 · 28 Dec to 3 Jan 2027");
+        assert!(head.states.contains(&"today-shown".to_owned()));
+        let days: Vec<&PeriodRow> = rows.iter().filter(|row| row.kind == "day").collect();
+        assert_eq!(days.len(), 7);
+        assert_eq!(days[2].spoken, "Wednesday 30 December, today");
+        assert_eq!(days[2].states, ["today"]);
+        let tiles: Vec<&PeriodRow> = rows.iter().filter(|row| row.kind == "event").collect();
+        assert_eq!(tiles.len(), 3);
+        let standup = tiles.iter().find(|row| row.title == "Standup").expect("Standup");
+        let review = tiles.iter().find(|row| row.title == "Review").expect("Review");
+        assert_eq!((standup.start, standup.end), (570, 600));
+        assert_eq!(standup.width + review.width, 10_000, "starting together they go side by side");
+        assert_eq!(standup.detail.as_deref(), Some("09:30 to 10:00"));
+        assert_eq!(standup.start_words.as_deref(), Some("09:30"));
+        assert_eq!(standup.spoken, "Standup, 09:30 to 10:00, work");
+        assert!(standup.states.contains(&"past".to_owned()), "Monday's is over by Wednesday noon");
+        let lunch = tiles.iter().find(|row| row.title == "Lunch").expect("Lunch");
+        assert!(!lunch.states.contains(&"past".to_owned()));
+        assert_eq!(lunch.day, 3);
+        let mini = rows.iter().find(|row| row.kind == "mini").expect("the mini month");
+        assert_eq!(mini.cells.len(), 42);
+        assert_eq!(mini.title, "December 2026");
+        let wednesday = mini.cells.iter().find(|cell| cell.date == "2026-12-30").expect("today");
+        assert!(wednesday.states.contains(&"today".to_owned()) && wednesday.states.contains(&"band".to_owned()));
+        let thursday = mini.cells.iter().find(|cell| cell.date == "2026-12-31").expect("Thursday");
+        assert!(thursday.states.contains(&"dot".to_owned()));
+        let hours = rows.iter().find(|row| row.kind == "hours").expect("the hours");
+        assert_eq!(hours.labels.len(), 23);
+        assert_eq!(hours.labels[8], "09:00");
+        assert!(hours.secondary.is_empty());
+    }
+
+    #[test]
+    fn a_secondary_zone_names_both_cities_and_reads_each_hour_on_the_first_day() {
+        let zone = TimeZone::get("Europe/Copenhagen").expect("Copenhagen");
+        let names = DateNames::default();
+        let mut look = look(View::Day, date(2026, 12, 30), &zone, &names);
+        look.secondary = Some(("America/New_York".into(), TimeZone::get("America/New_York").expect("New York")));
+        let rows = period_rows(&look, &[]);
+        let hours = rows.iter().find(|row| row.kind == "hours").expect("the hours");
+        assert_eq!(hours.title, "New York");
+        assert_eq!(hours.detail.as_deref(), Some("Copenhagen"));
+        assert_eq!(hours.secondary[8], "03:00", "09:00 in Copenhagen is 03:00 in New York in winter");
+    }
+
+    #[test]
+    fn a_month_counts_what_does_not_fit_and_a_year_shades_its_days() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let day = date(2026, 12, 14);
+        let items: Vec<Item> = (0..5).map(|at| timed(&format!("E{at}"), &zone, day, (8 + at, 0), (8 + at, 30))).collect();
+        let rows = period_rows(&look(View::Month, day, &zone, &names), &items);
+        let more = rows.iter().find(|row| row.kind == "more").expect("a count");
+        assert_eq!(more.title, "2 more");
+        assert_eq!(more.spoken, "2 more events on Monday 14 December");
+        assert_eq!(rows.iter().filter(|row| row.kind == "event").count(), 3);
+        assert_eq!(rows.iter().filter(|row| row.kind == "week").count(), 5, "week numbers beside Month's five weeks");
+        let rows = period_rows(&look(View::Year, day, &zone, &names), &items);
+        let months: Vec<&PeriodRow> = rows.iter().filter(|row| row.kind == "month").collect();
+        assert_eq!(months.len(), 12);
+        let december = months[11];
+        assert!(december.states.contains(&"today".to_owned()));
+        let fourteenth = december.cells.iter().find(|cell| cell.date == "2026-12-14").expect("the 14th");
+        assert_eq!(fourteenth.heat, 3);
+        assert_eq!(fourteenth.spoken, "Monday 14 December 2026, 5 events");
+    }
+
+    #[test]
+    fn an_events_words_say_its_states() {
+        let zone = TimeZone::UTC;
+        let mut item = timed("Lunch", &zone, date(2026, 12, 31), (12, 30), (13, 30));
+        item.occurrence.invited = Some(crate::calendar::Invited { answer: None });
+        item.occurrence.sending = true;
+        assert_eq!(event_spoken(&item.occurrence, "Work", &zone, &clock), "Lunch, 12:30 to 13:30, Work, invitation not answered, not yet at Proton");
+        assert_eq!(more_spoken(date(2026, 12, 28), 1), "1 more event on Monday 28 December");
+        assert_eq!(day_spoken(date(2026, 12, 28), date(2026, 12, 29)), "Monday 28 December");
+        assert_eq!(city_of("America/New_York"), "New York");
+    }
+}

@@ -513,25 +513,10 @@ pub fn first_day(when: &When, zone: &TimeZone) -> Date {
     cera_core::calendar::found::first_day(when, zone)
 }
 
-/// What a screen reader says for an event: "Lunch, 12:30 to 13:30, Work, invitation not answered".
+/// What a screen reader says for an event: "Lunch, 12:30 to 13:30, Work, invitation not answered" (the core's words,
+/// `calendar_window::event_spoken`, the Mac's too).
 fn spoken(item: &Item, zone: &TimeZone) -> String {
-    let mut parts = vec![title_of(item), when_text(&item.occurrence.occurrence.when, zone), item.calendar.name.clone()];
-    if unanswered(item) {
-        parts.push("invitation not answered".to_owned());
-    }
-    if item.declined() {
-        parts.push("declined".to_owned());
-    }
-    if let Some(mark) = super::marks::spoken(item) {
-        parts.push(mark.to_owned());
-    }
-    if let Some(mark) = super::booking::spoken(item) {
-        parts.push(mark.to_owned());
-    }
-    if item.occurrence.cancelled {
-        parts.push("cancelled".to_owned());
-    }
-    parts.join(", ")
+    cera_core::calendar_window::event_spoken(&item.occurrence, &item.calendar.name, zone, &clock)
 }
 
 /// Gives an event's button what a screen reader says for it, and the same as its tooltip.
@@ -557,7 +542,7 @@ fn one_line_markup(title: &str, time: &str, before: bool, how: cera_core::prefer
 
 /// An invitation still waiting for the person's answer: a cancelled one waits for none (it says it is cancelled).
 fn unanswered(item: &Item) -> bool {
-    !item.occurrence.cancelled && item.occurrence.invited.is_some_and(|invited| invited.answer.is_none())
+    cera_core::calendar_window::unanswered(&item.occurrence)
 }
 
 /// An event's button: its title, and its time unless `compact` puts the time with the title on one line; not compact,
@@ -993,7 +978,7 @@ impl MonthParts {
 
 /// A zone's city as the head names it: "America/New_York" as "New York".
 fn city_of(zone: &str) -> String {
-    zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
+    cera_core::calendar_window::city_of(zone)
 }
 
 fn line_colour(widget: &gtk::Widget, alpha: f32) -> gdk::RGBA {
@@ -1023,7 +1008,7 @@ fn day_head_button(date: Date, today: Date) -> gtk::Button {
     if date == today {
         button.add_css_class("today");
     }
-    button.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+    button.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date)));
     say(&button, &day_name(date, today));
     button
 }
@@ -1037,14 +1022,12 @@ fn say(button: &gtk::Button, words: &str) {
 
 /// What a screen reader says for a day's head or number: its whole name, and "today" on today.
 fn day_name(date: Date, today: Date) -> String {
-    let name = date.strftime("%A %-d %B").to_string();
-    if date == today { format!("{name}, today") } else { name }
+    cera_core::calendar_window::day_spoken(date, today)
 }
 
 /// What a screen reader says for a count of events that do not fit, drawn "+3" or "3 more".
 fn more_name(date: Date, count: usize) -> String {
-    let events = if count == 1 { "event" } else { "events" };
-    format!("{count} more {events} on {}", date.strftime("%A %-d %B"))
+    cera_core::calendar_window::more_spoken(date, count)
 }
 
 /// What a screen reader is told of the empty time chosen (as the arrows announce it): in Month a day, else a day and
@@ -1393,7 +1376,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         if date.month() != month_number {
             number.add_css_class("dimmed");
         }
-        number.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+        number.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date)));
         say(&number, &day_name(date, today));
         let window = window.clone();
         number.connect_clicked(move |_| window.show_day(date));
@@ -1534,19 +1517,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
 /// clock while a change to it waits to be sent. With `calendar` named, its calendar's name ends the subtitle. The
 /// caller says what choosing it does.
 pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow {
-    let mut subtitle = when_text(&item.occurrence.occurrence.when, zone);
-    if let Some(place) = &item.occurrence.location {
-        subtitle = format!("{subtitle} · {place}");
-    }
-    if unanswered(item) {
-        subtitle = format!("{subtitle} · Invitation, not answered");
-    }
-    if item.occurrence.cancelled {
-        subtitle = format!("{subtitle} · Cancelled");
-    }
-    if calendar {
-        subtitle = format!("{subtitle} · {}", item.calendar.name);
-    }
+    let subtitle = cera_core::calendar_window::event_line(&item.occurrence, calendar.then_some(item.calendar.name.as_str()), zone, &clock);
     let row = adw::ActionRow::builder().title(glib::markup_escape_text(&title_of(item))).subtitle(glib::markup_escape_text(&subtitle)).activatable(true).build();
     let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-dot"]).build();
     dot.add_css_class(&style::class(&item.calendar.color));
@@ -1691,7 +1662,7 @@ fn more_button(window: &CalendarWindow, date: Date, count: usize, label: &str) -
 /// A count's button as drawn and named.
 fn more_button_drawn(date: Date, count: usize, label: &str) -> gtk::Button {
     let more = gtk::Button::builder().label(label).css_classes(["flat", "cera-more"]).build();
-    more.set_tooltip_text(Some(&date.strftime("Show %A %-d %B").to_string()));
+    more.set_tooltip_text(Some(&cera_core::calendar_window::show_day_words(date)));
     say(&more, &more_name(date, count));
     more
 }

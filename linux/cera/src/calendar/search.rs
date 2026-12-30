@@ -26,7 +26,7 @@ use crate::search_toggle::{self, SearchToggle, Slots};
 use crate::tasks;
 
 /// The most finds listed; the rest are counted.
-const LIMIT: usize = 200;
+const LIMIT: usize = cera_core::calendar_window::SEARCH_LIMIT;
 
 /// What the store held when the search was last read, as items, and the weeks it covers.
 struct Loaded {
@@ -63,9 +63,9 @@ fn state() -> Option<Rc<State>> {
 /// its place to the finds while the field holds words, and back when it is empty.
 pub fn attach(window: &CalendarWindow, slots: Slots, menu: &gtk::MenuButton, sidebar_toggle: &gtk::ToggleButton) {
     let inner = window.inner();
-    let entry = gtk::SearchEntry::builder().placeholder_text("Search events by title, place or notes").hexpand(true).build();
+    let entry = gtk::SearchEntry::builder().placeholder_text(cera_core::calendar_window::SEARCH_PLACEHOLDER).hexpand(true).build();
     entry.set_tooltip_text(Some("Search Events (Ctrl+F)"));
-    entry.update_property(&[gtk::accessible::Property::Label("Search events by title, place or notes")]);
+    entry.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_window::SEARCH_PLACEHOLDER)]);
     let clamp = adw::Clamp::builder().maximum_size(560).child(&entry).build();
     let bar = gtk::Box::builder().margin_top(6).margin_bottom(6).margin_start(12).margin_end(12).build();
     bar.append(&clamp);
@@ -269,11 +269,11 @@ fn show(window: &CalendarWindow) {
 fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
     let loaded = state.loaded.borrow();
     let Some(loaded) = loaded.as_ref() else {
-        return crate::states::waiting("Reading the events on this computer…").upcast();
+        return crate::states::waiting(cera_core::calendar_window::SEARCH_READING).upcast();
     };
     let note = scope_note(loaded);
     let Some(query) = Query::new(&state.entry.text()) else {
-        let page = crate::states::page("system-search-symbolic", "Search Events", Some(&note));
+        let page = crate::states::page("system-search-symbolic", cera_core::calendar_window::SEARCH_TITLE, Some(&note));
         return leave_on_escape(page.upcast());
     };
     let zone = window.zone_of();
@@ -286,7 +286,7 @@ fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
         })
         .collect();
     if finds.is_empty() {
-        let page = crate::states::page("system-search-symbolic", "No Events Found", Some(&note));
+        let page = crate::states::page("system-search-symbolic", cera_core::calendar_window::SEARCH_NONE, Some(&note));
         return leave_on_escape(page.upcast());
     }
     let days: Vec<Date> = finds.iter().map(|item| views::first_day(&item.occurrence.occurrence.when, &zone)).collect();
@@ -331,10 +331,10 @@ fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
     };
     let Days { upcoming, earlier, left_out } = laid;
     section(None, &upcoming, &column);
-    section(Some("Earlier"), &earlier, &column);
+    section(Some(cera_core::calendar_window::SEARCH_EARLIER), &earlier, &column);
     if left_out > 0 {
-        let more = if left_out == 1 { "1 more event is not shown.".to_owned() } else { format!("{left_out} more events are not shown.") };
-        column.append(&gtk::Label::builder().label(format!("{more} Add a word to narrow the search.")).xalign(0.0).margin_top(12).css_classes(["caption", "dimmed"]).build());
+        let more = cera_core::calendar_window::search_more(left_out);
+        column.append(&gtk::Label::builder().label(more).xalign(0.0).margin_top(12).css_classes(["caption", "dimmed"]).build());
     }
     column.append(&gtk::Label::builder().label(note).xalign(0.0).wrap(true).margin_top(12).css_classes(["caption", "dimmed"]).build());
     let clamp = adw::Clamp::builder().maximum_size(720).child(&column).build();
@@ -344,32 +344,13 @@ fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
 
 /// "Today", "Tomorrow" or the day with its weekday, its year only when it is not this one.
 fn day_name(date: Date, today: Date) -> String {
-    if date == today {
-        "Today".to_owned()
-    } else if Some(date) == today.tomorrow().ok() {
-        "Tomorrow".to_owned()
-    } else if date.year() == today.year() {
-        date.strftime("%A %-d %B").to_string()
-    } else {
-        date.strftime("%A %-d %B %Y").to_string()
-    }
+    cera_core::calendar_window::search_day_name(date, today)
 }
 
 /// What was searched, and what was not (DESIGN.md, Search): every event once the shown calendars are whole, else how
 /// far the fill has come, else the weeks already looked at; Proton cannot search events on its server.
 fn scope_note(loaded: &Loaded) -> String {
-    const PROTON: &str = "Proton cannot search calendar events on its server, as they are encrypted.";
-    if let Some(says) = loaded.filled.says() {
-        return format!("{says} {PROTON}");
-    }
-    match &loaded.span {
-        Some((from, to)) => {
-            let (from, to) = (from.strftime("%B %Y").to_string(), to.strftime("%B %Y").to_string());
-            let weeks = if from == to { from } else { format!("{from} to {to}") };
-            format!("Searching the weeks already loaded, {weeks}, while every event is brought onto this computer. {PROTON}")
-        }
-        None => format!("No weeks are loaded yet, and every event is being brought onto this computer. {PROTON}"),
-    }
+    cera_core::calendar_window::search_scope(&loaded.filled, loaded.span.as_ref().map(|(from, to)| (from, to)))
 }
 
 /// Escape in the list or the page gives the grid back, as it does in the field.

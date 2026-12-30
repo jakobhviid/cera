@@ -996,3 +996,147 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
     assert!(fake.requests("POST", "/mail/v4/messages").await.is_empty(), "nothing saved");
     process.quit();
 }
+
+/// A fake Proton whose account has two calendars of its own, shown, and in the first an event on Monday 28 December
+/// 2026, 10 to 11 in Copenhagen, which Proton lists for every range asked; signed in once and kept, as [`kept`].
+pub(crate) async fn kept_calendars() -> FakeProton {
+    use crate::calendar::{CALENDAR, fields, kept, sent};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let fake = crate::calendar::calendar().await;
+    crate::guard::two_calendars_listed(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    let created = sent(&fake, 0).await;
+    let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Events": [event], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    fake
+}
+
+/// The Calendar app's views over the wire: the sidebar's calendars under the account, the week holding the event laid
+/// out on its day, and a calendar hidden and shown again from the sidebar's check, kept on this computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
+    use cera_wire::calendar::{CalendarView, PeriodRow};
+    let fake = kept_calendars().await;
+    let process = process(&fake).await;
+    let (calendar, _events) = app(&process, App::Calendar).await;
+
+    let listed = |rows: &Rows, shown: bool| matches!(rows, Rows::CalendarSidebar(rows)
+        if rows.iter().filter(|row| row.kind == "calendar").count() == 2
+            && rows.iter().any(|row| row.calendar.as_deref() == Some(&format!("{TEST_USER_ID}/cal1")) && row.shown == shown));
+    let mut sidebar = calendar.open(View::CalendarSidebar).await.expect("open");
+    let rows = until(&mut sidebar, |rows| listed(rows, true)).await;
+    let Rows::CalendarSidebar(rows) = rows else { panic!("not the sidebar") };
+    let names: Vec<(&str, &str)> = rows.iter().map(|row| (row.kind.as_str(), row.name.as_str())).collect();
+    assert!(names.contains(&("calendar", "cal1")) && names.contains(&("calendar", "cal2")), "{names:?}");
+    let cal1 = rows.iter().find(|row| row.name == "cal1").expect("cal1");
+    assert!(cal1.spoken.starts_with("cal1, shown"), "{}", cal1.spoken);
+    assert!(cal1.menu.iter().any(|act| act.act == "calendar-only" && act.served), "Show Only This Calendar served: {:?}", cal1.menu);
+
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, rows: 3 };
+    let event = |rows: &Rows| -> Option<PeriodRow> {
+        let Rows::CalendarPeriod(rows) = rows else { return None };
+        rows.iter().find(|row| row.kind == "event" && row.title == "Lab review").cloned()
+    };
+    let mut period = calendar.open(week).await.expect("open");
+    let rows = until(&mut period, |rows| event(rows).is_some()).await;
+    let Rows::CalendarPeriod(all) = &rows else { panic!("not the period") };
+    let head = all.iter().find(|row| row.kind == "head").expect("the head");
+    assert!(head.title.contains("December 2026"), "{}", head.title);
+    assert_eq!(all.iter().filter(|row| row.kind == "day").count(), 7, "a week of days");
+    let lab = event(&rows).expect("the event");
+    assert_eq!((lab.area.as_str(), lab.date.as_deref()), ("grid", Some("2026-12-28")));
+    assert!(lab.end > lab.start && lab.end - lab.start == 60, "an hour: {} to {}", lab.start, lab.end);
+    assert!(lab.spoken.contains("Lab review"), "{}", lab.spoken);
+
+    let hide = |name: &str| Command { name: name.into(), rows: vec![format!("{TEST_USER_ID}/cal1")], ..Command::default() };
+    let (_, outcome) = calendar.command(hide("calendar-hide")).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    until(&mut sidebar, |rows| listed(rows, false)).await;
+    until(&mut period, |rows| event(rows).is_none() && matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head"))).await;
+
+    let (_, outcome) = calendar.command(hide("calendar-show")).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    until(&mut sidebar, |rows| listed(rows, true)).await;
+    until(&mut period, |rows| event(rows).is_some()).await;
+
+    // Search Events: the store's events matched by title, under their day; nothing found says so.
+    let mut found = calendar.open(View::CalendarSearch { find: "lab rev".into() }).await.expect("open");
+    let rows = until(&mut found, |rows| matches!(rows, Rows::CalendarSearch(rows) if rows.iter().any(|row| row.kind == "event"))).await;
+    let Rows::CalendarSearch(rows) = rows else { panic!("not the search") };
+    let lab = rows.iter().find(|row| row.kind == "event").expect("the find");
+    assert_eq!((lab.title.as_str(), lab.date.as_deref()), ("Lab review", Some("2026-12-28")));
+    assert!(lab.detail.as_deref().is_some_and(|line| line.ends_with("· cal1")), "{:?}", lab.detail);
+    assert!(rows.iter().any(|row| row.kind == "day") && rows.last().is_some_and(|row| row.kind == "scope"), "{rows:?}");
+    let mut none = calendar.open(View::CalendarSearch { find: "zzz".into() }).await.expect("open");
+    let rows = until(&mut none, |rows| matches!(rows, Rows::CalendarSearch(rows) if rows.iter().all(|row| row.title != cera_core::calendar_window::SEARCH_READING))).await;
+    let Rows::CalendarSearch(rows) = rows else { panic!("not the search") };
+    assert_eq!(rows[0].title, cera_core::calendar_window::SEARCH_NONE);
+    process.quit();
+}
+
+/// Go To over the Calendar window (rule 10, DESIGN.md "What Go To is for, and its rules": from what is on the screen,
+/// can the person tell exactly what Enter will do, without remembering anything done earlier in the list?): each
+/// calendar's way that applies said ("Hide cal1"), the window's own commands as it stands, a date typed shown as the
+/// day Enter shows and where, and Search Events for the words last; only what the Mac does, nothing dimmed.
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_over_the_calendar_window_hides_a_calendar_shows_a_date_and_searches_events() {
+    use cera_wire::calendar::CalendarView;
+    use cera_wire::messages::{CalendarFacts, GoTo, GoToAnswer, GoToThen};
+    let fake = kept_calendars().await;
+    let process = process(&fake).await;
+    let (calendar, _events) = app(&process, App::Calendar).await;
+    let mut sidebar = calendar.open(View::CalendarSidebar).await.expect("open");
+    until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
+    let facts = CalendarFacts { view: CalendarView::Week, date: "2026-12-28".into(), sidebar: true, day_first: true };
+    let go = async |go: GoTo| tokio::time::timeout(WAIT, calendar.go_to(go)).await.expect("in time").expect("answered");
+    let open = |text: &str| GoTo::OpenCalendar { text: text.into(), facts: facts.clone(), dates: false };
+    let titled = |answer: &GoToAnswer| -> Vec<(String, Option<String>)> {
+        let GoToAnswer::Listed { rows, .. } = answer else { panic!("not a list: {answer:?}") };
+        assert!(rows.iter().all(|row| !row.held), "nothing dimmed: {rows:?}");
+        rows.iter().map(|row| (row.title.clone(), row.detail.clone())).collect()
+    };
+
+    let rows = titled(&go(open("hide")).await);
+    assert!(rows.iter().any(|(title, _)| title == "Hide cal1"), "{rows:?}");
+    assert!(!rows.iter().any(|(title, _)| title.starts_with("Calendar Settings")), "its sheet waits: {rows:?}");
+    let rows = titled(&go(open("month")).await);
+    assert!(rows.iter().any(|(title, _)| title == "Month View"), "{rows:?}");
+    assert!(!titled(&go(open("new event")).await).iter().any(|(title, _)| title.starts_with("New Event")), "making events waits for 10E");
+
+    // Enter on Hide cal1: done in the core, the sidebar's check follows.
+    let rows = titled(&go(open("hide cal1")).await);
+    assert_eq!(rows[0].0, "Hide cal1");
+    let done = go(GoTo::Enter { text: "hide cal1".into(), shown_for: "hide cal1".into(), at: 0 }).await;
+    assert_eq!(done, GoToAnswer::Done { then: None });
+    until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.name == "cal1" && !row.shown))).await;
+
+    // A date typed: the row says the day and where it shows it; Enter shows it.
+    let rows = titled(&go(open("5 march 2027")).await);
+    assert_eq!(rows[0], ("Show Friday 5 March 2027".to_owned(), Some("Week, in this window".to_owned())), "{rows:?}");
+    let done = go(GoTo::Enter { text: "5 march 2027".into(), shown_for: "5 march 2027".into(), at: 0 }).await;
+    assert_eq!(done, GoToAnswer::Done { then: Some(GoToThen::Act { act: "show-date".into(), value: "2027-03-05".into(), said: None }) });
+
+    // The words: Search Events for them, the last row.
+    let rows = titled(&go(open("lab")).await);
+    assert_eq!(rows.last().map(|(title, _)| title.as_str()), Some("Search Events for “lab”"), "{rows:?}");
+    let last = u32::try_from(rows.len() - 1).expect("a few rows");
+    let done = go(GoTo::Enter { text: "lab".into(), shown_for: "lab".into(), at: last }).await;
+    assert_eq!(done, GoToAnswer::Done { then: Some(GoToThen::Act { act: "search-events".into(), value: "lab".into(), said: None }) });
+
+    // Go To's date mode: the one row is the date.
+    let dates = go(GoTo::OpenCalendar { text: "week 12 2027".into(), facts: facts.clone(), dates: true }).await;
+    let rows = titled(&dates);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].0.starts_with("Show Week 12"), "{rows:?}");
+    process.quit();
+}

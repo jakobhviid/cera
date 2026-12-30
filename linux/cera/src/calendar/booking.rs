@@ -62,11 +62,6 @@ pub(super) fn mark(item: &Item, size: Option<i32>) -> Option<gtk::Image> {
     Some(image)
 }
 
-/// What a screen reader adds for the mark.
-pub(super) fn spoken(item: &Item) -> Option<&'static str> {
-    item.occurrence.booked.as_ref().map(|_| "booked through your booking page")
-}
-
 /// The card's line for an event booked through a page.
 pub(super) fn card_line(item: &Item) -> Option<super::line::Line> {
     let uid = item.occurrence.booked.as_ref()?;

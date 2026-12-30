@@ -1,0 +1,791 @@
+//! The Calendar app's views (DESIGN.md, "The Calendar window"; docs/design/mac.md, 3.3; 10D): the sidebar's calendars
+//! and a period laid out, as GNOME's window reads and draws them (`crate::calendar_window`). Every open account's
+//! calendars are listed once for every app (`OpenAccount::calendars`, the list Proton gives kept a few minutes, and the
+//! person's calendar settings, as GNOME's window lists them as it opens), and listed again when Proton says one is
+//! gone. A period's days are read once for every app with the same days open (`OpenAccount::period_read`, the store,
+//! and Proton for what the store lacks of them), again a moment after the store rings (`calendar_window::ring_wait`),
+//! and a step that comes quickly after another waits before asking Proton (`calendar::Steps`), so a run of steps asks
+//! only for the days stopped on. Which calendars show is kept on this computer (`calendar::shown`), or with Show and
+//! Hide Calendars on Every Device written to Proton, as GNOME's window keeps it.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use cera_calendar::view::{self, DateNames, Period, View};
+use cera_wire::calendar::CalendarView;
+use cera_wire::frame::Frame;
+use cera_wire::messages::{Command, Outcome, ViewId};
+use cera_wire::views::{Rows, ViewChanges};
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
+use tokio::sync::{mpsc, watch};
+
+use super::Served;
+use super::views::{Shared, feed, shared};
+use crate::calendar::shown::{self, Shown};
+use crate::calendar::{CalendarInfo, CalendarSettings, Steps, out_of_reach};
+use crate::calendar_window::{self as window, Item, Listed, Look};
+use crate::core::OpenAccount;
+use crate::mail::MailError;
+use crate::preferences::Preferences;
+use crate::states::{Notice, Window};
+
+/// How often a period held offline looks whether its accounts are back, asking Proton nothing.
+const BACK_ONLINE_EVERY: Duration = Duration::from_secs(5);
+
+/// How often a period's rows are made again with nothing read: an event that ends is drawn quieter the minute it does.
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// One open account's calendars as the windows list them.
+#[derive(Clone)]
+pub(super) struct Account {
+    user_id: String,
+    label: String,
+    open: Arc<OpenAccount>,
+    calendars: Result<Vec<CalendarInfo>, String>,
+    settings: Option<CalendarSettings>,
+    week_start: Option<Weekday>,
+}
+
+/// Every open account's calendars, and which show.
+#[derive(Clone, Default)]
+pub(super) struct Lists {
+    /// None until the accounts are first listed.
+    accounts: Option<Vec<Account>>,
+    shown: Shown,
+    /// Show and Hide Calendars on Every Device.
+    everywhere: bool,
+}
+
+impl Lists {
+    fn accounts(&self) -> &[Account] {
+        self.accounts.as_deref().unwrap_or_default()
+    }
+
+    fn shows(&self, user_id: &str, calendar: &CalendarInfo) -> bool {
+        self.shown.shows(user_id, calendar, self.everywhere)
+    }
+
+    /// Every calendar of every account, with its account's user ID.
+    fn all(&self) -> Vec<(String, CalendarInfo)> {
+        self.accounts()
+            .iter()
+            .flat_map(|account| account.calendars.iter().flatten().map(|calendar| (account.user_id.clone(), calendar.clone())))
+            .collect()
+    }
+
+    fn hidden(&self) -> usize {
+        self.all().iter().filter(|(user, calendar)| !self.shows(user, calendar)).count()
+    }
+
+    /// The day weeks start on: the first account's Proton setting, else Monday (the platform's locale is not read
+    /// yet on the Mac).
+    fn week_start(&self) -> Weekday {
+        self.accounts().iter().find_map(|account| account.week_start).unwrap_or(Weekday::Monday)
+    }
+
+    fn week_numbers(&self) -> bool {
+        self.accounts().iter().any(|account| account.settings.as_ref().is_some_and(|settings| settings.week_numbers))
+    }
+
+    /// The first account (by ID, so it does not change from one look to the next) that shows a secondary zone.
+    fn secondary(&self) -> Option<(String, TimeZone)> {
+        self.accounts()
+            .iter()
+            .filter_map(|account| account.settings.as_ref().map(|settings| (&account.user_id, settings)))
+            .filter(|(_, settings)| settings.secondary_zone_shown)
+            .min_by_key(|(user, _)| user.as_str())
+            .and_then(|(_, settings)| settings.secondary_zone.clone())
+            .and_then(|name| TimeZone::get(&name).ok().map(|zone| (name, zone)))
+    }
+}
+
+/// A period's days as read: the occurrences of the shown calendars, and why some calendar showed only what this
+/// computer has.
+#[derive(Clone, Default)]
+pub(super) struct Reading {
+    items: Vec<Item>,
+    /// Proton out of reach: offline (`true`) or stopped by the guard.
+    held: Option<bool>,
+    /// Nothing read yet.
+    loading: bool,
+    /// What the rows are made from beside the events, as the lists said when the days were read.
+    week_numbers: bool,
+    secondary: Option<(String, TimeZone)>,
+    hidden: usize,
+    /// Counts the minutes, so the rows are made again as an event ends.
+    minute: u64,
+}
+
+/// A period's reading, shared by every view of the same days while one is open.
+type SharedReading = Weak<Shared<Arc<Reading>>>;
+
+/// Which calendars a change leaves shown.
+type Wanted<'a> = Box<dyn Fn(&str, &CalendarInfo) -> bool + Send + 'a>;
+
+/// The Calendar's shared readings in the core process.
+#[derive(Default)]
+pub(super) struct Calendars {
+    lists: Mutex<Weak<Shared<Arc<Lists>>>>,
+    readings: Mutex<HashMap<(Date, Date), SharedReading>>,
+    /// Which calendars show, as kept on this computer: loaded once, then changed here.
+    shown: std::sync::OnceLock<watch::Sender<Shown>>,
+    /// Calendars shown or hidden at Proton through the wire, until the list Proton gives says so too.
+    at_proton: Mutex<HashMap<(String, String), bool>>,
+    /// A window's steps from period to period, for the settle before a read asks Proton.
+    steps: Steps,
+    /// What the store holds of the shown calendars, for Search, while a search is open.
+    loaded: Mutex<Weak<Shared<Arc<Loaded>>>>,
+}
+
+impl Calendars {
+    fn shown(&self, data: Option<&std::path::Path>) -> &watch::Sender<Shown> {
+        self.shown.get_or_init(|| watch::channel(data.map(|data| Shown::load(&data.join(shown::FILE))).unwrap_or_default()).0)
+    }
+
+    fn lists(&self, inner: &Arc<super::Inner>) -> Arc<Shared<Arc<Lists>>> {
+        let accounts = inner.accounts.subscribe();
+        let shown = self.shown(inner.serving.data.as_deref()).subscribe();
+        let weak = Arc::downgrade(inner);
+        shared(&self.lists, Arc::new(Lists::default()), move |sender| tokio::spawn(keep_lists(weak, accounts, shown, sender)))
+    }
+
+    fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date)) -> Arc<Shared<Arc<Reading>>> {
+        let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
+        readings.retain(|_, reading| reading.strong_count() > 0);
+        if let Some(open) = readings.get(&days).and_then(Weak::upgrade) {
+            return open;
+        }
+        let settle = self.steps.settle();
+        let lists_now = lists.current.clone();
+        let kept = Mutex::new(Weak::new());
+        let first = Arc::new(Reading { loading: true, ..Reading::default() });
+        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, sender)));
+        readings.insert(days, Arc::downgrade(&open));
+        open
+    }
+}
+
+/// Lists every open account's calendars, again when an account comes or goes and when Proton says a calendar is gone;
+/// when only which show changes, the lists stand and ask nothing.
+async fn keep_lists(
+    inner: Weak<super::Inner>,
+    mut accounts: watch::Receiver<Arc<Vec<Served>>>,
+    mut shown: watch::Receiver<Shown>,
+    sender: watch::Sender<Arc<Lists>>,
+) {
+    let mut listed: Vec<Account> = Vec::new();
+    let mut gone: Vec<watch::Receiver<u64>> = Vec::new();
+    let mut relist = true;
+    loop {
+        if relist {
+            let served = Arc::clone(&accounts.borrow_and_update());
+            listed.clear();
+            gone.clear();
+            for served in served.iter() {
+                let Some(account) = &served.open else { continue };
+                let calendars = account.calendars().await.map_err(|error| error.to_string());
+                let settings = account.calendar_settings().await.ok();
+                let week_start = account.week_start().await;
+                gone.push(account.watch_calendar_list());
+                listed.push(Account { user_id: served.account.user_id.clone(), label: served.label.clone(), open: Arc::clone(account), calendars, settings, week_start });
+            }
+        }
+        let Some(strong) = inner.upgrade() else { return };
+        let at_proton = strong.calendars.at_proton.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        drop(strong);
+        let mut accounts_now = listed.clone();
+        for account in &mut accounts_now {
+            if let Ok(calendars) = &mut account.calendars {
+                for calendar in calendars.iter_mut() {
+                    if let Some(shown) = at_proton.get(&(account.user_id.clone(), calendar.id.clone())) {
+                        calendar.shown_at_proton = *shown;
+                    }
+                }
+            }
+        }
+        let everywhere = everywhere(&inner);
+        sender.send_replace(Arc::new(Lists { accounts: Some(accounts_now), shown: shown.borrow_and_update().clone(), everywhere }));
+        let gone_at_proton = async {
+            if gone.is_empty() {
+                return std::future::pending::<()>().await;
+            }
+            let waits = gone.iter_mut().map(|watch| Box::pin(async move { watch.changed().await.is_ok() }));
+            let (alive, _, _) = futures::future::select_all(waits).await;
+            if !alive {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            changed = accounts.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                relist = true;
+            }
+            () = gone_at_proton => relist = true,
+            changed = shown.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                relist = false;
+            }
+        }
+    }
+}
+
+/// Show and Hide Calendars on Every Device, as Cera's settings say now.
+fn everywhere(inner: &Weak<super::Inner>) -> bool {
+    inner.upgrade().and_then(|inner| inner.serving.data.clone()).is_some_and(|data| Preferences::load(&data.join(crate::preferences::FILE)).calendars_on_every_device)
+}
+
+/// The person's zone: the system's.
+fn zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// Reads the days `days` of the shown calendars once the accounts are listed (after `settle`, a quick step's wait),
+/// then again a moment after an account's store rings, when the lists change, once an account held offline is back,
+/// and makes its rows again each minute.
+async fn keep_reading(mut lists: watch::Receiver<Arc<Lists>>, days: (Date, Date), settle: Duration, sender: watch::Sender<Arc<Reading>>) {
+    // The accounts listed first: their calendars are what is read.
+    while lists.borrow_and_update().accounts.is_none() {
+        if lists.changed().await.is_err() {
+            return;
+        }
+    }
+    if !settle.is_zero() {
+        tokio::time::sleep(settle).await;
+    }
+    let (rang, mut rings) = mpsc::unbounded_channel::<()>();
+    let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
+    let mut watched: Vec<String> = Vec::new();
+    let mut minute = tokio::time::interval_at(tokio::time::Instant::now() + MINUTE, MINUTE);
+    let mut back_online = tokio::time::interval(BACK_ONLINE_EVERY);
+    back_online.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut read_now = true;
+    loop {
+        if read_now {
+            let now = Arc::clone(&lists.borrow_and_update());
+            // The stores of the accounts listed rung, each watched once.
+            rewatch(&now, &rang, &mut watched, &mut watching);
+            let read = read_days(&now, days).await;
+            let mut reading = read;
+            reading.minute = sender.borrow().minute;
+            sender.send_replace(Arc::new(reading));
+            read_now = false;
+        }
+        tokio::select! {
+            changed = lists.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                read_now = true;
+            }
+            Some(()) = rings.recv() => {
+                quiet(&mut rings).await;
+                read_now = true;
+            }
+            _ = minute.tick() => {
+                sender.send_modify(|reading| Arc::make_mut(reading).minute += 1);
+            }
+            _ = back_online.tick() => {
+                // Offline, the days are read again once every account is back, asking nothing meanwhile.
+                if sender.borrow().held == Some(true) && lists.borrow().accounts().iter().all(|account| !account.open.offline()) {
+                    read_now = true;
+                }
+            }
+        }
+    }
+    for task in watching {
+        task.abort();
+    }
+}
+
+/// Watches the store of each account `lists` has, each once, sending on `rang` as it rings; the accounts watched before
+/// (`watched`) left when they change.
+fn rewatch(lists: &Lists, rang: &mpsc::UnboundedSender<()>, watched: &mut Vec<String>, watching: &mut Vec<tokio::task::AbortHandle>) {
+    let users: Vec<String> = lists.accounts().iter().map(|account| account.user_id.clone()).collect();
+    if users == *watched {
+        return;
+    }
+    for task in watching.drain(..) {
+        task.abort();
+    }
+    for account in lists.accounts() {
+        let (open, rang) = (Arc::clone(&account.open), rang.clone());
+        watching.push(
+            tokio::spawn(async move {
+                let Ok(watch) = open.watch_calendar_store().await else { return };
+                while watch.next().await.is_ok() {
+                    if rang.send(()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .abort_handle(),
+        );
+    }
+    *watched = users;
+}
+
+/// Waits out a burst of rings, the first just come: until it has been quiet a moment, or at most a while after it
+/// began (`calendar_window::ring_wait`), so the burst is read once.
+async fn quiet(rings: &mut mpsc::UnboundedReceiver<()>) {
+    let first = Instant::now();
+    loop {
+        let wait = window::ring_wait(first.elapsed());
+        if wait.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(wait, rings.recv()).await {
+            Ok(Some(())) => {}
+            _ => return,
+        }
+    }
+}
+
+/// The shown calendars' occurrences in `days`, every account read at once.
+async fn read_days(lists: &Lists, days: (Date, Date)) -> Reading {
+    let zone = zone();
+    let several = lists.accounts().len() > 1;
+    let (Ok(from), Ok(to)) = (days.0.to_zoned(zone.clone()), days.1.tomorrow().unwrap_or(days.1).to_zoned(zone.clone())) else {
+        return Reading::default();
+    };
+    let reads: Vec<_> = lists
+        .accounts()
+        .iter()
+        .filter_map(|account| {
+            let visible: Vec<CalendarInfo> = account.calendars.iter().flatten().filter(|calendar| lists.shows(&account.user_id, calendar)).cloned().collect();
+            if visible.is_empty() {
+                return None;
+            }
+            let (open, from, to, read_visible) = (Arc::clone(&account.open), from.clone(), to.clone(), visible.clone());
+            Some((account, visible, tokio::spawn(async move { open.period_read(&read_visible, &from, &to).await })))
+        })
+        .collect();
+    let mut items = Vec::new();
+    let mut held: Option<bool> = None;
+    for (account, visible, read) in reads {
+        match read.await.unwrap_or_else(|error| Err(MailError::Sdk(error.to_string()))) {
+            Ok(read) => {
+                if let Some(why) = &read.held_only {
+                    account.open.note(why);
+                    let offline = matches!(why, MailError::Proton(crate::problem::Problem::Offline)) || account.open.offline();
+                    held = Some(held.unwrap_or(false) || offline);
+                }
+                for occurrence in read.occurrences {
+                    let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
+                    items.push(Item { user_id: account.user_id.clone(), calendar, whose: several.then(|| account.label.clone()), occurrence });
+                }
+            }
+            Err(error) => {
+                if out_of_reach(&error) {
+                    held = Some(held.unwrap_or(false) || account.open.offline());
+                }
+                account.open.note(&error);
+                tracing::warn!(account = %account.user_id, %error, "a period's calendars could not be read");
+            }
+        }
+    }
+    Reading {
+        items,
+        held,
+        loading: false,
+        week_numbers: lists.week_numbers(),
+        secondary: lists.secondary(),
+        hidden: lists.hidden(),
+        minute: 0,
+    }
+}
+
+fn view_of(view: CalendarView) -> View {
+    match view {
+        CalendarView::Day => View::Day,
+        CalendarView::Week => View::Week,
+        CalendarView::Month => View::Month,
+        CalendarView::Year => View::Year,
+    }
+}
+
+/// The period `view` shows holding `date`, and the mini month at `mini`, for weeks starting on `week_start`.
+fn periods(view: CalendarView, date: Date, mini: Date, week_start: Weekday, week_days: i64) -> (Period, Period) {
+    (Period::new(view_of(view), date, week_start, week_days), view::mini_month(mini, week_start))
+}
+
+/// The sidebar's rows, from the lists.
+pub(super) async fn sidebar(inner: Arc<super::Inner>, view: ViewId, out: mpsc::Sender<Frame>) {
+    let open = inner.calendars.lists(&inner);
+    let current = open.current.clone();
+    feed(
+        view,
+        current,
+        |lists| lists.accounts.as_ref().map(|_| window::sidebar_rows(&listed(lists), &|user, calendar| lists.shows(user, calendar))),
+        Rows::CalendarSidebar,
+        ViewChanges::CalendarSidebar,
+        out,
+    )
+    .await;
+    drop(open);
+}
+
+fn listed(lists: &Lists) -> Vec<Listed> {
+    lists.accounts().iter().map(|account| Listed { user_id: account.user_id.clone(), label: account.label.clone(), calendars: account.calendars.clone() }).collect()
+}
+
+/// What a period view asks: its view, day, mini month, the app's hour height and Month's lines.
+pub(super) struct Asked {
+    pub(super) view: CalendarView,
+    pub(super) date: String,
+    pub(super) mini: String,
+    pub(super) hour: u32,
+    pub(super) rows: u32,
+}
+
+/// A period's rows: the days read once the accounts are listed, laid out as GNOME's grid.
+pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked, out: mpsc::Sender<Frame>) {
+    let zone = zone();
+    let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+    let date = asked.date.parse::<Date>().unwrap_or(today);
+    let mini = asked.mini.parse::<Date>().unwrap_or(date);
+    let lists = inner.calendars.lists(&inner);
+    let mut current = lists.current.clone();
+    while current.borrow_and_update().accounts.is_none() {
+        if current.changed().await.is_err() {
+            return;
+        }
+    }
+    let data = inner.serving.data.clone();
+    let preferences = data.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
+    let week_start = current.borrow().week_start();
+    let (period, mini_period) = periods(asked.view, date, mini, week_start, i64::from(preferences.days_per_week));
+    let days = (period.first.min(mini_period.first), period.last().max(mini_period.last()));
+    let reading = inner.calendars.reading(&lists, days);
+    let clock = inner.serving.clock.clone();
+    let names = DateNames::default();
+    let hour = f64::from(asked.hour);
+    let month_rows = usize::try_from(asked.rows).unwrap_or(3).max(1);
+    let show_declined = preferences.show_declined;
+    let day_hours = (preferences.day_starts, preferences.day_ends);
+    feed(
+        view,
+        reading.current.clone(),
+        move |reading| {
+            let zone = zone.clone();
+            let now = jiff::Timestamp::now().to_zoned(zone.clone());
+            let today = now.date();
+            let clock_of = |time: jiff::civil::Time| today.to_datetime(time).to_zoned(zone.clone()).map(|at| clock(&at)).unwrap_or_default();
+            let held = reading.held.map(|offline| (if offline { Notice::Offline } else { Notice::Stopped }).words(Window::Calendar, &|_| String::new()));
+            let items: Vec<Item> = reading.items.iter().filter(|item| show_declined || !window::declined(&item.occurrence)).cloned().collect();
+            let look = Look {
+                period,
+                mini: mini_period,
+                today,
+                now: view::minutes_of(now.datetime()),
+                zone: &zone,
+                clock: &clock_of,
+                names: &names,
+                week_numbers: reading.week_numbers,
+                secondary: reading.secondary.clone(),
+                least: crate::calendar_zoom::least_minutes(hour),
+                month_rows,
+                held,
+                hidden: reading.hidden,
+                loading: reading.loading,
+                day_hours,
+            };
+            Some(window::period_rows(&look, &items))
+        },
+        Rows::CalendarPeriod,
+        ViewChanges::CalendarPeriod,
+        out,
+    )
+    .await;
+    drop((reading, lists));
+}
+
+// ---- search ----
+
+/// What the store holds of the shown calendars, for Search Events: every account's, in time order.
+#[derive(Default)]
+pub(super) struct Loaded {
+    /// None until the store is first read.
+    read: Option<Read>,
+}
+
+struct Read {
+    items: Vec<Item>,
+    filled: crate::calendar::Filled,
+    span: Option<(jiff::Zoned, jiff::Zoned)>,
+}
+
+impl Calendars {
+    fn loaded(&self, lists: &Arc<Shared<Arc<Lists>>>) -> Arc<Shared<Arc<Loaded>>> {
+        let lists_now = lists.current.clone();
+        shared(&self.loaded, Arc::new(Loaded::default()), move |sender| tokio::spawn(keep_loaded(lists_now, sender)))
+    }
+}
+
+/// Reads what the store holds of the shown calendars once the accounts are listed, and again a moment after a store
+/// rings or when the lists change. The store alone: nothing is asked of Proton.
+async fn keep_loaded(mut lists: watch::Receiver<Arc<Lists>>, sender: watch::Sender<Arc<Loaded>>) {
+    while lists.borrow_and_update().accounts.is_none() {
+        if lists.changed().await.is_err() {
+            return;
+        }
+    }
+    let (rang, mut rings) = mpsc::unbounded_channel::<()>();
+    let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
+    let mut watched: Vec<String> = Vec::new();
+    loop {
+        let now = Arc::clone(&lists.borrow_and_update());
+        rewatch(&now, &rang, &mut watched, &mut watching);
+        sender.send_replace(Arc::new(Loaded { read: Some(read_loaded(&now).await) }));
+        tokio::select! {
+            changed = lists.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            Some(()) = rings.recv() => quiet(&mut rings).await,
+        }
+    }
+    for task in watching {
+        task.abort();
+    }
+}
+
+async fn read_loaded(lists: &Lists) -> Read {
+    let zone = zone();
+    let several = lists.accounts().len() > 1;
+    let mut read = Read { items: Vec::new(), filled: crate::calendar::Filled { whole: true, ..crate::calendar::Filled::default() }, span: None };
+    for account in lists.accounts() {
+        let visible: Vec<CalendarInfo> = account.calendars.iter().flatten().filter(|calendar| lists.shows(&account.user_id, calendar)).cloned().collect();
+        if visible.is_empty() {
+            continue;
+        }
+        let loaded = match account.open.loaded_occurrences(&visible, &zone).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                tracing::warn!(account = %account.user_id, %error, "the events could not be searched");
+                continue;
+            }
+        };
+        read.filled = read.filled.and(loaded.filled);
+        if let Some((from, to)) = loaded.span {
+            read.span = Some(match read.span.take() {
+                Some((first, last)) => (if from < first { from } else { first }, if to > last { to } else { last }),
+                None => (from, to),
+            });
+        }
+        for occurrence in loaded.occurrences {
+            let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
+            read.items.push(Item { user_id: account.user_id.clone(), calendar, whose: several.then(|| account.label.clone()), occurrence });
+        }
+    }
+    read.items.sort_by_key(|item| {
+        let laid = view::event_of(&item.occurrence.occurrence.when, &zone);
+        (laid.start, laid.end)
+    });
+    read
+}
+
+/// Search Events' rows for `find`, from the store.
+pub(super) async fn search(inner: Arc<super::Inner>, view: ViewId, find: String, out: mpsc::Sender<Frame>) {
+    let lists = inner.calendars.lists(&inner);
+    let loaded = inner.calendars.loaded(&lists);
+    let show_declined = inner.serving.data.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default().show_declined;
+    let clock = inner.serving.clock.clone();
+    feed(
+        view,
+        loaded.current.clone(),
+        move |loaded| {
+            let zone = zone();
+            let today = jiff::Timestamp::now().to_zoned(zone.clone()).date();
+            let clock_of = |time: jiff::civil::Time| today.to_datetime(time).to_zoned(zone.clone()).map(|at| clock(&at)).unwrap_or_default();
+            let Some(read) = &loaded.read else { return Some(window::search_rows(None, &find, today, &zone, &clock_of)) };
+            let items: Vec<Item> = read.items.iter().filter(|item| show_declined || !window::declined(&item.occurrence)).cloned().collect();
+            let searched = window::Searched { items: &items, filled: &read.filled, span: read.span.as_ref().map(|(from, to)| (from, to)) };
+            Some(window::search_rows(Some(&searched), &find, today, &zone, &clock_of))
+        },
+        Rows::CalendarSearch,
+        ViewChanges::CalendarSearch,
+        out,
+    )
+    .await;
+    drop((loaded, lists));
+}
+
+// ---- which calendars show ----
+
+/// The commands of the sidebar and Go To that show and hide calendars: `calendar-show`, `calendar-hide`,
+/// `calendar-only` (the calendar `<user>/<calendar>` in `rows`), `show-all-calendars`, `show-account-only` (the account
+/// in `account`).
+pub(super) const COMMANDS: &[&str] = &["calendar-show", "calendar-hide", "calendar-only", "show-all-calendars", "show-account-only"];
+
+/// Shows and hides calendars as `command` says: kept on this computer, or with Show and Hide Calendars on Every
+/// Device each change written to Proton (only those Proton shows otherwise), put back if Proton refuses it.
+pub(super) async fn command(inner: &Arc<super::Inner>, command: &Command) -> Outcome {
+    let open = inner.calendars.lists(inner);
+    let mut current = open.current.clone();
+    while current.borrow_and_update().accounts.is_none() {
+        if current.changed().await.is_err() {
+            return Outcome::Refused { words: "The calendars are not listed yet.".into() };
+        }
+    }
+    let lists = Arc::clone(&current.borrow());
+    let all = lists.all();
+    let named = command.rows.first().and_then(|key| key.split_once('/')).map(|(user, calendar)| (user.to_owned(), calendar.to_owned()));
+    let is = |user: &str, calendar: &CalendarInfo| named.as_ref().is_some_and(|(named_user, id)| named_user == user && *id == calendar.id);
+    let wanted: Wanted<'_> = match command.name.as_str() {
+        "calendar-show" | "calendar-hide" if named.is_some() => {
+            let show = command.name == "calendar-show";
+            let lists = Arc::clone(&lists);
+            Box::new(move |user, calendar| if is(user, calendar) { show } else { lists.shows(user, calendar) })
+        }
+        "calendar-only" if named.is_some() => Box::new(is),
+        "show-all-calendars" => Box::new(|_, _| true),
+        "show-account-only" if command.account.is_some() => {
+            let account = command.account.clone().unwrap_or_default();
+            Box::new(move |user, _| user == account)
+        }
+        _ => return Outcome::Refused { words: "That calendar is not listed.".into() },
+    };
+    if !lists.everywhere {
+        let sender = inner.calendars.shown(inner.serving.data.as_deref());
+        let mut shown = sender.borrow().clone();
+        for (user, calendar) in &all {
+            let now = wanted(user, calendar);
+            if now != shown.is_shown(user, calendar) {
+                shown.set(user, &calendar.id, now);
+            }
+        }
+        if let Some(data) = &inner.serving.data
+            && let Err(error) = shown.save(&data.join(shown::FILE))
+        {
+            tracing::warn!(%error, "Cera could not keep which calendars show");
+        }
+        sender.send_replace(shown);
+        return Outcome::Done { changed: Vec::new() };
+    }
+    let changes: Vec<(String, String, bool)> =
+        shown::proton_changes(&all, |user, calendar| wanted(user, calendar)).into_iter().map(|(user, calendar, shown)| (user.to_owned(), calendar.id.clone(), shown)).collect();
+    let mut refused = None;
+    for (user, calendar, show) in changes {
+        let Some(account) = lists.accounts().iter().find(|account| account.user_id == user) else { continue };
+        match account.open.set_calendar_shown(&calendar, show).await {
+            Ok(()) => {
+                inner.calendars.at_proton.lock().unwrap_or_else(PoisonError::into_inner).insert((user, calendar), show);
+            }
+            Err(error) => {
+                refused.get_or_insert(error.to_string());
+            }
+        }
+    }
+    // The lists again, with what Proton took: the shown watch rings them without asking Proton.
+    let sender = inner.calendars.shown(inner.serving.data.as_deref());
+    sender.send_modify(|_| {});
+    match refused {
+        Some(why) => Outcome::Refused { words: format!("Proton did not show or hide the calendar: {why}") },
+        None => Outcome::Done { changed: Vec::new() },
+    }
+}
+
+// ---- Go To over the Calendar window ----
+
+/// What Go To over the Calendar window reads the text typed with: the view and day shown, the week's start and length,
+/// and how the platform writes dates and times.
+pub(super) struct Dates {
+    view: View,
+    today: Date,
+    week_start: Weekday,
+    week_days: i64,
+    twelve_hour: bool,
+    day_first: bool,
+}
+
+impl Dates {
+    /// The date row for `text`, where it reads as a day or a week alone (`calendar_commands::date_row`).
+    pub(super) fn row(&self, text: &str) -> Option<crate::goto::Row> {
+        let now = jiff::Timestamp::now().to_zoned(zone());
+        let directory = cera_calendar::quick::Directory::default();
+        let settings = cera_calendar::quick::Settings {
+            now: &now,
+            week_start: self.week_start,
+            twelve_hour: self.twelve_hour,
+            day_first: self.day_first,
+            chosen: None,
+            directory: &directory,
+            dismissed: &[],
+        };
+        let typed = cera_calendar::quick::date_alone(text, &settings)?;
+        Some(crate::calendar_commands::date_row(typed, self.view, self.today, self.week_start, self.week_days))
+    }
+
+    /// The rows read from the text at Go To's top level, in the core's order (`calendar_commands::typed_rows`), those
+    /// the Mac does now: the date row and Search Events for “…”.
+    pub(super) fn typed(&self, text: &str) -> Vec<crate::goto::Row> {
+        let key = |name| crate::one_list::key_in(crate::one_list::Here::Calendar, name, crate::commands::Platform::Mac);
+        crate::calendar_commands::typed_rows(text, self.row(text), None, key("search-messages"), key("find-events"))
+            .into_iter()
+            .filter(|row| crate::mac_menus::calendar_go_to_serves(&row.id))
+            .collect()
+    }
+}
+
+/// What Go To over the Calendar window offers beside the one list: the calendars' rows (Hide Work, Show Only Work), the
+/// window's own commands as `facts` stand, and how the text typed reads as a date.
+pub(super) async fn go_to(inner: &Arc<super::Inner>, facts: &cera_wire::messages::CalendarFacts) -> (Vec<crate::goto::Row>, Vec<crate::goto::Row>, Dates) {
+    let open = inner.calendars.lists(inner);
+    let mut current = open.current.clone();
+    let lists = match tokio::time::timeout(Duration::from_secs(2), async {
+        while current.borrow_and_update().accounts.is_none() {
+            if current.changed().await.is_err() {
+                break;
+            }
+        }
+    })
+    .await
+    {
+        Ok(()) => Arc::clone(&current.borrow()),
+        Err(_) => Arc::new(Lists::default()),
+    };
+    let several = lists.accounts().len() > 1;
+    let all: Vec<(&Account, &CalendarInfo)> = lists.accounts().iter().flat_map(|account| account.calendars.iter().flatten().map(move |calendar| (account, calendar))).collect();
+    let alike = crate::goto::alike(all.iter().map(|(account, calendar)| (account.user_id.as_str(), calendar.name.as_str())));
+    let places: Vec<crate::goto::CalendarPlace> = all
+        .iter()
+        .zip(alike)
+        .map(|((account, calendar), alike)| crate::goto::CalendarPlace {
+            key: format!("{}/{}", account.user_id, calendar.id),
+            name: calendar.name.clone(),
+            whose: several.then(|| account.label.clone()),
+            shared_by: (alike && calendar.kind == crate::calendar::CalendarKind::Shared && !calendar.owner.is_empty()).then(|| calendar.owner.clone()),
+            shown: lists.shows(&account.user_id, calendar),
+        })
+        .collect();
+    let calendars = crate::goto::calendar_rows(&places).into_iter().filter(|row| crate::mac_menus::calendar_go_to_serves(&row.id)).collect();
+    let preferences = inner.serving.data.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
+    let week_start = lists.week_start();
+    let week_days = i64::from(preferences.days_per_week);
+    let today = jiff::Timestamp::now().to_zoned(zone()).date();
+    let date = facts.date.parse::<Date>().unwrap_or(today);
+    let view = view_of(facts.view);
+    let context = crate::calendar_commands::Context {
+        view,
+        today_shown: Period::new(view, date, week_start, week_days).contains(today),
+        sidebar: facts.sidebar,
+        hidden: lists.hidden(),
+        ..crate::calendar_commands::Context::default()
+    };
+    let commands = crate::calendar_commands::rows(crate::commands::Platform::Mac, &context)
+        .into_iter()
+        .filter(|row| crate::mac_menus::calendar_go_to_serves(&row.id))
+        .collect();
+    // The clock's words for three in the afternoon say whether it is a 12-hour clock.
+    let afternoon = jiff::civil::date(2026, 1, 1).at(15, 0, 0, 0).to_zoned(zone()).map(|at| (inner.serving.clock)(&at)).unwrap_or_default();
+    let dates = Dates { view, today, week_start, week_days, twelve_hour: !afternoon.contains("15"), day_first: facts.day_first };
+    drop(open);
+    (calendars, commands, dates)
+}

@@ -95,6 +95,24 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
     "names-last-first",
 ];
 
+/// The commands the Calendar app does from its menus and Go To with what its window shows (10D): the views, the steps
+/// between periods and Go to Date, the sidebar and its checks, and Search Events. Making and changing events wait for
+/// 10E; zoom and Refresh for their own steps.
+pub const CALENDAR_IN_THE_MENUS: &[&str] =
+    &["view-day", "view-week", "view-month", "view-year", "today", "next", "previous", "go-to-date", "sidebar", "show-all-calendars", "find-events"];
+
+/// Whether Go To over the Calendar window offers the row `id`: one of the commands the Calendar app does itself, the
+/// calendars' Show, Hide and Show Only (the core keeps which show), the date row and Search Events for “…”. Calendar
+/// Settings for a calendar waits for its sheet (10E).
+pub fn calendar_go_to_serves(id: &str) -> bool {
+    let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
+    match kind {
+        "cmd" => CALENDAR_IN_THE_MENUS.contains(&rest),
+        "calendar-show" | "calendar-hide" | "calendar-only" | "date" | "date-week" | "search-events" => true,
+        _ => go_to_serves(id),
+    }
+}
+
 /// Whether Go To over the Contacts window offers the row `id`: one of the commands the Contacts app does itself.
 pub fn contacts_go_to_serves(id: &str) -> bool {
     id.strip_prefix("cmd:").is_some_and(|name| CONTACTS_IN_THE_MENUS.contains(&name))
@@ -135,7 +153,9 @@ fn command_titled(table: Table, name: &str, title: Option<&str>) -> MenuItem {
         title: title.map_or(titled, str::to_owned),
         key,
         command: Some(name.to_owned()),
-        served: SERVED.contains(&name) || (table == Table::Contacts && CONTACTS_IN_THE_MENUS.contains(&name)),
+        served: SERVED.contains(&name)
+            || (table == Table::Contacts && CONTACTS_IN_THE_MENUS.contains(&name))
+            || (table == Table::Calendar && CALENDAR_IN_THE_MENUS.contains(&name)),
         ..MenuItem::default()
     }
 }
@@ -484,9 +504,13 @@ mod tests {
             let in_the_menus = item.command.as_deref().is_some_and(|command| CONTACTS_IN_THE_MENUS.contains(&command));
             assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
         }
-        // The Contacts app's own commands are not Calendar's: its sidebar command is Calendar's and waits for it.
-        let calendar_sidebar = items(App::Calendar).into_iter().find(|item| item.command.as_deref() == Some("sidebar")).expect("Calendar's sidebar");
-        assert!(!calendar_sidebar.served);
+        // Each app's own commands are its own: the Calendar's sidebar is served by the Calendar app, its New Event waits.
+        for item in items(App::Calendar) {
+            let in_the_menus = item.command.as_deref().is_some_and(|command| CALENDAR_IN_THE_MENUS.contains(&command));
+            assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
+        }
+        assert!(calendar_go_to_serves("calendar-hide:a/b") && calendar_go_to_serves("date:2027-03-05") && calendar_go_to_serves("cmd:view-week"));
+        assert!(!calendar_go_to_serves("calendar-settings:a/b") && !calendar_go_to_serves("cmd:new-event") && !calendar_go_to_serves("new:event"));
     }
 
     #[test]

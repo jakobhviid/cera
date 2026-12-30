@@ -4,7 +4,8 @@
 //!
 //! The views so far: the accounts and their standing, the sidebar's places with their counts, the pages an app shows
 //! in a window's place or its sign-in window, the app's menus, read from the core's command tables, the Settings
-//! window's rows, and a mailbox's rows (the Mail list).
+//! window's rows, a mailbox's rows (the Mail list), the Contacts window's, and the Calendar window's
+//! (`crate::calendar`).
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +48,19 @@ pub enum View {
     /// read in unless `whole` (Show Messages). Opening it asks Proton for the thread where the store lacks it, as
     /// GNOME's pane does; the bodies are asked for one by one ([`crate::messages::ReadingRequest::Body`]).
     Conversation { key: String, whole: bool },
+    /// The Calendar window's sidebar ([`crate::calendar::CalendarRow`]): each open account's calendars with their
+    /// checks, from the list the core keeps (asked of Proton as GNOME's window asks it, once in a few minutes).
+    CalendarSidebar,
+    /// A period of the Calendar window laid out ([`crate::calendar::PeriodRow`]): `view` holding `date` (`YYYY-MM-DD`),
+    /// the sidebar's mini month at `mini`'s month, an hour of the time grid `hour` points tall as the app draws
+    /// it (so its shortest tile counts as tall as it is drawn, `cera_core::calendar_zoom::least_minutes`), and Month's
+    /// weeks `rows` lines of bars where the app's cells have room for them. Its events are
+    /// read as GNOME's window reads them (the store, and Proton for what the store lacks of the days shown), once for
+    /// every app with the same days open, again a moment after the store rings.
+    CalendarPeriod { view: crate::calendar::CalendarView, date: String, mini: String, hour: u32, rows: u32 },
+    /// Search Events' finds for the line `find` ([`crate::calendar::PeriodRow`]: notes, sections, days and events),
+    /// from what the store holds of the shown calendars, as GNOME's search reads it: no request to Proton.
+    CalendarSearch { find: String },
 }
 
 /// Which name the contacts list sorts by (the View menu's Sort by First Name and Sort by Surname).
@@ -178,6 +192,9 @@ pub enum Rows {
     Card(Vec<CardRow>),
     Mailbox(Vec<MailRow>),
     Conversation(Vec<ReadingRow>),
+    CalendarSidebar(Vec<crate::calendar::CalendarRow>),
+    CalendarPeriod(Vec<crate::calendar::PeriodRow>),
+    CalendarSearch(Vec<crate::calendar::PeriodRow>),
 }
 
 /// A view's changes.
@@ -195,6 +212,9 @@ pub enum ViewChanges {
     Card(Changes<CardRow>),
     Mailbox(Changes<MailRow>),
     Conversation(Changes<ReadingRow>),
+    CalendarSidebar(Changes<crate::calendar::CalendarRow>),
+    CalendarPeriod(Changes<crate::calendar::PeriodRow>),
+    CalendarSearch(Changes<crate::calendar::PeriodRow>),
 }
 
 impl Rows {
@@ -213,6 +233,11 @@ impl Rows {
             // The rows do not say which place, find or card they are of: the app that opened the view knows.
             Self::Contacts(_) => View::Contacts { place: String::new(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast },
             Self::Card(_) => View::Card { key: String::new() },
+            Self::CalendarSidebar(_) => View::CalendarSidebar,
+            Self::CalendarSearch(_) => View::CalendarSearch { find: String::new() },
+            Self::CalendarPeriod(_) => {
+                View::CalendarPeriod { view: crate::calendar::CalendarView::Week, date: String::new(), mini: String::new(), hour: 0, rows: 0 }
+            }
         }
     }
 
@@ -230,6 +255,9 @@ impl Rows {
             (Self::Card(rows), ViewChanges::Card(changes)) => apply(rows, changes),
             (Self::Mailbox(rows), ViewChanges::Mailbox(changes)) => apply(rows, changes),
             (Self::Conversation(rows), ViewChanges::Conversation(changes)) => apply(rows, changes),
+            (Self::CalendarSidebar(rows), ViewChanges::CalendarSidebar(changes)) => apply(rows, changes),
+            (Self::CalendarPeriod(rows), ViewChanges::CalendarPeriod(changes)) => apply(rows, changes),
+            (Self::CalendarSearch(rows), ViewChanges::CalendarSearch(changes)) => apply(rows, changes),
             _ => return false,
         }
         true

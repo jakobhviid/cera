@@ -325,6 +325,14 @@ pub enum GoTo {
     Open { here: String, text: String },
     /// [`GoTo::Open`] over the Contacts window, with what it shows and has selected, for the commands that act on it.
     OpenContacts { text: String, facts: ContactsFacts },
+    /// [`GoTo::Open`] over the Calendar window, with what it shows, for its commands, its calendars' rows and the date
+    /// row; `dates` opens Go To's date mode instead of its top level (⇧⌘T).
+    OpenCalendar {
+        text: String,
+        facts: CalendarFacts,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dates: bool,
+    },
     /// The text in the field now: the level's rows for it.
     Type { text: String },
     /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `text`. Where the two
@@ -335,6 +343,19 @@ pub enum GoTo {
     Back,
     /// Closed: ⌘K again, a click outside the card, the window gone.
     Close,
+}
+
+/// What the Calendar window is showing, for Go To's commands over it (`cera_core::calendar_commands::Context` is made
+/// from it and from the core's own lists), and what the platform's locale says of how a date typed reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarFacts {
+    pub view: crate::calendar::CalendarView,
+    /// The day the period shown holds (`YYYY-MM-DD`).
+    pub date: String,
+    /// The sidebar is shown.
+    pub sidebar: bool,
+    /// The locale writes numeric dates day first ("3/4" is 3 April).
+    pub day_first: bool,
 }
 
 /// What the Contacts window is showing, for Go To's commands over it (`cera_core::contacts_commands::Context` is made
@@ -419,7 +440,10 @@ pub enum GoToThen {
     /// (docs/design/mac-process-model.md, 4), and `route` is carried to it.
     Show { app: App, route: Route },
     /// The app's own act, by its name: `copy` (`value` put on the pasteboard, `said` shown), `open-link` (`value`
-    /// opened in the browser), `settings` (Settings opened at the row `value`, `cera_core::settings_rows`).
+    /// opened in the browser), `settings` (Settings opened at the row `value`, `cera_core::settings_rows`), `command`
+    /// (the window's own command `value`, as its menu does it), and the Calendar window's `show-date` (the day `value`,
+    /// `YYYY-MM-DD`, shown in the view shown, or `YYYY-MM-DD week` in Week) and `search-events` (Search Events with
+    /// `value` typed).
     Act {
         act: String,
         value: String,

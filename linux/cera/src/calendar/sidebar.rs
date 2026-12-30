@@ -344,7 +344,7 @@ impl Sidebar {
                 let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::None).build();
                 list.update_property(&[gtk::accessible::Property::Label(title)]);
                 for (calendar, shown) in of_kind {
-                    let row = row(&group.user_id, calendar, *shown, title, &toggle, &self.0.focused);
+                    let row = row(&group.user_id, calendar, *shown, &toggle, &self.0.focused);
                     if focus.as_deref() == Some(format!("{}/{}", group.user_id, calendar.id).as_str()) {
                         refocus = Some(row.clone());
                     }
@@ -388,7 +388,7 @@ fn install_style() {
 }
 
 /// A calendar's row: its check in its colour, its name, a mark for one shared or subscribed.
-fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle: &Toggle, focused: &Rc<RefCell<Option<String>>>) -> gtk::ListBoxRow {
+fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, toggle: &Toggle, focused: &Rc<RefCell<Option<String>>>) -> gtk::ListBoxRow {
     let key = format!("{user_id}/{}", calendar.id);
     let check = gtk::CheckButton::builder().active(shown).can_focus(false).can_target(false).build();
     check.add_css_class(&style::class(&calendar.color));
@@ -396,11 +396,8 @@ fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle:
     let line = gtk::Box::builder().spacing(8).build();
     line.append(&check);
     line.append(&name);
-    let mark = match calendar.kind {
-        CalendarKind::Shared => Some(("avatar-default-symbolic", format!("Shared by {}", calendar.owner))),
-        CalendarKind::Subscribed => Some(("application-rss+xml-symbolic", "Subscribed, read-only".to_owned())),
-        _ => None,
-    };
+    // The mark and its words are the core's (`calendar_window::calendar_mark`), the Mac's too.
+    let mark = cera_core::calendar_window::calendar_mark(calendar).map(|(mark, words)| (if mark == "shared" { "avatar-default-symbolic" } else { "application-rss+xml-symbolic" }, words));
     if let Some((icon, words)) = &mark {
         let image = gtk::Image::builder().icon_name(*icon).css_classes(["dimmed"]).tooltip_text(words).build();
         line.append(&image);
@@ -413,10 +410,7 @@ fn row(user_id: &str, calendar: &CalendarInfo, shown: bool, group: &str, toggle:
         super::import::take_drops(&row, key.clone());
     }
     row.set_tooltip_text(Some(ROW_TOOLTIP));
-    let spoken = match &mark {
-        Some((_, words)) => format!("{}, {group}, {words}", calendar.name),
-        None => format!("{}, {group}", calendar.name),
-    };
+    let spoken = cera_core::calendar_window::calendar_spoken(calendar);
     row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     row.update_state(&[gtk::accessible::State::Checked(if shown { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False })]);
     {
@@ -550,35 +544,34 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
     }
     group.add_action(&delete);
     row.insert_action_group("calendar", Some(&group));
+    // The entries, their words and order are the core's (`calendar_window::calendar_menu`), the Mac's too; the last
+    // section's Delete Calendar… opens Proton's page, with the external-link icon (the menu's own child,
+    // `external_item`, since a menu item draws no icon beside its label).
     let model = gio::Menu::new();
-    let only_section = gio::Menu::new();
-    only_section.append(Some("Show Only This Calendar"), Some("calendar.show-only"));
-    model.append_section(None, &only_section);
-    let settings_section = gio::Menu::new();
-    settings_section.append(Some("Calendar Settings…"), Some("calendar.settings"));
-    if calendar.kind == CalendarKind::Mine {
-        settings_section.append(Some("Share…"), Some("calendar.share"));
+    let mut outside: Option<(&'static str, String)> = None;
+    for section in cera_core::calendar_window::calendar_menu(calendar) {
+        let part = gio::Menu::new();
+        for entry in section {
+            let action = format!("calendar.{}", entry.act.strip_prefix("calendar-").map(|name| if name == "only" { "show-only" } else { name }).unwrap_or(entry.act));
+            if entry.outside {
+                let item = gio::MenuItem::new(None, None);
+                item.set_attribute_value("custom", Some(&"delete".to_variant()));
+                part.append_item(&item);
+                outside = Some((entry.title, action));
+            } else {
+                part.append(Some(entry.title), Some(&action));
+            }
+        }
+        model.append_section(None, &part);
     }
-    if calendar.writable {
-        settings_section.append(Some("Import…"), Some("calendar.import"));
-    }
-    if matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared) {
-        settings_section.append(Some("Export…"), Some("calendar.export"));
-    }
-    model.append_section(None, &settings_section);
-    let delete_section = gio::Menu::new();
-    // Password-scoped: the external-link icon says it opens Proton's page (DESIGN.md, "Password-scoped actions"). A
-    // menu item draws no icon beside its label, so this one is the menu's own child (`external_item`).
-    let item = gio::MenuItem::new(None, None);
-    item.set_attribute_value("custom", Some(&"delete".to_variant()));
-    delete_section.append_item(&item);
-    model.append_section(None, &delete_section);
     let open = {
         let (weak, model) = (row.downgrade(), model);
         Rc::new(move |at: Option<(f64, f64)>| {
             let Some(row) = weak.upgrade() else { return };
             let popover = gtk::PopoverMenu::from_model(Some(&model));
-            popover.add_child(&external_item(&popover, "Delete Calendar…", "calendar.delete"), "delete");
+            if let Some((title, action)) = &outside {
+                popover.add_child(&external_item(&popover, title, action), "delete");
+            }
             popover.set_parent(&row);
             popover.set_has_arrow(false);
             popover.set_halign(gtk::Align::Start);

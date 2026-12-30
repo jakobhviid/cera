@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
-use cera_wire::messages::{Ask, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, Route};
+use cera_wire::messages::{Ask, CalendarFacts, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, Route};
 use cera_wire::views::PlaceRow;
 use tokio::sync::mpsc;
 
@@ -88,6 +88,8 @@ enum About {
     Person(Known),
     Event(String),
     EventsWith,
+    /// Go To's date mode over the Calendar window.
+    Dates,
 }
 
 struct Level {
@@ -96,11 +98,28 @@ struct Level {
     about: About,
     /// What was typed in it when the next level opened over it.
     typed: String,
+    /// The rows it reads from the text typed (rule 8): the Calendar window's.
+    reads: Reads,
+}
+
+/// Which rows a level reads from the text typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reads {
+    Nothing,
+    /// The Calendar window's top level: the date row and Search Events for “…”.
+    CalendarTop,
+    /// Go To's date mode: the date row alone.
+    Dates,
 }
 
 impl Level {
     fn new(list: List, about: About) -> Self {
-        Level { order: Order::new(&list.rows), list, about, typed: String::new() }
+        Level { order: Order::new(&list.rows), list, about, typed: String::new(), reads: Reads::Nothing }
+    }
+
+    fn reading(mut self, reads: Reads) -> Self {
+        self.reads = reads;
+        self
     }
 }
 
@@ -112,12 +131,14 @@ struct Session {
     learned: Arc<Learned>,
     /// What the Contacts window showed when Go To opened over it, for its commands.
     contacts: Option<ContactsFacts>,
+    /// What the Calendar window showed when Go To opened over it, and how the text reads as a date there.
+    calendar: Option<(CalendarFacts, super::calendar::Dates)>,
 }
 
 /// Serves the Go To asks of one connection of `app`, in the order they come, until the connection closes.
 pub(super) async fn session(inner: Arc<Inner>, app: App, mut asked: mpsc::UnboundedReceiver<(Ask, GoTo)>, out: mpsc::Sender<Frame>) {
     let learned = Learned::of(inner.serving.data.as_deref(), GO_TO);
-    let mut session = Session { inner, here: here_of(app, None), levels: Vec::new(), learned, contacts: None };
+    let mut session = Session { inner, here: here_of(app, None), levels: Vec::new(), learned, contacts: None, calendar: None };
     while let Some((ask, go)) = asked.recv().await {
         let answer = session.answer(go).await;
         let Ok(frame) = Frame::of(&FromCore::GoTo { ask, answer }) else { continue };
@@ -142,6 +163,7 @@ impl Session {
             GoTo::Open { here, text } => {
                 self.here = here_of(App::Mail, Some(&here));
                 self.contacts = None;
+                self.calendar = None;
                 let top = self.top().await;
                 self.levels = vec![Level::new(top, About::Top)];
                 self.listed(&text)
@@ -149,8 +171,17 @@ impl Session {
             GoTo::OpenContacts { text, facts } => {
                 self.here = Here::Contacts;
                 self.contacts = Some(facts);
+                self.calendar = None;
                 let top = self.top().await;
                 self.levels = vec![Level::new(top, About::Top)];
+                self.listed(&text)
+            }
+            GoTo::OpenCalendar { text, facts, dates } => {
+                self.here = Here::Calendar;
+                self.contacts = None;
+                let (calendars, commands, reading) = super::calendar::go_to(&self.inner, &facts).await;
+                self.calendar = Some((facts, reading));
+                self.levels = vec![if dates { date_level() } else { Level::new(self.top_with(calendars, commands).await, About::Top).reading(Reads::CalendarTop) }];
                 self.listed(&text)
             }
             GoTo::Type { text } => self.listed(&text),
@@ -174,7 +205,17 @@ impl Session {
 
     fn shown(&self, text: &str) -> Vec<Shown> {
         let Some(level) = self.levels.last() else { return Vec::new() };
-        level.order.rows(level.list.of(&self.learned), text)
+        let dates = self.calendar.as_ref().map(|(_, dates)| dates);
+        let reads = |typed: &str| match (level.reads, dates) {
+            (Reads::CalendarTop, Some(dates)) => dates.typed(typed),
+            (Reads::Dates, Some(dates)) => dates.row(typed).into_iter().collect(),
+            _ => Vec::new(),
+        };
+        let mut of = level.list.of(&self.learned);
+        if level.reads != Reads::Nothing {
+            of.reads = Some(&reads);
+        }
+        level.order.rows(of, text)
     }
 
     fn listed(&self, text: &str) -> GoToAnswer {
@@ -199,10 +240,24 @@ impl Session {
         let Some(level) = self.levels.last_mut() else { return GoToAnswer::Closed };
         level.typed = text.to_owned();
         let about = level.about.clone();
+        // The Calendar window's calendars are shown and hidden by the core, which keeps which show.
+        if self.here == Here::Calendar && self.calendar.is_some() {
+            for name in ["calendar-show", "calendar-hide", "calendar-only"] {
+                if let Some(key) = row.id.strip_prefix(&format!("{name}:")) {
+                    let command = cera_wire::messages::Command { name: name.to_owned(), rows: vec![key.to_owned()], ..cera_wire::messages::Command::default() };
+                    self.levels.clear();
+                    return match super::calendar::command(&self.inner, &command).await {
+                        cera_wire::messages::Outcome::Refused { words } => GoToAnswer::Refused { words },
+                        _ => GoToAnswer::Done { then: None },
+                    };
+                }
+            }
+        }
         match self.picked(&about, &row) {
             Picked::Level(level) => {
                 let (list, about) = *level;
-                self.levels.push(Level::new(list, about));
+                let reads = if matches!(about, About::Dates) { Reads::Dates } else { Reads::Nothing };
+                self.levels.push(Level::new(list, about).reading(reads));
                 self.listed("")
             }
             Picked::Done(then) => {
@@ -244,10 +299,37 @@ impl Session {
                 }
                 return Picked::Gone;
             }
+            About::Dates => {
+                return match crate::calendar_commands::date_of_row(&row.id) {
+                    Some((date, view)) => Picked::Done(Some(GoToThen::Act {
+                        act: "show-date".to_owned(),
+                        value: if view.is_some() { format!("{date} week") } else { date.to_string() },
+                        said: None,
+                    })),
+                    None => Picked::Gone,
+                };
+            }
             About::Top | About::EventsWith => {}
         }
         if let Some(key) = row.id.strip_prefix("place:") {
             return show(App::Mail, Route::ShowPlace { key: key.to_owned() });
+        }
+        // The Calendar window's: a day shown, Search Events with the text, Go to Date's mode, its own commands.
+        if self.here == Here::Calendar && self.calendar.is_some() {
+            let act = |act: &str, value: String| Picked::Done(Some(GoToThen::Act { act: act.to_owned(), value, said: None }));
+            if let Some((date, view)) = crate::calendar_commands::date_of_row(&row.id) {
+                return act("show-date", if view.is_some() { format!("{date} week") } else { date.to_string() });
+            }
+            if row.id == "search-events:" {
+                return act("search-events", self.levels.last().map(|level| level.typed.clone()).unwrap_or_default());
+            }
+            if row.id == "cmd:go-to-date" {
+                let level = date_level();
+                return Picked::Level(Box::new((level.list, About::Dates)));
+            }
+            if crate::mac_menus::calendar_go_to_serves(&row.id) && row.id.starts_with("cmd:") {
+                return act("command", row.id.strip_prefix("cmd:").unwrap_or_default().to_owned());
+            }
         }
         // One of the Contacts window's own commands: the app does it, as its menu does.
         if self.here == Here::Contacts && crate::mac_menus::contacts_go_to_serves(&row.id) {
@@ -300,6 +382,12 @@ impl Session {
     /// Go To's top level over the window `here`: the places, everyone known, the events found, the app's commands and
     /// the settings, each where the Mac does it now.
     async fn top(&self) -> List {
+        self.top_with(Vec::new(), Vec::new()).await
+    }
+
+    /// [`Session::top`] with the Calendar window's calendars and commands (`remote::calendar::go_to`), whose typed rows
+    /// take the place of the search row.
+    async fn top_with(&self, calendars: Vec<Row>, calendar_commands: Vec<Row>) -> List {
         let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
         let open: Vec<&Served> = served.iter().filter(|served| served.open.is_some()).collect();
         self.read(&open).await;
@@ -321,17 +409,23 @@ impl Session {
                 .filter(|(_, event)| !event.level().rows.is_empty())
                 .map(|(key, event)| event_row(&key, &event.title, &event.when, &event.calendar))
                 .collect(),
+            calendars,
             commands: match (&self.contacts, self.here) {
                 (Some(facts), Here::Contacts) => super::contacts_files::go_to_commands(&self.inner, facts).await,
-                _ => Vec::new(),
+                _ => calendar_commands,
             },
             settings: crate::settings_rows::goto_rows_for(Platform::Mac, &accounts),
             ..Parts::default()
         };
         let mut top = one_list::top(self.here, Platform::Mac, parts);
         let over_contacts = self.here == Here::Contacts && self.contacts.is_some();
-        top.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id) || (over_contacts && crate::mac_menus::contacts_go_to_serves(&row.id)));
-        if !crate::mac_menus::go_to_serves("search:") {
+        let over_calendar = self.here == Here::Calendar && self.calendar.is_some();
+        top.rows.retain(|row| {
+            crate::mac_menus::go_to_serves(&row.id)
+                || (over_contacts && crate::mac_menus::contacts_go_to_serves(&row.id))
+                || (over_calendar && crate::mac_menus::calendar_go_to_serves(&row.id))
+        });
+        if !crate::mac_menus::go_to_serves("search:") || over_calendar {
             top.search = None;
         }
         top
@@ -374,6 +468,17 @@ impl Session {
             if first_events { reading.await } else { drop(tokio::spawn(reading)) }
         }
     }
+}
+
+/// Go To's date mode (⇧⌘T, and Go to Date…'s "›"): the field asks for a date, and its one row is the day or week the
+/// text reads as.
+fn date_level() -> Level {
+    let words = people::LevelWords {
+        title: crate::calendar_commands::DATE_MODE_TITLE.to_owned(),
+        placeholder: crate::calendar_commands::DATE_MODE_PLACEHOLDER.to_owned(),
+        header: None,
+    };
+    Level::new(List::new(words, Vec::new()), About::Dates).reading(Reads::Dates)
 }
 
 enum Picked {

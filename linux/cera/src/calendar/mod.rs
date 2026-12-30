@@ -278,10 +278,6 @@ pub fn zone() -> TimeZone {
     TimeZone::system()
 }
 
-/// How long the store's watch must be quiet before the window reads, and how long after a burst's first ring it reads
-/// at the latest.
-const RING_QUIET: std::time::Duration = std::time::Duration::from_millis(400);
-const RING_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500);
 /// How long after its last listing the window lists the calendars again when it comes back into use.
 const RELIST_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -1402,7 +1398,7 @@ impl CalendarWindow {
 
     /// Reads the period again whenever the account's store of events changes (a poll, a change): once a burst of rings
     /// (a change written before Proton answers, then with its answer) has been quiet for a moment, and at most
-    /// [`RING_LONGEST`] after its first ring, so a steady stream of rings still reads.
+    /// [`cera_core::calendar_window::RING_LONGEST`] after its first ring, so a steady stream of rings still reads.
     fn watch(&self, open: Arc<OpenAccount>) {
         // The account's list to be read again (a calendar Proton no longer has): the window lists them anew.
         let (told, hear) = async_channel::unbounded::<()>();
@@ -1442,7 +1438,7 @@ impl CalendarWindow {
     }
 
     /// A ring of the store's watch: the read waiting for the burst to end waits a moment more, never past
-    /// [`RING_LONGEST`] from the burst's first ring.
+    /// [`cera_core::calendar_window::RING_LONGEST`] from the burst's first ring.
     fn rang(&self) {
         let inner = self.inner();
         let now = std::time::Instant::now();
@@ -1451,7 +1447,7 @@ impl CalendarWindow {
         if let Some(waiting) = inner.ring_timer.borrow_mut().take() {
             waiting.remove();
         }
-        let wait = RING_QUIET.min(RING_LONGEST.saturating_sub(now - first));
+        let wait = cera_core::calendar_window::ring_wait(now - first);
         let this = self.clone();
         let timer = glib::timeout_add_local_once(wait, move || {
             let inner = this.inner();

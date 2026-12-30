@@ -20,12 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use cera_wire::calendar::{CalendarAct, CalendarRow, CalendarView, DayCell, PeriodRow};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
@@ -42,6 +43,74 @@ pub const SHORT_LIVED: Duration = Duration::from_secs(5);
 pub const SHORT_LIVES: usize = 5;
 
 // The wire's records as Swift has them (UniFFI's remote types: the same fields as cera-wire's).
+
+#[uniffi::remote(Enum)]
+pub enum CalendarView {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarRow {
+    pub key: String,
+    pub kind: String,
+    pub name: String,
+    pub account: Option<String>,
+    pub calendar: Option<String>,
+    pub colour: Option<String>,
+    pub mark: Option<String>,
+    pub shown: bool,
+    pub spoken: String,
+    pub menu: Vec<CalendarAct>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarAct {
+    pub title: String,
+    pub act: String,
+    pub served: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct PeriodRow {
+    pub key: String,
+    pub kind: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub spoken: String,
+    pub steps: Vec<String>,
+    pub date: Option<String>,
+    pub colour: Option<String>,
+    pub states: Vec<String>,
+    pub area: String,
+    pub day: u32,
+    pub days: u32,
+    pub row: u32,
+    pub line: u32,
+    pub start: i32,
+    pub end: i32,
+    pub left: u32,
+    pub width: u32,
+    pub depth: u32,
+    pub covered_from: Option<i32>,
+    pub start_words: Option<String>,
+    pub count: u32,
+    pub labels: Vec<String>,
+    pub secondary: Vec<String>,
+    pub cells: Vec<DayCell>,
+    pub lines: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct DayCell {
+    pub date: String,
+    pub number: String,
+    pub states: Vec<String>,
+    pub heat: u8,
+    pub spoken: String,
+}
 
 #[uniffi::remote(Record)]
 pub struct Page {
@@ -284,6 +353,14 @@ pub struct DuplicateSet {
     pub name: String,
     pub others: String,
     pub whose: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarFacts {
+    pub view: CalendarView,
+    pub date: String,
+    pub sidebar: bool,
+    pub day_first: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -925,6 +1002,13 @@ pub enum ViewKind {
     Contacts { place: String, find: String, order: ListOrder, style: NameStyle },
     /// One contact's card, by the key of its list row.
     Card { key: String },
+    /// The Calendar window's sidebar.
+    CalendarSidebar,
+    /// A period of the Calendar window laid out: `view` holding `date` (`YYYY-MM-DD`), the mini month at `mini`'s
+    /// month, an hour `hour` points tall, Month's weeks `rows` lines of bars.
+    CalendarPeriod { view: CalendarView, date: String, mini: String, hour: u32, rows: u32 },
+    /// Search Events' finds for the line `find`, from the store.
+    CalendarSearch { find: String },
 }
 
 impl From<ViewKind> for View {
@@ -939,6 +1023,9 @@ impl From<ViewKind> for View {
             ViewKind::ContactsSidebar => Self::ContactsSidebar,
             ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
             ViewKind::Card { key } => Self::Card { key },
+            ViewKind::CalendarSidebar => Self::CalendarSidebar,
+            ViewKind::CalendarPeriod { view, date, mini, hour, rows } => Self::CalendarPeriod { view, date, mini, hour, rows },
+            ViewKind::CalendarSearch { find } => Self::CalendarSearch { find },
         }
     }
 }
@@ -957,6 +1044,9 @@ pub enum ViewRows {
     Card { rows: Vec<CardRow> },
     Mailbox { rows: Vec<MailRow> },
     Conversation { rows: Vec<ReadingRow> },
+    CalendarSidebar { rows: Vec<CalendarRow> },
+    CalendarPeriod { rows: Vec<PeriodRow> },
+    CalendarSearch { rows: Vec<PeriodRow> },
 }
 
 impl From<Rows> for ViewRows {
@@ -973,6 +1063,9 @@ impl From<Rows> for ViewRows {
             Rows::Card(rows) => Self::Card { rows },
             Rows::Mailbox(rows) => Self::Mailbox { rows },
             Rows::Conversation(rows) => Self::Conversation { rows },
+            Rows::CalendarSidebar(rows) => Self::CalendarSidebar { rows },
+            Rows::CalendarPeriod(rows) => Self::CalendarPeriod { rows },
+            Rows::CalendarSearch(rows) => Self::CalendarSearch { rows },
         }
     }
 }
@@ -1585,6 +1678,12 @@ impl GoToCard {
     pub fn open_contacts(&self, text: String, facts: ContactsFacts) {
         locked(&self.typed).clone_from(&text);
         let _ = self.asks.send(Asked::Go(GoTo::OpenContacts { text, facts }));
+    }
+
+    /// [`GoToCard::open`] over the Calendar window, with what it shows; `dates` opens Go To's date mode (⇧⌘T).
+    pub fn open_calendar(&self, text: String, facts: CalendarFacts, dates: bool) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::OpenCalendar { text, facts, dates }));
     }
 
     /// The text in the field now.

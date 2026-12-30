@@ -62,6 +62,10 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
     match command.name.as_str() {
         name if !command.rows.is_empty() && super::mailbox::ON_ROWS.contains(&name) => on_rows(inner, command).await,
         "mark-read" => mark_read(inner, command).await,
+        name if super::calendar::COMMANDS.contains(&name) => {
+            drop(_one_at_a_time);
+            Ran { outcome: super::calendar::command(inner, &command).await, pending: Vec::new() }
+        }
         FORGET_GO_TO => forget_go_to(inner),
         // A message on its way or a draft just discarded is taken back before anything else (Edit ▸ Undo Send).
         "undo" if inner.flying.newest_undo().is_some() => {
