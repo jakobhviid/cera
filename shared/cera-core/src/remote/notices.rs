@@ -50,21 +50,14 @@ pub struct Notes {
     served: watch::Receiver<Arc<Vec<Served>>>,
     /// Each account followed, by user ID: its loop's asks.
     followed: Mutex<HashMap<String, mpsc::UnboundedSender<Ask>>>,
-    /// What this run posted and has not withdrawn, withdrawn when it ends: nothing keeps them current after that.
+    /// What this run posted and has not withdrawn: an account's go when it is no longer followed. They stay when the
+    /// core ends, answerable, as a click or a button starts the core again (mac-process-model.md, 5); a later run
+    /// does not keep them current.
     posted: Mutex<HashSet<String>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-impl Drop for Notes {
-    fn drop(&mut self) {
-        let posted: Vec<String> = locked(&self.posted).drain().collect();
-        if !posted.is_empty() {
-            self.notices.withdraw(posted);
-        }
-    }
 }
 
 impl Notes {
@@ -116,9 +109,9 @@ impl Notes {
             };
             let done = open.notification_work(&target).await;
             match done {
-                Ok(()) => tracing::info!(what = ?std::mem::discriminant(&target), "a notification's button done"),
+                Ok(()) => tracing::info!(what = target.what(), "a notification's button done"),
                 Err(problem) => {
-                    tracing::info!(%problem, "a notification's button not done");
+                    tracing::info!(what = target.what(), %problem, "a notification's button not done");
                     if let Some(notice) = notice::not_done(&target, &problem) {
                         notes.post(notice);
                     }
@@ -129,8 +122,7 @@ impl Notes {
 }
 
 /// Follows the notifications of the accounts `served` gives, as they come and go, telling `notices`; `data` is the
-/// core's folder (the settings), `clock` the person's. Ends when the accounts' line closes; [`Notes`] withdraws what
-/// it posted when the last of it goes.
+/// core's folder (the settings), `clock` the person's. Ends when the accounts' line closes.
 pub fn start(
     notices: Arc<dyn Notices>,
     mut served: watch::Receiver<Arc<Vec<Served>>>,

@@ -2236,8 +2236,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   (`running::notifications::AHEAD`, `Told::Ahead`: each alarm still to fire at its time and each snooze at its end,
   `Reminders::ahead`), read from the kept alarms with no request, so they fire though the core has quit; the core
   does not post one again at its time, nor one the system shows or holds from an earlier run (`Handed::not_handed`,
-  from `Notices::shown` at the start), and takes back the ones that leave the set. What a run posted itself goes when
-  it ends, as on GNOME; what is handed ahead stays. A click or a button that shows a window brings forward the app
+  from `Notices::shown` at the start), and takes back the ones that leave the set. Unlike GNOME's, what a run posted
+  stays when the core ends (Quit Cera, or the last app gone with Keep Running in the Background off), since a click or
+  a button starts the core again for its answer (mac-process-model.md, 5); a later run does not keep those current,
+  and an account's go when it is signed out. A click or a button that shows a window brings forward the app
   whose window it is (Launch Services starts the core for a click when it is not running) and the core carries it
   the place (`Route::Message`, `Route::Event`, `Route::Reply`, `Route::SignIn`, waiting for the app's hello); work
   with no window is the core's, queued until it is open, and a core started for an answer with Keep Running in the

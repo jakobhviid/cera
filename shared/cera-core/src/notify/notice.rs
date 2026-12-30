@@ -181,6 +181,22 @@ impl Target {
         })
     }
 
+    /// What it does, in a word, for the log: `archive`, `read`, `snooze` and the rest.
+    pub fn what(&self) -> &'static str {
+        match self {
+            Self::Message { .. } => "message",
+            Self::Inbox { .. } => "inbox",
+            Self::Event { .. } => "event",
+            Self::Reply { .. } => "reply",
+            Self::SignIn { .. } => "sign-in",
+            Self::Archive { .. } => "archive",
+            Self::Read { .. } => "read",
+            Self::Snooze { .. } => "snooze",
+            Self::Answer { .. } => "answer",
+            Self::Join { .. } => "join",
+        }
+    }
+
     /// The link it opens (Join).
     pub fn link(&self) -> Option<&str> {
         match self {

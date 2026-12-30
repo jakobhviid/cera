@@ -2823,7 +2823,9 @@ buttons. A click opens the right window at the message, event or account.
   Read, Snooze, Accept, Maybe and Decline done with no app open (the core started for them where it is not running),
   Reply, Join and Sign In… bringing Cera forward; a click brings forward Cera Mail for a message, Cera Calendar for a
   reminder or an invitation, and tells it where (showing the message or the event there comes with those windows); the
-  lock screen shows only "New Mail", "Reminder" or "Invitation" in a notification's place while previews are hidden.
+  lock screen shows only "New Mail", "Reminder" or "Invitation" in a notification's place while previews are hidden. Unlike
+  GNOME's, they stay when Cera quits, since a click or a button starts it again for the answer; they are withdrawn
+  when handled elsewhere only while it runs.
 
 ## The desktop's integration
 
