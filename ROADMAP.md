@@ -1350,9 +1350,10 @@ than a package holds, the rest is cut into wave 8 beside the window that needs i
 
 **What GNOME's windows still decide, moved with the package that needs it** (7D's inventory, 2026-12-30; each
 package moves these into the core first, with tests and no behaviour change, before its Swift):
-- *8E* (from 7B): `mac/release.sh` and `mac/release-profile.py` exist in first versions; `ci/release.sh build` is
-  to call them. From 8A: `mac/release.sh` runs `build-rust.sh release`; check that a release build links the
-  bridge and that the core's Developer ID profile still covers its Keychain group.
+- *11A, 11B* (from 8E): `mac/release.sh` is where Sparkle's appcast signature joins (as Vox Nubis's
+  `ci/sign-mac-update.sh` from its `ci/release.sh`); the cask's Mac part uses `cera-VERSION-BUILD-arm64.dmg`, the
+  release text gets its Mac part, and `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac
+  part the default again).
 - *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
 - *9A* (from 8B): the Settings scene (Settings… is dimmed until then), and Open at Login's offer after the first
   sign-in with it.
@@ -1403,7 +1404,7 @@ package moves these into the core first, with tests and no behaviour change, bef
 | 8B | **`cera-client` for Swift, and the apps' model** (merged 2026-12-30: UniFFI `AppClient`, wire protocol 4 with the core's `Pages` and `Menus` views, each app's first window, sign-in, the states) | Sign-in waiting page; An account already in Cera; Add an account; An account Proton signs out shown at once; Window-level notices; Empty, loading, offline and error states | `shared/cera-client/` gains UniFFI (views with a listener each, reads, commands, Go To, routed commands), `mac/ClientBridge/`, `mac/Shared/Client/` (the connection, starting the core, hello, "Starting Cera…", "Reconnecting…", the build refused and the restart, another copy named), `mac/Shared/States/`, `mac/Shared/SignIn/`, each app's `App.swift` (scenes, the menus' frame read from the core's command tables, the Dock menu); a first window in each app showing its accounts | none | yes (the lab accounts' web sessions in the VM's browser) | Opus |
 | 8C | **Agents can look: the MCP server on the Mac** (merged 2026-12-30: `mcp::server` on `mcp.sock`, `Cera --mcp` opens the core, `Look`, `Shown` and `Drawn` at wire protocol 3, a window drawn by its own app) | Cera for AI agents on the Mac; AI agents look at Cera itself | the core's `mcp::server` started by the core process on `mcp.sock` in the group's container, the stdio tool in the bundle, `mcp::server::Host` over the wire (each app says its windows and draws one when asked) | none | yes | Sonnet |
 | 8D | **The icons** (merged 2026-12-30: `mac/Icons/`) | App icon choice (the Mac's part); The Dev build's own icon | new `mac/make-icons.py` (from `linux/packaging/icons/draw.py`: Ivory in the rounded square, the default in light and dark, for Cera Mail, Cera Calendar and Cera Contacts, and the core's mark for notifications; Icon Composer documents and an asset catalogue each; the Dev build's blue dot), the menu bar item's template images from the symbolic icon and its states | none | build Mac; the VM to look | Sonnet |
-| 8E | **A release-signed frame** | none (the release) | `mac/release.sh`, `mac/release-profile.py` (Developer ID profiles for the core's Keychain group and notification entitlements), the disk image, `ci/release.sh build` calling the Mac's part on the build Mac; the notarised build of wave 8's frame installed from the disk image on the VM and signed in | none | build Mac; the VM to install | Sonnet |
+| 8E | **A release-signed frame** (merged 2026-12-30: `ci/release.sh build --mac` makes a notarised `cera-VERSION-BUILD-arm64.dmg` on the build Mac; installed from it on test VM 1 and signed in; `publish` takes it only with `--mac`) | none (the release) | `mac/release.sh`, `mac/release-profile.py` (Developer ID profiles for the core's Keychain group and notification entitlements), the disk image, `ci/release.sh build` calling the Mac's part on the build Mac; the notarised build of wave 8's frame installed from the disk image on the VM and signed in | none | build Mac; the VM to install | Sonnet |
 
 8A opens the wave, since the core process is the bridge's first user and everything else connects to it. Overlap: 8A
 is `shared/cera-bridge` and `mac/Core/`; 8B `shared/cera-client` and `mac/Shared/`; 8C the core's `mcp` and a folder
@@ -1501,6 +1502,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **A Developer ID profile after a new capability** (8E, 2026-12-30): `mac/release-profile.py make` does not redo an
+  existing profile, so a capability turned on later needs a regenerate step.
 - **The Mac's frame on the test VMs** (8B, 2026-12-30): the Dev build's Dock icon showed as a blank square on test VM
   2 (perhaps the VM's icon cache); VM 2's notifications list "Login Item Added" for Cera and for Cera Dev, so look in
   Login Items that neither is left registered. Live: an account Proton signs out, seen at once on the Mac (tested only
@@ -1560,6 +1563,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## Tests unsteady under load
 
+- **`guard::an_agents_read_of_text_not_held_costs_one_click_and_one_request`** (failed once, 2026-12-30, in 8E's
+  merge, which changed no Rust): `read["askedProton"]` was false, so the text was held by the time the agent read
+  it. The store's prefetch of the newest unread mail fetched the body between the list and the read. To fix: the test
+  uses a message the prefetch does not take (read, or not the newest), or waits for the prefetch to settle first, as
+  the Drafts test waits for `files::body_fetched`; the budget stays as it is.
 - **EAGAIN in the core tests** (`views::`, `public_key::`, 2026-12-30): the gate's toolbox reached podman's 2048
   tasks (the SDK's runtimes start blocking threads for SQLite). The gate toolboxes now allow 8192 (`gate.sh`); seen
   green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
