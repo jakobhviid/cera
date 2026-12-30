@@ -110,6 +110,8 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **A flaky test:** `mac_settings::an_account_proton_signed_out_is_removed_here_and_one_signed_in_cannot_be`
   (`mac_settings.rs:236`) takes the accounts view's next rows after the sign-out instead of waiting for Signed Out
   (found with S1, which fixed two races beside it in `remote/settings.rs` and `remote/connection.rs`).
+- **Mail's list menu for drafts in Trash** offers Move to Trash and dims Delete Forever (found with 10C, on the Mac;
+  check GNOME's too).
 - **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
   `mac/build-rust.sh test` and passes alone (3 of 3).
 - **From EV1a (changes shown at once, merged 2026-12-30):** answers from Go To and from a notification do not name
@@ -143,8 +145,8 @@ asks now (the "Discard Draft?" question goes; Undo covers it): nothing written o
 nothing is shown; saved at Proton, it closes with "Draft discarded" and Undo, the draft deleted at Proton once the
 toast is gone. Closing (the close button, Escape, Ctrl+W) never asks: with something written the Mail window says
 "Draft saved" with Open; with nothing, no toast. Check that the toast shows on close (the maintainer saw none). For
-the next Linux batch; the Mac's composer (10C, or the package after it) the same grouping in its bottom bar, plain
-(AppKit's bar buttons do not change colour on hover), Discard Draft in the menu bar in the menu's destructive style.
+the next Linux batch, where the core already says it (`composer::window::discard_shows_undo`, from 10C); the Mac's
+composer has it (10C, 2026-12-30).
 
 **From the maintainer's use of 2.4.0 (build 202612301246), 2026-12-30, for the next Linux batch:**
 - **The message's text blinks while a reply is written in its conversation:** only the body's own text (the part the
@@ -399,7 +401,7 @@ it off once it is checked.
   and revoked; then, as the one it was shared with (read-only and with Edit), Calendar Settings… changing its name,
   colour, description and notifications, the owner's own unchanged (built on GNOME, 2026-12-29; seen on the VM on a
   subscription and a holiday calendar, which follow the same rules, as the lab's free accounts cannot share).
-- **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan.
+- **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan, on GNOME and the Mac (10C).
 - **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
   and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in
   groups keeping them. Each is tested against the fake Proton only, the lab accounts being free. The Mac's (10F and
@@ -1591,10 +1593,14 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10B:* mark-read batching (100 ms), four bodies at once, the notices and "N more unread", the head's words, editing
   a scheduled message, the tools per message, expiring mail never dragged out, the 1 MiB and 200 KiB limits, the
   attachment and link words.
-- *10C:* a reply or forward begun with `reply_draft_with(message, how, preferences.signature_in_replies)`,
-  Signature in Replies and Forwards' row in `settings_rows.rs` then `BOTH`; the draft's life (nothing written, close, discard with 8 s Undo, save states), when Send is allowed and why
-  not, the send-without-expiration question, expiry and schedule words, `link_address`, recipient splitting, merged
-  suggestions, the footer menu's offers, list numbering and markers.
+- *10B, from 10C:* host the composer's view for the inline reply; open a draft's row in the composer
+  (`Composers.shared.open` with the draft: a double-click on a draft does nothing yet); reply from a conversation's
+  rows by the message's id.
+- *The Mac's composer, left from 10C* (merged 2026-12-30, wire protocol 13): an inserted picture drawn (a placeholder
+  mark now), addresses made links as they are typed, Insert (booking links), the person popover and dragging on
+  tokens, the ⌘' quote keys, composers reopened after the core restarts, a notification for a send finishing with no
+  Mail window. Not run on the VM yet: Password, Expiration, attachments, Attach Public Key, the Plain or Rich switch, a
+  reply with Signature in Replies, From with several addresses.
 - *10D:* the zone picker on `cera_core::zone_picker` as it is (EV1c); Go To's date row and Search Events row,
   the mini month's marks, the sidebar's headings and the menus' keys from the core as GNOME's (EV2c:
   `calendar_commands::typed_rows`, `date_row`, `cera_calendar::quick::date_alone`, `cera_core::calendar_sidebar`,
@@ -1642,7 +1648,7 @@ first plan had one.
 |---|---|---|---|---|---|---|
 | 10A | **Mail: the sidebar, the list and triage** (merged 2026-12-30: `cera_core::mail_window`, wire protocol 11 with `View::Mailbox`, `Select`, `Follow`, `More` and `Windows`; the list an `NSTableView`, measured against SwiftUI's `List` on 5,000 rows; the core process's event loop paced by the apps' windows) | The Mail rows of docs/parity.md for the sidebar, the list, triage, search and the viewer windows (mac.md 3.1) | `mac/Mail/Viewer/` (sidebar, list, the Mailbox menu, swipes and hover, the search field with Go To's list under it); first of all the list's own check: 5,000 rows taking changes in SwiftUI's `List`, else `NSTableView` (mac-process-model.md, 3) | none | yes | Opus, brief quotes Go To's rules for the search field |
 | 10B | **Mail: the conversation** | The reading rows (mac.md 3.1): the conversation, the body, the lock and shield, attachments and Quick Look, the person inspector, a conversation in its own window | `mac/Mail/Conversation/` (`WKWebView` and its scheme served through the wire, the rule list, the Message menu, the toolbar's order) | none | yes | Opus |
-| 10C | **The composer** | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
+| 10C | **The composer** (merged 2026-12-30: the core's composer rules with GNOME reading them, protocol 13, a window per message on `NSTextView` over the core's lines, the Discard group as decided, Undo Send and schedules at the sidebar's foot, Cera Mail's File menu) | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
 | 10D | **Calendar: seeing** | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
 | 10E | **Calendar: making, changing and invitations** | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
 | 10F | **The Contacts app** (merged 2026-12-30 in two parts: 10F the window, the form, delete, groups and Undo, wire protocols 9 and 10; 10F2 import and export, duplicates and merge, Share, Encryption, the paste box, the list's pictures, Go To over Contacts, Save Contacts In, protocol 12) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
