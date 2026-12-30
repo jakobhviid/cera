@@ -404,12 +404,12 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
         move || run(&email, change.clone())
     };
     for key in &address.keys {
-        let line = adw::ActionRow::builder().title("Public key").subtitle(glib_escape(&key.fingerprint)).subtitle_selectable(true).css_classes(["property"]).build();
+        let line = adw::ActionRow::builder().title(cera_core::contacts::words::PUBLIC_KEY).subtitle(glib_escape(&key.fingerprint)).subtitle_selectable(true).css_classes(["property"]).build();
         if let Some(why) = key.why_not {
             line.add_suffix(&gtk::Label::builder().label(why).css_classes(["caption", "warning"]).build());
         }
-        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove Key").valign(gtk::Align::Center).css_classes(["flat"]).build();
-        remove.update_property(&[gtk::accessible::Property::Label("Remove Key")]);
+        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text(cera_core::contacts::words::REMOVE_KEY).valign(gtk::Align::Center).css_classes(["flat"]).build();
+        remove.update_property(&[gtk::accessible::Property::Label(cera_core::contacts::words::REMOVE_KEY)]);
         let run = change(EncryptionChange::RemoveKey(key.fingerprint.clone()));
         remove.connect_clicked(move |_| run());
         line.add_suffix(&remove);
@@ -417,15 +417,15 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
     }
     if !address.proton {
         if !address.keys.is_empty() {
-            let encrypt = adw::SwitchRow::builder().title("Encrypt emails").active(address.encrypt != Some(false)).build();
+            let encrypt = adw::SwitchRow::builder().title(cera_core::contacts::words::ENCRYPT_EMAILS).active(address.encrypt != Some(false)).build();
             let (on, off) = (change(EncryptionChange::Encrypt(true)), change(EncryptionChange::Encrypt(false)));
             encrypt.connect_active_notify(move |switch| if switch.is_active() { on() } else { off() });
             row.add_row(&encrypt);
         }
         let encrypted = !address.keys.is_empty() && address.encrypt != Some(false);
         let sign = adw::SwitchRow::builder()
-            .title("Sign emails")
-            .subtitle(if encrypted { "Emails are automatically signed" } else { "" })
+            .title(cera_core::contacts::words::SIGN_EMAILS)
+            .subtitle(if encrypted { cera_core::contacts::words::SIGNED_AUTOMATICALLY } else { "" })
             .active(encrypted || address.sign == Some(true))
             .sensitive(!encrypted)
             .build();
@@ -434,8 +434,8 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
         row.add_row(&sign);
         if encrypted || address.sign == Some(true) {
             let scheme = adw::ComboRow::builder()
-                .title("PGP scheme")
-                .model(&gtk::StringList::new(&["PGP/MIME", "PGP/Inline"]))
+                .title(cera_core::contacts::words::PGP_SCHEME)
+                .model(&gtk::StringList::new(&[cera_core::contacts::words::PGP_MIME, cera_core::contacts::words::PGP_INLINE]))
                 .selected(u32::from(address.scheme == Some(Scheme::Inline)))
                 .build();
             let (mime, inline) = (change(EncryptionChange::Scheme(Scheme::Mime)), change(EncryptionChange::Scheme(Scheme::Inline)));
@@ -443,7 +443,7 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
             row.add_row(&scheme);
         }
     }
-    let import = adw::ButtonRow::builder().title("Import Key…").start_icon_name("document-open-symbolic").build();
+    let import = adw::ButtonRow::builder().title(cera_core::contacts::words::IMPORT_KEY).start_icon_name("document-open-symbolic").build();
     let (run, email_for) = (Rc::clone(&actions.import_key), email.clone());
     import.connect_activated(move |_| run(&email_for));
     row.add_row(&import);

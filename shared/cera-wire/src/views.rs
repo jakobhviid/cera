@@ -492,7 +492,7 @@ pub struct CardRow {
     /// `notice`, `head`, `actions`, `line:<section>:<n>`, `groups`, `notes`, `signed`, `gone`.
     pub key: String,
     /// The same, its kind: `notice`, `head`, `action`, `line`, `group`, `add-group`, `group-note`, `notes`, `signed`,
-    /// `gone`.
+    /// `gone`; the Encryption section's `encryption`, `key`, `switch`, `scheme` and `import-key`.
     pub kind: String,
     /// The section's heading ("Email", "Work", "Groups"), for a line, a group and what follows it.
     pub section: String,
@@ -515,6 +515,12 @@ pub struct CardRow {
     pub picture: Option<String>,
     /// The act is offered but dimmed (a free plan's Add to Group), `detail` saying why.
     pub dimmed: bool,
+    /// An Encryption row's address (what `Encryption`'s requests name), and a switch's state: on, or the address's
+    /// messages are end-to-end encrypted for the `encryption` row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
 }
 
 impl Keyed for CardRow {

@@ -276,6 +276,19 @@ pub fn encryption_failed(error: &MailError) -> String {
 
 pub const INVALID_KEY_FILE: &str = "Invalid public key file";
 
+/// The card's Encryption section: its heading and the words of an address's rows, as the web app's settings for an
+/// address say them.
+pub const ENCRYPTION_HEADING: &str = "Encryption";
+pub const PUBLIC_KEY: &str = "Public key";
+pub const REMOVE_KEY: &str = "Remove Key";
+pub const ENCRYPT_EMAILS: &str = "Encrypt emails";
+pub const SIGN_EMAILS: &str = "Sign emails";
+pub const SIGNED_AUTOMATICALLY: &str = "Emails are automatically signed";
+pub const PGP_SCHEME: &str = "PGP scheme";
+pub const PGP_MIME: &str = "PGP/MIME";
+pub const PGP_INLINE: &str = "PGP/Inline";
+pub const IMPORT_KEY: &str = "Import Key…";
+
 // ---- Add to Group ----
 
 /// The heading of the list of groups: for one contact, or for `count`.

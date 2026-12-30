@@ -569,8 +569,7 @@ mod tests {
 
     #[test]
     fn a_pasted_text_fills_the_form_and_keeps_its_picture() {
-        let mut now = ContactForm::default();
-        now.picture = Some("data:image/jpeg;base64,QUJD".into());
+        let now = ContactForm { picture: Some("data:image/jpeg;base64,QUJD".into()), ..ContactForm::default() };
         let ContactsAnswer::Pasted { form } = paste("Anna Berg anna@example.com +45 1234 5678 Acme", now.clone()) else { panic!("pasted") };
         assert_eq!(form.name, "Anna Berg");
         assert_eq!(form.emails, ["anna@example.com"]);

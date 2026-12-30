@@ -141,6 +141,8 @@ pub struct CardRow {
     pub whose: Option<String>,
     pub picture: Option<String>,
     pub dimmed: bool,
+    pub address: Option<String>,
+    pub on: Option<bool>,
 }
 
 #[uniffi::remote(Enum)]

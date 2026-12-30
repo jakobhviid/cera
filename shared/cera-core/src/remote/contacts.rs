@@ -466,12 +466,83 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
             row.value = notes;
             rows.push(row);
         }
+        if let Some(encryption) = &extras.encryption {
+            rows.extend(encryption_rows(&encryption.addresses));
+        }
         if extras.encryption.as_ref().is_some_and(|encryption| encryption.signed) {
             let mut row = card_row("signed", "signed");
             row.value = "Signed".into();
             row.detail = Some("This contact's details were signed with your key and have not been changed since.".into());
             rows.push(row);
         }
+    }
+    rows
+}
+
+/// The card's Encryption section: for each address a row with what it says in words, then its keys, and for an address
+/// outside Proton the switches and the scheme, as GNOME's section decides them (the web app's settings for an address);
+/// every state and every word is the core's, and the app draws them.
+fn encryption_rows(addresses: &[crate::contacts::AddressEncryption]) -> Vec<CardRow> {
+    use crate::contacts::words;
+    use crate::contacts::Scheme;
+    let mut rows = Vec::new();
+    for (at, address) in addresses.iter().enumerate() {
+        let secure = address.proton || (address.keys.iter().any(|key| key.can_encrypt) && address.encrypt != Some(false));
+        let mut head = card_row(&format!("encryption:{at}"), "encryption");
+        head.section = words::ENCRYPTION_HEADING.into();
+        head.value = address.email.clone();
+        head.detail = Some(address.summary());
+        head.address = Some(address.email.clone());
+        head.on = Some(secure);
+        rows.push(head);
+        for (index, key) in address.keys.iter().enumerate() {
+            let mut row = card_row(&format!("key:{at}:{index}"), "key");
+            row.section = words::ENCRYPTION_HEADING.into();
+            row.label = words::PUBLIC_KEY.into();
+            row.value = key.fingerprint.clone();
+            row.detail = key.why_not.map(str::to_owned);
+            row.address = Some(address.email.clone());
+            row.acts.push("remove-key".into());
+            rows.push(row);
+        }
+        if !address.proton {
+            if !address.keys.is_empty() {
+                let mut row = card_row(&format!("encrypt:{at}"), "switch");
+                row.section = words::ENCRYPTION_HEADING.into();
+                row.label = words::ENCRYPT_EMAILS.into();
+                row.on = Some(address.encrypt != Some(false));
+                row.address = Some(address.email.clone());
+                row.acts.push("encrypt".into());
+                rows.push(row);
+            }
+            let encrypted = !address.keys.is_empty() && address.encrypt != Some(false);
+            let mut sign = card_row(&format!("sign:{at}"), "switch");
+            sign.section = words::ENCRYPTION_HEADING.into();
+            sign.label = words::SIGN_EMAILS.into();
+            sign.detail = encrypted.then(|| words::SIGNED_AUTOMATICALLY.to_owned());
+            sign.on = Some(encrypted || address.sign == Some(true));
+            sign.dimmed = encrypted;
+            sign.address = Some(address.email.clone());
+            sign.acts.push("sign".into());
+            rows.push(sign);
+            if encrypted || address.sign == Some(true) {
+                let mut row = card_row(&format!("scheme:{at}"), "scheme");
+                row.section = words::ENCRYPTION_HEADING.into();
+                row.label = words::PGP_SCHEME.into();
+                let mime = address.scheme != Some(Scheme::Inline);
+                row.value = (if mime { words::PGP_MIME } else { words::PGP_INLINE }).into();
+                row.on = Some(mime);
+                row.address = Some(address.email.clone());
+                row.acts.extend(["scheme-mime".to_owned(), "scheme-inline".to_owned()]);
+                rows.push(row);
+            }
+        }
+        let mut import = card_row(&format!("import-key:{at}"), "import-key");
+        import.section = words::ENCRYPTION_HEADING.into();
+        import.label = words::IMPORT_KEY.into();
+        import.address = Some(address.email.clone());
+        import.acts.push("import-key".into());
+        rows.push(import);
     }
     rows
 }
@@ -577,6 +648,49 @@ mod tests {
 
     fn group(id: &str, name: &str) -> ContactGroupRow {
         ContactGroupRow { id: id.into(), name: name.into(), color: "#112233".into(), members: 1 }
+    }
+
+    #[test]
+    fn the_encryption_rows_say_what_each_address_does_and_what_can_be_changed() {
+        use crate::contacts::{AddressEncryption, PinnedKey, Scheme};
+        let key = |can_encrypt: bool| PinnedKey { fingerprint: "AAAA BBBB".into(), can_encrypt, why_not: (!can_encrypt).then_some("Expired") };
+        let address = |email: &str, proton: bool, keys: Vec<PinnedKey>, encrypt: Option<bool>, sign: Option<bool>, scheme: Option<Scheme>| AddressEncryption {
+            email: email.into(),
+            proton,
+            keys,
+            encrypt,
+            sign,
+            scheme,
+        };
+        let kinds = |rows: &[CardRow]| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
+        // A Proton address: its keys are Proton's, so only Import Key is offered.
+        let proton = encryption_rows(&[address("a@proton.me", true, vec![], None, None, None)]);
+        assert_eq!(kinds(&proton), ["encryption:0", "import-key:0"]);
+        assert_eq!(proton[0].on, Some(true));
+        assert_eq!(proton[0].detail.as_deref(), Some("Uses Proton's keys"));
+        // An address with no key: it can be signed, not encrypted; the scheme waits for a reason.
+        let bare = encryption_rows(&[address("b@example.org", false, vec![], None, None, None)]);
+        assert_eq!(kinds(&bare), ["encryption:0", "sign:0", "import-key:0"]);
+        assert_eq!((bare[0].on, bare[1].on, bare[1].dimmed, bare[1].detail.as_deref()), (Some(false), Some(false), false, None));
+        let signing = encryption_rows(&[address("b@example.org", false, vec![], None, Some(true), None)]);
+        assert_eq!(kinds(&signing), ["encryption:0", "sign:0", "scheme:0", "import-key:0"]);
+        assert_eq!((signing[2].value.as_str(), signing[2].on), ("PGP/MIME", Some(true)));
+        // An address with a key that encrypts: the key, Encrypt emails on, signing automatic (dimmed), the scheme.
+        let keyed = encryption_rows(&[address("c@example.org", false, vec![key(true)], None, None, Some(Scheme::Inline))]);
+        assert_eq!(kinds(&keyed), ["encryption:0", "key:0:0", "encrypt:0", "sign:0", "scheme:0", "import-key:0"]);
+        assert_eq!(keyed[0].on, Some(true));
+        assert_eq!((keyed[2].on, keyed[3].on, keyed[3].dimmed), (Some(true), Some(true), true));
+        assert_eq!(keyed[3].detail.as_deref(), Some("Emails are automatically signed"));
+        assert_eq!((keyed[4].value.as_str(), keyed[4].on), ("PGP/Inline", Some(false)));
+        assert!(keyed.iter().all(|row| row.address.as_deref() == Some("c@example.org") || row.kind == "encryption" && row.address.is_some()));
+        // Encryption turned off, or a key that cannot encrypt: the address is not secure and the key says why.
+        let off = encryption_rows(&[address("d@example.org", false, vec![key(true)], Some(false), None, None)]);
+        assert_eq!((off[0].on, off[2].on, off[3].on, off[3].dimmed), (Some(false), Some(false), Some(false), false));
+        let expired = encryption_rows(&[address("e@example.org", false, vec![key(false)], None, None, None)]);
+        assert_eq!((expired[0].on, expired[1].detail.as_deref()), (Some(false), Some("Expired")));
+        // Two addresses: each its own rows, numbered.
+        let two = encryption_rows(&[address("a@proton.me", true, vec![], None, None, None), address("b@example.org", false, vec![], None, None, None)]);
+        assert_eq!(kinds(&two), ["encryption:0", "import-key:0", "encryption:1", "sign:1", "import-key:1"]);
     }
 
     #[test]
