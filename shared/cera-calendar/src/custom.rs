@@ -288,8 +288,21 @@ impl Custom {
     /// "Every month on the last Friday, until 31 March 2027".
     pub fn words(&self, start: Date) -> String {
         let interval = self.interval.max(1);
-        let every = if interval == 1 { format!("Every {}", self.frequency.unit(1)) } else { format!("Every {interval} {}", self.frequency.unit(interval)) };
+        let mut every = if interval == 1 { format!("Every {}", self.frequency.unit(1)) } else { format!("Every {interval} {}", self.frequency.unit(interval)) };
+        // Monday to Friday every week is what Repeat calls Every Weekday: said so ("Every weekday, 5 times"), not as five
+        // days listed.
+        let weekdays = self.frequency == Frequency::Weekly && interval == 1 && {
+            let mut days = self.days.clone();
+            if !days.contains(&start.weekday()) {
+                days.push(start.weekday());
+            }
+            sorted(days) == WORKING_DAYS
+        };
+        if weekdays {
+            every = "Every weekday".to_owned();
+        }
         let on = match self.frequency {
+            Frequency::Weekly if weekdays => String::new(),
             Frequency::Daily => String::new(),
             Frequency::Weekly => {
                 let mut days = self.days.clone();
@@ -508,6 +521,13 @@ mod tests {
         assert_eq!(custom.words(monday), "Every 2 weeks on Monday and Wednesday");
         custom.days = vec![Weekday::Friday];
         assert_eq!(custom.rule(monday, false, &zone), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR", "the start's day is always one");
+
+        // Monday to Friday is said as Repeat names it, with its end, not as five days listed.
+        let working = Custom { days: vec![Weekday::Friday, Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday], ends: Ends::After(5), ..Custom::new(monday) };
+        assert_eq!(working.words(monday), "Every weekday, 5 times");
+        assert_eq!(Custom { ends: Ends::Never, ..working.clone() }.words(monday), "Every weekday");
+        assert_eq!(Custom { interval: 2, ..working.clone() }.words(monday), "Every 2 weeks on Monday, Tuesday, Wednesday, Thursday and Friday, 5 times", "every other week is not Every Weekday");
+        assert_eq!(Custom { days: vec![Weekday::Monday, Weekday::Wednesday], ..working }.words(monday), "Every week on Monday and Wednesday, 5 times");
 
         let tuesday = date(2027, 2, 9); // The second Tuesday.
         let monthly = Custom { frequency: Frequency::Monthly, monthly: MonthlyOn::Weekday, ends: Ends::After(10), ..Custom::new(tuesday) };

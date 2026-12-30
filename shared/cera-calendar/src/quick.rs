@@ -895,6 +895,13 @@ impl Scan<'_> {
                 if let Some((next, span @ Day::Span { .. })) = self.date_at(at + 1) {
                     return Some((next, span));
                 }
+                // "from tomorrow", "fra fredag": the word belongs to the day, not to the title. A bare number
+                // is no day here ("from 12 to 13" is a time, read where it begins).
+                if let Some((next, day)) = self.day_at(at + 1, false)
+                    && day != Day::Impossible
+                {
+                    return Some((next, day));
+                }
             }
             _ => {}
         }

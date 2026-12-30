@@ -1142,6 +1142,21 @@ fn rule(r: &Reading) -> String {
 }
 
 #[test]
+fn from_before_a_day_is_no_part_of_the_title() {
+    // Review A's defect 1: "from" stayed in the title when a day followed it.
+    let r = reading("Cera test: flow standup every weekday 9:00 to 9:15 from tomorrow 5 times");
+    assert_eq!(r.title, "Cera test: flow standup");
+    assert_eq!(when(&r), "2026-12-31 09:00 to 09:15");
+    assert_eq!(rule(&r), "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=5");
+    assert_eq!(reading("Review from tomorrow 14:00").title, "Review");
+    assert_eq!(reading("Planlaegning fra fredag kl. 10").title, "Planlaegning");
+    assert_eq!(reading("Review from friday 14:00").title, "Review");
+    // A time after "from" stays a time, and a title that merely has the word keeps it.
+    assert_eq!(reading("Conference from 12 to 13").title, "Conference");
+    assert_eq!(reading("Notes from Anna").title, "Notes from Anna");
+}
+
+#[test]
 fn repeats_in_both_languages() {
     // 09:30 has passed at 10:00: tomorrow, a weekday.
     let r = reading("Standup every weekday at 9:30");
