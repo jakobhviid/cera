@@ -785,7 +785,7 @@ mod tests {
     #[test]
     fn the_pages_are_gnomes_by_name_in_gnomes_order() {
         let titles: Vec<&str> = pages(Platform::Mac).into_iter().map(Page::title).collect();
-        assert_eq!(titles, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
+        assert_eq!(titles, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Contacts", "Privacy and Security", "AI Agents"]);
         let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
         let heads: Vec<&str> = all.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
         assert_eq!(heads, titles);

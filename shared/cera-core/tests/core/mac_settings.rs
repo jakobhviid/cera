@@ -79,7 +79,7 @@ async fn the_window_has_gnomes_pages_and_a_change_of_cera_s_own_is_kept_and_foll
     let mut window = mail.open(View::Settings).await.expect("open");
     let rows = remote::until(&mut window, |_| true).await;
     let heads: Vec<&str> = settings(&rows).iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
-    assert_eq!(heads, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
+    assert_eq!(heads, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Contacts", "Privacy and Security", "AI Agents"]);
     assert!(switch(row(&rows, "set:keep-running")), "on by default, as GNOME's Run in Background");
     assert_eq!(row(&rows, "set:keep-running").title, "Keep Running in the Background");
 

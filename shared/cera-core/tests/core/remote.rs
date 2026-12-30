@@ -778,3 +778,138 @@ async fn the_contacts_app_makes_edits_undoes_and_deletes_a_contact() {
     let asked = contacts.contacts(ContactsRequest::Delete { keys: vec![bob.clone()], asked: false, style: NameStyle::FirstLast }).await.expect("answer");
     assert!(matches!(&asked, ContactsAnswer::Ask { question } if question.title == "Delete “Bob”?"), "{asked:?}");
 }
+
+/// Go To over the Contacts window (rule 10, DESIGN.md "What Go To is for, and its rules": from what is on the screen,
+/// can the person tell exactly what Enter will do, without remembering anything done earlier in the list?): the rows
+/// are the commands that apply to what is selected, each titled with whose card it acts on, only those the Mac does;
+/// Enter says which command the app does, and nothing is dimmed.
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_over_the_contacts_window_offers_the_commands_that_apply_to_what_is_selected() {
+    use cera_wire::messages::{ContactsFacts, GoTo, GoToAnswer, GoToThen};
+    let fake = kept_contacts().await;
+    let process = process(&fake).await;
+    let (contacts, _events) = app(&process, App::Contacts).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = contacts.open(list).await.expect("open");
+    let Rows::Contacts(rows) = until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await else { panic!("the list") };
+    let (alice, bob) = (rows[0].key.clone(), rows[1].key.clone());
+    let go = async |facts: ContactsFacts, text: &str| {
+        let answer = tokio::time::timeout(WAIT, contacts.go_to(GoTo::OpenContacts { text: text.into(), facts })).await.expect("in time").expect("answered");
+        let GoToAnswer::Listed { rows, .. } = answer else { panic!("not a list: {answer:?}") };
+        rows
+    };
+    let facts = |selection: Vec<String>| ContactsFacts { selection, place: "all".into(), sidebar: true, editing: false, order: ListOrder::FirstName, style: NameStyle::FirstLast };
+
+    // What a typed word lists, as titles (an empty query lists only what was used lately, never every command).
+    let titles_of = async |facts: ContactsFacts, text: &str| -> Vec<String> { go(facts, text).await.into_iter().map(|row| row.title).collect() };
+
+    // Nothing selected: the commands that need no selection are there, the ones that need one are not.
+    for (text, present) in [("import", "Import Contacts…"), ("export", "Export All Contacts…"), ("duplicates", "Look for Duplicates…"), ("clipboard", "New Contact from Clipboard"), ("new contact", "New Contact")] {
+        let titles = titles_of(facts(vec![]), text).await;
+        assert!(titles.iter().any(|title| title == present), "{present}: {titles:?}");
+    }
+    for (text, absent) in [("delete", "Delete"), ("merge", "Merge"), ("share", "Share"), ("edit", "Edit")] {
+        let titles = titles_of(facts(vec![]), text).await;
+        assert!(!titles.iter().any(|title| title.starts_with(absent)), "{absent}: nothing selected: {titles:?}");
+    }
+    // What waits for another app's window (10G) is left out, never dimmed.
+    for text in ["show mail", "new event"] {
+        let titles = titles_of(facts(vec![bob.clone()]), text).await;
+        assert!(!titles.iter().any(|title| title.starts_with("Show Mail with") || title.starts_with("New Event With")), "{titles:?}");
+    }
+    assert!(go(facts(vec![]), "import").await.iter().all(|row| !row.held), "nothing dimmed");
+
+    // Two contacts selected: they can be merged, deleted and put in a group together; each row says how many.
+    let both = vec![alice.clone(), bob.clone()];
+    for (text, present) in [("merge", "Merge 2 Contacts…"), ("delete", "Delete 2 Contacts…"), ("group", "Add 2 Contacts to Group…"), ("export", "Export 2 Contacts…")] {
+        let titles = titles_of(facts(both.clone()), text).await;
+        assert!(titles.iter().any(|title| title == present), "{present}: {titles:?}");
+    }
+    assert!(!titles_of(facts(both), "share").await.iter().any(|title| title.contains("QR")), "one card at a time");
+
+    // One selected: its name is in each title, so the person can tell whose card Enter acts on.
+    for (text, present) in [("delete", "Delete “Bob”…"), ("share", "Share “Bob” as QR Code…"), ("export", "Export “Bob”…"), ("copy address", "Copy Address of “Bob”"), ("new message", "New Message to “Bob”")] {
+        let titles = titles_of(facts(vec![bob.clone()]), text).await;
+        assert!(titles.iter().any(|title| title == present), "{present}: {titles:?}");
+    }
+
+    // Enter on a command: the app does it, as its menu does.
+    let typed = go(facts(vec![]), "import").await;
+    assert_eq!(typed[0].title, "Import Contacts…");
+    let done = tokio::time::timeout(WAIT, contacts.go_to(GoTo::Enter { text: "import".into(), shown_for: "import".into(), at: 0 })).await.expect("in time").expect("answered");
+    assert_eq!(done, GoToAnswer::Done { then: Some(GoToThen::Act { act: "command".into(), value: "import-contacts".into(), said: None }) });
+
+    // Mail's Go To has none of the Contacts window's commands.
+    let (mail, _events) = app(&process, App::Mail).await;
+    let top = tokio::time::timeout(WAIT, mail.go_to(GoTo::Open { here: "mail".into(), text: "import".into() })).await.expect("in time").expect("answered");
+    let (titles, _, _) = listed(&top);
+    assert!(!titles.contains(&"Import Contacts…"), "{titles:?}");
+}
+
+/// Several contacts put in a group at once over the wire (one request for every address not in it yet, one Undo for the
+/// lot), the groups to choose from with the sheet's words, and what cannot be offered said.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_app_adds_several_contacts_to_a_group_and_takes_it_back() {
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let fake = kept_contacts().await;
+    let batch = |id: &str| serde_json::json!({ "Code": 1001, "Responses": [{ "ID": id, "Response": { "Code": 1000 } }] });
+    for (verb, at, id) in [("PUT", "/api/contacts/v4/contacts/emails/label", "e-alice"), ("PUT", "/api/contacts/v4/contacts/emails/unlabel", "e-alice")] {
+        Mock::given(method(verb)).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(batch(id))).mount(fake.server()).await;
+    }
+    let process = process(&fake).await;
+    let (contacts, _events) = app(&process, App::Contacts).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = contacts.open(list).await.expect("open");
+    let Rows::Contacts(rows) = until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await else { panic!("the list") };
+    let alice = rows[0].key.clone();
+    let friends = format!("group:{TEST_USER_ID}/g-friends");
+
+    let answer = contacts.contacts(ContactsRequest::Groups { keys: vec![alice.clone()], style: NameStyle::FirstLast }).await.expect("answer");
+    let ContactsAnswer::Groups { title, groups, .. } = answer else { panic!("groups: {answer:?}") };
+    assert_eq!(title, "Add “Alice” to a Group");
+    assert_eq!((groups[0].key.as_str(), groups[0].name.as_str(), groups[0].members), (friends.as_str(), "Friends", 1));
+
+    let done = contacts.contacts(ContactsRequest::AddToGroup { keys: vec![alice.clone()], group: friends.clone() }).await.expect("answer");
+    assert!(matches!(&done, ContactsAnswer::Done { said, undo: true, .. } if said == "Added to “Friends”"), "{done:?}");
+    let again = contacts.contacts(ContactsRequest::AddToGroup { keys: vec![alice.clone()], group: friends.clone() }).await.expect("answer");
+    assert!(matches!(&again, ContactsAnswer::Done { said, .. } if said == "Already in “Friends”"), "{again:?}");
+    let undone = contacts.contacts(ContactsRequest::Undo { anyway: false }).await.expect("answer");
+    assert!(matches!(&undone, ContactsAnswer::Done { said, .. } if said == "Change undone"), "{undone:?}");
+    let across = contacts.contacts(ContactsRequest::AddToGroup { keys: vec![alice, "other/1".into()], group: friends }).await.expect("answer");
+    assert!(matches!(&across, ContactsAnswer::Refused { words, .. } if words.starts_with("Contacts join only")), "{across:?}");
+}
+
+/// A card shared as a code over the wire is the modules with their quiet edge, drawn by the app as they are, and says what
+/// is not in it; a contact whose card is not stored is not shared; the pictures asked for are those the store holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_app_shares_a_card_as_a_code() {
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    let fake = kept_contacts().await;
+    keeping_one_contact(&fake).await;
+    let process = process(&fake).await;
+    let (contacts, _events) = app(&process, App::Contacts).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = contacts.open(list).await.expect("open");
+    until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+    let ContactsAnswer::Form { account, form, .. } = contacts.contacts(ContactsRequest::Form { key: None, account: None }).await.expect("answer") else { panic!("a form") };
+    let mut typed = form.clone();
+    typed.name = "Cera test: Eve".into();
+    typed.emails = vec!["eve@example.com".into()];
+    let ContactsAnswer::Done { key: Some(key), .. } = contacts.contacts(ContactsRequest::Save { account, id: None, shown: form, typed }).await.expect("answer") else { panic!("made") };
+
+    let shared = contacts.contacts(ContactsRequest::Share { key: key.clone() }).await.expect("answer");
+    let ContactsAnswer::Shared { name, label, caption, side, dark, note } = shared else { panic!("shared: {shared:?}") };
+    assert_eq!((name.as_str(), label.as_str(), note), ("Cera test: Eve", "QR code of the card of Cera test: Eve", None));
+    assert!(caption.starts_with("Scan it with a phone's camera"), "{caption}");
+    assert_eq!(dark.len(), (side * side) as usize);
+    assert!(side >= 21 + 8, "a version 1 code is 21 modules and the quiet edge is four on each side: {side}");
+    assert!(dark[..side as usize * 4].iter().all(|module| !module), "the quiet edge is light");
+    assert!(dark.iter().any(|module| *module), "and the code has dark modules");
+
+    let none = contacts.contacts(ContactsRequest::Share { key: "nobody/1".into() }).await.expect("answer");
+    assert!(matches!(none, ContactsAnswer::Refused { .. }), "{none:?}");
+    let ContactsAnswer::Pictures { found } = contacts.contacts(ContactsRequest::Pictures { keys: vec![key] }).await.expect("answer") else { panic!("pictures") };
+    assert!(found.is_empty(), "a contact with no picture is not listed");
+}
