@@ -190,6 +190,11 @@ final class ClientModel {
             place = route
             present()
             signIn.begin()
+
+        case .settings:
+            // The menu bar item's Settings…: this app comes forward and draws the one Settings window.
+            NSApp.activate()
+            openSettings?()
         default:
             // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
             // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.
