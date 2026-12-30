@@ -124,6 +124,12 @@ impl Plan {
     pub fn choices_now(&self) -> Option<Choices> {
         self.choices(chrono::Local::now())
     }
+
+    /// Proton's times at the moment `now`, at its offset from UTC (for a moment given by hand: `cera-dev typed --at`).
+    pub fn choices_at(&self, now: &Zoned) -> Option<Choices> {
+        let offset = chrono::FixedOffset::east_opt(now.offset().seconds())?;
+        self.choices(chrono::DateTime::from_timestamp(now.timestamp().as_second(), 0)?.with_timezone(&offset))
+    }
 }
 
 /// A time typed ("friday 9", "tomorrow 8:30"), read as when to snooze until: a day and a time in the future, the

@@ -49,6 +49,11 @@ usage:
                                 make a folder or label in one of Proton's colours (#rrggbb; an unknown one lists them)
   cera-dev delete-place <account> <id>
                                 delete a folder or label; its messages stay in All Mail
+  cera-dev typed <text> [--field snooze|schedule|expiration] [--free] [--at <moment>] [--twelve] [--month-first]
+                                the rows a time typed gives in a field (docs/design/typed-times.md), as Snooze's
+                                level shows them: each reading, Proton's own times where one is, the dimmed row, the
+                                dim line; --free a plan with no custom times, --at a moment (2026-12-30T15:00, in this
+                                computer's zone) instead of now. Asks nothing, of Proton or the store
   cera-dev find <account> <words> [proton]
                                 what the search field suggests: the search, tokens, mail on this computer, and
                                 with proton the one page a pause in typing asks Proton for
@@ -339,6 +344,7 @@ fn command(args: &[&str]) -> ExitCode {
         ["places", account] => run(places(account)),
         ["reading", account] => run(reading(account)),
         ["search", account, words] => run(search(account, words)),
+        ["typed", text, ref options @ ..] => typed(text, options),
         ["find", account, words] => run(find(account, words, false)),
         ["to-me", account, place] => match place.parse() {
             Ok(place) => run(to_me(account, place)),
@@ -606,6 +612,64 @@ fn command(args: &[&str]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `cera-dev typed`: the rows of a time typed, with no window and no account.
+fn typed(text: &str, options: &[&str]) -> ExitCode {
+    use cera_core::snoozing::{Level, Plan};
+    use cera_core::times::{self, Custom, Purpose, Writing};
+    let mut purpose = Purpose::Snooze;
+    let mut paid = true;
+    let mut at: Option<jiff::Zoned> = None;
+    let mut writing = Writing::default();
+    let mut rest = options.iter();
+    while let Some(option) = rest.next() {
+        match *option {
+            "--field" => {
+                purpose = match rest.next().copied() {
+                    Some("snooze") => Purpose::Snooze,
+                    Some("schedule") => Purpose::ScheduleSend,
+                    Some("expiration") => Purpose::Expiration,
+                    other => return fail(format!("--field snooze|schedule|expiration, not {other:?}")),
+                }
+            }
+            "--free" => paid = false,
+            "--twelve" => writing.twelve_hour = true,
+            "--month-first" => writing.day_first = false,
+            "--at" => match rest.next().map(|moment| moment.parse::<jiff::civil::DateTime>().map(|moment| moment.to_zoned(jiff::tz::TimeZone::system()))) {
+                Some(Ok(Ok(moment))) => at = Some(moment),
+                _ => return fail("--at <moment>: 2026-12-30T15:00, in this computer's zone"),
+            },
+            other => return fail(format!("unknown option {other}")),
+        }
+    }
+    let now = at.unwrap_or_else(jiff::Zoned::now);
+    let clock = |time: jiff::civil::Time| if writing.twelve_hour { time.strftime("%-I:%M %p").to_string() } else { time.strftime("%H:%M").to_string() };
+    let custom = if paid { Custom::All } else { Custom::None };
+    let shown = match purpose {
+        Purpose::Snooze => {
+            let Some(choices) = (Plan { paid, week_start: Some(writing.week_start) }).choices_at(&now) else { return fail("no snooze times for that moment") };
+            let level = Level::new(choices, custom, writing, &now, &clock);
+            let (shown, line) = level.shown(&cera_core::goto::learned::Learned::none(), text, &now, &clock);
+            (shown.into_iter().map(|shown| shown.row).collect::<Vec<_>>(), line)
+        }
+        _ => {
+            let typed = times::rows(purpose, text, &now, writing, &[], &custom, &clock);
+            (typed.rows, typed.line)
+        }
+    };
+    println!("at {} ({}), {}", now.strftime("%a %-d %B %Y, %H:%M %Z"), if paid { "a paid plan" } else { "a free plan" }, purpose.verb());
+    for row in &shown.0 {
+        match (&row.note, &row.detail) {
+            (Some(note), _) if note.held => println!("  (dimmed) {}  ·  {}", row.title, note.words),
+            (_, Some(detail)) => println!("  {}  ·  {detail}  [{}]", row.title, row.id),
+            _ => println!("  {}  [{}]", row.title, row.id),
+        }
+    }
+    if let Some(line) = shown.1 {
+        println!("  {line}");
+    }
+    ExitCode::SUCCESS
 }
 
 fn fail(error: impl std::fmt::Display) -> ExitCode {
