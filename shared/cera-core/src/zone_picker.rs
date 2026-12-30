@@ -188,7 +188,7 @@ mod tests {
         let rows = rows(opened, &clock);
         let learned = Learned::none();
         let order = Order::new(&rows);
-        let of = Of { rows: &rows, before: Before::All, create: None, reads: None, search: None, suggest: false, learned: &learned };
+        let of = Of { rows: &rows, before: Before::All, create: None, reads: None, reads_first: false, search: None, suggest: false, learned: &learned };
         order.rows(of, text).into_iter().map(|shown| shown.row.id).collect()
     }
 

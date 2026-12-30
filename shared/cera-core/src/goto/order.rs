@@ -3,7 +3,9 @@
 //! typed, the thing in view's few ([`crate::one_list::IN_VIEW_FIRST`]) and then what the level's [`Before`] says;
 //! typed, the ranked matches, a row learned for the text first and the thing in view lifted one coarse tier
 //! ([`crate::one_list::context_first`]); then the creation row (rule 9), a row read from the text (rule 8), and the
-//! search row last (rule 11). Move to…'s first row before anything is typed, once it was used, says "Suggested".
+//! search row last (rule 11). A level whose field takes a time (Snooze's, `crate::snoozing::Level`) puts the rows read
+//! from the text first ([`Of::reads_first`]), and beside them keeps only the rows whose words the text starts, so
+//! "sun" read as Sunday does not drag in every row through the letters of "Snooze Until". Move to…'s first row before anything is typed, once it was used, says "Suggested".
 //!
 //! The rows are gathered as the level opens ([`Order::new`]) and ordered only by what is typed and what is learned
 //! (rule 7): GNOME's windows and the Mac's core process both ask [`Order::rows`], and draw what it gives.
@@ -82,7 +84,7 @@ impl List {
 
     /// What [`Order::rows`] orders, with what is learned in `learned`.
     pub fn of<'a>(&'a self, learned: &'a Learned) -> Of<'a> {
-        Of { rows: &self.rows, before: self.before, create: self.create.as_ref(), reads: None, search: self.search.as_ref(), suggest: self.suggest, learned }
+        Of { rows: &self.rows, before: self.before, create: self.create.as_ref(), reads: None, reads_first: false, search: self.search.as_ref(), suggest: self.suggest, learned }
     }
 }
 
@@ -100,6 +102,9 @@ pub struct Of<'a> {
     pub create: Option<&'a Create>,
     /// The rows read from what is typed (rule 8), last before the search row.
     pub reads: Option<Reads<'a>>,
+    /// The rows read come first, and where there are any, a row of the level beside them only where each word typed
+    /// starts one of its title's words (a time field's level: Snooze's).
+    pub reads_first: bool,
     /// Go To's last row (rule 11), with the search field's key.
     pub search: Option<&'a Option<String>>,
     /// Move to…: the first row before anything is typed, once it was used, is marked "Suggested".
@@ -168,7 +173,13 @@ impl Order {
         if let Some(reads) = of.reads
             && !query.commands_only
         {
-            shown.extend(reads(text).into_iter().map(Shown::of));
+            let read: Vec<Shown> = reads(text).into_iter().map(Shown::of).collect();
+            if of.reads_first && !read.is_empty() {
+                let beside: Vec<Shown> = shown.into_iter().filter(|shown| words_start(text, &shown.row.title) && !read.iter().any(|known| known.row.id == shown.row.id)).collect();
+                shown = read.into_iter().chain(beside).collect();
+            } else {
+                shown.extend(read);
+            }
         }
         if let Some(key) = of.search
             && !query.commands_only
@@ -180,6 +191,13 @@ impl Order {
     }
 }
 
+/// Whether each word of `text` starts a word of `title`, in any case: "next week" starts "Snooze Until Next Week",
+/// "sun" starts nothing in "Snooze Until Tomorrow".
+fn words_start(text: &str, title: &str) -> bool {
+    let words: Vec<String> = title.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect();
+    text.split_whitespace().map(str::to_lowercase).all(|typed| words.iter().any(|word| word.starts_with(&typed)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,7 +207,7 @@ mod tests {
     const BEFORE: Before = Before::With(BEFORE_KINDS, BEFORE_MOST);
 
     fn of<'a>(rows: &'a [Row], before: Before, learned: &'a Learned) -> Of<'a> {
-        Of { rows, before, create: None, reads: None, search: None, suggest: false, learned }
+        Of { rows, before, create: None, reads: None, reads_first: false, search: None, suggest: false, learned }
     }
 
     fn ids(shown: &[Shown]) -> Vec<&str> {
@@ -258,5 +276,31 @@ mod tests {
         assert_eq!(order.rows(suggesting, "")[0].kind, "Folder", "nothing used yet");
         used.learn("move:folder:1", "").expect("kept");
         assert_eq!(order.rows(suggesting, "")[0].kind, "Suggested");
+    }
+
+    /// A time field's level puts the rows read first, and beside them only rows whose words the text starts; where
+    /// nothing is read, the rows match by name as everywhere.
+    #[test]
+    fn a_time_fields_reads_come_first() {
+        let rows = vec![
+            Row::new("snooze:tomorrow", RowKind::Command, "Snooze Until Tomorrow"),
+            Row::new("snooze:next-week", RowKind::Command, "Snooze Until Next Week"),
+            Row::new("snooze:this-weekend", RowKind::Command, "Snooze Until This Weekend"),
+        ];
+        let learned = Learned::none();
+        let order = Order::new(&rows);
+        let read = |text: &str| -> Vec<Row> {
+            match text {
+                "sun" => vec![Row::new("snooze:at:1", RowKind::Command, "Snooze Until Sun 3 January, 09:00")],
+                "next week" => vec![rows[1].clone()],
+                "week" => vec![Row::new("snooze:at:2", RowKind::Command, "Snooze Until Mon 4 January, 09:00")],
+                _ => Vec::new(),
+            }
+        };
+        let of = Of { reads: Some(&read), reads_first: true, ..of(&rows, Before::All, &learned) };
+        assert_eq!(ids(&order.rows(of, "sun")), ["snooze:at:1"], "no row dragged in through the letters of Snooze Until");
+        assert_eq!(ids(&order.rows(of, "next week")), ["snooze:next-week"], "a row read and named is one row");
+        assert_eq!(ids(&order.rows(of, "week")), ["snooze:at:2", "snooze:next-week", "snooze:this-weekend"]);
+        assert_eq!(ids(&order.rows(of, "tom")), ["snooze:tomorrow"], "nothing read: by name");
     }
 }

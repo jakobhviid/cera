@@ -285,6 +285,7 @@ impl Open {
             before: level.before,
             create: level.create.as_ref(),
             reads,
+            reads_first: false,
             search: level.search.as_ref(),
             suggest: level.suggest,
             learned: level.learned.core(),

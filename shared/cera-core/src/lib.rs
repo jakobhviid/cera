@@ -107,6 +107,7 @@ pub mod sign_in_page;
 pub mod signatures;
 mod stores;
 pub mod threads;
+pub mod times;
 pub mod tray;
 pub mod triage;
 pub mod update_restart;
