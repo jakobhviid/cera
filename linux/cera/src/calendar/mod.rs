@@ -710,11 +710,15 @@ impl CalendarWindow {
         });
     }
 
-    /// The toggle group's views: Day, Week, Month and Year; narrow, Day and Agenda.
+    /// The toggle group's views: Day, Week, Month and Year; narrow, Day and Agenda. The group is made again only when
+    /// the views it offers change (the window narrowing or widening); a switch of view only moves its active toggle.
+    ///
+    /// Never made again inside its own `notify::active-name`: with the group removed and added to there, the handler
+    /// ran again once it returned (with `quiet` already released), made the group again, and so on, at full speed and
+    /// growing, with Agenda still on screen (Day pressed from Agenda in a narrow window). With the group left as it is,
+    /// the person's choice is heard once.
     fn fill_toggle(&self) {
         let inner = self.inner();
-        inner.quiet.set(true);
-        inner.toggle.remove_all();
         let toggles: &[(&str, &str, &str)] = if inner.narrow.get() {
             &[("day", "Day", "Day (Ctrl+1)"), ("week", "Agenda", "Agenda (Ctrl+2)")]
         } else {
@@ -725,8 +729,15 @@ impl CalendarWindow {
                 ("year", "Year", "Year (Ctrl+4)"),
             ]
         };
-        for (name, label, tip) in toggles {
-            inner.toggle.add(adw::Toggle::builder().name(*name).label(*label).tooltip(*tip).build());
+        let held: Vec<String> = (0..inner.toggle.n_toggles()).filter_map(|index| inner.toggle.toggle(index)).map(|toggle| toggle.name().to_string()).collect();
+        // Wide and narrow offer different names (four toggles, two), so the names say whether the views changed.
+        let rebuild = held.iter().map(String::as_str).ne(toggles.iter().map(|(name, ..)| *name));
+        inner.quiet.set(true);
+        if rebuild {
+            inner.toggle.remove_all();
+            for (name, label, tip) in toggles {
+                inner.toggle.add(adw::Toggle::builder().name(*name).label(*label).tooltip(*tip).build());
+            }
         }
         let active = match self.view() {
             View::Day => "day",
@@ -734,12 +745,16 @@ impl CalendarWindow {
             View::Year => "year",
             View::Week | View::Agenda => "week",
         };
-        inner.toggle.set_active_name(Some(active));
+        if inner.toggle.active_name().as_deref() != Some(active) {
+            inner.toggle.set_active_name(Some(active));
+        }
         inner.quiet.set(false);
-        // Never squeezed to "…": the toggle asks for its natural width, and the period's title gives way instead.
-        inner.toggle.set_size_request(-1, -1);
-        let (_, natural, _, _) = inner.toggle.measure(gtk::Orientation::Horizontal, -1);
-        inner.toggle.set_size_request(natural, -1);
+        if rebuild {
+            // Never squeezed to "…": the toggle asks for its natural width, and the period's title gives way instead.
+            inner.toggle.set_size_request(-1, -1);
+            let (_, natural, _, _) = inner.toggle.measure(gtk::Orientation::Horizontal, -1);
+            inner.toggle.set_size_request(natural, -1);
+        }
     }
 
     /// Shows or hides the sidebar as the window decides, which is not the person's choice and is not kept.

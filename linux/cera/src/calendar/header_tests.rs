@@ -4,6 +4,8 @@
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use cera_calendar::view::View;
+
 use super::CalendarWindow;
 
 fn spin() {
@@ -178,6 +180,73 @@ fn the_controls_move_to_the_bottom_bar_as_the_window_narrows() {
         assert_eq!((at(&nav), at(&views)), ("bottom", "bottom"), "tight");
         window.fold(false, false, false);
         assert_eq!((at(&nav), at(&views)), ("header", "header"), "wide again");
+        window.window().destroy();
+    });
+}
+
+/// Ends the process with `what` if the test is still running after `secs` seconds: a loop on the GTK thread cannot be
+/// interrupted from inside it, and a test that hangs the gate is worse than one that fails.
+struct Watchdog(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Watchdog {
+    fn new(secs: u64, what: &'static str) -> Self {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = std::sync::Arc::clone(&done);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            if !seen.load(std::sync::atomic::Ordering::SeqCst) {
+                eprintln!("HUNG after {secs} s: {what}");
+                std::process::abort();
+            }
+        });
+        Self(done)
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Day pressed from Agenda in a narrow window ran away: the views' group was made again inside its own
+/// `notify::active-name`, which came round again, so the window span at about 190% CPU and grew 50 MB a second with
+/// Agenda on screen (PRINCIPLES.md, 3). A switch of view only moves the group's active toggle: the group is made again
+/// only where the views it offers change, and every switch, narrow and wide, comes back at once.
+#[test]
+fn a_switch_of_view_leaves_the_views_group_as_it_is() {
+    crate::gtk_test::run("a_switch_of_view_leaves_the_views_group_as_it_is", || {
+        let _animations = crate::gtk_test::Animations::set(false);
+        let _watch = Watchdog::new(60, "a switch of view did not come back (the views' group made again in its own handler)");
+        let window = window("switch");
+        let inner = window.inner();
+        let names = || (0..inner.toggle.n_toggles()).filter_map(|index| inner.toggle.toggle(index)).map(|toggle| toggle.name().to_string()).collect::<Vec<_>>();
+        let press = |name: &str| {
+            inner.toggle.set_active_name(Some(name));
+            spin();
+        };
+        for (label, narrow, switches) in [
+            ("narrow", true, vec![("day", View::Day), ("week", View::Agenda), ("day", View::Day), ("week", View::Agenda)]),
+            ("wide", false, vec![("month", View::Month), ("day", View::Day), ("year", View::Year), ("week", View::Week), ("month", View::Month)]),
+        ] {
+            window.window().set_default_size(if narrow { 600 } else { 1400 }, 800);
+            window.fold(narrow, narrow, false);
+            spin();
+            let toggles: Vec<adw::Toggle> = (0..inner.toggle.n_toggles()).filter_map(|index| inner.toggle.toggle(index)).collect();
+            assert_eq!(toggles.len(), if narrow { 2 } else { 4 }, "{label}: the views offered");
+            for (name, view) in switches {
+                press(name);
+                assert_eq!(window.view(), view, "{label}: {name} chosen");
+                assert_eq!(inner.toggle.active_name().as_deref(), Some(name), "{label}: the group says {name}");
+                let now: Vec<adw::Toggle> = (0..inner.toggle.n_toggles()).filter_map(|index| inner.toggle.toggle(index)).collect();
+                assert_eq!(now, toggles, "{label}: switching to {name} left the group's toggles as they were");
+            }
+        }
+        // Narrowing and widening still change what the group offers.
+        window.fold(true, true, false);
+        assert_eq!(names(), ["day", "week"], "narrowed again");
+        window.fold(false, false, false);
+        assert_eq!(names(), ["day", "week", "month", "year"], "widened again");
         window.window().destroy();
     });
 }
