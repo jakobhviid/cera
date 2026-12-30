@@ -92,9 +92,6 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
 not found); the menu bar's "Post a Test Notification" row is to go.
 
-**From 9A, small:** a Sign Out can answer "still in use" for up to 10 s while the background fills hold the account
-(GNOME the same).
-
 **From EV1b (the events flow's defects, merged 2026-12-30):**
 - **A crash closing an event's card in a hurry** (SEGV in `gtk_accessible_update_children` from `gtk_widget_unparent`,
   the idle `popover.unparent()` in `calendar::popover::open`'s `connect_closed`): a cancelled copy's card, ⋮, Remove
@@ -103,9 +100,24 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **The card's reminders line says "Reminders from the calendar"** while the calendar's reminders are not known: the
   core holds them only minutes after `calendar_details`. Keep them in the store with the calendar (EV3a or EV3c); no new
   request.
+- **An end time zone picked keeps the instant** (EV1c): Copenhagen 11:00 to 11:00, then End Time Zone Tokyo, reads
+  "19:00, 0 min". The designed "same on the clock there", but a flight keeps the clock: for EV3a's pane, which
+  replaces the form.
+- **Two rows for one place in the zone picker,** where Proton lists both a zone and its old name (`Asia/Calcutta` and
+  `Asia/Kolkata`): show the current name only, found by either (the orchestrator, 2026-12-30). Small; with EV2c.
+- **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
+  that is more than one place.
+- **The fake Protons share one user id** (`TEST_USER_ID`), so no core test can show Save Contacts In's chosen
+  account winning over the account met (unit tests cover the order): give each fake its own id.
 - **Stepping quickly through many periods** asked one account's events 64 times in a minute (Alt+Right held into
   2028). A person's own use, but more than a glance needs: the views' fetch to wait for the period to settle (a short
   debounce) or coalesce, with a budget test (EV2c, with opening on today and going to a date).
+
+**From 10F (the Mac's Contacts app, merged 2026-12-30), for a second Contacts package on the Mac:** vCard import and
+export (`transfer.rs`, the panels), Merge and Look for Duplicates (`merge.rs`), Share, the Encryption sheet, New
+Contact from pasted text (`parse_pasted`), Add to Contacts…, Add to Group for several contacts, the list's pictures,
+Go To serving the Contacts commands, and Show Mail and New Event With… on the card (with 10G). The form's photo well
+and name parts are built but were not run on the VM.
 
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
@@ -216,26 +228,6 @@ maintainer says; each with where it is and how it shows):
   (Ivory cut to its bounds and made square, and `-rounded`), and the page `ci/release.sh` builds
   (`site/build.py`) and the shared link's card use it (DESIGN.md, "The icon"). The software page's icon is the cut,
   rounded copy (the website's repository, 2026-12-29). Since 2026-12-30 the desktop's icons fill their square too.
-- **One account for contacts, as a choice (maintainer, 2026-12-30).** A person who keeps all their contacts in one
-  account (their private one, which syncs better and serves their work too) wants Cera to save and read contacts there.
-  Preferences, Contacts (Settings on the Mac), shown only with two or more accounts: **Save Contacts In**, "The Account
-  in Use" (today's rule: the group's or card's account, asking when unsure) or one account by its label ("Private",
-  "Work"). With an account chosen, New Contact, Add to Contacts…, Save as New Contact, an import and Add to Existing
-  Contact… go to it without asking (the form names the account and can change it); and the person card, a sender's
-  name and picture, the composer's suggestions and Go To's people read that account's card first and the others' only
-  as a fallback. Cards are still never merged across accounts, and the Contacts window still shows every account. If
-  the chosen account is signed out, today's rule holds until it is back. In the core (`cera_core::preferences`, the
-  person card's and the suggestions' lookup), a budget test showing no new request; DESIGN.md's account rules and
-  docs/parity.md's rows; the Mac's Settings row with 9A's follow-ups. Answers the open item below on Add to Existing
-  Contact…'s list. It stands on its own, with no bond (maintainer, 2026-12-30); the bond ("Contacts across
-  accounts") builds on it, its main account the one chosen here, and the setting moves to the Sync page with S3.
-- **The signature in replies and forwards too, on by default (maintainer, 2026-12-30).** Today only a new message
-  begins with the address's signature; a reply or forward begins without it, and adding it means digging for it.
-  Easier to have it and delete it than to find it: every message Cera begins (new, Reply, Reply All, Forward, Edit as
-  New) begins with the From address's signature, in a reply or forward between the place to write and the quoted part,
-  replaced when From changes as now (DESIGN.md, "Signatures"); a reply with nothing but its signature counts as
-  nothing written, as a new message's does. Preferences, Composing: **Signature in Replies and Forwards**, a switch,
-  on (Settings, Mail on the Mac, with 10C). DESIGN.md and docs/parity.md with it.
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
@@ -243,9 +235,6 @@ maintainer says; each with where it is and how it shows):
 - **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
   2. *Colours:* **done on GNOME** (package Vivid colours): Preferences, Appearance, Colours, Soft or Vivid, in
      DESIGN.md, "The calendar's colours". Left: the Mac's (M3).
-- **Add to Existing Contact… lists every open account's contacts**, each row naming its account where there are
-  several, not only the account that met the sender (built 2026-12-30; the orchestrator kept it: the row says where
-  the address goes). To narrow to the met account if the maintainer prefers.
 - **Making and managing events, a modern overhaul (the maintainer, 2026-12-29: "for a bit later, not this wave, but
   the next").** The whole experience of creating, editing and managing events (the popover, the quick form, the full
   form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
@@ -314,10 +303,8 @@ Each package is gated and merged alone; a beta after each wave.
 
   **The waves** (the orchestrator's, 2026-12-30). Each package's brief names both reviews' sections it builds.
   - **EV1, at once, side by side:** *EV1a, At Once* (Opus): A's F1 and B's F1 (changes shown at once, pending marks,
-    moving back, the grid following the card, Escape, toasts naming who was told). *EV1b, The Flow's Defects*
-    (Sonnet): A's fourteen and B's nineteen, less those another package takes, first checking B's memory hang (D1)
-    on today's build, since C0's loop grew memory the same way. *EV1c, Time Zones* (Sonnet): B's F2, the zone search
-    on Cera's list engine (any word, the offset, the time there, recent zones; UTC shown as UTC).
+    moving back, the grid following the card, Escape, toasts naming who was told). *EV1b* (the flow's defects) and
+    *EV1c* (time zones) merged 2026-12-30; A's A5, A8 and A14 go with EV3a and EV3b.
   - **EV2, after EV1a:** *EV2a, The New Card* (Opus): people and a Meet link added in the card, the title it will
     save shown, the default button naming Enter, an opaque placeholder (B's F3, A's E5b, the calendar review's
     finding 11), and what was E5b: the unnamed placeholder dragged and resized, its ghost going on past midnight as
@@ -366,7 +353,8 @@ it off once it is checked.
 - **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan.
 - **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
   and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in
-  groups keeping them. Each is tested against the fake Proton only, the lab accounts being free.
+  groups keeping them. Each is tested against the fake Proton only, the lab accounts being free. The Mac's (10F, built
+  2026-12-30) the same: New Group, Rename and Delete Group, Add to Group on the card.
 - **Mail from outside Proton:** Report Phishing and Unsubscribe on a real message (1B; a report goes to Proton for
   good), a phishing verdict's notice, remote content blocked and loaded, the lock line on outside mail.
 - **Reply All in a message's head** (built on GNOME, 2026-12-29): the button is live only where a message has someone besides
@@ -759,7 +747,7 @@ and wants the others to have them as well, for the web interface used now and th
 2026-12-30; to be planned into a wave when it fits. Every account count below works for two accounts or more
 (Private to Private 2 to Work).
 
-- **The main account is Save Contacts In,** built first and on its own in "The next batch" (it holds with no bond):
+- **The main account is Save Contacts In,** built on GNOME 2026-12-30 (`cera_core::save_in`; it holds with no bond):
   new contacts saved in the account chosen, details read from it first, the others as a fallback. The bond's main
   account is the one chosen there.
 - **The bond: one direction only.** The main account may copy its contacts to others, a switch per account (**Copy
@@ -1503,7 +1491,7 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10B* (from 9D): Show Mail, New Message, Show Contact, Edit Contact and Add to Contacts in a person's Go To level.
 - *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
   show and hide rows, and the grid's selection for Go To.
-- *10A to 10F* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
+- *10A to 10E* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
   message, an event, tomorrow, invitations, new message, event or contact, sign-in, settings).
 - *10A, 10D, 10E* (from 8B): each window's package adds its commands to `cera_core::mac_menus::SERVED` (empty now,
   so every core command is dimmed); menu items titled only for what is selected (Accept, Maybe and Decline; Show All
@@ -1511,7 +1499,7 @@ package moves these into the core first, with tests and no behaviour change, bef
   (Mark as Read and Unread ⇧⌘U, Star and Unstar ⇧⌘L, Move to Spam and Not Spam ⇧⌘J) both show while dimmed; the Mail
   window shows the one that applies. *10A to 10C:* the signed-out row in the sidebar with the key, and the notices as
   list rows and at the sidebar's foot (a notice line sits over the accounts window until then).
-- *10A, 10D, 10F* (from 8C): each window says what it shows through `Looking.shows` (only the accounts the agent
+- *10A, 10D* (from 8C): each window says what it shows through `Looking.shows` (only the accounts the agent
   sees) and classifies itself through `Looking.classify`; until then `get_state`'s `shows` is `{}`.
 - *10A:* which commands are on and the triage menu (`mail_window.rs`); search scope, opening a list or a selection,
   reply rules, New Message's account, the signed-out words; row dates, page size, loading and empty notes, the
@@ -1520,17 +1508,19 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10B:* mark-read batching (100 ms), four bodies at once, the notices and "N more unread", the head's words, editing
   a scheduled message, the tools per message, expiring mail never dragged out, the 1 MiB and 200 KiB limits, the
   attachment and link words.
-- *10C:* the draft's life (nothing written, close, discard with 8 s Undo, save states), when Send is allowed and why
+- *10C:* a reply or forward begun with `reply_draft_with(message, how, preferences.signature_in_replies)`,
+  Signature in Replies and Forwards' row in `settings_rows.rs` then `BOTH`; the draft's life (nothing written, close, discard with 8 s Undo, save states), when Send is allowed and why
   not, the send-without-expiration question, expiry and schedule words, `link_address`, recipient splitting, merged
   suggestions, the footer menu's offers, list numbering and markers.
-- *10D:* time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
+- *10D:* the zone picker on `cera_core::zone_picker` as it is (EV1c); time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
   search words, the sidebar's menu.
 - *10E:* editable and removable, the change queue, the question's order and defaults, paste, nudges, the card's line
   order, the form read back, drag outcomes, Meet's state, share, manage and import words. The Calendar's Undo has no
   cap or lifetime where Mail keeps 30 and Contacts 10, each for ten minutes: decided by the orchestrator (2026-12-30)
   that it keeps 30 for ten minutes as Mail's, set when it moves.
-- *10F:* Contacts' Undo (10, ten minutes), grouping, the card's sections, the form read back, import, export and merge
-  words, when a card is fetched.
+- *10F, left:* the import, export and merge words; Save Contacts In through `cera_core::save_in` and
+  `Preferences::save_contacts_in` where the core process serves Go To's people, its row in `settings_rows.rs` then
+  `BOTH`.
 - *10G:* drops' meanings and New Event with's invitees (`calendar/with_mail.rs`), the names of files dragged out.
 
 ### Wave 8: the core process and the apps' frame (5 packages; 8A first, then 8B, 8C and 8E at once; 8D any time)
@@ -1639,9 +1629,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
-- **The App Icon look in GNOME's app grid** (the Linux fixes, 2026-12-30): after choosing Ink in Preferences, the dash
-  shows Ink once Cera starts again but the app grid keeps Ivory, though the user's entries name the `-ink.svg` files
-  (`ind-cera-gnome-1`, a Dev build). DESIGN.md says the overview follows on a restart: find why the grid does not.
 - **`ind-cera-gnome-1` holds an old tarball install** in tester's `~/.local` (the plain "Cera" entry) with the old
   icon: remove it or reinstall, so it is not taken for the new one.
 - **A popover measures about a fifth short before it is first shown** (GTK 4.22, met with the message menu): any
