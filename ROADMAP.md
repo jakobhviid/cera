@@ -356,7 +356,8 @@ it off once it is checked.
   colour, description and notifications, the owner's own unchanged (built on GNOME, 2026-12-29; seen on the VM on a
   subscription and a holiday calendar, which follow the same rules, as the lab's free accounts cannot share).
 - **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan, on GNOME and the Mac (10C).
-  With TT1 and TT2: a typed Snooze time (`fri 14`, `3 days at 10`) sent on a paid plan comes back at that minute.
+  With TT1 and TT2: a typed Snooze time (`fri 14:30`, `2 timer`, `3 days at 10`) sent on a paid plan comes back at
+  that minute.
 - **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
   and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in
   groups keeping them. Each is tested against the fake Proton only, the lab accounts being free. The Mac's (10F and
@@ -820,17 +821,15 @@ the fake Proton only (the lab accounts are free): for the maintainer's live chec
 times listed, and what is typed in its field is read as a time, English and Danish (ISO 8601, `9am`, `fri 14`,
 `5 days`, `3 days at 10`, `om 2 timer`, `halv 3`, `i aften`), each reading a row below, so Snooze is done from the
 keyboard alone. Two packages, as the maintainer asked ("very small tasks that dont deserve an entire LLM run each"):
-- **TT1, the reader and Snooze's level, in the core** (Opus): `cera_calendar::typed` with the doc's tables as tests,
-  `snoozing::level`, the wire's level, the guard test, `cera-dev typed`. Its own track: it alone touches `quick.rs`.
-  Runs when a slot opens, beside C2 and C3 (other files).
+- **TT1** merged 2026-12-30 (`cera_calendar::typed`, `cera_core::times`, `snoozing::Level`, wire protocol 16's
+  `GoTo::OpenSnooze`, `cera-dev typed`; the doc's "What TT1 built").
 - **TT2, typed times on GNOME** (Sonnet, after TT1): Snooze's level drawn from the core, the Custom… dialogs' typed
   field for Snooze, Schedule Send and Expiration, Schedule Send held to 90 days as Proton's web client is (no upper
-  limit now), the Calendar's date mode, `snooze fri 14` at Go To's top level.
-- **The Mac** draws the same level in its pickers package (10A's "the pickers' destinations"), with no work of its
-  own beyond the drawing.
+  limit now), the Calendar's date mode, `snooze fri 14` at Go To's top level; `snoozing::read_time` retired with GNOME
+  drawing `snoozing::Level`, so `tomorrow` shows once on GNOME too; `Picking` folded into `times::Purpose`.
+- **The Mac** draws the same level in its pickers package (10A's "the pickers' destinations"): a cera-client call for
+  `GoTo::OpenSnooze`, the Snooze picker drawing its rows and dimmed line, and Custom… once the Mac has the dialog.
 
-Found with the design: Snooze reads typed times only on a paid plan, and `5 days`, `2 hours`, `1 week` and `9` are
-not read at all (TT1); `tomorrow` typed on a paid plan shows the same moment twice (TT1).
 
 ## Proton Meet inside Cera: a spike first (maintainer, 2026-12-30)
 
