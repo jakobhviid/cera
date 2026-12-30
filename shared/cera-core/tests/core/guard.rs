@@ -8401,6 +8401,7 @@ async fn the_contacts_apps_changes_ask_proton_what_the_changes_need() {
     within("a contact made over the wire", &CONTACT_MADE, made - before, 0);
     within("a contact changed over the wire", &CONTACT_CHANGED, changed - made, undone - changed);
     process.quit();
+}
 
 /// Changes shown at once cost what they cost before they were (DESIGN.md, "Changes show at once"), measured the same
 /// on the code before (2026-12-30): the same requests, the change in the store before them. An event with no one
