@@ -34,6 +34,12 @@ pub fn add_reading(fields: &mut EventFields, reading: &Reading) {
     fields.attendees = reading.invitees.iter().map(|person| Invitee::new(person.email.clone())).collect();
 }
 
+/// Gives `fields` the people the new event's card invites (`cera_calendar::new_card::Added::people`): the sentence's
+/// and the card's, each optional or required as the card says.
+pub fn set_people(fields: &mut EventFields, people: &[cera_calendar::new_card::Person]) {
+    fields.attendees = people.iter().map(|person| Invitee { optional: person.optional, ..Invitee::new(person.email.clone()) }).collect();
+}
+
 /// The event `reading` makes: its title ("New Event" where none is left), place, time, repeat, reminders and people.
 pub fn fields_of_reading(reading: &Reading) -> EventFields {
     let mut fields = EventFields {
@@ -74,6 +80,17 @@ mod tests {
         assert!(fields.conference.is_none(), "the meeting is made as the event is");
         let Times::Timed { start, .. } = Times::from(fields.when) else { panic!("timed") };
         assert_eq!(start.datetime(), date(2027, 1, 5).at(10, 0, 0, 0), "the next Tuesday");
+    }
+
+    #[test]
+    fn the_cards_people_are_invited_each_optional_or_required() {
+        let reading = read("Sync with Jane tomorrow 10");
+        let mut added = cera_calendar::new_card::Added::default();
+        added.add(&reading, quick::Contact { name: "Ann".into(), email: "ann@example.org".into() });
+        added.set_optional("ann@example.org", true);
+        let mut fields = fields_of_reading(&reading);
+        set_people(&mut fields, &added.people(&reading));
+        assert_eq!(fields.attendees, vec![Invitee::new("jane@example.com"), Invitee { optional: true, ..Invitee::new("ann@example.org") }]);
     }
 
     #[test]

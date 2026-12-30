@@ -1311,14 +1311,9 @@ fn each_reading_is_a_chip_and_taken_back_its_words_stay_in_the_title() {
 }
 
 #[test]
-fn the_foot_says_what_return_does() {
-    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-    assert_eq!(return_words(false, &[], false), "Return: nothing to add yet");
-    assert_eq!(return_words(true, &[], false), "Return: adds it");
-    assert_eq!(return_words(true, &[], true), "Return: adds it with a Proton Meet link");
-    assert_eq!(return_words(true, &names(&["Jane Doe"]), false), "Return: asks to send Jane Doe the invitation, then adds it");
-    assert_eq!(return_words(true, &names(&["Jane Doe", "John Smith"]), true), "Return: asks to send Jane Doe and John Smith the invitation, then adds it with a Proton Meet link");
-    assert_eq!(return_words(true, &names(&["Jane Doe", "John Smith", "Anna"]), false), "Return: asks to send Jane Doe and 2 others the invitation, then adds it");
+fn the_reminders_line_says_them_without_its_name() {
+    assert_eq!(reminders_line(&[10]), "10 minutes before");
+    assert_eq!(reminders_line(&[1440, 10]), "1 day and 10 minutes before");
 }
 
 #[test]

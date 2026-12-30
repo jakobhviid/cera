@@ -2083,6 +2083,12 @@ fn reminders_words(minutes: &[i64]) -> String {
     format!("Reminders {}{}", join_names(&names), if all_before { " before" } else { "" })
 }
 
+/// The reminders as the new event's card's line says them: "10 minutes before", "1 day and 10 minutes before".
+pub fn reminders_line(minutes: &[i64]) -> String {
+    let words = reminders_words(minutes);
+    words.strip_prefix("Reminders ").or_else(|| words.strip_prefix("Reminder ")).unwrap_or(&words).to_owned()
+}
+
 /// When, in the chip's short words: "Thu 31 Dec, 10:00 to 11:00", "Thu 31 Dec, all day", "Tue 3 Mar to Thu 5 Mar,
 /// all day".
 fn short_when(when: &When, clock: &dyn Fn(Time) -> String) -> String {
@@ -2183,22 +2189,6 @@ pub fn overlaps(when: &When, others: &[(&str, &When)], zone: &jiff::tz::TimeZone
         more => format!(" and {more} more"),
     };
     Some(format!("Overlaps “{title}” {} to {}{more}", clock(first_start.time()), clock(first_end.time())))
-}
-
-/// What Return does on a new event's card, in the words its foot says (DESIGN.md, "The new event's card"; Go To's
-/// test): `changed`, whether there is anything to add; `invitees`, the names of those it invites; `meet`, whether a
-/// Proton Meet link is made with it.
-pub fn return_words(changed: bool, invitees: &[String], meet: bool) -> String {
-    if !changed {
-        return "Return: nothing to add yet".to_owned();
-    }
-    let adds = if meet { "adds it with a Proton Meet link" } else { "adds it" };
-    match invitees {
-        [] => format!("Return: {adds}"),
-        [one] => format!("Return: asks to send {one} the invitation, then {adds}"),
-        [one, two] => format!("Return: asks to send {one} and {two} the invitation, then {adds}"),
-        [one, rest @ ..] => format!("Return: asks to send {one} and {} others the invitation, then {adds}", rest.len()),
-    }
 }
 
 fn join_names(names: &[&str]) -> String {
