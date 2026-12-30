@@ -94,18 +94,25 @@ pub fn colours_changed(how: Colours) {
 pub const STYLE: &str = "
 popover.menu button.external-item { font-weight: normal; min-height: 30px; padding: 0 12px; border-radius: 6px; }
 .cera-event { border-radius: 6px; padding: 1px 4px; min-height: 0; min-width: 0; font-weight: normal; }
-.cera-event-title { font-size: 0.9em; }
+.cera-event-title { font-size: 0.9em; font-weight: 600; }
 /* A popover hangs off its event (or the placeholder's ghost) and takes its styles: its text is the window's size. */
 .cera-event > popover { font-size: initial; }
-.cera-event .cera-event-time { font-size: 0.8em; opacity: 0.8; }
+.cera-event .cera-event-time { font-size: 0.8em; font-weight: normal; opacity: 0.8; }
+/* The event selected (the focus is in it, or in its popover) is outlined in the accent, outside its edge. */
+.cera-event:focus, .cera-event:focus-within { outline: 2px solid @accent_color; outline-offset: 1px; }
 .cera-event.cancelled label.cera-event-title { text-decoration: line-through; }
 .cera-event.declined { opacity: 0.5; }
 .cera-event.declined label.cera-event-title { text-decoration: line-through; }
 .cera-more { padding: 0 4px; min-height: 0; font-size: 0.85em; font-weight: normal; }
-.cera-day-number { padding: 0 6px; min-height: 0; min-width: 0; font-weight: normal; }
+.cera-day-number { padding: 0 6px; min-height: 0; min-width: 0; font-size: 1.05em; font-weight: 600; }
+.cera-day-number.dimmed { font-weight: normal; }
 .cera-day-number.today { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; }
-.cera-day-head { font-size: 0.9em; }
-.cera-day-head.today { color: @accent_color; font-weight: bold; }
+/* A day's head: the weekday small and dim, its number large (the number is what is scanned). */
+.cera-day-head { padding: 0; min-height: 0; }
+.cera-day-head .cera-day-name { font-size: 0.85em; opacity: 0.7; }
+.cera-day-head .cera-day-figure { font-size: 1.5em; font-weight: 600; padding: 1px 9px; border-radius: 999px; }
+.cera-day-head.today .cera-day-name { color: @accent_color; opacity: 1; font-weight: 600; }
+.cera-day-head.today .cera-day-figure { background-color: @accent_bg_color; color: @accent_fg_color; }
 .cera-mini-day { padding: 0; min-width: 30px; min-height: 30px; font-weight: normal; border-radius: 999px; }
 .cera-mini-day.other { opacity: 0.45; }
 .cera-mini-day.today { color: @accent_color; font-weight: bold; }
@@ -126,6 +133,8 @@ popover.menu button.external-item { font-weight: normal; min-height: 30px; paddi
 .cera-agenda-day { font-weight: bold; padding: 12px 12px 4px 12px; }
 .cera-agenda-day.today { color: @accent_color; }
 .cera-event.cera-dragging { opacity: 0.4; }
+/* What is dragged leaves its place as a faint shape, so the ghost's words over it read clean. */
+.cera-event.cera-dragging label { opacity: 0; }
 row.cera-drop-target { background-color: alpha(@accent_bg_color, 0.25); box-shadow: inset 0 0 0 2px @accent_color; }
 row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 .cera-ghost { padding: 2px 6px; box-shadow: 0 2px 6px alpha(black, 0.25); font-size: 0.9em; }
@@ -174,6 +183,24 @@ mod tests {
         assert!(dark.contains("repeating-linear-gradient"), "the invitation is hatched in Vivid too");
         assert!(dark.contains("cera-event.declined") && dark.contains("opacity: 1"), "a declined event is outlined, not faded: {dark}");
         assert!(dark.contains(".cera-event-time { opacity: 1; }"), "the time is never faded under the fill");
+    }
+
+    /// The tile's title is semibold over a lighter, smaller time, the day's number is the large part of a head, and the
+    /// event the focus is in (or its popover) is outlined in the accent, outside its edge.
+    #[test]
+    fn a_tile_leads_with_its_title_and_the_selected_one_is_outlined() {
+        let rule = |selector: &str| {
+            let at = STYLE.find(selector).unwrap_or_else(|| panic!("{selector} has no rule"));
+            STYLE[at..].split_once('}').expect("a rule").0.to_owned()
+        };
+        assert!(rule(".cera-event-title {").contains("font-weight: 600"));
+        let time = rule(".cera-event .cera-event-time {");
+        assert!(time.contains("font-weight: normal") && time.contains("font-size: 0.8em"), "{time}");
+        assert!(rule(".cera-event:focus, .cera-event:focus-within {").contains("outline: 2px solid @accent_color"));
+        let (name, figure) = (rule(".cera-day-head .cera-day-name {"), rule(".cera-day-head .cera-day-figure {"));
+        assert!(name.contains("0.85em") && figure.contains("1.5em") && figure.contains("font-weight: 600"), "{name} {figure}");
+        assert!(rule(".cera-day-head.today .cera-day-figure {").contains("@accent_bg_color"));
+        assert!(rule(".cera-event.cera-dragging label {").contains("opacity: 0"), "what is dragged leaves no words under its ghost");
     }
 
     /// Anything that is not `#rrggbb` is Proton's default blue.

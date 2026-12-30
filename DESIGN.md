@@ -1528,6 +1528,20 @@ dragging mail in.
   dark by a fixed intensity threshold of the colour (`gcal-event-widget.c`), not a contrast. Taken: Proton's fill with a
   darker edge, its outlined declined and hatched unanswered events, and GNOME Calendar's choice of white or black text by
   the colour, by WCAG contrast instead (Proton's always-white fails on its light colours).
+- **The event on the grid (built on GNOME 2026-12-30, the review's V8, `docs/design/events-overhaul-review.md`;
+  maintainer, 2026-12-29: "much of my issues are with design"):** an event reads title first, and the day's number is
+  what a head is scanned by. The **title is semibold** (600) and the **time is smaller (0.8em) and regular**, dimmed
+  to 80% in Soft and **never dimmed in Vivid**, where a faded word on the colour's fill would drop under AA, so there
+  weight and size alone set the time apart. A tile too short for two lines (under 36 pixels) is **one line, "Standup ·
+  09:30"**: the title, then its start, light and small, and a line cut short loses the time first, so the title is
+  what stays (a narrow column of an overlap shows "Standup" before it shows a time); Month's bars put the start
+  before the title ("09:30 Standup"), light and dim, the title after it semibold; the all-day row has the title
+  alone. A **day's head in Day and Week** is the weekday small and dim and the **date's number large** (1.5em,
+  semibold), today's number in the accent's circle (as Month's number is) with its weekday in the accent. Month's
+  numbers are semibold, those of other months regular and dim. **The event selected** (the one the focus is in, while
+  its popover is open too) is **outlined in the accent**, 2 points and a point outside its edge, in Soft and in Vivid,
+  light and dark, whatever the calendar's colour; the fill only changes on hover. Looked at on the GNOME VM, Day, Week
+  and Month, both styles, Soft and Vivid.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
   second ruler, headed by both zones' names; a now-line; the hours outside the day the person keeps tinted (Day Starts
   and Day Ends, Cera's own: Proton's web calendar keeps no working hours). **Built on GNOME (2026-12-27):** the
@@ -1550,7 +1564,7 @@ dragging mail in.
   with no blank band below 24:00 (an hour is never drawn shorter than 20 pixels, so a window too small for the day
   scrolls instead), and when the window is made taller or shorter the hour at the top stays at the top. **Short events
   keep their title:** an event is never drawn shorter than 20 pixels, so a 15 or 30 minute event shows its title on one
-  line at any zoom; below 36 pixels it shows the title alone, taller the title and its time. Not built on the Mac
+  line at any zoom; below 36 pixels it shows the title and its start on one line ("Standup · 09:30"), taller the title and, under it, its time. Not built on the Mac
   (Calendar.app's ⌘+ and ⌘− stay its text size there; ROADMAP). **Drawn once, in place (2026-12-27):** a view drawn again (a
   poll's change, a calendar shown or hidden, the next week) keeps its page, its scroll and the focus and changes only
   the events in it, never painting another place first; a step draws the new period at once from the events the window
@@ -1880,7 +1894,17 @@ dragging mail in.
   day, shown at once with a ghost and said by the screen reader, a burst going to Proton as one change once the keys
   rest. Go To lists New Event, Undo Move (what Undo puts back), and for the event selected Edit “Lunch”…, Duplicate,
   Copy, Delete and the four moves, and Paste “Lunch” once one is copied. Checked on the GNOME VM with lab account A
-  (2026-12-27). Left: springing over the view control; dragging a timed event's end past midnight in the hours.
+  (2026-12-27). **The ghost says its length, and an end can go past midnight (built on GNOME 2026-12-30):** a
+  drag, resize or key's ghost says, under its title (semibold), the times and the length, "10:00 to 11:30 · 1.5 hours"
+  ("· Copy" last while Ctrl is held; "Thu 31 Dec, 20:00 to Fri 1 Jan, 02:00 · 6 hours" over midnight; "3 days" for
+  several all-day days), or the times and length alone where the ghost is too short for two lines; what is dragged
+  leaves its place as a faint shape with no words, so the ghost reads clean. **An end past midnight:** a bottom edge
+  (or a sweep from the hours) held at the hours' foot, the hours scrolled to it and the pointer in their last 10
+  pixels or below them (a window that fills the screen leaves the pointer no room below, so the foot is the place),
+  waits half a second and then goes on into the next day, a quarter of an hour each quarter of a second, to twelve
+  hours; moved up it follows the pointer again; the ghost goes on in the next days' columns as a tint of its colour
+  (as far as the view shows them). Escape cancels it as any drag, and it makes the one request any resize makes, with
+  Undo. Dragging a placeholder waits for the new-event card (E3).
 - **The grid to a screen reader, built on GNOME (2026-12-28):** each grid is a named group: "Days" (Week's and Day's
   heads), "All-day events", "Events by the hour; the arrows choose a time, Return makes an event" and, in Month, "Days of the week". The empty time chosen is the
   hours' description ("Chosen: Wednesday 30 December, 16:00 to 17:00"), changed as the arrows move it, and the same

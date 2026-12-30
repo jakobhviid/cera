@@ -53,6 +53,10 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     crate::site_icons::settings_changed(&before, &after);
     if before.colours != after.colours {
         crate::calendar::colours_changed(after.colours);
+        // A one-line tile's time is dimmed in Soft only, and is part of its words: the events are drawn again.
+        if let Some(calendar) = crate::calendar::open_window() {
+            calendar.redraw();
+        }
     }
     if before.calendar_hours != after.calendar_hours
         && let Some(calendar) = crate::calendar::open_window()

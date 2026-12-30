@@ -27,6 +27,8 @@ const FIRST_VIEWPORT: f64 = 600.0;
 const GUTTER: i32 = 60;
 /// A bar's height in the all-day row and the month.
 const BAR: i32 = 22;
+/// How near the hours' foot a pointer is held for a dragged end to go on past midnight.
+const FOOT: f64 = 10.0;
 /// A month day's number above its events.
 const DAY_HEAD: i32 = 26;
 /// The secondary time zone's column of hours, before the main one's.
@@ -184,8 +186,9 @@ impl Makes {
 fn look(window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool) -> String {
     let zone = window.zone_of();
     format!(
-        "{}\u{1f}{area:?} {compact} {timed_prefix}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{} {}\u{1f}{}",
+        "{}\u{1f}{area:?} {compact} {timed_prefix} {:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{} {}\u{1f}{}",
         item.key(),
+        crate::settings::get().colours,
         spoken(item, &zone),
         when_text(&item.occurrence.occurrence.when, &zone),
         style::class(&item.calendar.color),
@@ -259,6 +262,30 @@ impl Built {
                 }
             }
         })
+    }
+
+    /// The day whose column the pointer is held in at the hours' foot, as the minutes at its start: the hours scrolled to
+    /// their foot and the pointer in the last [`FOOT`] pixels of them or below. A dragged end held there goes on into the
+    /// next day (`drag`); the pointer cannot go below a window that fills the screen, so the foot itself is the place.
+    pub fn at_foot(&self, host: &gtk::Widget, x: f64, y: f64) -> Option<Minutes> {
+        let area = self.areas.iter().find(|area| area.kind == AreaKind::Time)?;
+        let scrolled = self.scrolled.as_ref()?;
+        let adjustment = scrolled.vadjustment();
+        if adjustment.value() < adjustment.upper() - adjustment.page_size() - 1.0 {
+            return None;
+        }
+        let bottom = scrolled.compute_point(host, &graphene::Point::new(0.0, scrolled.height() as f32))?;
+        if y < f64::from(bottom.y()) - FOOT {
+            return None;
+        }
+        let point = host.compute_point(&area.canvas, &graphene::Point::new(x as f32, y as f32))?;
+        let (width, px) = (area.canvas.width(), f64::from(point.x()));
+        if px < f64::from(area.left) || px >= f64::from(width) {
+            return None;
+        }
+        let day = day_width(width - area.left + GUTTER, area.period.days);
+        let column = (((px - f64::from(area.left)) / day).floor() as i64).clamp(0, area.period.days - 1);
+        Some(start_of(area.period.day(column)))
     }
 
     /// Where a time from `start` to `end` (the views' minutes) is drawn in the grid of `kind`, in `host`'s
@@ -427,6 +454,15 @@ pub fn title_of(item: &Item) -> String {
     if title.is_empty() { "(No Title)".to_owned() } else { title.to_owned() }
 }
 
+/// The words of a tile that holds one line: "Standup · 09:30" (the time after the title in the hours), or "09:30 Standup"
+/// (before it in Month). The title keeps the label's weight; the time is light and smaller, and dimmed in Soft only.
+fn one_line_markup(title: &str, time: &str, before: bool, how: cera_core::preferences::Colours) -> String {
+    let alpha = if how == cera_core::preferences::Colours::Soft { "80%" } else { "100%" };
+    let (title, time) = (gtk::glib::markup_escape_text(title), gtk::glib::markup_escape_text(time));
+    let light = |words: String| format!("<span weight=\"normal\" size=\"smaller\" alpha=\"{alpha}\">{words}</span>");
+    if before { format!("{} {title}", light(time.to_string())) } else { format!("{title} {}", light(format!("\u{b7} {time}"))) }
+}
+
 fn unanswered(item: &Item) -> bool {
     item.occurrence.invited.is_some_and(|invited| invited.answer.is_none())
 }
@@ -442,17 +478,26 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     if let Some(mark) = super::booking::mark(item, Some(12)) {
         line.append(&mark);
     }
-    let mut title = title_of(item);
-    if compact && timed_prefix && let When::Timed { start, .. } = &item.occurrence.occurrence.when {
-        title = format!("{} {title}", clock(start.with_time_zone(zone.clone()).time()));
-    }
+    let title = title_of(item);
     let title_label = gtk::Label::builder()
-        .label(&title)
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .width_chars(1)
         .css_classes(["cera-event-title"])
         .build();
+    // A tile of one line carries its start in the same label, after the title or (in Month) before it, so the ellipsis
+    // takes the time first and the title is what stays; the time is dimmed and light, never fainter in Vivid, whose
+    // fill the time must still read on (DESIGN.md, "The event on the grid").
+    let one_line_time = (compact && (timed_prefix || !(item.laid.all_day || item.laid.all_part_day)))
+        .then(|| match &item.occurrence.occurrence.when {
+            When::Timed { start, .. } => Some(clock(start.with_time_zone(zone.clone()).time())),
+            When::AllDay { .. } => None,
+        })
+        .flatten();
+    match one_line_time {
+        Some(time) => title_label.set_markup(&one_line_markup(&title, &time, timed_prefix, crate::settings::get().colours)),
+        None => title_label.set_label(&title),
+    }
     line.append(&title_label);
     content.append(&line);
     if !compact {
@@ -691,7 +736,7 @@ impl DaysParts {
     /// The parts, with nothing in them: the hours' grid worked by the keys, scrolled without following the focus.
     fn new(window: &CalendarWindow) -> Self {
         let head = Canvas::default();
-        head.set_height(36);
+        head.set_height(40);
         head.update_property(&[gtk::accessible::Property::Label("Days")]);
         let all_day = Canvas::default();
         all_day.update_property(&[gtk::accessible::Property::Label("All-day events")]);
@@ -780,9 +825,13 @@ fn day_head(window: &CalendarWindow, date: Date, today: Date) -> gtk::Button {
     button
 }
 
-/// A day's head as drawn and named: "Mon 28" shown, "Monday 28 December, today" said.
+/// A day's head as drawn and named: the weekday small and dim and the date's number large ("Wed" and "30"), "Wednesday 30
+/// December, today" said; today's number sits in the accent's circle, as Month's does.
 fn day_head_button(date: Date, today: Date) -> gtk::Button {
-    let button = gtk::Button::builder().label(date.strftime("%a %-d").to_string()).css_classes(["flat", "cera-day-head"]).build();
+    let content = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    content.append(&gtk::Label::builder().label(date.strftime("%a").to_string()).css_classes(["cera-day-name"]).build());
+    content.append(&gtk::Label::builder().label(date.day().to_string()).css_classes(["cera-day-figure"]).build());
+    let button = gtk::Button::builder().child(&content).css_classes(["flat", "cera-day-head"]).build();
     if date == today {
         button.add_css_class("today");
     }
@@ -1446,6 +1495,41 @@ mod tests {
             let more = more_button_drawn(day, 3, "+3");
             accessible_text(&more, Label, "3 more events on Monday 28 December").expect("a count");
             accessible_text(&more_button_drawn(day, 1, "1 more"), Label, "1 more event on Monday 28 December").expect("one");
+        });
+    }
+
+    /// A tile of one line has its time in its own words: after the title in the hours, before it in Month, light and
+    /// smaller, dimmed in Soft and never in Vivid, and a title's markup characters are said as written.
+    #[test]
+    fn a_one_line_tile_carries_its_time_in_its_words() {
+        use cera_core::preferences::Colours::{Soft, Vivid};
+        let soft = one_line_markup("Standup", "09:30", false, Soft);
+        assert!(soft.starts_with("Standup <span ") && soft.contains("alpha=\"80%\"") && soft.ends_with("\u{b7} 09:30</span>"), "{soft}");
+        let vivid = one_line_markup("Standup", "09:30", false, Vivid);
+        assert!(vivid.contains("alpha=\"100%\""), "the time is never faded on the colour's fill: {vivid}");
+        let month = one_line_markup("Standup", "09:30", true, Soft);
+        assert!(month.starts_with("<span ") && month.ends_with("</span> Standup"), "{month}");
+        let said = one_line_markup("Q&A <b>", "9:30 AM", false, Soft);
+        assert!(said.starts_with("Q&amp;A &lt;b&gt; "), "{said}");
+        crate::gtk_test::run("a_one_line_tile_carries_its_time_in_its_words", || {
+            let label = gtk::Label::new(None);
+            label.set_markup(&one_line_markup("Q&A <b>", "9:30 AM", false, Soft));
+            assert_eq!(label.text(), "Q&A <b> \u{b7} 9:30 AM");
+        });
+    }
+
+    /// A day's head says the weekday small and the number large, and is still named by its whole day.
+    #[test]
+    fn a_days_head_has_a_name_and_a_figure() {
+        crate::gtk_test::run("a_days_head_has_a_name_and_a_figure", || {
+            let (day, today) = (jiff::civil::date(2026, 12, 29), jiff::civil::date(2026, 12, 29));
+            let head = day_head_button(day, today);
+            assert!(head.has_css_class("today"));
+            let content = head.child().and_then(|child| child.downcast::<gtk::Box>().ok()).expect("a box of two labels");
+            let labels: Vec<gtk::Label> = std::iter::successors(content.first_child(), |child| child.next_sibling()).filter_map(|child| child.downcast().ok()).collect();
+            assert_eq!(labels.iter().map(|label| label.text().to_string()).collect::<Vec<_>>(), ["Tue", "29"]);
+            assert!(labels[0].has_css_class("cera-day-name") && labels[1].has_css_class("cera-day-figure"));
+            assert!(!day_head_button(day, day.tomorrow().expect("a day")).has_css_class("today"));
         });
     }
 

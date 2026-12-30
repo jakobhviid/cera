@@ -23,6 +23,8 @@ use cera_core::drag::{Modifier, Outcome};
 use gtk::{gdk, glib, graphene};
 use jiff::civil::Date;
 
+use cera_calendar::layout::{MINUTES_PER_DAY, day_of};
+
 use super::views::{AreaKind, EDGE, Hit, title_of, when_text};
 use super::{CalendarWindow, Item, drag_out, edit, style};
 
@@ -70,6 +72,9 @@ pub struct Drag {
     current: Option<Hit>,
     cancelled: bool,
     spring: Option<(Spring, glib::SourceId)>,
+    /// An end held at the hours' foot, going on past midnight: how many ticks it has been held, the minutes it has
+    /// gone on, and the timer that ticks ([`push`]).
+    push: Push,
     /// The calendar row it is over, by account and calendar, and the row, lit; with why a drop there is refused.
     onto: Option<Onto>,
     /// The event's `.ics`, read once it moves, for a drag out of the window.
@@ -77,6 +82,37 @@ pub struct Drag {
     /// The gesture, and how far it has moved, so a key pressed or let go while the pointer rests redraws the drop.
     gesture: gtk::GestureDrag,
     offset: (f64, f64),
+}
+
+/// An end held at the hours' foot.
+#[derive(Default)]
+struct Push {
+    held: u32,
+    minutes: i64,
+    timer: Option<glib::SourceId>,
+}
+
+impl Push {
+    /// Stops the timer and puts the end back to following the pointer.
+    fn stop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.remove();
+        }
+        self.held = 0;
+        self.minutes = 0;
+    }
+}
+
+/// How often an end held at the foot is looked at, how many looks it waits before it goes on (so passing the foot does
+/// not lengthen it), the minutes it goes on by each look after that, and the most it goes on (twelve hours).
+const PUSH_EVERY: Duration = Duration::from_millis(250);
+const PUSH_WAIT: u32 = 2;
+const PUSH_BY: i64 = editing::SNAP;
+const PUSH_MOST: i64 = 12 * 60;
+
+/// The minutes an end held at the foot has gone on by after `held` looks.
+fn pushed(held: u32) -> i64 {
+    (i64::from(held.saturating_sub(PUSH_WAIT)) * PUSH_BY).min(PUSH_MOST)
 }
 
 /// A calendar row an event is held over.
@@ -94,6 +130,8 @@ thread_local! {
     static LAST_CLICK: std::cell::Cell<Option<(Instant, Hit)>> = const { std::cell::Cell::new(None) };
     /// The ghost shown.
     static GHOST: std::cell::RefCell<Option<gtk::Label>> = const { std::cell::RefCell::new(None) };
+    /// The ghost's later days, where it goes on past midnight: one tint of its colour in each day's column.
+    static TAILS: std::cell::RefCell<Vec<gtk::Label>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Puts the drag's gesture on the window's holder, and Escape to cancel it.
@@ -287,6 +325,7 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                         current: None,
                         cancelled: false,
                         spring: None,
+                        push: Push::default(),
                         onto: None,
                         ics: Default::default(),
                         gesture: gesture.clone(),
@@ -306,6 +345,7 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                 current: None,
                 cancelled: false,
                 spring: None,
+                push: Push::default(),
                 onto: None,
                 ics: Default::default(),
                 gesture: gesture.clone(),
@@ -361,12 +401,27 @@ fn update(window: &CalendarWindow, gesture: &gtk::GestureDrag, dx: f64, dy: f64)
             return;
         }
     }
-    let hit = window.shown_view().as_ref().and_then(|view| {
-        if kind != Kind::Create || matches!(view.hit(&host, x, y), Some(Hit::Time(_))) {
-            view.scroll_near_edge(&host, y);
+    // An end held at the hours' foot goes on into the next day, a quarter of an hour at a time (`push`): for a resize and
+    // for a sweep that began in the hours.
+    let past_foot = kind == Kind::Resize || (kind == Kind::Create && window.drag_state().borrow().as_ref().is_some_and(|drag| matches!(drag.grabbed, Hit::Time(_))));
+    let foot = if past_foot { window.shown_view().as_ref().and_then(|view| view.at_foot(&host, x, y)) } else { None };
+    let hit = match foot {
+        Some(day) => {
+            let minutes = push(window);
+            Some(Hit::Time(day + MINUTES_PER_DAY + minutes))
         }
-        view.hit(&host, x, y)
-    });
+        None => {
+            if let Some(drag) = window.drag_state().borrow_mut().as_mut() {
+                drag.push.stop();
+            }
+            window.shown_view().as_ref().and_then(|view| {
+                if kind != Kind::Create || matches!(view.hit(&host, x, y), Some(Hit::Time(_))) {
+                    view.scroll_near_edge(&host, y);
+                }
+                view.hit(&host, x, y)
+            })
+        }
+    };
     // A moved event held off the grid (over a button it springs, or the toolbar) lands nowhere: let go there it stays.
     if let Some(drag) = window.drag_state().borrow_mut().as_mut() {
         match hit {
@@ -386,6 +441,39 @@ fn redraw(window: &CalendarWindow) {
     if let Some((gesture, (dx, dy))) = again {
         update(window, &gesture, dx, dy);
     }
+}
+
+/// The minutes an end held at the foot has gone on by, starting the timer that lengthens it while it is held: it waits
+/// [`PUSH_WAIT`] looks, then goes on a quarter of an hour each [`PUSH_EVERY`], and the drag is drawn again by each look.
+fn push(window: &CalendarWindow) -> i64 {
+    let mut state = window.drag_state().borrow_mut();
+    let Some(drag) = state.as_mut() else { return 0 };
+    if drag.push.timer.is_none() {
+        let window = window.clone();
+        drag.push.timer = Some(glib::timeout_add_local(PUSH_EVERY, move || {
+            let again = {
+                let mut state = window.drag_state().borrow_mut();
+                match state.as_mut() {
+                    Some(drag) if drag.push.timer.is_some() && !drag.cancelled => {
+                        drag.push.held += 1;
+                        drag.push.minutes = pushed(drag.push.held);
+                        true
+                    }
+                    // Ending itself: the id it holds is this source's, which ends with the callback.
+                    Some(drag) => {
+                        drag.push.timer.take();
+                        false
+                    }
+                    None => false,
+                }
+            };
+            if again {
+                redraw(&window);
+            }
+            if again { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        }));
+    }
+    drag.push.minutes
 }
 
 /// The times the drag would give now, and the area they show in.
@@ -468,11 +556,30 @@ fn show_drag(window: &CalendarWindow, copy: bool) {
     };
     let zone = window.zone_of();
     let laid = event_of(&times, &zone);
-    let mut words = format!("{title}\n{}", when_text(&times, &zone));
-    if copy {
-        words = format!("{words}\nCopy");
+    let rest = ghost_rest(&times, &zone, copy);
+    place_drag_ghost(window, area, laid.start, laid.end.max(laid.start + if area == AreaKind::Time { editing::SNAP } else { 0 }), &title, &rest, &colour);
+}
+
+/// What a drag's ghost says under its title: the times and the length, "10:00 to 11:30 · 1.5 hours", and "Copy" last
+/// while Ctrl is held.
+fn ghost_rest(times: &Times, zone: &jiff::tz::TimeZone, copy: bool) -> String {
+    let mut words = when_text(times, zone);
+    if let Some(length) = length_words(times) {
+        words = format!("{words} \u{b7} {length}");
     }
-    place_ghost(window, area, laid.start, laid.end.max(laid.start + if area == AreaKind::Time { editing::SNAP } else { 0 }), &words, &colour);
+    if copy {
+        words = format!("{words} \u{b7} Copy");
+    }
+    words
+}
+
+/// How long `times` lasts, in words: "30 minutes", "1.5 hours", "3 days" for several days; none for one all-day day.
+fn length_words(times: &Times) -> Option<String> {
+    match times {
+        Times::Timed { start, end } => Some(cera_calendar::card::length((end.timestamp().as_second() - start.timestamp().as_second()) / 60)),
+        Times::AllDay { first, last } if first != last => Some(format!("{} days", i64::from((*last - *first).get_days()) + 1)),
+        Times::AllDay { .. } => None,
+    }
 }
 
 /// The colour of the calendar a new event goes to, for its ghost.
@@ -494,15 +601,72 @@ pub fn show_ghost(window: &CalendarWindow, item: &Item, when: &Times) {
     let zone = window.zone_of();
     let laid = event_of(when, &zone);
     let area = if laid.all_day || laid.all_part_day { if window.period().view == cera_calendar::view::View::Month { AreaKind::Month } else { AreaKind::AllDay } } else if window.period().view == cera_calendar::view::View::Month { AreaKind::Month } else { AreaKind::Time };
-    let words = format!("{}\n{}", title_of(item), when_text(when, &zone));
-    place_ghost(window, area, laid.start, laid.end.max(laid.start + editing::SNAP), &words, &item.calendar.color);
+    place_drag_ghost(window, area, laid.start, laid.end.max(laid.start + editing::SNAP), &title_of(item), &ghost_rest(when, &zone, false), &item.calendar.color);
 }
+
+/// The ghost of a drag or a nudge: where it goes, saying its title (semibold) over its times and length, or its times
+/// and length alone where it is too short for two lines; they are the part a drag is made by.
+fn place_drag_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, title: &str, rest: &str, colour: &str) {
+    let label = GHOST.with(|ghost| ghost.borrow_mut().get_or_insert_with(|| ghost_label(window)).clone());
+    if label.parent().is_none() {
+        window.ghost_layer().put(&label, 0.0, 0.0);
+    }
+    label.set_use_markup(false);
+    if !place_label(window, &label, area, start, end, rest, colour) {
+        clear_ghost(window);
+        return;
+    }
+    let (title, rest) = (glib::markup_escape_text(title), glib::markup_escape_text(rest));
+    if label.height_request() >= GHOST_TWO_LINES {
+        label.set_wrap(true);
+        label.set_markup(&format!("<span weight=\"600\">{title}</span>\n{rest}"));
+    } else {
+        label.set_wrap(false);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_markup(&rest);
+    }
+    place_tails(window, area, start, end, colour);
+}
+
+/// The ghost of an end past midnight goes on in the next days' columns (as far as the view shows them), a tint of the
+/// ghost's colour from the top of each to where it ends.
+fn place_tails(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, colour: &str) {
+    let days: Vec<i64> = if area == AreaKind::Time { (day_of(start) + 1..=day_of(end - 1)).take(6).collect() } else { Vec::new() };
+    TAILS.with(|tails| {
+        let mut tails = tails.borrow_mut();
+        while tails.len() > days.len() {
+            if let Some(tail) = tails.pop()
+                && tail.parent().is_some()
+            {
+                window.ghost_layer().remove(&tail);
+            }
+        }
+        for (index, day) in days.iter().enumerate() {
+            if tails.len() <= index {
+                tails.push(ghost_label(window));
+            }
+            let tail = &tails[index];
+            tail.set_use_markup(false);
+            if !place_label(window, tail, area, day * MINUTES_PER_DAY, end, "", colour) {
+                for left in tails.iter().skip(index) {
+                    left.set_visible(false);
+                }
+                break;
+            }
+        }
+    });
+}
+
+/// How tall a ghost is to hold its title over its times (two lines of its text and its padding).
+const GHOST_TWO_LINES: i32 = 44;
 
 fn place_ghost(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, words: &str, colour: &str) {
     let label = GHOST.with(|ghost| ghost.borrow_mut().get_or_insert_with(|| ghost_label(window)).clone());
     if label.parent().is_none() {
         window.ghost_layer().put(&label, 0.0, 0.0);
     }
+    label.set_use_markup(false);
+    label.set_wrap(true);
     if !place_label(window, &label, area, start, end, words, colour) {
         clear_ghost(window);
     }
@@ -628,6 +792,13 @@ fn forget_landing() {
 
 /// Takes the ghost away.
 pub fn clear_ghost(window: &CalendarWindow) {
+    TAILS.with(|tails| {
+        for tail in tails.borrow_mut().drain(..) {
+            if tail.parent().is_some() {
+                window.ghost_layer().remove(&tail);
+            }
+        }
+    });
     GHOST.with(|ghost| {
         if let Some(label) = ghost.borrow_mut().take()
             && label.parent().is_some()
@@ -740,6 +911,7 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
     if let Some((_, timer)) = drag.spring.take() {
         timer.remove();
     }
+    drag.push.stop();
     if let Some(widget) = &drag.widget {
         widget.remove_css_class("cera-dragging");
     }
@@ -844,7 +1016,8 @@ fn same_place(first: Hit, second: Hit) -> bool {
 
 /// The drag is over or cancelled: nothing it showed stays.
 fn finish(window: &CalendarWindow) {
-    if let Some(drag) = window.drag_state().borrow_mut().take() {
+    if let Some(mut drag) = window.drag_state().borrow_mut().take() {
+        drag.push.stop();
         if let Some((_, timer)) = drag.spring {
             timer.remove();
         }
@@ -988,6 +1161,49 @@ fn out_of_window(window: &CalendarWindow, gesture: &gtk::GestureDrag, offset: (f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(hour: i8, minute: i8, day: i8) -> jiff::Zoned {
+        jiff::civil::date(2026, 12, day).at(hour, minute, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).expect("a time")
+    }
+
+    /// A ghost says the times and the length ("10:00 to 11:30 · 1.5 hours"), the days for an end past midnight, and Copy
+    /// last; a one-day all-day event has no length to say, several days say how many.
+    #[test]
+    fn the_ghost_says_the_times_and_the_length() {
+        let zone = jiff::tz::TimeZone::UTC;
+        let timed = |start, end| Times::Timed { start, end };
+        let hour_and_a_half = timed(at(10, 0, 30), at(11, 30, 30));
+        assert_eq!(ghost_rest(&hour_and_a_half, &zone, false), "10:00 to 11:30 \u{b7} 1.5 hours");
+        assert_eq!(ghost_rest(&hour_and_a_half, &zone, true), "10:00 to 11:30 \u{b7} 1.5 hours \u{b7} Copy");
+        assert_eq!(ghost_rest(&timed(at(9, 0, 30), at(9, 15, 30)), &zone, false), "09:00 to 09:15 \u{b7} 15 minutes");
+        assert_eq!(ghost_rest(&timed(at(9, 0, 30), at(10, 0, 30)), &zone, false), "09:00 to 10:00 \u{b7} 1 hour");
+        let past_midnight = ghost_rest(&timed(at(22, 0, 30), at(1, 15, 31)), &zone, false);
+        assert!(past_midnight.ends_with("\u{b7} 3 hours 15 minutes") && past_midnight.contains("Wed 30 Dec, 22:00 to Thu 31 Dec, 01:15"), "{past_midnight}");
+        let one_day = Times::AllDay { first: jiff::civil::date(2026, 12, 30), last: jiff::civil::date(2026, 12, 30) };
+        assert_eq!(ghost_rest(&one_day, &zone, false), "All Day");
+        let three_days = Times::AllDay { first: jiff::civil::date(2026, 12, 30), last: jiff::civil::date(2027, 1, 1) };
+        assert!(ghost_rest(&three_days, &zone, false).ends_with("\u{b7} 3 days"));
+    }
+
+    /// An end held at the foot waits two looks, then goes on a quarter of an hour a look, to twelve hours and no more.
+    #[test]
+    fn an_end_held_at_the_foot_goes_on_a_quarter_hour_at_a_time_after_a_wait() {
+        assert_eq!(pushed(0), 0);
+        assert_eq!(pushed(PUSH_WAIT), 0, "passing the foot lengthens nothing");
+        assert_eq!(pushed(PUSH_WAIT + 1), 15);
+        assert_eq!(pushed(PUSH_WAIT + 4), 60, "an hour a second");
+        assert_eq!(pushed(PUSH_WAIT + 10_000), 12 * 60, "twelve hours at most");
+    }
+
+    /// A ghost over the hours is placed in each day it goes on into: the end past midnight shows in the next column.
+    #[test]
+    fn a_resize_past_midnight_lays_out_over_the_next_day() {
+        let (zone, start) = (jiff::tz::TimeZone::UTC, at(22, 0, 30));
+        let when = editing::ending_at(&Times::Timed { start: start.clone(), end: at(23, 0, 30) }, start_of(jiff::civil::date(2026, 12, 31)) + 90, &zone).expect("an end");
+        let laid = event_of(&when, &zone);
+        assert_eq!(day_of(laid.end - 1) - day_of(laid.start), 1, "the end is in the next day: {laid:?}");
+        assert_eq!(ghost_rest(&when, &zone, false), "Wed 30 Dec, 22:00 to Thu 31 Dec, 01:30 \u{b7} 3.5 hours");
+    }
 
     /// Every part of the view control belongs to the toggle it is drawn in, so a drag over a label or an icon springs to
     /// that view, and the four views are all found.
