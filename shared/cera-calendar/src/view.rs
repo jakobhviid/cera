@@ -476,11 +476,88 @@ pub fn has_ended(event: &Event, now: Minutes) -> bool {
     event.end <= now
 }
 
-/// The Month view of `period`, week by week, each in at most `visible` rows with the rest counted in its days' "3
-/// more".
+/// The Month view of `period`, week by week, every event a bar, each week in at most `visible` rows with the rest
+/// counted in its days' "3 more" (the bars of [`lay_out_month`], which also lays out the timed events as dot rows).
 pub fn lay_out_weeks(events: &[Event], period: &Period, visible: usize) -> Vec<Row> {
     let order = ordered(events);
     (0..period.weeks()).map(|week| row_of(events, &order, period.day(week * 7), 7, visible)).collect()
+}
+
+/// The room Month's weeks have for events, in the platform's own unit (points or pixels): what is under a day's number
+/// in a week, the height of a bar's row and of a dot row (each with its gap).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonthSizes {
+    pub room: f64,
+    pub bar: f64,
+    pub dot: f64,
+}
+
+/// One day of a Month week below its bars: where its dot rows begin, the timed events shown there in order, and how
+/// many more there are than fit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DayDots {
+    /// Under the day's number, in [`MonthSizes`]' unit: the day's own bars (and its "N more" of bars) come before.
+    pub top: f64,
+    /// The timed events shown, as their places in the events given, by start.
+    pub shown: Vec<usize>,
+    /// How many more timed events the day has (a "3 more" that opens the day; it takes the last row).
+    pub more: usize,
+}
+
+/// A Month week: the bars of all-day and several-day events (a "N more" of its own where they overflow) and, per day,
+/// the timed events as dot rows below them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MonthWeek {
+    pub bars: Row,
+    pub days: Vec<DayDots>,
+}
+
+/// The Month view of `period`, week by week (the calendar review's finding 5): an all-day or several-day event is a
+/// bar across its days, at most as many rows as leave one dot row under them, the overflow counted in the day's "3
+/// more"; a timed event is a **dot row** in its day below its bars, about twice as many to a day as bars, the ones that
+/// do not fit counted in the day's last row (or all of them, where not one row fits). `sizes` is what a week has.
+pub fn lay_out_month(events: &[Event], period: &Period, sizes: MonthSizes) -> Vec<MonthWeek> {
+    let order = ordered(events);
+    let (long, short): (Vec<usize>, Vec<usize>) = order.iter().partition(|at| over_days(&events[**at]));
+    // Rows of bars that leave one dot row (and one row for the "N more").
+    let bar_rows = (((sizes.room - sizes.dot) / sizes.bar).floor().max(1.0) as usize).max(1);
+    (0..period.weeks())
+        .map(|week| {
+            let first = period.day(week * 7);
+            let needed = row_of(events, &long, first, 7, usize::MAX / 2).rows;
+            // The bars' rows, and when they overflow one row less, for their "N more".
+            let visible = if needed <= bar_rows { needed } else { bar_rows.saturating_sub(1).max(1) };
+            let mut bars = row_of(events, &long, first, 7, visible);
+            let mut used = [0usize; 7];
+            for strip in &mut bars.strips {
+                match strip {
+                    Strip::Bar { row, first, end, .. } => {
+                        *row = (*row).min(visible);
+                        for day in used.iter_mut().take(*end).skip(*first) {
+                            *day = (*day).max(*row + 1);
+                        }
+                    }
+                    Strip::More { day, .. } => used[*day] = used[*day].max(visible + 1),
+                }
+            }
+            let days = (0..7)
+                .map(|day| {
+                    let date = period.day(week * 7 + day as i64);
+                    let found: Vec<usize> = short.iter().copied().filter(|at| touches(&events[*at], date)).collect();
+                    let top = used[day] as f64 * sizes.bar;
+                    let fit = ((sizes.room - top) / sizes.dot).floor().max(0.0) as usize;
+                    let (shown, more) = if found.len() <= fit {
+                        (found, 0)
+                    } else {
+                        let keep = fit.saturating_sub(1);
+                        (found[..keep].to_vec(), found.len() - keep)
+                    };
+                    DayDots { top, shown, more }
+                })
+                .collect();
+            MonthWeek { bars, days }
+        })
+        .collect()
 }
 
 /// Whether `event` touches `date`: an all-day event on its days, a timed one from its start's day to its end's (one
@@ -505,6 +582,30 @@ pub fn agenda(events: &[Event], period: &Period, today: Date) -> Vec<(Date, Vec<
             (!found.is_empty() || date == today).then_some((date, found))
         })
         .collect()
+}
+
+/// The agenda as the narrow window shows it (the calendar review's finding 7): when the month holds `today`, the days
+/// before it are set apart as `earlier`, folded into one row ([`earlier_words`]), and the list opens with today's
+/// heading at its top; a month that does not hold today has no earlier days and opens at its first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgendaFrom {
+    pub earlier: Vec<(Date, Vec<usize>)>,
+    pub from: Vec<(Date, Vec<usize>)>,
+}
+
+/// `days` (from [`agenda`]) split at `today`: those before it, and today with those after.
+pub fn agenda_from(days: Vec<(Date, Vec<usize>)>, today: Date) -> AgendaFrom {
+    let (earlier, from): (Vec<_>, Vec<_>) = if days.iter().any(|(date, _)| *date == today) {
+        days.into_iter().partition(|(date, _)| *date < today)
+    } else {
+        (Vec::new(), days)
+    };
+    AgendaFrom { earlier, from }
+}
+
+/// The row that folds the agenda's earlier days: "Earlier this month: 3 days".
+pub fn earlier_words(days: usize) -> String {
+    format!("Earlier this month: {days} {}", if days == 1 { "day" } else { "days" })
 }
 
 /// For each day of `period`, whether an event touches it: the mini month's dots.
@@ -1022,5 +1123,78 @@ mod tests {
         assert!(shows_instead((500, 560), (2_000, 2_060), now), "an upcoming row replaces a past one");
         assert!(!shows_instead((900, 1_000), (500, 560), now), "an end at now is not over");
         assert!(shows_instead((500, 560), (900, 1_000), now), "the new row ends at now and replaces a past row");
+    }
+
+    fn sizes(room: f64) -> MonthSizes {
+        MonthSizes { room, bar: 24.0, dot: 16.0 }
+    }
+
+    /// Month: a timed event is a dot row in its day, below the day's bars; an all-day or several-day event stays a bar
+    /// (the calendar review's finding 5).
+    #[test]
+    fn a_month_draws_timed_events_as_dot_rows_below_the_bars() {
+        let period = Period::new(View::Month, date(2026, 12, 1), Weekday::Monday, 7);
+        let monday = date(2026, 12, 7);
+        let mut events = vec![whole(date(2026, 12, 8), date(2026, 12, 9))];
+        events.extend((0..3).map(|hour| timed(monday, (8 + hour, 0), (8 + hour, 30))));
+        events.push(timed(date(2026, 12, 8), (9, 0), (10, 0)));
+        let weeks = lay_out_month(&events, &period, sizes(100.0));
+        let week = &weeks[1];
+        assert_eq!(week.bars.strips, [Strip::Bar { event: 0, row: 0, first: 1, end: 3 }], "the several-day event is a bar");
+        assert_eq!(week.days[0], DayDots { top: 0.0, shown: vec![1, 2, 3], more: 0 }, "a day with no bar starts its dots at the top");
+        assert_eq!(week.days[1], DayDots { top: 24.0, shown: vec![4], more: 0 }, "a day under a bar starts below it");
+        assert_eq!(week.days[2].top, 24.0);
+        assert!(week.days[3].shown.is_empty() && week.days[3].more == 0);
+    }
+
+    /// What does not fit is counted in the day's last row; where not one row fits, all are counted; about twice as many
+    /// dot rows fit a day as bars would.
+    #[test]
+    fn dot_rows_that_do_not_fit_are_counted_in_the_last_row() {
+        let period = Period::new(View::Month, date(2026, 12, 1), Weekday::Monday, 7);
+        let monday = date(2026, 12, 7);
+        let events: Vec<Event> = (0..8).map(|hour| timed(monday, (8 + hour, 0), (8 + hour, 30))).collect();
+        let day = |room: f64| lay_out_month(&events, &period, sizes(room))[1].days[0].clone();
+        assert_eq!(day(160.0), DayDots { top: 0.0, shown: (0..8).collect(), more: 0 }, "ten rows fit eight");
+        assert_eq!(day(100.0), DayDots { top: 0.0, shown: (0..5).collect(), more: 3 }, "six rows: five and a count");
+        assert_eq!(day(10.0), DayDots { top: 0.0, shown: vec![], more: 8 }, "no row fits: all are counted");
+        // As bars of 24, the same room would have shown four (three and a count).
+        assert!(day(100.0).shown.len() > 4 - 1);
+    }
+
+    /// Bars overflow into their own "N more", always leaving a dot row; a lone bar left over takes its place.
+    #[test]
+    fn bars_leave_a_dot_row_and_count_their_overflow() {
+        let period = Period::new(View::Month, date(2026, 12, 1), Weekday::Monday, 7);
+        let monday = date(2026, 12, 7);
+        let mut events: Vec<Event> = (0..6).map(|_| whole(monday, monday)).collect();
+        events.push(timed(monday, (9, 0), (10, 0)));
+        let week = &lay_out_month(&events, &period, sizes(100.0))[1];
+        // 100 / 24 leaves room for three bar rows with one dot row: two bars and a "N more".
+        assert_eq!(week.bars.strips.iter().filter(|strip| matches!(strip, Strip::Bar { .. })).count(), 2);
+        assert!(week.bars.strips.contains(&Strip::More { day: 0, count: 4 }), "{:?}", week.bars.strips);
+        assert_eq!(week.days[0].top, 72.0, "the dots start under the bars and their count");
+        assert_eq!(week.days[0].shown, [6]);
+    }
+
+    /// The agenda opens at today: the days before it are folded into one row ("Earlier this month: 3 days"), a month
+    /// without today shows all its days from the first.
+    #[test]
+    fn the_agenda_folds_the_days_before_today() {
+        let period = Period::new(View::Agenda, date(2026, 12, 1), Weekday::Monday, 7);
+        let events = [
+            timed(date(2026, 12, 25), (9, 0), (10, 0)),
+            timed(date(2026, 12, 26), (9, 0), (10, 0)),
+            timed(date(2026, 12, 29), (9, 0), (10, 0)),
+            timed(date(2026, 12, 31), (9, 0), (10, 0)),
+        ];
+        let today = date(2026, 12, 30);
+        let split = agenda_from(agenda(&events, &period, today), today);
+        assert_eq!(split.earlier.iter().map(|(date, _)| *date).collect::<Vec<_>>(), [date(2026, 12, 25), date(2026, 12, 26), date(2026, 12, 29)]);
+        assert_eq!(split.from.iter().map(|(date, _)| *date).collect::<Vec<_>>(), [today, date(2026, 12, 31)], "today stays, empty or not");
+        assert_eq!(earlier_words(split.earlier.len()), "Earlier this month: 3 days");
+        assert_eq!(earlier_words(1), "Earlier this month: 1 day");
+        let other = agenda_from(agenda(&events, &period, date(2027, 2, 3)), date(2027, 2, 3));
+        assert!(other.earlier.is_empty() && other.from.len() == 4, "a month without today is all its days");
     }
 }

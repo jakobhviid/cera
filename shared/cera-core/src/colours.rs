@@ -121,6 +121,62 @@ pub const SOFT_HOVER: f64 = 0.32;
 pub const PAST_FILL: f64 = 0.10;
 pub const PAST_HOVER: f64 = 0.18;
 
+/// libadwaita's dark window ground (`@window_bg_color`), which dark Soft's edge is made to read on.
+pub const DARK_GROUND: [u8; 3] = [0x22, 0x22, 0x26];
+
+/// WCAG's floor for a graphic (success criterion 1.4.11): what a calendar's edge in the dark must keep against the
+/// window.
+pub const GRAPHIC_FLOOR: f64 = 3.0;
+
+/// Soft's fill of an event in the dark style: this part of the *lifted* colour in the ground, and hovered. The window's
+/// text on it keeps AA for every colour (the test walks the cube); a hover of 0.37 is as far as white text allows.
+pub const SOFT_DARK_FILL: f64 = 0.32;
+pub const SOFT_DARK_HOVER: f64 = 0.37;
+
+/// How Soft draws a calendar's colour: the colour its edge and its fills are made of, and the part of it in the window's
+/// ground for each fill. In the light style the colour is Proton's own; in the dark style it is **lifted** toward white
+/// by the least step that gives it [`GRAPHIC_FLOOR`] against [`DARK_GROUND`] (at most 20% for Proton's twenty colours,
+/// whose darkest, `#273eb2`, becomes `#5265c1`), since a dark tint of a dark colour on a dark window is a dark shape
+/// on a dark ground (the calendar review's finding 4). Proton's colours stay data: Cera only chooses how to draw them.
+/// The sidebar's check, the mini month and the agenda's dot keep the colour itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Soft {
+    /// The edge (3 points on the leading side) and what the fills are mixed from.
+    pub edge: [u8; 3],
+    /// An event's fill: this part of [`Soft::edge`] in the window's ground, and when hovered.
+    pub fill: f64,
+    pub hover: f64,
+    /// An event that has ended: the same, quieter.
+    pub past_fill: f64,
+    pub past_hover: f64,
+}
+
+impl Soft {
+    /// Soft for `colour` (`#rrggbb`, Proton's default blue for anything else), in the dark style when `dark`.
+    pub fn of(colour: &str, dark: bool) -> Soft {
+        let rgb = parse(colour).unwrap_or(DEFAULT);
+        if dark {
+            Soft { edge: lifted(rgb), fill: SOFT_DARK_FILL, hover: SOFT_DARK_HOVER, past_fill: PAST_FILL, past_hover: PAST_HOVER }
+        } else {
+            Soft { edge: rgb, fill: SOFT_FILL, hover: SOFT_HOVER, past_fill: PAST_FILL, past_hover: PAST_HOVER }
+        }
+    }
+
+    /// The fill mixed into `ground`, `part` being [`Soft::fill`], [`Soft::hover`] or a past part.
+    pub fn over(&self, ground: [u8; 3], part: f64) -> [u8; 3] {
+        mix(ground, self.edge, part)
+    }
+}
+
+/// `rgb` moved toward white by the least whole percent that gives it [`GRAPHIC_FLOOR`] against [`DARK_GROUND`]; itself
+/// when it has that already.
+pub fn lifted(rgb: [u8; 3]) -> [u8; 3] {
+    (0..=100)
+        .map(|percent| mix(rgb, [255, 255, 255], f64::from(percent) / 100.0))
+        .find(|lifted| contrast_of(*lifted, DARK_GROUND) >= GRAPHIC_FLOOR)
+        .unwrap_or([255, 255, 255])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +276,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Dark Soft's edge is Proton's colour lifted to 3:1 on the dark window, by at most 20% toward white for each of
+    /// Proton's twenty, and the lift leaves a colour that has it already as it is. #273eb2 becomes #5265c1.
+    #[test]
+    fn dark_soft_lifts_the_edge_to_three_to_one() {
+        for (name, colour) in crate::places::palette() {
+            let soft = Soft::of(colour, true);
+            let at = contrast_of(soft.edge, DARK_GROUND);
+            assert!(at >= GRAPHIC_FLOOR, "{name} {colour}: edge {} at {at:.2}", hex(soft.edge));
+            let raw = parse(colour).unwrap();
+            let step = (0..=20).find(|percent| mix(raw, [255, 255, 255], f64::from(*percent) / 100.0) == soft.edge);
+            assert!(step.is_some() || contrast_of(raw, DARK_GROUND) >= GRAPHIC_FLOOR, "{name} {colour} lifts by more than 20%");
+            if contrast_of(raw, DARK_GROUND) >= GRAPHIC_FLOOR {
+                assert_eq!(soft.edge, raw, "{name} {colour} has 3:1 already and stays");
+            }
+            // The light style keeps Proton's colour itself.
+            assert_eq!(Soft::of(colour, false).edge, raw);
+        }
+        assert_eq!(hex(Soft::of("#273eb2", true).edge), "#5265c1");
+        assert_eq!(Soft::of("nonsense", true), Soft::of("#273eb2", true));
+        assert_eq!(lifted([255, 255, 255]), [255, 255, 255]);
+        assert!(contrast_of(lifted([0, 0, 0]), DARK_GROUND) >= GRAPHIC_FLOOR);
+    }
+
+    /// The window's text on dark Soft's fills, hovered and past too, keeps AA for every colour, however bright.
+    #[test]
+    fn dark_softs_text_keeps_aa() {
+        let mut values: Vec<u8> = (0..=255u8).step_by(15).collect();
+        values.push(255);
+        for &r in &values {
+            for &g in &values {
+                for &b in &values {
+                    let soft = Soft::of(&hex([r, g, b]), true);
+                    for part in [soft.fill, soft.hover, soft.past_fill, soft.past_hover] {
+                        let at = contrast_of([255, 255, 255], soft.over(DARK_GROUND, part));
+                        assert!(at >= TEXT_FLOOR, "{r} {g} {b} at {part}: {at:.2}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Light Soft is as it was: the colour itself, 22% in the ground, 32% hovered.
+    #[test]
+    fn light_soft_is_as_it_was() {
+        let soft = Soft::of("#273eb2", false);
+        assert_eq!((soft.fill, soft.hover), (SOFT_FILL, SOFT_HOVER));
+        assert_eq!(soft.over([0xfa, 0xfa, 0xfb], soft.fill), mix([0xfa, 0xfa, 0xfb], [0x27, 0x3e, 0xb2], 0.22));
     }
 }

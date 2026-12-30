@@ -1305,9 +1305,10 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **The layout is computed in the core:** overlapping events placed for a day or week (side by side when they start
   together, a later one over an earlier one, indented, each counted as tall as it is drawn at the zoom shown:
   `cera_calendar::layout::stack`, Cera's own where Proton's web calendar splits a group's columns, since that leaves
-  the longest events a sliver), the month's grid with its "+3 more", all-day rows. Each block comes as fractions of
+  the longest events a sliver), the month's weeks (`cera_calendar::view::lay_out_month`: all-day and several-day events as bars, timed events as dot rows below them,
+  what does not fit counted in the day's last row, the sizes the platform's own), all-day rows, the agenda's fold at today. Each block comes as fractions of
   the day's width, its depth and where the first event over it starts; the rules for a tile's lines, an ended
-  event's fill and the hour the grid opens on are the core's too (`cera_core::calendar_zoom`, `cera_core::colours`),
+  event's fill, Soft's colour (lifted in the dark so Proton's darkest blues keep 3:1: `cera_core::colours::Soft`) and the hour the grid opens on are the core's too (`cera_core::calendar_zoom`, `cera_core::colours`),
   each platform measuring only its own font. The platform draws the rectangles it is given and handles the pointer. The week
   and month views are custom drawing on both platforms; no toolkit has them. Being custom, they are made accessible
   on purpose: each event is an accessible element with its title, time and calendar, in reading order, and the views

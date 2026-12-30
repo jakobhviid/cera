@@ -4,7 +4,9 @@
 //! (`cera_core::preferences::Colours`):
 //!
 //! - **Soft** (the default): an event is a light tint of its colour with a strong edge, and its text is the theme's.
-//!   A chip's name is in the label's colour on a quiet pill.
+//!   In the dark style the colour is first lifted toward white until it has 3:1 on the window (`colours::Soft`), the
+//!   edge and the fills made of the lifted colour, so Proton's darkest blues do not vanish. A chip's name is in the
+//!   label's colour on a quiet pill.
 //! - **Vivid**: an event is filled with the colour and its text white or black, whichever reads (`cera_core::colours`,
 //!   at least 4.58:1 on any colour, the hovered fill too); a chip is a pill of the label's colour with the same text.
 //!   An unanswered invitation keeps its hatching, outlined heavier, and a declined event is outlined with the theme's
@@ -18,7 +20,8 @@
 //! grid, are outlined dashed in its colour (in Vivid, in its text's colour, which reads on the fill in light and
 //! dark), over whatever else marks it.
 //!
-//! A change of the choice rewrites every colour's styles, so every window shows it at once.
+//! A change of the choice, or of the style (light or dark), rewrites every colour's styles, so every window shows it at
+//! once.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,6 +32,13 @@ use cera_core::preferences::Colours;
 thread_local! {
     /// Each colour's provider, by its six digits.
     static MADE: RefCell<HashMap<String, gtk::CssProvider>> = RefCell::new(HashMap::new());
+    /// Whether the style's change (light or dark) is followed yet.
+    static FOLLOWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the window is drawn in the dark style now.
+fn dark() -> bool {
+    adw::StyleManager::default().is_dark()
 }
 
 /// `#rrggbb` as six lowercase digits, or Proton's default blue for anything else.
@@ -36,35 +46,40 @@ fn digits(colour: &str) -> String {
     colours::hex(colours::parse(colour).unwrap_or(colours::DEFAULT)).trim_start_matches('#').to_owned()
 }
 
-/// The styles of the class named `name` for the colour `hex` (six digits), drawn `how`.
-fn css(name: &str, hex: &str, how: Colours) -> String {
+/// The styles of the class named `name` for the colour `hex` (six digits), drawn `how`, in the dark style when `dark`.
+fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
     let fill = Fill::of(hex);
+    // Soft's colour: Proton's own in the light style, lifted in the dark one (the edge and every fill are made of it).
+    let soft = colours::Soft::of(hex, dark);
+    let lifted = colours::hex(soft.edge);
     let (text, edge, hover, light) = (fill.text.css(), colours::hex(fill.edge), colours::hex(fill.hover), colours::hex(fill.fill));
     let hatch = format!(
         "repeating-linear-gradient(135deg, alpha(#{hex}, {h}) 0px, alpha(#{hex}, {h}) 3px, transparent 3px, transparent 7px)",
         h = colours::HATCH
     );
-    let (soft, soft_hover) = (colours::SOFT_FILL, colours::SOFT_HOVER);
+    let ground = |part: f64| format!("mix(@window_bg_color, {lifted}, {part})");
     // An event that has ended: the same in both styles, a quieter fill with the colour's edge and the window's text
     // (an invitation keeps its hatching, a declined event its outline).
     let past = format!(
-        ".{name}.cera-event.past:not(.invited):not(.declined) {{ background-color: mix(@window_bg_color, #{hex}, {fill});
-           color: @window_fg_color; border-left: 3px solid #{hex}; }}
-         .{name}.cera-event.past:not(.invited):not(.declined):hover {{ background-color: mix(@window_bg_color, #{hex}, {hover}); }}",
-        fill = colours::PAST_FILL,
-        hover = colours::PAST_HOVER
+        ".{name}.cera-event.past:not(.invited):not(.declined) {{ background-color: {fill};
+           color: @window_fg_color; border-left: 3px solid {lifted}; }}
+         .{name}.cera-event.past:not(.invited):not(.declined):hover {{ background-color: {hover}; }}",
+        fill = ground(soft.past_fill),
+        hover = ground(soft.past_hover)
     );
     let events = match how {
         Colours::Soft => format!(
-            ".{name}.cera-event {{ background-color: mix(@window_bg_color, #{hex}, {soft}); border-left: 3px solid #{hex}; }}
-             .{name}.cera-event:hover {{ background-color: mix(@window_bg_color, #{hex}, {soft_hover}); }}
+            ".{name}.cera-event {{ background-color: {fill}; border-left: 3px solid {lifted}; }}
+             .{name}.cera-event:hover {{ background-color: {hover}; }}
              {past}
              .{name}.cera-event.invited {{ background-color: @window_bg_color; border: 1px solid #{hex}; border-left-width: 3px;
                background-image: {hatch}; }}
              .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 2px dashed #{hex}; border-left: 3px dashed #{hex}; }}
              {ghost}
              .{name}.cera-chip {{ color: #{hex}; }}",
-            ghost = opaque_ghost(name, hex)
+            fill = ground(soft.fill),
+            hover = ground(soft.hover),
+            ghost = opaque_ghost(name, &ground(soft.fill))
         ),
         Colours::Vivid => format!(
             ".{name}.cera-event {{ background-color: {light}; color: {text}; border-left: 3px solid {edge}; }}
@@ -81,9 +96,23 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
              .{name}.cera-chip {{ background-color: {light}; color: {text}; }}"
         ),
     };
+    // A timed event in Month is a dot row, no fill, in both styles (the calendar review's finding 5): the calendar's dot
+    // (the lifted colour in the dark), a ring once the event is over, a hatched ring while an invitation is not
+    // answered; the words are the window's and never faded.
+    let dotted = format!(
+        ".{name}.cera-event.dotted, .{name}.cera-event.dotted.invited, .{name}.cera-event.dotted.declined {{ background: none; color: @window_fg_color;
+           border: none; border-radius: 4px; }}
+         .{name}.cera-event.dotted:hover, .{name}.cera-event.dotted.invited:hover, .{name}.cera-event.dotted.declined:hover {{ background: alpha(currentColor, 0.08); }}
+         .{name}.cera-event.dotted .cera-row-dot {{ background-color: {lifted}; }}
+         .{name}.cera-event.dotted.ended .cera-row-dot {{ background: none; border: 2px solid {lifted}; min-width: 4px; min-height: 4px; }}
+         .{name}.cera-event.dotted.invited .cera-row-dot {{ background-color: @window_bg_color; background-image: {hatch};
+           border: 2px solid {lifted}; min-width: 4px; min-height: 4px; }}
+         .{name}.cera-event.dotted.sending {{ border: 1px dashed {lifted}; }}"
+    );
     format!(
         "{events}
-         .{name}.cera-dot {{ background-color: #{hex}; }}
+         {dotted}
+         .{name}.cera-dot {{ background-color: {lifted}; }}
          checkbutton.{name} check {{ border-color: #{hex}; }}
          checkbutton.{name} check:checked {{ background-color: #{hex}; color: {text}; }}"
     )
@@ -92,18 +121,19 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
 /// A ghost (a drag's, a new event's placeholder, a held change's) in Soft: the tint laid on the window's ground, so it
 /// is opaque and its words never mix with those of the events it covers (the calendar review's finding 11). Vivid's
 /// fill is the colour itself, opaque already.
-fn opaque_ghost(name: &str, hex: &str) -> String {
-    format!(".{name}.cera-ghost {{ background-color: mix(@window_bg_color, #{hex}, 0.22); }}")
+fn opaque_ghost(name: &str, fill: &str) -> String {
+    format!(".{name}.cera-ghost {{ background-color: {fill}; }}")
 }
 
 /// The class for `colour`, its styles made the first time (in the choice kept).
 pub fn class(colour: &str) -> String {
+    follow_the_style();
     let hex = digits(colour);
     let name = format!("cera-cal-{hex}");
     MADE.with(|made| {
         if !made.borrow().contains_key(&hex) {
             let provider = gtk::CssProvider::new();
-            provider.load_from_string(&css(&name, &hex, crate::settings::get().colours));
+            provider.load_from_string(&css(&name, &hex, crate::settings::get().colours, dark()));
             if let Some(display) = gtk::gdk::Display::default() {
                 gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
             }
@@ -117,9 +147,18 @@ pub fn class(colour: &str) -> String {
 pub fn colours_changed(how: Colours) {
     MADE.with(|made| {
         for (hex, provider) in made.borrow().iter() {
-            provider.load_from_string(&css(&format!("cera-cal-{hex}"), hex, how));
+            provider.load_from_string(&css(&format!("cera-cal-{hex}"), hex, how, dark()));
         }
     });
+}
+
+/// The style changed between light and dark (Preferences, or the desktop's): the styles are made again, once, since
+/// dark Soft's colours are not light Soft's. Followed from the first class made.
+fn follow_the_style() {
+    if FOLLOWING.with(|following| following.replace(true)) {
+        return;
+    }
+    adw::StyleManager::default().connect_dark_notify(|_| colours_changed(crate::settings::get().colours));
 }
 
 /// The Calendar window's styles beyond the colours'.
@@ -127,6 +166,10 @@ pub const STYLE: &str = "
 popover.menu button.external-item { font-weight: normal; min-height: 30px; padding: 0 12px; border-radius: 6px; }
 .cera-event { border-radius: 6px; padding: 1px 4px; min-height: 0; min-width: 0; font-weight: normal; }
 .cera-event-title { font-size: 0.9em; font-weight: 600; }
+/* A timed event in Month: a dot row, one line, no fill (its colours are in each calendar's styles). */
+.cera-event.dotted { padding: 0 4px; }
+.cera-event.dotted .cera-event-title { font-size: 0.85em; }
+.cera-row-dot { min-width: 8px; min-height: 8px; border-radius: 999px; }
 /* A popover hangs off its event (or the placeholder's ghost) and takes its styles: its text is the window's size. */
 .cera-event > popover { font-size: initial; }
 .cera-event .cera-event-time { font-size: 0.8em; font-weight: normal; opacity: 0.8; }
@@ -168,6 +211,9 @@ popover.menu button.external-item { font-weight: normal; min-height: 30px; paddi
 .cera-dot { min-width: 10px; min-height: 10px; border-radius: 999px; }
 .cera-agenda-day { font-weight: bold; padding: 12px 12px 4px 12px; }
 .cera-agenda-day.today { color: @accent_color; }
+.cera-agenda-day.past { opacity: 0.7; }
+/* The folded earlier days of the month, one row above today. */
+button.cera-agenda-earlier { margin: 8px 0 0 0; font-weight: normal; opacity: 0.8; }
 .cera-event.cera-dragging { opacity: 0.4; }
 /* What is dragged leaves its place as a faint shape, so the ghost's words over it read clean. */
 .cera-event.cera-dragging label { opacity: 0; }
@@ -208,7 +254,7 @@ mod tests {
     /// Soft is the tint with the strong edge and the label's colour as text; no fill of the colour itself.
     #[test]
     fn soft_is_a_tint_with_an_edge() {
-        let css = css("cera-cal-273eb2", "273eb2", Colours::Soft);
+        let css = css("cera-cal-273eb2", "273eb2", Colours::Soft, false);
         assert!(css.contains("background-color: mix(@window_bg_color, #273eb2, 0.22)") && css.contains("border-left: 3px solid #273eb2"), "{css}");
         assert!(css.contains(".cera-cal-273eb2.cera-chip { color: #273eb2; }"), "{css}");
     }
@@ -217,10 +263,10 @@ mod tests {
     /// the invitation keeps its hatching and a declined event is outlined, never faded.
     #[test]
     fn vivid_fills_with_the_colour_and_picks_the_text() {
-        let dark = css("cera-cal-273eb2", "273eb2", Colours::Vivid);
+        let dark = css("cera-cal-273eb2", "273eb2", Colours::Vivid, false);
         assert!(dark.contains(".cera-cal-273eb2.cera-event { background-color: #273eb2; color: white;"), "{dark}");
         assert!(dark.contains(".cera-cal-273eb2.cera-chip { background-color: #273eb2; color: white; }"), "{dark}");
-        let light = css("cera-cal-f78400", "f78400", Colours::Vivid);
+        let light = css("cera-cal-f78400", "f78400", Colours::Vivid, false);
         assert!(light.contains(".cera-cal-f78400.cera-event { background-color: #f78400; color: black;"), "{light}");
         assert!(dark.contains("repeating-linear-gradient"), "the invitation is hatched in Vivid too");
         assert!(dark.contains("cera-event.declined") && dark.contains("opacity: 1"), "a declined event is outlined, not faded: {dark}");
@@ -250,7 +296,7 @@ mod tests {
     #[test]
     fn the_past_is_a_paler_fill_and_never_faded_words() {
         for how in [Colours::Soft, Colours::Vivid] {
-            let css = css("cera-cal-273eb2", "273eb2", how);
+            let css = css("cera-cal-273eb2", "273eb2", how, false);
             let at = css.find(".cera-cal-273eb2.cera-event.past:not(.invited):not(.declined) {").expect("a past rule");
             let rule = css[at..].split_once('}').expect("a rule").0;
             assert!(rule.contains("mix(@window_bg_color, #273eb2, 0.1)") && rule.contains("color: @window_fg_color"), "{rule}");
@@ -264,11 +310,34 @@ mod tests {
     /// dashed "not yet at Proton" outline is 2 points in both styles.
     #[test]
     fn a_ghost_is_opaque_and_the_dashed_outline_is_two_points() {
-        let soft = css("cera-cal-273eb2", "273eb2", Colours::Soft);
+        let soft = css("cera-cal-273eb2", "273eb2", Colours::Soft, false);
         assert!(soft.contains(".cera-cal-273eb2.cera-ghost { background-color: mix(@window_bg_color, #273eb2, 0.22); }"), "{soft}");
         assert!(soft.contains("border: 2px dashed #273eb2"), "{soft}");
-        let vivid = css("cera-cal-273eb2", "273eb2", Colours::Vivid);
+        let vivid = css("cera-cal-273eb2", "273eb2", Colours::Vivid, false);
         assert!(vivid.contains("border: 2px dashed white"), "{vivid}");
+    }
+
+    /// In the dark style Soft's edge, fill, hover, past fill and ghost are made of the lifted colour (Proton's blue
+    /// #273eb2 as #5265c1) at 32%, 37% and 10%, and Vivid's past takes the lifted edge too; the light style is as it was.
+    #[test]
+    fn dark_soft_is_made_of_the_lifted_colour() {
+        let soft = css("cera-cal-273eb2", "273eb2", Colours::Soft, true);
+        assert!(soft.contains(".cera-cal-273eb2.cera-event { background-color: mix(@window_bg_color, #5265c1, 0.32); border-left: 3px solid #5265c1; }"), "{soft}");
+        assert!(soft.contains(".cera-cal-273eb2.cera-event:hover { background-color: mix(@window_bg_color, #5265c1, 0.37); }"), "{soft}");
+        assert!(soft.contains(".cera-cal-273eb2.cera-ghost { background-color: mix(@window_bg_color, #5265c1, 0.32); }"), "{soft}");
+        let past = |css: &str| {
+            let at = css.find(".cera-cal-273eb2.cera-event.past:not(.invited):not(.declined) {").expect("a past rule");
+            css[at..].split_once('}').expect("a rule").0.to_owned()
+        };
+        assert!(past(&soft).contains("mix(@window_bg_color, #5265c1, 0.1)") && past(&soft).contains("border-left: 3px solid #5265c1"), "{soft}");
+        let vivid = css("cera-cal-273eb2", "273eb2", Colours::Vivid, true);
+        assert!(past(&vivid).contains("mix(@window_bg_color, #5265c1, 0.1)"), "{vivid}");
+        assert!(vivid.contains(".cera-cal-273eb2.cera-event { background-color: #273eb2; color: white;"), "Vivid is the colour itself in the dark: {vivid}");
+        assert!(soft.contains(".cera-cal-273eb2.cera-dot { background-color: #5265c1; }"), "a list's dot is a graphic and is lifted too: {soft}");
+        assert!(soft.contains("checkbutton.cera-cal-273eb2 check:checked { background-color: #273eb2;"), "the sidebar's check keeps the colour itself: {soft}");
+        let light = css("cera-cal-273eb2", "273eb2", Colours::Soft, false);
+        assert!(!light.contains("5265c1"), "{light}");
+        assert!(light.contains(".cera-cal-273eb2.cera-dot { background-color: #273eb2; }"), "{light}");
     }
 
     /// Anything that is not `#rrggbb` is Proton's default blue.

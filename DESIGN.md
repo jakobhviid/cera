@@ -1556,11 +1556,12 @@ dragging mail in.
   window's top-left corner, as Settings has its search (the toggle always shown, in the sidebar's header while that is
   open), New Event at the content header's start (the create rule), the stepping controls and the views in the header
   on a desktop-width window, the bottom bar kept for narrow widths.
-- **Views:** Day; Week (7 or 5 days); Month, scrolling continuously; Year. Search results are a list (below). Year is built
+- **Views:** Day; Week (7 or 5 days); Month, its whole weeks sharing the window's height with today's in sight (built 2026-12-30; scrolling continuously from one month to the next is still to build); Year. Search results are a list (below). Year is built
   on GNOME (2026-12-27, below) and waits for the Mac with the rest of its window.
 - **The calendar's colours (built 2026-12-29, maintainer, 2026-12-29: "both"):** Preferences, Appearance, **Colours**
   draws a calendar's colour Soft or Vivid, in both styles, and a label's with it. **Soft** (the default) is a 22% tint
-  of the colour with a 3 point edge in it (32% when hovered) and the theme's text, which reads dim on the dark window.
+  of the colour with a 3 point edge in it (32% when hovered) and the theme's text; in the dark style the colour is
+  lifted first ("Soft in the dark", below).
   **Vivid** fills an event with the colour itself, with a 3 point edge 25% darker, its title and time in white or black,
   whichever has the higher WCAG contrast on it (the check mark's rule; `cera_core::colours`), and a hovered event a
   step (12%) *away* from its text, so it only gains contrast. **Every text meets AA (4.5:1):** white and black meet at a
@@ -1580,6 +1581,20 @@ dragging mail in.
   dark by a fixed intensity threshold of the colour (`gcal-event-widget.c`), not a contrast. Taken: Proton's fill with a
   darker edge, its outlined declined and hatched unanswered events, and GNOME Calendar's choice of white or black text by
   the colour, by WCAG contrast instead (Proton's always-white fails on its light colours).
+- **Soft in the dark (built on GNOME 2026-12-30, the calendar review's finding 4; decided by the agent, 2026-12-30, on the
+  review's recommendation):** a tint of a dark colour on a dark window is a dark shape on a dark ground (Proton's
+  default blue `#273eb2` had 1.8:1 for its edge and 1.1:1 for its fill on libadwaita's `#222226`; six of Proton's twenty
+  were under the 3:1 WCAG asks of a graphic). In the dark style only, Soft's colour is **lifted**: the calendar's colour
+  mixed toward white by the least whole percent that gives it 3:1 against the window (at most 20% for Proton's twenty:
+  `#273eb2` becomes `#5265c1`), and **the lifted colour makes every Soft fill**: the edge and its 3 point line, **32%**
+  of it in the window's ground as the fill (**37%** hovered, as far as white text allows at AA), 10% (18% hovered) of it
+  for an event that has ended, the opaque ghost's fill, and the dot of a list row and a Month dot row. The words are
+  the theme's, which keep AA on every colour (tested over the whole sRGB cube). Light Soft, Vivid and the colours'
+  other uses are as they were: the sidebar's check, the mini month and a label's chip keep the colour itself, and
+  Vivid's fill is the colour itself in the dark too. It is `cera_core::colours::Soft` (`Soft::of(colour, dark)`), tested
+  over Proton's twenty, so the Mac draws the same; GNOME makes every colour's styles again when the style changes, and
+  **Preferences' Soft and Vivid samples are drawn by the same rule** (a sample is the default blue, an orange and a
+  green, as the grid draws them in the style shown).
 - **The event on the grid (built on GNOME 2026-12-30, the review's V8, `docs/design/events-overhaul-review.md`;
   maintainer, 2026-12-29: "much of my issues are with design"):** an event reads title first, and the day's number is
   what a head is scanned by. The **title is semibold** (600) and the **time is smaller (0.8em) and regular**, dimmed
@@ -1607,6 +1622,31 @@ dragging mail in.
   unanswered invitation keeps its hatching and a declined event its outline. It changes the minute the event ends.
   Agenda, search and the cards are lists and stay as they are. Soft's fills are mixed into the window's ground, not
   laid over it, so an event drawn over another hides the one under it.
+- **Month's dot rows (built on GNOME 2026-12-30, the calendar review's finding 5; the details decided by the agent,
+  2026-12-30):** Month shows the month's whole weeks (five or six) sharing the window's height, so today's week is
+  always in sight, and each day holds more than a bar's rows: an **all-day or several-day event stays a bar**, across
+  its days and above everything else, and a **timed event is a dot row** in its day below the bars: the calendar's dot
+  (the lifted colour in the dark), its start light and small, its title semibold, **no fill**, one line at 0.85em in
+  16 points (a bar takes 24), so about **one and a half times as many events fit a day** (four dot rows and a count where
+  two bars were). An event that has **ended** has a **ring** for its dot (its words never fade), an **unanswered
+  invitation** a hatched ring, a **declined** event its struck title, one waiting for Proton a dashed outline; hovered, a
+  row takes a faint wash. What does not fit is counted in the day's last row ("4 more", which opens the day); the bars
+  leave one dot row, and overflow into their own "N more". The rule is the core's, in the platform's own unit, so the
+  Mac's Month takes it as it is: `cera_calendar::view::lay_out_month` (`MonthSizes`: what a week has under its number, a
+  bar's row, a dot row; per day its dot rows' top, the events shown, the count). The room is counted in steps of 8
+  points, and a week is drawn again in place only when a step changes. **Not built:** the review's continuous scroll from
+  month to month (‹ › step by a month); the weeks already fit, so nothing is cut at the window's foot.
+- **The narrow window's Agenda and Today (built on GNOME 2026-12-30, the calendar review's finding 7):** Agenda opens with
+  **today's heading at the top** and the month's earlier days folded into one row above it, **"Earlier this month: 3
+  days"** (`cera_calendar::view::agenda_from`, `earlier_words`), reached by scrolling up, a press unfolding the days in
+  place with the scroll following so today stays where it was; a month that does not hold today opens at its first
+  day with no row. A day gone by has its **heading in the secondary dim** (70%), its times the list's own secondary
+  line and its titles at full strength. A list drawn again by a poll's answer **keeps its place** (the list's content
+  replaced no longer leaves it at the top; the Year list likewise). **Today** is dimmed only while today is in what the
+  window shows, in every view: Day, Week, Month and Year by their period, **Agenda by whether today's heading is in
+  sight**, so scrolled away it works, and pressed it scrolls the list back to today's heading (and in another month
+  shows today's month, then does the same); Today always does something visible. The past days in Week, Day and
+  Month are drawn as "Titles wrap, the past is quieter" says.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
   second ruler, headed by both zones' names; a now-line; the hours outside the day the person keeps tinted (Day Starts
   and Day Ends, Cera's own: Proton's web calendar keeps no working hours). **Built on GNOME (2026-12-27):** the
@@ -1616,7 +1656,8 @@ dragging mail in.
   open scrolled to the day's start (the whole hour before now, when later, on a period holding today) with that
   hour's label shown whole, 10 pixels below the all-day row (`cera_core::calendar_zoom::opening_scroll`; the
   calendar review's finding 6), and keep their hours from one period to the next, as GNOME Calendar does. Today's
-  column is tinted in Week; Day, one column, has no tint (the review's finding 8). **Zoom of the hours** (maintainer, 2026-12-28, on a 1440p
+  column is tinted in Week; Day, one column, has no tint (the review's finding 8). **The now-line is drawn over the events**
+  (built 2026-12-30, as Google's and Apple's calendars draw it), so an event in progress never hides it. **Zoom of the hours** (maintainer, 2026-12-28, on a 1440p
   screen where the whole day was squeezed into the window and a daily stand-up was a thin strip with its name cut):
   Day and Week show a number of hours at once, one of 24 (the whole day), 20, 16, **12 (the first choice)**, 10, 8, 6, 5
   and 4, and the grid is as tall as the day needs for that, so it scrolls when it holds less than the day. Ctrl+plus or

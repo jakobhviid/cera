@@ -22,6 +22,8 @@ mod form;
 #[cfg(test)]
 mod header_tests;
 #[cfg(test)]
+mod month_tests;
+#[cfg(test)]
 mod start_tests;
 pub mod goto;
 mod invitations;
@@ -898,6 +900,31 @@ impl CalendarWindow {
         self.read();
     }
 
+    /// Today: the day shown in the view (Day, Week, Month, Year its period), or in Agenda, where the month holds today,
+    /// scrolled to its heading; the calendar review's finding 7: Today always does something visible.
+    pub fn show_today(&self) {
+        let day = today(&self.inner().zone());
+        if self.period().contains(day) && self.shown_view().as_ref().is_some_and(views::Built::scroll_to_today) {
+            self.follow_today();
+            return;
+        }
+        self.go_to_date(day);
+    }
+
+    /// Whether today is in what the window shows: the period holds it and, in Agenda, its heading is in sight.
+    fn today_in_view(&self, period: &Period) -> bool {
+        period.contains(today(&self.inner().zone()))
+            && (period.view != View::Agenda || self.shown_view().as_ref().is_none_or(views::Built::today_in_sight))
+    }
+
+    /// Today's button follows what is in sight (the agenda's scroll moved).
+    pub fn follow_today(&self) {
+        let on = !self.today_in_view(&self.period());
+        if let Some(action) = self.inner().window.lookup_action("today").and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(on);
+        }
+    }
+
     /// Shows the month holding `date` in Month: a click on a month's name in Year.
     pub fn show_month(&self, date: Date) {
         self.inner().chosen.set(View::Month);
@@ -1004,7 +1031,7 @@ impl CalendarWindow {
             action.connect_activate(move |_, _| run(&this));
             self.inner().window.add_action(&action);
         };
-        plain("today", |this| this.go_to_date(today(&this.inner().zone())));
+        plain("today", |this| this.show_today());
         plain("next", |this| this.go_to_date(this.period().step(true)));
         plain("previous", |this| this.go_to_date(this.period().step(false)));
         plain("view-day", |this| this.set_view(View::Day));
@@ -1807,7 +1834,7 @@ impl CalendarWindow {
                 action.set_enabled(on);
             }
         };
-        enable("today", !period.contains(today(&inner.zone())));
+        enable("today", !self.today_in_view(period));
         enable("show-all-calendars", self.hidden() > 0);
     }
 
@@ -1875,6 +1902,8 @@ impl CalendarWindow {
         built.describe_slot(inner.slot.get());
         inner.shown_view.replace(Some(built));
         self.zoom_actions_follow();
+        // Today's button, now the view is there to say whether today is in it (Agenda: scrolled to it or not).
+        self.follow_today();
         // A dropped or nudged change's ghost goes once the event shows where it went.
         drag::landed(self, &period, &inner.items.borrow());
         // An open card goes to its event where the grid now shows it.

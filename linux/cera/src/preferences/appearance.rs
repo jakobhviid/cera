@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::app_icon::{AppIcon, Frame, Ground, Launcher, Wax};
-use cera_core::colours::Fill;
+use cera_core::colours::{Fill, Soft};
 use cera_core::preferences::{Colours, Style};
 use cera_core::settings_rows::{APP_ICON, COLOURS, STYLE, SettingId};
 use gtk::cairo;
@@ -148,8 +148,8 @@ fn colours_choice(how: Colours) -> gtk::ToggleButton {
     button
 }
 
-/// Three events as `how` draws them, on the window's ground in the style shown: Soft a tint of the colour (22%) with
-/// a 3 point edge and the theme's lines for words; Vivid the colour with white or black lines; each the grid's tile
+/// Three events as `how` draws them, on the window's ground in the style shown: Soft a tint of the colour (22%, or 32% of
+/// the colour lifted in the dark) with a 3 point edge and the theme's lines for words; Vivid the colour with white or black lines; each the grid's tile
 /// (DESIGN.md, "The event on the grid"), its title a heavier line over its time, shorter and lighter.
 fn draw_events(cr: &cairo::Context, width: f64, height: f64, how: Colours, dark: bool) {
     let look = if dark { &DARK } else { &LIGHT };
@@ -168,9 +168,8 @@ fn draw_events(cr: &cairo::Context, width: f64, height: f64, how: Colours, dark:
     let (r, g, b) = look.view;
     cr.set_source_rgb(r, g, b);
     let _ = cr.paint();
-    let ground = [(look.view.0 * 255.0).round() as u8, (look.view.1 * 255.0).round() as u8, (look.view.2 * 255.0).round() as u8];
     let (event_height, gap) = (16.0, 6.0);
-    for (at, colour) in ["#3584e4", "#e66100", "#26a269"].into_iter().enumerate() {
+    for (at, colour) in ["#273eb2", "#e66100", "#26a269"].into_iter().enumerate() {
         let fill = Fill::of(colour);
         let (x, y, w) = (8.0 + at as f64 * 6.0, 8.0 + at as f64 * (event_height + gap), width - 16.0 - at as f64 * 12.0);
         rounded(cr, x, y, w, event_height, 4.0);
@@ -178,11 +177,15 @@ fn draw_events(cr: &cairo::Context, width: f64, height: f64, how: Colours, dark:
         cr.clip_preserve();
         let words = match how {
             Colours::Soft => {
-                // A 22% tint over the ground, and the colour as the edge.
-                let tint = |at: usize| (f64::from(ground[at]) * 0.78 + f64::from(fill.fill[at]) * 0.22) / 255.0;
-                cr.set_source_rgb(tint(0), tint(1), tint(2));
+                // As the grid draws Soft (`cera_core::colours::Soft`): the colour, lifted in the dark style, as the edge and
+                // as the tint over the ground.
+                let soft = Soft::of(colour, dark);
+                // The grid mixes it into the window's ground (`@window_bg_color`), not the content's.
+                let window = [(look.window.0 * 255.0).round() as u8, (look.window.1 * 255.0).round() as u8, (look.window.2 * 255.0).round() as u8];
+                let (r, g, b) = unit(soft.over(window, soft.fill));
+                cr.set_source_rgb(r, g, b);
                 let _ = cr.fill();
-                let (r, g, b) = unit(fill.fill);
+                let (r, g, b) = unit(soft.edge);
                 cr.set_source_rgb(r, g, b);
                 cr.rectangle(x, y, 3.0, event_height);
                 let _ = cr.fill();

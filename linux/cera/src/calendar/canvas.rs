@@ -1,6 +1,6 @@
 //! The grids' one custom container (ARCHITECTURE.md, "Calendar": the platform draws the rectangles the core gives):
-//! its children placed where a closure says for the size it gets, a drawing under them (the hours' lines, the
-//! now-line), and a call when its size changes, for a layout that depends on it (the month's rows). The children are
+//! its children placed where a closure says for the size it gets, a drawing under them (the hours' lines), one
+//! over them (the now-line, as Google's and Apple's calendars draw it), and a call when its size changes, for a layout that depends on it (the month's rows). The children are
 //! real widgets, each event a button, so the grid is read by a screen reader and worked from the keyboard in reading
 //! order.
 
@@ -12,7 +12,7 @@ use gtk::subclass::prelude::*;
 
 /// Where each child goes for a width and height: one rectangle per child, in the order they were added.
 pub type Place = Box<dyn Fn(i32, i32) -> Vec<(i32, i32, i32, i32)>>;
-/// What is drawn under the children, for a width and height.
+/// What is drawn under or over the children, for a width and height.
 pub type Draw = Box<dyn Fn(&gtk::Widget, &gtk::Snapshot, i32, i32)>;
 /// What is called when the size changes: shared, so what it calls may set another (a view drawn again in place).
 pub type Resized = std::rc::Rc<dyn Fn(i32, i32)>;
@@ -25,6 +25,7 @@ mod imp {
         pub children: RefCell<Vec<gtk::Widget>>,
         pub place: RefCell<Option<Place>>,
         pub draw: RefCell<Option<Draw>>,
+        pub over: RefCell<Option<Draw>>,
         pub resized: RefCell<Option<Resized>>,
         pub height: Cell<i32>,
         pub size: Cell<(i32, i32)>,
@@ -89,6 +90,9 @@ mod imp {
             for child in self.children.borrow().iter() {
                 widget.snapshot_child(child, snapshot);
             }
+            if let Some(over) = &*self.over.borrow() {
+                over(widget.upcast_ref(), snapshot, widget.width(), widget.height());
+            }
         }
     }
 }
@@ -129,6 +133,12 @@ impl Canvas {
 
     pub fn set_draw(&self, draw: Draw) {
         self.imp().draw.replace(Some(draw));
+        self.queue_draw();
+    }
+
+    /// What is drawn over the children, after them: it takes no part in the pointer or the focus.
+    pub fn set_draw_over(&self, draw: Draw) {
+        self.imp().over.replace(Some(draw));
         self.queue_draw();
     }
 

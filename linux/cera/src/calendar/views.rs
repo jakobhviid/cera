@@ -6,13 +6,13 @@
 //! click or the arrows, Return making an event there; where the pointer is in a grid is [`Built::hit`]'s, for the
 //! drags (`drag`), and week numbers stand at the start of each week in Month where Proton's setting has them.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use adw::prelude::*;
 use cera_calendar::recurrence::When;
 use cera_calendar::layout::{MINUTES_PER_DAY, Minutes, day_of};
-use cera_calendar::view::{ALL_DAY_ROWS, Period, Strip, View, agenda, day_number, lay_out_days, lay_out_weeks, start_of};
+use cera_calendar::view::{ALL_DAY_ROWS, MonthSizes, Period, Strip, View, agenda, day_number, lay_out_days, lay_out_month, start_of};
 use gtk::{gdk, glib, graphene};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
@@ -31,6 +31,11 @@ const BAR: i32 = 22;
 const FOOT: f64 = 10.0;
 /// A month day's number above its events.
 const DAY_HEAD: i32 = 26;
+/// A timed event's dot row in Month, with its gap: a multiple of 8 and 24 (a bar with its gap) a multiple of it, so the
+/// room a week has is counted in steps of 8 and a week is drawn again only when a step changes.
+const DOT: i32 = 16;
+/// The step the month's room is counted in.
+const ROOM_STEP: i32 = 8;
 /// The secondary time zone's column of hours, before the main one's.
 const SECOND_RULER: i32 = 68;
 /// Month's column of week numbers.
@@ -43,8 +48,8 @@ thread_local! {
     static VIEWPORT: Cell<f64> = const { Cell::new(FIRST_VIEWPORT) };
     /// Where in the viewport the zoom now asked for keeps its hour, set by the wheel and the pinch (`zoom_around`).
     static ZOOM_ANCHOR: Cell<Option<f64>> = const { Cell::new(None) };
-    /// The month's rows for events, as its last size gave room for.
-    static MONTH_ROWS: Cell<usize> = const { Cell::new(3) };
+    /// What a month week has under its day's number for events, in steps of [`ROOM_STEP`], as its last size gave.
+    static MONTH_ROOM: Cell<i32> = const { Cell::new(88) };
 }
 
 /// The kinds of place in a grid a pointer can be over.
@@ -135,13 +140,38 @@ struct MonthParts {
 struct ListParts {
     scrolled: gtk::ScrolledWindow,
     clamp: adw::Clamp,
+    /// The agenda's heading for today, while the month shown holds it.
+    today: RefCell<Option<gtk::Widget>>,
+    /// Whether the agenda's earlier days are unfolded (kept while the same month is drawn again).
+    earlier_open: std::rc::Rc<Cell<bool>>,
 }
 
 impl ListParts {
     fn new(maximum: i32) -> Self {
         let clamp = adw::Clamp::builder().maximum_size(maximum).build();
         let scrolled = gtk::ScrolledWindow::builder().vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
-        Self { scrolled, clamp }
+        Self { scrolled, clamp, today: RefCell::new(None), earlier_open: std::rc::Rc::new(Cell::new(false)) }
+    }
+
+    /// Puts the scroll back at `value` once the list drawn anew has its height again: replacing the list's content
+    /// leaves the scroll at the top, and a list drawn again in place (a poll's answer) is to stay where it was read.
+    fn restore(&self, value: f64) {
+        if value <= 0.0 {
+            return;
+        }
+        let adjustment = self.scrolled.vadjustment();
+        self.scrolled.set_opacity(0.0);
+        let waited = Cell::new(0u32);
+        self.scrolled.add_tick_callback(move |scrolled, _| {
+            waited.set(waited.get() + 1);
+            let ready = adjustment.page_size() > 0.0 && adjustment.upper() >= value + adjustment.page_size();
+            if !ready && waited.get() < 30 {
+                return glib::ControlFlow::Continue;
+            }
+            adjustment.set_value(value.min((adjustment.upper() - adjustment.page_size()).max(0.0)));
+            scrolled.set_opacity(1.0);
+            glib::ControlFlow::Break
+        });
     }
 
     /// Scrolls to `target` (less `above`) once the list has its size, unseen until then, so it is never painted
@@ -195,6 +225,22 @@ impl Makes {
     }
 }
 
+impl Makes {
+    /// An event's dot row in Month (a timed event: the calendar's dot, its start and its title, no fill), `ended` once
+    /// the event is over: its dot is a ring then and its words are not faded.
+    fn dot_row(&mut self, window: &CalendarWindow, item: &Item, ended: bool) -> gtk::Button {
+        let look = format!("dot\u{1f}{}", look(window, item, AreaKind::Month, true, true, 0));
+        let button = self.before.get_mut(&look).and_then(Vec::pop).unwrap_or_else(|| dot_row_button(window, item));
+        if ended {
+            button.add_css_class("ended");
+        } else {
+            button.remove_css_class("ended");
+        }
+        self.now.entry(look).or_default().push(button.clone());
+        button
+    }
+}
+
 /// Everything an event's button shows and holds, so a button is used again only for an event that looks the same.
 fn look(window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool, title_lines: i32) -> String {
     let zone = window.zone_of();
@@ -221,6 +267,38 @@ impl Built {
     pub fn has_one_ended(&self, zone: &TimeZone) -> bool {
         let now = now_minutes(zone);
         self.ending.iter().any(|event| cera_calendar::view::has_ended(event, now))
+    }
+
+    /// Whether today is in what the view shows: the Agenda's heading for it in sight in the list (its month holds it
+    /// and it has been scrolled to); Day, Week, Month and Year show their whole period, so they hold today when the
+    /// period does (`Period::contains`, asked by the caller).
+    pub fn today_in_sight(&self) -> bool {
+        match &self.parts {
+            Parts::Agenda(parts) => {
+                let adjustment = parts.scrolled.vadjustment();
+                let (Some(heading), page) = (parts.today.borrow().clone(), adjustment.page_size()) else { return false };
+                // Before the list has its size nothing says it is out of sight.
+                if page <= 0.0 || heading.height() <= 0 {
+                    return true;
+                }
+                // Where the heading is in the list, against what the scroll shows of it.
+                heading.compute_point(&parts.clamp, &graphene::Point::new(0.0, 0.0)).is_some_and(|point| {
+                    let (top, height) = (f64::from(point.y()), f64::from(heading.height()));
+                    top < adjustment.value() + page && top + height > adjustment.value()
+                })
+            }
+            _ => true,
+        }
+    }
+
+    /// Scrolls the agenda to today's heading, at the top; false where the view is no agenda or has none.
+    pub fn scroll_to_today(&self) -> bool {
+        let Parts::Agenda(parts) = &self.parts else { return false };
+        let Some(heading) = parts.today.borrow().clone() else { return false };
+        let adjustment = parts.scrolled.vadjustment();
+        let Some(point) = heading.compute_point(&parts.clamp, &graphene::Point::new(0.0, 0.0)) else { return false };
+        adjustment.set_value(f64::from(point.y()).clamp(0.0, (adjustment.upper() - adjustment.page_size()).max(0.0)));
+        true
     }
 
     /// The minute changed: the now-line moves; or the empty time chosen did.
@@ -548,6 +626,12 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
         button.add_css_class("sending");
     }
     name_event(&button, item, &zone);
+    wire(window, item, &button);
+    button
+}
+
+/// What every event's button does: a read-only mark, the selection the focus makes, the arrows, the menu, a click.
+fn wire(window: &CalendarWindow, item: &Item, button: &gtk::Button) {
     if super::edit::editable(item).is_err() {
         button.add_css_class("read-only");
     }
@@ -574,13 +658,59 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
         button.add_controller(keys);
     }
     // Its right click, the Menu key and Shift+F10.
-    super::event_menu::attach(window, &button, item);
+    super::event_menu::attach(window, button, item);
     // The event as the window holds it now: a button is used again while the event looks the same.
     let (window, key, item) = (window.clone(), item.key(), item.clone());
     button.connect_clicked(move |button| {
         let item = window.item(&key).unwrap_or_else(|| item.clone());
         window.open_item(&item, button.upcast_ref());
     });
+}
+
+/// A timed event in Month as a dot row (the calendar review's finding 5): the calendar's dot, its start light and
+/// small, its title semibold, no fill; an unanswered invitation's dot a hatched ring, a declined event's title struck
+/// through (`style`). Words are never faded.
+fn dot_row_button(window: &CalendarWindow, item: &Item) -> gtk::Button {
+    let zone = window.zone_of();
+    let line = gtk::Box::builder().spacing(5).valign(gtk::Align::Center).build();
+    let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["cera-row-dot"]).build();
+    dot.set_accessible_role(gtk::AccessibleRole::Presentation);
+    line.append(&dot);
+    if let Some(mark) = super::marks::mark(item, Some(12)) {
+        line.append(&mark);
+    }
+    if let Some(mark) = super::booking::mark(item, Some(12)) {
+        line.append(&mark);
+    }
+    let title = title_of(item);
+    let title_label = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(1).hexpand(true).css_classes(["cera-event-title"]).build();
+    match &item.occurrence.occurrence.when {
+        When::Timed { start, .. } => {
+            let time = clock(start.with_time_zone(zone.clone()).time());
+            title_label.set_markup(&one_line_markup(&title, &time, true, cera_core::preferences::Colours::Soft));
+        }
+        When::AllDay { .. } => title_label.set_label(&title),
+    }
+    line.append(&title_label);
+    let button = gtk::Button::builder().child(&line).overflow(gtk::Overflow::Hidden).build();
+    for class in ["cera-event", "dotted"] {
+        button.add_css_class(class);
+    }
+    button.add_css_class(&style::class(&item.calendar.color));
+    if unanswered(item) {
+        button.add_css_class("invited");
+    }
+    if item.occurrence.cancelled {
+        button.add_css_class("cancelled");
+    }
+    if item.declined() {
+        button.add_css_class("declined");
+    }
+    if item.occurrence.sending {
+        button.add_css_class("sending");
+    }
+    name_event(&button, item, &zone);
+    wire(window, item, &button);
     button
 }
 
@@ -657,8 +787,11 @@ fn year_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
         _ => (ListParts::new(1100), false),
     };
     let (content, this_month) = super::year::content(window, period, items, today);
+    let place = parts.scrolled.vadjustment().value();
     parts.clamp.set_child(Some(&content));
-    if !kept {
+    if kept {
+        parts.restore(place);
+    } else {
         parts.scroll_to(this_month, 12.0);
     }
     Built {
@@ -1090,6 +1223,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         });
     }
     let zone = window.zone_of();
+    let now_zone = zone.clone();
     let today_index = (0..days).find(|index| period.day(*index) == today);
     let slot = window.slot();
     let first_minute = start_of(period.first);
@@ -1143,18 +1277,6 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             let x = gutter as f32 + (index as f64 * day) as f32;
             snapshot.append_color(&line, &graphene::Rect::new(x, 0.0, 1.0, height as f32));
         }
-        if let Some(index) = today_index {
-            let now = jiff::Timestamp::now().to_zoned(zone.clone());
-            let minutes = i32::from(now.hour()) * 60 + i32::from(now.minute());
-            let y = minutes as f32 / 60.0 * hour;
-            let accent = adw::StyleManager::default().accent_color_rgba();
-            let x = gutter as f32 + (index as f64 * day) as f32;
-            snapshot.append_color(&accent, &graphene::Rect::new(x, y - 1.0, day as f32, 2.0));
-            let dot = gtk::gsk::RoundedRect::from_rect(graphene::Rect::new(x - 4.0, y - 4.0, 8.0, 8.0), 4.0);
-            snapshot.push_rounded_clip(&dot);
-            snapshot.append_color(&accent, &graphene::Rect::new(x - 4.0, y - 4.0, 8.0, 8.0));
-            snapshot.pop();
-        }
         // The empty time chosen, while the grid has the focus.
         if let Some((start, end)) = slot.get().filter(|_| widget.has_focus()) {
             let index = day_of(start) - day_of(first_minute);
@@ -1166,6 +1288,25 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             }
         }
     }));
+    // The now-line is drawn over the events, so an event in progress does not hide it (as Google's and Apple's do).
+    {
+        let zone = now_zone;
+        grid.set_draw_over(Box::new(move |_, snapshot, width, height| {
+            let Some(index) = today_index else { return };
+            let day = day_width(width - gutter + GUTTER, days);
+            let hour = height as f32 / 24.0;
+            let now = jiff::Timestamp::now().to_zoned(zone.clone());
+            let minutes = i32::from(now.hour()) * 60 + i32::from(now.minute());
+            let y = minutes as f32 / 60.0 * hour;
+            let accent = adw::StyleManager::default().accent_color_rgba();
+            let x = gutter as f32 + (index as f64 * day) as f32;
+            snapshot.append_color(&accent, &graphene::Rect::new(x, y - 1.0, day as f32, 2.0));
+            let dot = gtk::gsk::RoundedRect::from_rect(graphene::Rect::new(x - 4.0, y - 4.0, 8.0, 8.0), 4.0);
+            snapshot.push_rounded_clip(&dot);
+            snapshot.append_color(&accent, &graphene::Rect::new(x - 4.0, y - 4.0, 8.0, 8.0));
+            snapshot.pop();
+        }));
+    }
     let adjustment = parts.scrolled.vadjustment();
     // A grid made anew opens at the working day, or an hour before now when later, or where it was when the same
     // period is drawn again; one kept keeps its hours from one period to the next, as GNOME Calendar does.
@@ -1199,6 +1340,17 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     }
 }
 
+/// Where a child of Month's grid goes in its week.
+enum Spot {
+    /// A day's number, and the week's number before the days.
+    Number,
+    WeekNumber,
+    /// A bar's row under the numbers.
+    Bar(i32),
+    /// A dot row (or a count) this many pixels under the numbers.
+    Dot(i32),
+}
+
 fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, parts: Option<Parts>, makes: &mut Makes) -> Built {
     let parts = match parts {
         Some(Parts::Month(parts)) => parts,
@@ -1206,8 +1358,8 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
     };
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
     let now = now_minutes(&window.zone_of());
-    let rows = MONTH_ROWS.with(Cell::get);
-    let weeks_laid = lay_out_weeks(&events, period, rows.max(1));
+    let room = MONTH_ROOM.with(Cell::get);
+    let weeks_laid = lay_out_month(&events, period, MonthSizes { room: f64::from(room), bar: f64::from(BAR + 2), dot: f64::from(DOT) });
     let weeks = period.weeks();
     let mut buttons = HashMap::new();
     let mut continued = Vec::new();
@@ -1229,8 +1381,8 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
 
     let grid = parts.grid.clone();
     let mut children: Vec<gtk::Widget> = Vec::new();
-    // Each child's week, first day, end day (exclusive) and row; a row of -1 is the day's number.
-    let mut spots: Vec<(i64, i64, i64, i32)> = Vec::new();
+    // Each child's week, first day, end day (exclusive) and where in the week.
+    let mut spots: Vec<(i64, i64, i64, Spot)> = Vec::new();
     let month_number = period.anchor.month();
     for index in 0..period.days {
         let date = period.day(index);
@@ -1246,24 +1398,42 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         let window = window.clone();
         number.connect_clicked(move |_| window.show_day(date));
         children.push(number.upcast());
-        spots.push((index / 7, index % 7, index % 7 + 1, -1));
+        spots.push((index / 7, index % 7, index % 7 + 1, Spot::Number));
     }
-    for (week, row) in weeks_laid.iter().enumerate() {
+    for (week, laid) in weeks_laid.iter().enumerate() {
         let week = week as i64;
-        for strip in &row.strips {
+        // The bars of all-day and several-day events, then each day's dot rows of timed events below them.
+        for strip in &laid.bars.strips {
             match strip {
                 Strip::Bar { event, row, first, end } => {
                     let item = &items[*event];
                     let button = makes.button(window, item, AreaKind::Month, true, true, 1, cera_calendar::view::has_ended(&item.laid, now));
                     keep_button(&mut buttons, &mut continued, item.key(), button.clone().upcast());
                     children.push(button.upcast());
-                    spots.push((week, *first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
+                    spots.push((week, *first as i64, *end as i64, Spot::Bar(i32::try_from(*row).unwrap_or(0))));
                 }
                 Strip::More { day, count } => {
                     let date = period.day(week * 7 + *day as i64);
                     children.push(more_button(window, date, *count, &format!("{count} more")).upcast());
-                    spots.push((week, *day as i64, *day as i64 + 1, i32::try_from(rows.max(1)).unwrap_or(1)));
+                    // The row after the day's last bar.
+                    let row = (laid.days[*day].top / f64::from(BAR + 2)).round() as i32 - 1;
+                    spots.push((week, *day as i64, *day as i64 + 1, Spot::Bar(row.max(0))));
                 }
+            }
+        }
+        for (day, dots) in laid.days.iter().enumerate() {
+            let top = dots.top as i32;
+            for (at, event) in dots.shown.iter().enumerate() {
+                let item = &items[*event];
+                let button = makes.dot_row(window, item, cera_calendar::view::has_ended(&item.laid, now));
+                keep_button(&mut buttons, &mut continued, item.key(), button.clone().upcast());
+                children.push(button.upcast());
+                spots.push((week, day as i64, day as i64 + 1, Spot::Dot(top + at as i32 * DOT)));
+            }
+            if dots.more > 0 {
+                let date = period.day(week * 7 + day as i64);
+                children.push(more_button(window, date, dots.more, &format!("{} more", dots.more)).upcast());
+                spots.push((week, day as i64, day as i64 + 1, Spot::Dot(top + dots.shown.len() as i32 * DOT)));
             }
         }
     }
@@ -1274,7 +1444,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
             let label = gtk::Label::builder().label(number.to_string()).css_classes(["caption", "dimmed", "cera-week-number"]).yalign(0.0).build();
             label.update_property(&[gtk::accessible::Property::Label(&format!("Week {number}"))]);
             children.push(label.upcast());
-            spots.push((week, -1, 0, -2));
+            spots.push((week, -1, 0, Spot::WeekNumber));
         }
     }
     grid.set_children(
@@ -1284,17 +1454,16 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
             let week_height = f64::from(height) / weeks.max(1) as f64;
             spots
                 .iter()
-                .map(|(week, first, end, row)| {
+                .map(|(week, first, end, spot)| {
                     let top = (*week as f64 * week_height) as i32;
-                    if *row == -2 {
-                        return (0, top + 6, left, DAY_HEAD - 4);
-                    }
                     let x = left + (*first as f64 * day) as i32;
                     let w = ((*end - *first) as f64 * day) as i32;
-                    if *row < 0 {
-                        return (x + 2, top + 2, w.min(40), DAY_HEAD - 4);
+                    match spot {
+                        Spot::WeekNumber => (0, top + 6, left, DAY_HEAD - 4),
+                        Spot::Number => (x + 2, top + 2, w.min(40), DAY_HEAD - 4),
+                        Spot::Bar(row) => (x + 2, top + DAY_HEAD + row * (BAR + 2), w - 4, BAR),
+                        Spot::Dot(down) => (x + 2, top + DAY_HEAD + down, w - 4, DOT - 1),
                     }
-                    (x + 2, top + DAY_HEAD + row * (BAR + 2), w - 4, BAR)
                 })
                 .collect()
         }),
@@ -1334,13 +1503,13 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         }
         snapshot.restore();
     }));
-    // The rows a week has room for follow the window's height: drawn again when that changes, in place.
+    // The room a week has for events follows the window's height: drawn again when that changes by a step, in place.
     {
         let window = window.clone();
         grid.on_resized(move |_, height| {
             let week_height = height / i32::try_from(weeks.max(1)).unwrap_or(1);
-            let room = usize::try_from(((week_height - DAY_HEAD) / (BAR + 2) - 1).max(1)).unwrap_or(1);
-            if MONTH_ROWS.with(|rows| rows.replace(room)) != room {
+            let room = ((week_height - DAY_HEAD).max(0) / ROOM_STEP * ROOM_STEP).max(ROOM_STEP);
+            if MONTH_ROOM.with(|rooms| rooms.replace(room)) != room {
                 window.redraw();
             }
         });
@@ -1392,51 +1561,108 @@ pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow
     row
 }
 
-/// The agenda, its list drawn anew in the kept scroll: today in sight when the month is first shown, the place kept
-/// while the same month is drawn again.
+/// The agenda, its list drawn anew in the kept scroll: opened with today's heading at the top (the days before it
+/// folded into one row above, "Earlier this month: 3 days", which a press unfolds), the place kept while the same
+/// month is drawn again (the calendar review's finding 7).
 fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, parts: Option<Parts>, same_period: bool) -> Built {
     let (parts, kept) = match parts {
         Some(Parts::Agenda(parts)) => (parts, same_period),
-        _ => (ListParts::new(720), false),
+        _ => {
+            // Today's button follows what the scroll shows: dimmed only while today's heading is in sight.
+            let parts = ListParts::new(720);
+            let weak = window.downgrade();
+            parts.scrolled.vadjustment().connect_value_changed(move |_| {
+                if let Some(window) = CalendarWindow::upgrade(&weak) {
+                    window.follow_today();
+                }
+            });
+            (parts, false)
+        }
     };
+    if !kept {
+        parts.earlier_open.set(false);
+    }
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
-    let days = agenda(&events, period, today);
+    let split = cera_calendar::view::agenda_from(agenda(&events, period, today), today);
     let zone = window.zone_of();
     let mut buttons = HashMap::new();
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(12).margin_end(12).margin_bottom(24).build();
     let mut today_heading: Option<gtk::Widget> = None;
-    for (date, found) in days {
-        let heading = if date == today {
-            "Today".to_owned()
-        } else if Some(date) == today.tomorrow().ok() {
-            "Tomorrow".to_owned()
-        } else {
-            date.strftime("%A %-d %B").to_string()
-        };
-        let label = gtk::Label::builder().label(&heading).xalign(0.0).css_classes(["cera-agenda-day"]).build();
-        if date == today {
-            label.add_css_class("today");
-            today_heading = Some(label.clone().upcast());
+    let mut day_rows = |into: &gtk::Box, days: Vec<(Date, Vec<usize>)>| {
+        for (date, found) in days {
+            let heading = if date == today {
+                "Today".to_owned()
+            } else if Some(date) == today.tomorrow().ok() {
+                "Tomorrow".to_owned()
+            } else {
+                date.strftime("%A %-d %B").to_string()
+            };
+            let label = gtk::Label::builder().label(&heading).xalign(0.0).css_classes(["cera-agenda-day"]).build();
+            if date == today {
+                label.add_css_class("today");
+                today_heading = Some(label.clone().upcast());
+            } else if date < today {
+                // A day gone by: its heading in the secondary dim (its titles keep their full strength).
+                label.add_css_class("past");
+            }
+            label.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B").to_string())]);
+            into.append(&label);
+            let rows = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
+            if found.is_empty() {
+                rows.append(&adw::ActionRow::builder().title("No Events").css_classes(["dimmed"]).build());
+            }
+            for at in found {
+                let item = &items[at];
+                let row = event_row(item, &zone, false);
+                super::event_menu::attach(window, &row, item);
+                let (window, item) = (window.clone(), item.clone());
+                row.connect_activated(move |row| window.open_item(&item, row.upcast_ref()));
+                buttons.entry(items[at].key()).or_insert_with(|| row.clone().upcast());
+                rows.append(&row);
+            }
+            into.append(&rows);
         }
-        label.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B").to_string())]);
-        list.append(&label);
-        let rows = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
-        if found.is_empty() {
-            rows.append(&adw::ActionRow::builder().title("No Events").css_classes(["dimmed"]).build());
+    };
+    let earlier_days = split.earlier.len();
+    if earlier_days > 0 {
+        // The earlier days, folded: one row says how many, and a press unfolds them where they are.
+        let earlier = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(parts.earlier_open.get()).build();
+        day_rows(&earlier, split.earlier);
+        let row = gtk::Button::builder().label(cera_calendar::view::earlier_words(earlier_days)).css_classes(["flat", "cera-agenda-earlier"]).visible(!parts.earlier_open.get()).build();
+        row.set_tooltip_text(Some("Show the earlier days of this month"));
+        list.append(&row);
+        list.append(&earlier);
+        day_rows(&list, split.from);
+        parts.today.replace(today_heading.clone());
+        {
+            let (scrolled, clamp, heading, shown, open) = (parts.scrolled.clone(), parts.clamp.clone(), today_heading.clone(), earlier.clone(), parts.earlier_open.clone());
+            row.connect_clicked(move |row| {
+                open.set(true);
+                // Unfolded, the days above push today's heading down: the scroll follows, so what is read stays put.
+                let at = |heading: &Option<gtk::Widget>| heading.as_ref().and_then(|heading| heading.compute_point(&clamp, &graphene::Point::new(0.0, 0.0))).map_or(0.0, |point| f64::from(point.y()));
+                let before = at(&heading);
+                row.set_visible(false);
+                shown.set_visible(true);
+                let (adjustment, clamp, heading) = (scrolled.vadjustment(), clamp.clone(), heading.clone());
+                scrolled.add_tick_callback(move |_, _| {
+                    let after = heading.as_ref().and_then(|heading| heading.compute_point(&clamp, &graphene::Point::new(0.0, 0.0))).map_or(before, |point| f64::from(point.y()));
+                    if (after - before).abs() < 1.0 {
+                        return glib::ControlFlow::Continue;
+                    }
+                    adjustment.set_value(adjustment.value() + after - before);
+                    glib::ControlFlow::Break
+                });
+            });
         }
-        for at in found {
-            let item = &items[at];
-            let row = event_row(item, &zone, false);
-            super::event_menu::attach(window, &row, item);
-            let (window, item) = (window.clone(), item.clone());
-            row.connect_activated(move |row| window.open_item(&item, row.upcast_ref()));
-            buttons.entry(items[at].key()).or_insert_with(|| row.clone().upcast());
-            rows.append(&row);
-        }
-        list.append(&rows);
+    } else {
+        day_rows(&list, split.from);
+        parts.today.replace(today_heading.clone());
     }
+    let place = parts.scrolled.vadjustment().value();
     parts.clamp.set_child(Some(&list));
-    if !kept {
+    if kept {
+        parts.restore(place);
+    } else {
         parts.scroll_to(today_heading, 0.0);
     }
     Built {
