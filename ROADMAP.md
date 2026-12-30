@@ -246,6 +246,13 @@ maintainer says; each with where it is and how it shows):
   docs/parity.md's rows; the Mac's Settings row with 9A's follow-ups. Answers the open item below on Add to Existing
   Contact…'s list. It stands on its own, with no bond (maintainer, 2026-12-30); the bond ("Contacts across
   accounts") builds on it, its main account the one chosen here, and the setting moves to the Sync page with S3.
+- **The signature in replies and forwards too, on by default (maintainer, 2026-12-30).** Today only a new message
+  begins with the address's signature; a reply or forward begins without it, and adding it means digging for it.
+  Easier to have it and delete it than to find it: every message Cera begins (new, Reply, Reply All, Forward, Edit as
+  New) begins with the From address's signature, in a reply or forward between the place to write and the quoted part,
+  replaced when From changes as now (DESIGN.md, "Signatures"); a reply with nothing but its signature counts as
+  nothing written, as a new message's does. Preferences, Composing: **Signature in Replies and Forwards**, a switch,
+  on (Settings, Mail on the Mac, with 10C). DESIGN.md and docs/parity.md with it.
 - **The hover buttons overlap the row's time and labels** (maintainer's screenshot, 2026-12-30: the envelope, archive
   and bin drawn over "Private 05:14", both readable through the gaps). DESIGN.md asks for an overlay with a short fade
   over the text behind; the bar (`list_row.rs`, `.cera-hover`, `row_hover.rs`) has no background. Fix, decided with
