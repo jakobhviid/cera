@@ -252,25 +252,32 @@ extension ContactsModel {
         merge([selectedKeys])
     }
 
-    func merge(_ sets: [[String]], refresh: Bool = false) {
+    func merge(_ sets: [[String]], fromSheet: Bool = false) {
         guard sets.contains(where: { $0.count > 1 }) else { return }
         ask(.merge(sets: sets, asked: false, style: style)) { [self] answer in
             switch answer {
             case .ask(let question):
                 asking = Asking(question: question) { [self] in
                     ask(.merge(sets: sets, asked: true, style: style)) { [self] done in
-                        answered(done)
-                        if refresh { lookForDuplicates(reopen: false) }
+                        merged(done, sets: sets, fromSheet: fromSheet)
                     }
                 }
             default:
-                answered(answer)
-                if refresh { lookForDuplicates(reopen: false) }
+                merged(answer, sets: sets, fromSheet: fromSheet)
             }
         }
     }
 
-    func lookForDuplicates(reopen: Bool = true) {
+    /// A merge answered: said as every change is, and the sets it made one taken off the sheet (the store changes a
+    /// moment later; asking the core again at once would show them still).
+    private func merged(_ answer: ContactsAnswer, sets: [[String]], fromSheet: Bool) {
+        answered(answer)
+        guard fromSheet, case .done = answer else { return }
+        duplicates?.sets.removeAll { sets.contains($0.keys) }
+        if duplicates?.sets.isEmpty == true { duplicates = nil }
+    }
+
+    func lookForDuplicates() {
         ask(.duplicates) { [self] answer in
             guard case .duplicates(let title, let words, let sets, let empty) = answer else {
                 if case .refused(let said, _) = answer { say(said) }
@@ -278,8 +285,7 @@ extension ContactsModel {
             }
             if let empty {
                 duplicates = nil
-                // Looking again after a merge that left none says nothing more than the sheet closing.
-                if reopen { notice = empty }
+                notice = empty
             } else {
                 duplicates = DuplicatesSheet(title: title, words: words, sets: sets)
             }

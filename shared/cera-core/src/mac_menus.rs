@@ -324,12 +324,15 @@ fn calendar_menus() -> Vec<MenuRow> {
 
 fn contacts_menus() -> Vec<MenuRow> {
     let c = |name| command(Table::Contacts, name);
+    // What a menu bar read once cannot say (whose card, how many) is said by the command's own words in Go To and in the
+    // window; the menu names the command, and the window does it for what is selected (nothing selected, nothing happens).
+    let titled = |name, title| command_titled(Table::Contacts, name, Some(title));
     vec![
         app_menu(),
         menu(
             "file",
             "File",
-            vec![c("new-contact"), c("new-group"), c("new-contact-from-clipboard"), separator(), c("import-contacts"), c("export-contacts")],
+            vec![c("new-contact"), c("new-group"), c("new-contact-from-clipboard"), separator(), c("import-contacts"), titled("export-contacts", "Export Contacts…")],
         ),
         menu(
             "view",
@@ -352,15 +355,15 @@ fn contacts_menus() -> Vec<MenuRow> {
             "Card",
             vec![
                 c("edit-contact"),
-                c("add-to-group"),
+                titled("add-to-group", "Add to Group…"),
                 c("merge-contacts"),
                 c("look-for-duplicates"),
                 separator(),
-                c("new-message-to"),
+                titled("new-message-to", "New Message"),
                 c("new-event-with"),
                 c("show-mail-with"),
-                c("copy-address"),
-                c("share-contact"),
+                titled("copy-address", "Copy Address"),
+                titled("share-contact", "Share as QR Code…"),
                 separator(),
                 c("delete-contacts"),
             ],

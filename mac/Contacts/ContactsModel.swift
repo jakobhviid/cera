@@ -96,7 +96,7 @@ final class ContactsModel {
         guard !started else { return }
         started = true
         ClientModel.shared.windowCommand = { [weak self] command in self?.menuCommand(command) ?? false }
-        GoToModel.contactsFacts = { [weak self] in self?.facts }
+        GoToModel.contactsFacts = { ContactsModel.shared.facts }
         sidebarView = ClientModel.shared.open(.contactsSidebar, listener: ContactsListener(kind: .sidebar, generation: 0))
         openList()
     }

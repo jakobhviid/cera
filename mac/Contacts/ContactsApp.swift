@@ -16,6 +16,7 @@ struct ContactsApp: App {
         SwiftUI.Window(Tree.current.name(of: .contacts), id: "main") { ContactsWindow(model: model).goToCard() }
             .commands {
                 CoreMenus(model: model)
+                CoreMenu(model: model, key: "file")
                 CoreMenu(model: model, key: "card")
                 CommandGroup(replacing: .undoRedo) {
                     Button("Undo") { ContactsModel.shared.undo() }

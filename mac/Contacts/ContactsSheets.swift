@@ -64,14 +64,14 @@ struct DuplicatesSheetView: View {
                             if let whose = set.whose { Text(whose).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
-                        Button("Merge") { contacts.merge([set.keys], refresh: true) }
+                        Button("Merge") { contacts.merge([set.keys], fromSheet: true) }
                     }
                     .accessibilityElement(children: .combine)
                 }
                 .frame(minHeight: 160)
                 HStack {
                     if open.sets.count > 1 {
-                        Button("Merge All") { contacts.merge(open.sets.map(\.keys), refresh: true) }
+                        Button("Merge All") { contacts.merge(open.sets.map(\.keys), fromSheet: true) }
                     }
                     Spacer()
                     Button("Done") { contacts.duplicates = nil }.keyboardShortcut(.defaultAction)
@@ -79,6 +79,7 @@ struct DuplicatesSheetView: View {
             }
             .padding(20)
             .frame(width: 480, height: 420)
+            .modifier(ContactsAlerts(contacts: contacts))
         }
     }
 }

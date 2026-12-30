@@ -93,18 +93,29 @@ private struct ContactsSplit: View {
         .sheet(isPresented: Binding(get: { contacts.choosingGroup != nil }, set: { if !$0 { contacts.choosingGroup = nil } })) {
             GroupChoiceSheetView(contacts: contacts)
         }
-        .alert(contacts.notice?.title ?? "", isPresented: Binding(get: { contacts.notice != nil }, set: { if !$0 { contacts.notice = nil } }),
-               presenting: contacts.notice) { _ in
-            Button("OK") {}
-        } message: { note in
-            Text(note.words)
-        }
-        .alert(contacts.asking?.question.title ?? "", isPresented: Binding(get: { contacts.asking != nil }, set: { if !$0 { contacts.asking = nil } }), presenting: contacts.asking) { asking in
-            Button(asking.question.confirm, role: .destructive) { asking.yes() }
-            Button(asking.question.cancel, role: .cancel) {}
-        } message: { asking in
-            Text(asking.question.words)
-        }
+        .modifier(ContactsAlerts(contacts: contacts))
+    }
+}
+
+/// The window's dialogs: what the core says in one, and the question it asks before it does something. Also put on a
+/// sheet that can lead to one, since a view that presents a sheet cannot present an alert as well.
+struct ContactsAlerts: ViewModifier {
+    @Bindable var contacts: ContactsModel
+
+    func body(content: Content) -> some View {
+        content
+            .alert(contacts.notice?.title ?? "", isPresented: Binding(get: { contacts.notice != nil }, set: { if !$0 { contacts.notice = nil } }),
+                   presenting: contacts.notice) { _ in
+                Button("OK") {}
+            } message: { note in
+                Text(note.words)
+            }
+            .alert(contacts.asking?.question.title ?? "", isPresented: Binding(get: { contacts.asking != nil }, set: { if !$0 { contacts.asking = nil } }), presenting: contacts.asking) { asking in
+                Button(asking.question.confirm, role: .destructive) { asking.yes() }
+                Button(asking.question.cancel, role: .cancel) {}
+            } message: { asking in
+                Text(asking.question.words)
+            }
     }
 }
 
