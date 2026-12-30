@@ -86,6 +86,9 @@ A brief is the agent's only context. Every Cera brief carried, and should carry:
 - "never run CPU burners, never hold the gate lock for a loop of your own" (other agents share the machine);
 - what to report: built, gate line, budgets, VM check with screenshots, left.
 
+A Mac package's brief points to `mac-brief.md` beside this page (the Mac's rules, the build Mac, the test VMs, the
+report), and adds the package's row, its files and who else is at work.
+
 Decisions from the maintainer reach a running agent as one message when they change its work; nothing else mid-course.
 
 ## The local model (Nano)
