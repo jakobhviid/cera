@@ -1,10 +1,12 @@
-//! The calendar's layout, computed in the core so both platforms draw the same (ARCHITECTURE.md, "Calendar"): which
-//! column an event takes in a day of the week view, which days and row a bar takes in the all-day row or a week of the
-//! month, and where "+N more" goes.
+//! The calendar's layout, computed in the core so both platforms draw the same (ARCHITECTURE.md, "Calendar"): where an
+//! event goes in a day of the time grid, which days and row a bar takes in the all-day row or a week of the month, and
+//! where "+N more" goes.
 //!
 //! Ported from Proton's web calendar (WebClients, GPL-3.0, `applications/calendar/src/app/components/calendar/`:
 //! `layout.ts`, `sortLayout.ts`, `splitDayEventsInInterval.ts`, `splitTimeGridEventsPerDay.ts`,
-//! `useDayGridEventLayout.ts`), so Cera lays a week out as Proton does; its tests are ported with it.
+//! `useDayGridEventLayout.ts`), so Cera orders events and lays out its rows of days as Proton does; its tests are
+//! ported with it. The time grid's overlaps are Cera's own ([`stack`]: a later event drawn over an earlier one,
+//! indented, instead of the web calendar's columns for the whole group; the calendar review's finding 1).
 //!
 //! Times are local wall-clock minutes since 1970-01-01 00:00 ([`Minutes`]): the core turns an event's instants into
 //! the zone shown before laying out, as the web calendar does with its "local times".
@@ -144,42 +146,182 @@ pub fn layout(spans: &[(i64, i64)]) -> Vec<Placement> {
     placements
 }
 
-/// Events of a group of overlapping ones not given a column of their own ([`cap_columns`]): how many, and the minutes
-/// they take, from the first's start to the last's end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Events that start within this many minutes of each other go side by side in the time grid; one that starts this
+/// long or more after an event it overlaps is drawn over it, indented ([`stack`]). A title's line taking longer at the
+/// zoom shown raises it to that.
+pub const SIDE_BY_SIDE: Minutes = 30;
+
+/// How many events deep the time grid stacks one over another (the ground's and two over it): one that would go
+/// deeper goes beside the event it would cover.
+pub const STACK_DEPTH: usize = 3;
+
+/// How far an event drawn over another is indented into it: a third of the one under it.
+pub const INDENT: f64 = 1.0 / 3.0;
+
+/// An event of the time grid laid out ([`stack`]): its part of the day's width (fractions of it from the day's left
+/// edge), and how deep it sits: 0 on the ground, more when drawn over an earlier event, which it is set off from by an
+/// edge of the ground's colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub left: f64,
+    pub width: f64,
+    pub depth: usize,
+    /// Where the first event drawn over it starts, in its minutes: its words wrap only above that.
+    pub covered_from: Option<i64>,
+}
+
+/// Events side by side that do not fit the columns given ([`stack`]): how many, the minutes they take from the first's
+/// start to the last's end, and the place of the last column, where their count is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hidden {
     pub start: i64,
     pub end: i64,
     pub count: usize,
+    pub left: f64,
+    pub width: f64,
+    pub depth: usize,
 }
 
-/// Caps a day's columns at `max` (two or more): in a group of overlapping events that needs more, the first `max - 1`
-/// columns show, each event of the rest is none and counted in the group's [`Hidden`], drawn in the last column; the
-/// group's events have `max` columns. Groups that fit are as [`layout`] placed them.
-pub fn cap_columns(spans: &[(i64, i64)], placements: &[Placement], max: usize) -> (Vec<Option<Placement>>, Vec<Hidden>) {
-    let mut capped: Vec<Option<Placement>> = placements.iter().copied().map(Some).collect();
+/// A day of the time grid laid out: each event's tile (none for one counted in a [`Hidden`]), and the counts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stacked {
+    pub tiles: Vec<Option<Tile>>,
+    pub hidden: Vec<Hidden>,
+}
+
+/// Events drawn side by side: those over the same event (or on the ground), each beside one it starts near.
+struct Beside {
+    /// The event they are drawn over.
+    over: Option<usize>,
+    depth: usize,
+    members: Vec<usize>,
+}
+
+/// Lays out a day of the time grid (`spans` each `(start, end)` in minutes, sorted as [`sort_events`] sorts), Cera's
+/// own layout (DESIGN.md, "Overlapping events"; the web calendar splits a group's columns for as long as the group
+/// lasts, which leaves the longest events a sliver):
+///
+/// - Each event counts as tall as it is drawn: at least `least` minutes, the minutes the shortest tile takes at the
+///   zoom shown, so a short event never covers the next one's title.
+/// - An event that starts within [`SIDE_BY_SIDE`] minutes (or `least`, when more) of one it overlaps goes beside it,
+///   each taking the first free column and as many columns to its right as are free for its own span, not the group's.
+/// - One that starts that long or more after every event it overlaps is drawn over the deepest of them, from a third
+///   of the way into it ([`INDENT`]) to the right edge of the events it sits among, so the earlier event keeps its
+///   width and its title. At most [`STACK_DEPTH`] deep; deeper, it goes beside the one it would cover.
+/// - Events side by side needing more than `max_columns` (two or more) columns show `max_columns - 1` of them and
+///   count the rest in the last ([`Hidden`]); `usize::MAX` shows them all (Day).
+///
+/// The order of the tiles is the order given, the reading order: drawn in it, a later event is over an earlier one.
+pub fn stack(spans: &[(i64, i64)], least: Minutes, max_columns: usize) -> Stacked {
+    let least = least.max(MIN_DURATION);
+    let near = SIDE_BY_SIDE.max(least);
+    let max_columns = max_columns.max(2);
+    let drawn: Vec<(i64, i64)> = spans.iter().map(|(start, end)| (*start, (*end).max(start + least))).collect();
+    let overlap = |first: (i64, i64), second: (i64, i64)| first.0 < second.1 && second.0 < first.1;
+    let mut sets: Vec<Beside> = Vec::new();
+    let mut set_of = vec![0; spans.len()];
+    for at in 0..spans.len() {
+        let under: Vec<usize> = (0..at).filter(|other| overlap(drawn[at], drawn[*other])).collect();
+        let depth = |other: &usize| sets[set_of[*other]].depth;
+        // Beside the deepest it starts near, the last of those as deep; else over the deepest it overlaps, the first.
+        let beside = under.iter().copied().filter(|other| (drawn[at].0 - drawn[*other].0).abs() < near).max_by_key(|other| (depth(other), *other));
+        let over = under.iter().copied().max_by_key(|other| (depth(other), std::cmp::Reverse(*other)));
+        let set = match (beside, over) {
+            (Some(other), _) => set_of[other],
+            (None, Some(other)) if depth(&other) + 1 >= STACK_DEPTH => set_of[other],
+            (None, over) => {
+                let depth = over.map_or(0, |other| depth(&other) + 1);
+                sets.push(Beside { over, depth, members: Vec::new() });
+                sets.len() - 1
+            }
+        };
+        set_of[at] = set;
+        sets[set].members.push(at);
+    }
+    // Each set after the one it is drawn over: an event's set always comes before the sets drawn over it.
+    let mut tiles: Vec<Option<Tile>> = vec![None; spans.len()];
+    let mut regions: Vec<(f64, f64)> = Vec::with_capacity(sets.len());
     let mut hidden = Vec::new();
-    for group in collision_groups(spans) {
-        if group.first().is_none_or(|first| placements[*first].columns <= max) {
-            continue;
+    for set in &sets {
+        let (left, right) = match set.over {
+            None => (0.0, 1.0),
+            Some(under) => {
+                let (outer_left, outer_right) = regions[set_of[under]];
+                let (base, width) = tiles[under].map_or((outer_left, outer_right - outer_left), |tile| (tile.left, tile.width));
+                (base + width * INDENT, outer_right)
+            }
+        };
+        regions.push((left, right));
+        // Each member's column: the first free one.
+        let mut column_ends: Vec<i64> = Vec::new();
+        let mut columns_taken = Vec::with_capacity(set.members.len());
+        for member in &set.members {
+            let (start, end) = drawn[*member];
+            match column_ends.iter().position(|column_end| start >= *column_end) {
+                Some(column) => {
+                    column_ends[column] = column_ends[column].max(end);
+                    columns_taken.push(column);
+                }
+                None => {
+                    column_ends.push(end);
+                    columns_taken.push(column_ends.len() - 1);
+                }
+            }
         }
+        let columns = column_ends.len().min(max_columns);
+        let shown = if column_ends.len() > max_columns { max_columns - 1 } else { columns };
+        let unit = (right - left) / columns as f64;
+        // What takes each column, for the events beside it to widen into the free ones: the events shown, and the
+        // count of those that are not, over their minutes in the last column.
         let mut counted: Option<Hidden> = None;
-        for at in group {
-            let placement = placements[at];
-            if placement.column + 1 < max {
-                capped[at] = Some(Placement { column: placement.column, columns: max });
+        let mut occupied: Vec<(usize, (i64, i64))> = Vec::new();
+        for (member, column) in set.members.iter().zip(&columns_taken) {
+            if *column < shown {
+                occupied.push((*column, drawn[*member]));
                 continue;
             }
-            capped[at] = None;
-            let (start, end) = spans[at];
-            let seen = counted.get_or_insert(Hidden { start, end, count: 0 });
+            let (start, end) = spans[*member];
+            let seen = counted.get_or_insert(Hidden { start, end, count: 0, left: left + (columns - 1) as f64 * unit, width: unit, depth: set.depth });
             seen.start = seen.start.min(start);
             seen.end = seen.end.max(end);
             seen.count += 1;
         }
+        if let Some(seen) = &counted {
+            occupied.push((columns - 1, (seen.start, seen.end.max(seen.start + least))));
+        }
+        for (member, column) in set.members.iter().zip(&columns_taken) {
+            if *column >= shown {
+                continue;
+            }
+            let reach = occupied
+                .iter()
+                .filter(|(other, span)| *other > *column && overlap(*span, drawn[*member]))
+                .map(|(other, _)| *other)
+                .min()
+                .unwrap_or(columns);
+            tiles[*member] = Some(Tile { left: left + *column as f64 * unit, width: (reach - column) as f64 * unit, depth: set.depth, covered_from: None });
+        }
         hidden.extend(counted);
     }
-    (capped, hidden)
+    // Where each tile is first covered by one drawn over it.
+    for under in 0..tiles.len() {
+        let Some(below) = tiles[under] else { continue };
+        let covered = (under + 1..tiles.len())
+            .filter(|over| {
+                tiles[*over].is_some_and(|above| {
+                    above.depth > below.depth
+                        && overlap(drawn[under], drawn[*over])
+                        && above.left < below.left + below.width - 1e-9
+                        && below.left < above.left + above.width - 1e-9
+                })
+            })
+            .map(|over| drawn[over].0)
+            .min();
+        if let Some(tile) = tiles[under].as_mut() {
+            tile.covered_from = covered;
+        }
+    }
+    Stacked { tiles, hidden }
 }
 
 /// The events of the days from `first_day` to `last_day` (each the start of the day) in the week's time grid, per day,
@@ -536,6 +678,111 @@ mod tests {
                 .max()
                 .unwrap_or(0);
             assert_eq!(widest, most_at_once, "{spans:?}");
+        }
+    }
+
+    // The time grid's stacking (Cera's own).
+
+    #[test]
+    fn a_tile_knows_where_the_first_event_over_it_starts() {
+        let spans = [(14 * H, 17 * H), (15 * H + 30, 16 * H), (15 * H + 30, 16 * H), (16 * H + 30, 17 * H)];
+        let stacked = stack(&spans, 15, usize::MAX);
+        let covered: Vec<Option<i64>> = stacked.tiles.iter().map(|tile| tile.and_then(|tile| tile.covered_from)).collect();
+        assert_eq!(covered, [Some(15 * H + 30), None, None, None]);
+    }
+
+    fn shape(stacked: &Stacked) -> Vec<Option<(i64, i64, usize)>> {
+        let thousandths = |fraction: f64| (fraction * 1000.0).round() as i64;
+        stacked.tiles.iter().map(|tile| tile.map(|tile| (thousandths(tile.left), thousandths(tile.width), tile.depth))).collect()
+    }
+
+    #[test]
+    fn a_later_start_stacks_and_deeper_goes_beside() {
+        // Each starts an hour after the last and overlaps it: a staircase, each a third into the one under it, to the
+        // day's right edge; the fourth would be three deep, so it goes beside the third.
+        let spans = [(9 * H, 15 * H), (10 * H, 15 * H), (11 * H, 15 * H), (12 * H, 13 * H)];
+        let stacked = stack(&spans, 15, usize::MAX);
+        // 5/9 of the way in for the third, the fourth beside it in the rest.
+        assert_eq!(shape(&stacked), [Some((0, 1000, 0)), Some((333, 667, 1)), Some((556, 222, 2)), Some((778, 222, 2))]);
+        assert!(stacked.hidden.is_empty());
+    }
+
+    #[test]
+    fn events_beside_take_the_columns_free_for_their_own_span() {
+        // Three that start within 30 minutes of each other: side by side, in three columns.
+        let spans = [(10 * H, 12 * H), (10 * H, 10 * H + 30), (10 * H + 10, 10 * H + 40)];
+        assert_eq!(shape(&stack(&spans, 15, usize::MAX)), [Some((0, 333, 0)), Some((333, 333, 0)), Some((667, 333, 0))]);
+        // The third ends early: the second takes its column too once nothing else is in it for the second's span.
+        let spans = [(10 * H, 12 * H), (10 * H, 10 * H + 30), (10 * H + 10, 10 * H + 25), (10 * H + 40, 11 * H)];
+        let stacked = shape(&stack(&spans, 15, usize::MAX));
+        assert_eq!(stacked[1], Some((333, 333, 0)));
+        // 40 minutes after the first and overlapping only it: over it, from a third into it to the day's edge.
+        assert_eq!(stacked[3], Some((111, 889, 1)));
+        // A column free for an event's whole span is its: the last, in the second's column once that has ended,
+        // widens over the third's, which ends as it starts.
+        let spans = [(10 * H, 11 * H), (10 * H, 10 * H + 20), (10 * H + 10, 10 * H + 25), (10 * H + 25, 10 * H + 50)];
+        let stacked = shape(&stack(&spans, 15, usize::MAX));
+        assert_eq!(stacked, [Some((0, 333, 0)), Some((333, 333, 0)), Some((667, 333, 0)), Some((333, 667, 0))]);
+    }
+
+    #[test]
+    fn a_crowded_set_shows_its_columns_less_one_and_counts_the_rest() {
+        let spans: Vec<(i64, i64)> = (0..6).map(|at| (10 * H, 11 * H + at * 5)).collect();
+        let stacked = stack(&spans, 15, 4);
+        assert_eq!(stacked.tiles.iter().filter(|tile| tile.is_some()).count(), 3);
+        assert_eq!(stacked.hidden.len(), 1);
+        assert_eq!((stacked.hidden[0].count, stacked.hidden[0].left, stacked.hidden[0].width), (3, 0.75, 0.25));
+    }
+
+    #[test]
+    fn stacked_tiles_never_hide_a_title_and_fill_the_day() {
+        let mut seed: u64 = 11;
+        let mut next = |bound: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as i64).rem_euclid(bound)
+        };
+        for round in 0..4_000 {
+            let count = next(14) as usize;
+            let least = [15, 20, 30, 45][round % 4];
+            let mut events: Vec<Event> = (0..count)
+                .map(|_| {
+                    let start = next(24 * 4 - 1) * 15;
+                    part_day(at(start), at((start + 15 + next(16) * 15).min(MINUTES_PER_DAY - 1)))
+                })
+                .collect();
+            sort_events(&mut events);
+            let spans = time_grid(&events);
+            let max = if round % 2 == 0 { 4 } else { usize::MAX };
+            let stacked = stack(&spans, least, max);
+            let near = SIDE_BY_SIDE.max(least);
+            let drawn: Vec<(i64, i64)> = spans.iter().map(|(start, end)| (*start, (*end).max(start + least))).collect();
+            for (first, tile) in stacked.tiles.iter().enumerate() {
+                let Some(tile) = tile else { continue };
+                assert!(tile.left >= -1e-9 && tile.width > 1e-9 && tile.left + tile.width <= 1.0 + 1e-9, "{spans:?}");
+                assert!(tile.depth < STACK_DEPTH);
+                for (second, other) in stacked.tiles.iter().enumerate().skip(first + 1) {
+                    let Some(other) = other else { continue };
+                    let in_time = drawn[first].0 < drawn[second].1 && drawn[second].0 < drawn[first].1;
+                    let in_width = tile.left < other.left + other.width - 1e-9 && other.left < tile.left + tile.width - 1e-9;
+                    if in_time && in_width {
+                        // The later one is drawn over the earlier, deeper, and starts late enough to leave its title.
+                        assert!(other.depth > tile.depth, "{spans:?} least {least}: {first} and {second}");
+                        assert!(drawn[second].0 - drawn[first].0 >= near, "{spans:?} least {least}: {first} and {second}");
+                    }
+                }
+            }
+            let counted: usize = stacked.hidden.iter().map(|hidden| hidden.count).sum();
+            assert_eq!(counted, stacked.tiles.iter().filter(|tile| tile.is_none()).count());
+            if max == usize::MAX {
+                assert_eq!(counted, 0, "Day shows every event");
+            }
+            // An event overlapping nothing takes the day's width.
+            for (at, tile) in stacked.tiles.iter().enumerate() {
+                let alone = (0..spans.len()).all(|other| other == at || !(drawn[at].0 < drawn[other].1 && drawn[other].0 < drawn[at].1));
+                if alone {
+                    assert_eq!(tile.map(|tile| (tile.left, tile.width)), Some((0.0, 1.0)));
+                }
+            }
         }
     }
 }

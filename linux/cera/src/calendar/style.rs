@@ -10,6 +10,10 @@
 //!   An unanswered invitation keeps its hatching, outlined heavier, and a declined event is outlined with the theme's
 //!   text, since a faded fill would drop its text under AA.
 //!
+//! An event that has ended is drawn quieter in Day, Week and Month, the same in both styles: a paler fill
+//! (`cera_core::colours::PAST_FILL`) with its colour's edge and the window's text, never faded words. Fills are mixed
+//! into the window's ground rather than laid over it, so an event drawn over another hides the one under it.
+//!
 //! An event with a change on its way to Proton (`EventOccurrence::sending`), and a change the card holds shown on the
 //! grid, are outlined dashed in its colour (in Vivid, in its text's colour, which reads on the fill in light and
 //! dark), over whatever else marks it.
@@ -40,11 +44,22 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
         "repeating-linear-gradient(135deg, alpha(#{hex}, {h}) 0px, alpha(#{hex}, {h}) 3px, transparent 3px, transparent 7px)",
         h = colours::HATCH
     );
+    let (soft, soft_hover) = (colours::SOFT_FILL, colours::SOFT_HOVER);
+    // An event that has ended: the same in both styles, a quieter fill with the colour's edge and the window's text
+    // (an invitation keeps its hatching, a declined event its outline).
+    let past = format!(
+        ".{name}.cera-event.past:not(.invited):not(.declined) {{ background-color: mix(@window_bg_color, #{hex}, {fill});
+           color: @window_fg_color; border-left: 3px solid #{hex}; }}
+         .{name}.cera-event.past:not(.invited):not(.declined):hover {{ background-color: mix(@window_bg_color, #{hex}, {hover}); }}",
+        fill = colours::PAST_FILL,
+        hover = colours::PAST_HOVER
+    );
     let events = match how {
         Colours::Soft => format!(
-            ".{name}.cera-event {{ background-color: alpha(#{hex}, 0.22); border-left: 3px solid #{hex}; }}
-             .{name}.cera-event:hover {{ background-color: alpha(#{hex}, 0.32); }}
-             .{name}.cera-event.invited {{ background-color: transparent; border: 1px solid #{hex}; border-left-width: 3px;
+            ".{name}.cera-event {{ background-color: mix(@window_bg_color, #{hex}, {soft}); border-left: 3px solid #{hex}; }}
+             .{name}.cera-event:hover {{ background-color: mix(@window_bg_color, #{hex}, {soft_hover}); }}
+             {past}
+             .{name}.cera-event.invited {{ background-color: @window_bg_color; border: 1px solid #{hex}; border-left-width: 3px;
                background-image: {hatch}; }}
              .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 1px dashed #{hex}; border-left: 3px dashed #{hex}; }}
              .{name}.cera-chip {{ color: #{hex}; }}"
@@ -53,11 +68,13 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
             ".{name}.cera-event {{ background-color: {light}; color: {text}; border-left: 3px solid {edge}; }}
              .{name}.cera-event:hover {{ background-color: {hover}; }}
              .{name}.cera-event .cera-event-time {{ opacity: 1; }}
-             .{name}.cera-event.invited, .{name}.cera-event.declined {{ background-color: transparent; color: @window_fg_color;
+             {past}
+             .{name}.cera-event.past .cera-event-time {{ opacity: 0.8; }}
+             .{name}.cera-event.invited, .{name}.cera-event.declined {{ background-color: @window_bg_color; color: @window_fg_color;
                border: 2px solid {light}; border-left-width: 4px; }}
              .{name}.cera-event.invited {{ background-image: {hatch}; }}
              .{name}.cera-event.declined {{ opacity: 1; border-width: 1px; border-left-width: 4px; }}
-             .{name}.cera-event.invited:hover, .{name}.cera-event.declined:hover {{ background-color: alpha({light}, 0.14); }}
+             .{name}.cera-event.invited:hover, .{name}.cera-event.declined:hover {{ background-color: mix(@window_bg_color, {light}, 0.14); }}
              .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 1px dashed {text}; border-left: 4px dashed {edge}; }}
              .{name}.cera-chip {{ background-color: {light}; color: {text}; }}"
         ),
@@ -108,6 +125,8 @@ popover.menu button.external-item { font-weight: normal; min-height: 30px; paddi
 .cera-event:focus, .cera-event:focus-within { outline: 2px solid @accent_color; outline-offset: 1px; }
 /* The event an open card is for, outlined so while the focus is in the card, wherever the grid has drawn it. */
 .cera-event.carded { outline: 2px solid @accent_color; outline-offset: 1px; }
+/* An event drawn over an earlier one is set off from it by an edge of the ground's colour. */
+.cera-event.over { box-shadow: 0 0 0 1px @window_bg_color; }
 .cera-event.cancelled label.cera-event-title { text-decoration: line-through; }
 .cera-event.declined { opacity: 0.5; }
 .cera-event.declined label.cera-event-title { text-decoration: line-through; }
@@ -181,7 +200,7 @@ mod tests {
     #[test]
     fn soft_is_a_tint_with_an_edge() {
         let css = css("cera-cal-273eb2", "273eb2", Colours::Soft);
-        assert!(css.contains("background-color: alpha(#273eb2, 0.22)") && css.contains("border-left: 3px solid #273eb2"), "{css}");
+        assert!(css.contains("background-color: mix(@window_bg_color, #273eb2, 0.22)") && css.contains("border-left: 3px solid #273eb2"), "{css}");
         assert!(css.contains(".cera-cal-273eb2.cera-chip { color: #273eb2; }"), "{css}");
     }
 
@@ -215,6 +234,21 @@ mod tests {
         assert!(name.contains("0.85em") && figure.contains("1.5em") && figure.contains("font-weight: 600"), "{name} {figure}");
         assert!(rule(".cera-day-head.today .cera-day-figure {").contains("@accent_bg_color"));
         assert!(rule(".cera-event.cera-dragging label {").contains("opacity: 0"), "what is dragged leaves no words under its ghost");
+    }
+
+    /// An event that has ended is drawn quieter by its fill alone, in both styles, never by fading its words; an
+    /// invitation and a declined event keep their own look. Soft's fill is opaque, so an event over another hides it.
+    #[test]
+    fn the_past_is_a_paler_fill_and_never_faded_words() {
+        for how in [Colours::Soft, Colours::Vivid] {
+            let css = css("cera-cal-273eb2", "273eb2", how);
+            let at = css.find(".cera-cal-273eb2.cera-event.past:not(.invited):not(.declined) {").expect("a past rule");
+            let rule = css[at..].split_once('}').expect("a rule").0;
+            assert!(rule.contains("mix(@window_bg_color, #273eb2, 0.1)") && rule.contains("color: @window_fg_color"), "{rule}");
+            assert!(!rule.contains("opacity"), "{rule}");
+            assert!(!css.contains("background-color: transparent"), "nothing drawn over another shows it through: {css}");
+        }
+        assert!(STYLE.contains(".cera-event.over {"), "an event over another has an edge of the ground's colour");
     }
 
     /// Anything that is not `#rrggbb` is Proton's default blue.

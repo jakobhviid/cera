@@ -701,7 +701,9 @@ impl CalendarWindow {
                 return glib::ControlFlow::Continue;
             }
             let now = today(&this.inner().zone());
-            if now != day {
+            // An event that ended this minute is drawn quieter: the view is drawn again (its buttons used again).
+            let ended = this.inner().shown_view.borrow().as_ref().is_some_and(|view| view.has_one_ended(&this.inner().zone()));
+            if now != day || ended {
                 day = now;
                 this.render();
             } else if let Some(view) = &*this.inner().shown_view.borrow() {

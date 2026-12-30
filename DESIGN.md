@@ -1566,14 +1566,29 @@ dragging mail in.
   its popover is open too) is **outlined in the accent**, 2 points and a point outside its edge, in Soft and in Vivid,
   light and dark, whatever the calendar's colour; the fill only changes on hover. Looked at on the GNOME VM, Day, Week
   and Month, both styles, Soft and Vivid.
+- **Titles wrap, the past is quieter (built on GNOME 2026-12-30, the calendar review's findings 2 and 3; question 1
+  taken as recommended by the maintainer, 2026-12-30):** a tile tall enough for two lines **wraps its title by word**
+  (by character only for a word longer than the tile) over the lines it holds less the time's, then the time on a line
+  of its own; a tile under two lines' height stays "Standup · 09:30". The lines are counted above the first event drawn
+  over the tile, so a stacked event never covers a wrapped line (`cera_core::calendar_zoom::tile_lines`, each
+  platform measuring its own font; `Block::covered_from`). **An event that has ended** is drawn quieter in Day, Week
+  and Month, the same in Soft and Vivid: its fill drops to 10% of its colour (18% hovered), with its colour's edge and
+  the window's text, **never faded words**, so every word keeps AA (tested over the sRGB cube on libadwaita's light
+  and dark grounds, `cera_core::colours::PAST_FILL`). Vivid's past is drawn as Soft's past, not Soft's present: one
+  look for "done" in both styles, the quietest that still shows the colour (decided by the agent, 2026-12-30). An
+  unanswered invitation keeps its hatching and a declined event its outline. It changes the minute the event ends.
+  Agenda, search and the cards are lists and stay as they are. Soft's fills are mixed into the window's ground, not
+  laid over it, so an event drawn over another hides the one under it.
 - **Grid:** events in their calendar's colour, title and time; the secondary time zone (Proton's setting) as a
   second ruler, headed by both zones' names; a now-line; the hours outside the day the person keeps tinted (Day Starts
   and Day Ends, Cera's own: Proton's web calendar keeps no working hours). **Built on GNOME (2026-12-27):** the
   secondary ruler is a column of hours before the main one, each hour read in the secondary zone (the time at that
   hour of the period's first day, so summer time is its first day's), with both zones' cities over the two columns;
   it shows where any open account has Show a Secondary Time Zone on (the first account's zone, by ID). Day and Week
-  open scrolled to the day's start (an hour before now, when later, on a period holding today) and keep their hours
-  from one period to the next, as GNOME Calendar does. **Zoom of the hours** (maintainer, 2026-12-28, on a 1440p
+  open scrolled to the day's start (the whole hour before now, when later, on a period holding today) with that
+  hour's label shown whole, 10 pixels below the all-day row (`cera_core::calendar_zoom::opening_scroll`; the
+  calendar review's finding 6), and keep their hours from one period to the next, as GNOME Calendar does. Today's
+  column is tinted in Week; Day, one column, has no tint (the review's finding 8). **Zoom of the hours** (maintainer, 2026-12-28, on a 1440p
   screen where the whole day was squeezed into the window and a daily stand-up was a thin strip with its name cut):
   Day and Week show a number of hours at once, one of 24 (the whole day), 20, 16, **12 (the first choice)**, 10, 8, 6, 5
   and 4, and the grid is as tall as the day needs for that, so it scrolls when it holds less than the day. Ctrl+plus or
@@ -1608,6 +1623,21 @@ dragging mail in.
   back online.", or "Proton cannot be asked now: ..." when Proton is busy or the request guard has stopped a kind),
   not a toast for each read; the calendars listed are the last Proton gave. Once the account is back online the
   window reads again by itself.
+- **Overlapping events (built on GNOME 2026-12-30, the calendar review's finding 1; question 2 taken as recommended by
+  the maintainer, 2026-12-30):** events that **start within 30 minutes of each other go side by side**, each taking
+  the first free column and the columns to its right that are free for its own span, not the group's. An event that
+  **starts 30 minutes or more after every event it overlaps is drawn over the deepest of them**, from a third of the
+  way into it to the right edge of the events it sits among, set off by a 1-point edge of the window's ground, so the
+  earlier event keeps its width and its title (Google Calendar's stagger; Proton's web calendar, which Cera's layout
+  followed, splits the columns for as long as the group lasts, and a three-hour block cut by two half-hour meetings
+  was a sliver for all three hours). Stacks go three deep; a fourth goes beside the one it would cover. **An event
+  counts as tall as it is drawn:** a tile is never under 20 pixels, so with most of the day shown a 15-minute event
+  takes more minutes than it lasts; the layout counts those minutes (`cera_core::calendar_zoom::least_minutes`), and
+  the 30 minutes become those minutes when they are more, so a short event never covers the next one's title. The
+  keyboard's and the screen reader's order stay by start, and a later event is drawn over an earlier one. Decided by
+  the agent, 2026-12-30: the indent is a third of the event under it (not of the day), so a stack inside a narrow
+  column stays inside it; a tie between events as deep goes over the first. Written in the core
+  (`cera_calendar::layout::stack`), so the Mac's grid (10D) is the same.
 - **A busy week keeps its shape (2026-12-27):** the all-day row shows three rows and a day's "2 more" below them;
   the time grid shows four events side by side at most, a busier hour three and "+3" in the fourth over the hours of
   those it counts; each opens the day, where Day shows them all. The core lays it out (`cera_calendar::view`), so the

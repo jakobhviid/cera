@@ -1,5 +1,5 @@
 //! The grid's views, drawn from the core's layout (`cera_calendar::view`): Day and Week (the days' heads, the all-day
-//! row, the time grid with overlapping events side by side and the now-line in the accent colour, scrolled to the
+//! row, the time grid with overlapping events side by side or one over another and the now-line in the accent colour, scrolled to the
 //! working day), Month (each day's events and its "3 more"), Year (`year`) and Agenda (a list of days). Every event is a button in
 //! its calendar's colour with its title and time, so it is read by a screen reader and reached by Tab in reading
 //! order; Return or a click opens its popover. The grid itself takes the focus too, an empty time chosen in it by a
@@ -99,6 +99,8 @@ pub struct Built {
     parts: Parts,
     /// The events' buttons by what each shows, for the next drawing to use again.
     made: Made,
+    /// The events drawn that have not ended (Day, Week and Month draw an ended one quieter).
+    ending: Vec<cera_calendar::layout::Event>,
 }
 
 /// A view's parts that outlive one drawing: drawn again, a view keeps its page, its scroll and its focus and changes
@@ -174,19 +176,27 @@ struct Makes {
 }
 
 impl Makes {
-    fn button(&mut self, window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool) -> gtk::Button {
-        let look = look(window, item, area, compact, timed_prefix);
-        let button = self.before.get_mut(&look).and_then(Vec::pop).unwrap_or_else(|| event_button(window, item, compact, timed_prefix));
+    /// An event's button in `area`: one line (`compact`, the time before the title with `timed_prefix`), or its title
+    /// wrapped over `title_lines` lines and its time under it; drawn quieter once `past`.
+    #[allow(clippy::too_many_arguments)]
+    fn button(&mut self, window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool, title_lines: i32, past: bool) -> gtk::Button {
+        let look = look(window, item, area, compact, timed_prefix, title_lines);
+        let button = self.before.get_mut(&look).and_then(Vec::pop).unwrap_or_else(|| event_button(window, item, compact, timed_prefix, title_lines));
+        if past {
+            button.add_css_class("past");
+        } else {
+            button.remove_css_class("past");
+        }
         self.now.entry(look).or_default().push(button.clone());
         button
     }
 }
 
 /// Everything an event's button shows and holds, so a button is used again only for an event that looks the same.
-fn look(window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool) -> String {
+fn look(window: &CalendarWindow, item: &Item, area: AreaKind, compact: bool, timed_prefix: bool, title_lines: i32) -> String {
     let zone = window.zone_of();
     format!(
-        "{}\u{1f}{area:?} {compact} {timed_prefix} {:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{} {}\u{1f}{}",
+        "{}\u{1f}{area:?} {compact} {timed_prefix} {title_lines} {:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{} {}\u{1f}{}",
         item.key(),
         crate::settings::get().colours,
         spoken(item, &zone),
@@ -202,6 +212,12 @@ impl Built {
     /// The period drawn.
     pub fn period(&self) -> Period {
         self.period
+    }
+
+    /// Whether an event drawn as still to end has ended by now, in `zone`: the view is to be drawn again.
+    pub fn has_one_ended(&self, zone: &TimeZone) -> bool {
+        let now = now_minutes(zone);
+        self.ending.iter().any(|event| cera_calendar::view::has_ended(event, now))
     }
 
     /// The minute changed: the now-line moves; or the empty time chosen did.
@@ -454,8 +470,9 @@ fn unanswered(item: &Item) -> bool {
     !item.occurrence.cancelled && item.occurrence.invited.is_some_and(|invited| invited.answer.is_none())
 }
 
-/// An event's button: its title, and its time unless `compact` puts the time before the title on one line.
-fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefix: bool) -> gtk::Button {
+/// An event's button: its title, and its time unless `compact` puts the time with the title on one line; not compact,
+/// the title wraps by word over `title_lines` lines (by character for a word longer than the tile), the time under it.
+fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefix: bool, title_lines: i32) -> gtk::Button {
     let zone = window.zone_of();
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Start).build();
     let line = gtk::Box::builder().spacing(4).build();
@@ -484,6 +501,12 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     match one_line_time {
         Some(time) => title_label.set_markup(&one_line_markup(&title, &time, timed_prefix, crate::settings::get().colours)),
         None => title_label.set_label(&title),
+    }
+    // The calendar review's finding 2: a tile with room for more than one line wraps its title over them.
+    if !compact && title_lines > 1 {
+        title_label.set_wrap(true);
+        title_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        title_label.set_lines(title_lines);
     }
     line.append(&title_label);
     content.append(&line);
@@ -549,6 +572,34 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     button
 }
 
+/// The heights of a tile's title line and time line in `widget`'s font: the title at 0.9em and the time at 0.8em of
+/// it (`style::STYLE`), each a line of the font's height.
+fn line_heights(widget: &gtk::Widget) -> (f64, f64) {
+    let metrics = widget.pango_context().metrics(None, None);
+    let line = f64::from(metrics.height()) / f64::from(gtk::pango::SCALE);
+    (line * 0.9, line * 0.8)
+}
+
+/// The lines of title a tile of `minutes` holds when an hour is `hour` pixels tall (`cera_core::calendar_zoom::tile_lines`):
+/// 0 for the one line with its start.
+fn tile_lines(minutes: i64, hour: f64, title_line: f64, time_line: f64) -> i32 {
+    let height = f64::from(cera_core::calendar_zoom::event_height(minutes, hour));
+    match cera_core::calendar_zoom::tile_lines(height, title_line, time_line) {
+        cera_core::calendar_zoom::TileLines::One => 0,
+        cera_core::calendar_zoom::TileLines::Wrapped { title } => i32::try_from(title).unwrap_or(i32::MAX),
+    }
+}
+
+/// The minute it is now in `zone`, as the views' minutes.
+fn now_minutes(zone: &TimeZone) -> Minutes {
+    cera_calendar::view::minutes_of(jiff::Timestamp::now().to_zoned(zone.clone()).datetime())
+}
+
+/// The events of `items` drawn as still to end at `now`, for the minute's check ([`Built::has_one_ended`]).
+fn still_to_end(items: &[Item], now: Minutes) -> Vec<cera_calendar::layout::Event> {
+    items.iter().map(|item| item.laid).filter(|event| !cera_calendar::view::has_ended(event, now)).collect()
+}
+
 /// Makes `canvas` a grid the keys work: focusable, its empty time chosen with the arrows (`edit::slot_key`).
 fn keyed(window: &CalendarWindow, canvas: &Canvas, kind: AreaKind) {
     canvas.set_focusable(true);
@@ -608,6 +659,7 @@ fn year_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
         period: *period,
         parts: Parts::Year(parts),
         made: Made::new(),
+        ending: Vec::new(),
     }
 }
 
@@ -876,7 +928,10 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         _ => (DaysParts::new(window), true),
     };
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
-    let laid = lay_out_days(&events, period);
+    // How tall an hour is drawn now: the layout counts a short event as tall as its tile, and a tile's lines follow it.
+    let hour_now = f64::from(parts.grid.requested_height()) / 24.0;
+    let laid = lay_out_days(&events, period, cera_core::calendar_zoom::least_minutes(hour_now));
+    let now = now_minutes(&window.zone_of());
     let mut buttons = HashMap::new();
     let days = period.days;
     // The secondary time zone's ruler, where Proton's setting shows one, makes the hours' column wider.
@@ -920,7 +975,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     for strip in &laid.all_day.strips {
         match strip {
             Strip::Bar { event, row, first, end } => {
-                let button = makes.button(window, &items[*event], AreaKind::AllDay, true, false);
+                let item = &items[*event];
+                let button = makes.button(window, item, AreaKind::AllDay, true, false, 1, cera_calendar::view::has_ended(&item.laid, now));
                 buttons.insert(items[*event].key(), button.clone().upcast());
                 bars.push(button.upcast());
                 places.push((*first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
@@ -953,23 +1009,30 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     // The time grid.
     let grid = parts.grid.clone();
     let mut blocks: Vec<gtk::Widget> = Vec::new();
-    let mut spots: Vec<(usize, i64, i64, usize, usize)> = Vec::new();
-    // How tall an hour is drawn now, which decides whether an event has room for its time under its title.
-    let hour_now = f64::from(parts.grid.requested_height()) / 24.0;
+    let mut spots: Vec<(usize, i64, i64, f64, f64)> = Vec::new();
+    let (title_line, time_line) = line_heights(parts.grid.upcast_ref());
     let mut lengths: Vec<i64> = Vec::new();
     for block in &laid.blocks {
         let item = &items[block.event];
-        let short = cera_core::calendar_zoom::one_line(block.end - block.start, hour_now);
-        lengths.push(block.end - block.start);
-        let button = makes.button(window, item, AreaKind::Time, short, false);
+        // The words fill the tile above the first event drawn over it.
+        let open = block.covered_from.map_or(block.end, |from| from.min(block.end)) - block.start;
+        let lines = tile_lines(open, hour_now, title_line, time_line);
+        lengths.push(open);
+        let button = makes.button(window, item, AreaKind::Time, lines == 0, false, lines, cera_calendar::view::has_ended(&item.laid, now));
+        // One drawn over an earlier event is set off from it by an edge of the ground's colour.
+        if block.depth > 0 {
+            button.add_css_class("over");
+        } else {
+            button.remove_css_class("over");
+        }
         buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
         blocks.push(button.upcast());
-        spots.push((block.day, block.start, block.end, block.column, block.columns));
+        spots.push((block.day, block.start, block.end, block.left, block.width));
     }
     // A busy hour's events past the columns shown: their count in the last column, which opens the day.
     for more in &laid.more {
         blocks.push(more_button(window, period.day(more.day as i64), more.count, &format!("+{}", more.count)).upcast());
-        spots.push((more.day, more.start, more.end, more.column, more.columns));
+        spots.push((more.day, more.start, more.end, more.left, more.width));
     }
     grid.set_children(
         blocks,
@@ -978,23 +1041,24 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             let hour = f64::from(height) / 24.0;
             spots
                 .iter()
-                .map(|(at, start, end, column, columns)| {
-                    let column_width = day / (*columns).max(1) as f64;
-                    let x = gutter as f64 + *at as f64 * day + *column as f64 * column_width;
+                .map(|(at, start, end, left, share)| {
+                    let x = gutter as f64 + *at as f64 * day + left * day;
                     let y = (*start as f64 / 60.0 * hour) as i32;
-                    (x as i32 + 1, y + 1, column_width as i32 - 3, cera_core::calendar_zoom::event_height(*end - *start, hour))
+                    ((x as i32) + 1, y + 1, ((share * day) as i32 - 3).max(1), cera_core::calendar_zoom::event_height(*end - *start, hour))
                 })
                 .collect()
         }),
     );
-    // The events' lines follow the hour's height: drawn again where a window's resize puts an event's time under or over
-    // its title.
+    // The events' lines and the layout follow the hour's height: drawn again where a resize or a zoom changes an
+    // event's lines or the minutes the shortest tile takes.
     {
         let (weak, drawn) = (window.downgrade(), std::rc::Rc::new(Cell::new(hour_now)));
         parts.grid.on_resized(move |_, height| {
             let now = f64::from(height) / 24.0;
             let before = drawn.replace(now);
-            let changed = lengths.iter().any(|minutes| cera_core::calendar_zoom::one_line(*minutes, before) != cera_core::calendar_zoom::one_line(*minutes, now));
+            let least = cera_core::calendar_zoom::least_minutes;
+            let changed = least(before) != least(now)
+                || lengths.iter().any(|minutes| tile_lines(*minutes, before, title_line, time_line) != tile_lines(*minutes, now, title_line, time_line));
             if changed && let Some(window) = CalendarWindow::upgrade(&weak) {
                 window.redraw();
             }
@@ -1016,7 +1080,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         let (early, late) = (day_starts as f32 * hour, day_ends as f32 * hour);
         snapshot.append_color(&outside, &graphene::Rect::new(gutter as f32, 0.0, (width - gutter) as f32, early));
         snapshot.append_color(&outside, &graphene::Rect::new(gutter as f32, late, (width - gutter) as f32, height as f32 - late));
-        if let Some(index) = today_index {
+        // Today's column is tinted in Week; in Day, the one column, a tint would say nothing.
+        if let Some(index) = today_index.filter(|_| days > 1) {
             let tint = adw::StyleManager::default().accent_color_rgba();
             let tint = gdk::RGBA::new(tint.red(), tint.green(), tint.blue(), 0.05);
             snapshot.append_color(&tint, &graphene::Rect::new(gutter as f32 + (index as f64 * day) as f32, 0.0, day as f32, height as f32));
@@ -1084,8 +1149,8 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
             Some(value) if value >= 0.0 => value,
             _ => {
                 let now = jiff::Timestamp::now().to_zoned(window.zone_of());
-                let hour = if today_index.is_some() { (i32::from(now.hour()) - 1).max(day_starts) } else { day_starts };
-                f64::from(hour) / 24.0 * f64::from(parts.grid.requested_height())
+                let hour = cera_core::calendar_zoom::opening_hour(today_index.map(|_| i32::from(now.hour())), day_starts);
+                cera_core::calendar_zoom::opening_scroll(hour, f64::from(parts.grid.requested_height()))
             }
         };
         scroll_from_the_first_frame(&adjustment, start, parts.grid.requested_height());
@@ -1104,6 +1169,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         period: *period,
         parts: Parts::Days(parts),
         made: std::mem::take(&mut makes.now),
+        ending: still_to_end(items, now),
     }
 }
 
@@ -1113,6 +1179,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         _ => MonthParts::new(window),
     };
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| item.laid).collect();
+    let now = now_minutes(&window.zone_of());
     let rows = MONTH_ROWS.with(Cell::get);
     let weeks_laid = lay_out_weeks(&events, period, rows.max(1));
     let weeks = period.weeks();
@@ -1160,7 +1227,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
             match strip {
                 Strip::Bar { event, row, first, end } => {
                     let item = &items[*event];
-                    let button = makes.button(window, item, AreaKind::Month, true, true);
+                    let button = makes.button(window, item, AreaKind::Month, true, true, 1, cera_calendar::view::has_ended(&item.laid, now));
                     buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
                     children.push(button.upcast());
                     spots.push((week, *first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
@@ -1262,6 +1329,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
         period: *period,
         parts: Parts::Month(parts),
         made: std::mem::take(&mut makes.now),
+        ending: still_to_end(items, now),
     }
 }
 
@@ -1353,6 +1421,7 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
         period: *period,
         parts: Parts::Agenda(parts),
         made: Made::new(),
+        ending: Vec::new(),
     }
 }
 
@@ -1444,6 +1513,19 @@ mod tests {
             adjustment.configure(0.0, 0.0, 900.0, 10.0, 100.0, 900.0);
             fit(&scrolled, &grid, 24, None);
             assert_eq!(grid.requested_height(), 900, "a taller window stretches the day with it");
+        });
+    }
+
+    /// A tile's lines are measured in the grid's font: a title line taller than a time line, and a tall tile's title
+    /// wrapped over more than one line, a short one on one line with its start.
+    #[test]
+    fn a_tiles_lines_follow_its_height_in_the_grids_font() {
+        crate::gtk_test::run("a_tiles_lines_follow_its_height_in_the_grids_font", || {
+            let canvas = Canvas::default();
+            let (title, time) = line_heights(canvas.upcast_ref());
+            assert!(title > time && time > 0.0, "{title} {time}");
+            assert_eq!(tile_lines(15, 48.0, title, time), 0, "a quarter hour: one line");
+            assert!(tile_lines(90, 60.0, title, time) > 1, "an hour and a half at 60 pixels an hour wraps its title");
         });
     }
 

@@ -1,6 +1,6 @@
 //! What the Calendar window shows of a period, worked out in the core so both platforms draw the same (ARCHITECTURE.md,
 //! "Calendar"; DESIGN.md, "The Calendar window"): the days a view covers and its title, moving by a period, the mini
-//! month's six weeks, and the events of a period laid out: the time grid's blocks side by side, the all-day row's and
+//! month's six weeks, and the events of a period laid out: the time grid's blocks side by side or one over another, the all-day row's and
 //! each month week's bars with their "3 more", the agenda's days, which days have events, and the year's twelve
 //! months with how busy each day is.
 //!
@@ -329,8 +329,9 @@ pub fn ordered(events: &[Event]) -> Vec<usize> {
     sorted.into_iter().map(|(_, index)| index).collect()
 }
 
-/// One event in the time grid of a day: its minutes into the day, and its column of how many.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One event in the time grid of a day: its minutes into the day, its part of the day's width, and how deep it sits
+/// over other events ([`layout::stack`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Block {
     /// Its place in the events given.
     pub event: usize,
@@ -338,8 +339,13 @@ pub struct Block {
     pub day: usize,
     pub start: Minutes,
     pub end: Minutes,
-    pub column: usize,
-    pub columns: usize,
+    /// Its left edge and width, as fractions of the day's width.
+    pub left: f64,
+    pub width: f64,
+    /// 0 on the ground; more when drawn over an earlier event, set off from it by an edge of the ground's colour.
+    pub depth: usize,
+    /// Where the first event drawn over it starts, in minutes into the day: its title wraps only above that.
+    pub covered_from: Option<Minutes>,
 }
 
 /// The events a day of the time grid shows side by side at most, in Week: a busier hour shows three and "+N" in the
@@ -350,16 +356,18 @@ pub const GRID_COLUMNS: usize = 4;
 pub const ALL_DAY_ROWS: usize = 3;
 
 /// Events of a day in the time grid that do not fit its columns ([`GRID_COLUMNS`]): `count` of them, over the minutes
-/// `start..end`, in the last column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `start..end`, in the last column of those side by side.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GridMore {
     /// The day's place in the period.
     pub day: usize,
     pub start: Minutes,
     pub end: Minutes,
     pub count: usize,
-    pub column: usize,
-    pub columns: usize,
+    /// Its left edge and width, as fractions of the day's width.
+    pub left: f64,
+    pub width: f64,
+    pub depth: usize,
 }
 
 /// One thing in a row of days: an event's bar over some days, or a day's "3 more".
@@ -379,9 +387,10 @@ pub struct Row {
 }
 
 /// Day and Week laid out: the all-day row (every event that lasts all day or 24 hours or more, in at most
-/// [`ALL_DAY_ROWS`] rows and a row of "N more") and the time grid's blocks, overlapping events side by side (in Week at
-/// most [`GRID_COLUMNS`] of them, the rest in `more`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// [`ALL_DAY_ROWS`] rows and a row of "N more") and the time grid's blocks, in reading order: events that start
+/// together side by side (in Week at most [`GRID_COLUMNS`] of them, the rest in `more`), a later one over an earlier
+/// one ([`layout::stack`]).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DaysLayout {
     pub all_day: Row,
     pub blocks: Vec<Block>,
@@ -412,8 +421,10 @@ fn row_of(events: &[Event], order: &[usize], first: Date, days: i64, visible: us
     Row { strips, rows: laid.rows_needed }
 }
 
-/// The Day or Week view of `period` with `events`.
-pub fn lay_out_days(events: &[Event], period: &Period) -> DaysLayout {
+/// The Day or Week view of `period` with `events`, the time grid drawn so its shortest tile takes `least` minutes
+/// (`cera_core::calendar_zoom::least_minutes` at the zoom shown; [`layout::MIN_DURATION`] when not known): an event
+/// counts as tall as it is drawn.
+pub fn lay_out_days(events: &[Event], period: &Period, least: Minutes) -> DaysLayout {
     let order = ordered(events);
     let (long, short): (Vec<usize>, Vec<usize>) = order.iter().partition(|at| over_days(&events[**at]));
     let mut all_day = row_of(events, &long, period.first, period.days, ALL_DAY_ROWS);
@@ -424,27 +435,45 @@ pub fn lay_out_days(events: &[Event], period: &Period) -> DaysLayout {
     let per_day = layout::split_time_grid_per_day(&grid, start_of(period.first), start_of(period.last()));
     let mut blocks = Vec::new();
     let mut more = Vec::new();
+    // Day has the room for every column; Week's days do not.
+    let max = if period.days > 1 { GRID_COLUMNS } else { usize::MAX };
     for (day, spans) in per_day {
         let day = usize::try_from(day - first).unwrap_or(0);
         let times: Vec<(i64, i64)> = spans.iter().map(|span| (span.start, span.end)).collect();
-        let placed = layout::layout(&times);
-        // Day has the room for every column; Week's days do not.
-        let max = if period.days > 1 { GRID_COLUMNS } else { usize::MAX };
-        let (placed, hidden) = layout::cap_columns(&times, &placed, max);
-        for (span, placement) in spans.iter().zip(placed) {
-            let Some(placement) = placement else { continue };
-            blocks.push(Block { event: short[span.index], day, start: span.start, end: span.end, column: placement.column, columns: placement.columns });
+        let stacked = layout::stack(&times, least, max);
+        for (span, tile) in spans.iter().zip(stacked.tiles) {
+            let Some(tile) = tile else { continue };
+            blocks.push(Block {
+                event: short[span.index],
+                day,
+                start: span.start,
+                end: span.end,
+                left: tile.left,
+                width: tile.width,
+                depth: tile.depth,
+                covered_from: tile.covered_from,
+            });
         }
-        more.extend(hidden.into_iter().map(|hidden| GridMore {
+        more.extend(stacked.hidden.into_iter().map(|hidden| GridMore {
             day,
             start: hidden.start,
             end: hidden.end,
             count: hidden.count,
-            column: GRID_COLUMNS - 1,
-            columns: GRID_COLUMNS,
+            left: hidden.left,
+            width: hidden.width,
+            depth: hidden.depth,
         }));
     }
     DaysLayout { all_day, blocks, more }
+}
+
+/// Whether `event` has ended at `now` (an all-day event once its last day is over): drawn quieter in Day, Week and
+/// Month (DESIGN.md, "The event on the grid"; the calendar review's finding 3).
+pub fn has_ended(event: &Event, now: Minutes) -> bool {
+    if event.all_day {
+        return layout::day_of(event.end) < layout::day_of(now);
+    }
+    event.end <= now
 }
 
 /// The Month view of `period`, week by week, each in at most `visible` rows with the rest counted in its days' "3
@@ -680,16 +709,55 @@ mod tests {
         let events = [
             timed(monday, (10, 0), (11, 0)),
             whole(date(2026, 12, 29), date(2026, 12, 30)),
-            timed(monday, (10, 30), (12, 0)),
+            timed(monday, (10, 20), (12, 0)),
             timed(date(2026, 12, 31), (23, 0), (23, 30)),
         ];
-        let laid = lay_out_days(&events, &period);
+        let laid = lay_out_days(&events, &period, layout::MIN_DURATION);
         assert_eq!(laid.all_day.strips, [Strip::Bar { event: 1, row: 0, first: 1, end: 3 }]);
         assert_eq!(laid.all_day.rows, 1);
         let block = |event: usize| laid.blocks.iter().find(|block| block.event == event).copied().expect("laid out");
-        assert_eq!((block(0).day, block(0).column, block(0).columns), (0, 0, 2));
-        assert_eq!((block(2).column, block(2).columns, block(2).start, block(2).end), (1, 2, 10 * 60 + 30, 12 * 60));
-        assert_eq!((block(3).day, block(3).columns), (3, 1));
+        assert_eq!((block(0).day, block(0).left, block(0).width, block(0).depth), (0, 0.0, 0.5, 0));
+        assert_eq!((block(2).left, block(2).width, block(2).start, block(2).end), (0.5, 0.5, 10 * 60 + 20, 12 * 60));
+        assert_eq!((block(3).day, block(3).left, block(3).width), (3, 0.0, 1.0));
+    }
+
+    /// The calendar review's Wednesday (wireframe 1): events that start together side by side, one starting half an
+    /// hour or more later over the first, indented by a third, the first keeping the day's width; and the shortest
+    /// tile counted as tall as it is drawn.
+    #[test]
+    fn a_later_event_sits_over_an_earlier_one_and_short_ones_count_as_drawn() {
+        let wednesday = date(2026, 12, 30);
+        let period = Period::new(View::Week, date(2026, 12, 28), Weekday::Monday, 7);
+        let events = [
+            timed(wednesday, (9, 30), (9, 45)),
+            timed(wednesday, (10, 0), (11, 30)),
+            timed(wednesday, (10, 15), (10, 45)),
+            timed(wednesday, (12, 0), (13, 0)),
+            timed(wednesday, (14, 0), (17, 0)),
+            timed(wednesday, (15, 30), (16, 0)),
+            timed(wednesday, (15, 30), (16, 0)),
+        ];
+        let tiles = |least| {
+            let laid = lay_out_days(&events, &period, least);
+            // In thousandths of the day's width.
+            let thousandths = |fraction: f64| (fraction * 1000.0).round() as i64;
+            let mut found: Vec<(usize, i64, i64, usize)> =
+                laid.blocks.iter().map(|block| (block.event, thousandths(block.left), thousandths(block.width), block.depth)).collect();
+            found.sort_by_key(|(event, ..)| *event);
+            found
+        };
+        // A 15-minute stand-up drawn as 15 minutes: alone; the review and the sync side by side; the two 1:1s over
+        // Deep work, sharing the rest of its width.
+        assert_eq!(
+            tiles(15),
+            [(0, 0, 1000, 0), (1, 0, 500, 0), (2, 500, 500, 0), (3, 0, 1000, 0), (4, 0, 1000, 0), (5, 333, 333, 1), (6, 667, 333, 1)]
+        );
+        // Drawn 40 minutes tall (most of the day shown), the stand-up reaches the review's title: they go side by side
+        // rather than one covering the other.
+        let drawn = tiles(40);
+        assert_eq!(drawn[0], (0, 0, 500, 0));
+        assert_eq!(drawn[1], (1, 500, 500, 0));
+        assert_eq!(drawn[2], (2, 0, 500, 0), "the sync takes the column the stand-up has left");
     }
 
     #[test]
@@ -698,24 +766,36 @@ mod tests {
         let week = Period::new(View::Week, monday, Weekday::Monday, 7);
         // Five all-day events on Monday: three rows, and "2 more" in the fourth.
         let days: Vec<Event> = (0..5).map(|_| whole(monday, monday)).collect();
-        let laid = lay_out_days(&days, &week);
+        let laid = lay_out_days(&days, &week, layout::MIN_DURATION);
         assert_eq!(laid.all_day.rows, ALL_DAY_ROWS + 1);
         assert_eq!(laid.all_day.strips.iter().filter(|strip| matches!(strip, Strip::Bar { .. })).count(), 3);
         assert!(laid.all_day.strips.contains(&Strip::More { day: 0, count: 2 }));
         // Six events at once on Monday: three columns of four, and "+3" in the last over the hours of the three it
         // counts (the shortest, as the longest go first).
         let busy: Vec<Event> = (0..6).map(|at| timed(monday, (10, 0), (11, i8::try_from(at).unwrap_or(0) * 5))).collect();
-        let laid = lay_out_days(&busy, &week);
+        let laid = lay_out_days(&busy, &week, layout::MIN_DURATION);
         assert_eq!(laid.blocks.len(), 3);
-        assert!(laid.blocks.iter().all(|block| block.columns == GRID_COLUMNS && block.column < GRID_COLUMNS - 1));
-        assert_eq!(laid.more, [GridMore { day: 0, start: 10 * 60, end: 11 * 60 + 10, count: 3, column: 3, columns: 4 }]);
+        assert!(laid.blocks.iter().all(|block| block.width == 0.25 && block.left < 0.75));
+        assert_eq!(laid.more, [GridMore { day: 0, start: 10 * 60, end: 11 * 60 + 10, count: 3, left: 0.75, width: 0.25, depth: 0 }]);
         // Four at once fit as they are; Day shows six side by side.
-        let laid = lay_out_days(&busy[..4], &week);
+        let laid = lay_out_days(&busy[..4], &week, layout::MIN_DURATION);
         assert_eq!((laid.blocks.len(), laid.more.len()), (4, 0));
         let day = Period::new(View::Day, monday, Weekday::Monday, 7);
-        let laid = lay_out_days(&busy, &day);
+        let laid = lay_out_days(&busy, &day, layout::MIN_DURATION);
         assert_eq!((laid.blocks.len(), laid.more.len()), (6, 0));
-        assert!(laid.blocks.iter().all(|block| block.columns == 6));
+        assert!(laid.blocks.iter().all(|block| (block.width - 1.0 / 6.0).abs() < 1e-9));
+    }
+
+    /// An event has ended at its end; an all-day one once its last day is over.
+    #[test]
+    fn an_event_has_ended_at_its_end_and_a_day_at_its_midnight() {
+        let monday = date(2026, 12, 28);
+        let meeting = timed(monday, (10, 0), (11, 0));
+        assert!(!has_ended(&meeting, minutes_of(monday.at(10, 59, 0, 0))));
+        assert!(has_ended(&meeting, minutes_of(monday.at(11, 0, 0, 0))));
+        let days = whole(monday, date(2026, 12, 29));
+        assert!(!has_ended(&days, minutes_of(date(2026, 12, 29).at(23, 59, 0, 0))));
+        assert!(has_ended(&days, start_of(date(2026, 12, 30))));
     }
 
     #[test]
@@ -869,7 +949,7 @@ mod tests {
         let empty = event_of(&When::Timed { start: zoned(day, 2, 30), end: zoned(day, 3, 30) }, &zone);
         assert_eq!((empty.start, empty.end), (minutes_of(day.at(3, 30, 0, 0)), minutes_of(day.at(3, 30, 0, 0))));
         let period = Period::new(View::Day, day, Weekday::Monday, 7);
-        let laid = lay_out_days(&[empty], &period);
+        let laid = lay_out_days(&[empty], &period, layout::MIN_DURATION);
         assert_eq!(laid.blocks.len(), 1, "a moment still shows");
         assert!(laid.blocks[0].end > laid.blocks[0].start, "and has some height");
 
@@ -877,7 +957,7 @@ mod tests {
         let to_midnight = event_of(&When::Timed { start: zoned(monday, 22, 0), end: zoned(date(2026, 12, 29), 0, 0) }, &zone);
         assert!(!to_midnight.all_part_day);
         let week = Period::new(View::Week, monday, Weekday::Monday, 7);
-        let laid = lay_out_days(&[to_midnight], &week);
+        let laid = lay_out_days(&[to_midnight], &week, layout::MIN_DURATION);
         assert!(laid.all_day.strips.is_empty(), "not in the all-day row");
         let days: Vec<(usize, Minutes, Minutes)> = laid.blocks.iter().map(|block| (block.day, block.start, block.end)).collect();
         assert_eq!(days, [(0, 22 * 60, MINUTES_PER_DAY)]);

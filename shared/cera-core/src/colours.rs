@@ -110,6 +110,17 @@ impl Fill {
 /// [`TEXT_FLOOR`] for every colour, which the test checks.
 pub const HATCH: f64 = 0.3;
 
+/// Soft's fill of an event: this part of its calendar's colour mixed into the window's ground (0 to 1), opaque, so an
+/// event drawn over another shows none of the one under it; hovered, [`SOFT_HOVER`].
+pub const SOFT_FILL: f64 = 0.22;
+pub const SOFT_HOVER: f64 = 0.32;
+
+/// An event that has ended, in Day, Week and Month, in Soft and Vivid alike: quieter by its fill alone, this part of its
+/// colour in the ground with the colour's edge and the window's text, never faded words (the calendar review's
+/// finding 3, question 1). Hovered, [`PAST_HOVER`]. The test checks the text keeps AA on every colour.
+pub const PAST_FILL: f64 = 0.10;
+pub const PAST_HOVER: f64 = 0.18;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +199,26 @@ mod tests {
         let light_text = mix([0xfa, 0xfa, 0xfb], [0, 0, 0], 0.8);
         assert!(contrast_of(light_text, blended([0xfa, 0xfa, 0xfb], [0, 0, 0])) >= TEXT_FLOOR);
         assert!(contrast_of([255, 255, 255], blended([0x22, 0x22, 0x26], [255, 255, 255])) >= TEXT_FLOOR);
+    }
+
+    /// An ended event's window text on its quieter fill, hovered too, keeps AA for every colour on libadwaita's light
+    /// and dark grounds.
+    #[test]
+    fn an_ended_events_text_keeps_aa() {
+        let light = [0xfa, 0xfa, 0xfb];
+        let light_text = mix(light, [0, 0, 0], 0.8);
+        let dark = [0x22, 0x22, 0x26];
+        let mut values: Vec<u8> = (0..=255u8).step_by(15).collect();
+        values.push(255);
+        for &r in &values {
+            for &g in &values {
+                for &b in &values {
+                    for part in [PAST_FILL, PAST_HOVER] {
+                        assert!(contrast_of(light_text, mix(light, [r, g, b], part)) >= TEXT_FLOOR, "{r} {g} {b} light");
+                        assert!(contrast_of([255, 255, 255], mix(dark, [r, g, b], part)) >= TEXT_FLOOR, "{r} {g} {b} dark");
+                    }
+                }
+            }
+        }
     }
 }

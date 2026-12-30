@@ -94,6 +94,58 @@ pub fn one_line(minutes: i64, hour_height: f64) -> bool {
     minutes as f64 / 60.0 * hour_height < TWO_LINES_HEIGHT
 }
 
+/// The minutes the shortest tile covers when an hour is `hour_height` tall: [`MIN_EVENT_HEIGHT`] and the gap under it,
+/// never less than the 15 minutes a short event is laid out as. The layout counts an event as tall as this
+/// (`cera_calendar::layout::stack`), so a short event drawn taller than its minutes never covers the next one's title.
+pub fn least_minutes(hour_height: f64) -> i64 {
+    if hour_height <= 0.0 {
+        return 15;
+    }
+    ((f64::from(MIN_EVENT_HEIGHT + 2) * 60.0 / hour_height).ceil() as i64).max(15)
+}
+
+/// How a tile of the time grid holds its words ([`tile_lines`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileLines {
+    /// The title and its start on one line ("Standup · 09:30"), the time cut first.
+    One,
+    /// The title wrapped by word over `title` lines (by character only for a word longer than the tile), then the
+    /// time on a line of its own.
+    Wrapped { title: usize },
+}
+
+/// How a tile `height` pixels tall holds its words, a title's line being `title_line` pixels and the time's
+/// `time_line` (each platform measures its own font): under [`TWO_LINES_HEIGHT`] one line; taller, the title over the
+/// lines the tile holds less the time's, at least one. The calendar review's finding 2: a title is cut to one line
+/// only where the tile has room for no more.
+pub fn tile_lines(height: f64, title_line: f64, time_line: f64) -> TileLines {
+    // The tile's padding above and below its words.
+    const PADDING: f64 = 2.0;
+    if height < TWO_LINES_HEIGHT || title_line <= 0.0 {
+        return TileLines::One;
+    }
+    let title = ((height - PADDING - time_line.max(0.0)) / title_line).floor().max(1.0) as usize;
+    TileLines::Wrapped { title }
+}
+
+/// The pixels kept above an hour's line when Day or Week opens on it, so the hour's label, drawn across its line, shows
+/// whole.
+pub const HOUR_LABEL_ROOM: f64 = 10.0;
+
+/// The hour Day and Week open on: the whole hour before now on a period holding today (`now_hour`, the hour it is),
+/// never before Day Starts; else Day Starts.
+pub fn opening_hour(now_hour: Option<i32>, day_starts: i32) -> i32 {
+    match now_hour {
+        Some(hour) => (hour - 1).max(day_starts).clamp(0, 23),
+        None => day_starts.clamp(0, 23),
+    }
+}
+
+/// The scroll that opens a grid `grid_height` tall on `hour` with its label whole ([`HOUR_LABEL_ROOM`] above its line).
+pub fn opening_scroll(hour: i32, grid_height: f64) -> f64 {
+    (f64::from(hour) / 24.0 * grid_height - HOUR_LABEL_ROOM).max(0.0)
+}
+
 /// The title Go To and the menu give a zoom to `hours`, so a row says what Enter does.
 pub fn hours_words(hours: i32) -> String {
     if hours >= MAX_HOURS { "the Whole Day".to_owned() } else { format!("{hours} Hours") }
@@ -219,6 +271,38 @@ mod tests {
         assert!(!one_line(60, 48.0), "an hour's event has its time on a second line");
         assert!(one_line(60, 25.0), "the whole day in a small window: an hour is a line");
         assert!(!one_line(30, 100.0), "zoomed in, a half hour has room for two lines");
+    }
+
+    #[test]
+    fn the_layout_counts_a_short_tile_as_tall_as_it_is_drawn() {
+        assert_eq!(least_minutes(100.0), 15, "zoomed in, a quarter hour is taller than the least tile");
+        assert_eq!(least_minutes(48.0), 28, "22px at 48px an hour");
+        assert_eq!(least_minutes(30.0), 44, "the whole day in a small window");
+        assert_eq!(least_minutes(0.0), 15);
+        for hour in [20.0, 33.3, 48.0, 75.0, 150.0] {
+            let least = least_minutes(hour);
+            assert!(least as f64 / 60.0 * hour >= f64::from(MIN_EVENT_HEIGHT + 2), "the next tile starts below it");
+        }
+    }
+
+    #[test]
+    fn a_title_wraps_over_the_lines_its_tile_holds() {
+        assert_eq!(tile_lines(20.0, 16.0, 14.0), TileLines::One);
+        assert_eq!(tile_lines(35.0, 16.0, 14.0), TileLines::One, "under two lines' height: one line");
+        assert_eq!(tile_lines(36.0, 16.0, 14.0), TileLines::Wrapped { title: 1 });
+        assert_eq!(tile_lines(80.0, 16.0, 14.0), TileLines::Wrapped { title: 4 }, "a 90-minute tile: four lines and the time");
+        assert_eq!(tile_lines(300.0, 16.0, 14.0), TileLines::Wrapped { title: 17 });
+        assert_eq!(tile_lines(80.0, 0.0, 14.0), TileLines::One, "no font measured: the one line");
+    }
+
+    #[test]
+    fn day_and_week_open_on_a_whole_hour_with_its_label() {
+        assert_eq!(opening_hour(Some(9), 8), 8, "an hour before now");
+        assert_eq!(opening_hour(Some(6), 8), 8, "never before Day Starts");
+        assert_eq!(opening_hour(Some(0), 0), 0);
+        assert_eq!(opening_hour(None, 7), 7, "a period without today: Day Starts");
+        assert_eq!(opening_scroll(8, 1200.0), 390.0, "08:00's line 10px below the top");
+        assert_eq!(opening_scroll(0, 1200.0), 0.0);
     }
 
     #[test]

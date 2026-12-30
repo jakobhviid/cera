@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 188 | 39 |
+| Built | 189 | 39 |
 | Partly | 41 | 30 |
-| Designed | 18 | 157 |
+| Designed | 18 | 158 |
 | Not built | 4 | 19 |
 | N/A | 9 | 15 |
 
-Of the 260 rows, 177 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 55 of them differ **on purpose** too), 1 **not planned**, 47 more **on purpose**, 26 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 261 rows, 178 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 55 of them differ **on purpose** too), 1 **not planned**, 47 more **on purpose**, 26 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -239,6 +239,7 @@ Of the 260 rows, 177 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Working hours tinted, where Proton has them | Built | Designed | on purpose: Proton keeps no working hours, so GNOME tints the hours outside Preferences' Day Starts and Day Ends (Cera's own, 08:00 to 18:00 at first) and opens scrolled to the start; not yet: the Mac (M3) |
 | Zoom of the hours: how many hours Day and Week show (24 down to 4, 12 at first), the day always ending at the grid's foot, a short event's title always readable | Built | Designed | on purpose: Ctrl+plus, Ctrl+minus and Ctrl+0, Ctrl with the wheel, a touchpad pinch and a "− 12 hours +" row in the main menu on GNOME; Calendar.app's ⌘+ and ⌘− are its text size, so the Mac chooses its own way. Not yet: the Mac (M3). On GNOME the hour under the pointer (the view's centre for the keys) stays where it is, the choice is kept on this computer and shown in every Calendar window at once, no request to Proton; checked on the VM (2026-12-28): the keys, Ctrl with the wheel, the menu row and Go To's three rows, the day ending at the foot at 12 and 24 hours; the touchpad pinch is built but unchecked (the VM's injected touch never reaches the window) |
 | An event drawn title first: a semibold title over a small light time, one line ("Standup · 09:30") where a tile is too short for two, a day's number large in Day and Week's heads, the selected event outlined in the accent | Built | Designed | not yet: the Mac (M3; Calendar.app draws its own tiles and heads, and the Mac keeps them). On GNOME the time is dimmed in Soft and never in Vivid (a faded time on the colour's fill would drop under AA); Month's bars put the start before the title; checked on the VM 2026-12-30, Day, Week and Month, light and dark, Soft and Vivid (DESIGN.md, "The event on the grid") |
+| Overlapping events: those starting within 30 minutes side by side, each as wide as is free for its own span; a later one over the earlier, indented by a third, the earlier keeping its width and title; a short event counted as tall as it is drawn; titles wrapping over the lines a tile holds; an ended event drawn quieter by a paler fill, never faded words; Day and Week opening on a whole hour with its label; no today tint in Day | Built | Designed | not yet: the Mac (10D; the layout, the tile's lines, the past fill and the opening hour are the core's: `cera_calendar::layout::stack`, `cera_core::calendar_zoom`, `cera_core::colours::PAST_FILL`). On GNOME checked on the VM 2026-12-30 at 1280 and 600 wide, light and dark, Soft and Vivid, at 12 hours and the whole day (DESIGN.md, "Overlapping events", "Titles wrap, the past is quieter") |
 | Now-line | Built | Designed | on purpose: the accent colour on GNOME; Calendar.app's red on the Mac. Not yet: the Mac (M3) |
 | Pending invitations hatched; declined hidden unless shown | Partly | Designed | not yet: on GNOME an unanswered invitation hatched with an outline, declined ones hidden, or faded and struck through with Preferences' Show Declined Events (Cera's own, off); the Mac (M3) |
 | Events waiting offline or refused, marked | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME an event waiting offline has a clock and says so; one whose change made offline Proton refused once back is put back as Proton keeps it, said once in a toast in Proton's words, and marked with an exclamation and the reason (the popover's line with Dismiss) until dismissed or changed again; one made offline and refused is only told, as there is no event left |

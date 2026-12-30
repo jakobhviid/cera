@@ -1292,8 +1292,13 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   time with the zone dropped (the same for every event Proton writes), floating times are read in the person's zone
   rather than as UTC, and DTSTART always counts as the first occurrence, as in ICAL.js, where the SDK drops it if the
   rule never matches. A range is found by fast-forwarding the rule, except with COUNT, which is walked from the start.
-- **The layout is computed in the core:** overlapping events placed in columns for a day or week, the month's grid
-  with its "+3 more", all-day rows. The platform draws the rectangles it is given and handles the pointer. The week
+- **The layout is computed in the core:** overlapping events placed for a day or week (side by side when they start
+  together, a later one over an earlier one, indented, each counted as tall as it is drawn at the zoom shown:
+  `cera_calendar::layout::stack`, Cera's own where Proton's web calendar splits a group's columns, since that leaves
+  the longest events a sliver), the month's grid with its "+3 more", all-day rows. Each block comes as fractions of
+  the day's width, its depth and where the first event over it starts; the rules for a tile's lines, an ended
+  event's fill and the hour the grid opens on are the core's too (`cera_core::calendar_zoom`, `cera_core::colours`),
+  each platform measuring only its own font. The platform draws the rectangles it is given and handles the pointer. The week
   and month views are custom drawing on both platforms; no toolkit has them. Being custom, they are made accessible
   on purpose: each event is an accessible element with its title, time and calendar, in reading order, and the views
   work from the keyboard alone (GTK's accessible API, AppKit's accessibility elements).

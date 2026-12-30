@@ -396,6 +396,8 @@ paths = [
 cera = "shared/cera-calendar/src/layout.rs"
 source = "webclients"
 how = "ported"
+# The order of events and the rows of days are ported; the time grid's overlaps are Cera's own (`stack`, the
+# calendar review's finding 1), so a change to layout.ts's columns touches only the all-day row and Month.
 paths = [
     "applications/calendar/src/app/components/calendar/layout.ts",
     "applications/calendar/src/app/components/calendar/layout.spec.ts",
