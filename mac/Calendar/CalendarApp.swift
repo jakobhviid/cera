@@ -1,5 +1,6 @@
-// Cera Calendar: its window (for now its accounts, mac/Shared/Accounts/), the sign-in window, and the menus and the
-// Dock menu the core makes (mac/Shared/Client/Menus.swift). The calendar takes the window's place in a later package.
+// Cera Calendar: its window (mac/Calendar/: the sidebar, the period and Search Events), the sign-in window, and the
+// menus and the Dock menu the core makes (mac/Shared/Client/Menus.swift). A `Window` scene has no File menu of its
+// own, so the core's is a menu of its own, as Contacts' is.
 import SwiftUI
 
 @main
@@ -7,12 +8,16 @@ struct CalendarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let model = ClientModel.shared
 
-    init() { ClientModel.shared.start() }
+    init() {
+        ClientModel.shared.start()
+        Looking.sayCalendar()
+    }
 
     var body: some Scene {
-        SwiftUI.Window(Tree.current.name(of: .calendar), id: "main") { AccountsWindow(model: model).goToCard() }
+        SwiftUI.Window(Tree.current.name(of: .calendar), id: "main") { CalendarWindow(model: model).goToCard() }
             .commands {
                 CoreMenus(model: model)
+                CoreMenu(model: model, key: "file")
                 CoreMenu(model: model, key: "event")
             }
         SignInWindow(model: model)

@@ -1,0 +1,568 @@
+// The Calendar window's periods as the core lays them out (View::CalendarPeriod; cera_core::calendar_window, from
+// cera_calendar::view, so the grid is GNOME's): Day and Week, the day heads, the all-day bars and the time grid, an
+// NSView drawing the tiles side by side where they overlap, with an accessibility element for each; Month's weeks of
+// bars; Year's twelve months shaded by how busy each day is. Each place, each word and each state is the core's; this
+// file turns them into points. Past events are paler, an invitation not answered hatched, an event not yet at Proton
+// outlined with a 2 pt dash (DESIGN.md, "Grid").
+#if !CERA_CORE
+import AppKit
+import CeraClientBridge
+import SwiftUI
+
+/// The gutter the hours' labels take, and the second one for the secondary zone's.
+private let gutter: CGFloat = 52
+private let allDayLine: CGFloat = 22
+
+// MARK: Day and Week
+
+struct DaysView: View {
+    @Bindable var calendar: CalendarModel
+    @State private var scrolled = ScrollPosition(edge: .top)
+
+    private var days: [PeriodRow] { calendar.rows.filter { $0.kind == "day" }.sorted { $0.day < $1.day } }
+    private var allDay: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more") && $0.area == "all-day" } }
+    private var secondary: Bool { !(calendar.hours?.secondary.isEmpty ?? true) }
+    private var left: CGFloat { secondary ? gutter * 2 : gutter }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            heads
+            allDayStrip
+            Divider()
+            GeometryReader { geometry in
+                let shown = CGFloat(max(4, calendar.head?.count ?? 12))
+                let hour = max(20, (geometry.size.height / shown).rounded())
+                ScrollView(.vertical) {
+                    TimeGrid(rows: calendar.rows, secondary: secondary, hourHeight: hour) { key, view, rect in
+                        CardPopover.show(key: key, from: view, at: rect)
+                    }
+                    .frame(height: hour * 24)
+                }
+                .scrollPosition($scrolled)
+                .onAppear {
+                    calendar.hour = UInt32(hour)
+                    scrollToDayStart(hour)
+                }
+                .onChange(of: hour) { _, now in
+                    calendar.hour = UInt32(now)
+                    scrollToDayStart(now)
+                }
+                .onChange(of: calendar.head?.start) { scrollToDayStart(hour) }
+            }
+        }
+    }
+
+    /// The day's first hour at the top, half an hour above it showing so its label is whole (the core's `start`).
+    private func scrollToDayStart(_ hour: CGFloat) {
+        let start = CGFloat(calendar.head?.start ?? 480) / 60
+        scrolled.scrollTo(y: max(0, (start - 0.5) * hour))
+    }
+
+    private var heads: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .trailing, spacing: 0) {
+                if secondary, let hours = calendar.hours {
+                    Text("\(hours.title) · \(hours.detail ?? "")").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(width: left)
+            ForEach(days, id: \.key) { day in
+                let today = day.states.contains("today")
+                Button { if let date = day.date { calendar.show(day: date, in: .day) } } label: {
+                    HStack(spacing: 4) {
+                        Text(day.title).foregroundStyle(today ? Color.red : Color.secondary)
+                        Text(day.detail ?? "")
+                            .foregroundStyle(today ? Color.white : Color.primary)
+                            .padding(.horizontal, today ? 5 : 0)
+                            .background { if today { Capsule().fill(Color.red) } }
+                    }
+                    .font(.callout.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .help(day.labels.first ?? "")
+                .accessibilityLabel(day.spoken)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var allDayStrip: some View {
+        let lines = CGFloat((allDay.map(\.row).max() ?? 0) + (allDay.isEmpty ? 0 : 1))
+        return GeometryReader { geometry in
+            let width = (geometry.size.width - left) / CGFloat(max(days.count, 1))
+            ZStack(alignment: .topLeading) {
+                ForEach(allDay, id: \.key) { row in
+                    let x = left + CGFloat(row.day) * width + 1
+                    let w = CGFloat(max(row.days, 1)) * width - 2
+                    if row.kind == "more" {
+                        Text(row.title).font(.caption).foregroundStyle(.secondary)
+                            .frame(width: w, height: allDayLine - 2, alignment: .leading)
+                            .offset(x: x, y: CGFloat(row.row) * allDayLine)
+                            .accessibilityLabel(row.spoken)
+                    } else {
+                        EventBar(calendar: calendar, row: row)
+                            .frame(width: w, height: allDayLine - 2)
+                            .offset(x: x, y: CGFloat(row.row) * allDayLine)
+                    }
+                }
+            }
+        }
+        .frame(height: max(lines, 1) * allDayLine)
+    }
+}
+
+/// A bar of an all-day event or of Month, its card shown by a click.
+struct EventBar: View {
+    let calendar: CalendarModel
+    let row: PeriodRow
+    @State private var open = false
+
+    var body: some View {
+        let colour = calendarColour(row.colour)
+        let past = row.states.contains("past")
+        Button { open = true } label: {
+            HStack(spacing: 3) {
+                if row.area == "month", let start = row.startWords {
+                    Circle().fill(colour).frame(width: 6, height: 6)
+                    Text(start).foregroundStyle(.secondary)
+                }
+                Text(row.title).strikethrough(row.states.contains("cancelled")).lineLimit(1)
+                Spacer(minLength: 0)
+                if row.states.contains("waiting") { Image(systemName: "clock") }
+                if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle") }
+            }
+            .font(.caption)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 4)
+                if row.area == "month" && row.startWords != nil {
+                    Color.clear
+                } else if row.states.contains("invitation") {
+                    shape.stroke(colour, lineWidth: 1)
+                } else {
+                    shape.fill(colour.opacity(0.28))
+                }
+                if row.states.contains("sending") {
+                    shape.stroke(colour, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                }
+            }
+            .opacity(past ? 0.55 : 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(row.spoken)
+        .popover(isPresented: $open) { EventCard(row: row) }
+    }
+}
+
+/// The read-only card of an event in the time grid, as an NSPopover from its tile.
+@MainActor
+enum CardPopover {
+    private static var shown: NSPopover?
+
+    static func show(key: String, from view: NSView, at rect: NSRect) {
+        guard let row = CalendarModel.shared.rows.first(where: { $0.key == key }) else { return }
+        shown?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: EventCard(row: row))
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxX)
+        shown = popover
+        CalendarModel.shared.opened = key
+    }
+}
+
+/// The time grid of Day and Week.
+private struct TimeGrid: NSViewRepresentable {
+    let rows: [PeriodRow]
+    let secondary: Bool
+    let hourHeight: CGFloat
+    let open: @MainActor (String, NSView, NSRect) -> Void
+
+    func makeNSView(context: Context) -> TimeGridView {
+        let view = TimeGridView()
+        view.open = open
+        return view
+    }
+
+    func updateNSView(_ view: TimeGridView, context: Context) {
+        view.open = open
+        view.update(rows: rows, secondary: secondary, hourHeight: hourHeight)
+    }
+}
+
+/// Draws the hours, the day's hours untinted, the now line and the tiles where the core placed them, and gives each
+/// tile an accessibility element saying what the core says of it.
+final class TimeGridView: NSView {
+    var open: (@MainActor (String, NSView, NSRect) -> Void)?
+    private var rows: [PeriodRow] = []
+    private var secondary = false
+    private var hourHeight: CGFloat = 48
+    private var tiles: [(row: PeriodRow, rect: NSRect)] = []
+    private var timer: Timer?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    func update(rows: [PeriodRow], secondary: Bool, hourHeight: CGFloat) {
+        self.rows = rows
+        self.secondary = secondary
+        self.hourHeight = hourHeight
+        needsLayout = true
+        needsDisplay = true
+        if timer == nil {
+            // The now line moves with the clock; the core's rows say when an event has ended.
+            timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsDisplay = true }
+            }
+        }
+    }
+
+    private var left: CGFloat { secondary ? gutter * 2 : gutter }
+    private var dayCount: Int { max(rows.filter { $0.kind == "day" }.count, 1) }
+    private var dayWidth: CGFloat { (bounds.width - left) / CGFloat(dayCount) }
+
+    private func y(_ minutes: Int32) -> CGFloat { CGFloat(minutes) / 60 * hourHeight }
+
+    override func layout() {
+        super.layout()
+        tiles = rows.filter { ($0.kind == "event" || $0.kind == "more") && $0.area == "grid" }.map { row in
+            let x = left + CGFloat(row.day) * dayWidth + CGFloat(row.left) / 10_000 * dayWidth
+            let width = CGFloat(row.width) / 10_000 * dayWidth
+            let top = y(row.start)
+            let height = max(y(row.end) - top, 16)
+            return (row, NSRect(x: x + 1, y: top + 1, width: max(width - 2, 4), height: height - 2))
+        }
+        // Later tiles drawn over earlier: the deeper one is on top.
+        tiles.sort { $0.row.depth < $1.row.depth }
+        setAccessibilityChildren(tiles.map { tile in
+            let element = TileElement(key: tile.row.key, grid: self)
+            element.setAccessibilityLabel(tile.row.spoken)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityFrameInParentSpace(tile.rect)
+            element.setAccessibilityParent(self)
+            return element
+        })
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { CalendarModel.shared.head?.spoken }
+
+    fileprivate func press(_ key: String) {
+        guard let tile = tiles.first(where: { $0.row.key == key }), tile.row.kind == "event" else { return }
+        open?(key, self, tile.rect)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let tile = tiles.last(where: { $0.rect.contains(point) }), tile.row.kind == "event" {
+            open?(tile.row.key, self, tile.rect)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let head = rows.first { $0.kind == "head" }
+        let hours = rows.first { $0.kind == "hours" }
+        // Outside the day's hours, tinted.
+        NSColor.quaternaryLabelColor.withAlphaComponent(0.08).setFill()
+        let (dayStarts, dayEnds) = (head?.start ?? 480, head?.end ?? 1080)
+        NSRect(x: left, y: 0, width: bounds.width - left, height: y(dayStarts)).fill()
+        NSRect(x: left, y: y(dayEnds), width: bounds.width - left, height: bounds.height - y(dayEnds)).fill()
+        // The hours, their lines and labels.
+        let label: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]
+        NSColor.separatorColor.setFill()
+        for hour in 1..<24 {
+            let lineY = CGFloat(hour) * hourHeight
+            NSRect(x: left, y: lineY, width: bounds.width - left, height: 0.5).fill()
+            if let words = hours?.labels[safe: hour - 1] {
+                let text = NSAttributedString(string: words, attributes: label)
+                text.draw(at: NSPoint(x: gutter - text.size().width - 6, y: lineY - text.size().height / 2))
+            }
+            if secondary, let words = hours?.secondary[safe: hour - 1] {
+                let text = NSAttributedString(string: words, attributes: label)
+                text.draw(at: NSPoint(x: gutter * 2 - text.size().width - 6, y: lineY - text.size().height / 2))
+            }
+        }
+        for day in 0...dayCount {
+            NSRect(x: left + CGFloat(day) * dayWidth, y: 0, width: 0.5, height: bounds.height).fill()
+        }
+        for tile in tiles { draw(tile.row, in: tile.rect) }
+        // Now, on today's column.
+        if let today = rows.first(where: { $0.kind == "day" && $0.states.contains("today") }) {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: Date())
+            let nowY = y(Int32((parts.hour ?? 0) * 60 + (parts.minute ?? 0)))
+            NSColor.systemRed.setFill()
+            NSRect(x: left + CGFloat(today.day) * dayWidth, y: nowY - 1, width: dayWidth, height: 2).fill()
+            NSBezierPath(ovalIn: NSRect(x: left + CGFloat(today.day) * dayWidth - 4, y: nowY - 4, width: 8, height: 8)).fill()
+        }
+    }
+
+    private func draw(_ row: PeriodRow, in rect: NSRect) {
+        if row.kind == "more" {
+            let text = NSAttributedString(string: row.title, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
+            text.draw(in: rect.insetBy(dx: 3, dy: 2))
+            return
+        }
+        let colour = calendarNSColour(row.colour)
+        let past = row.states.contains("past")
+        let fade: CGFloat = past ? 0.55 : 1
+        let shape = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+        if row.states.contains("invitation") || row.states.contains("declined") {
+            // Hatched, the colour as an outline, until answered.
+            NSColor.windowBackgroundColor.setFill()
+            shape.fill()
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            colour.withAlphaComponent(0.25 * fade).setStroke()
+            let hatch = NSBezierPath()
+            var x = rect.minX - rect.height
+            while x < rect.maxX {
+                hatch.move(to: NSPoint(x: x, y: rect.maxY))
+                hatch.line(to: NSPoint(x: x + rect.height, y: rect.minY))
+                x += 6
+            }
+            hatch.lineWidth = 2
+            hatch.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+            colour.withAlphaComponent(fade).setStroke()
+            shape.lineWidth = 1
+            shape.stroke()
+        } else {
+            NSColor.windowBackgroundColor.setFill()
+            shape.fill()
+            colour.withAlphaComponent(0.28 * fade).setFill()
+            shape.fill()
+            colour.withAlphaComponent(fade).setFill()
+            NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 3, height: rect.height), xRadius: 1.5, yRadius: 1.5).fill()
+        }
+        if row.states.contains("sending") {
+            colour.setStroke()
+            shape.lineWidth = 2
+            shape.setLineDash([4, 3], count: 2, phase: 0)
+            shape.stroke()
+        }
+        // Its title, wrapping, and its time where there is room; one line has the time after the title.
+        let ink = past ? NSColor.secondaryLabelColor : NSColor.labelColor
+        let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        var titleAttributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: ink]
+        if row.states.contains("cancelled") { titleAttributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        let inner = rect.insetBy(dx: 6, dy: 2)
+        let oneLine = rect.height < 30
+        let title = NSMutableAttributedString(string: row.title, attributes: titleAttributes)
+        let timeAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
+        if oneLine {
+            if let start = row.startWords { title.append(NSAttributedString(string: " · \(start)", attributes: timeAttributes)) }
+            title.draw(with: inner, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        } else {
+            let titleHeight = title.boundingRect(with: NSSize(width: inner.width, height: inner.height - 13), options: [.usesLineFragmentOrigin]).height
+            title.draw(with: NSRect(x: inner.minX, y: inner.minY, width: inner.width, height: min(titleHeight, inner.height - 13)),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            if let detail = row.detail {
+                NSAttributedString(string: detail, attributes: timeAttributes)
+                    .draw(with: NSRect(x: inner.minX, y: inner.minY + min(titleHeight, inner.height - 13), width: inner.width, height: 13),
+                          options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            }
+        }
+        // A change waiting to be sent, or refused.
+        let badge = row.states.contains("refused") ? "exclamationmark.triangle" : (row.states.contains("waiting") ? "clock" : nil)
+        if let badge, let image = NSImage(systemSymbolName: badge, accessibilityDescription: nil) {
+            image.draw(in: NSRect(x: rect.maxX - 14, y: rect.minY + 2, width: 11, height: 11))
+        }
+    }
+}
+
+/// One tile, as a screen reader finds it: what the core says of it, and pressing it opens its card.
+@MainActor
+private final class TileElement: NSAccessibilityElement {
+    let key: String
+    weak var grid: TimeGridView?
+
+    init(key: String, grid: TimeGridView) {
+        self.key = key
+        self.grid = grid
+        super.init()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        grid?.press(key)
+        return true
+    }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+// MARK: Month
+
+struct MonthView: View {
+    @Bindable var calendar: CalendarModel
+
+    private var cells: [PeriodRow] { calendar.rows.filter { $0.kind == "day" } }
+    private var weeks: Int { Int((cells.map(\.row).max() ?? 4) + 1) }
+    private var weekNumbers: [PeriodRow] { calendar.rows.filter { $0.kind == "week" } }
+    private var bars: [PeriodRow] { calendar.rows.filter { ($0.kind == "event" || $0.kind == "more") && $0.area == "month" } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if !weekNumbers.isEmpty { Color.clear.frame(width: 28, height: 1) }
+                ForEach(cells.filter { $0.row == 0 }, id: \.key) { cell in
+                    Text(cell.detail ?? "").font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.vertical, 4)
+            Divider()
+            GeometryReader { geometry in
+                MonthBody(calendar: calendar, cells: cells, weekNumbers: weekNumbers, bars: bars, weeks: weeks, size: geometry.size)
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in
+                calendar.monthLines = Self.lines(height: height, weeks: weeks)
+            }
+        }
+    }
+}
+
+/// Month's cells, week numbers and bars, placed in `size`.
+private struct MonthBody: View {
+    let calendar: CalendarModel
+    let cells: [PeriodRow]
+    let weekNumbers: [PeriodRow]
+    let bars: [PeriodRow]
+    let weeks: Int
+    let size: CGSize
+
+    private var numbers: CGFloat { weekNumbers.isEmpty ? 0 : 28 }
+    private var width: CGFloat { (size.width - numbers) / 7 }
+    private var height: CGFloat { size.height / CGFloat(max(weeks, 1)) }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(cells, id: \.key) { cell in
+                MonthCell(calendar: calendar, cell: cell)
+                    .frame(width: width, height: height)
+                    .offset(x: numbers + CGFloat(cell.day) * width, y: CGFloat(cell.row) * height)
+            }
+            ForEach(weekNumbers, id: \.key) { week in
+                Text(week.title).font(.caption2).foregroundStyle(.tertiary)
+                    .frame(width: numbers, height: 18)
+                    .offset(y: CGFloat(week.row) * height + 4)
+                    .accessibilityLabel(week.spoken)
+            }
+            ForEach(bars, id: \.key) { bar in
+                MonthBar(calendar: calendar, bar: bar, frame: place(bar))
+            }
+        }
+    }
+
+    private func place(_ bar: PeriodRow) -> CGRect {
+        let x = numbers + CGFloat(bar.day) * width + 2
+        let y = CGFloat(bar.row) * height + 24 + CGFloat(bar.line) * 19
+        let w = CGFloat(max(bar.days, 1)) * width - 4
+        return CGRect(x: x, y: y, width: w, height: 17)
+    }
+}
+
+/// One of Month's bars, or its "3 more", which shows the day.
+private struct MonthBar: View {
+    let calendar: CalendarModel
+    let bar: PeriodRow
+    let frame: CGRect
+
+    var body: some View {
+        if bar.kind == "more" {
+            Button { if let date = bar.date { calendar.show(day: date, in: .day) } } label: {
+                Text(bar.title).font(.caption).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(width: frame.width, height: frame.height, alignment: .leading)
+            .offset(x: frame.minX + 4, y: frame.minY)
+            .accessibilityLabel(bar.spoken)
+        } else {
+            EventBar(calendar: calendar, row: bar).frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
+        }
+    }
+}
+
+extension MonthView {
+    /// How many lines of bars a week has room for, under its day number.
+    static func lines(height: CGFloat, weeks: Int) -> UInt32 {
+        let week = height / CGFloat(max(weeks, 1))
+        let room = Int((week - 24) / 19) - 1
+        return UInt32(max(1, room))
+    }
+}
+
+private struct MonthCell: View {
+    let calendar: CalendarModel
+    let cell: PeriodRow
+
+    var body: some View {
+        let today = cell.states.contains("today")
+        VStack(alignment: .trailing) {
+            Button { if let date = cell.date { calendar.show(day: date, in: .day) } } label: {
+                Text(cell.title)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(today ? Color.white : (cell.states.contains("other-month") ? Color.secondary : Color.primary))
+                    .padding(.horizontal, 5)
+                    .background { if today { Capsule().fill(Color.red) } }
+            }
+            .buttonStyle(.plain)
+            .help(cell.labels.first ?? "")
+            .accessibilityLabel(cell.spoken)
+            Spacer()
+        }
+        .padding(4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .background(cell.states.contains("other-month") ? Color.secondary.opacity(0.05) : Color.clear)
+        .overlay(Rectangle().stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+    }
+}
+
+// MARK: Year
+
+struct YearView: View {
+    let calendar: CalendarModel
+
+    private var months: [PeriodRow] { calendar.rows.filter { $0.kind == "month" }.sorted { $0.row < $1.row } }
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 4), spacing: 18) {
+                ForEach(months, id: \.key) { month in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button { if let date = month.date { calendar.show(day: date, in: .month) } } label: {
+                            Text(month.title).font(.headline).foregroundStyle(month.states.contains("today") ? Color.red : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
+                            ForEach(Array(month.labels.enumerated()), id: \.offset) { _, label in
+                                Text(label).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            ForEach(month.cells, id: \.date) { cell in
+                                if cell.states.contains("blank") {
+                                    Color.clear.frame(height: 18)
+                                } else {
+                                    Button { calendar.show(day: cell.date, in: .day) } label: {
+                                        Text(cell.number).font(.caption2.monospacedDigit())
+                                            .foregroundStyle(cell.states.contains("today") ? Color.white : Color.primary)
+                                            .frame(maxWidth: .infinity, minHeight: 18)
+                                            .background {
+                                                RoundedRectangle(cornerRadius: 3).fill(cell.states.contains("today") ? Color.red : Color.accentColor.opacity(Double(cell.heat) * 0.18))
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(cell.spoken)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+        }
+    }
+}
+#endif

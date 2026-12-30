@@ -92,6 +92,8 @@ final class ClientModel {
         case .places, .mailbox, .conversation: break
         // The Contacts app's views are opened by its own model, each with a listener of its own (mac/Contacts/).
         case .contactsSidebar, .contacts, .card: break
+        // And the Calendar app's (mac/Calendar/).
+        case .calendarSidebar, .calendarPeriod, .calendarSearch: break
         }
     }
 

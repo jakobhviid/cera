@@ -34,6 +34,10 @@ final class GoToModel {
     /// What the Contacts window shows and has selected, set by that app's model: the core decides from it which of the
     /// window's commands apply (cera_core::remote, Go To over the Contacts window).
     static var contactsFacts: (@MainActor () -> ContactsFacts)?
+    /// What the Calendar window shows, set by that app's model, and its acts Go To names (`show-date`,
+    /// `search-events`).
+    static var calendarFacts: (@MainActor () -> CalendarFacts)?
+    static var calendarAct: (@MainActor (String, String) -> Bool)?
     /// The window and the view that had the focus before the card showed, given it back when it closes.
     private weak var window: NSWindow?
     private weak var responder: NSResponder?
@@ -52,7 +56,12 @@ final class GoToModel {
         if shown { close() } else { open() }
     }
 
-    func open(text: String = "") {
+    /// ⇧⌘T and Go to Date…: Go To in its date mode over the Calendar window.
+    func openDates() {
+        open(text: "", dates: true)
+    }
+
+    func open(text: String = "", dates: Bool = false) {
         guard let client = ClientModel.shared.client else { return }
         if card == nil { card = client.goTo(listener: GoToReceiver()) }
         ClientModel.shared.present()
@@ -68,6 +77,8 @@ final class GoToModel {
         focusSerial += 1
         if here == "contacts", let facts = Self.contactsFacts?() {
             card?.openContacts(text: text, facts: facts)
+        } else if here == "calendar", let facts = Self.calendarFacts?() {
+            card?.openCalendar(text: text, facts: facts, dates: dates)
         } else {
             card?.open(here: here, text: text)
         }
@@ -179,7 +190,8 @@ final class GoToModel {
         }
     }
 
-    /// The acts Go To's rows name (cera_core::remote, Go To): `copy`, `open-link`, `settings`.
+    /// The acts Go To's rows name (cera_core::remote, Go To): `copy`, `open-link`, `command`, `settings`, and the
+    /// Calendar window's `show-date` and `search-events`.
     private func perform(_ act: String, _ value: String) {
         switch act {
         case "copy":
@@ -191,6 +203,10 @@ final class GoToModel {
             // One of the window's own commands, as its menu does it.
             if ClientModel.shared.windowCommand?(value) != true {
                 ClientModel.shared.note("Go To: a command this window does not do: \(value)")
+            }
+        case "show-date", "search-events":
+            if Self.calendarAct?(act, value) != true {
+                ClientModel.shared.note("Go To: an act this window does not do: \(act)")
             }
         case "settings":
             ClientModel.shared.note("Go To: settings \(value)")

@@ -3134,6 +3134,34 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   nothing written or never saved goes at once; Close keeps the draft and says "Draft saved" with Open. A connection's
   end closes its sessions as their windows would. Budget: a minute of typing, a send, its undo and a schedule
   (`a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget`). Flatpak: no change.
+- **The Calendar app** (10D; wire protocol 15; `remote::calendar`, `cera_core::calendar_window`, `cera_wire::calendar`).
+  Three views. `View::CalendarSidebar`: the calendars under their headings (`calendar_window::sidebar_rows`), each with
+  its colour, whether it is shown, its mark (`calendar_mark`, the words GNOME's sidebar says), its spoken line and its
+  menu (`calendar_menu`, each item marked served or not, `MAC_CALENDAR_ACTS`). `View::CalendarPeriod { view, date,
+  mini, hour, rows }`: the period holding `date` laid out as GNOME lays it out (`cera_calendar::view`: `lay_out_days`,
+  `lay_out_weeks`, `layout::stack`, `year_months`, `mini_month`), as rows the app draws and never orders: the head (the
+  title, the steps' days, today shown or not, the day's hours, the hours the grid shows from `calendar_zoom::snap`),
+  the window's own words (`control_words`), a note, the days, the events by area (grid with their column and depth,
+  all-day, month bars on their line, each with its words, spoken line and states), "N more", the hours' labels with a
+  secondary zone's, the mini month (`mini`, its days' marks) and Year's months. `hour` is the grid's hour in points, for
+  the shortest tile (`calendar_zoom::least_minutes`); `rows` is how many lines of bars Month's weeks have room for. The
+  period's days are one reading for every view of them (rule 5), the same reading GNOME's window makes
+  (`OpenAccount::period_read` over the calendars shown, a step settled by `Steps::settle`), read again when the store
+  rings (`ring_wait`, GNOME's 400 ms quiet, 1500 ms at most) and each minute for the now line. A reading stays three
+  seconds after its last view closes (`LINGER`), so the app opening the next period before closing the one before, or
+  a quick step back, finds the days read; while no view wants it, it reads the store only (`while_wanted`) and reads
+  again when one comes back. `View::CalendarSearch { find }` searches what the store holds (`loaded_occurrences`,
+  `cera_calendar::search`), never Proton, in GNOME's words (`SEARCH_*`, `search_scope`), at most 200 finds. Go To over
+  the window is `GoTo::OpenCalendar { text, facts, dates }`: the app sends what it shows (`CalendarFacts`: view, date,
+  sidebar, whether a date is written day first) and the core lists the calendars' Show, Hide and Show Only rows, the
+  commands its menus serve (`mac_menus::CALENDAR_IN_THE_MENUS`, filtered by `calendar_go_to_serves`), a date typed
+  (`calendar_commands::date_row`, Go to Date… opening the date mode, `dates`) and Search Events for the words typed;
+  Enter on a calendar row is done by the core, a date or a search is an act the window does (`show-date`,
+  `search-events`). The calendars' checks are the commands `calendar-show`, `calendar-hide`, `calendar-only`,
+  `show-all-calendars` and `show-account-only`, through `calendar::shown` as GNOME's checks. Opening the window asks
+  what GNOME's opening asks, its steps only for days not read, its checks and search nothing
+  (`the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`).
+  Flatpak: no change.
 - **Undo** is the command `undo`: a message on its way or a draft just discarded taken back first (the composer's
   flights, above), else the last mark the core did put back (`triage::Undo::Marks`), or the last move taken back to
   where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo" otherwise; ten
