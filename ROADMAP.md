@@ -268,10 +268,13 @@ Each package is gated and merged alone; a beta after each wave.
 - **Wave 4**: merged (Viewer V5, files and the rest; the message viewer's review is done).
 - **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
   `docs/design/events-overhaul.md` with `docs/design/events-overhaul-review.md`, whose "Changes to the package plan"
-  rules. In order: *E1* (Sonnet, building); *E2* the event line and the read-first popover, the visual style
-  (Opus); then *E3* the new-event card, with "on Meet" (Opus) and *E5* drag gaps and the event tiles (Sonnet) side
-  by side; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
+  rules. In order: *E1* (Sonnet, building); *E2* merged; *E3* the new-event card, with "on Meet" (Opus,
+  building) and *E5* the event tiles and an end past midnight (Sonnet, building) side by side, then E5's placeholder
+  drag and resize once E3 is in; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
   and the scope at the top (Opus); *E6* invitees' busy times last, after Cera reads the plan's features (Opus).
+  Found with E2, for E4a: the read-first card closes when the repeat or invitees confirmation opens (it should stay
+  open behind the dialog); the bottom sheet under 600sp was not seen on the VM; GTK tests cannot show a popover under
+  broadway, so the card's tests build it in a window.
 ## For the maintainer to check live, with the beta
 
 The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
