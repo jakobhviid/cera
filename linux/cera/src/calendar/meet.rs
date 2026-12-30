@@ -245,6 +245,10 @@ pub fn turn_off_automatic(window: &CalendarWindow, open: Arc<OpenAccount>) {
 /// with no link the person cannot add one to.
 pub fn card_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option<Line> {
     let occurrence = &item.occurrence;
+    // A cancelled event has no meeting: its link goes nowhere, and the card does not offer it.
+    if occurrence.cancelled {
+        return None;
+    }
     let icon = Icon::Named("camera-video-symbolic", "Meeting");
     match &occurrence.link {
         Some(link) => {

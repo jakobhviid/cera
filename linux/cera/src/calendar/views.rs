@@ -449,8 +449,9 @@ fn one_line_markup(title: &str, time: &str, before: bool, how: cera_core::prefer
     if before { format!("{} {title}", light(time.to_string())) } else { format!("{title} {}", light(format!("\u{b7} {time}"))) }
 }
 
+/// An invitation still waiting for the person's answer: a cancelled one waits for none (it says it is cancelled).
 fn unanswered(item: &Item) -> bool {
-    item.occurrence.invited.is_some_and(|invited| invited.answer.is_none())
+    !item.occurrence.cancelled && item.occurrence.invited.is_some_and(|invited| invited.answer.is_none())
 }
 
 /// An event's button: its title, and its time unless `compact` puts the time before the title on one line.
@@ -1272,6 +1273,9 @@ pub fn event_row(item: &Item, zone: &TimeZone, calendar: bool) -> adw::ActionRow
     if unanswered(item) {
         subtitle = format!("{subtitle} · Invitation, not answered");
     }
+    if item.occurrence.cancelled {
+        subtitle = format!("{subtitle} · Cancelled");
+    }
     if calendar {
         subtitle = format!("{subtitle} · {}", item.calendar.name);
     }
@@ -1534,6 +1538,23 @@ mod tests {
             name_event(&button, &item, &zone);
             accessible_text(&button, Label, &said).expect("the event's name");
             assert_eq!(button.tooltip_text().as_deref(), Some(said.as_str()));
+        });
+    }
+
+    /// A cancelled invitation is not "not answered": its row and its name say it was cancelled (B's D8).
+    #[test]
+    fn a_cancelled_invitation_is_not_waiting_for_an_answer() {
+        crate::gtk_test::run("a_cancelled_invitation_is_not_waiting_for_an_answer", || {
+            let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+            let start = jiff::civil::date(2026, 12, 28).at(14, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let end = jiff::civil::date(2026, 12, 28).at(15, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+            let mut item = invitation(start, end);
+            assert!(event_row(&item, &zone, false).subtitle().unwrap_or_default().contains("Invitation, not answered"));
+            item.occurrence.cancelled = true;
+            let subtitle = event_row(&item, &zone, false).subtitle().unwrap_or_default().to_string();
+            assert!(subtitle.ends_with("Cancelled") && !subtitle.contains("not answered"), "{subtitle}");
+            let said = spoken(&item, &zone);
+            assert!(said.ends_with("cancelled") && !said.contains("not answered"), "{said}");
         });
     }
 }

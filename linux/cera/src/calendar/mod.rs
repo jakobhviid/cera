@@ -1935,6 +1935,11 @@ impl CalendarWindow {
 
     /// The occurrence `key` (`Item::key`) is selected: the event's commands act on it.
     pub fn select(&self, key: Option<String>) {
+        // An event selected is the one thing chosen: an empty time chosen before is let go, so its outline is not left
+        // drawn over events, and the focus coming back to the grid goes to the event, not to that time.
+        if key.is_some() && self.inner().slot.get().is_some() {
+            self.set_slot(None);
+        }
         self.inner().selected.replace(key);
     }
 

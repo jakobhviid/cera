@@ -27,6 +27,10 @@ use crate::tasks;
 
 type Changed = Rc<RefCell<Option<Rc<dyn Fn(&Times)>>>>;
 
+/// What Repeat says of one occurrence of a series changed on its own: it has no rule of its own, and "Does Not Repeat"
+/// would say the series ended.
+const PART_OF_A_SERIES: &str = "Part of a Repeating Event";
+
 /// How the form is opened: for an event being made or one that is there, at the attendees or the title; `cancelled` is
 /// called where a form for an event being made is left unsaved (Cancel, Escape), to put the person back where they
 /// were with what they typed.
@@ -737,6 +741,9 @@ fn build(
         },
     }));
     let first_rule = chosen_rule.borrow().clone();
+    // One of a series' occurrences changed on its own has no rule of its own: it is not "Does Not Repeat", it is part of
+    // a series, and its Repeat is the series', which this form does not change.
+    let alone = !making && item.occurrence.changed_occurrence && matches!(&*chosen_rule.borrow(), Chosen::Never);
     let repeat = adw::ComboRow::builder().title("Repeat").build();
     repeat.set_list_factory(Some(&whole_words()));
     let edit_custom = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Edit Custom Repeat…").build();
@@ -747,10 +754,11 @@ fn build(
     let show_repeat = {
         let (repeat, chosen, offered, quiet, editor, edit_custom) =
             (repeat.clone(), Rc::clone(&chosen_rule), Rc::clone(&offered), Rc::clone(&quiet_repeat), editor.clone(), edit_custom.clone());
+        let alone = alone && matches!(&*chosen.borrow(), Chosen::Never);
         Rc::new(move || {
             let start = start_day(&editor.when());
             let presets = Preset::offered(start);
-            let mut words = vec![DOES_NOT_REPEAT.to_owned()];
+            let mut words = vec![if alone { PART_OF_A_SERIES } else { DOES_NOT_REPEAT }.to_owned()];
             words.extend(presets.iter().map(|preset| preset.title(start)));
             words.push("Custom…".to_owned());
             let custom_at = words.len() - 1;
@@ -774,6 +782,7 @@ fn build(
         })
     };
     show_repeat();
+    repeat.set_sensitive(!alone);
     let open_custom = {
         let (chosen, editor, show) = (Rc::clone(&chosen_rule), editor.clone(), Rc::clone(&show_repeat));
         let repeat = repeat.clone();

@@ -692,10 +692,37 @@ impl Card {
     }
 }
 
+/// What holds the card: a popover beside the placeholder, or under 600sp a bottom sheet (as the event's card is).
+#[derive(Clone)]
+enum Holder {
+    Popover(glib::WeakRef<gtk::Popover>),
+    Sheet(glib::WeakRef<adw::Dialog>),
+}
+
+impl Holder {
+    /// Closes the card.
+    fn close(&self) {
+        match self {
+            Holder::Popover(popover) => {
+                if let Some(popover) = popover.upgrade() {
+                    popover.popdown();
+                }
+            }
+            Holder::Sheet(sheet) => {
+                if let Some(sheet) = sheet.upgrade() {
+                    sheet.close();
+                }
+            }
+        }
+    }
+}
+
 /// Points the card at the placeholder's place, `start` to `end` of `area`. The card is the grid host's, not the
-/// placeholder's: a popover whose parent is in the ghost layer (which takes no input) closed as it grew on the VM.
-fn point(window: &CalendarWindow, popover: Option<&glib::WeakRef<gtk::Popover>>, area: AreaKind, start: i64, end: i64) {
-    let Some(popover) = popover.and_then(glib::WeakRef::upgrade) else { return };
+/// placeholder's: a popover whose parent is in the ghost layer (which takes no input) closed as it grew on the VM. A
+/// bottom sheet points at nothing.
+fn point(window: &CalendarWindow, holder: Option<&Holder>, area: AreaKind, start: i64, end: i64) {
+    let Some(Holder::Popover(popover)) = holder else { return };
+    let Some(popover) = popover.upgrade() else { return };
     let host: gtk::Widget = window.host().clone().upcast();
     if let Some(rect) = window.shown_view().as_ref().and_then(|view| view.rect(&host, area, start, end)) {
         #[allow(clippy::cast_possible_truncation, reason = "pixels")]
@@ -720,7 +747,7 @@ struct Ghost {
     asked: Cell<u64>,
     animation: RefCell<Option<adw::TimedAnimation>>,
     /// The card, which points at it.
-    popover: RefCell<Option<glib::WeakRef<gtk::Popover>>>,
+    popover: RefCell<Option<Holder>>,
 }
 
 impl Ghost {
@@ -837,7 +864,7 @@ impl Ghost {
 
 thread_local! {
     /// The card shown, if any: one at a time.
-    static OPEN: RefCell<Option<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<Holder>> = const { RefCell::new(None) };
 }
 
 /// Shows `draft`, a new event in `user_id`'s account, in the grid with its card open on the title, `text` typed in it.
@@ -852,13 +879,20 @@ fn overlaps(window: &CalendarWindow, when: &Times) -> Option<String> {
     if !window.period().contains(first_day(when, &zone)) {
         return None;
     }
-    let own: Vec<(String, Times)> = window
+    let held: Vec<sentence::Held> = window
         .items_snapshot()
         .into_iter()
         .filter(|item| !item.occurrence.cancelled && !item.occurrence.invited.as_ref().is_some_and(|invited| invited.answer == Some(cera_core::invitations::Answer::No)))
-        .map(|item| (title_of(&item), item.occurrence.occurrence.when.clone()))
+        .map(|item| sentence::Held {
+            account: item.user_id.clone(),
+            title: title_of(&item),
+            when: item.occurrence.occurrence.when.clone(),
+            with_people: item.occurrence.invited.is_some() || !item.occurrence.attendees.is_empty(),
+        })
         .collect();
-    let others: Vec<(&str, &Times)> = own.iter().map(|(title, when)| (title.as_str(), when)).collect();
+    // An event the person keeps in two of their accounts is one event.
+    let own = sentence::without_own_copies(held);
+    let others: Vec<(&str, &Times)> = own.iter().map(|event| (event.title.as_str(), &event.when)).collect();
     sentence::overlaps(when, &others, &zone, &clock)
 }
 
@@ -879,19 +913,19 @@ fn away(window: &CalendarWindow, when: &Times) -> Option<&'static str> {
 /// Shows the card over `first` (the time and calendar it opened on) saying `start`.
 fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Start) {
     // One at a time: another is settled first, as its card closing does.
-    if let Some(popover) = OPEN.with(|open| open.borrow_mut().take()).and_then(|popover| popover.upgrade()) {
-        popover.popdown();
+    if let Some(holder) = OPEN.with(|open| open.borrow_mut().take()) {
+        holder.close();
     }
     let calendars = writable(window, &user_id);
     let colour_of = |id: &str| calendars.iter().find(|(this, _, _)| this == id).map_or_else(|| "#273EB2".to_owned(), |(_, _, colour)| colour.clone());
     let ghost = Ghost::new(window, colour_of(&start.calendar));
-    let popover_of = Rc::new(RefCell::new(None::<glib::WeakRef<gtk::Popover>>));
+    let popover_of = Rc::new(RefCell::new(None::<Holder>));
     let (returned, handed, escaped) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
     let close = {
         let popover_of = Rc::clone(&popover_of);
         Rc::new(move || {
-            if let Some(popover) = popover_of.borrow().as_ref().and_then(glib::WeakRef::upgrade) {
-                popover.popdown();
+            if let Some(holder) = popover_of.borrow().as_ref() {
+                holder.close();
             }
         })
     };
@@ -963,14 +997,29 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     }
     quick::load_contacts(window);
 
-    let popover = gtk::Popover::builder().child(card.widget()).position(gtk::PositionType::Right).css_classes(["cera-card"]).build();
-    popover.set_parent(window.host());
-    ghost.popover.replace(Some(popover.downgrade()));
+    // Under 600sp the card is a bottom sheet, as the event's card is: a popover there would open outside the window.
+    let sheet = super::popover::narrow(window).then(|| adw::Dialog::builder().child(&super::popover::sheet_content(card.widget())).title("New Event").presentation_mode(adw::DialogPresentationMode::BottomSheet).build());
+    let popover = sheet.is_none().then(|| {
+        let popover = gtk::Popover::builder().child(card.widget()).position(gtk::PositionType::Right).css_classes(["cera-card"]).build();
+        popover.set_parent(window.host());
+        popover
+    });
+    let holder = match (&sheet, &popover) {
+        (Some(sheet), _) => Holder::Sheet(sheet.downgrade()),
+        (None, Some(popover)) => Holder::Popover(popover.downgrade()),
+        (None, None) => unreachable!("a sheet or a popover"),
+    };
+    let holder_widget: gtk::Widget = match (&sheet, &popover) {
+        (Some(sheet), _) => sheet.clone().upcast(),
+        (None, Some(popover)) => popover.clone().upcast(),
+        (None, None) => unreachable!("a sheet or a popover"),
+    };
+    ghost.popover.replace(Some(holder.clone()));
     if let Some((area, start, end)) = ghost.at.get() {
-        point(window, Some(&popover.downgrade()), area, start, end);
+        point(window, Some(&holder), area, start, end);
     }
-    popover_of.replace(Some(popover.downgrade()));
-    OPEN.with(|open| open.replace(Some(popover.downgrade())));
+    popover_of.replace(Some(holder.clone()));
+    OPEN.with(|open| open.replace(Some(holder)));
     // Escape with no field open closes the card: nothing is added, and nothing is said.
     let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
     {
@@ -982,7 +1031,7 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             glib::Propagation::Proceed
         });
     }
-    popover.add_controller(keys);
+    holder_widget.add_controller(keys);
     window.set_editing(true);
     {
         let close = Rc::clone(&close);
@@ -990,14 +1039,15 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     }
     {
         let (window, card) = (window.clone(), card.clone());
-        popover.connect_closed(move |popover| {
+        let closed = move |popover: Option<gtk::Popover>| {
             card.close_editors();
             quick::on_contacts(None);
             window.set_editing(false);
             ghost.remove();
             card_of.replace(None);
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
+            if let Some(popover) = popover {
+                glib::idle_add_local_once(move || popover.unparent());
+            }
             if handed.get() {
                 return;
             }
@@ -1030,9 +1080,22 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
                 }
                 _ => {}
             }
-        });
+        };
+        match (&sheet, &popover) {
+            (Some(sheet), _) => {
+                sheet.connect_closed(move |_| closed(None));
+            }
+            (None, Some(popover)) => {
+                popover.connect_closed(move |popover| closed(Some(popover.clone())));
+            }
+            (None, None) => {}
+        }
     }
-    popover.popup();
+    match (&sheet, &popover) {
+        (Some(sheet), _) => sheet.present(Some(window.window())),
+        (None, Some(popover)) => popover.popup(),
+        (None, None) => {}
+    }
     card.focus_title();
 }
 
@@ -1060,7 +1123,7 @@ mod tests {
     use cera_calendar::recurrence::When as Times;
     use cera_core::calendar::{Draft, When};
 
-    use super::{Card, Hooks, Start};
+    use super::{CalendarWindow, Card, Hooks, Start};
 
     fn zone() -> jiff::tz::TimeZone {
         jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone")
@@ -1207,6 +1270,32 @@ mod tests {
             card.title().set_text("Lunch with Jane at 15");
             let Times::Timed { start, .. } = card.state().when() else { panic!("timed") };
             assert_eq!(start.time(), jiff::civil::time(15, 0, 0, 0), "the sentence says another");
+        });
+    }
+
+    /// Under 600sp the new event's card is a bottom sheet in the window, not a popover pointing off it (A's defect 2,
+    /// B's D12); wider, it is the popover beside the placeholder.
+    #[test]
+    fn the_new_events_card_is_a_sheet_under_600sp() {
+        crate::gtk_test::run("the_new_events_card_is_a_sheet_under_600sp", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            for (width, sheet) in [(420, true), (1000, false)] {
+                let app = adw::Application::builder().application_id(format!("dk.hviid.cera.test.calendar.newcard.sheet{width}")).build();
+                let _ = app.register(gtk::gio::Cancellable::NONE);
+                let window = CalendarWindow::new(&app);
+                window.window().set_default_size(width, 700);
+                window.present();
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+                while std::time::Instant::now() < until {
+                    gtk::glib::MainContext::default().iteration(false);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                super::open(&window, "u".to_owned(), Draft::new("a", When::from(hour())), "");
+                let holder = super::OPEN.with(|open| open.borrow().clone()).expect("a card is open");
+                assert_eq!(matches!(holder, super::Holder::Sheet(_)), sheet, "at {width} px");
+                holder.close();
+                window.window().close();
+            }
         });
     }
 }

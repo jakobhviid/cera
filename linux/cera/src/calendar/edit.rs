@@ -154,6 +154,11 @@ pub fn ask(window: &CalendarWindow, question: Option<Question>, then: impl FnOnc
     dialog.present(Some(window.window()));
 }
 
+thread_local! {
+    /// The toast offering Undo for the change last made: Ctrl+Z (or its button) takes it away, as what it offered is done.
+    static UNDO_TOAST: RefCell<Option<adw::Toast>> = const { RefCell::new(None) };
+}
+
 /// Runs `change` for `open`'s account; once made, keeps its Undo (named `what`) and says `said` in a toast with Undo.
 /// The window's watch reads the change (it is written to the store before Proton answers, and again with Proton's
 /// answer), so it reads nothing more itself; Proton refusing it says why and reads again. The next change waiting
@@ -184,7 +189,11 @@ where
                             toast.connect_button_clicked(move |_| window.go_to_date(day));
                             toast
                         }
-                        None => adw::Toast::builder().title(&said).button_label("Undo").action_name("win.undo").build(),
+                        None => {
+                            let toast = adw::Toast::builder().title(&said).button_label("Undo").action_name("win.undo").build();
+                            UNDO_TOAST.with(|last| last.replace(Some(toast.clone())));
+                            toast
+                        }
                     };
                     window.add_toast(toast);
                 }
@@ -524,7 +533,26 @@ fn shown(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &Eve
     let zone = window.zone_of();
     let when: Times = fields.when.clone().into();
     let key = format!("{user_id}/{calendar_id}/{}/{}", done.event_id, event_of(&when, &zone).start);
-    window.select(Some(key));
+    window.select(Some(key.clone()));
+    focus_made(window, &key);
+}
+
+/// The focus on an event just made, once the grid is drawn with it, unless the person has put it somewhere of their own:
+/// it is left on a day's header (where closing the card and drawing the grid again drop it) or nowhere, never there.
+fn focus_made(window: &CalendarWindow, key: &str) {
+    let (window, key, tries) = (window.clone(), key.to_owned(), Rc::new(Cell::new(0)));
+    glib::timeout_add_local(Duration::from_millis(60), move || {
+        tries.set(tries.get() + 1);
+        let lost = gtk::prelude::GtkWindowExt::focus(window.window()).is_none_or(|focus| focus.has_css_class("cera-day-head") || focus == *window.host().upcast_ref::<gtk::Widget>());
+        if !lost {
+            return glib::ControlFlow::Break;
+        }
+        if let Some(button) = window.inner_button(&key) {
+            button.grab_focus();
+            return glib::ControlFlow::Break;
+        }
+        if tries.get() >= 8 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+    });
 }
 
 /// Whether saving gives the event a Proton Meet link Proton's setting asks for (DESIGN.md, "Making and changing
@@ -609,7 +637,9 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
 pub fn chosen_time(window: &CalendarWindow) -> Option<cera_calendar::quick::Chosen> {
     use cera_calendar::quick::Chosen;
     let zone = window.zone_of();
-    if let Some((start, end)) = window.slot().get() {
+    // A time chosen in another period (another week, once the view moved on) is no longer the one in sight.
+    let in_sight = window.slot().get().filter(|(start, _)| window.period().contains(editing::civil(*start).date()));
+    if let Some((start, end)) = in_sight {
         if window.period().view == View::Month {
             return Some(Chosen::Day(editing::civil(start).date()));
         }
@@ -855,6 +885,9 @@ fn undo_last(window: &CalendarWindow) {
             return;
         }
         let Undoable { account, what, undo } = last;
+        if let Some(toast) = UNDO_TOAST.with(|last| last.borrow_mut().take()) {
+            toast.dismiss();
+        }
         let window = this.clone();
         tasks::run(async move { account.undo(&undo).await }, move |done| {
             // Undone, the store rings and the window reads it; refused, it reads again.
@@ -1292,6 +1325,33 @@ mod arrow_tests {
             // Other keys, and Shift or Ctrl with the arrows, are not the event's.
             assert_eq!(event_key(&window, &item, gdk::Key::Return, none), glib::Propagation::Proceed);
             assert_eq!(event_key(&window, &item, gdk::Key::Down, gdk::ModifierType::SHIFT_MASK), glib::Propagation::Proceed);
+            window.window().destroy();
+        });
+    }
+
+    /// An empty time chosen is let go once an event is selected, and one chosen in another period is not the time a new
+    /// event begins at (A's defect 3, B's D7 and D16).
+    #[test]
+    fn a_time_chosen_does_not_outlive_the_selection_or_the_period() {
+        crate::gtk_test::run("a_time_chosen_does_not_outlive_the_selection_or_the_period", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.stale.slot").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = CalendarWindow::new(&app);
+            window.present();
+            spin();
+            window.show_day(window.period().first);
+            let day = window.period().first;
+            let tenth = start_of(day) + 10 * 60;
+            window.set_slot(Some((tenth - 30, tenth)));
+            window.select(None);
+            assert!(window.slot().get().is_some(), "no event selected: the time stays");
+            window.select(Some("u/c/e/start".to_owned()));
+            assert_eq!(window.slot().get(), None, "an event selected, the time chosen is let go (and its outline with it)");
+            // A time of another week, left in the window, begins nothing: the card starts as with none chosen.
+            window.set_slot(Some((tenth + 21 * 24 * 60, tenth + 21 * 24 * 60 + 30)));
+            let chosen = chosen_time(&window);
+            assert!(!matches!(&chosen, Some(cera_calendar::quick::Chosen::Slot { start, .. }) if start.date() != day), "not the other week's time: {chosen:?}");
             window.window().destroy();
         });
     }

@@ -166,10 +166,12 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
     if let Some(words) = state_words(invitation.state) {
         inner.append(&gtk::Label::builder().label(words).xalign(0.0).wrap(true).css_classes(["caption"]).build());
     }
-    let buttons = gtk::Box::builder().spacing(8).margin_top(6).build();
+    // The answers, then the buttons beside them where there is room and under them where there is not: three answers
+    // and Show in Calendar in a row cut each one to "A…" in a Mail window of 1100 pixels.
+    let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(6).margin_top(6).build();
     if answerable && invitation.you.is_some() {
         let given = invitation.your_answer();
-        buttons.append(&gtk::Label::builder().label(answer_words(given)).css_classes(["dimmed"]).build());
+        inner.append(&dim(answer_words(given)));
         let group = adw::ToggleGroup::new();
         group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Your answer")]);
         for (answer, words) in ANSWERS {
@@ -217,7 +219,7 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
         buttons.append(&group);
     }
     let show = invitation.calendar_event().map(|(calendar_id, event_id)| {
-        let show = gtk::Button::builder().label("Show in Calendar").halign(gtk::Align::End).hexpand(true).build();
+        let show = gtk::Button::builder().label("Show in Calendar").build();
         let user_id = account.user_id.clone();
         let when = invitation.when.clone();
         show.connect_clicked(move |_| show_in_calendar(&user_id, &calendar_id, &event_id, &when));

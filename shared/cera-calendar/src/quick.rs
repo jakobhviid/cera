@@ -2138,6 +2138,30 @@ impl Reading {
     }
 }
 
+/// An event of the person's, in one of their accounts, as `overlaps` counts them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub account: String,
+    pub title: String,
+    pub when: When,
+    /// Other people are on it (it was sent to some, or sent to the person).
+    pub with_people: bool,
+}
+
+/// `held` with each event the person keeps in two of their accounts counted once: organised in one and invited to in
+/// the other, it is the same title at the same time in two accounts with people on it, and a new event overlapping it
+/// overlaps one event, not "it and 1 more".
+pub fn without_own_copies(held: Vec<Held>) -> Vec<Held> {
+    let mut kept: Vec<Held> = Vec::with_capacity(held.len());
+    for event in held {
+        let copy = kept.iter().any(|first| first.account != event.account && first.title == event.title && first.when == event.when && (first.with_people || event.with_people));
+        if !copy {
+            kept.push(event);
+        }
+    }
+    kept
+}
+
 /// What a new event over `when` overlaps among `others` (each a title and its times), in the card's words:
 /// "Overlaps “Standup” 09:30 to 10:15", "… and 2 more"; none where nothing does, or `when` is all day. Others all day
 /// are no overlap. The times are said in `zone`, with `clock` as the desktop writes them.

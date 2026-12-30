@@ -1335,3 +1335,24 @@ fn a_new_event_says_what_of_the_persons_own_it_overlaps() {
     assert_eq!(overlaps(&new, &[("Lunch", &lunch), ("Standup", &standup), ("Before", &before), ("Holiday", &day)], &zone(), &clock).as_deref(), Some("Overlaps “Standup” 09:30 to 10:15 and 1 more"), "the first by its start; one ending as it starts and one all day are none");
     assert_eq!(overlaps(&day, &[("Standup", &standup)], &zone(), &clock), None, "an all-day event overlaps nothing");
 }
+
+#[test]
+fn an_event_held_in_two_accounts_overlaps_once() {
+    let at = |hour: i8| When::Timed {
+        start: date(2026, 12, 31).at(hour, 0, 0, 0).to_zoned(zone()).expect("a time"),
+        end: date(2026, 12, 31).at(hour + 1, 0, 0, 0).to_zoned(zone()).expect("a time"),
+    };
+    let held = |account: &str, title: &str, hour: i8, with_people: bool| Held { account: account.to_owned(), title: title.to_owned(), when: at(hour), with_people };
+    // Organised in one account, invited to in the other: one event.
+    let both = without_own_copies(vec![held("a", "Planning", 9, true), held("b", "Planning", 9, true), held("a", "Lunch", 12, false)]);
+    assert_eq!(both.iter().map(|event| event.title.as_str()).collect::<Vec<_>>(), ["Planning", "Lunch"]);
+    // The same title and time, two accounts, no one else on either: two events the person made.
+    assert_eq!(without_own_copies(vec![held("a", "Gym", 9, false), held("b", "Gym", 9, false)]).len(), 2);
+    // Two of the same account, or other times: kept.
+    assert_eq!(without_own_copies(vec![held("a", "Gym", 9, true), held("a", "Gym", 9, true), held("b", "Gym", 10, true)]).len(), 3);
+    // What the card says of a new event over it.
+    let others: Vec<Held> = both;
+    let pairs: Vec<(&str, &When)> = others.iter().map(|event| (event.title.as_str(), &event.when)).collect();
+    let said = overlaps(&at(9), &pairs, &zone(), &|time: Time| time.strftime("%H:%M").to_string());
+    assert_eq!(said.as_deref(), Some("Overlaps “Planning” 09:00 to 10:00"));
+}

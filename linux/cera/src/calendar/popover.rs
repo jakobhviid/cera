@@ -204,11 +204,19 @@ pub fn show_unasked(window: &CalendarWindow, item: &Item, at: &gtk::Widget) {
     popover.connect_closed(move |_| root.remove_controller(&outside));
 }
 
+/// `card` as a bottom sheet's content: in a scrolled window that grows to the card's height and no further than the
+/// sheet has, so a short window (or text zoomed) scrolls the card instead of cutting it at the foot.
+pub(super) fn sheet_content(card: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder().child(card).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).build()
+}
+
 /// The window is narrower than a popover would fit in: the card is a bottom sheet.
-fn narrow(window: &CalendarWindow) -> bool {
+pub(super) fn narrow(window: &CalendarWindow) -> bool {
     let root = window.window();
     // sp follow the text's scale, as libadwaita's breakpoints read them.
-    let scale = f64::from(root.settings().gtk_xft_dpi().max(1)) / (96.0 * 1024.0);
+    // (A display that gives no resolution, as a test's does, is the usual 96.)
+    let dpi = root.settings().gtk_xft_dpi();
+    let scale = if dpi > 0 { f64::from(dpi) / (96.0 * 1024.0) } else { 1.0 };
     let width = f64::from(root.width());
     width > 0.0 && width / scale.max(0.1) < SHEET_BELOW
 }
@@ -239,7 +247,7 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
         }
     };
     if narrow(window) {
-        let sheet = adw::Dialog::builder().child(&card.content).title(title_of(item)).presentation_mode(adw::DialogPresentationMode::BottomSheet).build();
+        let sheet = adw::Dialog::builder().child(&sheet_content(&card.content)).title(title_of(item)).presentation_mode(adw::DialogPresentationMode::BottomSheet).build();
         {
             let sheet = sheet.downgrade();
             window.editing_for(&item.user_id, move || {
@@ -637,7 +645,12 @@ fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option
     }
     let names: Vec<String> = occurrence.attendees.iter().map(|attendee| shown_name(&item.user_id, &attendee.person)).collect();
     let count = |answer| occurrence.attendees.iter().filter(|attendee| attendee.answer == answer).count();
-    let answers = cera_calendar::card::answers_counted(count(Some(Answer::Yes)), count(Some(Answer::Maybe)), count(Some(Answer::No)), count(None));
+    // A cancelled event is no one's to answer: its people are named, their answers (the ones last given) are not counted.
+    let answers = if occurrence.cancelled {
+        String::new()
+    } else {
+        cera_calendar::card::answers_counted(count(Some(Answer::Yes)), count(Some(Answer::Maybe)), count(Some(Answer::No)), count(None))
+    };
     let by = occurrence.organizer.as_ref().filter(|_| !organizing).map(|organizer| format!("Organised by {}", shown_name(&item.user_id, organizer)));
     let primary = if names.is_empty() { by.clone().unwrap_or_default() } else { cera_core::calendar::invitees_summary(&names) };
     let secondary = [by.filter(|_| !names.is_empty()), Some(answers).filter(|answers| !answers.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
@@ -1034,6 +1047,43 @@ mod tests {
             assert!(words.iter().any(|words| words.starts_with("Organised by Jane Doe")), "the organiser: {words:?}");
             shown.destroy();
             window.window().close();
+        });
+    }
+
+    /// A cancelled copy (D8, A12): no meeting line, no answers counted, and the card says it was cancelled.
+    #[test]
+    fn a_cancelled_copy_has_no_meeting_and_no_answers_counted() {
+        crate::gtk_test::run("a_cancelled_copy_has_no_meeting_and_no_answers_counted", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("cancelled");
+            let mut item = meeting(true);
+            item.occurrence.cancelled = true;
+            let (shown, card) = open_card(&window, &item);
+            let words: Vec<String> = all::<gtk::Label>(&card).iter().map(|label| label.label().to_string()).collect();
+            assert!(words.iter().any(|words| words == "Cancelled by the organiser"), "{words:?}");
+            assert!(words.iter().all(|words| words != "Proton Meet" && !words.contains("going")), "no meeting, no \"1 going\": {words:?}");
+            assert!(all::<gtk::Button>(&card).iter().all(|button| button.label().as_deref() != Some("Join Proton Meet")), "nothing to join");
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
+    /// The bottom sheet's content scrolls where the sheet is shorter than the card, not cut at the foot (B's D13).
+    #[test]
+    fn a_sheet_taller_than_its_room_scrolls() {
+        crate::gtk_test::run("a_sheet_taller_than_its_room_scrolls", || {
+            let tall = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+            for _ in 0..30 {
+                tall.append(&gtk::Label::new(Some("A line of the card")));
+            }
+            let scrolled = sheet_content(&tall);
+            let shown = gtk::Window::builder().child(&scrolled).default_width(300).default_height(200).build();
+            shown.present();
+            spin();
+            let adjustment = scrolled.vadjustment();
+            assert!(adjustment.upper() > adjustment.page_size() + 1.0, "the card is taller than the room and scrolls: {} in {}", adjustment.upper(), adjustment.page_size());
+            assert!(scrolled.hscrollbar_policy() == gtk::PolicyType::Never, "never sideways");
+            shown.destroy();
         });
     }
 }
