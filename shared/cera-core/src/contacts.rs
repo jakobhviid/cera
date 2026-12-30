@@ -36,6 +36,7 @@ mod sync;
 mod transfer;
 pub mod undo;
 mod vcard;
+pub mod words;
 pub use book::{Book, ContactsChanged, Entry, Order, Section, Source, Style, found, merge, sections, split_name, with_address};
 pub use edit::{ContactFields, UndoStanding};
 pub use fields::Organization;

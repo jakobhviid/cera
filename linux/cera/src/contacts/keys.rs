@@ -2,11 +2,12 @@
 //! (ContactEmailSettingsModal in Proton's web app), and Import Key…. The card is read again from the store after.
 
 use adw::prelude::*;
+use cera_core::contacts::words::{self, encryption_said};
 use cera_core::contacts::{EncryptionChange, MAX_KEY_FILE};
 use gtk::gio;
 
 use super::ContactsWindow;
-use super::edit::{retry_helps, why};
+use super::edit::retry_helps;
 
 impl ContactsWindow {
     /// Changes the encryption of `address` on the contact shown, then reads the card again.
@@ -18,14 +19,14 @@ impl ContactsWindow {
         let id = entry.id;
         crate::tasks::run(async move { open.change_encryption(id, &address, &change).await }, move |done| match done {
             Ok(()) => {
-                this.toast(said(&asked.1));
+                this.toast(encryption_said(&asked.1));
                 this.read();
             }
             Err(error) => {
                 // A switch flipped stays as it was drawn: draw the section again from the card.
                 this.inner().card.forget("Encryption");
                 this.read();
-                let said = format!("Proton did not take the change: {}", why(&error));
+                let said = words::encryption_failed(&error);
                 if retry_helps(&error) {
                     let retry = this.clone();
                     this.toast_retry(&said, move || retry.change_encryption(&asked.0, asked.1.clone()));
@@ -62,38 +63,12 @@ impl ContactsWindow {
     pub(super) fn pin_key_file(&self, address: &str, file: &gio::File) {
         let size = file.query_info("standard::size", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE).map(|info| info.size()).unwrap_or(0);
         if usize::try_from(size).unwrap_or(usize::MAX) > MAX_KEY_FILE {
-            self.toast("Invalid public key file");
+            self.toast(words::INVALID_KEY_FILE);
             return;
         }
         match file.load_contents(gio::Cancellable::NONE) {
             Ok((bytes, _)) => self.change_encryption(address, EncryptionChange::PinKey(bytes.to_vec())),
             Err(error) => self.toast(&format!("The file could not be read: {}", error.message())),
         }
-    }
-}
-
-/// What the toast says once Proton took a change.
-fn said(change: &EncryptionChange) -> &'static str {
-    match change {
-        EncryptionChange::PinKey(_) => "Key pinned: messages to this address are encrypted to it",
-        EncryptionChange::RemoveKey(_) => "Key removed",
-        EncryptionChange::Encrypt(true) => "Messages to this address are encrypted",
-        EncryptionChange::Encrypt(false) => "Messages to this address are not encrypted",
-        EncryptionChange::Sign(true) => "Messages to this address are signed",
-        EncryptionChange::Sign(false) => "Messages to this address are not signed",
-        EncryptionChange::Scheme(_) => "PGP scheme changed",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cera_core::contacts::Scheme;
-
-    #[test]
-    fn each_change_says_what_it_did() {
-        assert!(said(&EncryptionChange::PinKey(Vec::new())).starts_with("Key pinned"));
-        assert_eq!(said(&EncryptionChange::Scheme(Scheme::Inline)), "PGP scheme changed");
-        assert_ne!(said(&EncryptionChange::Sign(true)), said(&EncryptionChange::Sign(false)));
     }
 }

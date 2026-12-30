@@ -156,11 +156,8 @@ impl ContactsWindow {
         let entries: Vec<Entry> = inner.chosen.borrow().iter().filter_map(|key| self.entry(key)).collect();
         let Some(user_id) = entries.first().map(|entry| entry.user_id.clone()) else { return };
         let groups = inner.held.borrow().iter().find(|held| held.account.user_id == user_id).map(|held| held.groups.clone()).unwrap_or_default();
-        let heading = match entries.as_slice() {
-            [one] => format!("Add “{}” to a Group", one.title(inner.style.get())),
-            many => format!("Add {} Contacts to a Group", many.len()),
-        };
-        let dialog = adw::AlertDialog::new(Some(&heading), Some("Every address of the contacts joins the group chosen."));
+        let heading = cera_core::contacts::words::add_to_group_heading(entries.len(), &entries[0].title(inner.style.get()));
+        let dialog = adw::AlertDialog::new(Some(&heading), Some(cera_core::contacts::words::ADD_TO_GROUP_BODY));
         let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
         list.update_property(&[gtk::accessible::Property::Label("Groups")]);
         for group in &groups {
@@ -193,7 +190,7 @@ impl ContactsWindow {
     pub(super) fn add_to_group(&self, entries: Vec<Entry>, group: String, name: String) {
         let Some(user_id) = entries.first().map(|entry| entry.user_id.clone()) else { return };
         if entries.iter().any(|entry| entry.user_id != user_id) {
-            self.toast("Contacts join only their own account's groups");
+            self.toast(cera_core::contacts::words::ADD_TO_GROUP_ACROSS);
             return;
         }
         let Some(open) = self.open_of(&user_id) else { return };
@@ -201,19 +198,20 @@ impl ContactsWindow {
         let (this, asked) = (self.clone(), group.clone());
         tasks::run(async move { open.add_contacts_to_group(&ids, &asked).await }, move |done| match done {
             Ok(joined) if joined.is_empty() => {
-                this.toast(&format!("Already in “{name}”"));
-                crate::drag::announce(this.window(), &format!("Already in “{name}”"));
+                let said = cera_core::contacts::words::already_in(&name);
+                this.toast(&said);
+                crate::drag::announce(this.window(), &said);
             }
             Ok(joined) => {
                 let count = entries.len();
                 this.push_undo(super::edit::Undo::Joined { user_id: user_id.clone(), group: group.clone(), addresses: joined });
-                let said = if count == 1 { format!("Added to “{name}”") } else { format!("{count} contacts added to “{name}”") };
+                let said = cera_core::contacts::words::added_to_group(count, &name);
                 this.toast_with_undo(&said);
                 crate::drag::announce(this.window(), &said);
                 this.read();
             }
             Err(error) => {
-                let said = format!("The contacts could not be added to “{name}”: {}", why(&error));
+                let said = cera_core::contacts::words::add_to_group_failed(&name, &error);
                 if retry_helps(&error) {
                     let again = this.clone();
                     this.toast_retry(&said, move || again.add_to_group(entries.clone(), group.clone(), name.clone()));

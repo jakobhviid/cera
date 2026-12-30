@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use cera_core::contacts::{IMPORT_BATCH, IMPORT_GAP, ImportCard, MAX_IMPORT_FILE, Skipped, read_vcards, why_stopped};
+use cera_core::contacts::words::{self, card_line};
+use cera_core::contacts::{IMPORT_BATCH, IMPORT_GAP, ImportCard, MAX_IMPORT_FILE, read_vcards};
 use gtk::{gio, glib};
 
-use super::edit::{Undo, retry_helps, why};
+use super::edit::{Undo, retry_helps};
 use super::{ContactsWindow, Filter};
 use crate::model::label;
 use crate::tasks;
@@ -25,50 +26,21 @@ struct Read {
     left: Vec<String>,
 }
 
-/// "1 contact" or "12 contacts".
-fn contacts(count: usize) -> String {
-    plural(count, "contact")
-}
-
-/// "1 card" or "12 cards".
-fn plural(count: usize, word: &str) -> String {
-    if count == 1 { format!("1 {word}") } else { format!("{count} {word}s") }
-}
-
-/// The lines for what could not be imported: each “name”: why, the first few, then how many more.
-fn lines(left: &[String]) -> String {
-    const SHOWN: usize = 8;
-    let mut text = left.iter().take(SHOWN).cloned().collect::<Vec<_>>().join("\n");
-    if left.len() > SHOWN {
-        text.push_str(&format!("\nand {} more", left.len() - SHOWN));
-    }
-    text
-}
-
-/// The line for a card that cannot be imported, with its file when several were chosen.
-fn card_line(skipped: &Skipped, file: Option<&str>) -> String {
-    let who = if skipped.name.is_empty() { format!("Card {}", skipped.position) } else { format!("“{}”", skipped.name) };
-    match file {
-        Some(file) => format!("{who} in {file}: {}", skipped.why),
-        None => format!("{who}: {}", skipped.why),
-    }
-}
-
 /// Reads the files: each one's cards, and in words what is wrong with a file or a card.
 async fn read_files(files: &[gio::File]) -> Read {
     let mut read = Read::default();
     let several = files.len() > 1;
     for file in files {
-        let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "the file".to_owned());
+        let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| words::THE_FILE.to_owned());
         let size = file.query_info_future("standard::size", gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT).await.map(|info| info.size()).unwrap_or(0);
         if usize::try_from(size).unwrap_or(0) > MAX_IMPORT_FILE {
-            read.left.push(format!("{name}: the file is larger than 10 MB: split it into smaller files"));
+            read.left.push(words::file_too_big(&name));
             continue;
         }
         let bytes = match file.load_bytes_future().await {
             Ok((bytes, _)) => bytes,
             Err(error) => {
-                read.left.push(format!("{name}: it could not be read: {}", error.message()));
+                read.left.push(words::file_unreadable(&name, error.message()));
                 continue;
             }
         };
@@ -77,7 +49,7 @@ async fn read_files(files: &[gio::File]) -> Read {
                 read.left.extend(found.skipped.iter().map(|skipped| card_line(skipped, several.then_some(name.as_str()))));
                 read.cards.extend(found.cards);
             }
-            Err(why) => read.left.push(format!("{name}: {why}")),
+            Err(why) => read.left.push(words::file_line(&name, &why)),
         }
     }
     read
@@ -139,7 +111,7 @@ impl ContactsWindow {
             return;
         }
         if inner.held.borrow().is_empty() {
-            self.toast("There is no account open to import contacts into");
+            self.toast(words::NO_ACCOUNT_TO_IMPORT);
             return;
         }
         let this = self.clone();
@@ -165,27 +137,13 @@ impl ContactsWindow {
     fn confirm_import(&self, read: Read) {
         let inner = self.inner();
         if read.cards.is_empty() {
-            let body = if read.left.is_empty() { "There are no contacts in what was chosen.".to_owned() } else { lines(&read.left) };
-            tell(self.window(), "Nothing to Import", &body);
+            let (heading, body) = words::nothing_to_import(&read.left);
+            tell(self.window(), heading, &body);
             return;
         }
         let accounts: Vec<(String, String)> = inner.held.borrow().iter().map(|held| (held.account.user_id.clone(), label(&held.account))).collect();
-        let names: Vec<String> = read.cards.iter().take(3).map(|card| format!("“{}”", card.name)).collect();
-        let more = read.cards.len().saturating_sub(names.len());
-        let mut body = if more > 0 { format!("{} and {more} more will be added.", names.join(", ")) } else { format!("{} will be added.", names.join(", ")) };
-        let batches = read.cards.len().div_ceil(IMPORT_BATCH);
-        if batches > 3 {
-            let seconds = (batches - 1) as u64 * IMPORT_GAP.as_secs();
-            body.push_str(&format!(" Cera adds ten at a time, which takes about {}, to be gentle with Proton.", if seconds >= 90 { format!("{} minutes", seconds.div_ceil(60)) } else { format!("{seconds} seconds") }));
-        }
-        if !read.left.is_empty() {
-            body.push_str(&format!("\n\n{} cannot be imported:\n{}", plural(read.left.len(), "card"), lines(&read.left)));
-        }
         let fixed = INTO.with(|into| into.borrow().clone());
-        let heading = match fixed.as_ref().and_then(|(_, group)| group.as_ref()) {
-            Some(group) => format!("Import {} to “{}”?", contacts(read.cards.len()), group.name),
-            None => format!("Import {}?", contacts(read.cards.len())),
-        };
+        let (heading, body) = words::import_question(&read.cards, &read.left, fixed.as_ref().and_then(|(_, group)| group.as_ref()).map(|group| group.name.as_str()));
         let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
         dialog.add_responses(&[("cancel", "_Cancel"), ("import", "_Import")]);
         dialog.set_response_appearance("import", adw::ResponseAppearance::Suggested);
@@ -216,13 +174,13 @@ impl ContactsWindow {
     /// are the contacts a first try already made, which the report counts.
     fn run_import(&self, user_id: &str, cards: Vec<ImportCard>, earlier: usize) {
         let Some(open) = self.open_of(user_id) else {
-            self.toast("That account is no longer open, so nothing was imported");
+            self.toast(words::IMPORT_ACCOUNT_GONE);
             return;
         };
         let total = cards.len();
         let progress = (total > IMPORT_BATCH).then(|| {
             let bar = gtk::ProgressBar::builder().show_text(false).build();
-            let dialog = adw::AlertDialog::builder().heading("Importing Contacts").body(format!("0 of {total}")).extra_child(&bar).build();
+            let dialog = adw::AlertDialog::builder().heading(words::IMPORTING).body(words::progress(0, total)).extra_child(&bar).build();
             dialog.add_response("stop", "_Stop");
             dialog.set_close_response("stop");
             dialog.present(Some(self.window()));
@@ -237,7 +195,7 @@ impl ContactsWindow {
         if let Some((dialog, bar)) = progress.clone() {
             glib::spawn_future_local(async move {
                 while let Ok((done, of)) = rx.recv().await {
-                    dialog.set_body(&format!("{done} of {of}"));
+                    dialog.set_body(&words::progress(done, of));
                     bar.set_fraction(done as f64 / of.max(1) as f64);
                 }
             });
@@ -289,23 +247,17 @@ impl ContactsWindow {
                     crate::drag::announce(this.window(), &said);
                     this.read();
                 }
-                Err(error) => this.toast(&format!("The contacts were made but could not be added to the group: {}", why(&error))),
+                Err(error) => this.toast(&words::group_after_import_failed(&error)),
             });
         }
         let refused: Vec<String> = imported.failed.iter().map(|skipped| card_line(skipped, None)).collect();
-        let said = match (made, imported.stopped.as_ref()) {
-            (0, None) if refused.is_empty() => "Nothing was imported".to_owned(),
-            (0, None) => "No contacts were imported".to_owned(),
-            (made, None) if stopped_by_person && imported.next < cards.len() => format!("{} imported; stopped at your request", contacts(made + earlier_made)),
-            (made, None) => format!("{} imported", contacts(made + earlier_made)),
-            (made, Some(error)) => format!("{} imported; stopped: {}", contacts(made + earlier_made), why(error)),
-        };
+        let said = words::import_said(made, earlier_made, stopped_by_person, imported.next, cards.len(), !refused.is_empty(), imported.stopped.as_ref());
         if made > 0 {
             self.toast_with_undo(&said);
         } else if let Some(error) = imported.stopped.as_ref().filter(|error| retry_helps(error)) {
             let this = self.clone();
             let (user, rest) = (user_id.to_owned(), cards[imported.next..].to_vec());
-            self.toast_retry(&format!("Nothing was imported: {}", why_stopped(error)), move || this.run_import(&user, rest.clone(), earlier_made));
+            self.toast_retry(&words::import_nothing_made(error), move || this.run_import(&user, rest.clone(), earlier_made));
         } else {
             self.toast(&said);
         }
@@ -316,10 +268,8 @@ impl ContactsWindow {
             let this = self.clone();
             let (user, rest) = (user_id.to_owned(), cards[imported.next..].to_vec());
             let tried = made + earlier_made;
-            let dialog = adw::AlertDialog::builder()
-                .heading("The Import Stopped")
-                .body(format!("{} of {} were made. {}. The rest can be tried again.", tried, tried + rest.len(), why_stopped(error)))
-                .build();
+            let (heading, body) = words::import_stopped(tried, rest.len(), error);
+            let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
             dialog.add_responses(&[("later", "_Not Now"), ("again", "Try _Again")]);
             dialog.set_response_appearance("again", adw::ResponseAppearance::Suggested);
             dialog.set_close_response("later");
@@ -330,7 +280,8 @@ impl ContactsWindow {
             });
             dialog.present(Some(self.window()));
         } else if !refused.is_empty() {
-            tell(self.window(), &format!("{} Not Imported", plural(refused.len(), "Card")), &format!("Proton did not take:\n{}", lines(&refused)));
+            let (heading, body) = words::not_imported(&refused);
+            tell(self.window(), &heading, &body);
         }
         self.read();
     }
@@ -368,19 +319,6 @@ fn is_vcard(file: &gio::File) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn counts_and_lines_are_said_in_words() {
-        assert_eq!(contacts(1), "1 contact");
-        assert_eq!(contacts(12), "12 contacts");
-        let left: Vec<String> = (1..=10).map(|n| format!("Card {n}: no name")).collect();
-        let said = lines(&left);
-        assert!(said.starts_with("Card 1: no name") && said.ends_with("and 2 more"), "{said}");
-        assert_eq!(lines(&left[..2]), "Card 1: no name\nCard 2: no name");
-        let skipped = Skipped { position: 3, name: "Old".to_owned(), why: "vCard 2.1 is not supported".to_owned() };
-        assert_eq!(card_line(&skipped, None), "“Old”: vCard 2.1 is not supported");
-        assert_eq!(card_line(&Skipped { name: String::new(), ..skipped }, Some("a.vcf")), "Card 3 in a.vcf: vCard 2.1 is not supported");
-    }
 
     #[test]
     fn a_vcard_is_known_by_its_name() {

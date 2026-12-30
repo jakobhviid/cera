@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use cera_core::contacts::words::{self, address_line};
 use cera_core::contacts::{Entry, Exported, Style, export_file_name};
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -123,16 +124,6 @@ fn today() -> jiff::civil::Date {
         .unwrap_or_default()
 }
 
-/// A line naming a contact for plain text: "Anna Berg <anna@example.com>".
-fn line(entry: &Entry) -> String {
-    let name = entry.title(Style::FirstLast);
-    match entry.emails.first() {
-        Some(address) if name.is_empty() => address.clone(),
-        Some(address) => format!("{name} <{address}>"),
-        None => name,
-    }
-}
-
 /// The ids of `entries` by account, in the accounts' first-seen order.
 fn by_account(entries: &[Entry]) -> Vec<(String, Vec<u64>)> {
     let mut accounts: Vec<(String, Vec<u64>)> = Vec::new();
@@ -164,7 +155,7 @@ impl ContactsWindow {
             entries = inner.entries.borrow().to_vec();
         }
         if entries.is_empty() {
-            self.toast("There are no contacts to export");
+            self.toast(words::NO_CONTACTS_TO_EXPORT);
             return;
         }
         let names: Vec<String> = entries.iter().map(|entry| entry.title(Style::FirstLast)).collect();
@@ -196,10 +187,10 @@ impl ContactsWindow {
     fn write_export(&self, entries: Vec<Entry>, file: gio::File) {
         let accounts: Vec<_> = by_account(&entries).into_iter().filter_map(|(user, ids)| Some((self.open_of(&user)?, ids))).collect();
         if accounts.is_empty() {
-            self.toast("The account is no longer open, so nothing was exported");
+            self.toast(words::EXPORT_ACCOUNT_GONE);
             return;
         }
-        let waiting = adw::Toast::builder().title("Exporting contacts…").timeout(0).build();
+        let waiting = adw::Toast::builder().title(words::EXPORTING).timeout(0).build();
         self.inner().toasts.add_toast(waiting.clone());
         let this = self.clone();
         tasks::run(
@@ -218,9 +209,9 @@ impl ContactsWindow {
                 waiting.dismiss();
                 match exported {
                     Err(error) => {
-                        this.toast(&format!("The contacts could not be exported: {}", super::edit::why(&error)));
+                        this.toast(&words::export_failed(&error));
                     }
-                    Ok(exported) if exported.count == 0 => this.left_out_dialog("Nothing Was Exported", &exported),
+                    Ok(exported) if exported.count == 0 => this.left_out_dialog(words::NOTHING_EXPORTED, &exported),
                     Ok(exported) => {
                         let name = file.basename().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
                         let count = exported.count;
@@ -229,9 +220,9 @@ impl ContactsWindow {
                             let written = file.replace_contents_future(exported.text.clone().into_bytes(), None, false, gio::FileCreateFlags::REPLACE_DESTINATION).await;
                             match written {
                                 Ok(_) => {
-                                    this.toast(&format!("{} exported to {name}", if count == 1 { "1 contact".to_owned() } else { format!("{count} contacts") }));
+                                    this.toast(&words::exported(count, &name));
                                     if !exported.left_out.is_empty() {
-                                        this.left_out_dialog("Some Contacts Were Left Out", &exported);
+                                        this.left_out_dialog(words::SOME_LEFT_OUT, &exported);
                                     }
                                 }
                                 Err((_, error)) => this.toast(&format!("The file was not written: {}", error.message())),
@@ -245,12 +236,7 @@ impl ContactsWindow {
 
     /// Says which contacts an export left out, and why.
     fn left_out_dialog(&self, heading: &str, exported: &Exported) {
-        let list: Vec<String> = exported.left_out.iter().take(8).map(|(name, why)| format!("“{name}”: {why}")).collect();
-        let more = exported.left_out.len().saturating_sub(list.len());
-        let mut body = list.join("\n");
-        if more > 0 {
-            body.push_str(&format!("\nand {more} more"));
-        }
+        let body = words::left_out(&exported.left_out);
         let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
         dialog.add_response("ok", "OK");
         dialog.present(Some(self.window()));
@@ -296,7 +282,7 @@ impl ContactsWindow {
         if entries.is_empty() {
             entries = vec![self.entry(key)?];
         }
-        let words = entries.iter().map(line).collect::<Vec<_>>().join("\n");
+        let text = entries.iter().map(address_line).collect::<Vec<_>>().join("\n");
         crate::drag::hold(crate::drag::What::Cards);
         let accounts_of: Vec<&str> = entries.iter().map(|entry| entry.user_id.as_str()).collect();
         super::set_dragged(Some(super::Dragged {
@@ -326,7 +312,7 @@ impl ContactsWindow {
                 }
             },
         );
-        Some(ContactContent::new(vcf, words, name).upcast())
+        Some(ContactContent::new(vcf, text, name).upcast())
     }
 }
 
@@ -339,9 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn contacts_are_named_for_plain_text_and_grouped_by_account() {
-        assert_eq!(line(&entry("a", 1, "Anna Berg", &["anna@example.com", "b@example.com"])), "Anna Berg <anna@example.com>");
-        assert_eq!(line(&entry("a", 2, "Bob", &[])), "Bob");
+    fn contacts_are_grouped_by_account() {
         let entries = [entry("a", 1, "A", &[]), entry("b", 1, "B", &[]), entry("a", 2, "C", &[])];
         assert_eq!(by_account(&entries), [("a".to_owned(), vec![1, 2]), ("b".to_owned(), vec![1])]);
     }

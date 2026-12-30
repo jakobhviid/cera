@@ -9,11 +9,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::contacts::{ContactRow, Merged, duplicates};
+use cera_core::contacts::words::{self, name_of, others_line};
+use cera_core::contacts::{Merged, duplicates};
 use cera_core::core::OpenAccount;
 use gtk::glib;
 
-use super::edit::{retry_helps, why};
+use super::edit::retry_helps;
 use super::{ContactsWindow, Held};
 use crate::model::label;
 use crate::tasks;
@@ -32,24 +33,6 @@ pub(super) fn count_duplicates(held: &[Held]) -> usize {
     held.iter().map(|held| duplicates(&held.rows).len()).sum()
 }
 
-/// What the banner atop All Contacts says for `count` sets.
-pub(super) fn banner_words(count: usize) -> String {
-    match count {
-        1 => "Possible duplicates: two or more contacts may be one person".to_owned(),
-        count => format!("Possible duplicates: {count} sets of contacts may each be one person"),
-    }
-}
-
-/// A set's line under its name: the others, and what they share.
-fn others_line(set: &[(u64, String)]) -> String {
-    let others: Vec<&str> = set.iter().skip(1).map(|(_, name)| if name.trim().is_empty() { "a contact with no name" } else { name.as_str() }).collect();
-    format!("With {}", others.join(", "))
-}
-
-fn name_of(rows: &[ContactRow], id: u64) -> String {
-    rows.iter().find(|row| row.id == id).map(|row| if row.name.trim().is_empty() { row.emails.first().cloned().unwrap_or_default() } else { row.name.clone() }).unwrap_or_default()
-}
-
 /// What follows a merge: the IDs of the contacts kept.
 type AfterMerge = Rc<dyn Fn(&[u64])>;
 
@@ -60,7 +43,7 @@ impl ContactsWindow {
         let count = count_duplicates(&inner.held.borrow());
         let all = matches!(*inner.filter.borrow(), super::Filter::All) && inner.search.text().is_empty();
         if count > 0 {
-            inner.duplicates_banner.set_title(&banner_words(count));
+            inner.duplicates_banner.set_title(&words::banner(count));
         }
         inner.duplicates_banner.set_revealed(count > 0 && all && !self.is_editing());
     }
@@ -76,12 +59,8 @@ impl ContactsWindow {
         let Some(open) = self.open_of(&first.user_id) else { return };
         let style = inner.style.get();
         let kept = first.title(style);
-        let dialog = adw::AlertDialog::new(
-            Some(&format!("Merge {} Contacts?", entries.len())),
-            Some(&format!(
-                "“{kept}” keeps its name and gets every address, number, note and group of the others, which are then deleted. This cannot be undone."
-            )),
-        );
+        let (heading, body) = words::merge_question(entries.len(), &kept);
+        let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
         dialog.add_responses(&[("cancel", "_Cancel"), ("merge", "_Merge")]);
         dialog.set_response_appearance("merge", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("merge"));
@@ -105,12 +84,7 @@ impl ContactsWindow {
         tasks::run(async move { work.merge_contacts(&asked).await }, move |done: Result<Merged, _>| match done {
             Ok(merged) => {
                 let kept = merged.kept.clone();
-                match (merged.kept.len(), merged.failed.first()) {
-                    (0, Some((name, why))) => this.toast(&format!("“{name}” could not be merged: {why}")),
-                    (1, None) => this.toast(&format!("Merged into “{}”", names.first().cloned().unwrap_or_default())),
-                    (count, None) => this.toast(&format!("{count} sets of contacts merged")),
-                    (count, Some((name, why))) => this.toast(&format!("{count} sets merged; “{name}” could not be: {why}")),
-                }
+                this.toast(&words::merged(merged.kept.len(), merged.failed.first(), names.first().map_or("", String::as_str)));
                 after(&kept);
                 this.read();
                 if let [one] = kept.as_slice() {
@@ -118,7 +92,7 @@ impl ContactsWindow {
                 }
             }
             Err(error) => {
-                let said = format!("The contacts could not be merged: {}", why(&error));
+                let said = words::merge_failed(&error);
                 if retry_helps(&error) {
                     let again = this.clone();
                     this.toast_retry(&said, move || again.merge(Arc::clone(&open), user_id.clone(), sets.clone(), Rc::clone(&after)));
@@ -149,19 +123,19 @@ impl ContactsWindow {
             })
             .filter(|found| !found.sets.is_empty())
             .collect();
-        let dialog = adw::Dialog::builder().title("Duplicates").content_width(480).content_height(520).build();
+        let dialog = adw::Dialog::builder().title(words::DUPLICATES_TITLE).content_width(480).content_height(520).build();
         let header = adw::HeaderBar::new();
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         if found.is_empty() {
-            let page = crate::states::page("system-users-symbolic", "No Duplicates", Some("No two contacts of an account share a name or an address."));
+            let page = crate::states::page("system-users-symbolic", words::NO_DUPLICATES.0, Some(words::NO_DUPLICATES.1));
             toolbar.set_content(Some(&page));
             dialog.set_child(Some(&toolbar));
             dialog.present(Some(&inner.window));
             return;
         }
         let page = adw::PreferencesPage::new();
-        page.set_description("Each set becomes its first contact, with the others' addresses, numbers, notes and groups added; the others are then deleted. Contacts of different accounts are never merged.");
+        page.set_description(words::DUPLICATES_NOTE);
         let all = gtk::Button::builder().label("Merge All").css_classes(["suggested-action"]).build();
         header.pack_end(&all);
         let groups: Rc<std::cell::RefCell<Vec<(adw::PreferencesGroup, usize)>>> = Rc::default();
@@ -228,18 +202,5 @@ impl ContactsWindow {
         toolbar.set_content(Some(&page));
         dialog.set_child(Some(&toolbar));
         dialog.present(Some(&inner.window));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_banner_and_a_sets_line_say_it_in_words() {
-        assert_eq!(banner_words(1), "Possible duplicates: two or more contacts may be one person");
-        assert_eq!(banner_words(3), "Possible duplicates: 3 sets of contacts may each be one person");
-        let set = [(1, "Anna Berg".to_owned()), (2, "Anna B.".to_owned()), (3, String::new())];
-        assert_eq!(others_line(&set), "With Anna B., a contact with no name");
     }
 }

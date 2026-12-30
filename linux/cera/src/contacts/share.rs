@@ -5,6 +5,7 @@
 //! is asked of Proton: the card is the one the window shows.
 
 use adw::prelude::*;
+use cera_core::contacts::words;
 use qrcode::{Color, EcLevel, QrCode};
 
 use super::ContactsWindow;
@@ -42,26 +43,22 @@ impl ContactsWindow {
     pub(super) fn share_chosen(&self) {
         let Some(card) = self.shown_card() else { return };
         let candidates = cera_core::contacts::share_vcards(&card);
-        let name = if card.name.is_empty() { "this contact".to_owned() } else { card.name.clone() };
+        let name = if card.name.is_empty() { words::THIS_CONTACT.to_owned() } else { card.name.clone() };
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(24).margin_end(24).halign(gtk::Align::Center).build();
         match encode(&candidates) {
             Some((code, level)) => {
                 let area = gtk::DrawingArea::builder().content_width(SIDE).content_height(SIDE).halign(gtk::Align::Center).css_classes(["card"]).build();
-                area.update_property(&[gtk::accessible::Property::Label(&format!("QR code of the card of {name}"))]);
+                area.update_property(&[gtk::accessible::Property::Label(&words::code_label(&name))]);
                 area.set_draw_func(move |_, cr, width, height| {
                     let _ = draw(&code, cr, width, height);
                 });
                 page.append(&area);
                 page.append(&gtk::Label::builder().label(&name).css_classes(["title-3"]).wrap(true).justify(gtk::Justification::Center).build());
-                let left_out = match level {
-                    0 => "Scan it with a phone's camera to add this contact. The picture is not in the code.",
-                    1 => "Scan it with a phone's camera to add this contact. The picture and the notes are not in the code: it holds only so much.",
-                    _ => "Scan it with a phone's camera to add this contact. The code holds only so much, so it has the name, the addresses and the numbers, not the picture or the rest.",
-                };
+                let left_out = words::code_note(level);
                 page.append(&gtk::Label::builder().label(left_out).css_classes(["caption", "dimmed"]).wrap(true).max_width_chars(36).justify(gtk::Justification::Center).build());
             }
             None => {
-                let status = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").title("Too Much for a Code").description("This card has more than a QR code can hold.").build();
+                let status = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").title(words::TOO_MUCH_FOR_A_CODE.0).description(words::TOO_MUCH_FOR_A_CODE.1).build();
                 page.append(&status);
             }
         }
