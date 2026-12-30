@@ -55,7 +55,8 @@ Linux app's process owns (maintainer, 2026-12-29; [docs/design/mac-process-model
 **Where the windows are kept (GNOME).** `cera_core::windows` holds `windows.json` in the app's folder: per window kind
 (Mail, Calendar, Contacts, Viewer) its last size and whether it was maximized, and the set of kinds open at the last
 quit, the place inside each of the three (Mail's sidebar row and the message shown, the Calendar's view and day,
-Contacts' group and contact), and each window's layout (`Layout`: whether the sidebar shows, as Contacts' groups
+with when it was left so the day is kept only for an hour and the window opens on today after that,
+`CalendarPlace::opening`; Contacts' group and contact), and each window's layout (`Layout`: whether the sidebar shows, as Contacts' groups
 hide with F9, and the list's width, which Mail's and Contacts' dividers keep within the limits of the kind's `Column`;
 a width outside them in a file is brought inside). It is the person's, not an account's: an account comes into it only as the user ID that
 a kept place is keyed by (`kept_key` and `key_from_kept` turn a sidebar row's account position into the key and back,
@@ -1541,7 +1542,11 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
 - **A read past wanting fetches no more** (`calendar::while_wanted`): the window runs each period's read with a check
   of whether it is still the one it wants, which the store's read asks before each range part it would fetch; a read
   stepped past gives what is kept and is dropped, so ten quick steps through cold months ask only for the weeks the
-  person stops on (tested, `tests/core/guard.rs`). A read superseded for the same days (a ring during a read) is
+  person stops on (tested, `tests/core/guard.rs`). A step within 300 ms of the one before waits that long before its
+  read starts (`calendar::Steps::settle`), so a held key or quick clicks start no read for the periods passed, which
+  the check alone could not stop once a read had begun: thirteen months stepped 30 ms apart ask for the first and the
+  last (`quick_steps_through_periods_ask_only_for_the_one_stopped_on`, 8 events requests where the check alone made 36;
+  one account's events had been asked 64 times in a minute on the VM). A read superseded for the same days (a ring during a read) is
   drawn while no newer answer has been, so rings faster than a read never leave the window waiting. Flatpak impact:
   none.
 - **A calendar gone, or new:** a change log Proton answers "not found" (2501, 2061, or a 404) forgets the
@@ -2408,8 +2413,10 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   `Core::follow_windows`). Proton set none for Cera's client when first looked at (2026-12-26). The Mac's core
   process follows the apps' windows (`ToCore::Windows`, the most in use of its apps': on screen, behind, or none; an
   app that has not said counts as in use), which also pace the calendars' checks and the content fill
-  (`the_core_processs_event_loop_follows_the_apps_windows`). GNOME's app paces the calendars' checks and the content
-  fill by its windows but does not set the event loop's interval yet, so its loop stays at 30 s (ROADMAP.md).
+  (`the_core_processs_event_loop_follows_the_apps_windows`). GNOME's app paces the event loop by the same windows it
+  paces the calendars' checks by (every window of the app, Mail's and the viewers' too: `calendar::windows_changed`
+  calls `Core::follow_windows` on each change, the last said winning; `gnome_paces_the_event_loop_by_its_windows`, no
+  request made by a switch).
   The SDK fixes its interval when the session is made and runs one timer per account, so Cera carries a patch that
   lets the interval change while it runs (keeping the automatic loop, which also rolls back failed actions and cleans
   up deleted items). The accounts' timers start together, so they wake together.

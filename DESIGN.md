@@ -255,8 +255,10 @@ and asks for its kept size again. A window never resized is left to the desktop.
 **The place inside each window is kept too** (built on GNOME, 2026-12-28; read from that file, never from Proton: no
 request, and a start asks for no more than a start without it): **Mail** the mailbox or place whose list showed (a folder,
 a label, a merged Inbox, one account's) and the conversation or message shown in it; **Calendar** the view chosen (Day,
-Week, Month or Year; Agenda is the narrow window's own, never kept) and the day it was on, so a start opens on the same
-day, and Today is one key away; **Contacts** the group listed (All Contacts or a group) and the contact shown. A kept
+Week, Month or Year; Agenda is the narrow window's own, never kept) and the day it was on with when it was left, and it
+**opens on today with the view kept, unless it was closed less than an hour ago**, when it opens on that day (the
+calendar review's question 3, maintainer, 2026-12-30: a calendar is opened to see today, and a quick restart lands where
+it was; `CalendarPlace::opening`, the Mac's the same); **Contacts** the group listed (All Contacts or a group) and the contact shown. A kept
 place that is gone falls back and says nothing about it: a folder, label or group deleted since, or one of an account
 no longer open, gives the first place (Mail's Inbox, All Contacts) and an empty pane; a message no longer in that list
 (moved, deleted, or older than what the list loaded) leaves the pane empty, as any start does; a contact deleted or
@@ -1512,8 +1514,14 @@ Fantastical brings natural-language entry; Notion Calendar the second time zone 
 dragging mail in.
 
 **Layout:** sidebar and grid.
-- **Sidebar:** a mini month (dots on days with events), then per account (headings with two or more accounts): My
-  Calendars, Shared with Me, Subscribed, Holidays; each row a check in the calendar's colour and its name, a person
+- **Sidebar:** a mini month (dots on days with events; **the period shown marked** (built on GNOME 2026-12-30, the
+  calendar review's finding 9): Week's days a band of the accent's tint across the week, rounded at its ends, Day's day
+  ringed, nothing in Month, Year and Agenda, whose period is the month or year itself; today the accent's filled
+  circle, so today and the day shown never look alike, and a day's name for a screen reader says "today" and "in the
+  week shown"; `cera_core::calendar_sidebar`), then per account (headings with two or more accounts): My Calendars,
+  Shared with Me, Subscribed, Holidays, **a kind's heading only where the account has calendars of two kinds or more**
+  (two headings over one group say nothing), and over a lone account's list, which has no heading of its own (decided by
+  the agent, 2026-12-30, as Calendar.app heads a lone account's list); each row a check in the calendar's colour and its name, a person
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
   Calendar Settings…, Share…, Import…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar
@@ -1620,7 +1628,9 @@ dragging mail in.
   the events in it, never painting another place first; a step draws the new period at once from the events the window
   holds (the mini month's six weeks), and a period it holds nothing of shows its empty days, with a spinner beside the
   title when the read takes more than a moment; a quick run of steps asks Proton only for the periods the person stops
-  on. **Ready before it opens:** ten seconds after Cera starts, with the Calendar window not yet open, the weeks
+  on: a step that comes within 300 ms of the one before waits that long before asking, so held keys or quick clicks ask
+  for the period stepped from and the one stopped on (`Steps::settle`, 2026-12-30; one account's events had been asked
+  64 times in a minute with Alt+Right held). **Ready before it opens:** ten seconds after Cera starts, with the Calendar window not yet open, the weeks
   around today are filled in the background (the shown calendars' mini month and the invitations' half year, nothing
   more), so the window opens on its events; it asks Proton what the window's own first look would, only earlier, and
   the window then asks nothing. **One read per change:** a change rings the
@@ -1738,6 +1748,35 @@ dragging mail in.
   `tests/core/guard.rs`), and the second look, a month or a week of the same year, and the same year after a restart
   ask nothing. There is no per-day dot: the shade carries the count, and the sidebar's mini month keeps its dots.
 
+- **Where the window opens, and going to a date** (the calendar review's C4 and C5, built on GNOME 2026-12-30):
+  - **On today, the view kept,** unless the window was closed less than an hour ago ("The three windows": the place
+    kept).
+  - **The focus is the grid's, and nothing is selected** until the person presses a key or clicks: an event GTK gives
+    the focus to as the window fills is let go and the grid takes the focus back, so no event looks chosen at the
+    first look (it did: the period's first event outlined). Go To's Open and a notification's click choose their event
+    themselves.
+  - **Go to a date by the keyboard.** Text in Go To that reads as a day alone ("5 march", "next friday", "i morgen",
+    "2027-03-05") gives "Show Friday 5 March 2027" over "Week, in this window" (the view shown), and Enter shows that
+    day there; a week ("week 12", "uge 12", "week 12 2027") gives "Show Week 12" over its days ("22 to 28 March 2027, in
+    Week"), and Enter shows it in Week (decided by the agent, 2026-12-30: a week is read in Week). The year shows only
+    where it is not this one, as the card's dates. The row comes after the ranked rows and before "New Event “5
+    march”", which still shows for text that reads as an event; text with anything more in it ("lunch friday") or
+    reading as no date gives no date row (rule 8). A date with no year is this year's, or next year's once passed, as
+    the sentence reads it, and the row says which. **Ctrl+Shift+T** (⇧⌘T on the Mac) opens Go To in its date mode, "Go
+    to Date", the field's placeholder "Type a date: 5 March, next Friday, week 12", its one row the date the text
+    reads as, as Ctrl+Shift+K is its message mode; **Go to Date…** in Go To (with "›") and in the main menu does the
+    same. The words are the core's (`cera_core::calendar_commands::date_row`, `cera_calendar::quick::date_alone`).
+  - **Search Events is the window's search** (question 4, maintainer, 2026-12-30): Go To's last row in the Calendar
+    window is "Search Events for “lunch”" with Ctrl+F, which shows the events found, and "Search Mail for “lunch”"
+    with Ctrl+Shift+K just before it (`calendar_commands::typed_rows`); the main menu has Search Events and Go to Date…
+    where the other windows have Search Mail. The rows are the same as in every other window otherwise.
+  - **Every menu shows its keys** (the events flow review's "Across the flow" C): an event's right click and the
+    card's menu show each entry's key dimmed at its end, as GNOME's menus show an accelerator: Open Return, Join Meeting
+    Ctrl+J, Edit… Ctrl+E, Duplicate Ctrl+D, Copy Ctrl+C, Delete Delete; the answers and Remove from Calendar… have
+    none (`cera_core::one_list::event_menu_key`, a key the window's and acting on the event the menu selects). The main
+    menu's entries show theirs as before.
+  - **The card's focus ring is the keyboard's:** a card opened by a click shows no ring on its title's line; one
+    opened by the keyboard does, and so does one opened by a click once a key moves in it.
 - **Search, built on GNOME (2026-12-27; a button and a field on demand 2026-12-29):** a search button (`system-search-symbolic`,
   tooltip "Search Events (Ctrl+F)", a toggle shown pressed while the field is open) is always at the window's top
   left, the start of the sidebar's header, before the sidebar's toggle (the start of the content's header, in the same
@@ -1751,7 +1790,8 @@ dragging mail in.
   is found is every shown calendar's events by **title, place and notes**, each word of the line in one of them, case
   and accents ignored (the Danish letters as the one line reads them, `cera_calendar::search`), as a list grouped by
   day: the days from today on first, nearest first, then "Earlier", the day before today first, each find a row with
-  its time, place, calendar and invitation state. Return on the first find, or a click on any, closes the search and
+  its time, place, calendar and invitation state, the calendar with its account where two or more are open ("My
+  calendar · Work", as the card says it: two accounts' calendars often share a name; 2026-12-30). Return on the first find, or a click on any, closes the search and
   shows the event in the grid with its popover open (in Year, in Week, which has events to open); the arrow down from
   the field reaches the list. At most 200 finds are listed, the next ones first, and the rest counted. **What is
   searched is what the store holds,** which is every event of every shown calendar (built 2026-12-28): each calendar
@@ -1881,7 +1921,10 @@ dragging mail in.
   picker learned, in `pickers.json`, forgotten with the rest in Privacy), then every other from west to east by its
   offset, so a time difference is read off the list. The field's current zone says "Current" and this computer's "This
   computer" at the row's end. **UTC is offered and shown as UTC**, and a zone Proton keeps under another name
-  (`Etc/UTC`, `Europe/Kyiv`) is shown as the name it keeps, never as the first zone of the list. Only the zones Proton
+  (`Etc/UTC`) is shown as the name it keeps, never as the first zone of the list. **One place is one row** (2026-12-30):
+  a zone held under an old name (`Asia/Calcutta`, by the field or the computer) is Kolkata's row, marked, never a second
+  row; a place is found by its old names too ("calcutta", "saigon"), and one Proton keeps under its old name is shown
+  by its current one (`Europe/Kiev` as "Kyiv", found by "kiev"; `cera_calendar::zones::place_name`, `other_names`). Only the zones Proton
   keeps are offered (`cera_calendar::zones::offered`); the zone data is local, so the picker asks Proton for nothing.
   The picker is a function of a row that holds a zone (`crate::zones::ZoneRow`) and gives the zone chosen to whatever
   asked, so a side pane that replaces the form takes it as it is. On the Mac the picker is Go To's list on the same
@@ -3590,7 +3633,9 @@ what Enter will do, without remembering anything done earlier in the list?**
    ⌘Z or Ctrl+Z and the toast, as from its button.
 11. **Searching mail is the search field's** (⇧⌘K, Ctrl+Shift+K): Return lists the results in the list, to be worked
    through as any list; Go To's last row, "Search Mail for “…”" with the field's key, hands its text to the field, as
-   ⇧⌘K or Ctrl+Shift+K pressed in Go To does. The field's suggestions
+   ⇧⌘K or Ctrl+Shift+K pressed in Go To does. In the Calendar window the last row is the window's own search,
+   "Search Events for “…”" with ⌘F or Ctrl+F, Search Mail just before it (the calendar review's question 4,
+   maintainer, 2026-12-30). The field's suggestions
    while typing (people, and messages already on this computer, Proton's below them later) follow these rules; Enter
    on a message opens it. There the search row comes first, highlighted from the start, so Return in the field lists
    every result as it always has; a token's row (kind Filter) puts the token in the field ("Search", above).

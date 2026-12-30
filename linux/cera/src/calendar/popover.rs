@@ -276,6 +276,7 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
         sheet.connect_closed(move |_| finish());
         sheet.present(Some(window.window()));
         card.focus_start();
+        window.focus_without_ring_after_pointer();
         return None;
     }
     let popover = gtk::Popover::builder().child(&card.content).position(side_of(window, at)).autohide(autohide).css_classes(["cera-card"]).build();
@@ -299,6 +300,7 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
     });
     popover.popup();
     card.focus_start();
+    window.focus_without_ring_after_pointer();
     Some(popover)
 }
 

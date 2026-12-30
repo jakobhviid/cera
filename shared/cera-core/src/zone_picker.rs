@@ -99,7 +99,7 @@ fn time_there(zone: &TimeZone, opened: &Opened<'_>, clock: Clock<'_>) -> String 
 fn row_for(name: &str, opened: &Opened<'_>, clock: Clock<'_>) -> Option<(i32, Row)> {
     let zone = TimeZone::get(name).ok()?;
     let seconds = zone.to_offset(opened.now).seconds();
-    let city = cera_calendar::zones::city_of(name);
+    let city = cera_calendar::zones::place_name(name);
     let place = if name == "UTC" {
         "Coordinated Universal Time".to_owned()
     } else {
@@ -109,14 +109,17 @@ fn row_for(name: &str, opened: &Opened<'_>, clock: Clock<'_>) -> Option<(i32, Ro
         }
     };
     let detail = [time_there(&zone, opened, clock), offset_words(seconds), place].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-    let mut aliases = offset_terms(seconds);
+    // Its other names (an old one the tz database links to it, "Calcutta"), so one place is one row, found by either.
+    let mut aliases = cera_calendar::zones::other_names(name);
+    aliases.extend(offset_terms(seconds));
     aliases.extend(abbreviations(&zone, opened.now));
     if let Some(country) = cera_calendar::zones::country_of(name) {
         aliases.push(country.to_owned());
         aliases.extend(cera_calendar::zones::country_aliases(country).iter().map(|alias| (*alias).to_owned()));
     }
     let mut row = Row::new(format!("{PREFIX}{name}"), RowKind::Zone, city).detail(Some(detail)).name(name).aliases(aliases);
-    let (system, current) = (opened.system == Some(name), opened.current == Some(name));
+    let kept = |zone: Option<&str>| zone.is_some_and(|zone| cera_calendar::zones::proton_zone(zone) == name);
+    let (system, current) = (kept(opened.system), kept(opened.current));
     let words = match (current, system) {
         (true, true) => Some("Current, this computer"),
         (true, false) => Some("Current"),
@@ -137,7 +140,9 @@ fn row_for(name: &str, opened: &Opened<'_>, clock: Clock<'_>) -> Option<(i32, Ro
 /// gives that is not in the list) is added under the name Proton keeps for it.
 pub fn rows(opened: &Opened<'_>, clock: Clock<'_>) -> Vec<Row> {
     let mut names = cera_calendar::zones::offered();
-    for extra in [opened.system, opened.current].into_iter().flatten() {
+    // The zones the field and this computer hold, under the name Proton keeps (`Asia/Calcutta` is `Asia/Kolkata`'s row,
+    // never a second row for one place).
+    for extra in [opened.system, opened.current].into_iter().flatten().map(cera_calendar::zones::proton_zone) {
         if !names.iter().any(|name| name == extra) {
             names.push(extra.to_owned());
         }
@@ -211,6 +216,27 @@ mod tests {
         // The whole name, with its region, still works as it did.
         assert_eq!(first("europe/cop"), "zone:Europe/Copenhagen");
         assert!(finds("indiana", "America/Indiana/Knox"), "a word of the name's middle");
+    }
+
+    /// One place is one row, under the name Proton keeps, found by its old name too: a field or a computer holding
+    /// `Asia/Calcutta` shows Kolkata's row, marked, and "calcutta" finds it; Kyiv is shown by its current name.
+    #[test]
+    fn one_place_is_one_row_found_by_either_name() {
+        let here = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let opened = opened(&here, Some("Asia/Calcutta"), Some("Asia/Calcutta"));
+        let rows = rows(&opened, &clock);
+        let india: Vec<&Row> = rows.iter().filter(|row| row.id == "zone:Asia/Kolkata" || row.id == "zone:Asia/Calcutta").collect();
+        assert_eq!(india.len(), 1, "one row for India");
+        assert_eq!(india[0].id, "zone:Asia/Kolkata");
+        assert_eq!(india[0].note.as_ref().map(|note| note.words.as_str()), Some("Current, this computer"));
+        assert_eq!(found(&opened, "calcutta").first().map(String::as_str), Some("zone:Asia/Kolkata"));
+        let kyiv = rows.iter().find(|row| row.id == "zone:Europe/Kiev").expect("Kyiv's row");
+        assert_eq!(kyiv.title, "Kyiv");
+        assert_eq!(found(&opened, "kiev").first().map(String::as_str), Some("zone:Europe/Kiev"));
+        let mut ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        let all = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), all, "no zone twice");
     }
 
     /// The country where the tz database has one, by its name or the words people use for it.

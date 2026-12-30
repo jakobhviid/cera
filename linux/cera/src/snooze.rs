@@ -97,7 +97,10 @@ pub fn level(window: &MailWindow) -> Option<Level> {
     let week_start = week_start_of(&selection);
     let reads: Option<crate::goto::Reads> = choices.custom.then(|| -> crate::goto::Reads {
         Rc::new(move |text: &str| {
-            read(text, week_start).map(|at| Row::new("snooze:typed", RowKind::Command, format!("Snooze Until {}", when_words(at.timestamp().as_second() as u64))))
+            read(text, week_start)
+                .map(|at| Row::new("snooze:typed", RowKind::Command, format!("Snooze Until {}", when_words(at.timestamp().as_second() as u64))))
+                .into_iter()
+                .collect()
         })
     });
     let times = choices.times.clone();

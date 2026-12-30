@@ -157,6 +157,15 @@ pub fn open(_window: &CalendarWindow) {
     }
 }
 
+/// Shows the field with `text` in it, the finds for it listed (Go To's "Search Events for “…”").
+pub fn open_with(window: &CalendarWindow, text: &str) {
+    open(window);
+    if let Some(state) = state() {
+        state.entry.set_text(text);
+        state.entry.set_position(-1);
+    }
+}
+
 /// Empties the field and hides it; the grid takes the focus back when `focus` says so (a find chosen gives it to the
 /// event's popover instead).
 fn dismiss(window: &CalendarWindow, focus: bool) {
@@ -303,6 +312,11 @@ fn page(window: &CalendarWindow, state: &Rc<State>) -> gtk::Widget {
             for at in at {
                 let item = finds[*at];
                 let row = views::event_row(item, &zone, true);
+                // The calendar with its account where two or more are open, as the card says it ("My calendar ·
+                // Work"): two accounts' calendars often share a name (the calendar review's finding 12).
+                if let Some(whose) = &item.whose {
+                    row.set_subtitle(&format!("{} · {}", row.subtitle().unwrap_or_default(), gtk::glib::markup_escape_text(whose)));
+                }
                 if first {
                     first = false;
                     state.first.replace(Some(item.clone()));

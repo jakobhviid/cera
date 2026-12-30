@@ -256,6 +256,31 @@ pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, Strin
         .collect()
 }
 
+/// The key beside an event's menu entry `id` ([`event_menu`]'s IDs), on `platform`: the Calendar window's key that
+/// does exactly the entry on the event the menu is open on, which opening the menu selects ("Across the flow" C of
+/// the events flow review: every menu shows its items' keys, as GNOME's and the Mac's menus do). Open is Return; Join
+/// Meeting, Edit…, Duplicate, Copy and Delete the window's table's; the answers and Remove from Calendar… have none (the
+/// Delete key on an invitation does not remove it). On GNOME it is an accelerator ("<Control>d") for the menu model's
+/// `accel` attribute, on the Mac the symbols.
+pub fn event_menu_key(id: &str, platform: Platform) -> Option<String> {
+    let command = match id {
+        "act:open-event" => {
+            return Some(match platform {
+                Platform::Linux => "Return",
+                Platform::Mac => "↩",
+            }
+            .to_owned());
+        }
+        "act:join" => "join-meeting",
+        "act:edit" => "edit-event",
+        "act:duplicate" => "duplicate-event",
+        "act:copy" => "copy-event",
+        "act:delete" => "delete-event",
+        _ => return None,
+    };
+    key_in(Here::Calendar, command, platform)
+}
+
 /// How many of an event's people get a row: a list shows about seven (rule 3), and Email Attendees… writes to all.
 pub const PEOPLE_SHOWN: usize = 5;
 
@@ -1053,6 +1078,27 @@ mod tests {
         let all = EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, can_remove: false, attendees: true, from_message: true };
         let menu: Vec<String> = event_menu(all, true).into_iter().flatten().map(|(id, _)| id).collect();
         assert!(event_actions(all).iter().all(|row| menu.contains(&row.id)), "{menu:?}");
+    }
+
+    #[test]
+    fn an_event_s_menu_shows_the_window_s_keys() {
+        let keys = |platform| -> Vec<(String, Option<String>)> {
+            let all = EventFacts { link: true, invited: None, cancelled: false, can_change: true, can_remove: false, attendees: true, from_message: false };
+            event_menu(all, false).into_iter().flatten().map(|(id, _)| (id.clone(), event_menu_key(&id, platform))).collect()
+        };
+        let linux = keys(Platform::Linux);
+        let key = |id: &str| linux.iter().find(|(known, _)| known == id).and_then(|(_, key)| key.clone());
+        assert_eq!(key("act:open-event").as_deref(), Some("Return"));
+        assert_eq!(key("act:join").as_deref(), Some("<Control>j"));
+        assert_eq!(key("act:edit").as_deref(), Some("<Control>e"));
+        assert_eq!(key("act:duplicate").as_deref(), Some("<Control>d"));
+        assert_eq!(key("act:copy").as_deref(), Some("<Control>c"));
+        assert_eq!(key("act:delete").as_deref(), Some("Delete"));
+        assert_eq!(key("act:email-attendees"), None, "no key of its own");
+        assert_eq!(event_menu_key("act:remove", Platform::Linux), None, "Delete does not remove an invitation");
+        assert_eq!(event_menu_key("act:accept", Platform::Linux), None);
+        let mac = keys(Platform::Mac);
+        assert!(mac.iter().any(|(id, key)| id == "act:duplicate" && key.as_deref() == Some("⌘D")));
     }
 
     #[test]

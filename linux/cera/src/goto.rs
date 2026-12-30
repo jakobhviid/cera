@@ -75,8 +75,8 @@ pub use cera_core::goto::order::{Before, Create, Shown};
 /// other row it is called once the dialog has closed, and gives none.
 pub type Act = Rc<dyn Fn(&Row, &str) -> Option<Level>>;
 
-/// A creation row made from the text typed, where it reads as the thing to create.
-pub type Reads = Rc<dyn Fn(&str) -> Option<Row>>;
+/// The rows read from the text typed, where it reads as something (rule 8: each says what it was read as).
+pub type Reads = Rc<dyn Fn(&str) -> Vec<Row>>;
 
 /// One list: its rows, gathered as it opens, and what Enter does on them.
 pub struct Level {
@@ -279,7 +279,7 @@ impl Open {
     /// The rows for `text`: Go To's order, the core's (`cera_core::goto::order`).
     fn rows(&self, text: &str) -> Vec<Shown> {
         let level = &self.level;
-        let reads = level.reads.as_deref().map(|reads| reads as &dyn Fn(&str) -> Option<Row>);
+        let reads = level.reads.as_deref().map(|reads| reads as &dyn Fn(&str) -> Vec<Row>);
         let of = cera_core::goto::order::Of {
             rows: &level.rows,
             before: level.before,
@@ -575,7 +575,8 @@ impl GoTo {
                     let Some(open) = levels.last() else { return };
                     (Rc::clone(&open.level.learned), Rc::clone(&open.level.act))
                 };
-                if !shown.row.id.starts_with("new:") && !shown.row.id.starts_with("search:") {
+                // A row made from the text (a creation row, a search, a date) is not learned: it is the text's.
+                if !["new:", "search:", "search-events:", "date:", "date-week:"].iter().any(|prefix| shown.row.id.starts_with(prefix)) {
                     learned.learn(&shown.row.id, &typed);
                 }
                 if shown.row.opens {

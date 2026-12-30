@@ -21,6 +21,8 @@ mod import;
 mod form;
 #[cfg(test)]
 mod header_tests;
+#[cfg(test)]
+mod start_tests;
 pub mod goto;
 mod invitations;
 mod line;
@@ -55,7 +57,7 @@ use cera_core::calendar::{Background, CalendarInfo, CalendarSettings, EventOccur
 use cera_core::core::{Account, OpenAccount};
 use cera_core::one_list::Here;
 use cera_core::views::live::Held;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 
@@ -224,6 +226,15 @@ pub struct Inner {
     searching: Cell<bool>,
     /// The grid has had the focus once: a window never opens with it in the search field (DESIGN.md, "Search").
     grid_focused: Cell<bool>,
+    /// The person has pressed a key or clicked in the window since it opened: until then the focus is the grid's, and
+    /// no event is selected however GTK moved the focus as the window filled (the calendar review's finding 6).
+    acted: Cell<bool>,
+    /// The steps from period to period: a quick run asks Proton only for the period it stops on
+    /// (`cera_core::calendar::Steps`).
+    steps: cera_core::calendar::Steps,
+    /// What the person last did in the window was with the pointer (a click, a touch), not a key: a card opened by a
+    /// click shows no focus ring (`:focus-visible` is the keyboard's).
+    by_pointer: Cell<bool>,
     /// Tab and Shift+Tab between the sidebar and the grid (`areas`).
     areas: crate::areas::Areas,
     /// Says the period shows only what this computer holds, Proton out of reach (R3 of the robustness review).
@@ -356,14 +367,8 @@ impl CalendarWindow {
         crate::window_state::follow(&window, cera_core::windows::Kind::Calendar);
         let zone = zone();
         let today = today(&zone);
-        // The view and the day it was left on (`cera_core::windows`); Week and today where none was kept or it cannot be
-        // read. Agenda is the narrow window's own choice of its view, never kept as the person's.
-        let (view, day) = crate::window_state::get()
-            .inside()
-            .calendar
-            .as_ref()
-            .and_then(cera_core::windows::CalendarPlace::read)
-            .map_or((View::Week, today), |(view, day)| (if view == View::Agenda { View::Week } else { view }, day));
+        // The view kept, on today unless the window was left less than an hour ago (`CalendarPlace::opening`).
+        let (view, day) = cera_core::windows::CalendarPlace::opening(crate::window_state::get().inside().calendar.as_ref(), jiff::Timestamp::now(), today);
         let this = Self(Rc::new(Inner {
             window,
             toasts,
@@ -436,6 +441,9 @@ impl CalendarWindow {
             invitations: RefCell::default(),
             searching: Cell::new(false),
             grid_focused: Cell::new(false),
+            acted: Cell::new(false),
+            steps: cera_core::calendar::Steps::default(),
+            by_pointer: Cell::new(false),
             areas: crate::areas::Areas::new(),
             notice: crate::states::NoticeBanner::new(cera_core::states::Window::Calendar),
             back_online: RefCell::default(),
@@ -448,13 +456,15 @@ impl CalendarWindow {
         {
             let inner = this.inner();
             let mini = mini_month(inner.mini.get(), inner.week_start.get());
-            inner.sidebar.set_month(&mini, inner.anchor.get(), today, inner.week_numbers.get());
+            inner.sidebar.set_month(&mini, &this.period(), today, inner.week_numbers.get());
         }
         this.render();
         OPEN.with(|open| open.replace(Some(this.clone())));
         {
             let this = this.clone();
             this.0.window.clone().connect_close_request(move |_| {
+                // When it was left, so a window opened again within the hour lands where it was.
+                this.keep_place();
                 this.stop_following();
                 OPEN.with(|open| open.replace(None));
                 glib::Propagation::Proceed
@@ -495,7 +505,9 @@ impl CalendarWindow {
         windows.append(Some("Contacts"), Some("app.contacts"));
         menu.append_section(None, &windows);
         let finding = gio::Menu::new();
-        finding.append(Some("Search Mail"), Some("win.search-messages"));
+        // The window's own search (question 4: Search Events where the other windows have Search Mail), and Go to Date….
+        finding.append(Some("Search Events"), Some("win.find-events"));
+        finding.append(Some("Go to Date…"), Some("win.go-to-date"));
         menu.append_section(None, &finding);
         let calendars = gio::Menu::new();
         calendars.append(Some("Show All Calendars"), Some("win.show-all-calendars"));
@@ -638,6 +650,29 @@ impl CalendarWindow {
         drag::attach(self);
         inner.split.set_content(Some(&inner.content));
         inner.toasts.set_child(Some(&inner.split));
+        // What the person last did, by the keys or the pointer, seen before anything takes it.
+        {
+            let input = gtk::EventControllerLegacy::new();
+            input.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&self.0);
+            input.connect_event(move |_, event| {
+                if let Some(inner) = weak.upgrade() {
+                    match event.event_type() {
+                        gdk::EventType::ButtonPress | gdk::EventType::TouchBegin => {
+                            inner.acted.set(true);
+                            inner.by_pointer.set(true);
+                        }
+                        gdk::EventType::KeyPress => {
+                            inner.acted.set(true);
+                            inner.by_pointer.set(false);
+                        }
+                        _ => {}
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+            inner.window.add_controller(input);
+        }
         self.set_areas();
 
         // Bare keys that a field or list may want are the content's, after them: Home for today, Page Up and Page
@@ -998,6 +1033,7 @@ impl CalendarWindow {
         plain("join-meeting", meet::join);
         plain("new-booking-page", booking::new_page);
         plain("find-events", search::open);
+        plain("go-to-date", CalendarWindow::open_date_mode);
         plain("search-messages", |this| crate::message_mode::open(&this.inner().window));
         plain("undo", edit::undo);
         plain("edit-event", |this| this.with_selected(|this, item| form::show(this, &item)));
@@ -1536,6 +1572,20 @@ impl CalendarWindow {
             .sum()
     }
 
+    /// The focus just moved to something the pointer chose (a card opened by a click): its ring is the keyboard's
+    /// (`:focus-visible`), so it shows only once a key is pressed (the calendar review's finding 12).
+    pub fn focus_without_ring_after_pointer(&self) {
+        if self.inner().by_pointer.get() {
+            self.inner().window.set_focus_visible(false);
+        }
+    }
+
+    /// Keeps where the window is, and that it is there now, for the next opening (`CalendarPlace::opening`).
+    pub fn keep_place(&self) {
+        let inner = self.inner();
+        crate::window_state::keep_calendar(cera_core::windows::CalendarPlace::of(inner.chosen.get(), inner.anchor.get(), jiff::Timestamp::now()));
+    }
+
     /// Reads the period shown and the mini month's weeks from each account's store (Proton asked only for weeks not
     /// kept), then draws them. An older read's answer is dropped.
     pub fn read(&self) {
@@ -1547,9 +1597,9 @@ impl CalendarWindow {
         let inner = self.inner();
         let period = self.period();
         // Where the Calendar is, for the next start: the view chosen and the day, never asked of Proton.
-        crate::window_state::keep_calendar(cera_core::windows::CalendarPlace::of(inner.chosen.get(), inner.anchor.get()));
+        self.keep_place();
         let mini = mini_month(inner.mini.get(), inner.week_start.get());
-        inner.sidebar.set_month(&mini, inner.anchor.get(), today(&inner.zone()), inner.week_numbers.get());
+        inner.sidebar.set_month(&mini, &period, today(&inner.zone()), inner.week_numbers.get());
         self.render_header(&period);
         let first = period.first.min(mini.first);
         let last = period.last().max(mini.last());
@@ -1596,9 +1646,16 @@ impl CalendarWindow {
         // An event just made may still go by an ID of Cera's own that Proton has since replaced: the popover to open
         // finds it by Proton's.
         let waiting_key = inner.open_after.borrow().as_ref().map(|(key, _)| key.clone()).filter(|key| key.contains("/cera-pending-"));
+        // A step quickly after another waits a moment before asking Proton; by then a later step has made this read
+        // unwanted, and it gives what the store holds (`Steps::settle`). Only a new period is a step: a read of the
+        // same days again (a ring, a change) asks at once.
+        let settle = if drawn != Some(period) { inner.steps.settle() } else { std::time::Duration::ZERO };
         let this = self.clone();
         tasks::run(
             async move {
+                if !settle.is_zero() {
+                    tokio::time::sleep(settle).await;
+                }
                 let mut items = Vec::new();
                 let mut problems = Vec::new();
                 let mut renamed = None;
@@ -1784,9 +1841,17 @@ impl CalendarWindow {
         };
         // The focus, kept where it was: the same occurrence's widget, or the grid.
         // The first time a view is drawn the grid takes the focus, so the arrow keys work at once.
-        let first = !inner.grid_focused.replace(true) && !gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is::<gtk::Text>());
+        let in_field = gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is::<gtk::Text>());
+        let first = !inner.grid_focused.replace(true) && !in_field;
+        // Until the person acts, nothing is chosen: an event GTK gave the focus to as the window filled (the stack's
+        // page shown, the window presented) is not selected, and the grid takes the focus back. Go To's Open and a
+        // notification's click choose their event themselves (`open_after`).
+        let untouched = !inner.acted.get() && !in_field && inner.open_after.borrow().is_none() && !following::card_open();
+        if untouched {
+            inner.selected.replace(None);
+        }
         // An open card's focus is its own: the grid is drawn behind it ("following").
-        let focused = !following::card_open() && (first || gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host)));
+        let focused = !following::card_open() && (first || untouched || gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host)));
         // Drawn in the view's own parts while the kind of view stays, so nothing else is painted (no frame at
         // midnight, the scroll and focus kept); a new kind of view, or the first, is made.
         let before = inner.shown_view.take();
@@ -2189,11 +2254,67 @@ impl CalendarWindow {
         parts.commands = cera_core::calendar_commands::rows(cera_core::commands::Platform::Linux, &context);
         let this = self.clone();
         let mut level = crate::one_list::top_level(Here::Calendar, parts, &inner.learned, Rc::new(move |row, typed| this.picked(row, typed)));
+        // The rows read from the text, in the core's order: the date row, New Event “…”, Search Mail and, last, Search
+        // Events (`calendar_commands::typed_rows`), which take the place of the level's own search row.
+        level.search = None;
         level.reads = Some({
             let window = self.clone();
-            Rc::new(move |text: &str| quick::go_to_row(&window, text)) as crate::goto::Reads
+            Rc::new(move |text: &str| {
+                let key = |name| cera_core::one_list::key_in(Here::Calendar, name, cera_core::commands::Platform::Linux);
+                cera_core::calendar_commands::typed_rows(text, window.date_row(text), quick::go_to_row(&window, text), key("search-messages"), key("find-events"))
+            }) as crate::goto::Reads
         });
         inner.goto.open(&inner.window, level, text);
+    }
+
+    /// Go To's date row for `text`, where it reads as a day or a week alone (`calendar_commands::date_row`).
+    fn date_row(&self, text: &str) -> Option<cera_core::goto::Row> {
+        let typed = quick::date_alone(self, text)?;
+        let (today, days) = (today(&self.inner().zone()), i64::from(crate::settings::get().days_per_week));
+        Some(cera_core::calendar_commands::date_row(typed, self.view(), today, self.week_start(), days))
+    }
+
+    /// **Go To's date mode** (Ctrl+Shift+T, and Go to Date…'s "›" in Go To): the field asks for a date, and its one row
+    /// is the day or week the text reads as, Enter showing it (`calendar_commands::DATE_MODE_TITLE`).
+    fn date_level(&self) -> Level {
+        let (reading, acting) = (self.clone(), self.clone());
+        Level {
+            title: cera_core::calendar_commands::DATE_MODE_TITLE.to_owned(),
+            placeholder: cera_core::calendar_commands::DATE_MODE_PLACEHOLDER.to_owned(),
+            header: None,
+            person_card: None,
+            rows: Vec::new(),
+            before: crate::goto::Before::All,
+            create: None,
+            reads: Some(Rc::new(move |text: &str| reading.date_row(text).into_iter().collect())),
+            search: None,
+            suggest: false,
+            learned: Rc::clone(&self.inner().learned),
+            act: Rc::new(move |row, _| {
+                acting.show_date_of_row(&row.id);
+                None
+            }),
+        }
+    }
+
+    /// Ctrl+Shift+T: Go To in its date mode, over whatever Go To showed.
+    fn open_date_mode(&self) {
+        let inner = self.inner();
+        if inner.goto.is_open() {
+            inner.goto.close();
+        }
+        inner.goto.open(&inner.window, self.date_level(), "");
+    }
+
+    /// Enter on a date row: the day in the view shown, or a week in Week.
+    fn show_date_of_row(&self, id: &str) -> bool {
+        let Some((date, view)) = cera_core::calendar_commands::date_of_row(id) else { return false };
+        if let Some(view) = view {
+            self.inner().chosen.set(view);
+            self.fill_toggle();
+        }
+        self.go_to_date(date);
+        true
     }
 
     /// The calendars of every account, shown or hidden, as Go To offers them.
@@ -2258,6 +2379,12 @@ impl CalendarWindow {
             }
             // New Event “…”: the line typed, read again as the row said it was, made.
             "new" => quick::make_from_go_to(self, typed),
+            "date" | "date-week" => {
+                self.show_date_of_row(&row.id);
+            }
+            // The window's search, with the text typed (question 4).
+            "search-events" => search::open_with(self, typed.trim()),
+            "cmd" if rest == "go-to-date" => return Some(self.date_level()),
             "cmd" => {
                 let _ = WidgetExt::activate_action(&self.inner().window, &format!("win.{rest}"), None);
             }
@@ -2333,6 +2460,29 @@ thread_local! {
     static BACKGROUND: RefCell<HashMap<String, Background>> = RefCell::default();
     /// Which of Cera's windows are open now, for a timer started after (`follow_windows`).
     static WINDOWS: Cell<Windows> = const { Cell::new(Windows::Closed) };
+    /// The core and its open accounts as last given (`keep_current`), whose event loop follows the windows.
+    static LOOP: RefCell<Option<Paced>> = const { RefCell::new(None) };
+}
+
+/// The core and the accounts whose event loop follows the windows.
+type Paced = (Arc<cera_core::core::Core>, Vec<Arc<OpenAccount>>);
+
+/// Paces every account's event loop by Cera's windows (`Core::follow_windows`, ARCHITECTURE.md, "The event loop slows
+/// when no window is open"): Proton's interval (30 s) while one is in use, 60 s behind or with none, never sooner than
+/// Proton asks. It asks Proton nothing; the loop's next poll moves only where the interval changes.
+fn pace_event_loop(windows: Windows) {
+    // Quick switches spawn several of these; one at a time, each reading the windows last said, so the last to run
+    // sets the pace of the windows as they are, whatever order they started in.
+    static LATEST: std::sync::Mutex<Windows> = std::sync::Mutex::new(Windows::Closed);
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Some((core, accounts)) = LOOP.with(|kept| kept.borrow().clone()) else { return };
+    *LATEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = windows;
+    tasks::runtime().spawn(async move {
+        let _one = ONE_AT_A_TIME.lock().await;
+        let windows = *LATEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let accounts: Vec<&OpenAccount> = accounts.iter().map(Arc::as_ref).collect();
+        core.follow_windows(windows, &accounts).await;
+    });
 }
 
 /// Keeps every open account's calendars current while Cera runs (`Background`; ARCHITECTURE.md, "Kept current"): with
@@ -2347,6 +2497,8 @@ pub fn keep_current(model: &Model) {
     // The checks are the person's, read from where they are kept, so a choice made meanwhile counts at the next look.
     let wants: Wants = Arc::new(shown_now);
     let open = model.open_accounts();
+    LOOP.with(|kept| kept.replace(Some((Arc::clone(&model.core), open.iter().map(|(_, open)| Arc::clone(open)).collect()))));
+    pace_event_loop(WINDOWS.get());
     BACKGROUND.with(|background| {
         let mut background = background.borrow_mut();
         background.retain(|user_id, _| open.iter().any(|(account, _)| account.user_id == *user_id));
@@ -2377,6 +2529,7 @@ fn windows_changed() {
     if WINDOWS.replace(windows) != windows {
         tracing::debug!(?windows, "the calendars' pace follows the windows");
         BACKGROUND.with(|background| background.borrow().values().for_each(|poll| poll.windows(windows)));
+        pace_event_loop(windows);
     }
 }
 

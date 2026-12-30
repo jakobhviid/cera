@@ -504,6 +504,10 @@ pub fn run() -> glib::ExitCode {
     });
     // Nothing keeps a notification current once Cera quits, and the next run cannot know it: it goes with Cera.
     app.connect_shutdown(|_| {
+        // A Calendar window open as Cera quits was left now (`CalendarPlace::opening`).
+        if let Some(calendar) = crate::calendar::open_window() {
+            calendar.keep_place();
+        }
         crate::window_state::flush();
         crate::attachments::clear_staging();
         crate::notifications::withdraw_all(None);
@@ -540,7 +544,8 @@ pub fn run() -> glib::ExitCode {
         crate::attachments::clear_staging();
         // Every window's keys for the keyboard's layout, bound again when it changes (`keys`).
         crate::keys::follow_layout(app);
-        // The calendars' timers keep Proton's interval while one of Cera's windows is open, five minutes with none.
+        // The calendars' timers keep Proton's interval while one of Cera's windows is open, five minutes with none;
+        // the event loop 30 s while one is in use, 60 s behind or with none.
         crate::calendar::follow_windows(app);
         style();
         // Follow System, Light or Dark (Preferences, Appearance), before the first window shows.

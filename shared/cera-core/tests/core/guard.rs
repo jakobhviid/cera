@@ -3755,6 +3755,74 @@ async fn a_read_no_longer_wanted_fetches_no_more() {
     assert_eq!(events().await, 24, "six parts of four kinds, each once");
 }
 
+/// Stepping quickly through periods (Alt+Right held through a year of months, as GNOME's window and the Mac's make
+/// a read for each step: `Steps::settle`, then `while_wanted`) asks Proton for the period stepped from and the one
+/// stopped on, never for each passed: one month's four kinds of event each, and the calendar's keys and change log
+/// once, as its first look would. Found with EV1 (64 requests a minute); unsettled, the same run asked for nine of
+/// its thirteen months (36 requests for events).
+const QUICK_STEPS: Budget = Budget { first: 10, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_steps_through_periods_ask_only_for_the_one_stopped_on() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use cera_core::calendar::{Steps, while_wanted};
+    let fake = FakeProton::new().await;
+    calendars_on(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let account = Arc::new(account);
+    let calendars = Arc::new([info("cal1")]);
+    let events = || async { fake.requests("GET", "/calendar/v1/cal1/events").await.len() };
+    let first = Zoned::now().start_of_day().expect("a day").with().day(1).build().expect("the first");
+    let month = |at: i64| {
+        let from = first.checked_add(at.months()).expect("a month");
+        let to = from.checked_add(1.month()).expect("its end");
+        (from, to)
+    };
+    // As a window reads: each step a generation, wanted while it is the newest, and the settle `Steps` gives.
+    let steps = Steps::default();
+    let newest = Arc::new(AtomicUsize::new(0));
+    let step = |at: i64| {
+        let generation = newest.fetch_add(1, Ordering::SeqCst) + 1;
+        let settle = steps.settle();
+        let (account, calendars, newest) = (Arc::clone(&account), Arc::clone(&calendars), Arc::clone(&newest));
+        let (from, to) = month(at);
+        tokio::spawn(async move {
+            tokio::time::sleep(settle).await;
+            let still = Arc::new(move || newest.load(Ordering::SeqCst) == generation);
+            while_wanted(still, account.period(&calendars[..], &from, &to)).await.expect("read");
+        })
+    };
+    let before = settled_count(&fake).await;
+    let mut reads = Vec::new();
+    for at in 0..=12 {
+        reads.push(step(at));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    for read in reads {
+        read.await.expect("ran");
+    }
+    let asked = events().await;
+    assert_eq!(asked, 8, "the month stepped from and the month stopped on, four kinds each");
+    let first_run = settled_count(&fake).await - before;
+    // The same run again: every month the run ended on is kept, the ones passed are not asked for.
+    tokio::time::sleep(STEP_SETTLE_AND_A_BIT).await;
+    let again_before = settled_count(&fake).await;
+    let mut reads = Vec::new();
+    for at in (0..=12).rev() {
+        reads.push(step(at));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    for read in reads {
+        read.await.expect("ran");
+    }
+    let again = settled_count(&fake).await - again_before;
+    within("quick steps through periods", &QUICK_STEPS, first_run, again);
+}
+
+/// Longer than `cera_core::calendar::STEP_SETTLE`: a run of steps after it begins afresh.
+const STEP_SETTLE_AND_A_BIT: Duration = Duration::from_millis(400);
+
 /// A new event made by a drag (or a double click, or Return on a chosen hour) is a draft on this computer until
 /// something is changed (no change, no event): dismissed unchanged it asks Proton 0; with only a changed time, only a
 /// note or a title it asks what an event made asks.
@@ -8661,6 +8729,34 @@ async fn the_core_processs_event_loop_follows_the_apps_windows() {
     let again = settled_count(&fake).await - before - switched;
     within("the apps' windows switched", &WINDOWS_SWITCHED, switched, again);
     process.quit();
+}
+
+/// GNOME's app, one process, paces the event loop by its windows as the core process does for the Mac's apps
+/// (`Core::follow_windows`, called by GNOME's `calendar::windows_changed` for every window of the app, Mail's too): 30 s
+/// while one is in use, 60 s behind or closed; switched back and forth, Proton is asked nothing.
+const GNOME_WINDOWS_SWITCHED: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gnome_paces_the_event_loop_by_its_windows() {
+    use cera_core::calendar::Windows;
+    use cera_core::core::EVENT_INTERVAL;
+    use cera_core::pace::BACKGROUND_INTERVAL;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    let accounts = [&account];
+    let before = settled_count(&fake).await;
+    assert_eq!(core.follow_windows(Windows::InUse, &accounts).await, EVENT_INTERVAL);
+    assert_eq!(core.poll_interval(), Some(EVENT_INTERVAL));
+    assert_eq!(core.follow_windows(Windows::Behind, &accounts).await, BACKGROUND_INTERVAL);
+    assert_eq!(core.poll_interval(), Some(BACKGROUND_INTERVAL), "behind other windows");
+    assert_eq!(core.follow_windows(Windows::Closed, &accounts).await, BACKGROUND_INTERVAL, "every window closed");
+    let first = settled_count(&fake).await - before;
+    for _ in 0..10 {
+        core.follow_windows(Windows::InUse, &accounts).await;
+        core.follow_windows(Windows::Behind, &accounts).await;
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("GNOME's windows switched", &GNOME_WINDOWS_SWITCHED, first, again);
 }
 
 /// The Contacts app's import over the wire: reading the files and the question asked before anything is made ask Proton

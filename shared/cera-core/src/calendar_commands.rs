@@ -88,6 +88,7 @@ impl Definition {
             "event-later" => "Move Event 15 Minutes Later",
             "event-day-earlier" => "Move Event a Day Earlier",
             "event-day-later" => "Move Event a Day Later",
+            "go-to-date" => "Go to Date…",
             "next" => "Next Period",
             "previous" => "Previous Period",
             "view-day" => "Day View",
@@ -310,6 +311,13 @@ pub const COMMANDS: &[Definition] = &[
         title: |context| (!context.today_shown).then(|| "Today".to_owned()),
     },
     Definition {
+        name: "go-to-date",
+        aliases: &["date", "jump to", "show day"],
+        linux: &["<Control><Shift>t"],
+        mac: Some("⇧⌘T"),
+        title: |_| plain("Go to Date…"),
+    },
+    Definition {
         name: "next",
         aliases: &["forward", "later"],
         linux: &["<Alt>Right"],
@@ -482,9 +490,73 @@ pub fn rows(platform: Platform, context: &Context) -> Vec<Row> {
         .iter()
         .filter_map(|definition| {
             let title = (definition.title)(context)?;
-            Some(Row::new(definition.id(), RowKind::Command, title).aliases(definition.aliases.iter().copied()).key(definition.key(platform)))
+            let row = Row::new(definition.id(), RowKind::Command, title).aliases(definition.aliases.iter().copied()).key(definition.key(platform));
+            // Go to Date… opens Go To's date mode in its place (rule 2's "›").
+            Some(if definition.name == "go-to-date" { row.opens() } else { row })
         })
         .collect()
+}
+
+/// **The Calendar window's rows read from the text typed, in their order** (rules 8, 9 and 11, question 4): the date
+/// row (`date`, [`date_row`]) before the creation row ("New Event “…”", `new_event`), then "Search Mail for “…”" with the
+/// mail search's key (`mail_key`) and last "Search Events for “…”" with Ctrl+F's (`events_key`). The window's level
+/// sets no search row of its own: these are its last rows. Both apps put them under the ranked rows in this order.
+pub fn typed_rows(typed: &str, date: Option<Row>, new_event: Option<Row>, mail_key: Option<String>, events_key: Option<String>) -> Vec<Row> {
+    date.into_iter().chain(new_event).chain(crate::goto::search_row(typed, mail_key)).chain(search_events_row(typed, events_key)).collect()
+}
+
+// Going to a date -------------------------------------------------------------------------------------------------
+
+/// Go To's date mode (Ctrl+Shift+T, ⇧⌘T, and Go to Date…'s "›"), as Ctrl+Shift+K is its message mode: the same field,
+/// whose one row is the date the text reads as ([`date_row`]).
+pub const DATE_MODE_TITLE: &str = "Go to Date";
+pub const DATE_MODE_PLACEHOLDER: &str = "Type a date: 5 March, next Friday, week 12";
+
+/// A day as the date row says it: "Friday 5 March 2027", the year only where it is not this one (`today`'s).
+fn day_words(date: jiff::civil::Date, today: jiff::civil::Date) -> String {
+    if date.year() == today.year() { date.strftime("%A %-d %B").to_string() } else { date.strftime("%A %-d %B %Y").to_string() }
+}
+
+/// **Go To's date row** (the calendar review's finding 10, rule 8): text that reads as a day alone gives "Show Friday 5
+/// March 2027" over "Week, in this window" (the view shown, `shown`), and Enter shows that day there; a week ("week
+/// 12") gives "Show Week 12" over its days ("22 to 28 March 2027, in Week"), and Enter shows it in Week. The row says
+/// exactly where Enter goes; text that reads as no date gives no row (`cera_calendar::quick::date_alone`). Its ID is
+/// `date:` and the day, `date-week:` and the week's Monday.
+pub fn date_row(typed: cera_calendar::quick::Typed, shown: View, today: jiff::civil::Date, week_start: jiff::civil::Weekday, week_days: i64) -> Row {
+    use cera_calendar::quick::Typed;
+    match typed {
+        Typed::Day(date) => Row::new(format!("date:{date}"), RowKind::Command, format!("Show {}", day_words(date, today)))
+            .detail(Some(format!("{}, in this window", view_name(shown, false)))),
+        Typed::Week { monday, number } => {
+            let week = cera_calendar::view::Period::new(View::Week, monday, week_start, week_days);
+            let (first, last) = (week.first, week.last());
+            let days = if first.month() == last.month() {
+                format!("{} to {} {}", first.day(), last.day(), last.strftime("%B %Y"))
+            } else if first.year() == last.year() {
+                format!("{} to {} {}", first.strftime("%-d %B"), last.strftime("%-d %B"), last.year())
+            } else {
+                format!("{} to {}", first.strftime("%-d %B %Y"), last.strftime("%-d %B %Y"))
+            };
+            Row::new(format!("date-week:{monday}"), RowKind::Command, format!("Show Week {number}")).detail(Some(format!("{days}, in Week")))
+        }
+    }
+}
+
+/// Where Enter on a date row goes: the day, and the view it is shown in (Week for a week; else the view shown).
+pub fn date_of_row(id: &str) -> Option<(jiff::civil::Date, Option<View>)> {
+    if let Some(day) = id.strip_prefix("date:") {
+        return Some((day.parse().ok()?, None));
+    }
+    Some((id.strip_prefix("date-week:")?.parse().ok()?, Some(View::Week)))
+}
+
+/// **The Calendar window's search row** (the calendar review's question 4, maintainer, 2026-12-30): Go To's last row
+/// there is "Search Events for “lunch”" with Ctrl+F's key (`key`), which shows the events found, "Search Mail for
+/// “lunch”" (`goto::search_row`) just before it; the rows stay as in every other window otherwise. None for nothing
+/// typed. Its ID is `search-events:`.
+pub fn search_events_row(typed: &str, key: Option<String>) -> Option<Row> {
+    let words = typed.trim();
+    (!words.is_empty()).then(|| Row::new("search-events:", RowKind::Search, format!("Search Events for “{words}”")).key(key))
 }
 
 /// The definition named `name`.
@@ -498,6 +570,37 @@ mod tests {
 
     fn titles(context: &Context) -> Vec<String> {
         rows(Platform::Linux, context).into_iter().map(|row| row.title).collect()
+    }
+
+    /// The date row says the day and where it shows, the year only where it is not this one; a week its days and
+    /// Week; and Enter goes where it says.
+    #[test]
+    fn the_date_row_says_where_enter_goes() {
+        use cera_calendar::quick::Typed;
+        use jiff::civil::{Weekday, date};
+        let today = date(2026, 12, 30);
+        let row = date_row(Typed::Day(date(2027, 3, 5)), View::Week, today, Weekday::Monday, 7);
+        assert_eq!((row.title.as_str(), row.detail.as_deref()), ("Show Friday 5 March 2027", Some("Week, in this window")));
+        assert_eq!(date_of_row(&row.id), Some((date(2027, 3, 5), None)), "in the view shown");
+        let row = date_row(Typed::Day(date(2026, 12, 31)), View::Month, today, Weekday::Monday, 7);
+        assert_eq!((row.title.as_str(), row.detail.as_deref()), ("Show Thursday 31 December", Some("Month, in this window")));
+        let week = date_row(Typed::Week { monday: date(2027, 3, 22), number: 12 }, View::Month, today, Weekday::Monday, 7);
+        assert_eq!((week.title.as_str(), week.detail.as_deref()), ("Show Week 12", Some("22 to 28 March 2027, in Week")));
+        assert_eq!(date_of_row(&week.id), Some((date(2027, 3, 22), Some(View::Week))));
+        // A Sunday week holding the ISO week's Monday, across a month's end.
+        let sunday = date_row(Typed::Week { monday: date(2027, 3, 1), number: 9 }, View::Week, today, Weekday::Sunday, 7);
+        assert_eq!(sunday.detail.as_deref(), Some("28 February to 6 March 2027, in Week"));
+        assert_eq!(date_of_row("cmd:today"), None);
+        let typed: Vec<String> = typed_rows("5 march", Some(row), Some(Row::new("new:event", RowKind::New, "New Event “5 march”")), None, None)
+            .into_iter()
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(typed, ["Show Thursday 31 December", "New Event “5 march”", "Search Mail for “5 march”", "Search Events for “5 march”"], "Search Events last");
+        assert_eq!(search_events_row(" lunch ", Some("<Control>f".into())).map(|row| row.title), Some("Search Events for “lunch”".to_owned()));
+        assert_eq!(search_events_row("  ", None), None);
+        let go = rows(Platform::Linux, &Context::default()).into_iter().find(|row| row.id == "cmd:go-to-date").expect("Go to Date…");
+        assert!(go.opens, "it opens the date mode in Go To's place");
+        assert_eq!(go.key.as_deref(), Some("<Control><Shift>t"));
     }
 
     #[test]

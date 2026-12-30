@@ -11,6 +11,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_calendar::view::Period;
 use cera_core::calendar::{CalendarInfo, CalendarKind};
+use cera_core::calendar_sidebar::Mark;
 use gtk::{gdk, gio, glib};
 use jiff::ToSpan as _;
 use jiff::civil::Date;
@@ -79,7 +80,8 @@ impl Sidebar {
         bar.append(&previous);
         bar.append(&month);
         bar.append(&next);
-        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(2).margin_start(6).margin_end(6).build();
+        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(2).margin_start(6).margin_end(6).css_classes(["cera-mini-month"]).build();
+        install_style();
         let weekdays: Vec<gtk::Label> = (0..7)
             .map(|column| {
                 let label = gtk::Label::builder().css_classes(["caption", "dimmed"]).build();
@@ -96,7 +98,7 @@ impl Sidebar {
             .collect();
         let days: Vec<Day> = (0..42)
             .map(|at| {
-                let number = gtk::Label::new(None);
+                let number = gtk::Label::builder().css_classes(["cera-mini-number"]).build();
                 let dot = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["cera-mini-dot", "idle"]).build();
                 let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).valign(gtk::Align::Center).build();
                 content.append(&number);
@@ -235,8 +237,11 @@ impl Sidebar {
         self.0.dates.borrow().get(at).copied()
     }
 
-    /// Shows the six weeks of `mini`, `selected` and `today` marked, with `week_numbers` each week's number first.
-    pub fn set_month(&self, mini: &Period, selected: Date, today: Date, week_numbers: bool) {
+    /// Shows the six weeks of `mini`, the period the grid shows marked on them (`shown`: Week's days banded, Day's day
+    /// ringed, `cera_core::calendar_sidebar::marks`) and `today` in the accent's circle, with `week_numbers` each week's
+    /// number first.
+    pub fn set_month(&self, mini: &Period, shown: &Period, today: Date, week_numbers: bool) {
+        let marks = cera_core::calendar_sidebar::marks(mini, shown);
         let inner = &self.0;
         let before = inner.shown.replace(Some(mini.anchor));
         // Another month's dots are not this one's: none until it is read.
@@ -259,14 +264,27 @@ impl Sidebar {
             let date = mini.day(at as i64);
             dates.push(date);
             day.number.set_label(&date.day().to_string());
-            for (class, on) in [("other", date.month() != mini.anchor.month()), ("today", date == today), ("selected", date == selected)] {
+            let mark = marks.get(at).copied().unwrap_or_default();
+            let (band, ring) = match mark {
+                Mark::Band { first, last } => ((true, first, last), false),
+                Mark::Ring => ((false, false, false), true),
+                Mark::None => ((false, false, false), false),
+            };
+            for (class, on) in [
+                ("other", date.month() != mini.anchor.month()),
+                ("today", date == today),
+                ("band", band.0),
+                ("band-first", band.1),
+                ("band-last", band.2),
+                ("ring", ring),
+            ] {
                 if on {
                     day.button.add_css_class(class);
                 } else {
                     day.button.remove_css_class(class);
                 }
             }
-            day.button.update_property(&[gtk::accessible::Property::Label(&date.strftime("%A %-d %B %Y").to_string())]);
+            day.button.update_property(&[gtk::accessible::Property::Label(&cera_core::calendar_sidebar::day_name(date, today, mark))]);
         }
         inner.dates.replace(dates);
     }
@@ -309,19 +327,20 @@ impl Sidebar {
                 heading_menu(&label, &group.user_id);
                 column.append(&label);
             }
+            // A kind's heading only where it tells two groups apart, or heads a lone account's list
+            // (`cera_core::calendar_sidebar::kind_headings`).
+            let kinds: Vec<CalendarKind> = group.calendars.iter().map(|(calendar, _)| calendar.kind).collect();
+            let headed = cera_core::calendar_sidebar::kind_headings(&kinds, group.heading.is_some());
             for kind in [CalendarKind::Mine, CalendarKind::Shared, CalendarKind::Subscribed, CalendarKind::Holidays] {
                 let of_kind: Vec<&(CalendarInfo, bool)> = group.calendars.iter().filter(|(calendar, _)| calendar.kind == kind).collect();
                 if of_kind.is_empty() {
                     continue;
                 }
-                let title = match kind {
-                    CalendarKind::Mine => "My Calendars",
-                    CalendarKind::Shared => "Shared with Me",
-                    CalendarKind::Subscribed => "Subscribed",
-                    CalendarKind::Holidays => "Holidays",
-                };
-                let label = gtk::Label::builder().label(title).xalign(0.0).css_classes(["caption-heading", "dimmed"]).margin_start(12).margin_top(8).build();
-                column.append(&label);
+                let title = cera_core::calendar_sidebar::kind_title(kind);
+                if headed {
+                    let label = gtk::Label::builder().label(title).xalign(0.0).css_classes(["caption-heading", "dimmed"]).margin_start(12).margin_top(8).build();
+                    column.append(&label);
+                }
                 let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::None).build();
                 list.update_property(&[gtk::accessible::Property::Label(title)]);
                 for (calendar, shown) in of_kind {
@@ -337,6 +356,34 @@ impl Sidebar {
         if let Some(row) = refocus {
             row.grab_focus();
         }
+    }
+}
+
+/// The mini month's marks (`cera_core::calendar_sidebar::Mark`): the week shown a band of the accent's tint across its
+/// days, rounded at its ends; the day shown in Day a ring; today a circle of the accent, so today and the day shown
+/// never look alike. Over the window's own styles (`calendar::style`), each rule under `.cera-mini-month`.
+const STYLE: &str = "
+.cera-mini-month .cera-mini-day.band { background-color: alpha(@accent_bg_color, 0.16); border-radius: 0; }
+.cera-mini-month .cera-mini-day.band.band-first { border-top-left-radius: 999px; border-bottom-left-radius: 999px; }
+.cera-mini-month .cera-mini-day.band.band-last { border-top-right-radius: 999px; border-bottom-right-radius: 999px; }
+.cera-mini-month .cera-mini-day.band:hover { background-color: alpha(@accent_bg_color, 0.26); }
+.cera-mini-month .cera-mini-number { min-width: 24px; min-height: 24px; border-radius: 999px; }
+.cera-mini-month .cera-mini-day.ring .cera-mini-number { box-shadow: inset 0 0 0 2px @accent_color; }
+.cera-mini-month .cera-mini-day.today .cera-mini-number { background-color: @accent_bg_color; color: @accent_fg_color; font-weight: bold; }
+";
+
+fn install_style() {
+    thread_local! {
+        static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if DONE.with(|done| done.replace(true)) {
+        return;
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(STYLE);
+    if let Some(display) = gtk::gdk::Display::default() {
+        // One step above the application's own, so these rules win over the older mini month's.
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     }
 }
 

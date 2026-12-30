@@ -28,6 +28,7 @@ pub mod calendar;
 pub mod card_names;
 pub mod colours;
 pub mod calendar_commands;
+pub mod calendar_sidebar;
 pub mod calendar_zoom;
 pub mod contacts_commands;
 pub mod content_search;

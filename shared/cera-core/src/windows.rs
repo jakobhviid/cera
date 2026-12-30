@@ -196,24 +196,45 @@ pub struct Shown {
     pub conversation: bool,
 }
 
-/// The Calendar's place: the view chosen (not the narrow window's Agenda in its place) and the day it was on.
+/// The Calendar's place: the view chosen (not the narrow window's Agenda in its place), the day it was on, and when
+/// it was last there, so a window opened again soon lands where it was ([`CalendarPlace::opening`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarPlace {
     pub view: String,
     /// `YYYY-MM-DD`.
     pub date: String,
+    /// When the window was last on it (its closing, or its last step), in seconds since 1970; none in a file of before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<i64>,
 }
 
+/// How soon after the Calendar window closed it opens where it was, rather than on today: a quick restart, or a window
+/// closed and opened again, keeps the day (the calendar review's question 3, maintainer, 2026-12-30).
+pub const CALENDAR_PLACE_KEPT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 impl CalendarPlace {
-    /// The place for `view` on `date`.
-    pub fn of(view: cera_calendar::view::View, date: jiff::civil::Date) -> Self {
-        CalendarPlace { view: view.name().to_owned(), date: date.to_string() }
+    /// The place for `view` on `date`, left `now`.
+    pub fn of(view: cera_calendar::view::View, date: jiff::civil::Date, now: jiff::Timestamp) -> Self {
+        CalendarPlace { view: view.name().to_owned(), date: date.to_string(), left: Some(now.as_second()) }
     }
 
-    /// The view and the day kept; none when either cannot be read (a name from a newer Cera, a damaged date), so the
-    /// Calendar opens on the default view and today.
+    /// The view and the day kept; none when either cannot be read (a name from a newer Cera, a damaged date).
     pub fn read(&self) -> Option<(cera_calendar::view::View, jiff::civil::Date)> {
         Some((cera_calendar::view::View::from_name(&self.view)?, self.date.parse().ok()?))
+    }
+
+    /// **Where the Calendar window opens** (DESIGN.md, "Where the window opens"): the view kept (Week where none was,
+    /// Agenda being the narrow window's own and never the person's choice), on `today`, unless the window was left
+    /// less than [`CALENDAR_PLACE_KEPT`] before `now`, when it opens on the day it was on. A calendar is opened to see
+    /// today; Mail keeps its place because a message is where one left off, and a calendar's "where one left off" is
+    /// today.
+    pub fn opening(kept: Option<&CalendarPlace>, now: jiff::Timestamp, today: jiff::civil::Date) -> (cera_calendar::view::View, jiff::civil::Date) {
+        use cera_calendar::view::View;
+        let Some((view, date)) = kept.and_then(CalendarPlace::read) else { return (View::Week, today) };
+        let view = if view == View::Agenda { View::Week } else { view };
+        let kept_for = CALENDAR_PLACE_KEPT.as_secs() as i64;
+        let recent = kept.and_then(|kept| kept.left).is_some_and(|left| (0..kept_for).contains(&(now.as_second() - left)));
+        (view, if recent { date } else { today })
     }
 }
 
@@ -590,7 +611,7 @@ mod tests {
             shown: Some(Shown { account: "jane==".to_owned(), id: 12, conversation: true }),
         }));
         let date = jiff::civil::Date::constant(2026, 12, 28);
-        windows.set_calendar(Some(CalendarPlace::of(cera_calendar::view::View::Month, date)));
+        windows.set_calendar(Some(CalendarPlace::of(cera_calendar::view::View::Month, date, jiff::Timestamp::UNIX_EPOCH)));
         windows.set_contacts(Some(ContactsPlace {
             group: Some(GroupAt { account: "jane==".to_owned(), id: "g1".to_owned() }),
             contact: Some(ContactAt { account: "jane==".to_owned(), name: "Anna Berg".to_owned(), address: Some("anna@example.com".to_owned()) }),
@@ -604,10 +625,33 @@ mod tests {
         assert_eq!(read.inside().mail, None, "a part that cannot be read is dropped");
         assert_eq!(read.inside().contacts, None);
         assert!(read.inside().calendar.is_some(), "the others are kept");
-        let odd = CalendarPlace { view: "fortnight".to_owned(), date: "2026-12-28".to_owned() };
+        let odd = CalendarPlace { view: "fortnight".to_owned(), date: "2026-12-28".to_owned(), left: None };
         assert_eq!(odd.read(), None, "a view from a newer Cera");
-        assert_eq!(CalendarPlace { view: "day".to_owned(), date: "32 December".to_owned() }.read(), None);
+        assert_eq!(CalendarPlace { view: "day".to_owned(), date: "32 December".to_owned(), left: None }.read(), None);
         assert_eq!(Windows::from_json(b"{}").inside(), &Inside::default(), "a file of before has no places");
+    }
+
+    /// The Calendar opens on today with the view kept, unless it was left less than an hour ago (question 3); the
+    /// narrow window's Agenda is never kept as the person's view, and a file of before (no time) opens on today.
+    #[test]
+    fn the_calendar_opens_on_today_unless_left_within_the_hour() {
+        use cera_calendar::view::View;
+        let (day, today) = (jiff::civil::Date::constant(2027, 2, 8), jiff::civil::Date::constant(2026, 12, 30));
+        let left: jiff::Timestamp = "2026-12-30T09:00:00Z".parse().unwrap();
+        let after = |minutes: i64| left.checked_add(jiff::SignedDuration::from_mins(minutes)).unwrap();
+        let month = CalendarPlace::of(View::Month, day, left);
+        assert_eq!(CalendarPlace::opening(Some(&month), after(5), today), (View::Month, day), "a quick restart lands where it was");
+        assert_eq!(CalendarPlace::opening(Some(&month), after(59), today), (View::Month, day));
+        assert_eq!(CalendarPlace::opening(Some(&month), after(60), today), (View::Month, today), "an hour on: today, the view kept");
+        assert_eq!(CalendarPlace::opening(Some(&month), after(60 * 24 * 9), today), (View::Month, today));
+        assert_eq!(CalendarPlace::opening(Some(&month), after(-5), today), (View::Month, today), "a clock set back is no recent leaving");
+        let before = CalendarPlace { left: None, ..month.clone() };
+        assert_eq!(CalendarPlace::opening(Some(&before), after(1), today), (View::Month, today), "a file of before has no time");
+        let agenda = CalendarPlace::of(View::Agenda, day, left);
+        assert_eq!(CalendarPlace::opening(Some(&agenda), after(1), today), (View::Week, day), "Agenda is the narrow window's, not the person's");
+        assert_eq!(CalendarPlace::opening(None, after(1), today), (View::Week, today), "nothing kept: Week and today");
+        let json = serde_json::to_string(&before).unwrap();
+        assert!(!json.contains("left"), "a place with no time writes none: {json}");
     }
 
     #[test]

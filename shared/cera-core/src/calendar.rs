@@ -450,6 +450,28 @@ pub async fn while_wanted<T>(wanted: Arc<dyn Fn() -> bool + Send + Sync>, read: 
     WANTED.scope(wanted, read).await
 }
 
+/// How long a step that comes quickly after another waits before its read asks Proton: a run of steps (Alt+Right
+/// held, ‹ › pressed several times) asks only for the period it stops on, never for each it passes (found with EV1:
+/// one account's events asked 64 times in a minute). A step after a pause asks at once.
+pub const STEP_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// A window's steps from period to period, for [`Steps::settle`]: one per window, both platforms.
+#[derive(Debug, Default)]
+pub struct Steps {
+    last: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl Steps {
+    /// A step is made now: how long its read waits before asking Proton, [`STEP_SETTLE`] where the step before it
+    /// came less than that ago, else nothing. The read then goes through [`while_wanted`], so a read the window no
+    /// longer wants when the wait is over asks Proton nothing and gives what the store holds.
+    pub fn settle(&self) -> std::time::Duration {
+        let now = std::time::Instant::now();
+        let before = self.last.lock().map(|mut last| last.replace(now)).unwrap_or(None);
+        if before.is_some_and(|before| now.duration_since(before) < STEP_SETTLE) { STEP_SETTLE } else { std::time::Duration::ZERO }
+    }
+}
+
 /// Whether the read under way is wanted: always, outside [`while_wanted`].
 fn wanted() -> bool {
     WANTED.try_with(|wanted| wanted()).unwrap_or(true)

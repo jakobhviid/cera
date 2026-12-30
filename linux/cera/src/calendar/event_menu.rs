@@ -56,17 +56,27 @@ fn menu_key(key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
 }
 
 /// The menu's model for `item`: the core's groups as sections.
-fn model(item: &Item) -> gio::Menu {
+pub(super) fn model(item: &Item) -> gio::Menu {
     let asks_first = item.occurrence.recurring || item.occurrence.changed_occurrence;
     let model = gio::Menu::new();
     for group in cera_core::one_list::event_menu(super::goto::item_facts(item), asks_first) {
         let section = gio::Menu::new();
         for (id, title) in group {
-            section.append(Some(&title), Some(&format!("event-menu.{}", id.trim_start_matches("act:"))));
+            section.append_item(&keyed_item(&title, &format!("event-menu.{}", id.trim_start_matches("act:")), &id));
         }
         model.append_section(None, &section);
     }
     model
+}
+
+/// A menu entry with its key shown at its end, dimmed, as GNOME's menus show an accelerator (`accel`): the window's key
+/// that does exactly the entry (`cera_core::one_list::event_menu_key`).
+fn keyed_item(title: &str, action: &str, id: &str) -> gio::MenuItem {
+    let item = gio::MenuItem::new(Some(title), Some(action));
+    if let Some(key) = cera_core::one_list::event_menu_key(id, cera_core::commands::Platform::Linux) {
+        item.set_attribute_value("accel", Some(&key.to_variant()));
+    }
+    item
 }
 
 /// Opens `item`'s menu at `widget`, at the pointer where it was a click.
@@ -118,7 +128,7 @@ pub(super) fn card_menu(window: &CalendarWindow, item: &Item, button: &gtk::Menu
             if on_the_card(&name, answers_shown) {
                 continue;
             }
-            section.append(Some(&title), Some(&format!("card-menu.{name}")));
+            section.append_item(&keyed_item(&title, &format!("card-menu.{name}"), &id));
             let action = gio::SimpleAction::new(&name, None);
             let (window, item, weak) = (window.clone(), item.clone(), button.downgrade());
             action.connect_activate(move |_, _| {

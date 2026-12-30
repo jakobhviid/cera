@@ -62,6 +62,23 @@ pub(super) fn read_for(window: &CalendarWindow, user_id: &str, text: &str, chose
     quick::read(text, &settings)
 }
 
+/// `text` read as a day or a week alone, for Go To's date row (`cera_calendar::quick::date_alone`): read as the sentence
+/// reads a day, with no contacts and nothing chosen, so "5 march" is the day a new event typed so would be on.
+pub fn date_alone(window: &CalendarWindow, text: &str) -> Option<quick::Typed> {
+    let directory = Directory::default();
+    let now = jiff::Timestamp::now().to_zoned(window.zone_of());
+    let settings = Settings {
+        now: &now,
+        week_start: window.inner().week_start.get(),
+        twelve_hour: crate::clock::twelve_hour(),
+        day_first: day_first(),
+        chosen: None,
+        directory: &directory,
+        dismissed: &[],
+    };
+    quick::date_alone(text, &settings)
+}
+
 /// `text` read as an event for the calendar a new event goes to; none where no calendar shown can take one.
 pub fn read(window: &CalendarWindow, text: &str) -> Option<Made> {
     let (user_id, calendar_id) = edit::new_event_calendar(window)?;

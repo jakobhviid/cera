@@ -86,8 +86,9 @@ impl List {
     }
 }
 
-/// A creation row read from the text typed, where it reads as the thing to create (the Calendar's "New Event “…”").
-pub type Reads<'a> = &'a dyn Fn(&str) -> Option<Row>;
+/// The rows read from the text typed, where it reads as something (rule 8): the Calendar's date row and "New Event
+/// “…”", a snooze's typed time. Each says what the text was read as; text that reads as nothing gives none.
+pub type Reads<'a> = &'a dyn Fn(&str) -> Vec<Row>;
 
 /// What a level orders, borrowed from it.
 #[derive(Clone, Copy)]
@@ -97,7 +98,7 @@ pub struct Of<'a> {
     pub before: Before,
     /// The creation row (rule 9).
     pub create: Option<&'a Create>,
-    /// A row read from what is typed (rule 8), last before the search row.
+    /// The rows read from what is typed (rule 8), last before the search row.
     pub reads: Option<Reads<'a>>,
     /// Go To's last row (rule 11), with the search field's key.
     pub search: Option<&'a Option<String>>,
@@ -166,9 +167,8 @@ impl Order {
         }
         if let Some(reads) = of.reads
             && !query.commands_only
-            && let Some(row) = reads(text)
         {
-            shown.push(Shown::of(row));
+            shown.extend(reads(text).into_iter().map(Shown::of));
         }
         if let Some(key) = of.search
             && !query.commands_only

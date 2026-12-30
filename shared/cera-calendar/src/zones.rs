@@ -651,6 +651,33 @@ pub fn offered() -> Vec<String> {
     names
 }
 
+/// Places Proton keeps under an older name than the tz database's now ("Europe/Kiev" for Kyiv, renamed in 2022): the
+/// picker shows the current one, and finds the zone by either ([`other_names`]).
+const RENAMED: &[(&str, &str)] = &[("Europe/Kiev", "Kyiv")];
+
+/// The place's name for a zone as Proton keeps it, as the picker shows it: the city's current name ("Kyiv" for
+/// `Europe/Kiev`), else [`city_of`].
+pub fn place_name(zone: &str) -> String {
+    RENAMED.iter().find(|(kept, _)| *kept == zone).map_or_else(|| city_of(zone), |(_, now)| (*now).to_owned())
+}
+
+/// The other names a zone Proton keeps is known by, for finding it: the old names the tz database links to it
+/// ("Calcutta" for `Asia/Kolkata`, "Saigon" for `Asia/Ho_Chi_Minh`), and a renamed place's name as Proton keeps it
+/// ("Kiev"). One place is one row, found by any of its names.
+pub fn other_names(zone: &str) -> Vec<String> {
+    let shown = place_name(zone);
+    let mut names: Vec<String> = LINKS
+        .iter()
+        .filter(|(alias, target)| proton_zone(target) == zone && alias.contains('/') && !alias.starts_with("Etc/"))
+        .map(|(alias, _)| city_of(alias))
+        .chain(RENAMED.iter().filter(|(kept, _)| *kept == zone).map(|(kept, _)| city_of(kept)))
+        .filter(|name| *name != shown)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The name of the city or place a zone is named for, as a person says it: "America/Argentina/Buenos_Aires" is
 /// "Buenos Aires", "UTC" is "UTC".
 pub fn city_of(zone: &str) -> String {
@@ -1283,6 +1310,10 @@ mod tests {
         assert_eq!(proton_zone("US/Pacific"), "America/Los_Angeles");
         assert_eq!(proton_zone("US/Eastern"), "America/New_York");
         assert_eq!(proton_zone("Asia/Calcutta"), "Asia/Kolkata");
+        assert!(other_names("Asia/Kolkata").contains(&"Calcutta".to_owned()), "found by its old name");
+        assert_eq!(place_name("Europe/Kiev"), "Kyiv", "shown by its current name");
+        assert!(other_names("Europe/Kiev").contains(&"Kiev".to_owned()));
+        assert_eq!(place_name("Asia/Kolkata"), "Kolkata");
         assert_eq!(proton_zone("GB"), "Europe/London");
         assert_eq!(proton_zone("Etc/Universal"), "UTC", "linked, then sent as the zone Proton keeps for it");
         assert_eq!(proton_zone("America/Fort_Wayne"), "America/New_York");
