@@ -13,6 +13,7 @@ use crate::actions::{Pending, failed};
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
+pub mod area;
 mod book;
 pub mod bond;
 pub(crate) mod dav;
@@ -356,16 +357,20 @@ impl OpenAccount {
     /// the contacts not deleted with their addresses in the SDK's order of them (`display_order`), as the SDK's list
     /// gives them; the SDK's own list (`Contact::contact_list`) makes three queries a contact, about a second for
     /// 20,000 in a debug build, on every ring (review-contacts-robustness.md, P1; ARCHITECTURE.md, "Using the SDK").
+    ///
+    /// While the account follows a main account open beside it, Cera's copies of that account's contacts are left out
+    /// (`contacts::area`): the main account's cards are the person's.
     pub async fn contacts(&self) -> Result<Vec<ContactRow>, MailError> {
         let tether = self.context().user_stash().connection();
+        let mark = self.hidden_mark();
         let mut rows: Vec<ContactRow> = tether
             .do_query(
-                "SELECT contacts.local_id, contacts.name, contact_emails.email FROM contacts \
+                "SELECT contacts.local_id, contacts.name, contact_emails.email, contacts.uid FROM contacts \
                  LEFT JOIN contact_emails ON contact_emails.local_contact_id = contacts.local_id \
                  WHERE contacts.deleted = 0 \
                  ORDER BY contacts.local_id, contact_emails.display_order, contact_emails.local_id",
                 Vec::new(),
-                |mut found| {
+                move |mut found| {
                     let mut rows: Vec<ContactRow> = Vec::new();
                     while let Ok(Some(row)) = found.next() {
                         let (Ok(id), Ok(name), Ok(email)) =
@@ -373,6 +378,10 @@ impl OpenAccount {
                         else {
                             continue;
                         };
+                        let uid: Option<String> = row.get(3).ok().flatten();
+                        if area::hides(mark.as_deref(), uid.as_deref().unwrap_or_default()) {
+                            continue;
+                        }
                         let id = id.unsigned_abs();
                         if rows.last().is_none_or(|last| last.id != id) {
                             rows.push(ContactRow { id, name, emails: Vec::new() });

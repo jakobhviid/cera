@@ -41,7 +41,7 @@ async fn memberships(account: &OpenAccount) -> Result<(Memberships, HashMap<Stri
     for (contact, email, group) in held {
         by_contact.entry(contact).or_default().insert((email, group));
     }
-    let groups = account.contact_groups().await?.into_iter().map(|group| (group.name, (group.id, group.color))).collect();
+    let groups = account.contact_groups_all().await?.into_iter().map(|group| (group.name, (group.id, group.color))).collect();
     Ok((by_contact, groups))
 }
 

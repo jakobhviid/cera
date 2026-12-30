@@ -58,7 +58,29 @@ impl OpenAccount {
     }
 
     /// The account's contact groups, in Proton's order, as the store has them: no request to Proton.
+    ///
+    /// While the account follows a main account open beside it (`contacts::area`), a group holding Cera's copies alone
+    /// is the bond's copy of the main account's group of that name and is not listed, and the others count only the
+    /// addresses shown.
     pub async fn contact_groups(&self) -> Result<Vec<ContactGroupRow>, MailError> {
+        let mut rows = self.contact_groups_all().await?;
+        if self.hidden_mark().is_some() {
+            let mut shown = Vec::with_capacity(rows.len());
+            for mut row in rows {
+                let hidden = self.hidden_in_group(&row.id).await?;
+                if hidden > 0 && hidden >= row.members {
+                    continue;
+                }
+                row.members = row.members.saturating_sub(hidden);
+                shown.push(row);
+            }
+            rows = shown;
+        }
+        Ok(rows)
+    }
+
+    /// Every one of the account's groups, the bond's copies of the main account's too: what the bond reads.
+    pub(crate) async fn contact_groups_all(&self) -> Result<Vec<ContactGroupRow>, MailError> {
         let tether = self.context().user_stash().connection();
         let groups = ContactGroup::find("ORDER BY display_order", params![], &tether).await.map_err(sdk)?;
         let mut rows = Vec::new();

@@ -53,6 +53,7 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     crate::site_icons::settings_changed(&before, &after);
     if before.save_contacts_in != after.save_contacts_in {
         crate::card_names::save_in_changed();
+        crate::contacts_area::save_in_changed();
     }
     if before.colours != after.colours {
         crate::calendar::colours_changed(after.colours);

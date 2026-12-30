@@ -14,6 +14,7 @@ mod card_names;
 mod clock;
 mod composer;
 mod contacts;
+mod contacts_area;
 mod divider;
 mod dock;
 mod drag;

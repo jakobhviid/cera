@@ -23,5 +23,9 @@ mail-crypto-inbox = { workspace = true }
 hmac = { workspace = true }
 sha1 = { workspace = true }
 
+# `CERA_DEV_APP=1`: the GNOME app's own folders and keyring, for a check on a lab VM.
+[target.'cfg(target_os = "linux")'.dependencies]
+cera-linux = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -822,8 +822,9 @@ lookups read the accounts' cards in (`lookup_order`: the chosen account, then th
 rest), used by `CardNames`, the sender's picture (`senders::sender_picture_in`), the composer's suggestions
 (`recipients::merge_suggestions`), Go To's people (`one_list::people`, which drops another account's copy of a person
 the chosen account holds) and the person card. Cards are never merged across accounts. Every read is the store's, so no
-request is added (`guard.rs`, `saving_contacts_in_one_account_asks_proton_nothing`). The seam for "Contacts across
-accounts" (ROADMAP): the bond's main account is this setting's account.
+request is added (`guard.rs`, `saving_contacts_in_one_account_asks_proton_nothing`). The bond's main account is this
+setting's account, and while a bond holds the reads leave a follower's copies out ("The one contacts area"); without
+one, this order is all there is.
 
 **Signature in Replies and Forwards** is `Preferences::signature_in_replies` (on). The SDK's reply and forward drafts
 begin with the From address's signature between the place to write and the quote, as Proton's web app's composer does
@@ -1860,9 +1861,47 @@ Requests (`guard.rs`): the preview 0; a backup 1 when the store lacks the cards 
 and their pictures); the first copy of 25 contacts 3, one a run; a change 1 and a deletion 1; the follower's own
 brought in 2 (the batch into main and the deletion after) or deleted 1; a restore 2; main is asked nothing by the copy.
 The copies come back in the follower's next event poll, which the event source asks for as the web app's count allows
-("Using the SDK"); that is the loop's cost, never the bond's. What drives `run` (the main's contacts ringing, and
-`Ran::next`) is the windows'. Flatpak impact: none (the backups are files in the app's own data folder; the requests
-are the ones the window makes).
+("Using the SDK"); that is the loop's cost, never the bond's. Flatpak impact: none (the backups are files in the app's
+own data folder; the requests are the ones the window makes).
+
+**The one contacts area** (`contacts/area.rs`; DESIGN.md, "Accounts"). While a follower and its main account are
+both open, they are one area: the follower's reads leave Cera's copies out, so a person is the main account's card
+alone, and editing them edits it. The rule is in the store's reads themselves, not in each window, so GNOME's windows
+and the Mac's core process follow it with no rule of their own, and a read a window adds later follows it too:
+`OpenAccount::contacts` (with it the person card, the cards' names, a sender's picture, Go To's people, the Contacts
+window's list, Merge's duplicates, the desktop's search and the AI agents' contacts), `recipient_suggestions`,
+`contact_group_members`, `contact_groups` (a group holding copies alone is the bond's copy of the main account's group
+of that name and is not listed; the others count only what shows) and the cards' fill, which fetches no hidden copy's
+card or picture (nothing shows them; the bond and the backup read what they need themselves, and the bond reads its
+groups unfiltered, `contact_groups_all`). Why each part:
+
+- **`area::settle(accounts)` is the one call** a window makes, as its accounts open and close (GNOME's
+  `contacts_area::watch`, from the model's account list and from an account Proton signs out; the Mac's core process
+  in `remote/background.rs`, as the served accounts change) and after a bond is made or left. It reads each account's
+  record (the store; no request) and sets, on each follower whose main is among `accounts`, the main whose copies it
+  hides, by the copies' UID mark (`bond::main_mark`), so a copy the event loop brings in later is hidden at once. A
+  change rings the account's `watch_contacts`, so every window reads again by the watch it already has.
+- **Hidden by the follower's record, not by the UID alone.** A follower turned off keeping its copies shows them again
+  as ordinary cards, as Leave says; a UID alone could not tell those from a bond's. The other side of it: Cera on a
+  second computer, where the bond was not made, shows the copies until it is made there too (S3).
+- **Only beside the main account.** A copy whose original cannot be shown (the main account signed out, or its
+  session ended) is shown as the follower's card, so no one vanishes from Cera.
+- **The follower's own contacts** (not yet brought in, or added outside Cera) are its own, shown as ever.
+- **The runner** (`area::Runner`) is a task per follower whose main is Save Contacts In's account (one whose copies
+  follow another waits for the person: changing Save Contacts In never rewrites a follower in silence): `bond::run`
+  at the start, where the record left it (`standing`), again at `Ran::next` (the first copy's gap, never sooner, a ring
+  meanwhile kept for after it), and in step on each ring of the main account's contacts, `area::SETTLE` (two seconds)
+  after it so a burst is one run. In step it has no timer, so time alone asks Proton nothing, and a ring with nothing
+  to copy asks nothing (`guard.rs`, `an_idle_bond_and_its_runner_ask_proton_nothing`). GNOME starts it with the area
+  (`contacts_area`), the Mac's core process the same (`Background`), each from the preferences on disk at every run.
+- **`cera-dev`'s live limit is in the record.** A bond joined with `only <prefix>` (the lab accounts' check) keeps
+  the prefix in `cera_bond.only_prefix`, so the app's runner, started with no limit, touches only those contacts too.
+  `CERA_DEV_APP=1` has `cera-dev` work on the GNOME app's own folders and keyring while it is closed, on a lab VM, so a
+  bond made there is the app's.
+
+Requests: settling the area and every read through it, none; the runner in step, none, at a ring with nothing to copy
+none; what it runs is the bond's own budget above. Flatpak impact: none (no new permission, nothing new kept but a
+column in the follower's store).
 
 ## What Cera may keep itself
 

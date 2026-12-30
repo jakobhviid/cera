@@ -212,6 +212,17 @@ contact list) are views over each account's state, never copies.
   two.
 - **Never merged across accounts:** the same person in two accounts is two cards; duplicates are looked for within
   one account only. A silent merge would hide where a change goes.
+- **One contacts area while an account copies its contacts to another** (ROADMAP, "Contacts across accounts"; built in
+  the core and on GNOME 2026-12-30): while a follower and its main account (Save Contacts In's) are both open, Cera's
+  copies in the follower are never shown. The person card, a sender's name and picture, the composer's suggestions,
+  Go To's people, the Contacts window's list and groups, Merge's duplicates and the desktop's search show the main
+  account's card alone, one per person, so editing a person edits the main account's card, which the bond copies on.
+  The follower's own contacts (not yet brought in, or added in its web interface) still show as its own; a group of
+  the follower's holding copies alone is the bond's copy of the main account's and is not listed. With the main
+  account signed out, the copies show as the follower's cards, so no one vanishes; a follower turned off keeping its
+  copies shows them as ordinary cards. Without a bond nothing changes: Save Contacts In's order. The rule is the
+  core's (`cera_core::contacts::area`), in its reads, so the Mac's apps follow it as they are; making and leaving a
+  bond is the Sync page's (S3). Flatpak impact: none.
 
 ### The three windows
 

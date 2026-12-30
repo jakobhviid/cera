@@ -120,6 +120,9 @@ pub struct OpenAccount {
     read_for_calendar: crate::invitations::Kept,
     /// What runs in the background for the account, which a Sign Out stops first (`work`).
     work: crate::work::Work,
+    /// The main account whose contacts' copies this account leaves out of its reads, while it follows one open beside
+    /// it (`contacts::area`).
+    pub(crate) area: crate::contacts::area::Held,
 }
 
 impl OpenAccount {
@@ -616,6 +619,7 @@ impl Core {
             kept_pictures: Default::default(),
             read_for_calendar: Default::default(),
             work: Default::default(),
+            area: Default::default(),
         };
         // Content search is on for every account by default, given once (`content_search`); the store alone.
         if let Err(error) = account.content_search_by_default().await {

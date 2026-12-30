@@ -9,6 +9,7 @@
 //!
 //! Every other test passes the guard too: the fake fails a test that trips it (`common::FakeProton`).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use cera_core::actions::Act;
@@ -380,6 +381,12 @@ const BOND_DELETION: Budget = Budget { first: 1, again: 0 };
 const BOND_OWN_BROUGHT_IN: Budget = Budget { first: 2, again: 0 };
 const BOND_OWN_DELETED: Budget = Budget { first: 1, again: 0 };
 const BOND_RESTORED: Budget = Budget { first: 2, again: 0 };
+
+/// The bond in step and left alone (`contacts::area::Runner`): its runner waits on the main account's contacts ringing,
+/// never on a timer, so a day with no change asks nothing; a ring that changes nothing the bond copies (a group made in
+/// the main account, whose free follower keeps no groups) asks nothing either; and the one area read for the windows
+/// is the stores' (`area::settle`). Proton's event loop is the accounts' own and not the bond's.
+const BOND_IDLE: Budget = Budget { first: 0, again: 0 };
 
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
@@ -8919,4 +8926,48 @@ async fn a_restore_keeps_to_its_budget() {
     let first = settled_count(&two.work).await - before;
     bond::restore(&two.follower, "Work", &work, Duration::ZERO).await.expect("restored again");
     within("a restore", &BOND_RESTORED, first, settled_count(&two.work).await - before - first);
+}
+
+/// The requests `fake` has had but the group made in the test (`POST core/v4/labels`), once none has come for a while.
+async fn settled_count_but_labels(fake: &FakeProton) -> usize {
+    let all = settled_count(fake).await;
+    let labels = fake.server().received_requests().await.expect("recorded").iter().filter(|request| request.url.path() == "/api/core/v4/labels").count();
+    all - labels
+}
+
+/// A day of an idle bond: the runner started in step asks nothing at its start, nothing while time passes, and nothing
+/// when the main account's contacts ring with nothing to copy; settling the area for the windows asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_bond_and_its_runner_ask_proton_nothing() {
+    use cera_core::contacts::area::{self, Runner};
+    use cera_core::contacts::bond::{self, OwnContacts};
+    let two = crate::bond::two(false).await;
+    crate::bond::make(&two.main, "Friend", 5).await;
+    let backups = crate::bond::backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &crate::bond::options()).await.expect("joined");
+    crate::bond::run_through(&two, &crate::bond::options()).await;
+    let crate::bond::Two { private, work, _private_core, work_core: _work_core, main, follower, .. } = two;
+    for fake in [&private, &work] {
+        let label = json!({ "ID": "g-new", "Name": "New", "Path": "New", "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 1, "Sticky": 0, "Notify": 0 });
+        Mock::given(method("POST")).and(path("/api/core/v4/labels")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": label }))).mount(fake.server()).await;
+    }
+    let accounts = [Arc::new(main), Arc::new(follower)];
+    let count = async || settled_count_but_labels(&private).await + settled_count_but_labels(&work).await;
+
+    let before = count().await;
+    let area = area::settle(&accounts).await;
+    let options: Arc<dyn Fn() -> bond::Options + Send + Sync> = Arc::new(crate::bond::options);
+    let runner = Runner::start_settling(&area, &accounts, Some(accounts[0].user_id.as_str()), options, Duration::from_millis(5));
+    assert_eq!(runner.running(), 1);
+    // Time passing, the runner in step: it waits on a ring alone.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let first = count().await - before;
+    // The main account's contacts ring with nothing to copy, twice.
+    for name in ["New", "Newer"] {
+        accounts[0].create_contact_group(name, "#DB60D6").await.expect("a group");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let again = count().await - before - first;
+    within("an idle bond and its runner", &BOND_IDLE, first, again);
+    drop(runner);
 }

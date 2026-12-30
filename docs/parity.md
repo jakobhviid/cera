@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 189 | 39 |
+| Built | 190 | 40 |
 | Partly | 41 | 30 |
 | Designed | 18 | 158 |
 | Not built | 4 | 19 |
 | N/A | 9 | 15 |
 
-Of the 261 rows, 178 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 55 of them differ **on purpose** too), 1 **not planned**, 47 more **on purpose**, 26 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 262 rows, 178 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 55 of them differ **on purpose** too), 1 **not planned**, 47 more **on purpose**, 27 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -200,6 +200,7 @@ Of the 261 rows, 178 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | One search over the sources (this computer and Proton), each result once with where it was found | Built | Designed | not yet: the Mac (M3), on the same core layer (`cera_core::searching`); on GNOME the search field's suggestions and Return's results, a message found by both one row, the results newest first and Proton's paged as one scrolls, "Found on this computer", "Found at Proton" or both in each row's tooltip and to a screen reader |
 | Reply inline with Pop Out; "Reply in a New Window" setting | Built | Designed | not yet: the Mac (M3); built on GNOME: Reply, Reply All and Forward inline at the top of the conversation (at the foot when it reads oldest first), the fields folded to one line, Pop Out, Escape, one per conversation kept while another shows; Preferences, Mail, Composing, Reply in a New Window opens each in a window at once |
 | Save Contacts In: with two or more accounts, one account that gets new contacts, imports and Add to Existing Contact…, and whose card is read first for the person card, senders, suggestions and Go To's people | Built | Built | on the Mac (10F2) the Settings' Contacts page (the row is on both platforms) and the same core choice for the form's account and imports (not shown with one account); built on GNOME 2026-12-30: Preferences, Contacts, Saving, The Account in Use or an account by its label, the form naming the account, no request (`guard.rs`), checked on the VM with both lab accounts (a contact made in the chosen account and deleted) |
+| One contacts area while an account copies its contacts to another (the bond): a follower's copies never shown beside its main account, each person the main account's card alone in the person card, senders, suggestions, Go To, the Contacts window and its groups; the bond's runner beside it | Built | Built (unchecked) | the rule is the core's, in its reads (`cera_core::contacts::area`), so the Mac's apps follow it with no code of their own, and the Mac's core process settles the area and runs the bond as GNOME does (`remote/background.rs`); making or leaving a bond is the Sync page's (S3) on both, `cera-dev bond-join` until then; on GNOME checked on the VM with both lab accounts (2026-12-30) |
 | Signature in Replies and Forwards: the From address's signature between the place to write and the quote, on by default, replaced when From changes | Built | Designed | not yet: the Mac (10A; the rule is `OpenAccount::reply_draft_with`, the setting's row flips from Linux to both); built on GNOME 2026-12-30: Preferences, Mail, Composing; the SDK already begins replies and forwards so, as Proton's web app does, so the switch takes it out; checked on the VM with a test signature on a lab account, then restored |
 | New message in a window of its own | Built | Designed | not yet: the Mac (M3); built on GNOME (Ctrl+N, the list's header bar, the main menu, Go To, a person's New Message; checked on the VM 2026-12-28) |
 | From: every address and alias, grouped by account | Built | Designed | not yet: the Mac (M3); built on GNOME (a menu with a heading per account, the account's default first, the row shown with two accounts or one account's several addresses; checked on the VM with two accounts 2026-12-28; one account's several addresses seen only on the fake); Hide-My-Email below |

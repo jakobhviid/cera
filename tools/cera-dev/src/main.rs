@@ -249,6 +249,12 @@ usage:
                                 how far the follower is, and what was added or changed in it outside Cera
   cera-dev bond-leave <follower> keep|remove [only <prefix>]
                                 turn the follower off, its copies kept as ordinary cards or removed
+  cera-dev bond-area <account>...
+                                the one contacts area of the accounts as the windows read it: whom each follows and
+                                how many contacts it shows (a follower's copies left out); CERA_DEV_NAMES=<prefix>
+                                lists the names shown that start with it
+  CERA_DEV_APP=1 cera-dev ...   on a lab VM only: work on the GNOME app's own folders and keyring while it is closed
+                                (a bond made so is the app's, and its runner goes on with it at the next start)
 
   cera-dev serve <socket>       start the core process as the Mac's apps reach it (every kept account opened) and
                                 serve its wire at <socket> until Enter or the end of input
@@ -467,6 +473,7 @@ fn command(args: &[&str]) -> ExitCode {
             Ok(only) => run(bond_progress(main, follower, only)),
             Err(error) => fail(error),
         },
+        ["bond-area", ref accounts @ ..] if !accounts.is_empty() => run(bond_area(accounts)),
         ["bond-leave", follower, way @ ("keep" | "remove"), ref only @ ..] => match bond_only(only) {
             Ok(only) => run(bond_leave(follower, way, only)),
             Err(error) => fail(error),
@@ -602,8 +609,27 @@ fn run(work: impl Future<Output = Result<(), String>>) -> ExitCode {
     }
 }
 
-/// `cera-dev`'s own folders.
+/// Whether `cera-dev` works on the GNOME app's own folders and keyring (`CERA_DEV_APP=1`): for a check on a lab VM
+/// only, where the app holds the lab accounts and `cera-dev` must act on its stores (a contacts bond is recorded in
+/// the follower's store, and the app's windows read it). Refused while the app runs, so the two never use one
+/// session at once.
+fn app_mode() -> bool {
+    std::env::var_os("CERA_DEV_APP").is_some_and(|value| value == "1")
+}
+
+/// Whether a process named `cera` (the app) runs: its `comm` in `/proc`.
+fn app_running() -> bool {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|entry| {
+        std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|name| name.trim() == "cera")
+    })
+}
+
+/// `cera-dev`'s own folders, or the app's with [`app_mode`].
 fn paths() -> Result<Paths, String> {
+    #[cfg(target_os = "linux")]
+    if app_mode() {
+        return cera_linux::paths::paths().ok_or_else(|| "no HOME".to_owned());
+    }
     if let Some(home) = std::env::var_os("CERA_DEV_HOME") {
         let home = PathBuf::from(home);
         return Ok(Paths { data: home.join("data"), cache: home.join("cache") });
@@ -618,8 +644,20 @@ fn paths() -> Result<Paths, String> {
 
 async fn open() -> Result<Core, String> {
     let paths = paths()?;
-    let keyring = keyring::LabFile::open(paths.data.join("keyring")).map_err(|error| error.to_string())?;
-    let core = Core::open(&paths, Arc::new(keyring), Server::Proton).await.map_err(|error| error.to_string())?;
+    let keyring: Arc<dyn cera_core::keyring::Keyring> = if app_mode() {
+        if app_running() {
+            return Err("the app runs: quit it first (CERA_DEV_APP works on its stores while it is closed)".to_owned());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            cera_linux::keyring::keyring()
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err("CERA_DEV_APP is for the GNOME app".to_owned());
+    } else {
+        Arc::new(keyring::LabFile::open(paths.data.join("keyring")).map_err(|error| error.to_string())?)
+    };
+    let core = Core::open(&paths, keyring, Server::Proton).await.map_err(|error| error.to_string())?;
     if REQUESTS.load(std::sync::atomic::Ordering::SeqCst) {
         let _ = GUARD.set(Arc::clone(core.guard()));
     }
@@ -1955,6 +1993,37 @@ async fn bond_progress(main: &str, follower: &str, only: Option<String>) -> Resu
     let added = bond::added_outside(&main, &follower, &options).await.map_err(|error| error.to_string())?;
     if let Some(line) = bond::OutsideContact::line(&added, &follower_label) {
         println!("{line}");
+    }
+    Ok(())
+}
+
+/// The one contacts area of `accounts` as the windows read it (`cera_core::contacts::area`): whom each follows, and
+/// the contacts its reads show; with a prefix, their names too. The stores only, after each account's catch-up.
+async fn bond_area(accounts: &[&str]) -> Result<(), String> {
+    let core = open().await?;
+    let mut open = Vec::new();
+    for which in accounts {
+        let account = open_account(&core, which).await?;
+        account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+        open.push(account);
+    }
+    let area = cera_core::contacts::area::settle(&open).await;
+    let names: Option<String> = std::env::var("CERA_DEV_NAMES").ok();
+    for account in &open {
+        let label = bond_label(&core, account).await;
+        let main = open.iter().find(|open| area.main_of(&account.user_id) == Some(open.user_id.as_str()));
+        let standing = match main {
+            Some(main) => format!("follows {}", bond_label(&core, main).await),
+            None if area.is_main(&account.user_id) => "the main account".to_owned(),
+            None => "its own contacts".to_owned(),
+        };
+        let shown = account.contacts().await.map_err(|error| error.to_string())?;
+        println!("{label}: {standing}, {} contacts shown", shown.len());
+        if let Some(prefix) = &names {
+            for row in shown.iter().filter(|row| row.name.starts_with(prefix.as_str())) {
+                println!("  {}", row.name);
+            }
+        }
     }
     Ok(())
 }

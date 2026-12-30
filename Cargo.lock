@@ -854,6 +854,7 @@ dependencies = [
  "cera-calendar",
  "cera-client",
  "cera-core",
+ "cera-linux",
  "cera-wire",
  "hmac",
  "jiff",

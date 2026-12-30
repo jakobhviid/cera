@@ -262,7 +262,7 @@ impl OpenAccount {
     }
 
     async fn group_names(&self) -> HashMap<String, String> {
-        self.contact_groups().await.map(|groups| groups.into_iter().map(|group| (group.id, group.name)).collect()).unwrap_or_default()
+        self.contact_groups_all().await.map(|groups| groups.into_iter().map(|group| (group.id, group.name)).collect()).unwrap_or_default()
     }
 }
 

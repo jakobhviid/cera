@@ -333,14 +333,22 @@ impl TableObserver for ContactTables {
 
 /// Rings when an account's contacts or groups change ([`OpenAccount::watch_contacts`]); a window then reads
 /// [`OpenAccount::contacts`] again, from the store.
-pub struct ContactsChanged(mail_stash::stash::WatcherHandle);
+/// It rings too when the account's contacts area changes (`contacts::area::settle`: a bond's copies left out or shown
+/// again), so every window reads the cards the area shows.
+pub struct ContactsChanged(mail_stash::stash::WatcherHandle, tokio::sync::watch::Receiver<u64>);
 
 impl ContactsChanged {
     /// Waits for the next change; changes in a burst ring once. `false` when the store's channel has closed (the
     /// store went away): nothing will ring again, and a loop that waits here must end, for a closed channel answers
     /// at once, every time, and the loop would spin.
     pub async fn next(&mut self) -> bool {
-        rang(&self.0.receiver).await
+        tokio::select! {
+            rang = rang(&self.0.receiver) => rang,
+            Ok(()) = self.1.changed() => {
+                self.1.borrow_and_update();
+                true
+            }
+        }
     }
 }
 
@@ -372,13 +380,15 @@ impl OpenAccount {
             })
             .await
             .map_err(sdk)?;
-        Ok(ContactsChanged(handle))
+        Ok(ContactsChanged(handle, self.area_held().subscribe()))
     }
 
     /// The contacts with an address in the group `group` (Proton's ID for it), as the store has them: no request.
+    /// While the account follows a main account open beside it, Cera's copies are left out (`contacts::area`).
     pub async fn contact_group_members(&self, group: &str) -> Result<Vec<u64>, MailError> {
+        let hidden = self.hidden_contacts().await?;
         let tether = self.context().user_stash().connection();
-        tether
+        let members: Vec<u64> = tether
             .query_values(
                 "SELECT DISTINCT contact_emails.local_contact_id AS value FROM contact_email_groups \
                  JOIN contact_emails ON contact_emails.local_id = contact_email_groups.local_contact_email_id \
@@ -386,7 +396,8 @@ impl OpenAccount {
                 params![group.to_owned()],
             )
             .await
-            .map_err(sdk)
+            .map_err(sdk)?;
+        Ok(members.into_iter().filter(|id| !hidden.contains(id)).collect())
     }
 }
 

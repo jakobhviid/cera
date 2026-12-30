@@ -40,6 +40,7 @@ pub async fn added_outside(main: &OpenAccount, follower: &OpenAccount, options: 
     if state.main != main.user_id {
         return Ok(Vec::new());
     }
+    let options = &options.limited_by(state.only.as_deref());
     let own: HashSet<String> = follower.bond_own().await?.into_iter().filter(|own| own.state != "deleted").map(|own| own.remote_id).collect();
     let mut added: Vec<OutsideContact> = listed(follower)
         .await?
@@ -197,6 +198,7 @@ impl Leave {
 pub async fn leave(follower: &OpenAccount, leave: Leave, options: &Options) -> Result<Ran, MailError> {
     let mut ran = Ran::default();
     let Some(state) = follower.bond_state().await? else { return Err(Refusal::NotAFollower.into()) };
+    let options = &options.limited_by(state.only.as_deref());
     if leave == Leave::RemoveCopies {
         let copies = copies(follower, &state.main).await?;
         let mut ids: Vec<u64> = Vec::new();

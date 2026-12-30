@@ -141,6 +141,10 @@ impl Shared {
     }
 }
 
+/// How often the core process looks at Save Contacts In for the bond's runner: the apps keep the setting, and the
+/// process reads its file (no request).
+const SAVE_IN_LOOK: Duration = Duration::from_secs(30);
+
 /// The accounts open now, of those served.
 fn open_of(served: &[Served]) -> Vec<(String, Arc<OpenAccount>)> {
     served.iter().filter_map(|served| Some((served.account.user_id.clone(), Arc::clone(served.open.as_ref()?)))).collect()
@@ -184,6 +188,41 @@ impl Background {
 
         let first = open_of(&served.borrow_and_update());
         let accounts = |open: &[(String, Arc<OpenAccount>)]| open.iter().map(|(_, open)| Arc::clone(open)).collect::<Vec<_>>();
+
+        // The one contacts area of the accounts open, settled as they come and go and as Save Contacts In changes, and
+        // the contacts bond's runner beside it (`contacts::area`), as GNOME's `contacts_area` does.
+        {
+            let (shared, mut served) = (shared.clone(), served.clone());
+            tasks.push(
+                tokio::spawn(async move {
+                    let mut runner: Option<crate::contacts::area::Runner> = None;
+                    let mut settled: Option<(Vec<String>, Option<String>)> = None;
+                    let mut every = tokio::time::interval(SAVE_IN_LOOK);
+                    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        let open: Vec<Arc<OpenAccount>> = open_of(&served.borrow_and_update()).into_iter().map(|(_, open)| open).collect();
+                        let save_in = shared.preferences().save_contacts_in;
+                        let now = (open.iter().map(|open| open.user_id.clone()).collect::<Vec<_>>(), save_in.clone());
+                        if settled.as_ref() != Some(&now) {
+                            // The last runner stops before the area changes under it.
+                            drop(runner.take());
+                            let area = crate::contacts::area::settle(&open).await;
+                            let data = shared.data.clone();
+                            let options: Arc<dyn Fn() -> crate::contacts::bond::Options + Send + Sync> = Arc::new(move || {
+                                crate::contacts::bond::Options::from_preferences(&Preferences::load(&data.join(crate::preferences::FILE)))
+                            });
+                            runner = Some(crate::contacts::area::Runner::start(&area, &open, save_in.as_deref(), options));
+                            settled = Some(now);
+                        }
+                        tokio::select! {
+                            changed = served.changed() => if changed.is_err() { return },
+                            _ = every.tick() => {}
+                        }
+                    }
+                })
+                .abort_handle(),
+            );
+        }
 
         // Each account's calendars kept current, and the event loop's pace, followed as accounts come and go and the
         // apps' windows change.

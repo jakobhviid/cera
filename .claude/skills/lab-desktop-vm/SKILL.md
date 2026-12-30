@@ -125,6 +125,18 @@ as Proton's web calendar does and gives the scope back. It refuses any account w
 Check with `cera-dev calendars` that it is gone. One unlock per calendar, and if Proton answers with a CAPTCHA or a rate
 limit, stop: never try again in a loop.
 
+## cera-dev on the VM, on the app's own stores
+
+Some checks need the app's own stores changed with no window for it yet (a contacts bond, recorded in the follower's
+store, 2026-12-30). `CERA_DEV_APP=1 cera-dev ...` works on the app's folders (`cera-dev-build` for a debug build) and
+its keyring, and refuses while the app runs: push a stripped `cera-dev` beside the app (`objcopy --strip-debug`, then
+`inc file push --project "$P" <file> "$VM/opt/cera/cera-dev" --mode 0755` from a bash that sourced `common.sh`, with
+`EREBUS_DIR` set when the main checkout's default does not find Erebus), stop the app, and run it in the session
+(`run-in-session.sh sh -c 'CERA_DEV_APP=1 /opt/cera/cera-dev accounts'`, which needs the session's keyring). Mask the
+addresses in what it prints (`sed -E "s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<addr>/g"`). A bond for a check is joined with
+`only "Cera test:"`, kept in the bond's record so the app's runner touches nothing else; Save Contacts In must name the
+main account for the runner to run (the app's `settings.json`, `saveContactsIn`; put it back after).
+
 ## The Flatpak
 
 The VMs carry no Flatpak; a check of the bundle (`linux/flatpak/build.sh`, or a build's `.flatpak`) brings it and

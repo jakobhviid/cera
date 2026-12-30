@@ -501,3 +501,123 @@ async fn a_copy_is_in_the_groups_of_its_original_by_name() {
     let again = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
     assert_eq!(again.asked(), 0, "{again:?}");
 }
+
+/// Waits, up to ten seconds, for `done` to hold.
+async fn until(what: &str, mut done: impl AsyncFnMut() -> bool) {
+    let started = tokio::time::Instant::now();
+    while !done().await {
+        assert!(started.elapsed() < Duration::from_secs(10), "never came: {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The one area (`cera_core::contacts::area`): once Work follows Private and both are open, every read the windows make
+/// of Work's contacts leaves its copies out, so each person is Private's card alone (the names, the suggestions, the
+/// groups and their members), and a watch of Work's contacts rings for its windows to read again. Work's own contacts
+/// still show; with Private closed, the copies show as Work's cards, so no one vanishes; and turned off keeping them,
+/// they are ordinary cards again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_one_area_shows_each_person_once_and_a_copy_only_where_its_original_cannot_be() {
+    use cera_core::card_names::CardNames;
+    use cera_core::contacts::area;
+    use cera_core::recipients::{SuggestionKind, merge_suggestions};
+    let two = two(true).await;
+    make(&two.main, "Friend", 3).await;
+    let group = json!({ "ID": "g-friends", "Name": "Friends", "Path": "Friends", "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 1, "Sticky": 0, "Notify": 0 });
+    for (fake, id) in [(&two.private, "g-friends"), (&two.work, "g-friends-work")] {
+        let mut label = group.clone();
+        label["ID"] = json!(id);
+        Mock::given(method("POST")).and(path("/api/core/v4/labels")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": label }))).mount(fake.server()).await;
+        Mock::given(method("PUT"))
+            .and(path("/api/contacts/v4/contacts/emails/label"))
+            .respond_with(|request: &wiremock::Request| {
+                let asked: Value = request.body_json().expect("JSON");
+                let responses: Vec<Value> = asked["ContactEmailIDs"].as_array().expect("addresses").iter().map(|id| json!({ "ID": id, "Response": { "Code": 1000 } })).collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+            })
+            .mount(fake.server())
+            .await;
+    }
+    two.main.create_contact_group("Friends", "#DB60D6").await.expect("a group");
+    let friend = two.main.contacts().await.expect("contacts").into_iter().find(|row| row.name == "Friend 1").expect("Friend 1");
+    two.main.add_contacts_to_group(&[friend.id], "g-friends").await.expect("in the group");
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+    // Work's own, added outside Cera after the bond: shown as Work's.
+    make(&two.follower, "Colleague", 1).await;
+    assert_eq!(names(&two.follower).await, ["Colleague 0", "Friend 0", "Friend 1", "Friend 2"], "before the area is settled, every card");
+    let work_group = two.follower.contact_groups().await.expect("groups").into_iter().find(|group| group.name == "Friends").expect("Work's Friends");
+
+    let mut watch = two.follower.watch_contacts().await.expect("a watch");
+    let area = area::settle(&[&two.main, &two.follower]).await;
+    assert_eq!(area.main_of(WORK), Some(PRIVATE));
+    assert!(area.is_main(PRIVATE) && area.main_of(PRIVATE).is_none());
+    assert_eq!(two.follower.in_area_of().as_deref(), Some(PRIVATE));
+    assert!(tokio::time::timeout(Duration::from_secs(5), watch.next()).await.expect("rang"), "Work's windows read again");
+
+    assert_eq!(names(&two.follower).await, ["Colleague 0"], "Work shows its own alone");
+    assert_eq!(names(&two.main).await, ["Friend 0", "Friend 1", "Friend 2"]);
+    let card_names = CardNames::read(&[&two.follower, &two.main]).await;
+    assert_eq!(card_names.card_name(Some(WORK), "friend1@example.com"), Some("Friend 1"), "Private's card names a person met in Work");
+    let suggestions: Vec<_> =
+        merge_suggestions(vec![(WORK.to_owned(), two.follower.recipient_suggestions().await.expect("Work's")), (PRIVATE.to_owned(), two.main.recipient_suggestions().await.expect("Private's"))], None);
+    let people: Vec<&str> = suggestions.iter().filter(|suggestion| matches!(suggestion.kind, SuggestionKind::Person { .. })).map(|suggestion| suggestion.name.as_str()).collect();
+    assert_eq!(people.iter().filter(|name| name.starts_with("Friend 1")).count(), 1, "{people:?}");
+    let work_suggests = two.follower.recipient_suggestions().await.expect("Work's");
+    assert!(work_suggests.iter().all(|suggestion| !suggestion.name.starts_with("Friend")), "no copy, nor the bond's group: {:?}", work_suggests.iter().map(|s| &s.name).collect::<Vec<_>>());
+    assert!(two.follower.contact_groups().await.expect("groups").iter().all(|group| group.name != "Friends"), "the bond's copy of Private's group is Private's");
+    assert!(two.follower.contact_group_members(&work_group.id).await.expect("members").is_empty());
+    assert_eq!(two.main.contact_groups().await.expect("Private's groups").len(), 1);
+    let person = two.follower.person_card("friend1@example.com").await.expect("the card");
+    assert!(person.contact.is_none(), "Work holds no card of Friend 1 to open: Private's is the one edited");
+
+    // Private closed: Work's copies are its cards again.
+    area::settle(&[&two.follower]).await;
+    assert_eq!(names(&two.follower).await.len(), 4);
+    // Open again beside it, then turned off keeping the copies: ordinary cards.
+    area::settle(&[&two.main, &two.follower]).await;
+    assert_eq!(names(&two.follower).await.len(), 1);
+    bond::leave(&two.follower, Leave::KeepCopies, &options()).await.expect("left");
+    let area = area::settle(&[&two.main, &two.follower]).await;
+    assert!(area.is_empty() && two.follower.in_area_of().is_none());
+    assert_eq!(names(&two.follower).await.len(), 4);
+}
+
+/// The bond's runner (`area::Runner`): started for a follower of the account Save Contacts In chose, it makes the first
+/// copy where the record left it, then copies a change in the main account when its contacts ring; for a follower of
+/// another account it runs nothing. A bond joined with `cera-dev`'s `only` keeps that limit in its record, so a runner
+/// started with none touches only those contacts.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_runner_copies_at_the_start_and_at_each_change_and_only_for_save_contacts_ins_account() {
+    use cera_core::contacts::area::{self, Runner};
+    let Two { private: _private, work: _work, private_book: _, work_book, _private_core, work_core: _work_core, main, follower } = two(false).await;
+    let (main, follower) = (Arc::new(main), Arc::new(follower));
+    make(&main, "Friend", 3).await;
+    make(&main, "Other", 2).await;
+    let main_backup = bond::back_up(&main, "Private", GAP).await.expect("backed up").file;
+    let follower_backup = bond::back_up(&follower, "Work", GAP).await.expect("backed up").file;
+    let only = Options { only: Some("Friend".to_owned()), ..options() };
+    bond::join(&main, "Private", &follower, "Work", OwnContacts::default(), &[main_backup, follower_backup], &only).await.expect("joined");
+    let accounts = [Arc::clone(&main), Arc::clone(&follower)];
+    let area = area::settle(&accounts).await;
+
+    let elsewhere = Runner::start(&area, &accounts, Some(WORK), Arc::new(options));
+    assert_eq!(elsewhere.running(), 0, "a follower of another account than Save Contacts In's waits for the person");
+    let none = Runner::start(&area, &accounts, None, Arc::new(options));
+    assert_eq!(none.running(), 0);
+
+    let runner = Runner::start_settling(&area, &accounts, Some(PRIVATE), Arc::new(options), GAP);
+    assert_eq!(runner.running(), 1);
+    until("the first copy", async || work_book.ids().len() == 3).await;
+    let copied: Vec<String> = work_book.ids().iter().map(|id| work_book.text_of(id)).collect();
+    assert!(copied.iter().all(|card| card.contains("FN:Friend")), "the record's limit holds with a runner given none: {copied:?}");
+
+    let rows = main.contacts().await.expect("contacts");
+    let friend = rows.iter().find(|row| row.name == "Friend 2").expect("Friend 2");
+    let shown: ContactFields = main.contact(friend.id).await.expect("the card").into();
+    main.update_contact(friend.id, &shown, &ContactFields { name: "Friend 2 Renamed".to_owned(), ..shown.clone() }).await.expect("edited");
+    until("the change copied", async || work_book.ids().iter().any(|id| work_book.text_of(id).contains("FN:Friend 2 Renamed"))).await;
+    assert_eq!(work_book.ids().len(), 3, "put in place of the copy, never a second");
+    drop(runner);
+}

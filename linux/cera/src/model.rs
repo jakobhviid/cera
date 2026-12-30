@@ -139,6 +139,10 @@ impl Model {
                 closed = true;
             }
         }
+        if closed {
+            // A main account closed shows its follower's copies again (`cera_core::contacts::area`).
+            crate::contacts_area::watch(self.open_accounts().into_iter().map(|(_, open)| open).collect());
+        }
         if closed && let Some(changed) = &*self.changed.borrow() {
             changed(true);
         }
@@ -149,6 +153,8 @@ impl Model {
         crate::account_names::know(self.accounts.borrow().iter().map(|kept| kept.account.clone()).collect());
         // The cards' names that name people in every window, followed in the accounts open now.
         crate::card_names::watch(self.open_accounts().into_iter().map(|(_, open)| open).collect());
+        // The one contacts area of the accounts open, and the contacts bond's runner beside it.
+        crate::contacts_area::watch(self.open_accounts().into_iter().map(|(_, open)| open).collect());
     }
 
     /// The windows draw the accounts' labels again (an account named or tinted).

@@ -132,7 +132,9 @@ impl OpenAccount {
     }
 
     /// The web addresses of the pictures the contacts' cards show, read from the cards the store keeps: no request.
+    /// The cards the account's reads leave out (a bond's copies, `contacts::area`) show none.
     async fn web_pictures_shown(&self) -> Result<HashSet<String>, MailError> {
+        let hidden = self.hidden_contacts().await?;
         let tether = self.context().user_stash().connection();
         let cards = StoredCard::find(
             "WHERE local_contact_id IN (SELECT local_id FROM contacts WHERE deleted = 0) ORDER BY local_contact_id, local_id",
@@ -147,7 +149,7 @@ impl OpenAccount {
         let mut done: Option<Option<mail_core_common::datatypes::LocalContactId>> = None;
         for card in &cards {
             // A contact shows the picture of its first card that has one, as its card does (`read_stored_cards`).
-            if done == Some(card.local_contact_id) {
+            if done == Some(card.local_contact_id) || card.local_contact_id.is_some_and(|id| hidden.contains(&id.as_u64())) {
                 continue;
             }
             // Read for the picture's address alone, fetched through Proton's proxy; the card shows its signature's

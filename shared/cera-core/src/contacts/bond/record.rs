@@ -105,6 +105,9 @@ pub(super) struct State {
     pub own: OwnContacts,
     /// Whether the copies were last written with the keys (Copy Encryption Keys Too).
     pub copy_keys: bool,
+    /// The bond joined for `cera-dev`'s live check on the lab accounts: only contacts whose name starts with this are
+    /// touched, by every run of it, the app's runner's too ([`super::Options::only`]).
+    pub only: Option<String>,
 }
 
 /// One copy's link to its original.
@@ -147,6 +150,11 @@ pub(super) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
                 vec![],
             )
             .await?;
+            // A record made before the live check's limit was kept in it gains the column.
+            let has_only: i64 = tx.query_value("SELECT COUNT(*) FROM pragma_table_info('cera_bond') WHERE name = 'only_prefix'", vec![]).await?;
+            if has_only == 0 {
+                tx.execute("ALTER TABLE cera_bond ADD COLUMN only_prefix TEXT", vec![]).await?;
+            }
             tx.execute(
                 "CREATE TABLE IF NOT EXISTS cera_bond_links (original TEXT PRIMARY KEY, copy_uid TEXT NOT NULL, name TEXT NOT NULL, \
                  main_modified INTEGER NOT NULL, copy_modified INTEGER NOT NULL, written_key TEXT NOT NULL, outside TEXT, refused TEXT)",
@@ -169,13 +177,14 @@ impl OpenAccount {
         let mut tether = self.context().user_stash().connection();
         tables(&mut tether).await?;
         tether
-            .do_query("SELECT main, phase, own, copy_keys FROM cera_bond WHERE id = 1", vec![], |mut rows| {
+            .do_query("SELECT main, phase, own, copy_keys, only_prefix FROM cera_bond WHERE id = 1", vec![], |mut rows| {
                 let row = rows.next().ok().flatten()?;
                 Some(State {
                     main: row.get(0).ok()?,
                     phase: Phase::of_key(&row.get::<_, String>(1).ok()?),
                     own: OwnContacts::of_key(&row.get::<_, String>(2).ok()?),
                     copy_keys: row.get::<_, i64>(3).ok()? != 0,
+                    only: row.get::<_, Option<String>>(4).ok().flatten(),
                 })
             })
             .await
@@ -192,10 +201,10 @@ impl OpenAccount {
                 match state {
                     Some(state) => {
                         tx.execute(
-                            "INSERT INTO cera_bond (id, main, phase, own, copy_keys, joined_at) VALUES (1, ?, ?, ?, ?, ?) \
+                            "INSERT INTO cera_bond (id, main, phase, own, copy_keys, joined_at, only_prefix) VALUES (1, ?, ?, ?, ?, ?, ?) \
                              ON CONFLICT (id) DO UPDATE SET main = excluded.main, phase = excluded.phase, own = excluded.own, \
-                             copy_keys = excluded.copy_keys",
-                            params![state.main, state.phase.key().to_owned(), state.own.key().to_owned(), i64::from(state.copy_keys), now],
+                             copy_keys = excluded.copy_keys, only_prefix = excluded.only_prefix",
+                            params![state.main, state.phase.key().to_owned(), state.own.key().to_owned(), i64::from(state.copy_keys), now, state.only],
                         )
                         .await?;
                     }
@@ -322,6 +331,7 @@ pub async fn standing(follower: &OpenAccount) -> Result<Standing, MailError> {
 /// How far `follower` is in following `main`, from both stores: no request.
 pub async fn progress(main: &OpenAccount, follower: &OpenAccount, options: &super::Options) -> Result<Progress, MailError> {
     let Some(state) = follower.bond_state().await? else { return Ok(Progress::default()) };
+    let options = &options.limited_by(state.only.as_deref());
     let originals = super::run::originals(main, options).await?;
     let links = follower.bond_links().await?;
     let own = follower.bond_own().await?;

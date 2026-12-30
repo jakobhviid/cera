@@ -230,7 +230,17 @@ impl OpenAccount {
     /// The SDK's suggestions for a composer: every address of every contact, Proton addresses first, then the most
     /// recently written to (Proton keeps when each was last written to, and saves those one writes to as contacts
     /// where the person has that on), then the contact groups with their members. From the store: no request.
+    ///
+    /// While the account follows a main account open beside it, Cera's copies are left out (`contacts::area`), and a
+    /// group holding copies alone with them.
     pub async fn recipient_suggestions(&self) -> Result<Vec<Suggestion>, MailError> {
+        let hidden = self.hidden_contacts().await?;
+        let hidden_groups: std::collections::HashSet<String> = if hidden.is_empty() {
+            std::collections::HashSet::new()
+        } else {
+            let shown: std::collections::HashSet<String> = self.contact_groups().await?.into_iter().map(|group| group.name).collect();
+            self.contact_groups_all().await?.into_iter().map(|group| group.name).filter(|name| !shown.contains(name)).collect()
+        };
         let tether = self.context().user_stash().connection();
         let suggestions = Contact::contact_suggestions(Vec::new(), &tether).await.map_err(sdk)?;
         Ok(suggestions
@@ -239,8 +249,12 @@ impl OpenAccount {
             .filter_map(|suggestion| {
                 let kind = match &suggestion.kind {
                     ContactSuggestionKind::ContactItem(item) => {
+                        if hidden.contains(&item.local_contact_id.as_u64()) {
+                            return None;
+                        }
                         SuggestionKind::Person { email: item.email.as_clear_text_str().to_owned(), proton: item.is_proton }
                     }
+                    ContactSuggestionKind::ContactGroup(_) if hidden_groups.contains(&suggestion.name) => return None,
                     ContactSuggestionKind::ContactGroup(items) => SuggestionKind::Group {
                         members: items
                             .iter()

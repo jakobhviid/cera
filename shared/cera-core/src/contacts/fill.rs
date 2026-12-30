@@ -96,9 +96,18 @@ const WITHOUT_CARDS: &str = "SELECT local_id FROM contacts WHERE deleted = 0 AND
 impl OpenAccount {
     /// How many of the account's contacts the store holds no cards for: no request.
     pub async fn contacts_without_cards(&self) -> Result<usize, MailError> {
+        Ok(self.missing_cards().await?.len())
+    }
+
+    /// The contacts whose cards the store lacks, less those the account's reads leave out (Cera's copies of a main
+    /// account's contacts while both are open, `contacts::area`): nothing shows them, so the fill asks nothing for
+    /// them, and the bond reads what it needs itself.
+    async fn missing_cards(&self) -> Result<Vec<LocalContactId>, MailError> {
+        let hidden = self.hidden_contacts().await?;
         let tether = self.context().user_stash().connection();
-        let missing: Vec<LocalContactId> = tether.query_values(WITHOUT_CARDS, params![]).await.map_err(sdk)?;
-        Ok(missing.len())
+        let mut missing: Vec<LocalContactId> = tether.query_values(WITHOUT_CARDS, params![]).await.map_err(sdk)?;
+        missing.retain(|id| !hidden.contains(&id.as_u64()));
+        Ok(missing)
     }
 
     /// Fetches the cards of every contact the store has none for, then each picture a card names on the web that the
@@ -111,7 +120,7 @@ impl OpenAccount {
     pub async fn fill_contact_cards(&self, gap: Duration) -> Result<Filled, MailError> {
         let mut tether = self.context().user_stash().connection();
         let total: usize = tether.query_value(LISTED, params![]).await.map_err(sdk)?;
-        let missing: Vec<LocalContactId> = tether.query_values(WITHOUT_CARDS, params![]).await.map_err(sdk)?;
+        let missing = self.missing_cards().await?;
         let mut filled = Filled::default();
         match way(total, missing.len()) {
             None => {}

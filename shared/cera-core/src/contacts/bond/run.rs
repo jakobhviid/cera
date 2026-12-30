@@ -48,6 +48,11 @@ impl Options {
         Self { copy_keys: preferences.copy_encryption_keys, outside: preferences.contacts_added_outside, ..Self::default() }
     }
 
+    /// These options with the limit a bond was joined with (`cera-dev`'s live check), when it has one.
+    pub(super) fn limited_by(&self, only: Option<&str>) -> Self {
+        Self { only: self.only.clone().or_else(|| only.map(str::to_owned)), ..self.clone() }
+    }
+
     fn passes(&self, name: &str) -> bool {
         self.only.as_deref().is_none_or(|prefix| name.starts_with(prefix))
     }
@@ -372,7 +377,7 @@ pub async fn join(main: &OpenAccount, main_label: &str, follower: &OpenAccount, 
     let phase = if own == OwnContacts::BringIntoMain && !held.is_empty() { Phase::Bringing } else { Phase::Copying };
     follower.set_bond_state(None).await?;
     follower.note_own(&held).await?;
-    follower.set_bond_state(Some(&State { main: main.user_id.clone(), phase, own, copy_keys: options.copy_keys })).await
+    follower.set_bond_state(Some(&State { main: main.user_id.clone(), phase, own, copy_keys: options.copy_keys, only: options.only.clone() })).await
 }
 
 /// Does what is due for `follower`, which follows `main`, and says when to come back ([`Ran::next`]): as the top of
@@ -384,6 +389,7 @@ pub async fn run(main: &OpenAccount, follower: &OpenAccount, options: &Options) 
     if state.main != main.user_id {
         return Err(Refusal::FollowsAnother.into());
     }
+    let options = &options.limited_by(state.only.as_deref());
     if state.copy_keys != options.copy_keys {
         // Copy Encryption Keys Too turned on or off: every copy is written again, at the first copy's pace.
         let stale: Vec<Link> = follower.bond_links().await?.into_values().map(|link| Link { main_modified: -1, ..link }).collect();
