@@ -269,6 +269,7 @@ async fn a_mailbox_lists_its_rows_and_archive_takes_the_selected_out_with_the_ne
     let (_, outcome) = mail.command(read).await.expect("answered");
     assert_eq!(outcome, Outcome::Done { changed: vec![ids["m-0"], ids["m-2"]] });
     until(&mut inbox, |rows| messages(rows).iter().filter(|line| line.unread).count() == 0).await;
+    fake.waits_for("the read", |request| request.url.path().ends_with("/mail/v4/messages/read")).await;
 
     // ⌘Z takes the mark back, then the archive: the row is in the inbox again.
     let (_, undone) = mail.command(Command { name: "undo".into(), ..Command::default() }).await.expect("answered");
@@ -276,6 +277,20 @@ async fn a_mailbox_lists_its_rows_and_archive_takes_the_selected_out_with_the_ne
     let (_, undone) = mail.command(Command { name: "undo".into(), ..Command::default() }).await.expect("answered");
     assert!(matches!(undone, Outcome::Done { .. }), "{undone:?}");
     until(&mut inbox, |rows| messages(rows).len() == 3).await;
+    // The SDK's queue sends the undos in its own time: each is made before the fake, which
+    // expects every one once, is dropped.
+    fake.waits_for("the unread", |request| request.url.path().ends_with("/mail/v4/messages/unread")).await;
+    fake.waits_for("the unarchive", |request| request.url.path().ends_with("/mail/v4/messages/unlabel")).await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let labels = |requests: &[wiremock::Request]| {
+            requests.iter().filter(|request| request.url.path().ends_with("/mail/v4/messages/label")).count()
+        };
+        while labels(&fake.server().received_requests().await.expect("recorded")) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the SDK never moved the row back to the inbox");
 
     // A row that opens no list, and one not there: said in a note, no request.
     let mut section = mail.open(View::Mailbox { place: format!("account:{TEST_USER_ID}") }).await.expect("open");
