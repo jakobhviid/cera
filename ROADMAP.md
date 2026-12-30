@@ -88,24 +88,6 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 - **The Calendar window opens with focus on the period's first event,** drawn as selected; and search rows do not
   name the account where two calendars share a name. C4.
 
-**Proton refuses an alias time zone** (found on the Mac VM by 8A, 2026-12-30): with the system's zone `US/Pacific`,
-the calendar's first look gets 2011, "The time zone is not supported". Cera passes the zone as the system names it;
-map aliases to the names Proton takes, as Proton's web client does (record the port in `third_party/upstream.toml`),
-with a fake-server test. Linux is affected too where a system names an alias. Met again by 9B on the VM (worked
-around with `America/Los_Angeles`); write it in ARCHITECTURE.md, "Using the SDK", with the fix.
-
-**From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
-mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
-not found); the menu bar's "Post a Test Notification" row is to go.
-
-**From 9A, small:** a Sign Out can answer "still in use" for up to 10 s while the background fills hold the account
-(GNOME the same).
-
-**Small, for the next package that touches them** (found 2026-12-30): a start asks Proton's feature flags twice (the
-fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`): find whether Cera or the SDK makes the second
-and guard it (AGENTS.md, "Guard every trap"); `linux/cera/src/sidebar.rs`'s `system_name` repeats
-`cera_core::places::Kind::title`, to be read from the core.
-
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
 File, `attachments.rs`, `invitation_card.rs`, `message_tools.rs`, `message_mode.rs`, `person_popover.rs` (defects only,
@@ -207,59 +189,14 @@ maintainer says; each with where it is and how it shows):
   offers them for the kind (`CalendarInfo::changeable`; DESIGN.md, "Get Info / Calendar Settings"). Left: "Show
   others when I'm busy", which the web calendar offers only on a plan with busy slots, waits for Cera to read the
   plan's entitlements.
-- **The reading page's header bar overflows in a window narrower than about 420 pixels.** Folded to the reading page at
-  360 (the narrowest), the message menu and the window's close button are cut off at the right on GNOME; at 420 the bar
-  fits with about 4 pixels to spare (seen 2026-12-29 on `ind-cera-gnome-1`, with the groups' gaps closed: `header_fit`
-  hides only Move to, Label As and Snooze, and the back button, Reply with its arrow, Archive, Trash, the title, Next,
-  Previous, the menu and close still need more than 360). To fix: the least width the bar asks for at the narrowest
-  window, for example Next and Previous Message moved into the menu below a width, as the reading pane's other buttons
-  are.
 - **Done (Settings frame): Preferences comes up over the window it was asked from,** at its page, built on the core's
   accounts (DESIGN.md, "Settings and Preferences").
 - **Done (fix/icon-bounds): the icon looks small where it is shown outside the desktop.** The shipped icon is drawn on
   GNOME's 128 grid with the empty margin GNOME's frame keeps, so shown as a picture it sat small inside its square
   beside the family's icons (maintainer's report, 2026-12-29). `draw.py` now also writes `linux/packaging/icons/picture/`
   (Ivory cut to its bounds and made square, and `-rounded`), and the page `ci/release.sh` builds
-  (`site/build.py`) and the shared link's card use it (DESIGN.md, "The icon"); the desktop's icon is unchanged. In
-  GNOME's dash and app grid the drawing is as large as GNOME's own (Calendar's page 48 by 51 and Contacts' card 44 by
-  51 pixels in the dash, Files 44 by 56, Settings 60 by 61, the Tour's balloon 48 by 62), a little shorter than the
-  tallest of them; not redrawn. The software page's icon is the cut, rounded copy (the website's repository, 2026-12-29).
-- **The launcher icons still sit small in the dash** (maintainer, 2026-12-30, beside Proton Mail, Proton Meet, Discord
-  and Claude, which fill their tiles). The maintainer asked on 2026-12-29 for the margin round the shipped icon to go;
-  only the pictures were cut (`picture/`), and the desktop icon kept GNOME's margin (Mail's letter 112 by 85 of 128,
-  Calendar's page 96 by 101, Contacts' card 88 by 101). To fix at the source, not by cutting the viewBox afterwards:
-  `draw.py`'s `OBJECTS` drawn to the square's edge (the letter the whole width, page and card with their lower edge the
-  whole height, proportions kept), Linux's rounded square the whole square, no shadow outside it; the Mac keeps Apple's
-  grid; the tray's colour letter keeps its own. A draft is on the local branch `wip/icon-fill` (one commit: the drawing,
-  the SVGs, DESIGN.md, `site/build.py`), unchecked: start from it or redo it. Check the dash and app grid on the GNOME
-  VM and KDE's panel beside other apps, the App Icon rows in Preferences, About and the sign-in page.
-- **One account for contacts, as a choice (maintainer, 2026-12-30).** A person who keeps all their contacts in one
-  account (their private one, which syncs better and serves their work too) wants Cera to save and read contacts there.
-  Preferences, Contacts (Settings on the Mac), shown only with two or more accounts: **Save Contacts In**, "The Account
-  in Use" (today's rule: the group's or card's account, asking when unsure) or one account by its label ("Private",
-  "Work"). With an account chosen, New Contact, Add to Contacts…, Save as New Contact, an import and Add to Existing
-  Contact… go to it without asking (the form names the account and can change it); and the person card, a sender's
-  name and picture, the composer's suggestions and Go To's people read that account's card first and the others' only
-  as a fallback. Cards are still never merged across accounts, and the Contacts window still shows every account. If
-  the chosen account is signed out, today's rule holds until it is back. In the core (`cera_core::preferences`, the
-  person card's and the suggestions' lookup), a budget test showing no new request; DESIGN.md's account rules and
-  docs/parity.md's rows; the Mac's Settings row with 9A's follow-ups. Answers the open item below on Add to Existing
-  Contact…'s list. It stands on its own, with no bond (maintainer, 2026-12-30); the bond ("Contacts across
-  accounts") builds on it, its main account the one chosen here, and the setting moves to the Sync page with S3.
-- **The signature in replies and forwards too, on by default (maintainer, 2026-12-30).** Today only a new message
-  begins with the address's signature; a reply or forward begins without it, and adding it means digging for it.
-  Easier to have it and delete it than to find it: every message Cera begins (new, Reply, Reply All, Forward, Edit as
-  New) begins with the From address's signature, in a reply or forward between the place to write and the quoted part,
-  replaced when From changes as now (DESIGN.md, "Signatures"); a reply with nothing but its signature counts as
-  nothing written, as a new message's does. Preferences, Composing: **Signature in Replies and Forwards**, a switch,
-  on (Settings, Mail on the Mac, with 10C). DESIGN.md and docs/parity.md with it.
-- **The hover buttons overlap the row's time and labels** (maintainer's screenshot, 2026-12-30: the envelope, archive
-  and bin drawn over "Private 05:14", both readable through the gaps). DESIGN.md asks for an overlay with a short fade
-  over the text behind; the bar (`list_row.rs`, `.cera-hover`, `row_hover.rs`) has no background. Fix, decided with
-  the maintainer (2026-12-30), as Gmail and Spark do: the buttons take the time's place. While the bar shows, the
-  first line's trailing items (labels, account, time) are hidden by opacity, so nothing moves and a screen reader still
-  reads them; the bar has the row's own background in each state (normal, hovered, selected; light and dark) with a
-  short fade at its leading edge, so a long sender fades under it.
+  (`site/build.py`) and the shared link's card use it (DESIGN.md, "The icon"). The software page's icon is the cut,
+  rounded copy (the website's repository, 2026-12-29). Since 2026-12-30 the desktop's icons fill their square too.
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
@@ -267,11 +204,6 @@ maintainer says; each with where it is and how it shows):
 - **Bright colours in the dark style, as a choice (maintainer, 2026-12-29: "both").** Two parts:
   2. *Colours:* **done on GNOME** (package Vivid colours): Preferences, Appearance, Colours, Soft or Vivid, in
      DESIGN.md, "The calendar's colours". Left: the Mac's (M3).
-- **A message's own menu opened low in the pane opens above its button** and scrolls to reach Archive and Move to
-  Trash, though there is room below (found by V5, 2026-12-29; pre-existing, low).
-- **An HTML draft saved through `Document::from_html` reaches its recipient with its utm parameters gone** (found by
-  V5, 2026-12-29, with `cera-dev save-draft`). To check whether Cera's composer strips them, and whether it should
-  (Proton's web app keeps what the person wrote).
 - **Add to Existing Contact… lists every open account's contacts**, each row naming its account where there are
   several, not only the account that met the sender (built 2026-12-30; the orchestrator kept it: the row says where
   the address goes). To narrow to the met account if the maintainer prefers.
@@ -1667,6 +1599,15 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Cera restarting as the new version after an upgrade; the Mac's disk image, Sparkle and its feed with the Mac app.
 
 ## To check
+
+- **The App Icon look in GNOME's app grid** (the Linux fixes, 2026-12-30): after choosing Ink in Preferences, the dash
+  shows Ink once Cera starts again but the app grid keeps Ivory, though the user's entries name the `-ink.svg` files
+  (`ind-cera-gnome-1`, a Dev build). DESIGN.md says the overview follows on a restart: find why the grid does not.
+- **`ind-cera-gnome-1` holds an old tarball install** in tester's `~/.local` (the plain "Cera" entry) with the old
+  icon: remove it or reinstall, so it is not taken for the new one.
+- **A popover measures about a fifth short before it is first shown** (GTK 4.22, met with the message menu): any
+  side or size chosen for a popover before it opens must allow for it (the message menu keeps the shown to measured
+  ratio for its next open).
 
 - **Settings on the Mac, not seen live** (9A, 2026-12-30): the Open at Login offer after a sign-in; a real Sign Out
   (a throwaway account, never lab A's); a Proton setting written on a live account; the guard's word; Return in an
