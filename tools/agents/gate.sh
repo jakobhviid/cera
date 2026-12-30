@@ -16,6 +16,9 @@ W=$(cd "$DIR" && git rev-parse --show-toplevel) || exit 1
 # toolbox with an agent's own builds, which run in `cera`: slot 1 is the toolbox `cera-2` under gate-2.lock, slot 2
 # `cera-3` under gate-3.lock, both clones of `cera` (`podman container commit cera <image>`, `toolbox create -i <image>
 # cera-2`, the same for cera-3). Without the clones the gate runs in `cera` under gate.lock.
+# Each clone's task limit is raised from podman's 2048 (`podman update --pids-limit 8192 cera-2`, the same for cera-3,
+# 2026-12-30): the SDK's runtimes start blocking threads for SQLite, and the core tests reached 2048 on a 14-core
+# machine (EAGAIN, "Resource temporarily unavailable", in views:: and public_key:: tests).
 # The locks live where a wipe of ~/scratch cannot take them.
 DIRL=${CERA_AGENTS_STATE:-$HOME/.local/state/cera-agents}
 mkdir -p "$DIRL"
