@@ -388,6 +388,28 @@ async fn an_account_signed_out_is_named_by_the_pages_and_the_dock_at_once() {
     assert!(again.title.ends_with("Must Sign In Again…"), "{}", again.title);
 }
 
+/// Cera Mail's pages hold what the pane says of a draft another composer is writing (a window of its own, with the way
+/// to it, or an inline reply), in the core's words, which GNOME's pane uses too.
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_has_the_pages_of_a_draft_written_elsewhere() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let process = process(&fake).await;
+    let (mail, _) = app(&process, App::Mail).await;
+    let mut pages = mail.open(View::Pages).await.expect("open");
+    let rows = until(&mut pages, |_| true).await;
+    let Rows::Pages(rows) = &rows else { panic!("the pages") };
+    let page = |key: &str| rows.iter().find(|row| row.key == key).unwrap_or_else(|| panic!("no page {key}")).page.clone();
+    let window = page("draft-in-window");
+    assert_eq!(window.words, cera_core::reading::DRAFT_IN_WINDOW);
+    assert_eq!(window.offers.len(), 1, "the way to its window");
+    assert_eq!(window.offers[0].title, cera_core::reading::SHOW_WINDOW);
+    let reply = page("draft-in-reply");
+    assert_eq!(reply.words, cera_core::reading::DRAFT_IN_REPLY);
+    assert!(reply.offers.is_empty(), "it is in the conversation: nothing to show");
+}
+
 /// What the apps' model was told, in turn.
 #[derive(Default)]
 struct Told {
@@ -955,6 +977,7 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
     assert_eq!(state.title, "New Message");
     assert!(!state.can_send && !state.send_tip.is_empty(), "no recipient, no send: {state:?}");
     assert!(state.senders.is_empty(), "one account with one address: no From to choose");
+    assert_eq!(state.draft, None, "a new message has no draft ID until Proton has it: a conversation hides no message for it");
 
     // An address and a comma: a token, the rest kept as typed.
     let text = format!("{}, an", crate::mail::OUTSIDE);
@@ -988,7 +1011,7 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
     assert_eq!(link, ComposerAnswer::Link { address: Some("https://example.com".into()) });
 
     // Closed with nothing written: gone, and Proton never had a draft.
-    let (closed, _) = ask(ComposerRequest::Close { composer, written: Written::default() }).await;
+    let (closed, _) = ask(ComposerRequest::Close { composer, written: Written::default(), quiet: false }).await;
     assert_eq!(closed, ComposerAnswer::Gone);
     let (again, _) = ask(ComposerRequest::Remove { composer, field: RecipientField::To, at: 0, edit: false }).await;
     assert!(matches!(again, ComposerAnswer::Refused { .. }), "the session is gone: {again:?}");

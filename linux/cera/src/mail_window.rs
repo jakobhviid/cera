@@ -203,10 +203,10 @@ pub struct MailWindow {
 /// its own, or an inline reply), or that popped out of the pane (none): where it is, and the way to its window.
 fn draft_elsewhere(subject: &str, writing: Option<&Composer>) -> gtk::Widget {
     let in_reply = writing.is_some_and(|composer| !composer.in_window());
-    let words = if in_reply { "Being written as a reply in its conversation" } else { "Being written in a window of its own" };
+    let words = if in_reply { cera_core::reading::DRAFT_IN_REPLY } else { cera_core::reading::DRAFT_IN_WINDOW };
     let page = crate::states::page("document-edit-symbolic", subject, Some(words));
     if !in_reply {
-        let button = gtk::Button::builder().label("Show Window").action_name("win.open-draft").halign(gtk::Align::Center).build();
+        let button = gtk::Button::builder().label(cera_core::reading::SHOW_WINDOW).action_name("win.open-draft").halign(gtk::Align::Center).build();
         button.add_css_class("pill");
         page.set_child(Some(&button));
     }

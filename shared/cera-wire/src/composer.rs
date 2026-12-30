@@ -165,6 +165,10 @@ pub struct ComposerState {
     pub window_title: String,
     /// The subject as the draft holds it.
     pub subject: String,
+    /// The draft's local ID once Proton has it (a reply's, after its first save), for the conversation an inline reply
+    /// is in not to show it again as a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<u64>,
     pub account: String,
     pub sender: String,
     pub senders: Vec<SenderRow>,
@@ -270,8 +274,14 @@ pub enum ComposerRequest {
     },
     /// Discard Draft (it never asks): the window closes.
     Discard { composer: ComposerId, written: Written },
-    /// The window closed: the draft kept, or thrown away when nothing is written.
-    Close { composer: ComposerId, written: Written },
+    /// The window closed: the draft kept, or thrown away when nothing is written. `quiet` is a draft in the reading
+    /// pane left for another row: kept as it was, with no "Draft saved" at the sidebar's foot (it is still in Drafts).
+    Close {
+        composer: ComposerId,
+        written: Written,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
+    },
     /// Rich Text or Plain Text; `anyway` once the question of what would be lost was answered.
     Format { composer: ComposerId, plain: bool, written: Written, anyway: bool },
     /// Attach Public Key on or off.

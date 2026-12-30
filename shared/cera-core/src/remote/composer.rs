@@ -158,7 +158,14 @@ impl Session {
     }
 
     async fn tell(&self, inner: &Inner) {
-        let state = self.held.lock().await.state(inner);
+        let state = {
+            let mut held = self.held.lock().await;
+            // A reply has no ID until its first save; once it has one it is the same for the session.
+            if held.draft_id.is_none() {
+                held.draft_id = held.draft.id().await.ok();
+            }
+            held.state(inner)
+        };
         if let Ok(frame) = Frame::of(&FromCore::ComposerState { composer: self.id, state }) {
             let _ = self.out.send(frame).await;
         }
@@ -197,6 +204,8 @@ struct Held {
     senders: Vec<SenderRow>,
     completion: Arc<Completion>,
     closed: bool,
+    /// The draft's local ID, once it has one (`ComposerState::draft`).
+    draft_id: Option<u64>,
 }
 
 impl Held {
@@ -277,6 +286,7 @@ impl Held {
             title: window::title(&self.subject, None),
             window_title: window::title(&self.subject, several.then_some(label.as_deref()).flatten()),
             subject: self.subject.clone(),
+            draft: self.draft_id,
             account: self.user_id.clone(),
             sender: self.sender.clone(),
             senders: self.senders.clone(),
@@ -657,7 +667,9 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
         senders,
         completion: Arc::new(Completion::new(suggestions)),
         closed: false,
+        draft_id: None,
     };
+    held.draft_id = draft.id().await.ok();
     let lines = lines_to_wire(&held.body, &mut held.kept);
     let state = held.state(inner);
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
@@ -838,6 +850,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                         });
                         held.user_id = user_id;
                         held.open = open;
+                        held.draft_id = None;
                         held.body = body;
                         held.sender = email;
                         held.began_here = true;
@@ -978,13 +991,13 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             }
             ComposerAnswer::Gone
         }
-        R::Close { written, .. } => {
+        R::Close { written, quiet, .. } => {
             let Some(session) = sessions.take(session.id) else { return ComposerAnswer::Gone };
             session.stop();
             let mut held = session.held.lock().await;
             held.take(&written);
             let fields = held.fields();
-            held.close(fields, Some(Arc::clone(inner))).await;
+            held.close(fields, (!quiet).then(|| Arc::clone(inner))).await;
             ComposerAnswer::Gone
         }
         R::Format { plain, written, anyway, .. } => {

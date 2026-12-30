@@ -9611,6 +9611,8 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     let started = tokio::time::Instant::now();
     let mut next = started;
     let mut keys = 0;
+    // The draft's ID, said with the state once Proton has the draft (an inline reply hides that message by it).
+    let mut told_draft = None;
     let answer = async |text: &str, asked_at: &mut Vec<Duration>| {
         asked_at.push(started.elapsed());
         let (saved, _) = ask(ComposerRequest::Save { composer, written: written(text) }).await;
@@ -9626,7 +9628,7 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
             }
             said = heard.next() => match said.expect("the composer open") {
                 ComposerHeard::Wants => answer(&text, &mut asked_at).await,
-                ComposerHeard::State(_) => {}
+                ComposerHeard::State(state) => told_draft = told_draft.or(state.draft),
             },
         }
     }
@@ -9647,6 +9649,7 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     within("a composer of the wire typed for a minute", &COMPOSER_TYPED, typed, 0);
     let (made, changed) = crate::drafts::saves(&fake, &draft).await;
     assert!(made + changed >= 4, "typing on for over a minute is kept in Proton on the way: {asked_at:?}");
+    assert!(told_draft.is_some(), "the state says the draft's ID once it is saved");
 
     // Send: the window goes, and every Mail app shows it on its way, with Undo.
     let before = asked().await;

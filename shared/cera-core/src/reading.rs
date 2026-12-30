@@ -282,6 +282,12 @@ pub fn files_title(count: usize) -> String {
 /// The conversation's pane with no message selected.
 pub const NONE_SELECTED: &str = "No Message Selected";
 
+/// What the pane says of a draft selected in Drafts that another composer is writing: in a window of its own (with
+/// the button to it), or as a reply in its conversation.
+pub const DRAFT_IN_WINDOW: &str = "Being written in a window of its own";
+pub const DRAFT_IN_REPLY: &str = "Being written as a reply in its conversation";
+pub const SHOW_WINDOW: &str = "Show Window";
+
 /// How a file's card is previewed on the Mac, for its tooltip.
 pub const QUICK_LOOK: &str = "Click to preview with Quick Look";
 

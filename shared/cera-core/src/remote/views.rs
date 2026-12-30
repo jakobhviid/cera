@@ -200,6 +200,27 @@ pub(super) fn page_rows(accounts: &[AccountState], app: App, clock: &Clock) -> V
             offers: Vec::new(),
         };
         rows.push(PageRow { key: "no-message".to_owned(), page });
+        // A draft of Drafts that another composer is writing (the pane says where, with the way to its window).
+        let offers = vec![cera_wire::messages::Offer {
+            title: crate::reading::SHOW_WINDOW.to_owned(),
+            act: Some("show-window".to_owned()),
+            suggested: true,
+            ..Default::default()
+        }];
+        let page = cera_wire::messages::Page {
+            kind: Some("draft-in-window".to_owned()),
+            title: None,
+            words: crate::reading::DRAFT_IN_WINDOW.to_owned(),
+            offers,
+        };
+        rows.push(PageRow { key: "draft-in-window".to_owned(), page });
+        let page = cera_wire::messages::Page {
+            kind: Some("draft-in-reply".to_owned()),
+            title: None,
+            words: crate::reading::DRAFT_IN_REPLY.to_owned(),
+            offers: Vec::new(),
+        };
+        rows.push(PageRow { key: "draft-in-reply".to_owned(), page });
     }
     rows
 }
