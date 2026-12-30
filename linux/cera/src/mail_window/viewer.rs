@@ -24,25 +24,7 @@ use crate::tasks;
 
 /// What a viewer's window does without a list or a Mail window's places: the steps between messages, the filter and the
 /// order, another window of Mail.
-pub(super) const NEEDS_LIST: [&str; 17] = [
-    "filter",
-    "clear-filter",
-    "next-message",
-    "previous-message",
-    "next-unread",
-    "previous-unread",
-    "show-unread",
-    "show-starred",
-    "show-attachments",
-    "show-to-me",
-    "sort-date",
-    "sort-sender",
-    "sort-subject",
-    "sort-size",
-    "sort-unread",
-    "open-in-window",
-    "new-viewer-window",
-];
+pub(super) use cera_core::mail_window::NEEDS_LIST;
 
 /// What a viewer knows of its message beyond the conversation shown: the row its commands act on as the store has it
 /// now, the folders it was in when the window opened, and the notice of where it has gone since.

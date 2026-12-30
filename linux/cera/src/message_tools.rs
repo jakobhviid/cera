@@ -666,7 +666,7 @@ pub fn add_actions(window: &MailWindow) {
 }
 
 /// The window's tool actions, by name.
-pub const ACTIONS: [&str; 5] = ["show-headers", "show-original", "save-as-file", "print", "light-or-dark"];
+pub use cera_core::mail_window::MESSAGE_TOOLS as ACTIONS;
 
 /// The most of a message's text the dialog shows.
 const MOST_SHOWN: usize = 1024 * 1024;

@@ -22,8 +22,8 @@ use crate::mail_window::MailWindow;
 use crate::states;
 use crate::tasks;
 
-/// Rows asked for at a time: about two screens of a tall window.
-const PAGE: usize = 50;
+/// Rows asked for at a time (the core's, the Mac's too).
+use cera_core::mail_window::PAGE;
 
 /// What a list shows: places, shaped (DESIGN.md, "The list": Filter and Sort By), or Proton's search for a query, in
 /// each account over every mailbox or in the place given (DESIGN.md, "Search").
@@ -159,20 +159,14 @@ impl MessageList {
         list.update_property(&[gtk::accessible::Property::Label("Messages")]);
         let scrolled = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
 
-        let empty = match &source {
-            Source::Search { narrow: true, .. } => {
-                states::page("system-search-symbolic", "No Results", Some("Proton searched the subjects, senders and recipients here."))
-            }
-            Source::Search { .. } => states::page(
-                "system-search-symbolic",
-                "No Results",
-                Some("Proton searched the subjects, senders and recipients of every mailbox."),
-            ),
-            Source::Places(shape) if !shape.is_default() => {
-                states::page("mail-unread-symbolic", "No Messages", Some("Nothing here matches the filter."))
-            }
-            Source::Places(_) => states::page("mail-unread-symbolic", "No Messages", None),
+        // The empty page's words are the core's (`cera_core::mail_window::empty_page`), the Mac's too.
+        let listing = match &source {
+            Source::Search { narrow, .. } => cera_core::mail_window::Listing::Search { narrow: *narrow },
+            Source::Places(shape) => cera_core::mail_window::Listing::Place { filtered: !shape.is_default() },
         };
+        let (empty_title, empty_words) = cera_core::mail_window::empty_page(listing);
+        let empty_icon = if matches!(source, Source::Search { .. }) { "system-search-symbolic" } else { "mail-unread-symbolic" };
+        let empty = states::page(empty_icon, empty_title, empty_words);
         // A list read from the store before it holds the whole place says so, so a partial order is never taken for
         // the whole (DESIGN.md, "Sorting is Cera's").
         let note = gtk::Label::builder()
@@ -299,23 +293,14 @@ impl MessageList {
                             // under the list (DESIGN.md, "The list"); its rows come in where they belong.
                             let late: Vec<String> =
                                 taken.late.iter().filter_map(|at| late_names.get(*at).cloned().flatten()).collect();
-                            match taken.partial {
-                                _ if !late.is_empty() => {
-                                    note.set_label(&format!("Still loading the mail of {}…", late.join(" and ")));
+                            // The note's words are the core's (`cera_core::mail_window::list_note`).
+                            let search = searching.then(|| *search_note.borrow());
+                            match cera_core::mail_window::list_note(&late, taken.partial, search) {
+                                Some(words) => {
+                                    note.set_label(&words);
                                     note.set_visible(true);
                                 }
-                                Some((have, total)) => {
-                                    note.set_label(&format!(
-                                        "Sorted from the {have} of {total} on this computer so far; the rest are still coming."
-                                    ));
-                                    note.set_visible(true);
-                                }
-                                None => {
-                                    if searching {
-                                        note.set_label(&search_note.borrow());
-                                    }
-                                    note.set_visible(searching);
-                                }
+                                None => note.set_visible(false),
                             }
                             window.hold(held);
                             // Asked afresh over rows the store held: "Updating…" once it is slow. Only the first ask:
@@ -1271,29 +1256,15 @@ pub(crate) fn when(seconds: u64) -> String {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Day {
-    Today,
-    Yesterday,
-    ThisWeek,
-    ThisYear,
-    Before,
-}
+use cera_core::mail_window::Day;
 
-/// Which of a list's kinds of day `time` falls on, seen from `now`.
+/// Which of a list's kinds of day `time` falls on, seen from `now`: the core's rule (`cera_core::mail_window::Day`).
 fn day_of(time: &glib::DateTime, now: &glib::DateTime) -> Day {
-    let days_ago = |days: i32| now.add_days(-days).ok().is_some_and(|then| then.ymd() == time.ymd());
-    if time.ymd() == now.ymd() {
-        Day::Today
-    } else if days_ago(1) {
-        Day::Yesterday
-    } else if (2..7).any(days_ago) {
-        Day::ThisWeek
-    } else if time.year() == now.year() {
-        Day::ThisYear
-    } else {
-        Day::Before
-    }
+    let date = |at: &glib::DateTime| {
+        let (year, month, day) = at.ymd();
+        jiff::civil::Date::new(year as i16, month as i8, day as i8).unwrap_or_default()
+    };
+    Day::of(date(time), date(now))
 }
 
 #[cfg(test)]

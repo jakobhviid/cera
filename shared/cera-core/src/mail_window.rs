@@ -1,0 +1,510 @@
+//! What the Mail window decides, the same for GNOME's window and the Mac's (DESIGN.md, "The Mail window", "The list",
+//! "A row"; docs/design/mac.md, 3.1): which commands are on for the rows selected and the triage menu in its order, a
+//! row's words and its date, the list's page and its notes, and the words said of an account Proton signed out. Each
+//! window draws them; neither decides them (ROADMAP.md, M3, "Nothing in Swift decides").
+
+use std::time::Duration;
+
+use crate::card_names::CardNames;
+use crate::commands::{self, Context};
+use crate::places::Kind;
+use crate::triage;
+use crate::views::feed::FeedRow;
+
+/// Rows asked for at a time: about two screens of a tall window. A list shorter than this asks for more until its
+/// place has no more to give.
+pub const PAGE: usize = 50;
+
+/// How long a list or a conversation takes before it shows its spinner: an answer from the store comes sooner, and a
+/// spinner for a frame is a flash.
+pub const SPINNER_AFTER: Duration = Duration::from_millis(300);
+
+/// The window's commands that mean nothing without an open account: off while none is (the sign-in page shows).
+pub const NEEDS_ACCOUNT: [&str; 6] = ["new-message", "undo", "go-to", "search", "filter", "clear-filter"];
+
+/// The commands whose keys a text field needs (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z and the
+/// rest), off while an inline reply has the focus (`docs/shortcuts.md`, "Against text editing"). GNOME's names.
+pub const TEXT_KEYS: [&str; 16] = [
+    "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
+    "reply-all", "forward", "open-draft", "snooze",
+];
+
+/// What a viewer (one message in a window of its own, with no list or places) has no use for: the steps between
+/// messages, the filter and the order, another window of Mail. GNOME's names.
+pub const NEEDS_LIST: [&str; 17] = [
+    "filter",
+    "clear-filter",
+    "next-message",
+    "previous-message",
+    "next-unread",
+    "previous-unread",
+    "show-unread",
+    "show-starred",
+    "show-attachments",
+    "show-to-me",
+    "sort-date",
+    "sort-sender",
+    "sort-subject",
+    "sort-size",
+    "sort-unread",
+    "open-in-window",
+    "new-viewer-window",
+];
+
+/// What reads the one message shown: its tools, in the conversation's menu alone.
+pub const MESSAGE_TOOLS: [&str; 5] = ["show-headers", "show-original", "save-as-file", "print", "light-or-dark"];
+
+/// What is done about a sender and the clock: on where the core's table says each applies.
+const BY_THE_TABLE: [&str; 6] = ["snooze", "unsnooze", "report-phishing", "block-sender", "unsubscribe", "new-event-from-message"];
+
+/// The window a command is asked in, beside the rows selected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    /// A viewer: one message in a window of its own, with no list.
+    pub viewer: bool,
+    /// A text field of the window (an inline reply) has the keyboard.
+    pub typing: bool,
+    /// At least one account is open.
+    pub accounts_open: bool,
+}
+
+/// Whether the window lets `name` (GNOME's action name) be on at all, whatever is selected.
+pub fn allowed(name: &str, window: Window) -> bool {
+    !(window.viewer && NEEDS_LIST.contains(&name))
+        && !(window.typing && TEXT_KEYS.contains(&name))
+        && !(NEEDS_ACCOUNT.contains(&name) && !window.accounts_open)
+}
+
+fn applies(name: &str, context: &Context) -> bool {
+    commands::definition(name).is_some_and(|definition| (definition.applies)(context))
+}
+
+/// Which of the selection's commands are on for `rows` selected in `here`, by GNOME's action names (a verb with an
+/// opposite is one action that turns: `read`, `star`, `spam`): what GNOME's window sets as the selection changes.
+/// `open-draft` is only ever turned off here; a draft's row turns it on.
+pub fn commands_on(rows: &[FeedRow], here: Option<Kind>, context: &Context) -> Vec<(&'static str, bool)> {
+    let some = !rows.is_empty();
+    let mut on: Vec<(&'static str, bool)> = Vec::new();
+    for name in ["archive", "trash", "spam", "read", "star", "move-to", "label-as"] {
+        on.push((name, some));
+    }
+    on.push(("delete-forever", some && triage::deletes_forever(here)));
+    let answerable = rows.len() == 1 && !matches!(here, Some(Kind::Drafts | Kind::Scheduled));
+    for name in ["reply", "reply-all", "forward", "forward-as-attachment", "open-in-window"] {
+        on.push((name, answerable));
+    }
+    for name in MESSAGE_TOOLS {
+        on.push((name, rows.len() == 1));
+    }
+    for name in BY_THE_TABLE {
+        on.push((name, applies(name, context)));
+    }
+    on
+}
+
+/// Whether `open-draft` stays on: one row selected in Drafts.
+pub fn opens_draft(rows: &[FeedRow], here: Option<Kind>) -> bool {
+    rows.len() == 1 && here == Some(Kind::Drafts)
+}
+
+/// One entry of the triage menu: its title as the rows stand, the core's command it does (the way that applies, for a
+/// verb with an opposite: `mark-unread` where every row is read), and GNOME's action for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub title: &'static str,
+    pub command: &'static str,
+    pub action: &'static str,
+}
+
+/// A part of the triage menu, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Section(Vec<Entry>),
+    /// The steps through the list (Next and Previous Unread Message), after the message's tools; a list's alone.
+    Steps(Vec<Entry>),
+    /// The message's zoom, after the steps; the conversation's menu's alone.
+    Zoom,
+}
+
+/// The way of a verb with an opposite that the menu offers for `rows` in `here`, by the core's command name.
+fn way_of(name: &str, rows: &[FeedRow], here: Option<Kind>) -> &'static str {
+    use crate::actions::Act;
+    use triage::{Meaning, Verb, meaning};
+    match name {
+        "mark-read" => {
+            if meaning(Verb::Read, rows, here) == Some(Meaning::Mark(Act::Unread)) { "mark-unread" } else { "mark-read" }
+        }
+        "star" => {
+            if meaning(Verb::Star, rows, here) == Some(Meaning::Mark(Act::Unstar)) { "unstar" } else { "star" }
+        }
+        "spam" => {
+            if here == Some(Kind::Spam) { "not-spam" } else { "spam" }
+        }
+        _ => "",
+    }
+}
+
+/// GNOME's action for a command of the core's table (`mark-read` and `mark-unread` are `read`, and so on).
+pub fn action_of(name: &str) -> &str {
+    match name {
+        "calendar-window" => "app.calendar",
+        "contacts-window" => "app.contacts",
+        "preferences" => "app.preferences",
+        "refresh" => "app.refresh",
+        "not-spam" => "spam",
+        "mark-read" | "mark-unread" => "read",
+        "unstar" => "star",
+        "search-messages" | "search-field" => "search",
+        "hide-sidebar" | "show-sidebar" => "sidebar",
+        other => other,
+    }
+}
+
+/// The conversation's menu or a row's context menu (`row_context`), from the message's one list
+/// (`one_list::MESSAGE_ACTIONS`): its groups as sections, in its order (the frequent first, the destructive last), with
+/// Go To's titles; a verb with an opposite as one entry saying the way it goes. What reads the message shown (its
+/// tools), the steps through the list and the zoom are the conversation's menu's alone, after the tools; a viewer has
+/// no Open in New Window and no steps.
+pub fn triage_menu(rows: &[FeedRow], here: Option<Kind>, context: &Context, viewer: bool, row_context: bool) -> Vec<Part> {
+    let [read, star, spam] = triage::menu_words(rows, here);
+    let mut parts = Vec::new();
+    for group in crate::one_list::MESSAGE_ACTIONS {
+        let mut section = Vec::new();
+        for name in *group {
+            let (title, command): (&'static str, &'static str) = match *name {
+                "open-in-window" if viewer => continue,
+                "mark-read" => (read, way_of("mark-read", rows, here)),
+                "star" => (star, way_of("star", rows, here)),
+                "spam" => (spam, way_of("spam", rows, here)),
+                "mark-unread" | "unstar" | "not-spam" => continue,
+                name if BY_THE_TABLE.contains(&name) && !applies(name, context) => continue,
+                "delete-forever" if !triage::deletes_forever(here) => continue,
+                name if row_context && MESSAGE_TOOLS.contains(&name) => continue,
+                other => (commands::definition(other).map_or(other, |definition| definition.title), other),
+            };
+            section.push(Entry { title, command, action: action_of(command) });
+        }
+        if !section.is_empty() {
+            parts.push(Part::Section(section));
+        }
+        if group.contains(&"show-headers") && !row_context {
+            if !viewer {
+                // The reading bar's arrows too, which leave it in a narrow pane (GNOME's `header_fit`).
+                parts.push(Part::Steps(vec![
+                    Entry { title: "Next Message", command: "next-message", action: "next-message" },
+                    Entry { title: "Previous Message", command: "previous-message", action: "previous-message" },
+                    Entry { title: "Next Unread Message", command: "next-unread", action: "next-unread" },
+                    Entry { title: "Previous Unread Message", command: "previous-unread", action: "previous-unread" },
+                ]));
+            }
+            parts.push(Part::Zoom);
+        }
+    }
+    parts
+}
+
+/// What is said of an account Proton signed out: the messages being written from it closed, with how many of their
+/// drafts Proton has.
+pub fn signed_out_words(name: &str, closed: usize, drafts: usize) -> String {
+    let saved = match (closed, drafts) {
+        (0, _) | (_, 0) => String::new(),
+        (1, _) => ", and the draft is in Drafts".to_owned(),
+        (n, d) if d == n => ", and their drafts are in Drafts".to_owned(),
+        (_, d) => format!(", and {d} drafts are in Drafts"),
+    };
+    match closed {
+        0 => format!("{name} was signed out"),
+        1 => format!("{name} was signed out; its message was closed{saved}"),
+        n => format!("{name} was signed out; its {n} messages were closed{saved}"),
+    }
+}
+
+/// Which of a list's kinds of day a row's time falls on: the time of day today, "Yesterday", the weekday within the
+/// week, the day this year, the date before; as GNOME's and Apple's mail apps date their lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Day {
+    Today,
+    Yesterday,
+    ThisWeek,
+    ThisYear,
+    Before,
+}
+
+impl Day {
+    /// The kind of day `date` is, seen from `today`.
+    pub fn of(date: jiff::civil::Date, today: jiff::civil::Date) -> Self {
+        let days_ago = |days: i64| today.checked_sub(jiff::Span::new().days(days)).is_ok_and(|then| then == date);
+        if date == today {
+            Self::Today
+        } else if days_ago(1) {
+            Self::Yesterday
+        } else if (2..7).any(days_ago) {
+            Self::ThisWeek
+        } else if date.year() == today.year() {
+            Self::ThisYear
+        } else {
+            Self::Before
+        }
+    }
+}
+
+/// A row's time, seen from `now`, in `now`'s zone: the clock's words today (`clock`, the platform's, 24 or 12 hours as
+/// the person has it), "Yesterday", the weekday, "3 Dec" this year, "3 Dec 2025" before. The Mac's words; GNOME's
+/// window gives the same kinds of day in the desktop's own formats.
+pub fn row_time(seconds: u64, now: &jiff::Zoned, clock: &dyn Fn(&jiff::Zoned) -> String) -> String {
+    let Some(at) = i64::try_from(seconds).ok().and_then(|seconds| jiff::Timestamp::from_second(seconds).ok()) else {
+        return String::new();
+    };
+    let at = at.to_zoned(now.time_zone().clone());
+    match Day::of(at.date(), now.date()) {
+        Day::Today => clock(&at),
+        Day::Yesterday => "Yesterday".to_owned(),
+        Day::ThisWeek => at.strftime("%A").to_string(),
+        Day::ThisYear => at.strftime("%-d %b").to_string(),
+        Day::Before => at.strftime("%-d %b %Y").to_string(),
+    }
+}
+
+/// What a row shows where the message gives nothing.
+pub const NO_RECIPIENTS: &str = "(No Recipients)";
+pub const NO_SENDER: &str = "(No Sender)";
+pub const NO_SUBJECT: &str = "(No Subject)";
+
+/// A label's chip under a row: its name, and its colour as `#RRGGBB`; the count of the rest has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub name: String,
+    pub colour: Option<String>,
+}
+
+/// The chips of a row's labels where `most` show: the first `most`, then "+N" for the rest (Comfortable shows two,
+/// Compact one).
+pub fn chips(labels: &[crate::mail::RowLabel], most: usize) -> Vec<Chip> {
+    let mut chips: Vec<Chip> =
+        labels.iter().take(most).map(|label| Chip { name: label.name.clone(), colour: Some(label.colour.clone()) }).collect();
+    if labels.len() > most {
+        chips.push(Chip { name: format!("+{}", labels.len() - most), colour: None });
+    }
+    chips
+}
+
+/// A row's words, as both windows show them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowWords {
+    /// Who it is from (or, in Sent, Drafts and the like, to): a card's name where the address is on one, else the name
+    /// the message gives, else the address; [`NO_SENDER`] or [`NO_RECIPIENTS`] for no one.
+    pub person: String,
+    /// The first person alone, for the picture's initials; empty where the row names no one.
+    pub first: String,
+    /// The address beside the name, for the pointer, where a name shows.
+    pub address: Option<String>,
+    pub subject: String,
+    /// The number of messages in a conversation, shown where it is more than one.
+    pub count: Option<u64>,
+    /// What a screen reader says for it, in order: unread, starred, who, subject, messages, attachments, time, where it
+    /// was found.
+    pub spoken: String,
+    /// Where a search's row was found, said in its tooltip, never as a mark.
+    pub found: Option<&'static str>,
+}
+
+/// The words of `feed`'s row for an account (`user_id`), naming people by `names`; with `recipients`, who it went to.
+/// `time` is the row's time as the window words it.
+pub fn row_words(feed: &FeedRow, names: &CardNames, user_id: Option<&str>, recipients: bool, time: &str) -> RowWords {
+    let row = &feed.row;
+    let (person, address) = if recipients {
+        let to = names.recipients(user_id, row);
+        (if to.is_empty() { NO_RECIPIENTS.to_owned() } else { to }, None)
+    } else {
+        let from_name = names.senders(user_id, row);
+        let from = [from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty()).unwrap_or_default().to_owned();
+        let address = (!from_name.is_empty()).then(|| row.from.clone());
+        (if from.is_empty() { NO_SENDER.to_owned() } else { from }, address)
+    };
+    let first = if person == NO_SENDER || person == NO_RECIPIENTS {
+        String::new()
+    } else {
+        person.split(", ").next().unwrap_or_default().to_owned()
+    };
+    let subject = if row.subject.is_empty() { NO_SUBJECT.to_owned() } else { row.subject.clone() };
+    let found = feed.found.map(crate::searching::Origin::words);
+    let unread = if row.unread { "Unread. " } else { "" };
+    let starred = if row.starred { "Starred. " } else { "" };
+    let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
+    let attachment = if row.attachments { ", with attachments" } else { "" };
+    let found_said = found.map(|words| format!(". {words}")).unwrap_or_default();
+    let spoken = format!(
+        "{unread}{starred}{} {person}, {subject}{messages}{attachment}, {time}{found_said}",
+        if recipients { "To" } else { "From" }
+    );
+    RowWords { person, first, address, subject, count: (row.messages > 1).then_some(row.messages), spoken, found }
+}
+
+/// What a list shows: a place's rows (`filtered` where a filter hides some), or Proton's search, `narrow` where it
+/// searched one place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    Place { filtered: bool },
+    Search { narrow: bool },
+}
+
+/// The page of a list with nothing in it: its title and the words under it.
+pub fn empty_page(listing: Listing) -> (&'static str, Option<&'static str>) {
+    match listing {
+        Listing::Search { narrow: true } => ("No Results", Some("Proton searched the subjects, senders and recipients here.")),
+        Listing::Search { narrow: false } => ("No Results", Some("Proton searched the subjects, senders and recipients of every mailbox.")),
+        Listing::Place { filtered: true } => ("No Messages", Some("Nothing here matches the filter.")),
+        Listing::Place { filtered: false } => ("No Messages", None),
+    }
+}
+
+/// The note over a list, where it has one: the accounts still loading past the first paint (by their names), else a
+/// list read from the store before it holds the whole place (so a partial order is never taken for the whole), else,
+/// over search results, what was searched (`search_note`).
+pub fn list_note(late: &[String], partial: Option<(u64, u64)>, search_note: Option<&str>) -> Option<String> {
+    if !late.is_empty() {
+        return Some(format!("Still loading the mail of {}…", late.join(" and ")));
+    }
+    if let Some((have, total)) = partial {
+        return Some(format!("Sorted from the {have} of {total} on this computer so far; the rest are still coming."));
+    }
+    search_note.map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mail::{MessagePerson, MessageRow, RowLabel};
+
+    fn feed(subject: &str, unread: bool, starred: bool) -> FeedRow {
+        FeedRow {
+            account: 0,
+            row: MessageRow { id: 1, subject: subject.into(), unread, starred, messages: 1, ..MessageRow::default() },
+            found: None,
+        }
+    }
+
+    #[test]
+    fn the_toast_for_an_account_signed_out_says_what_closed() {
+        assert_eq!(signed_out_words("Work", 0, 0), "Work was signed out");
+        assert_eq!(signed_out_words("Work", 1, 1), "Work was signed out; its message was closed, and the draft is in Drafts");
+        assert_eq!(signed_out_words("Work", 2, 2), "Work was signed out; its 2 messages were closed, and their drafts are in Drafts");
+        assert_eq!(signed_out_words("Work", 3, 1), "Work was signed out; its 3 messages were closed, and 1 drafts are in Drafts");
+        assert_eq!(signed_out_words("Work", 2, 0), "Work was signed out; its 2 messages were closed");
+    }
+
+    #[test]
+    fn a_rows_day_is_today_yesterday_its_weekday_this_year_or_before() {
+        let today = jiff::civil::date(2026, 12, 30);
+        assert_eq!(Day::of(today, today), Day::Today);
+        assert_eq!(Day::of(jiff::civil::date(2026, 12, 29), today), Day::Yesterday);
+        assert_eq!(Day::of(jiff::civil::date(2026, 12, 24), today), Day::ThisWeek);
+        assert_eq!(Day::of(jiff::civil::date(2026, 12, 23), today), Day::ThisYear);
+        assert_eq!(Day::of(jiff::civil::date(2025, 12, 31), today), Day::Before);
+        // Over a year's turn the day before is still Yesterday.
+        assert_eq!(Day::of(jiff::civil::date(2025, 12, 31), jiff::civil::date(2026, 1, 1)), Day::Yesterday);
+    }
+
+    #[test]
+    fn a_rows_time_is_the_clock_today_and_the_date_before() {
+        let now: jiff::Zoned = "2026-12-30T15:00:00+01:00[Europe/Copenhagen]".parse().expect("time");
+        let at = |text: &str| text.parse::<jiff::Zoned>().expect("time").timestamp().as_second() as u64;
+        let clock = |at: &jiff::Zoned| at.strftime("%H:%M").to_string();
+        assert_eq!(row_time(at("2026-12-30T09:05:00+01:00[Europe/Copenhagen]"), &now, &clock), "09:05");
+        assert_eq!(row_time(at("2026-12-29T09:05:00+01:00[Europe/Copenhagen]"), &now, &clock), "Yesterday");
+        assert_eq!(row_time(at("2026-12-26T09:05:00+01:00[Europe/Copenhagen]"), &now, &clock), "Saturday");
+        assert_eq!(row_time(at("2026-03-03T09:05:00+01:00[Europe/Copenhagen]"), &now, &clock), "3 Mar");
+        assert_eq!(row_time(at("2025-03-03T09:05:00+01:00[Europe/Copenhagen]"), &now, &clock), "3 Mar 2025");
+    }
+
+    #[test]
+    fn a_row_says_who_and_what_with_fallbacks_for_nothing() {
+        let names = CardNames::default();
+        let mut row = feed("", true, true);
+        let words = row_words(&row, &names, None, false, "09:05");
+        assert_eq!((words.person.as_str(), words.first.as_str(), words.subject.as_str()), (NO_SENDER, "", NO_SUBJECT));
+        assert_eq!(words.spoken, "Unread. Starred. From (No Sender), (No Subject), 09:05");
+        row.row.from = "anna@example.org".into();
+        row.row.senders = vec![MessagePerson { name: "Anna Berg".into(), address: "anna@example.org".into() }];
+        row.row.subject = "Hello".into();
+        row.row.messages = 3;
+        row.row.attachments = true;
+        let words = row_words(&row, &names, None, false, "09:05");
+        assert_eq!(words.person, "Anna Berg");
+        assert_eq!(words.address.as_deref(), Some("anna@example.org"));
+        assert_eq!(words.count, Some(3));
+        assert_eq!(words.spoken, "Unread. Starred. From Anna Berg, Hello, 3 messages, with attachments, 09:05");
+        let to = row_words(&row, &names, None, true, "09:05");
+        assert_eq!((to.person.as_str(), to.first.as_str()), (NO_RECIPIENTS, ""));
+    }
+
+    #[test]
+    fn chips_are_the_first_labels_then_how_many_more() {
+        let labels: Vec<RowLabel> =
+            ["Travel", "Receipts", "Work"].iter().map(|name| RowLabel { name: (*name).into(), colour: "#123456".into() }).collect();
+        let two = chips(&labels, 2);
+        assert_eq!(two.iter().map(|chip| chip.name.as_str()).collect::<Vec<_>>(), ["Travel", "Receipts", "+1"]);
+        assert_eq!(two[2].colour, None);
+        assert_eq!(chips(&labels[..1], 2).len(), 1);
+    }
+
+    #[test]
+    fn the_list_says_what_is_loading_partial_or_searched() {
+        assert_eq!(list_note(&["Work".into(), "Home".into()], Some((1, 2)), None).as_deref(), Some("Still loading the mail of Work and Home…"));
+        assert_eq!(
+            list_note(&[], Some((10, 40)), Some("searched")).as_deref(),
+            Some("Sorted from the 10 of 40 on this computer so far; the rest are still coming.")
+        );
+        assert_eq!(list_note(&[], None, Some("searched")).as_deref(), Some("searched"));
+        assert_eq!(list_note(&[], None, None), None);
+        assert_eq!(empty_page(Listing::Place { filtered: false }), ("No Messages", None));
+        assert_eq!(empty_page(Listing::Place { filtered: true }).1, Some("Nothing here matches the filter."));
+    }
+
+    #[test]
+    fn the_selections_commands_follow_the_rows_and_the_place() {
+        let context = Context::default();
+        let on = |rows: &[FeedRow], here| commands_on(rows, here, &context).into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect::<Vec<_>>();
+        assert!(on(&[], Some(Kind::Inbox)).is_empty());
+        let one = [feed("a", true, false)];
+        let inbox = on(&one, Some(Kind::Inbox));
+        assert!(inbox.contains(&"archive") && inbox.contains(&"reply") && !inbox.contains(&"delete-forever"));
+        let trash = on(&one, Some(Kind::Trash));
+        assert!(trash.contains(&"delete-forever"));
+        let drafts = on(&one, Some(Kind::Drafts));
+        assert!(!drafts.contains(&"reply") && drafts.contains(&"show-headers"));
+        let two = [feed("a", true, false), feed("b", false, false)];
+        assert!(!on(&two, Some(Kind::Inbox)).contains(&"forward"));
+        assert!(opens_draft(&one, Some(Kind::Drafts)) && !opens_draft(&two, Some(Kind::Drafts)));
+        let window = Window { viewer: true, typing: false, accounts_open: true };
+        assert!(!allowed("next-unread", window) && !allowed("open-in-window", window) && allowed("archive", window));
+        assert!(!allowed("archive", Window { typing: true, ..window }));
+        assert!(!allowed("new-message", Window::default()));
+    }
+
+    #[test]
+    fn the_triage_menu_offers_the_way_that_applies_in_the_lists_order() {
+        let context = Context { selected: 1, ..Context::default() };
+        let read = [feed("a", false, true)];
+        let parts = triage_menu(&read, Some(Kind::Spam), &context, false, true);
+        let entries: Vec<Entry> = parts.iter().filter_map(|part| if let Part::Section(entries) = part { Some(entries.clone()) } else { None }).flatten().collect();
+        let commands: Vec<&str> = entries.iter().map(|entry| entry.command).collect();
+        assert!(commands.contains(&"mark-unread") && !commands.contains(&"mark-read"));
+        assert!(commands.contains(&"unstar") && commands.contains(&"not-spam") && commands.contains(&"delete-forever"));
+        assert_eq!(entries.iter().find(|entry| entry.command == "mark-unread").map(|entry| (entry.title, entry.action)), Some(("Mark as Unread", "read")));
+        // A row's menu has no tools, steps or zoom; the conversation's has them after the tools.
+        assert!(!commands.contains(&"show-headers"));
+        assert!(!parts.iter().any(|part| matches!(part, Part::Steps(_) | Part::Zoom)));
+        let pane = triage_menu(&read, Some(Kind::Inbox), &context, false, false);
+        let tools = pane.iter().position(|part| matches!(part, Part::Section(entries) if entries[0].command == "show-headers")).expect("tools");
+        assert!(matches!(pane[tools + 1], Part::Steps(_)) && pane[tools + 2] == Part::Zoom);
+        let viewer = triage_menu(&read, Some(Kind::Inbox), &context, true, false);
+        assert!(!viewer.iter().any(|part| matches!(part, Part::Steps(_))));
+        assert!(!viewer.iter().any(|part| matches!(part, Part::Section(entries) if entries.iter().any(|entry| entry.command == "open-in-window"))));
+        // Open in New Window comes first, Delete Forever last, as the one list orders them.
+        let first = triage_menu(&read, Some(Kind::Trash), &context, false, true);
+        let all: Vec<&str> = first.iter().filter_map(|part| if let Part::Section(entries) = part { Some(entries.iter().map(|entry| entry.command).collect::<Vec<_>>()) } else { None }).flatten().collect();
+        assert_eq!(all.first(), Some(&"open-in-window"));
+        assert_eq!(all.last(), Some(&"delete-forever"));
+    }
+}

@@ -219,12 +219,7 @@ type PaneDraft = (Arc<OpenAccount>, u64, Rc<Composer>);
 /// The inline replies being written, each with its conversation.
 type Replies = Vec<(ReplyKey, Rc<Composer>)>;
 
-/// The window's actions whose keys a text field needs (Delete and BackSpace, Ctrl+B, Ctrl+U, Ctrl+D, Ctrl+K, Ctrl+Z
-/// and the rest), off while an inline reply has the focus (`docs/shortcuts.md`, "Against text editing").
-const TEXT_KEYS: [&str; 16] = [
-    "archive", "trash", "spam", "read", "star", "delete-forever", "move-to", "label-as", "undo", "go-to", "filter", "reply",
-    "reply-all", "forward", "open-draft", "snooze",
-];
+use cera_core::mail_window::NEEDS_ACCOUNT;
 
 /// The Mail window's areas, in the order Tab goes through them (`areas`): the sidebar (0), the list and the message.
 /// The reading header's groups of buttons: the space between the buttons of one group, and the extra space before a
@@ -240,9 +235,7 @@ const MESSAGE_AREA: usize = 2;
 /// How long the sidebar waits after a change of the places for more of the same burst before it reads them.
 const PLACES_BURST: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// How long a list or a conversation takes before it shows its spinner: an answer from the store comes sooner, and a
-/// spinner for a frame is a flash (the Calendar's, too).
-pub const SPINNER_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+pub use cera_core::mail_window::SPINNER_AFTER;
 
 /// Turns `stack` to its "loading" page after [`SPINNER_AFTER`], unless `answered` is set by then: the stack shows its
 /// content page until then, empty, and nothing flashes when the store answers at once.
@@ -257,28 +250,13 @@ pub fn spinner_unless_answered(stack: &gtk::Stack, answered: &Rc<Cell<bool>>) {
     });
 }
 
-const NEEDS_ACCOUNT: [&str; 6] = ["new-message", "undo", "go-to", "search", "filter", "clear-filter"];
 
 /// For each account that was open (by user ID), its place among the accounts open now; none when it is not.
 fn moved(before: &[String], now: &[String]) -> Vec<Option<usize>> {
     before.iter().map(|user_id| now.iter().position(|known| known == user_id)).collect()
 }
 
-/// What the toast says of an account Proton signed out: the messages being written from it closed, with how many
-/// of their drafts Proton has.
-fn signed_out_words(name: &str, closed: usize, drafts: usize) -> String {
-    let saved = match (closed, drafts) {
-        (0, _) | (_, 0) => String::new(),
-        (1, _) => ", and the draft is in Drafts".to_owned(),
-        (n, d) if d == n => ", and their drafts are in Drafts".to_owned(),
-        (_, d) => format!(", and {d} drafts are in Drafts"),
-    };
-    match closed {
-        0 => format!("{name} was signed out"),
-        1 => format!("{name} was signed out; its message was closed{saved}"),
-        n => format!("{name} was signed out; its {n} messages were closed{saved}"),
-    }
-}
+use cera_core::mail_window::signed_out_words;
 
 impl MailWindow {
     /// The window's widget name, by which a test finds it (GTK's inspector, accessibility tools).
@@ -1558,26 +1536,14 @@ impl MailWindow {
 
     /// The triage commands as the rows selected allow: enabled with a selection, the menu's words turned around.
     fn triage_follows(&self, rows: &[FeedRow]) {
-        let some = !rows.is_empty();
-        if rows.len() != 1 || self.kind() != Some(Kind::Drafts) {
+        if !cera_core::mail_window::opens_draft(rows, self.kind()) {
             self.draft.replace(None);
             self.enable("open-draft", false);
         }
-        for name in ["archive", "trash", "spam", "read", "star", "move-to", "label-as"] {
-            self.enable(name, some);
-        }
-        self.enable("delete-forever", some && triage::deletes_forever(self.kind()));
-        let answerable = rows.len() == 1 && !matches!(self.kind(), Some(Kind::Drafts | Kind::Scheduled));
-        for name in ["reply", "reply-all", "forward", "forward-as-attachment", "open-in-window"] {
-            self.enable(name, answerable);
-        }
-        for name in crate::message_tools::ACTIONS {
-            self.enable(name, rows.len() == 1);
-        }
-        // What is done about a sender and the clock: where the core's table says the command applies.
+        // Which commands are on for the rows: the core's, the Mac's too (`cera_core::mail_window::commands_on`).
         let context = self.command_context(rows);
-        for name in ["snooze", "unsnooze", "report-phishing", "block-sender", "unsubscribe", "new-event-from-message"] {
-            self.enable(name, commands::definition(name).is_some_and(|definition| (definition.applies)(&context)));
+        for (name, on) in cera_core::mail_window::commands_on(rows, self.kind(), &context) {
+            self.enable(name, on);
         }
         snooze::prepare(self);
         if let Some(reading) = &*self.reading.borrow() {
@@ -1592,48 +1558,25 @@ impl MailWindow {
     /// titles; a verb with an opposite as one entry saying the way it goes. What reads the message shown (its tools),
     /// the steps through the list and the zoom are the conversation's menu's alone, after the tools.
     fn fill_triage_menu(&self, menu: &gio::Menu, rows: &[FeedRow], row_context: bool) {
+        use cera_core::mail_window::Part;
         menu.remove_all();
-        let [read, star, spam] = triage::menu_words(rows, self.kind());
         let context = self.command_context(rows);
-        let applies = |name: &str| commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
-        for group in cera_core::one_list::MESSAGE_ACTIONS {
-            let section = gio::Menu::new();
-            for name in *group {
-                let (title, action): (&str, &str) = match *name {
-                    // Open in New Window: the viewer's own menu has no use for it.
-                    "open-in-window" if self.is_viewer() => continue,
-                    "mark-read" => (read, "read"),
-                    "star" => (star, "star"),
-                    "spam" => (spam, "spam"),
-                    "mark-unread" | "unstar" | "not-spam" => continue,
-                    // Where the core's table says each applies.
-                    "snooze" | "unsnooze" | "block-sender" | "report-phishing" | "unsubscribe" | "new-event-from-message" if !applies(name) => continue,
-                    "delete-forever" if !triage::deletes_forever(self.kind()) => continue,
-                    "show-headers" | "show-original" | "save-as-file" | "print" | "light-or-dark" if row_context => continue,
-                    other => (commands::definition(other).map_or(other, |definition| definition.title), other),
-                };
-                section.append(Some(title), Some(&format!("win.{action}")));
-            }
-            if section.n_items() > 0 {
-                menu.append_section(None, &section);
-            }
-            if group.contains(&"show-headers") && !row_context {
-                // After the message's tools, before what is done about the sender and the exits: the steps, which go
-                // through a list (a viewer has none), then the zoom.
-                if !self.is_viewer() {
-                    let steps = gio::Menu::new();
-                    // The bar's arrows too, which leave it in a narrow pane (`header_fit`).
-                    steps.append(Some("Next Message"), Some("win.next-message"));
-                    steps.append(Some("Previous Message"), Some("win.previous-message"));
-                    steps.append(Some("Next Unread Message"), Some("win.next-unread"));
-                    steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
-                    menu.append_section(None, &steps);
+        for part in cera_core::mail_window::triage_menu(rows, self.kind(), &context, self.is_viewer(), row_context) {
+            match part {
+                Part::Section(entries) | Part::Steps(entries) => {
+                    let section = gio::Menu::new();
+                    for entry in entries {
+                        section.append(Some(entry.title), Some(&format!("win.{}", entry.action)));
+                    }
+                    menu.append_section(None, &section);
                 }
-                let zoom = gio::Menu::new();
-                let item = gio::MenuItem::new(None, None);
-                item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
-                zoom.append_item(&item);
-                menu.append_section(None, &zoom);
+                Part::Zoom => {
+                    let zoom = gio::Menu::new();
+                    let item = gio::MenuItem::new(None, None);
+                    item.set_attribute_value("custom", Some(&"message-zoom".to_variant()));
+                    zoom.append_item(&item);
+                    menu.append_section(None, &zoom);
+                }
             }
         }
     }
@@ -1646,10 +1589,12 @@ impl MailWindow {
     }
 
     fn enable(&self, name: &str, enabled: bool) {
-        let enabled = enabled
-            && !(self.is_viewer() && viewer::NEEDS_LIST.contains(&name))
-            && !(self.typing.get() && TEXT_KEYS.contains(&name))
-            && !(NEEDS_ACCOUNT.contains(&name) && self.opened.borrow().is_empty());
+        let window = cera_core::mail_window::Window {
+            viewer: self.is_viewer(),
+            typing: self.typing.get(),
+            accounts_open: !self.opened.borrow().is_empty(),
+        };
+        let enabled = enabled && cera_core::mail_window::allowed(name, window);
         if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
             action.set_enabled(enabled);
         }
@@ -2892,20 +2837,7 @@ impl MailWindow {
 /// The window's action for the core's command `name` (`cera_core::commands`), which the command's key and menu items
 /// use: a pair that turns around (Star and Unstar, Mark as Read and Unread) shares the keys' toggle. Go To runs each of
 /// those in its own direction ([`triage::set_mark`]) before it comes here.
-fn action_of(name: &str) -> &str {
-    match name {
-        "calendar-window" => "app.calendar",
-        "contacts-window" => "app.contacts",
-        "preferences" => "app.preferences",
-        "refresh" => "app.refresh",
-        "not-spam" => "spam",
-        "mark-read" | "mark-unread" => "read",
-        "unstar" => "star",
-        "search-messages" | "search-field" => "search",
-        "hide-sidebar" | "show-sidebar" => "sidebar",
-        other => other,
-    }
-}
+use cera_core::mail_window::action_of;
 
 /// Whom people dropped on New Message are: the contacts of Cera's own drag (`dragged`) and their account when they are
 /// all of one, else the addresses in `text`; each address once. Contacts with no address give no one.

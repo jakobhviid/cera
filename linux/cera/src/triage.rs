@@ -11,7 +11,7 @@ use cera_core::actions::Act;
 use cera_core::core::OpenAccount;
 use cera_core::pickers::{LabelChange, Touched};
 use cera_core::triage::{self as rules, Done, Failed, Meaning, Refused};
-pub use cera_core::triage::{AccountCounts, Dest, Group, To, Undo, Verb, counted, deletes_forever, menu_words, takes_rows_out};
+pub use cera_core::triage::{AccountCounts, Dest, Group, To, Undo, Verb, counted, takes_rows_out};
 use cera_core::views::feed::FeedRow;
 
 use crate::mail_window::MailWindow;

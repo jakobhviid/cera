@@ -307,11 +307,8 @@ fn set_chips(parts: &RowParts, labels: &[cera_core::mail::RowLabel], density: De
         while let Some(old) = boxed.first_child() {
             boxed.remove(&old);
         }
-        for label in labels.iter().take(most) {
-            boxed.append(&chip(&label.name, Some(&label.colour)));
-        }
-        if labels.len() > most {
-            boxed.append(&chip(&format!("+{}", labels.len() - most), None));
+        for chip in cera_core::mail_window::chips(labels, most) {
+            boxed.append(&self::chip(&chip.name, chip.colour.as_deref()));
         }
     }
     show_chips(parts, density);
@@ -374,30 +371,23 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
     let row = &feed.row;
     // The name, a card's where the person's address is on one (`cera_core::card_names`), else the one the message
     // gives, with the address beside it for the pointer; the address alone when the message names no one.
+    // Its words are the core's (`cera_core::mail_window::row_words`), the Mac's too.
     let names = crate::card_names::get();
     let user_id = account.map(|account| account.user_id.as_str());
-    let person = if recipients {
-        let to = names.recipients(user_id, row);
-        parts.from.set_label(if to.is_empty() { "(No Recipients)" } else { &to });
-        parts.from.set_tooltip_text(None);
-        to
-    } else {
-        let from_name = names.senders(user_id, row);
-        let from = [from_name.as_str(), row.from.as_str()].into_iter().find(|text| !text.is_empty()).unwrap_or_default().to_owned();
-        parts.from.set_label(if from.is_empty() { "(No Sender)" } else { &from });
-        parts.from.set_tooltip_text((!from_name.is_empty()).then_some(row.from.as_str()));
-        from
-    };
+    let time = when(row.time);
+    let words = cera_core::mail_window::row_words(feed, &names, user_id, recipients, &time);
+    parts.from.set_label(&words.person);
+    parts.from.set_tooltip_text(words.address.as_deref());
     // The avatar is the first sender's (or recipient's): initials in libadwaita's colours, the sender's picture
     // where the rules allow one (none for recipients, whose mail this is not). A row with no one shows the generic
     // person picture, never initials taken from "(No Recipients)".
-    let first = person.split(", ").next().unwrap_or_default().to_owned();
+    let first = words.first.clone();
     match account.filter(|_| !recipients) {
         Some(account) => crate::pictures::show(&parts.avatar, account, row, &first, |_| {}),
         None => crate::pictures::initials(&parts.avatar, &first),
     }
-    parts.subject.set_label(if row.subject.is_empty() { "(No Subject)" } else { &row.subject });
-    parts.time.set_label(&when(row.time));
+    parts.subject.set_label(&words.subject);
+    parts.time.set_label(&time);
     parts.count.set_label(&row.messages.to_string());
     parts.count.set_visible(row.messages > 1);
     parts.attachment.set_visible(row.attachments);
@@ -429,23 +419,10 @@ pub fn fill(child: &gtk::Widget, feed: &FeedRow, name: Option<&str>, account: Op
             show_mark(&parts.mark, None);
         }
     }
-    let unread = if row.unread { "Unread. " } else { "" };
-    let starred = if row.starred { "Starred. " } else { "" };
-    let messages = if row.messages > 1 { format!(", {} messages", row.messages) } else { String::new() };
-    let attachment = if row.attachments { ", with attachments" } else { "" };
     // A search's row says where it was found in its tooltip and to a screen reader, never as a mark: a row's marks say
     // only what Enter does (DESIGN.md, "What Go To is for, and its rules").
-    let found = feed.found.map(cera_core::searching::Origin::words);
-    child.set_tooltip_text(found);
-    let found = found.map(|words| format!(". {words}")).unwrap_or_default();
-    child.update_property(&[gtk::accessible::Property::Label(&format!(
-        "{unread}{starred}{} {}, {}{messages}{attachment}, {}{found}",
-        if recipients { "To" } else { "From" },
-        parts.from.label(),
-        parts.subject.label(),
-        parts.time.label()
-    ))]);
-}
+    child.set_tooltip_text(words.found);
+    child.update_property(&[gtk::accessible::Property::Label(&words.spoken)]);}
 
 #[cfg(test)]
 mod tests {

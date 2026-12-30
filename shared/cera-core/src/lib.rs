@@ -57,6 +57,7 @@ pub mod linkify;
 pub mod locating;
 pub mod login;
 pub mod mac_menus;
+pub mod mail_window;
 #[cfg(test)]
 mod lookalike_corpus;
 pub mod mail;
