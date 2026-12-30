@@ -10,6 +10,10 @@
 //!   An unanswered invitation keeps its hatching, outlined heavier, and a declined event is outlined with the theme's
 //!   text, since a faded fill would drop its text under AA.
 //!
+//! An event with a change on its way to Proton (`EventOccurrence::sending`), and a change the card holds shown on the
+//! grid, are outlined dashed in its colour (in Vivid, in its text's colour, which reads on the fill in light and
+//! dark), over whatever else marks it.
+//!
 //! A change of the choice rewrites every colour's styles, so every window shows it at once.
 
 use std::cell::RefCell;
@@ -42,6 +46,7 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
              .{name}.cera-event:hover {{ background-color: alpha(#{hex}, 0.32); }}
              .{name}.cera-event.invited {{ background-color: transparent; border: 1px solid #{hex}; border-left-width: 3px;
                background-image: {hatch}; }}
+             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 1px dashed #{hex}; border-left: 3px dashed #{hex}; }}
              .{name}.cera-chip {{ color: #{hex}; }}"
         ),
         Colours::Vivid => format!(
@@ -53,6 +58,7 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
              .{name}.cera-event.invited {{ background-image: {hatch}; }}
              .{name}.cera-event.declined {{ opacity: 1; border-width: 1px; border-left-width: 4px; }}
              .{name}.cera-event.invited:hover, .{name}.cera-event.declined:hover {{ background-color: alpha({light}, 0.14); }}
+             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 1px dashed {text}; border-left: 4px dashed {edge}; }}
              .{name}.cera-chip {{ background-color: {light}; color: {text}; }}"
         ),
     };
@@ -100,6 +106,8 @@ popover.menu button.external-item { font-weight: normal; min-height: 30px; paddi
 .cera-event .cera-event-time { font-size: 0.8em; font-weight: normal; opacity: 0.8; }
 /* The event selected (the focus is in it, or in its popover) is outlined in the accent, outside its edge. */
 .cera-event:focus, .cera-event:focus-within { outline: 2px solid @accent_color; outline-offset: 1px; }
+/* The event an open card is for, outlined so while the focus is in the card, wherever the grid has drawn it. */
+.cera-event.carded { outline: 2px solid @accent_color; outline-offset: 1px; }
 .cera-event.cancelled label.cera-event-title { text-decoration: line-through; }
 .cera-event.declined { opacity: 0.5; }
 .cera-event.declined label.cera-event-title { text-decoration: line-through; }
@@ -138,6 +146,8 @@ popover.menu button.external-item { font-weight: normal; min-height: 30px; paddi
 row.cera-drop-target { background-color: alpha(@accent_bg_color, 0.25); box-shadow: inset 0 0 0 2px @accent_color; }
 row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 .cera-ghost { padding: 2px 6px; box-shadow: 0 2px 6px alpha(black, 0.25); font-size: 0.9em; }
+/* A change the card holds, shown where it puts the event: no shadow, as it is not being dragged. */
+.cera-ghost.held { box-shadow: none; }
 .cera-week-number { font-size: 0.75em; padding-top: 2px; }
 .cera-popover-title { font-size: 1.25em; font-weight: bold; }
 button.cera-person { font-weight: normal; min-height: 24px; padding: 2px 6px; margin-left: -6px; }

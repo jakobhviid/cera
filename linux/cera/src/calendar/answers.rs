@@ -47,13 +47,34 @@ pub fn in_turn(job: impl FnOnce(Box<dyn FnOnce()>) + 'static) {
 }
 
 /// Answers the invitation `event_id` in `calendar` (of `open`) as `answer`, after the changes before it; `then` hears
-/// whether Proton has it.
+/// whether Proton has it. The answer shows at once, marked as on its way, from the core's store
+/// (`OpenAccount::answer_event`).
 pub fn answer(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, title: String, answer: Answer, then: impl FnOnce(bool) + 'static) {
+    answer_telling(open, calendar, event_id, (title, None), answer, then);
+}
+
+/// The organiser of `item`'s event, as its lines name them, whom an answer is mailed to.
+pub fn organiser_of(item: &super::Item) -> Option<String> {
+    item.occurrence.organizer.as_ref().map(|person| super::popover::shown_name(&item.user_id, person))
+}
+
+/// [`answer`], its toast naming the organiser told (`organiser`, where the window knows them): "Accepted “Design
+/// sync”. Jane Doe was told".
+pub fn answer_telling(
+    open: Arc<OpenAccount>,
+    calendar: CalendarInfo,
+    event_id: String,
+    (title, organiser): (String, Option<String>),
+    answer: Answer,
+    then: impl FnOnce(bool) + 'static,
+) {
     edit::queued(move || {
         tasks::run(async move { open.answer_event(&calendar, &event_id, answer).await }, move |done| {
             let ok = match done {
                 Ok(Answered::Sent) => {
-                    toast(&answered_words(answer, &title));
+                    let told = organiser.map(|name| vec![name]).unwrap_or_default();
+                    let words = cera_core::calendar::told_words(&told, false);
+                    toast(&cera_core::calendar::said_told(&answered_words(answer, &title), words.as_deref()));
                     true
                 }
                 Ok(Answered::Already) => {
@@ -61,7 +82,7 @@ pub fn answer(open: Arc<OpenAccount>, calendar: CalendarInfo, event_id: String, 
                     true
                 }
                 Err(problem) => {
-                    toast(&format!("The answer was not sent: {problem}"));
+                    toast(&format!("“{title}” is as it was: the answer was not sent ({problem})"));
                     false
                 }
             };

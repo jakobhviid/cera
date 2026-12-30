@@ -132,7 +132,7 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
         button.connect_clicked(move |_| {
             let Some(open) = super::edit::account(&window, &item.user_id) else { return };
             let (row, popover, list) = (row.clone(), popover.clone(), list.clone());
-            answers::answer(open, item.calendar.clone(), item.occurrence.event_id.clone(), title_of(&item), answer, move |ok| {
+            answers::answer_telling(open, item.calendar.clone(), item.occurrence.event_id.clone(), (title_of(&item), answers::organiser_of(&item)), answer, move |ok| {
                 if ok {
                     list.remove(&row);
                     if list.row_at_index(0).is_none() {

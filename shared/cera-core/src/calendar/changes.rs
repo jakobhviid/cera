@@ -275,6 +275,48 @@ pub fn mailing(before: &EventFields, after: &EventFields) -> Mailing {
     Mailing { invited, updated: if says_otherwise { kept } else { 0 }, cancelled }
 }
 
+/// Who a change from `before` to `after` mails, each by `name_of` their address (their name, else the address), as
+/// [`mailing`] counts them: those newly invited, those still invited when what the invitation says changed, and those
+/// taken off; for the toast that says the change (DESIGN.md, "Changes show at once").
+pub fn told(before: &EventFields, after: &EventFields, name_of: impl Fn(&str) -> String) -> Vec<String> {
+    let held = |list: &[super::Invitee], email: &str| list.iter().any(|invitee| same_address(&invitee.email, email));
+    let updated = mailing(before, after).updated > 0;
+    let named = |email: &str| {
+        let name = name_of(email);
+        if name.trim().is_empty() { email.to_owned() } else { name }
+    };
+    let mut names: Vec<String> = after
+        .attendees
+        .iter()
+        .filter(|invitee| updated || !held(&before.attendees, &invitee.email))
+        .map(|invitee| named(&invitee.email))
+        .collect();
+    names.extend(before.attendees.iter().filter(|invitee| !held(&after.attendees, &invitee.email)).map(|invitee| named(&invitee.email)));
+    names
+}
+
+/// What a toast adds for those `told` (R11 of the flow's review B): "John Smith was told", "Jane Doe and John Smith
+/// were told", "Jane Doe and 3 others were told"; "No one was told" where the event has people (`with_people`) and
+/// none needed to hear of the change; nothing for an event with no one invited.
+pub fn told_words(told: &[String], with_people: bool) -> Option<String> {
+    match told {
+        [] if with_people => Some("No one was told".to_owned()),
+        [] => None,
+        [one] => Some(format!("{one} was told")),
+        [first, rest @ ..] if rest.len() > 2 => Some(format!("{first} and {} others were told", rest.len())),
+        _ => Some(format!("{} were told", names_listed(told))),
+    }
+}
+
+/// A toast's words `said` ("Moved “Lunch”, Friday 5 February, 14:15") with who was told after them, where any word
+/// of that is due.
+pub fn said_told(said: &str, told: Option<&str>) -> String {
+    match told {
+        Some(told) => format!("{said}. {told}"),
+        None => said.to_owned(),
+    }
+}
+
 /// The question a change asks before it is made (DESIGN.md, "Repeating events", "Invitees told first"), both in one
 /// alert, the occurrences offered as the web calendar offers them (WebClients, `getRecurringSaveType.ts`,
 /// `getRecurringDeleteType.ts`: "All Future Events" not from the first, a new rule not for one occurrence): its heading, its words, and the answers besides Cancel, each with the occurrences it changes. None where
@@ -597,6 +639,46 @@ mod tests {
         assert_ne!(one, optional, "the role is a change to save");
         assert_eq!(mailing(&one, &optional), Mailing::default());
         assert_eq!(question(Asking { mailing: Some(mailing(&one, &optional)), ..asking(Doing::Change, false, true, 1) }, "Design review"), None);
+    }
+
+    /// The toast names who was told, as the change mails them: the update to those kept when what the invitation says
+    /// changed, the invitation to those added, a cancellation to those taken off; "No one" for a change only to the
+    /// reminders of a meeting; nothing for an event with no one invited.
+    #[test]
+    fn a_toast_names_who_was_told() {
+        use super::super::Invitee;
+        let name_of = |email: &str| match email {
+            "john@proton.me" => "John Smith".to_owned(),
+            "jane@proton.me" => "Jane Doe".to_owned(),
+            _ => String::new(),
+        };
+        let before = EventFields {
+            title: "Design sync".into(),
+            location: String::new(),
+            description: String::new(),
+            when: When::AllDay { first: jiff::civil::date(2027, 1, 1), last: jiff::civil::date(2027, 1, 1) },
+            repeat: None,
+            reminders: None,
+            attendees: vec![Invitee::new("john@proton.me")],
+            conference: None,
+        };
+        let moved = EventFields { when: When::AllDay { first: jiff::civil::date(2027, 1, 2), last: jiff::civil::date(2027, 1, 2) }, ..before.clone() };
+        let names = told(&before, &moved, name_of);
+        assert_eq!(names, ["John Smith"]);
+        assert_eq!(said_told("Moved “Design sync”", told_words(&names, true).as_deref()), "Moved “Design sync”. John Smith was told");
+
+        let reminders = EventFields { reminders: Some(Vec::new()), ..before.clone() };
+        assert!(told(&before, &reminders, name_of).is_empty());
+        assert_eq!(told_words(&[], true).as_deref(), Some("No one was told"));
+        assert_eq!(told_words(&[], false), None, "an event with no one invited says nothing of it");
+
+        let swapped = EventFields { attendees: vec![Invitee::new("jane@proton.me"), Invitee::new("bo@example.org")], ..before.clone() };
+        let names = told(&before, &swapped, name_of);
+        assert_eq!(names, ["Jane Doe", "bo@example.org", "John Smith"], "the invited, then those taken off, by address where no name is known");
+        assert_eq!(told_words(&names, true).as_deref(), Some("Jane Doe, bo@example.org and John Smith were told"));
+        let many: Vec<String> = ["A", "B", "C", "D"].iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(told_words(&many, true).as_deref(), Some("A and 3 others were told"));
+        assert_eq!(told_words(&many[..2], true).as_deref(), Some("A and B were told"));
     }
 
     #[test]

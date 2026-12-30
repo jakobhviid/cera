@@ -509,6 +509,9 @@ fn event_button(window: &CalendarWindow, item: &Item, compact: bool, timed_prefi
     if item.declined() {
         button.add_css_class("declined");
     }
+    if item.occurrence.sending {
+        button.add_css_class("sending");
+    }
     name_event(&button, item, &zone);
     if super::edit::editable(item).is_err() {
         button.add_css_class("read-only");

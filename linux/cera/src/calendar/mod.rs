@@ -16,6 +16,7 @@ mod edit;
 mod event_menu;
 mod export;
 mod fields;
+mod following;
 mod import;
 mod form;
 #[cfg(test)]
@@ -1782,7 +1783,8 @@ impl CalendarWindow {
         // The focus, kept where it was: the same occurrence's widget, or the grid.
         // The first time a view is drawn the grid takes the focus, so the arrow keys work at once.
         let first = !inner.grid_focused.replace(true) && !gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is::<gtk::Text>());
-        let focused = first || gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host));
+        // An open card's focus is its own: the grid is drawn behind it ("following").
+        let focused = !following::card_open() && (first || gtk::prelude::GtkWindowExt::focus(&inner.window).is_some_and(|focus| focus.is_ancestor(&inner.host)));
         // Drawn in the view's own parts while the kind of view stays, so nothing else is painted (no frame at
         // midnight, the scroll and focus kept); a new kind of view, or the first, is made.
         let before = inner.shown_view.take();
@@ -1808,6 +1810,8 @@ impl CalendarWindow {
         self.zoom_actions_follow();
         // A dropped or nudged change's ghost goes once the event shows where it went.
         drag::landed(self, &period, &inner.items.borrow());
+        // An open card goes to its event where the grid now shows it.
+        following::follow(self);
         // Go To's Open and a notification's click, once the period asked for is read: the occurrence's popover, or in
         // Month, where it may be among a day's "3 more", its day. It stays asked until the popover shows: the view
         // drawn again before the button is on screen (a second read's answer as the window opens) makes a new button,
@@ -1930,7 +1934,7 @@ impl CalendarWindow {
             return;
         }
         let Some(open) = edit::account(self, &item.user_id) else { return };
-        answers::answer(open, item.calendar.clone(), item.occurrence.event_id.clone(), views::title_of(item), answer, |_| {});
+        answers::answer_telling(open, item.calendar.clone(), item.occurrence.event_id.clone(), (views::title_of(item), answers::organiser_of(item)), answer, |_| {});
     }
 
     /// The occurrence `key` (`Item::key`) is selected: the event's commands act on it.
@@ -1989,9 +1993,10 @@ impl CalendarWindow {
         }
     }
 
-    /// A popover or the form is editing an event now: what a restart for an update waits for.
+    /// A popover or the form is editing an event now, or a card following its event is open: what a restart for an
+    /// update waits for.
     pub fn is_editing(&self) -> bool {
-        self.inner().editing.get()
+        self.inner().editing.get() || following::card_open()
     }
 
     /// The popover or form just opened edits an event of `user_id`'s account; `close` closes it, should the account

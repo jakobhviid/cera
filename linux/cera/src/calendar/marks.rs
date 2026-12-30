@@ -1,6 +1,7 @@
 //! The marks an event carries wherever it is listed (DESIGN.md, "Grid": the grid, Month, the agenda and the search's
 //! list): a clock for one whose change made offline waits to be sent, an exclamation for one whose change made
-//! offline Proton refused once it went, with Proton's reason. The event's card says each in words, the refused one with
+//! offline Proton refused once it went, with Proton's reason. One with a change on its way to Proton is outlined
+//! dashed (`style`, DESIGN.md, "Changes show at once") and says so to a screen reader. The event's card says each in words, the refused one with
 //! Dismiss, which takes the mark off (the event stays as Proton keeps it). A refusal is told once in a toast as the
 //! window hears of it; one for an event made offline has no event left to mark.
 
@@ -42,6 +43,8 @@ pub(super) fn spoken(item: &Item) -> Option<&'static str> {
         Some("a change made offline was refused by Proton")
     } else if item.occurrence.waiting {
         Some("waiting to be sent")
+    } else if item.occurrence.sending {
+        Some("not yet at Proton")
     } else {
         None
     }
@@ -67,6 +70,8 @@ pub(super) fn card_line(window: &CalendarWindow, item: &Item) -> Option<Line> {
         Some(line)
     } else if item.occurrence.waiting {
         Some(Line::new(Icon::Named(WAITING_ICON, "Waiting"), "Waiting to be sent: Cera sends the change once it is online", None, Does::Reads))
+    } else if item.occurrence.sending {
+        Some(Line::new(Icon::Named(WAITING_ICON, "Sending"), "Not yet at Proton: shown as it will be once Proton has it", None, Does::Reads))
     } else {
         None
     }
