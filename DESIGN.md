@@ -540,8 +540,11 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   them. Proton's setting decides which show. Only the Inbox has them. Free accounts have them too, on by default
   (both lab accounts, 2026-12-26).
 - **Hover actions** (Spark, Gmail, Proton's web app; neither GNOME nor Mail has them; maintainer, 2026-12-28): up to
-  **three buttons at the row's top right**, over the first line's trailing end where the time is, as an overlay that
-  never moves the text (a short fade over the text behind it). They show once the pointer has stayed on the row
+  **three buttons at the row's top right**, taking the time's place on the first line, as Gmail and Spark do: while
+  they show, the first line's trailing items (the account's label and the time) are hidden by opacity, so nothing
+  moves and a screen reader still reads them, and the bar has the row's own colour in each state (hovered, selected;
+  light and dark) as a band over the first line, with a short fade at its leading edge so a long sender fades under it
+  (maintainer, 2026-12-30). They show once the pointer has stayed on the row
   **120 ms** and hide at once when it leaves; never on keyboard focus (a person moving down the list with the arrows
   would lose the time of every row they pass, and the keys already do the acts), never on touch (a long press is
   selection). **Which three is the person's choice** (Preferences, Mail, Hover Actions: one switch for the whole

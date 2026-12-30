@@ -57,11 +57,29 @@ pub fn show(bar: &gtk::Box, buttons: &[Button], feed: &FeedRow, act: &Rc<dyn Fn(
         bar.append(&widget);
     }
     bar.set_visible(!buttons.is_empty());
+    mark_row(bar, !buttons.is_empty());
 }
 
-/// Hides the bar at once.
+/// Hides the bar at once, and the row's time and account show again.
 pub fn hide(bar: &gtk::Box) {
     bar.set_visible(false);
+    mark_row(bar, false);
+}
+
+/// The class on the row while its bar shows: the buttons take the time's place, so the first line's trailing items
+/// (the account's label and the time, `TRAILING`) are hidden by opacity. Nothing moves, and a screen reader still
+/// reads them.
+pub const SHOWING: &str = "cera-hovering";
+/// The class of the first line's trailing items, hidden while the bar shows.
+pub const TRAILING: &str = "cera-trailing";
+
+fn mark_row(bar: &gtk::Box, showing: bool) {
+    let Some(row) = bar.parent() else { return };
+    if showing {
+        row.add_css_class(SHOWING);
+    } else {
+        row.remove_css_class(SHOWING);
+    }
 }
 
 /// What the pointer does on a row: after [`DELAY`] on it, `reveal`; on leaving, `hide` at once. Touch never shows
@@ -220,9 +238,13 @@ mod tests {
                 let done = Rc::clone(&done);
                 Rc::new(move |action, feed| done.borrow_mut().push((action, feed.row.id)))
             };
-            let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            let widget = crate::list_row::new(cera_core::preferences::Density::Comfortable);
+            let parts = crate::list_row::RowParts::of(widget.upcast_ref()).expect("a row");
+            let bar = parts.hover.clone();
+            assert!(parts.time.has_css_class(TRAILING) && parts.account.has_css_class(TRAILING), "the first line's trailing items");
             show(&bar, &shown, &row, &act);
             assert!(bar.is_visible());
+            assert!(widget.has_css_class(SHOWING), "the buttons take the time's place while they show");
             let mut order = Vec::new();
             let mut child = bar.first_child();
             while let Some(button) = child {
@@ -250,6 +272,8 @@ mod tests {
                 child = button.next_sibling();
             }
             assert_eq!(count, 2, "Snooze is not shown in Archive");
+            hide(&bar);
+            assert!(!widget.has_css_class(SHOWING), "the time shows again when they hide");
         });
     }
 }

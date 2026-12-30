@@ -216,10 +216,12 @@ pub fn new(density: Density) -> gtk::Overlay {
         .build();
     account.add_css_class("dimmed");
     account.add_css_class("caption");
+    account.add_css_class(crate::row_hover::TRAILING);
     let time = gtk::Label::builder().valign(gtk::Align::Center).build();
     time.add_css_class("dimmed");
     time.add_css_class("caption");
     time.add_css_class("numeric");
+    time.add_css_class(crate::row_hover::TRAILING);
     let top = TopLine::new(&lead, &account, &time);
     top.set_height_request(LINE);
     let subject = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();

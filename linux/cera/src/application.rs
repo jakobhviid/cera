@@ -1127,10 +1127,23 @@ listview.cera-places > row:not(:hover):not(:focus-within) .cera-section-toggle:n
 /* A label's chip under a row's subject (DESIGN.md, \"The list\"): its name in its colour on a quiet pill, 20 high. */
 .cera-chip { background-color: alpha(@window_fg_color, 0.1); border-radius: 999px; padding: 0 8px; min-height: 20px; }
 .cera-read-subject { opacity: 0.75; }
-/* The hover buttons over a row's top right: a fade from the row's own colour over the text behind them, so nothing
-   moves and nothing is cut hard. */
-.cera-hover { padding: 0 0 0 24px; background-image: linear-gradient(to right, alpha(@sidebar_bg_color, 0), @sidebar_bg_color 24px); }
-.cera-row:selected .cera-hover, row:selected .cera-hover { background-image: none; }
+/* The hover buttons take the time's place on a row's first line (DESIGN.md, \"The list\", Hover actions): the account's
+   label and the time are hidden by opacity while they show, so nothing moves; the bar has the row's own colour, the
+   pane's ground with the row's state over it (libadwaita's navigation-sidebar: hovered 7%, selected and hovered 13%,
+   pressed 16% and 19%), as a band over the first line with a short fade at its leading edge, so a long sender fades
+   under it. The pane's ground is libadwaita's own: the window's, a sidebar's, or a sidebar inside a content pane's. */
+.cera-row.cera-hovering .cera-trailing { opacity: 0; }
+.cera-hover { --cera-ground: var(--window-bg-color); --cera-wash: transparent; padding: 0 0 0 24px;
+  background-image: linear-gradient(to right, transparent, var(--cera-wash) 24px), linear-gradient(to right, transparent, var(--cera-ground) 24px);
+  background-size: 100% 20px; background-position: left center; background-repeat: no-repeat; }
+.sidebar-pane .cera-hover { --cera-ground: var(--sidebar-bg-color); }
+.sidebar-pane:backdrop .cera-hover { --cera-ground: var(--sidebar-backdrop-color); }
+:not(.isolated) > .content-pane :not(.isolated) > .sidebar-pane .cera-hover { --cera-ground: var(--secondary-sidebar-bg-color); }
+:not(.isolated) > .content-pane :not(.isolated) > .sidebar-pane:backdrop .cera-hover { --cera-ground: var(--secondary-sidebar-backdrop-color); }
+.navigation-sidebar row.activatable:hover .cera-hover { --cera-wash: color-mix(in srgb, currentColor 7%, transparent); }
+.navigation-sidebar row.activatable:selected:hover .cera-hover { --cera-wash: color-mix(in srgb, currentColor 13%, transparent); }
+.navigation-sidebar row.activatable:active .cera-hover { --cera-wash: color-mix(in srgb, currentColor 16%, transparent); }
+.navigation-sidebar row.activatable:selected:active .cera-hover { --cera-wash: color-mix(in srgb, currentColor 19%, transparent); }
 /* The divider's handle (DESIGN.md, \"Layout\"): a 6 pixel hit area over the 1 pixel separator, a line on hover. */
 .cera-divider { background: transparent; min-width: 6px; }
 .cera-divider:hover, .cera-divider:focus-visible, .cera-divider.dragging { background-image: linear-gradient(to right, transparent 2px, alpha(@accent_bg_color, 0.6) 2px, alpha(@accent_bg_color, 0.6) 4px, transparent 4px); }
