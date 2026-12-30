@@ -210,6 +210,13 @@ maintainer says; each with where it is and how it shows):
   GNOME's dash and app grid the drawing is as large as GNOME's own (Calendar's page 48 by 51 and Contacts' card 44 by
   51 pixels in the dash, Files 44 by 56, Settings 60 by 61, the Tour's balloon 48 by 62), a little shorter than the
   tallest of them; not redrawn. The software page's icon is the cut, rounded copy (the website's repository, 2026-12-29).
+- **The hover buttons overlap the row's time and labels** (maintainer's screenshot, 2026-12-30: the envelope, archive
+  and bin drawn over "Private 05:14", both readable through the gaps). DESIGN.md asks for an overlay with a short fade
+  over the text behind; the bar (`list_row.rs`, `.cera-hover`, `row_hover.rs`) has no background. Fix, decided with
+  the maintainer (2026-12-30), as Gmail and Spark do: the buttons take the time's place. While the bar shows, the
+  first line's trailing items (labels, account, time) are hidden by opacity, so nothing moves and a screen reader still
+  reads them; the bar has the row's own background in each state (normal, hovered, selected; light and dark) with a
+  short fade at its leading edge, so a long sender fades under it.
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
