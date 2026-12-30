@@ -30,6 +30,8 @@ pub async fn serve(socket: &str) -> Result<(), String> {
         background: None,
         agents: None,
         notices: None,
+        login: None,
+        agent_command: None,
     };
     let process = Process::start(opening).await.map_err(|error| error.to_string())?;
     if let Some(core) = process.core()

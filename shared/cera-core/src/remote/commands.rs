@@ -21,6 +21,15 @@ fn refused(words: impl Into<String>) -> Ran {
     Ran { outcome: Outcome::Refused { words: words.into() }, pending: None }
 }
 
+/// A change of one setting: refused while the core is not open, else done one at a time with the commands.
+pub(super) async fn change(inner: &Inner, change: cera_wire::messages::Change) -> Ran {
+    if inner.serving.page.is_some() {
+        return refused("Cera cannot open your accounts yet: nothing is changed until it can.");
+    }
+    let _one_at_a_time = inner.commands.lock().await;
+    super::settings::change(inner, change).await
+}
+
 pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
     // The core process's own: its owner does them (`Process::asked`).
     let asked = match command.name.as_str() {
@@ -53,6 +62,7 @@ pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
     match command.name.as_str() {
         "mark-read" => mark_read(inner, command).await,
         FORGET_GO_TO => forget_go_to(inner),
+        "undo" => undo(inner).await,
         name => match crate::commands::definition(name) {
             Some(definition) => refused(format!("{} is not served to the apps yet.", definition.title)),
             None => refused(format!("Cera has no command {name}.")),
@@ -102,11 +112,49 @@ async fn mark_read(inner: &Inner, command: Command) -> Ran {
         open.read_as_opened(&command.ids).await
     };
     match done {
-        Ok(Some((changed, pending))) => Ran { outcome: Outcome::Done { changed }, pending: Some((open, pending)) },
+        Ok(Some((changed, pending))) => {
+            // What marks them unread again, for Undo, on the rows that changed.
+            let group = triage::Group { account: Arc::clone(&open), place: command.place.unwrap_or(0), threads: command.threads, ids: changed.clone() };
+            inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(triage::Undo::Marks { groups: vec![group], act: Act::Unread });
+            Ran { outcome: Outcome::Done { changed }, pending: Some((open, pending)) }
+        }
         Ok(None) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None },
         Err(error) => {
             open.note(&error);
             refused(triage::failed_words(triage::Failed::Mark, &error.to_string()))
         }
+    }
+}
+
+/// Undo, ⌘Z: takes back the last change made through the wire that can still be taken back (ten minutes at most,
+/// `actions::UNDO_FOR`), or says there is nothing to undo. Only an account still open can take its change back.
+async fn undo(inner: &Inner) -> Ran {
+    let last = {
+        let mut undos = inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let open: Vec<Arc<OpenAccount>> = inner.accounts.borrow().iter().filter_map(|served| served.open.clone()).collect();
+        undos.keep_open(&open);
+        undos.pop()
+    };
+    let Some(last) = last else { return refused(triage::NOTHING_TO_UNDO) };
+    match last {
+        triage::Undo::Marks { groups, act } => {
+            let mut changed = Vec::new();
+            let mut pending = None;
+            for group in &groups {
+                match triage::act(group, act).await {
+                    Ok(done) => {
+                        changed.extend(group.ids.iter().copied());
+                        pending = Some((Arc::clone(&group.account), done));
+                    }
+                    Err(error) => {
+                        group.account.note(&error);
+                        return refused(triage::undo_failed_words(&error.to_string()));
+                    }
+                }
+            }
+            Ran { outcome: Outcome::Done { changed }, pending }
+        }
+        // Moves, labels, blocks and sends are taken back by the windows that make them (10A to 10C).
+        _ => refused(triage::NOTHING_TO_UNDO),
     }
 }

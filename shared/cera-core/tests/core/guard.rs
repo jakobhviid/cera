@@ -8094,4 +8094,111 @@ async fn go_to_on_the_mac_asks_proton_nothing() {
     }
     let again = settled_count(&fake).await - before - first;
     within("Go To on the Mac", &GO_TO_ON_THE_MAC, first, again);
+    process.quit();
+}
+
+/// The Settings window of Cera Mail, in three apps, opened and closed again and again: nothing. Cera's own settings
+/// and the accounts' names and tints are files and cost no request; the Proton settings the window shows are the
+/// store's, and the calendar's one call is asked once and kept (`PROTON_SETTINGS_READ`).
+const SETTINGS_SHOWN: Budget = Budget { first: 1, again: 0 };
+/// A change of Cera's own, of an account's name, tint or agents, and of Keep Running: nothing, however often.
+const CERA_SETTINGS_CHANGED: Budget = Budget { first: 0, again: 0 };
+/// A setting Proton keeps, written: its one PUT. The same value written again, and a value Proton refuses: the
+/// refusal is that one PUT too, never repeated by the window.
+const A_PROTON_SETTING_WRITTEN: Budget = Budget { first: 1, again: 0 };
+const A_PROTON_SETTING_REFUSED: Budget = Budget { first: 1, again: 0 };
+/// Mark as Read and its Undo: one request each, and Undo with nothing to undo asks nothing.
+const MARK_AS_READ_UNDONE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, Outcome, Value as Setting};
+    use cera_wire::views::View;
+    let (fake, ids) = remote::kept_inbox(&["m-0", "m-1"]).await;
+    fake.proton.mock_put_messages_read(remote::proton_ids(&["m-0"]), vec![]).await;
+    fake.proton.mock_put_messages_unread(remote::proton_ids(&["m-0"]), vec![]).await;
+    crate::settings::mock_put(&fake, "hide-sender-images", json!({ "HideSenderImages": 1 }), crate::settings::mail_answer(|s| s.hide_sender_images = true), 1).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/settings/delaysend"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2001, "Error": "Invalid input" })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let process = remote::process(&fake).await;
+    let user = mail_common::test_utils::message_body::TEST_USER_ID;
+    let change = |setting: &str, account: Option<&str>, value: Setting| cera_wire::messages::Change {
+        setting: setting.to_owned(),
+        account: account.map(str::to_owned),
+        value,
+    };
+
+    // The window open in three apps, and closed and opened again.
+    let before = settled_count(&fake).await;
+    let mut apps = Vec::new();
+    for kind in [App::Mail, App::Calendar, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        let mut settings = app.open(View::Settings).await.expect("open");
+        remote::until(&mut settings, |_| true).await;
+        let mut preferences = app.open(View::Preferences).await.expect("open");
+        remote::until(&mut preferences, |_| true).await;
+        apps.push((app, settings, preferences));
+    }
+    let first = settled_count(&fake).await - before;
+    for _ in 0..10 {
+        for (app, _, _) in &apps {
+            let mut again = app.open(View::Settings).await.expect("open");
+            remote::until(&mut again, |_| true).await;
+        }
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("the Settings window shown", &SETTINGS_SHOWN, first, again);
+
+    // Cera's own, over and over.
+    let before = settled_count(&fake).await;
+    let mail = &apps[0].0;
+    for round in 0..5 {
+        let on = round % 2 == 0;
+        for (setting, value) in [
+            ("keep-running", Setting::Switch(on)),
+            ("ai-agents", Setting::Switch(on)),
+            ("after-move", Setting::Choice(if on { "previous" } else { "next" }.into())),
+        ] {
+            assert!(matches!(mail.change(change(setting, None, value)).await.expect("answered").1, Outcome::Done { .. }));
+        }
+        mail.change(change("account-name", Some(user), Setting::Text(format!("Name {round}")))).await.expect("answered");
+        mail.change(change("account-tint", Some(user), Setting::Choice("blue".into()))).await.expect("answered");
+    }
+    let changed = settled_count(&fake).await - before;
+    within("Cera's own settings changed", &CERA_SETTINGS_CHANGED, changed, 0);
+
+    // A setting of Proton's, written, the same again, and one Proton refuses.
+    let before = settled_count(&fake).await;
+    let (_, done) = mail.change(change("sender-images", Some(user), Setting::Switch(false))).await.expect("answered");
+    assert!(matches!(done, Outcome::Done { .. }));
+    let written = settled_count(&fake).await - before;
+    let (_, done) = mail.change(change("sender-images", Some(user), Setting::Switch(false))).await.expect("answered");
+    assert!(matches!(done, Outcome::Done { .. }));
+    let same = settled_count(&fake).await - before - written;
+    within("a setting of Proton's written", &A_PROTON_SETTING_WRITTEN, written, same);
+    let before = settled_count(&fake).await;
+    let (_, refused) = mail.change(change("undo-send", Some(user), Setting::Choice("20".into()))).await.expect("answered");
+    assert!(matches!(refused, Outcome::Refused { .. }));
+    let refused = settled_count(&fake).await - before;
+    within("a setting Proton refuses", &A_PROTON_SETTING_REFUSED, refused, 0);
+
+    // Mark as Read and Undo, and Undo with nothing left.
+    let before = settled_count(&fake).await;
+    let undo = || Command { name: "undo".into(), ..Command::default() };
+    mail.command(remote::mark_read(vec![ids["m-0"]])).await.expect("answered");
+    let read = settled_count(&fake).await - before;
+    let (_, done) = mail.command(undo()).await.expect("answered");
+    assert!(matches!(done, Outcome::Done { .. }));
+    let undone = settled_count(&fake).await - before - read;
+    within("Mark as Read and its Undo", &MARK_AS_READ_UNDONE, read, undone.saturating_sub(1));
+    let before = settled_count(&fake).await;
+    let (_, nothing) = mail.command(undo()).await.expect("answered");
+    assert!(matches!(nothing, Outcome::Refused { .. }));
+    assert_eq!(settled_count(&fake).await, before, "Undo with nothing to undo asks nothing");
+    process.quit();
 }

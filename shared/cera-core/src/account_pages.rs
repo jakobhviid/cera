@@ -45,6 +45,31 @@ impl AccountPage {
     }
 }
 
+/// Sign Out…'s question for the account called `who` (DESIGN.md, "Settings and Preferences"): its title, its words, its
+/// two buttons. The window asks with no default button, so Return answers nothing and the person must choose; Escape
+/// and Cancel leave the account signed in.
+pub fn sign_out_question(who: &str) -> (String, String, String, String) {
+    (
+        format!("Sign out of {who}?"),
+        "Its mail, drafts not yet saved to Proton, and its keys leave this computer.".to_owned(),
+        "Sign Out".to_owned(),
+        "Cancel".to_owned(),
+    )
+}
+
+/// Remove from This Computer…'s question, for an account Proton had signed out already.
+pub fn remove_question(who: &str) -> (String, String, String, String) {
+    (
+        format!("Remove {who}?"),
+        "Proton has signed this account out. Its files and keys leave this computer. You can add it again by signing in.".to_owned(),
+        "Remove".to_owned(),
+        "Cancel".to_owned(),
+    )
+}
+
+/// What an account Proton signed out is called on its page and what it says.
+pub const SIGNED_OUT: (&str, &str) = ("Signed Out", "Proton ended this account’s session. Its mail is not kept on this computer.");
+
 /// What a window says once it has opened one of Proton's pages.
 pub const OPENED: &str = "Opened in your browser";
 

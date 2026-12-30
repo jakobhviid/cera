@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
-use cera_wire::messages::{Ask, Command, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
+use cera_wire::messages::{Ask, Change, Command, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -60,6 +60,8 @@ pub enum Event {
     Holding(Page),
     /// An AI agent looks at this app's windows: answer with [`Client::shown`] or [`Client::drawn`] for `ask`.
     Look { ask: Ask, look: Look },
+    /// The core says something once to the window in use: the request guard stopped a kind of request.
+    Said(String),
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -186,6 +188,21 @@ impl Client {
             state.asks.insert(ask, answer);
         }
         self.shared.send(&ToCore::Command { ask, command }).await?;
+        Ok((ask, answered.await.map_err(|_| Lost)?))
+    }
+
+    /// Changes one setting (the Settings window), and waits for the core's answer.
+    pub async fn change(&self, change: Change) -> Result<(Ask, Outcome), Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.asks.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Change { ask, change }).await?;
         Ok((ask, answered.await.map_err(|_| Lost)?))
     }
 
@@ -352,6 +369,9 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::Look { ask, look } => {
                 let _ = events.send(Event::Look { ask, look });
+            }
+            FromCore::Said { words } => {
+                let _ = events.send(Event::Said(words));
             }
             FromCore::SignInPage { ask, page, code, spoken, shown } => {
                 if let Some(heard) = shared.state().sign_ins.get(&ask) {

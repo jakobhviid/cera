@@ -19,8 +19,9 @@ use cera_core::keyring::{ExposeSecret as _, Keyring, KeyringError, Secret, Timed
 use cera_core::keyring_page::Keeper;
 use cera_core::remote::lock::{Lock, LockError};
 use cera_core::remote::agents::Socket as AgentsSocket;
-use cera_core::remote::{Asked, Conditions, Identity, Opening, Pacing, PeerCheck, Process, SOCKET, Standing};
 use cera_core::preferences::Preferences;
+use cera_core::remote::{Asked, Conditions, Identity, LoginItem, Opening, Pacing, PeerCheck, Process, SOCKET, Standing};
+use cera_core::settings_page::LoginState;
 use tokio::sync::{Notify, mpsc};
 
 mod menu_bar;
@@ -86,6 +87,11 @@ pub trait Platform: Send + Sync {
     /// The core process has ended (Quit Cera, or the last app gone with Keep Running in the Background off): the app
     /// terminates.
     fn ended(&self);
+    /// Open at Login as `SMAppService.mainApp` reads it now.
+    fn login_status(&self) -> LoginStatus;
+    /// Registers the core as a login item, or unregisters it, and says how `SMAppService` reads afterwards (a failure
+    /// is the status it was).
+    fn set_login(&self, on: bool) -> LoginStatus;
 }
 
 /// The core process's notifications, posted by the platform under the core's bundle, "Cera" (Swift's
@@ -376,6 +382,24 @@ impl PeerCheck for AgentPeers {
     }
 }
 
+/// Open at Login, as the platform keeps it: Settings' switch and the offer after the first sign-in.
+struct Login(Arc<dyn Platform>);
+
+fn state_of(status: LoginStatus) -> LoginState {
+    let switch = open_at_login(status);
+    LoginState { on: switch.on, words: switch.words, approve_in_settings: switch.approve_in_settings }
+}
+
+impl LoginItem for Login {
+    fn state(&self) -> LoginState {
+        state_of(self.0.login_status())
+    }
+
+    fn set(&self, on: bool) -> LoginState {
+        state_of(self.0.set_login(on))
+    }
+}
+
 /// What holds the background back, as the platform says.
 struct Held(Arc<dyn Platform>);
 
@@ -399,9 +423,10 @@ pub struct CoreProcess {
     lock: Mutex<Option<Lock>>,
     quit: Arc<Notify>,
     standing: Arc<Mutex<CoreStanding>>,
-    settings: PathBuf,
     present: mpsc::UnboundedSender<AppKind>,
     presenting: Mutex<Option<mpsc::UnboundedReceiver<AppKind>>>,
+    /// The preferences' file, for the menu bar item's own switches (`-showInMenuBar` at the start).
+    settings: PathBuf,
     switches: mpsc::UnboundedSender<Switch>,
     switching: Mutex<Option<mpsc::UnboundedReceiver<Switch>>>,
     /// What the menu bar item says, and the routes a row chosen carries to an app (`menu_bar`).
@@ -414,10 +439,6 @@ pub struct CoreProcess {
 
 /// What Swift switches in the running core process.
 enum Switch {
-    /// Allow AI Agents.
-    Agents(bool),
-    /// An agent sees every account (a stand-in for the AI Agents page's switch per account, ROADMAP.md, 9A), or none.
-    EveryAccount(bool),
     /// A setting the menu bar item shows changed: it reads again at once.
     MenuBar,
 }
@@ -433,6 +454,7 @@ impl CoreProcess {
         keychain: Arc<dyn Keychain>,
         platform: Arc<dyn Platform>,
         notifications: Arc<dyn Notifications>,
+        agent_command: Option<String>,
     ) -> Result<Arc<Self>, BridgeError> {
         let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
         std::fs::create_dir_all(&paths.data).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
@@ -481,6 +503,8 @@ impl CoreProcess {
                 peer: Some(Arc::new(AgentPeers(Arc::clone(&platform)))),
             }),
             notices: Some(Arc::new(Poster(notifications))),
+            login: Some(Arc::new(Login(Arc::clone(&platform)))),
+            agent_command,
         };
         Ok(Arc::new(Self {
             runtime,
@@ -489,9 +513,9 @@ impl CoreProcess {
             lock: Mutex::new(Some(lock)),
             quit: Arc::new(Notify::new()),
             standing: Arc::new(Mutex::new(CoreStanding::Starting)),
-            settings,
             present,
             presenting: Mutex::new(Some(presenting)),
+            settings,
             switches,
             switching: Mutex::new(Some(switching)),
             menu,
@@ -542,36 +566,6 @@ impl CoreProcess {
     /// hello when it is not running yet (mac-process-model.md, 4).
     pub fn present(&self, app: AppKind) {
         let _ = self.present.send(app);
-    }
-
-    /// Keep Running in the Background (the core's setting, `Preferences::run_in_background`, on by default): off,
-    /// the core process ends once the last app has quit.
-    pub fn keep_running(&self) -> bool {
-        Preferences::load(&self.settings).run_in_background
-    }
-
-    pub fn set_keep_running(&self, on: bool) -> Result<(), BridgeError> {
-        let preferences = Preferences { run_in_background: on, ..Preferences::load(&self.settings) };
-        preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })
-    }
-
-    /// Allow AI Agents (the core's setting, `Preferences::ai_agents`, off by default; ROADMAP.md, "Cera for AI agents"):
-    /// on, the core serves the AI agents' server on `mcp.sock`, off it stops and every agent's connection ends.
-    pub fn ai_agents(&self) -> bool {
-        Preferences::load(&self.settings).ai_agents
-    }
-
-    pub fn set_ai_agents(&self, on: bool) -> Result<(), BridgeError> {
-        let preferences = Preferences { ai_agents: on, ..Preferences::load(&self.settings) };
-        preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
-        let _ = self.switches.send(Switch::Agents(on));
-        Ok(())
-    }
-
-    /// Lets an agent see every account the core serves, or none: a stand-in until the AI Agents page has a switch for
-    /// each account (ROADMAP.md, 9A).
-    pub fn set_agents_see_every_account(&self, on: bool) {
-        let _ = self.switches.send(Switch::EveryAccount(on));
     }
 
     /// What the menu bar item says now (`cera_core::remote::menu_bar`): its rows, icon state, tooltip and the next
@@ -695,6 +689,16 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                     Asked::TryAgain => process.try_again().await,
                     Asked::RemoveKeptAccounts => process.remove_kept_accounts().await,
                     Asked::QuitCera => break "an app asked to Quit Cera",
+                    // A setting the menu bar item shows changed in the Settings window: it reads again at once.
+                    Asked::MenuBar => {
+                        process.menu_bar().refresh();
+                        Ok(())
+                    }
+                    // Allow AI Agents, switched in Settings: the server on mcp.sock starts, or stops with its agents.
+                    Asked::AiAgents(on) => {
+                        process.set_agents(on);
+                        Ok(())
+                    }
                 };
                 if let Err(error) = done {
                     tracing::error!(%error, "Cera's core process could not open again");
@@ -708,8 +712,6 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
             }
             Some((app, route)) = asks.routing.recv() => process.service().route(app, route),
             Some(switch) = asks.switching.recv() => match switch {
-                Switch::Agents(on) => process.set_agents(on),
-                Switch::EveryAccount(on) => process.set_agents_see_every_account(on),
                 Switch::MenuBar => process.menu_bar().refresh(),
             },
             Some(target) = asks.answering.recv() => {
@@ -770,6 +772,12 @@ mod tests {
             true
         }
         fn ended(&self) {}
+        fn login_status(&self) -> LoginStatus {
+            LoginStatus::NotRegistered
+        }
+        fn set_login(&self, _on: bool) -> LoginStatus {
+            LoginStatus::NotRegistered
+        }
     }
 
     struct Unposted;
@@ -817,11 +825,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted)).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted));
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None);
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted)).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).is_ok(), "taken again");
     }
 
     #[test]

@@ -95,6 +95,19 @@ pub struct Stop {
     pub cool_down: Duration,
 }
 
+impl Stop {
+    /// What the window in use says of it, once, as `account` (its label) names the account: the kind, the minutes it
+    /// stays stopped and the count that stopped it. The same words in every window on every platform (a toast on
+    /// GNOME, a line in the front window on the Mac), since the stop is a runaway in Cera that the person may report.
+    pub fn words(&self, account: &str) -> String {
+        let minutes = self.cool_down.as_secs().div_ceil(60);
+        format!(
+            "{account}: Cera stopped asking Proton for {} for {minutes} min ({} requests in {} s, a bug in Cera)",
+            self.stopped.kind, self.stopped.asked, self.stopped.seconds
+        )
+    }
+}
+
 /// The highest counts an account has reached, in each of [`WINDOWS`], and the kind each was of (none for the
 /// total): what the limits were measured against.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

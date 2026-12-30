@@ -1,0 +1,955 @@
+//! The Settings window's pages as the core says them (DESIGN.md, "Settings and Preferences"; docs/design/mac.md, 3.6):
+//! which pages show on a platform, their order, each setting's control, its choices and its value now, and what a
+//! change of one does. Every title, line and choice is `settings_rows`' catalog or `preferences`' own words, so the
+//! Mac's tabs are GNOME's pages by name and an app decides nothing: it draws a [`SettingsRow`] and sends a
+//! [`Change`] back.
+//!
+//! Cera's own settings are kept in `settings.json` ([`Preferences`]); Proton's are each account's own at Proton and are
+//! written there ([`proton_setting`], `OpenAccount::set_proton`), marked in their line. The Accounts page holds
+//! each account's name and tint (this computer's), Proton's pages for its password and recovery, and Sign Out.
+//!
+//! Nothing here asks Proton: the rows are made from what the caller read ([`Accounts`]).
+
+use cera_wire::messages::{Question, Value};
+use cera_wire::views::{Choice, Control, SettingsRow, Slot};
+use serde::Serialize;
+
+use crate::account_names::Tint;
+use crate::account_pages::AccountPage;
+use crate::commands::Platform;
+use crate::preferences::{self as pref, Preferences, ZOOM_STEPS};
+use crate::settings::{ProtonSetting, ProtonSettings, UNDO_SEND_CHOICES};
+use crate::settings_rows::{Owner, Page, ROWS, SettingId, SettingRow};
+
+/// What a Proton setting's line says, where the setting is Proton's and not Cera's.
+pub const PROTON_NOTE: &str = "Your setting in Proton, the same on every device";
+
+/// Said in place of a Proton setting the account's settings have not given yet.
+pub const NOT_READ: &str = "Not read from Proton yet";
+
+/// The account-level changes the Accounts page and the offer make, beside the catalog's settings.
+pub mod names {
+    pub const ACCOUNT_NAME: &str = "account-name";
+    pub const ACCOUNT_TINT: &str = "account-tint";
+    pub const SIGN_OUT: &str = "sign-out";
+    pub const REMOVE_ACCOUNT: &str = "remove-account";
+    /// Which accounts an AI agent sees, one switch for each.
+    pub const AGENT_SEES: &str = "agent-sees";
+    /// The answer to Open at Login's offer: `Choice("accept")` or `Choice("decline")`.
+    pub const LOGIN_OFFER: &str = "open-at-login-offer";
+}
+
+/// An account as the page needs it, read by the caller from what the core serves and the store.
+#[derive(Clone, Debug)]
+pub struct AccountInput {
+    /// Proton's user ID.
+    pub key: String,
+    /// What the window calls it now.
+    pub label: String,
+    /// The name the person gave it, empty where it has none.
+    pub name: String,
+    pub tint: Option<Tint>,
+    /// The address the label falls back to, as a placeholder for the name.
+    pub address: String,
+    /// Proton ended its session: it is listed for Sign In Again, or Remove from This Computer.
+    pub signed_out: bool,
+    /// Its settings at Proton, as the store has them; none while signed out or not read.
+    pub proton: Option<ProtonSettings>,
+    /// An AI agent sees it (`mcp::accounts`).
+    pub agents_see: bool,
+}
+
+/// Open at Login as the platform says it: switched on, its words, and whether turning it on is the person's in System
+/// Settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginState {
+    pub on: bool,
+    pub words: String,
+    pub approve_in_settings: bool,
+}
+
+/// What the pages are made from.
+pub struct Inputs<'a> {
+    pub platform: Platform,
+    pub preferences: &'a Preferences,
+    /// The platform's Open at Login; none where it has none to show.
+    pub login: Option<LoginState>,
+    pub accounts: &'a [AccountInput],
+    /// How many AI agents are connected now.
+    pub agents_connected: usize,
+    /// Whether to include the settings that are Proton's and the pages of the accounts (a window that shows only Cera's
+    /// own settings asks for none).
+    pub proton: bool,
+    /// An hour's words in the person's clock ("08:00", "8:00 AM"), and 24 as "Midnight".
+    pub hour: &'a dyn Fn(u8) -> String,
+    /// The tool's command an AI agent is given, for the page to copy (none: the page says so).
+    pub agent_command: Option<&'a str>,
+}
+
+/// The pages shown on `platform`, in GNOME's order: those with a setting that is built there.
+pub fn pages(platform: Platform) -> Vec<Page> {
+    Page::ALL
+        .into_iter()
+        .filter(|page| {
+            *page == Page::Accounts
+                || ROWS.iter().any(|row| row.page == *page && row.is_on(platform) && controlled(platform, row.id))
+        })
+        .collect()
+}
+
+/// Whether a setting has a control on `platform`: what is catalogued but built later, or left to the platform's own
+/// settings, has none, and no row shows for it. GNOME's window makes its own rows, so every setting is "controlled"
+/// there.
+fn controlled(platform: Platform, id: SettingId) -> bool {
+    use SettingId::*;
+    platform != Platform::Mac
+        || !matches!(
+            id,
+            // The update channel (11A), the secondary time zone and the default calendar (their pickers), the blocked
+            // senders (a list with the Mail window's sender dialogs), and the app icon (the Mac's own, 8D's).
+            GetBetaVersions | SecondaryZone | DefaultCalendar | BlockedSenders | AppIconLight | AppIconDark | SealWax
+        )
+}
+
+/// A choice's key as the setting is kept, so a change names the value the way the file does.
+fn key_of<T: Serialize>(value: T) -> String {
+    serde_json::to_value(value).ok().and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+fn choice_of<T: Serialize + Copy + PartialEq>(all: &[T], title: fn(T) -> &'static str, current: T) -> Control {
+    Control::Choice {
+        options: all.iter().map(|value| Choice { key: key_of(*value), title: title(*value).to_owned() }).collect(),
+        selected: key_of(current),
+    }
+}
+
+fn switch(on: bool) -> Control {
+    Control::Switch { on, words: None }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(key: &str) -> Result<T, String> {
+    serde_json::from_value(serde_json::Value::String(key.to_owned())).map_err(|_| format!("Cera has no choice {key}."))
+}
+
+fn head(page: Page) -> SettingsRow {
+    SettingsRow {
+        key: format!("page:{}", page.key()),
+        page: page.key().to_owned(),
+        head: true,
+        group: String::new(),
+        title: page.title().to_owned(),
+        setting: String::new(),
+        meaning: String::new(),
+        proton: None,
+        slots: Vec::new(),
+    }
+}
+
+fn row_of(id: SettingId, slots: Vec<Slot>) -> SettingsRow {
+    let row = SettingRow::of(id);
+    SettingsRow {
+        key: format!("set:{}", id.key()),
+        page: row.page.key().to_owned(),
+        head: false,
+        group: row.group.to_owned(),
+        title: row.title.to_owned(),
+        setting: id.key().to_owned(),
+        meaning: row.meaning.to_owned(),
+        proton: (row.owner == Owner::Proton).then(|| PROTON_NOTE.to_owned()),
+        slots,
+    }
+}
+
+fn alone(control: Control) -> Vec<Slot> {
+    vec![Slot { account: None, label: None, control }]
+}
+
+/// The hours Day Starts (0 to 23) and Day Ends (1 to 24) choose among.
+fn hours(from: u8, to: u8, current: u8, hour: &dyn Fn(u8) -> String) -> Control {
+    Control::Choice {
+        options: (from..=to).map(|at| Choice { key: at.to_string(), title: hour(at) }).collect(),
+        selected: current.to_string(),
+    }
+}
+
+fn zoom(current: i32) -> Control {
+    let mut steps = ZOOM_STEPS.to_vec();
+    if !steps.contains(&current) {
+        steps.push(current);
+        steps.sort_unstable();
+    }
+    Control::Choice {
+        options: steps.iter().map(|step| Choice { key: step.to_string(), title: format!("{step}%") }).collect(),
+        selected: current.to_string(),
+    }
+}
+
+fn seconds_words(seconds: u32) -> String {
+    match seconds {
+        0 => "Off".to_owned(),
+        1 => "1 Second".to_owned(),
+        seconds => format!("{seconds} Seconds"),
+    }
+}
+
+fn week_start_key(day: Option<jiff::civil::Weekday>) -> &'static str {
+    use jiff::civil::Weekday;
+    match day {
+        None => "system",
+        Some(Weekday::Monday) => "monday",
+        Some(Weekday::Saturday) => "saturday",
+        _ => "sunday",
+    }
+}
+
+fn week_start_of(key: &str) -> Option<jiff::civil::Weekday> {
+    use jiff::civil::Weekday;
+    match key {
+        "monday" => Some(Weekday::Monday),
+        "saturday" => Some(Weekday::Saturday),
+        "sunday" => Some(Weekday::Sunday),
+        _ => None,
+    }
+}
+
+/// A Proton setting's control for one account's settings; none where the setting is not one of Proton's.
+fn proton_control(id: SettingId, now: &ProtonSettings) -> Option<Control> {
+    use SettingId::*;
+    let missing = |value: Option<bool>| match value {
+        Some(on) => switch(on),
+        None => Control::Note { words: NOT_READ.to_owned() },
+    };
+    Some(match id {
+        Conversations => switch(now.conversations),
+        SenderImages => switch(now.sender_images),
+        UndoSend => {
+            let mut seconds = UNDO_SEND_CHOICES.to_vec();
+            if !seconds.contains(&now.undo_send_seconds) {
+                seconds.push(now.undo_send_seconds);
+                seconds.sort_unstable();
+            }
+            Control::Choice {
+                options: seconds.iter().map(|seconds| Choice { key: seconds.to_string(), title: seconds_words(*seconds) }).collect(),
+                selected: now.undo_send_seconds.to_string(),
+            }
+        }
+        SignExternal => switch(now.sign_external),
+        AttachPublicKey => switch(now.attach_public_key),
+        NewMessageFormat => Control::Choice {
+            options: vec![
+                Choice { key: "rich".to_owned(), title: "Rich Text".to_owned() },
+                Choice { key: "plain".to_owned(), title: "Plain Text".to_owned() },
+            ],
+            selected: if now.plain_text { "plain" } else { "rich" }.to_owned(),
+        },
+        RemoteContent => switch(now.remote_content),
+        EmbeddedImages => switch(now.embedded_images),
+        BlockTrackers => switch(now.block_trackers),
+        UsageDiagnostics => switch(now.usage_diagnostics),
+        WeekNumbers => missing(now.week_numbers),
+        WeekStart => Control::Choice {
+            options: [("system", "System Default"), ("monday", "Monday"), ("saturday", "Saturday"), ("sunday", "Sunday")]
+                .into_iter()
+                .map(|(key, title)| Choice { key: key.to_owned(), title: title.to_owned() })
+                .collect(),
+            selected: week_start_key(now.week_start).to_owned(),
+        },
+        SecondaryZoneShown => missing(now.secondary_zone_shown),
+        InvitationsAutomatically => missing(now.invitations_automatically),
+        MeetLinksAutomatically => missing(now.meet_links_automatically),
+        _ => return None,
+    })
+}
+
+/// Cera's own setting's control; none where the setting is Proton's or not Cera's to show here.
+fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -> Option<Control> {
+    use SettingId::*;
+    Some(match id {
+        KeepRunning => switch(now.run_in_background),
+        ShowInMenuBar => switch(now.show_in_top_bar),
+        ShowNextEventInMenuBar => switch(now.next_event_in_menu_bar),
+        Style => choice_of(&pref::Style::ALL, pref::Style::title, now.style),
+        Colours => choice_of(&pref::Colours::ALL, pref::Colours::title, now.colours),
+        NewestFirst => switch(now.newest_first),
+        AfterMove => choice_of(&pref::AfterMove::ALL, pref::AfterMove::title, now.after_move),
+        MarkRead => choice_of(&pref::MarkRead::ALL, pref::MarkRead::title, now.mark_read),
+        MessageBackgrounds => choice_of(&pref::MessageBackgrounds::ALL, pref::MessageBackgrounds::title, now.message_backgrounds),
+        MessageZoom => zoom(now.message_zoom),
+        ListDensity => choice_of(&pref::Density::ALL, pref::Density::title, now.list_density),
+        HoverActions => switch(now.hover_actions),
+        DefaultReply => choice_of(&pref::DefaultReply::ALL, pref::DefaultReply::title, now.default_reply),
+        ReplyInWindow => switch(now.reply_in_window),
+        AskLinks => choice_of(&pref::AskLinks::ALL, pref::AskLinks::title, now.ask_links),
+        SenderAvatars => switch(now.sender_avatars),
+        WebsiteIcons => switch(now.website_icons),
+        ShowDeclined => switch(now.show_declined),
+        CalendarsOnEveryDevice => switch(now.calendars_on_every_device),
+        DaysPerWeek => Control::Choice {
+            options: [5u8, 7].iter().map(|days| Choice { key: days.to_string(), title: format!("{days} Days") }).collect(),
+            selected: now.days_per_week.to_string(),
+        },
+        DayStarts => hours(0, 23, now.day_starts, hour),
+        DayEnds => hours(1, 24, now.day_ends, hour),
+        AiAgents => switch(now.ai_agents),
+        _ => return None,
+    })
+}
+
+/// A Proton setting's row: one control with one account, one for each with two or more, labelled by account.
+fn proton_row(id: SettingId, accounts: &[&AccountInput]) -> Option<SettingsRow> {
+    let several = accounts.len() > 1;
+    let mut slots = Vec::new();
+    for account in accounts {
+        let control = match &account.proton {
+            Some(now) => proton_control(id, now)?,
+            None => Control::Note { words: NOT_READ.to_owned() },
+        };
+        slots.push(Slot { account: Some(account.key.clone()), label: several.then(|| account.label.clone()), control });
+    }
+    (!slots.is_empty()).then(|| row_of(id, slots))
+}
+
+fn question_sign_out(who: &str) -> Question {
+    let (title, words, confirm, cancel) = crate::account_pages::sign_out_question(who);
+    Question { title, words, confirm, cancel }
+}
+
+fn question_remove(who: &str) -> Question {
+    let (title, words, confirm, cancel) = crate::account_pages::remove_question(who);
+    Question { title, words, confirm, cancel }
+}
+
+fn account_row(account: &AccountInput, setting: &str, title: &str, meaning: &str, control: Control) -> SettingsRow {
+    SettingsRow {
+        key: format!("account:{}:{setting}", account.key),
+        page: Page::Accounts.key().to_owned(),
+        head: false,
+        group: account.label.clone(),
+        title: title.to_owned(),
+        setting: setting.to_owned(),
+        meaning: meaning.to_owned(),
+        proton: None,
+        slots: vec![Slot { account: Some(account.key.clone()), label: None, control }],
+    }
+}
+
+fn button(title: &str, act: Option<&str>, url: Option<&str>, destructive: bool, asks: Option<Question>) -> Control {
+    Control::Button { title: title.to_owned(), act: act.map(str::to_owned), url: url.map(str::to_owned), words: None, destructive, asks }
+}
+
+/// The Accounts page: Add Account…, then each account with its name and tint, Proton's pages for its password and
+/// recovery, and Sign Out… last and apart (an account Proton signed out has Sign In Again… and Remove from This
+/// Computer… instead).
+fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
+    let mut rows = vec![SettingsRow {
+        key: "set:add-account".to_owned(),
+        page: Page::Accounts.key().to_owned(),
+        head: false,
+        group: "Accounts".to_owned(),
+        title: "Add Account…".to_owned(),
+        setting: String::new(),
+        meaning: "Sign in to another Proton account; its mail, calendars and contacts join this one".to_owned(),
+        proton: None,
+        slots: alone(button("Add Account…", Some("add-account"), None, false, None)),
+    }];
+    for account in accounts {
+        if account.signed_out {
+            let (title, meaning) = crate::account_pages::SIGNED_OUT;
+            rows.push(account_row(
+                account,
+                "sign-in-again",
+                title,
+                meaning,
+                button("Sign In Again…", Some("sign-in-again"), None, false, None),
+            ));
+            rows.push(account_row(
+                account,
+                names::REMOVE_ACCOUNT,
+                "Remove from This Computer…",
+                "Its files and keys leave this computer",
+                button("Remove from This Computer…", None, None, true, Some(question_remove(&account.label))),
+            ));
+            continue;
+        }
+        rows.push(account_row(
+            account,
+            names::ACCOUNT_NAME,
+            "Name",
+            "How lists and the sidebar call this account. Empty, it is called by its address",
+            Control::Text { value: account.name.clone(), placeholder: account.address.clone() },
+        ));
+        let mut options = vec![Choice { key: String::new(), title: "No Tint".to_owned() }];
+        options.extend(Tint::ALL.iter().map(|tint| Choice { key: key_of(tint), title: tint.title().to_owned() }));
+        rows.push(account_row(
+            account,
+            names::ACCOUNT_TINT,
+            "Tint",
+            "Marks its messages with a bar where accounts mix. Off unless you choose one",
+            Control::Choice { options, selected: account.tint.as_ref().map(key_of).unwrap_or_default() },
+        ));
+        for page in AccountPage::SECURITY {
+            rows.push(account_row(
+                account,
+                &format!("page-{}", page_name(page)),
+                page.title(),
+                page.meaning(),
+                button(page.title(), Some("open-url"), Some(page.url()), false, None),
+            ));
+        }
+        rows.push(account_row(
+            account,
+            names::SIGN_OUT,
+            "Sign Out…",
+            "Its mail, drafts not yet saved to Proton, and its keys leave this computer",
+            button("Sign Out…", None, None, true, Some(question_sign_out(&account.label))),
+        ));
+    }
+    rows
+}
+
+fn page_name(page: AccountPage) -> &'static str {
+    match page {
+        AccountPage::Password => "password",
+        AccountPage::Recovery => "recovery",
+        AccountPage::Addresses => "addresses",
+    }
+}
+
+/// The AI Agents page's rows beyond the switch: how many agents are connected, which accounts they see, and the tool's
+/// command.
+fn agents_rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
+    let page = Page::Agents.key().to_owned();
+    let mut rows = Vec::new();
+    let connected = inputs.agents_connected;
+    let words = match (inputs.preferences.ai_agents, connected) {
+        (false, _) => "AI agents are not allowed in.".to_owned(),
+        (true, 0) => "No agent is connected.".to_owned(),
+        (true, 1) => "1 agent is connected.".to_owned(),
+        (true, count) => format!("{count} agents are connected."),
+    };
+    rows.push(SettingsRow {
+        key: "agents:connected".to_owned(),
+        page: page.clone(),
+        head: false,
+        group: "Access".to_owned(),
+        title: "Connected".to_owned(),
+        setting: String::new(),
+        meaning: String::new(),
+        proton: None,
+        slots: alone(Control::Note { words }),
+    });
+    if inputs.preferences.ai_agents && inputs.proton {
+        for account in inputs.accounts.iter().filter(|account| !account.signed_out) {
+            rows.push(SettingsRow {
+                key: format!("agents:{}", account.key),
+                page: page.clone(),
+                head: false,
+                group: "Accounts an Agent Sees".to_owned(),
+                title: account.label.clone(),
+                setting: names::AGENT_SEES.to_owned(),
+                meaning: "An agent may read this account's mail, calendar and contacts, and act on them within its limits".to_owned(),
+                proton: None,
+                slots: vec![Slot { account: Some(account.key.clone()), label: None, control: switch(account.agents_see) }],
+            });
+        }
+    }
+    if let Some(command) = inputs.agent_command {
+        rows.push(SettingsRow {
+            key: "agents:command".to_owned(),
+            page,
+            head: false,
+            group: "Tool".to_owned(),
+            title: "Command".to_owned(),
+            setting: String::new(),
+            meaning: "What an AI agent runs to reach Cera, as its tool's command".to_owned(),
+            proton: None,
+            slots: alone(Control::Button {
+                title: "Copy Command".to_owned(),
+                act: Some("copy-command".to_owned()),
+                url: None,
+                words: Some(command.to_owned()),
+                destructive: false,
+                asks: None,
+            }),
+        });
+    }
+    rows
+}
+
+/// Open at Login's row: the switch, or where turning it on is the person's in System Settings, the words and the button
+/// that opens them.
+fn login_row(login: &LoginState) -> SettingsRow {
+    let control = if login.approve_in_settings {
+        Control::Button {
+            title: "Open Login Items Settings…".to_owned(),
+            act: Some("open-login-items".to_owned()),
+            url: None,
+            words: Some(format!("Open at Login is {}", login.words)),
+            destructive: false,
+            asks: None,
+        }
+    } else {
+        Control::Switch { on: login.on, words: None }
+    };
+    row_of(SettingId::OpenAtLogin, alone(control))
+}
+
+/// The row whose presence in Cera's own settings is Open at Login's offer being due: an app shows it after a
+/// sign-in (`login::offer_due`; the words are `login`'s), and answers it with a `Choice` of the pressed button's act
+/// (`accept` or `decline`) as `names::LOGIN_OFFER`.
+pub fn login_offer_row() -> SettingsRow {
+    let button = |title: &str, act: &str| Slot {
+        account: None,
+        label: None,
+        control: Control::Button { title: title.to_owned(), act: Some(act.to_owned()), url: None, words: None, destructive: false, asks: None },
+    };
+    SettingsRow {
+        key: names::LOGIN_OFFER.to_owned(),
+        page: String::new(),
+        head: false,
+        group: String::new(),
+        title: crate::login::OFFER_TITLE.to_owned(),
+        setting: names::LOGIN_OFFER.to_owned(),
+        meaning: crate::login::OFFER_BODY.to_owned(),
+        proton: None,
+        slots: vec![button(crate::login::OFFER_DECLINE, "decline"), button(crate::login::OFFER_ACCEPT, "accept")],
+    }
+}
+
+/// The Settings window's rows: the pages in order, each a head and its settings.
+pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
+    let proton_accounts: Vec<&AccountInput> = inputs.accounts.iter().filter(|account| !account.signed_out).collect();
+    let mut rows = Vec::new();
+    for page in pages(inputs.platform) {
+        if page == Page::Accounts && !inputs.proton {
+            continue;
+        }
+        rows.push(head(page));
+        if page == Page::Accounts {
+            rows.extend(accounts_page(inputs.accounts));
+            continue;
+        }
+        for row in ROWS {
+            let id = row.id;
+            if row.page != page || !row.is_on(inputs.platform) || !controlled(inputs.platform, id) {
+                continue;
+            }
+            if id == SettingId::OpenAtLogin {
+                if let Some(login) = &inputs.login {
+                    rows.push(login_row(login));
+                }
+                continue;
+            }
+            if row.owner == Owner::Proton {
+                if inputs.proton
+                    && let Some(row) = proton_row(id, &proton_accounts)
+                {
+                    rows.push(row);
+                }
+                continue;
+            }
+            if let Some(control) = cera_control(id, inputs.preferences, inputs.hour) {
+                rows.push(row_of(id, alone(control)));
+            }
+        }
+        if page == Page::Agents {
+            rows.extend(agents_rows(inputs));
+        }
+    }
+    rows
+}
+
+/// What a Cera setting's change does beyond being kept, which the owner of the process carries out
+/// ([`follow`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Follow {
+    /// Allow AI Agents turned on or off.
+    pub agents: Option<bool>,
+    /// Pictures from Gravatar and Libravatar turned on or off (`crate::avatars`).
+    pub avatars: Option<bool>,
+    /// Website icons turned on or off (`crate::site_icons`).
+    pub site_icons: Option<bool>,
+    /// What the Mac's menu bar item shows changed (it, or its next event's words).
+    pub menu_bar: bool,
+}
+
+impl Follow {
+    pub fn is_none(&self) -> bool {
+        *self == Follow::default()
+    }
+}
+
+/// What the change from `before` to `after` asks of what runs: the effect each setting has beyond its file, as
+/// GNOME's `settings::change` carries them out. A setting only read where it is used (what is selected after a move,
+/// when a message is marked read, whether a link asks) has none here.
+pub fn follow(before: &Preferences, after: &Preferences) -> Follow {
+    let changed = |was: bool, now: bool| (was != now).then_some(now);
+    Follow {
+        agents: changed(before.ai_agents, after.ai_agents),
+        avatars: changed(before.sender_avatars, after.sender_avatars),
+        site_icons: changed(before.website_icons, after.website_icons),
+        menu_bar: before.show_in_top_bar != after.show_in_top_bar || before.next_event_in_menu_bar != after.next_event_in_menu_bar,
+    }
+}
+
+/// The settings after Cera's own setting `id` is set to `value`, or why not. Open at Login is the platform's and is
+/// not set here (`login`).
+pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preferences, String> {
+    use SettingId::*;
+    let mut after = *now;
+    let on = |value: &Value| match value {
+        Value::Switch(on) => Ok(*on),
+        _ => Err("That setting is a switch.".to_owned()),
+    };
+    let chosen = |value: &Value| match value {
+        Value::Choice(key) => Ok(key.clone()),
+        _ => Err("That setting is a choice.".to_owned()),
+    };
+    let number = |value: &Value, key: &str| chosen(value).and_then(|chosen| chosen.parse::<i64>().map_err(|_| format!("Cera has no choice {key}.")));
+    match id {
+        KeepRunning => after.run_in_background = on(value)?,
+        ShowInMenuBar => after.show_in_top_bar = on(value)?,
+        ShowNextEventInMenuBar => after.next_event_in_menu_bar = on(value)?,
+        Style => after.style = parse(&chosen(value)?)?,
+        Colours => after.colours = parse(&chosen(value)?)?,
+        NewestFirst => after.newest_first = on(value)?,
+        AfterMove => after.after_move = parse(&chosen(value)?)?,
+        MarkRead => after.mark_read = parse(&chosen(value)?)?,
+        MessageBackgrounds => after.message_backgrounds = parse(&chosen(value)?)?,
+        MessageZoom => {
+            let zoom = number(value, "message zoom")?;
+            after.message_zoom = i32::try_from(zoom).map_err(|_| "That text size is not one Cera offers.".to_owned())?;
+        }
+        ListDensity => after.list_density = parse(&chosen(value)?)?,
+        HoverActions => after.hover_actions = on(value)?,
+        DefaultReply => after.default_reply = parse(&chosen(value)?)?,
+        ReplyInWindow => after.reply_in_window = on(value)?,
+        AskLinks => after.ask_links = parse(&chosen(value)?)?,
+        SenderAvatars => after.sender_avatars = on(value)?,
+        WebsiteIcons => after.website_icons = on(value)?,
+        ShowDeclined => after.show_declined = on(value)?,
+        CalendarsOnEveryDevice => after.calendars_on_every_device = on(value)?,
+        DaysPerWeek => {
+            let days = number(value, "days per week")?;
+            if ![5, 7].contains(&days) {
+                return Err("A week shows 5 or 7 days.".to_owned());
+            }
+            after.days_per_week = days as u8;
+        }
+        DayStarts => {
+            let hour = number(value, "hour")?;
+            if !(0..=23).contains(&hour) {
+                return Err("The day starts at an hour from 0 to 23.".to_owned());
+            }
+            after.day_starts = hour as u8;
+            after.day_ends = after.day_ends.max(after.day_starts + 1);
+        }
+        DayEnds => {
+            let hour = number(value, "hour")?;
+            if !(1..=24).contains(&hour) {
+                return Err("The day ends at an hour from 1 to 24.".to_owned());
+            }
+            after.day_ends = hour as u8;
+            after.day_starts = after.day_starts.min(after.day_ends - 1);
+        }
+        AiAgents => after.ai_agents = on(value)?,
+        _ => return Err("That setting is not one Cera keeps here.".to_owned()),
+    }
+    Ok(after)
+}
+
+/// Proton's setting `id` set to `value`, as the account's settings change it; none where the value does not suit it.
+pub fn proton_setting(id: SettingId, value: &Value) -> Option<ProtonSetting> {
+    use SettingId::*;
+    let on = || match value {
+        Value::Switch(on) => Some(*on),
+        _ => None,
+    };
+    let chosen = || match value {
+        Value::Choice(key) => Some(key.as_str()),
+        _ => None,
+    };
+    Some(match id {
+        Conversations => ProtonSetting::Conversations(on()?),
+        SenderImages => ProtonSetting::SenderImages(on()?),
+        UndoSend => ProtonSetting::UndoSendSeconds(chosen()?.parse().ok()?),
+        SignExternal => ProtonSetting::SignExternal(on()?),
+        AttachPublicKey => ProtonSetting::AttachPublicKey(on()?),
+        NewMessageFormat => ProtonSetting::PlainText(chosen()? == "plain"),
+        RemoteContent => ProtonSetting::RemoteContent(on()?),
+        EmbeddedImages => ProtonSetting::EmbeddedImages(on()?),
+        BlockTrackers => ProtonSetting::BlockTrackers(on()?),
+        UsageDiagnostics => ProtonSetting::UsageDiagnostics(on()?),
+        WeekNumbers => ProtonSetting::WeekNumbers(on()?),
+        WeekStart => ProtonSetting::WeekStart(week_start_of(chosen()?)),
+        SecondaryZoneShown => ProtonSetting::SecondaryZoneShown(on()?),
+        InvitationsAutomatically => ProtonSetting::InvitationsAutomatically(on()?),
+        MeetLinksAutomatically => ProtonSetting::MeetLinksAutomatically(on()?),
+        _ => return None,
+    })
+}
+
+/// Whether `id` is one of Proton's settings.
+pub fn is_proton(id: SettingId) -> bool {
+    SettingRow::of(id).owner == Owner::Proton
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hour(at: u8) -> String {
+        if at == 24 { "Midnight".to_owned() } else { format!("{at:02}:00") }
+    }
+
+    fn settings() -> ProtonSettings {
+        ProtonSettings {
+            conversations: true,
+            sender_images: true,
+            undo_send_seconds: 10,
+            sign_external: false,
+            attach_public_key: false,
+            plain_text: false,
+            remote_content: false,
+            embedded_images: true,
+            block_trackers: true,
+            usage_diagnostics: false,
+            week_numbers: Some(true),
+            week_start: None,
+            default_calendar: None,
+            secondary_zone_shown: None,
+            secondary_zone: None,
+            invitations_automatically: Some(false),
+            meet_links_automatically: None,
+        }
+    }
+
+    fn account(key: &str, label: &str, signed_out: bool) -> AccountInput {
+        AccountInput {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            name: String::new(),
+            tint: None,
+            address: format!("{key}@example.com"),
+            signed_out,
+            proton: (!signed_out).then(settings),
+            agents_see: false,
+        }
+    }
+
+    fn made(preferences: &Preferences, accounts: &[AccountInput]) -> Vec<SettingsRow> {
+        rows(&Inputs {
+            platform: Platform::Mac,
+            preferences,
+            login: Some(LoginState { on: false, words: "off".to_owned(), approve_in_settings: false }),
+            accounts,
+            agents_connected: 0,
+            proton: true,
+            hour: &hour,
+            agent_command: Some("/Applications/Cera Mail.app/Contents/MacOS/Cera --mcp"),
+        })
+    }
+
+    #[test]
+    fn the_pages_are_gnomes_by_name_in_gnomes_order() {
+        let titles: Vec<&str> = pages(Platform::Mac).into_iter().map(Page::title).collect();
+        assert_eq!(titles, ["Accounts", "General", "Appearance", "Mail", "Calendar", "Privacy and Security", "AI Agents"]);
+        let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let heads: Vec<&str> = all.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
+        assert_eq!(heads, titles);
+    }
+
+    #[test]
+    fn every_row_is_a_page_head_or_has_a_control_and_a_known_page() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false), account("u2", "Home", true)]);
+        let known: Vec<&str> = Page::ALL.iter().map(|page| page.key()).collect();
+        for row in &all {
+            assert!(known.contains(&row.page.as_str()), "{}", row.key);
+            assert_eq!(row.head, row.slots.is_empty(), "{}: a head has no control, a setting has one", row.key);
+        }
+        let mut keys: Vec<&str> = all.iter().map(|row| row.key.as_str()).collect();
+        keys.sort_unstable();
+        let before = keys.len();
+        keys.dedup();
+        assert_eq!(before, keys.len(), "every row's key is its own");
+    }
+
+    #[test]
+    fn a_setting_is_titled_by_the_catalog_and_proton_ones_say_so() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let find = |key: &str| all.iter().find(|row| row.key == key).unwrap_or_else(|| panic!("{key}"));
+        let reading = find("set:newest-first");
+        assert_eq!(reading.title, "Show Newest Message at the Top");
+        assert_eq!(reading.group, "Reading");
+        assert_eq!(reading.proton, None, "Cera's own: nothing said");
+        let conversations = find("set:conversations");
+        assert_eq!(conversations.proton.as_deref(), Some(PROTON_NOTE));
+        assert_eq!(conversations.slots.len(), 1);
+        assert_eq!(conversations.slots[0].account.as_deref(), Some("u1"));
+        assert_eq!(conversations.slots[0].label, None, "one account: no label to tell it from another");
+    }
+
+    #[test]
+    fn with_two_accounts_a_proton_setting_has_a_control_for_each_labelled() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false), account("u2", "Home", false)]);
+        let row = all.iter().find(|row| row.key == "set:undo-send").expect("Undo Send");
+        let labels: Vec<_> = row.slots.iter().map(|slot| slot.label.as_deref()).collect();
+        assert_eq!(labels, [Some("Work"), Some("Home")]);
+        assert!(matches!(&row.slots[0].control, Control::Choice { selected, .. } if selected == "10"));
+    }
+
+    #[test]
+    fn a_signed_out_account_has_no_proton_settings_and_is_offered_its_way_out() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false), account("u2", "Home", true)]);
+        let row = all.iter().find(|row| row.key == "set:conversations").expect("a setting");
+        assert_eq!(row.slots.len(), 1, "only the account that is open");
+        let titles: Vec<&str> = all.iter().filter(|row| row.group == "Home").map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Signed Out", "Remove from This Computer…"]);
+        let work: Vec<&str> = all.iter().filter(|row| row.group == "Work").map(|row| row.title.as_str()).collect();
+        assert_eq!(work.last(), Some(&"Sign Out…"), "Sign Out… last and apart");
+    }
+
+    #[test]
+    fn sign_out_asks_with_the_default_on_cancel() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let row = all.iter().find(|row| row.key == "account:u1:sign-out").expect("Sign Out…");
+        let Control::Button { destructive, asks: Some(question), .. } = &row.slots[0].control else { panic!("a button that asks") };
+        assert!(destructive);
+        assert_eq!(question.title, "Sign out of Work?");
+        assert_eq!(question.words, "Its mail, drafts not yet saved to Proton, and its keys leave this computer.");
+        assert_eq!((question.confirm.as_str(), question.cancel.as_str()), ("Sign Out", "Cancel"));
+    }
+
+    #[test]
+    fn a_proton_setting_not_read_says_so_rather_than_showing_a_value() {
+        let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let row = all.iter().find(|row| row.key == "set:meet-links-automatically").expect("a calendar setting");
+        assert!(matches!(&row.slots[0].control, Control::Note { words } if words == NOT_READ));
+    }
+
+    #[test]
+    fn open_at_login_is_the_platforms_and_where_approval_is_the_persons_it_says_so() {
+        let mut inputs = Inputs {
+            platform: Platform::Mac,
+            preferences: &Preferences::default(),
+            login: Some(LoginState { on: false, words: "off in System Settings".to_owned(), approve_in_settings: true }),
+            accounts: &[],
+            agents_connected: 0,
+            proton: true,
+            hour: &hour,
+            agent_command: None,
+        };
+        let row = rows(&inputs).into_iter().find(|row| row.key == "set:open-at-login").expect("the row");
+        let Control::Button { act, words, .. } = &row.slots[0].control else { panic!("a button") };
+        assert_eq!(act.as_deref(), Some("open-login-items"));
+        assert_eq!(words.as_deref(), Some("Open at Login is off in System Settings"));
+        inputs.login = None;
+        assert!(rows(&inputs).iter().all(|row| row.key != "set:open-at-login"), "no platform switch: no row");
+    }
+
+    #[test]
+    fn keep_running_is_the_macs_title_and_follows_the_setting() {
+        let off = Preferences { run_in_background: false, ..Preferences::default() };
+        let all = made(&off, &[]);
+        let row = all.iter().find(|row| row.key == "set:keep-running").expect("the row");
+        assert_eq!(row.title, "Keep Running in the Background");
+        assert_eq!(row.slots[0].control, Control::Switch { on: false, words: None });
+        assert!(all.iter().all(|row| row.key != "set:run-in-background"), "GNOME's title is GNOME's");
+    }
+
+    #[test]
+    fn ai_agents_says_how_many_are_connected_and_which_accounts_they_see() {
+        let on = Preferences { ai_agents: true, ..Preferences::default() };
+        let accounts = [account("u1", "Work", false), AccountInput { agents_see: true, ..account("u2", "Home", false) }];
+        let mut inputs = Inputs {
+            platform: Platform::Mac,
+            preferences: &on,
+            login: None,
+            accounts: &accounts,
+            agents_connected: 2,
+            proton: true,
+            hour: &hour,
+            agent_command: Some("tool --mcp"),
+        };
+        let all = rows(&inputs);
+        let note = |key: &str| match &all.iter().find(|row| row.key == key).expect(key).slots[0].control {
+            Control::Note { words } => words.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(note("agents:connected"), "2 agents are connected.");
+        assert_eq!(all.iter().find(|row| row.key == "agents:u2").map(|row| row.slots[0].control.clone()), Some(switch(true)));
+        assert_eq!(all.iter().find(|row| row.key == "agents:u1").map(|row| row.slots[0].control.clone()), Some(switch(false)));
+        assert!(all.iter().any(|row| row.key == "agents:command"));
+        let off = Preferences::default();
+        inputs.preferences = &off;
+        let all = rows(&inputs);
+        assert!(all.iter().all(|row| !row.key.starts_with("agents:u")), "no accounts to choose while agents are not allowed in");
+    }
+
+    #[test]
+    fn a_cera_setting_changes_the_file_and_names_what_follows() {
+        let now = Preferences::default();
+        let after = set(&now, SettingId::AiAgents, &Value::Switch(true)).expect("a switch");
+        assert!(after.ai_agents);
+        assert_eq!(follow(&now, &after), Follow { agents: Some(true), ..Follow::default() });
+        let after = set(&now, SettingId::SenderAvatars, &Value::Switch(true)).expect("a switch");
+        assert_eq!(follow(&now, &after), Follow { avatars: Some(true), ..Follow::default() });
+        let after = set(&now, SettingId::AfterMove, &Value::Choice("previous".to_owned())).expect("a choice");
+        assert_eq!(after.after_move, pref::AfterMove::Previous);
+        assert!(follow(&now, &after).is_none(), "read where it is used");
+        assert!(set(&now, SettingId::AfterMove, &Value::Choice("sideways".to_owned())).is_err());
+        assert!(set(&now, SettingId::AfterMove, &Value::Switch(true)).is_err(), "a value of another kind");
+        assert!(set(&now, SettingId::Conversations, &Value::Switch(true)).is_err(), "Proton's is not set here");
+    }
+
+    #[test]
+    fn the_day_keeps_its_start_before_its_end() {
+        let now = Preferences::default();
+        let later = set(&now, SettingId::DayStarts, &Value::Choice("20".to_owned())).expect("an hour");
+        assert_eq!((later.day_starts, later.day_ends), (20, 21), "the end moves past the start");
+        let earlier = set(&now, SettingId::DayEnds, &Value::Choice("6".to_owned())).expect("an hour");
+        assert_eq!((earlier.day_starts, earlier.day_ends), (5, 6), "the start moves before the end");
+        assert!(set(&now, SettingId::DayStarts, &Value::Choice("24".to_owned())).is_err());
+        assert!(set(&now, SettingId::DaysPerWeek, &Value::Choice("6".to_owned())).is_err());
+    }
+
+    #[test]
+    fn every_choice_the_rows_offer_is_one_the_setting_takes() {
+        let now = Preferences::default();
+        let all = made(&now, &[]);
+        let mut tried = 0;
+        for row in &all {
+            let Some(key) = row.key.strip_prefix("set:") else { continue };
+            let Some(id) = SettingId::parse(key) else { continue };
+            let Some(Slot { control: Control::Choice { options, selected }, .. }) = row.slots.first() else { continue };
+            assert!(options.iter().any(|choice| &choice.key == selected), "{key}: the value now is one of its choices");
+            for choice in options {
+                set(&now, id, &Value::Choice(choice.key.clone())).unwrap_or_else(|why| panic!("{key} {}: {why}", choice.key));
+                tried += 1;
+            }
+        }
+        assert!(tried > 20, "choices were tried: {tried}");
+    }
+
+    #[test]
+    fn a_proton_setting_is_set_to_what_the_control_says() {
+        assert_eq!(proton_setting(SettingId::UndoSend, &Value::Choice("20".to_owned())), Some(ProtonSetting::UndoSendSeconds(20)));
+        assert_eq!(proton_setting(SettingId::NewMessageFormat, &Value::Choice("plain".to_owned())), Some(ProtonSetting::PlainText(true)));
+        assert_eq!(
+            proton_setting(SettingId::WeekStart, &Value::Choice("monday".to_owned())),
+            Some(ProtonSetting::WeekStart(Some(jiff::civil::Weekday::Monday)))
+        );
+        assert_eq!(proton_setting(SettingId::WeekStart, &Value::Choice("system".to_owned())), Some(ProtonSetting::WeekStart(None)));
+        assert_eq!(proton_setting(SettingId::BlockTrackers, &Value::Switch(true)), Some(ProtonSetting::BlockTrackers(true)));
+        assert_eq!(proton_setting(SettingId::BlockTrackers, &Value::Choice("x".to_owned())), None);
+        assert_eq!(proton_setting(SettingId::KeepRunning, &Value::Switch(true)), None);
+    }
+
+    #[test]
+    fn a_page_with_nothing_built_on_the_platform_is_left_out() {
+        let linux: Vec<&str> = pages(Platform::Linux).into_iter().map(Page::key).collect();
+        assert!(!linux.is_empty());
+        assert!(!pages(Platform::Mac).contains(&Page::Notifications), "9C brings Notifications");
+        assert!(!pages(Platform::Mac).contains(&Page::Shortcuts), "Shortcuts Outside Cera is GNOME's");
+    }
+}

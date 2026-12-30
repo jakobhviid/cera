@@ -44,6 +44,8 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         background: None,
         agents: None,
         notices: None,
+        login: None,
+        agent_command: None,
     }
 }
 
@@ -269,6 +271,7 @@ impl cera_client::app::AppHost for Host {
     fn failed(&self, _ask: u64, _words: String) {}
     fn note(&self, _line: String) {}
     fn look(&self, _ask: u64, _look: cera_wire::messages::Look) {}
+    fn said(&self, _words: String) {}
 }
 
 impl cera_client::app::ViewListener for Host {

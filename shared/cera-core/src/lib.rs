@@ -87,6 +87,7 @@ pub mod site_icons;
 pub mod preferences;
 pub mod privacy;
 pub mod settings;
+pub mod settings_page;
 pub mod settings_rows;
 pub mod shortcuts;
 pub mod snoozing;

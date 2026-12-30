@@ -159,6 +159,7 @@ macro_rules! setting_ids {
 setting_ids! {
     GetBetaVersions = "get-beta-versions",
     RunInBackground = "run-in-background",
+    KeepRunning = "keep-running",
     ShowInTopBar = "show-in-top-bar",
     // The Mac's name for the same setting (`Preferences::show_in_top_bar`), and the Mac's alone beside it.
     ShowInMenuBar = "show-in-menu-bar",
@@ -306,6 +307,12 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "upcoming, headline, bar title",
         platforms: MAC,
         ..row(SettingId::ShowNextEventInMenuBar, Page::General, MENU_BAR, "Show Next Event in Menu Bar", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Cera's core keeps checking your mail and calendar and sending notifications after every Cera app is quit; off, it ends with the last app",
+        keywords: "quit, stay open, core",
+        platforms: MAC,
+        ..row(SettingId::KeepRunning, Page::General, BACKGROUND, "Keep Running in the Background", Owner::Cera)
     },
     SettingRow {
         meaning: "Cera opens when you log in, with no window, and keeps checking your mail and calendar",
@@ -542,19 +549,19 @@ pub const ROWS: &[SettingRow] = &[
         // Off until turned on (the maintainer's decision, 2026-12-29), its cost said plainly (`crate::avatars`).
         meaning: "A sender's own picture, where they keep one. Cera sends a hash of each sender's address to Libravatar, which asks Gravatar too, so the service can tell whom you correspond with",
         keywords: "profile photos, portraits, faces",
-        platforms: LINUX,
         ..row(SettingId::SenderAvatars, Page::Privacy, SENDER_PICTURES, "Pictures From Gravatar and Libravatar", Owner::Cera)
     },
     SettingRow {
         // On until turned off (the maintainer's decision, 2026-12-29), what it asks said plainly (`crate::site_icons`).
         meaning: "The icon of a sender you know, from their website. Cera asks the sender's own website, and DuckDuckGo through Proton when the website refuses",
         keywords: "favicons, site icons, brand icons",
-        platforms: LINUX,
         ..row(SettingId::WebsiteIcons, Page::Privacy, SENDER_PICTURES, "Website Icons", Owner::Cera)
     },
     SettingRow {
         meaning: "The window Cera opens when you start it and no window was open when it last quit; the windows that were open come back first, a start at login opens none, and starting it again raises the window last used",
         keywords: "first window, default window, start with",
+        // GNOME's one program starts with a window; each Mac app opens its own, and the core process none.
+        platforms: LINUX,
         ..row(SettingId::LaunchWindow, Page::General, LAUNCH, "Window at Launch", Owner::Cera)
     },
     SettingRow {

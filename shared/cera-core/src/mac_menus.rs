@@ -141,8 +141,9 @@ fn help() -> MenuRow {
     menu("help", "Help", vec![own(act::KEYBOARD_SHORTCUTS, "Keyboard Shortcuts", None)])
 }
 
-/// The app's own menu, after the system's name for it: About Cera, Settings…, Add Account…, and Quit Cera with no
-/// key below the app's own Quit (mac-process-model.md, 5).
+/// The app's own menu, after the system's name for it: About Cera, Add Account…, and Quit Cera with no key below the
+/// app's own Quit (mac-process-model.md, 5). Settings… (⌘,) is the Settings scene's own item, which SwiftUI puts in
+/// this menu whatever a menu says, so the core does not list a second.
 fn app_menu() -> MenuRow {
     menu(
         "app",
@@ -150,7 +151,6 @@ fn app_menu() -> MenuRow {
         vec![
             own(act::ABOUT, "About Cera", None),
             separator(),
-            command_titled(Table::Mail, "preferences", Some("Settings…")),
             own(act::ADD_ACCOUNT, &from_table(Table::Mail, "add-account").map_or_else(|| "Add Account…".to_owned(), |(title, _)| title), None),
             separator(),
             own(act::QUIT_CERA, "Quit Cera", None),
@@ -394,8 +394,7 @@ mod tests {
         let mail = items(App::Mail);
         let reply = mail.iter().find(|item| item.command.as_deref() == Some("reply")).expect("Reply");
         assert_eq!((reply.title.as_str(), reply.key.as_deref()), ("Reply", Some("⌘R")));
-        let settings = mail.iter().find(|item| item.command.as_deref() == Some("preferences")).expect("Settings");
-        assert_eq!((settings.title.as_str(), settings.key.as_deref()), ("Settings…", Some("⌘,")));
+        assert!(mail.iter().all(|item| item.title != "Settings…"), "the Settings scene supplies it, with ⌘,");
         let calendar = items(App::Calendar);
         let day = calendar.iter().find(|item| item.command.as_deref() == Some("view-day")).expect("Day");
         assert_eq!((day.title.as_str(), day.key.as_deref()), ("Day View", Some("⌘1")));

@@ -65,6 +65,13 @@ pub(super) fn see_every_account(inner: &Inner, data: &Path, on: bool) {
 
 #[async_trait::async_trait]
 impl Host for ProcessHost {
+    /// The AI Agents page says how many are connected.
+    fn connected(&self, count: usize) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.agents_connected.send_replace(count);
+        }
+    }
+
     async fn accounts(&self) -> (Vec<Seen>, usize) {
         let Some(inner) = self.inner.upgrade() else { return (Vec::new(), 0) };
         let chosen = AgentAccounts::load(&self.data.join(FILE));

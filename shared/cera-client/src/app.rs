@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Command, Drawn, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Window};
+use cera_wire::messages::{Change, Command, Drawn, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Value, Window};
 use cera_wire::tree::Placement;
-use cera_wire::views::{AccountRow, MenuItem, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, Standing, View};
+use cera_wire::views::{AccountRow, Choice, Control, MenuItem, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ConnectError, Event, Lost, SignInHeard, words};
@@ -135,6 +135,65 @@ pub struct Command {
     pub place: Option<u64>,
 }
 
+#[uniffi::remote(Record)]
+pub struct SettingsRow {
+    pub key: String,
+    pub page: String,
+    pub head: bool,
+    pub group: String,
+    pub title: String,
+    pub setting: String,
+    pub meaning: String,
+    pub proton: Option<String>,
+    pub slots: Vec<Slot>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Slot {
+    pub account: Option<String>,
+    pub label: Option<String>,
+    pub control: Control,
+}
+
+#[uniffi::remote(Record)]
+pub struct Choice {
+    pub key: String,
+    pub title: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Control {
+    Switch { on: bool, words: Option<String> },
+    Choice { options: Vec<Choice>, selected: String },
+    Stepper { value: i64, min: i64, max: i64, step: i64, unit: String },
+    Text { value: String, placeholder: String },
+    Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<Question> },
+    Note { words: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum Value {
+    Switch(bool),
+    Choice(String),
+    Number(i64),
+    Text(String),
+    Press,
+}
+
+/// A change of one setting, by the row's setting name (`cera_wire::messages::Change`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SettingChange {
+    pub setting: String,
+    pub account: Option<String>,
+    pub value: Value,
+}
+
+impl From<SettingChange> for Change {
+    fn from(change: SettingChange) -> Self {
+        Change { setting: change.setting, account: change.account, value: change.value }
+    }
+}
+
 #[uniffi::remote(Enum)]
 pub enum Route {
     Present,
@@ -230,6 +289,8 @@ pub enum ViewKind {
     Places,
     Pages,
     Menus,
+    Settings,
+    Preferences,
 }
 
 impl From<ViewKind> for View {
@@ -239,6 +300,8 @@ impl From<ViewKind> for View {
             ViewKind::Places => Self::Places,
             ViewKind::Pages => Self::Pages,
             ViewKind::Menus => Self::Menus,
+            ViewKind::Settings => Self::Settings,
+            ViewKind::Preferences => Self::Preferences,
         }
     }
 }
@@ -250,6 +313,8 @@ pub enum ViewRows {
     Places { rows: Vec<PlaceRow> },
     Pages { rows: Vec<PageRow> },
     Menus { rows: Vec<MenuRow> },
+    Settings { rows: Vec<SettingsRow> },
+    Preferences { rows: Vec<SettingsRow> },
 }
 
 impl From<Rows> for ViewRows {
@@ -259,6 +324,8 @@ impl From<Rows> for ViewRows {
             Rows::Places(rows) => Self::Places { rows },
             Rows::Pages(rows) => Self::Pages { rows },
             Rows::Menus(rows) => Self::Menus { rows },
+            Rows::Settings(rows) => Self::Settings { rows },
+            Rows::Preferences(rows) => Self::Preferences { rows },
         }
     }
 }
@@ -309,6 +376,8 @@ pub trait AppHost: Send + Sync {
     fn note(&self, line: String);
     /// An AI agent looks at this app's windows: answered with [`AppClient::shown`] or [`AppClient::drawn`] for `ask`.
     fn look(&self, ask: u64, look: Look);
+    /// The core says something once, to the window in use: the request guard stopped a kind of request.
+    fn said(&self, words: String);
 }
 
 /// A view's listener.
@@ -461,6 +530,18 @@ impl AppClient {
         let lost = || Answer::Lost { words: words::LOST.to_owned() };
         let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
         match self.runtime.spawn(async move { client.command(command).await }).await {
+            Ok(Ok((ask, Outcome::Done { changed }))) => Answer::Done { ask, changed },
+            Ok(Ok((_, Outcome::Refused { words }))) => Answer::Refused { words },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// Changes one setting (the Settings window), and gives the core's answer; never sent again. Proton's refusal comes
+    /// as [`Answer::Refused`], the setting as it was.
+    pub async fn change(&self, change: SettingChange) -> Answer {
+        let lost = || Answer::Lost { words: words::LOST.to_owned() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.change(change.into()).await }).await {
             Ok(Ok((ask, Outcome::Done { changed }))) => Answer::Done { ask, changed },
             Ok(Ok((_, Outcome::Refused { words }))) => Answer::Refused { words },
             Ok(Err(Lost)) | Err(_) => lost(),
@@ -831,6 +912,7 @@ impl Inner {
                     Event::Failed { ask, words } => inner.host.failed(ask, words),
                     Event::Holding(page) => inner.host.connection(Connection::Holding { page }),
                     Event::Look { ask, look } => inner.host.look(ask, look),
+                    Event::Said(words) => inner.host.said(words),
                     Event::Ended => break,
                 }
             }
@@ -912,6 +994,7 @@ mod tests {
             fn failed(&self, _ask: u64, _words: String) {}
             fn note(&self, _line: String) {}
             fn look(&self, _ask: u64, _look: Look) {}
+            fn said(&self, _words: String) {}
         }
         let host = Arc::new(Host(Mutex::new(Vec::new())));
         let model = AppClient::new(

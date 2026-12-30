@@ -22,6 +22,7 @@ pub mod lock;
 mod looks;
 pub mod menu_bar;
 pub mod notices;
+mod settings;
 mod sign_in;
 pub mod starts;
 mod views;
@@ -44,6 +45,7 @@ use crate::keyring_page::Keeper;
 pub(crate) use connection::passes;
 
 pub use background::{Background, Conditions, Pacing};
+pub use settings::LoginItem;
 
 /// The socket's name in the App Group's container.
 pub const SOCKET: &str = "core.sock";
@@ -76,6 +78,10 @@ pub enum Asked {
     RemoveKeptAccounts,
     /// Quit Cera (an app's app menu, its Dock menu).
     QuitCera,
+    /// Allow AI Agents was switched in Settings (the setting is kept): the server for AI agents starts or stops.
+    AiAgents(bool),
+    /// Show in Menu Bar or Show Next Event in Menu Bar was switched in Settings (kept): the menu bar item reads again.
+    MenuBar,
 }
 
 /// The core process's own commands, by their names on the wire.
@@ -124,15 +130,19 @@ pub struct Serving {
     pub peer: Option<Arc<dyn PeerCheck>>,
     /// Where the core process's own commands go ([`Asked`]); none refuses them.
     pub asked: Option<mpsc::UnboundedSender<Asked>>,
-    /// The data folder, for the accounts' names; none where there is none.
+    /// The data folder, for the accounts' names and the settings; none where there is none.
     pub data: Option<PathBuf>,
+    /// Open at Login as the platform keeps it (`SMAppService`); none where there is none to show.
+    pub login: Option<Arc<dyn LoginItem>>,
+    /// The command an AI agent's tool runs (`Cera.app/Contents/MacOS/Cera --mcp`), for the AI Agents page to copy.
+    pub agent_command: Option<String>,
 }
 
 impl Serving {
     /// A service of `identity` that checks each peer's user alone and has no page, owner or folder.
     #[must_use]
     pub fn new(identity: Identity, clock: Clock) -> Self {
-        Self { identity, clock, page: None, peer: None, asked: None, data: None }
+        Self { identity, clock, page: None, peer: None, asked: None, data: None, login: None, agent_command: None }
     }
 }
 
@@ -159,6 +169,12 @@ pub(crate) struct Inner {
     looks: looks::Looks,
     /// What every app's Go To reads, kept once for all of them.
     go_to: goto::Caches,
+    /// What the Settings window's rows are made from has changed, by kind (`settings::Revs`).
+    revs: watch::Sender<settings::Revs>,
+    /// How many AI agents are connected to the server now.
+    agents_connected: watch::Sender<usize>,
+    /// What the last changes made through the wire can take back (⌘Z), the last ten minutes' of them.
+    undos: Mutex<crate::triage::Undos>,
 }
 
 impl Inner {
@@ -219,6 +235,25 @@ impl Inner {
         theirs.into_iter().map(|(_, route)| route).collect()
     }
 
+    /// Says a stop of the request guard once to every app connected, as the account's label names it. An app shows it
+    /// in its front window, and never repeats it.
+    fn say_stop(&self, stop: &crate::guard::Stop) {
+        let label = self
+            .accounts
+            .borrow()
+            .iter()
+            .find(|served| served.account.user_id == stop.account)
+            .map_or_else(|| stop.account.clone(), |served| served.label.clone());
+        let Ok(frame) = Frame::of(&FromCore::Said { words: stop.words(&label) }) else { return };
+        let open: Vec<mpsc::Sender<Frame>> = self.routes().open.iter().map(|(_, _, sender)| sender.clone()).collect();
+        for sender in open {
+            let frame = frame.clone();
+            tokio::spawn(async move {
+                let _ = sender.send(frame).await;
+            });
+        }
+    }
+
     /// The names of the accounts Proton signed out, as the sign-in's first page names them.
     fn signed_out_names(&self) -> Vec<String> {
         self.accounts.borrow().iter().filter(|served| served.open.is_none()).map(|served| crate::sign_in_page::shown_name(&served.account)).collect()
@@ -254,6 +289,9 @@ impl Service {
             signing: Mutex::new(None),
             looks: looks::Looks::default(),
             go_to: goto::Caches::default(),
+            revs: watch::channel(settings::Revs::default()).0,
+            agents_connected: watch::channel(0).0,
+            undos: Mutex::new(crate::triage::Undos::default()),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -374,6 +412,10 @@ pub struct Opening {
     pub agents: Option<agents::Socket>,
     /// The platform's notifications, followed with the background ([`notices`]); none posts none.
     pub notices: Option<Arc<dyn notices::Notices>>,
+    /// Open at Login as the platform keeps it; none shows no row for it.
+    pub login: Option<Arc<dyn LoginItem>>,
+    /// The command an AI agent's tool runs, for the AI Agents page to copy.
+    pub agent_command: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -406,6 +448,8 @@ pub struct Process {
     menu_bar: menu_bar::MenuBar,
     start: starts::Start,
     signed_out: Option<tokio::task::AbortHandle>,
+    /// Listens for the request guard's stops, to say each once to the apps.
+    stopped: Option<tokio::task::AbortHandle>,
     standing: Standing,
     /// The keyring's troubles in a row, for the way out.
     tries: u32,
@@ -446,6 +490,7 @@ impl Process {
             menu_bar,
             start,
             signed_out: None,
+            stopped: None,
             standing: if held { Standing::Held } else { Standing::Open },
             tries: 0,
             asking,
@@ -468,6 +513,8 @@ impl Process {
             peer: opening.peer.clone(),
             asked: Some(asking.clone()),
             data: Some(opening.paths.data.clone()),
+            login: opening.login.clone(),
+            agent_command: opening.agent_command.clone(),
         };
         Service::start(&opening.socket, opening.own_folder, serving, &tokio::runtime::Handle::current())
     }
@@ -518,6 +565,24 @@ impl Process {
             })
             .abort_handle(),
         );
+        // A kind of request the guard stops is said once to the apps (`FromCore::Said`), in the words GNOME's toast has.
+        let mut stops = core.guard().stops();
+        let inner = Arc::downgrade(&self.service.inner);
+        self.stopped = Some(
+            tokio::spawn(async move {
+                loop {
+                    match stops.recv().await {
+                        Ok(stop) => {
+                            let Some(inner) = inner.upgrade() else { return };
+                            inner.say_stop(&stop);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+            })
+            .abort_handle(),
+        );
         if let Some((conditions, pacing)) = &opening.background {
             self.background = Some(Background::start(
                 Arc::clone(&core),
@@ -563,7 +628,10 @@ impl Process {
                     Err(error) => tracing::warn!(%error, "Cera's server for AI agents did not start"),
                 }
             }
-            (false, true) => self.agents = None,
+            (false, true) => {
+                self.agents = None;
+                self.service.inner.agents_connected.send_replace(0);
+            }
             _ => {}
         }
     }
@@ -576,6 +644,9 @@ impl Process {
         // The agents' server serves the accounts of the service it was started with.
         self.agents = None;
         if let Some(task) = self.signed_out.take() {
+            task.abort();
+        }
+        if let Some(task) = self.stopped.take() {
             task.abort();
         }
         // The old one first: it takes its socket away, and the new binds in its place.
@@ -599,6 +670,9 @@ impl Process {
             signing: Mutex::new(None),
             looks: looks::Looks::default(),
             go_to: goto::Caches::default(),
+            revs: watch::channel(settings::Revs::default()).0,
+            agents_connected: watch::channel(0).0,
+            undos: Mutex::new(crate::triage::Undos::default()),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }
@@ -697,10 +771,10 @@ impl Process {
 
     /// Quit Cera: stops serving and closes the core, noting a clean end.
     pub fn quit(self) {
-        let Self { service, core, background, start, signed_out, agents, .. } = self;
+        let Self { service, core, background, start, signed_out, stopped, agents, .. } = self;
         drop(agents);
         drop(background);
-        if let Some(task) = signed_out {
+        for task in [signed_out, stopped].into_iter().flatten() {
             task.abort();
         }
         drop(service);

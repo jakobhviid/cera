@@ -23,15 +23,6 @@ pub fn label(account: &Account) -> String {
     crate::account_names::label(account)
 }
 
-/// What the window says of a kind of request the guard stopped for `account`.
-fn stop_words(stop: &cera_core::guard::Stop, account: &str) -> String {
-    let minutes = stop.cool_down.as_secs().div_ceil(60);
-    format!(
-        "{account}: Cera stopped asking Proton for {} for {minutes} min ({} requests in {} s, a bug in Cera)",
-        stop.stopped.kind, stop.stopped.asked, stop.stopped.seconds
-    )
-}
-
 /// How long a sign-out waits for the windows to let go of the account's stores before it gives up.
 const SIGN_OUT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -134,7 +125,7 @@ impl Model {
                     .iter()
                     .find(|kept| kept.account.user_id == stop.account)
                     .map_or_else(|| stop.account.clone(), |kept| label(&kept.account));
-                crate::application::toast_in_front(&stop_words(&stop, &account));
+                crate::application::toast_in_front(&stop.words(&account));
             }
         });
     }

@@ -25,6 +25,10 @@ pub enum ToCore {
     Command { ask: Ask, command: Command },
     /// Carries `route` to the app `to`, waiting for its hello if it is not running.
     Route { to: App, route: Route },
+    /// Changes one setting (the Settings window): kept by the core, on this computer or at Proton, and answered as a
+    /// command is ([`FromCore::Answer`], and [`FromCore::Failed`] if Proton refuses it). Asking for the value a
+    /// setting has already asks Proton nothing.
+    Change { ask: Ask, change: Change },
     /// Begins signing an account in through Proton's page: the page and its code come as [`FromCore::SignInPage`],
     /// then the wait's end as [`FromCore::SignInEnded`]. One sign-in at a time in the core; a second ask while one
     /// waits is given the same page.
@@ -63,6 +67,9 @@ pub enum FromCore {
     SignInPage { ask: Ask, page: String, code: String, spoken: String, shown: Page },
     /// The sign-in `ask` ended.
     SignInEnded { ask: Ask, end: SignInEnd },
+    /// The core says something to the window in use, once: the request guard stopped a kind of request (a loop in Cera,
+    /// said as `cera_core::guard::Stop::words`). The app shows it in its front window and never repeats it.
+    Said { words: String },
     /// An AI agent looks at Cera (the MCP server's Interface tools, `cera_core::mcp`): the app answers with
     /// [`ToCore::Shown`] or [`ToCore::Drawn`] for this `ask`, at once, never replaying it.
     Look { ask: Ask, look: Look },
@@ -281,6 +288,30 @@ pub struct Command {
     pub place: Option<u64>,
 }
 
+/// A change of one setting, by its name in the core's catalog (`cera_core::settings_rows::SettingId::key`, or one of
+/// the Accounts page's: `account-name`, `account-tint`, `sign-out`, `remove-account`, `open-at-login-offer`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub setting: String,
+    /// The account it is for (Proton's user ID), for a setting of Proton's or of one account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    pub value: Value,
+}
+
+/// The value of a [`Change`], of the kind of the control that makes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
+pub enum Value {
+    Switch(bool),
+    /// One of a choice's keys.
+    Choice(String),
+    Number(i64),
+    Text(String),
+    /// A button pressed.
+    Press,
+}
+
 /// What a command came to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "kebab-case")]
@@ -346,6 +377,22 @@ mod tests {
     }
 
     #[test]
+    fn a_change_is_its_setting_its_account_and_its_value() {
+        let ask = ToCore::Change {
+            ask: 2,
+            change: Change { setting: "undo-send".into(), account: Some("u1".into()), value: Value::Choice("10".into()) },
+        };
+        let json = serde_json::to_value(&ask).expect("JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "change", "ask": 2, "change": { "setting": "undo-send", "account": "u1", "value": { "kind": "choice", "value": "10" } } })
+        );
+        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), ask);
+        let press = ToCore::Change { ask: 3, change: Change { setting: "sign-out".into(), account: None, value: Value::Press } };
+        assert_eq!(serde_json::from_str::<ToCore>(&serde_json::to_string(&press).expect("JSON")).expect("read"), press);
+    }
+
+    #[test]
     fn an_offer_says_only_what_it_has() {
         let offer = Offer { title: "Copy Link".into(), act: Some("copy-link".into()), ..Offer::default() };
         assert_eq!(serde_json::to_value(&offer).expect("JSON"), serde_json::json!({ "title": "Copy Link", "act": "copy-link" }));
@@ -390,6 +437,8 @@ mod tests {
             FromCore::SignInEnded { ask: 4, end: SignInEnd::Ended { page: Page { words: "No.".into(), ..Page::default() } } },
             FromCore::SignInEnded { ask: 5, end: SignInEnd::Already { account: "u1".into(), page: Page::default() } },
             FromCore::Snapshot { view: 1, rows: Rows::Places(vec![]) },
+            FromCore::Snapshot { view: 2, rows: Rows::Settings(vec![]) },
+            FromCore::Said { words: "Cera stopped asking Proton.".into() },
             FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } },
             FromCore::Look { ask: 6, look: Look::Picture { window: "front".into() } },
         ] {

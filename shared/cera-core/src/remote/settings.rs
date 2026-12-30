@@ -1,0 +1,461 @@
+//! The Settings window's side of the core process (docs/design/mac.md, 3.6): the pages of `settings_page` as views,
+//! and a change of one setting as the core does it.
+//!
+//! - **Views.** [`View::Settings`](cera_wire::views::View::Settings) holds every page: Cera's own settings from
+//!   `settings.json`, each account's settings at Proton from the SDK's store (and the calendar's from what the core kept
+//!   of Proton's, asked at most once in a few minutes: GNOME's Preferences reads the same on opening), the accounts and
+//!   the AI agents' choices. It is read when it opens, when an account comes or goes, when a change is made and every
+//!   [`LOOK_EVERY`] (a setting changed on another device), never because the store rang. [`View::Preferences`](
+//!   cera_wire::views::View::Preferences) is Cera's own settings alone, for what follows them outside the window; it
+//!   reads a file and asks nothing.
+//! - **A change** is kept by the core, on this computer or at Proton ([`change`]): one request for a Proton setting
+//!   whose value differs, none for the value it has, and a refusal leaves the setting as it was and says why.
+//! - **Sign Out** takes the account out of what is served first, so the views let go of it, then ends its session at
+//!   Proton and takes its mail and keys off this computer (`OpenAccount::sign_out_alone`); an account Proton had
+//!   signed out is only forgotten. Where it cannot be signed out the account is opened again and the words say why.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cera_wire::messages::{Change, Outcome, Value};
+use cera_wire::views::SettingsRow;
+use tokio::sync::watch;
+
+use super::commands::Ran;
+use super::{Inner, Served};
+use crate::account_names::{AccountNames, NameError, Tint};
+use crate::commands::Platform;
+use crate::core::OpenAccount;
+use crate::mcp::accounts::AgentAccounts;
+use crate::preferences::Preferences;
+use crate::settings::ProtonSettings;
+use crate::settings_page::{self, AccountInput, Inputs, LoginState, names};
+use crate::settings_rows::SettingId;
+
+/// How often the Settings window's rows are read again while it is open, for a setting changed on another device. The
+/// accounts' own settings are the store's; the calendar's are asked of Proton at most once in a few minutes
+/// (`OpenAccount::calendar_settings`), never more often for this.
+pub(super) const LOOK_EVERY: Duration = Duration::from_secs(30);
+
+/// How long a sign-out waits for what holds the account to let go.
+const SIGN_OUT_WAIT: Duration = Duration::from_secs(10);
+
+/// What the page changes say to the views: which kind of thing moved, counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Revs {
+    /// Something of this computer's: a setting, a name, a choice of agents.
+    pub(super) here: u64,
+    /// A setting of Proton's was written: the accounts' settings are read again.
+    pub(super) proton: u64,
+}
+
+/// Open at Login as the platform says it, and how it is switched.
+pub trait LoginItem: Send + Sync {
+    /// Whether it is on, in words, and whether turning it on is the person's in System Settings.
+    fn state(&self) -> LoginState;
+    /// Switches it, and says how it stands afterwards.
+    fn set(&self, on: bool) -> LoginState;
+}
+
+fn data(inner: &Inner) -> Option<std::path::PathBuf> {
+    inner.serving.data.clone()
+}
+
+fn preferences(inner: &Inner) -> Preferences {
+    data(inner).map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default()
+}
+
+/// Cera's own settings, as the rows say them, with the time of day in the platform's clock.
+fn hour_words(inner: &Inner, at: u8) -> String {
+    if at == 24 {
+        return "Midnight".to_owned();
+    }
+    let time = jiff::civil::DateTime::constant(2026, 1, 15, at as i8, 0, 0, 0);
+    match time.to_zoned(jiff::tz::TimeZone::system()) {
+        Ok(zoned) => (inner.serving.clock)(&zoned),
+        Err(_) => format!("{at:02}:00"),
+    }
+}
+
+/// What each account's Proton settings were when last read, for a read that is not due again.
+#[derive(Default)]
+pub(super) struct Read {
+    kept: HashMap<String, Option<ProtonSettings>>,
+}
+
+impl Read {
+    /// Reads the accounts' settings from the store, for `served` open accounts; those signed out have none.
+    async fn again(&mut self, served: &[Served]) {
+        let mut kept = HashMap::new();
+        for served in served {
+            let Some(open) = &served.open else { continue };
+            let read = match open.proton_settings().await {
+                Ok(settings) => Some(settings),
+                Err(error) => {
+                    tracing::warn!(%error, "an account's settings could not be read");
+                    None
+                }
+            };
+            kept.insert(served.account.user_id.clone(), read);
+        }
+        self.kept = kept;
+    }
+}
+
+/// The rows of the Settings window now (`proton`) or of Cera's own settings alone, from `read`.
+pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow> {
+    let preferences = preferences(inner);
+    let names = data(inner).map(|data| AccountNames::load(&data.join(crate::account_names::FILE))).unwrap_or_default();
+    let agents = data(inner).map(|data| AgentAccounts::load(&data.join(crate::mcp::accounts::FILE))).unwrap_or_default();
+    let served = Arc::clone(&inner.accounts.borrow());
+    let accounts: Vec<AccountInput> = served
+        .iter()
+        .map(|served| AccountInput {
+            key: served.account.user_id.clone(),
+            label: served.label.clone(),
+            name: names.name(&served.account.user_id).unwrap_or_default().to_owned(),
+            tint: served.tint,
+            address: crate::account_names::address_label(&served.account),
+            signed_out: served.open.is_none(),
+            proton: read.kept.get(&served.account.user_id).cloned().flatten(),
+            agents_see: agents.sees(&served.account.user_id),
+        })
+        .collect();
+    let login = inner.serving.login.as_ref().map(|login| login.state());
+    let offer = !proton && login.is_some() && crate::login::offer_due(&preferences);
+    let mut rows = settings_page::rows(&Inputs {
+        platform: Platform::Mac,
+        preferences: &preferences,
+        login,
+        accounts: &accounts,
+        agents_connected: *inner.agents_connected.borrow(),
+        proton,
+        hour: &|at| hour_words(inner, at),
+        agent_command: inner.serving.agent_command.as_deref(),
+    });
+    if offer {
+        rows.push(settings_page::login_offer_row());
+    }
+    rows
+}
+
+/// Keeps the Settings window's rows current: read on opening, then when an account comes or goes, a change is made
+/// or [`LOOK_EVERY`] passes.
+pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Vec<SettingsRow>>, proton: bool) {
+    let Some(first) = inner.upgrade() else { return };
+    let mut accounts = first.accounts.subscribe();
+    let mut revs = first.revs.subscribe();
+    let mut agents = first.agents_connected.subscribe();
+    drop(first);
+    let mut look = tokio::time::interval(LOOK_EVERY);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut read = Read::default();
+    let mut due = true;
+    loop {
+        let Some(inner) = inner.upgrade() else { return };
+        if proton && due {
+            let served = Arc::clone(&accounts.borrow_and_update());
+            read.again(&served).await;
+        }
+        due = false;
+        let now = rows(&inner, proton, &read);
+        sender.send_if_modified(|kept| {
+            let moved = *kept != now;
+            if moved {
+                *kept = now;
+            }
+            moved
+        });
+        drop(inner);
+        let before = *revs.borrow_and_update();
+        tokio::select! {
+            changed = accounts.changed() => { if changed.is_err() { return } due = true }
+            changed = revs.changed() => {
+                if changed.is_err() { return }
+                due = revs.borrow().proton != before.proton;
+            }
+            changed = agents.changed() => if changed.is_err() { return },
+            _ = look.tick() => due = true,
+        }
+    }
+}
+
+fn refused(words: impl Into<String>) -> Ran {
+    Ran { outcome: Outcome::Refused { words: words.into() }, pending: None }
+}
+
+fn done() -> Ran {
+    Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None }
+}
+
+fn touched(inner: &Inner, proton: bool) {
+    inner.revs.send_modify(|revs| {
+        revs.here += 1;
+        if proton {
+            revs.proton += 1;
+        }
+    });
+}
+
+/// Does one change of the Settings window. The caller holds the one-command-at-a-time lock.
+pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
+    let Change { setting, account, value } = change;
+    match setting.as_str() {
+        names::ACCOUNT_NAME => return name(inner, account.as_deref(), &value),
+        names::ACCOUNT_TINT => return tint(inner, account.as_deref(), &value),
+        names::SIGN_OUT => return sign_out(inner, account.as_deref(), false).await,
+        names::REMOVE_ACCOUNT => return sign_out(inner, account.as_deref(), true).await,
+        names::AGENT_SEES => return agent_sees(inner, account.as_deref(), &value),
+        names::LOGIN_OFFER => return login_offer(inner, &value),
+        _ => {}
+    }
+    let Some(id) = SettingId::parse(&setting) else {
+        return refused(format!("Cera has no setting {setting}."));
+    };
+    if id == SettingId::OpenAtLogin {
+        return open_at_login(inner, &value);
+    }
+    if settings_page::is_proton(id) {
+        return proton(inner, id, account.as_deref(), &value).await;
+    }
+    let Some(data) = data(inner) else { return refused("Cera keeps no settings here.") };
+    let path = data.join(crate::preferences::FILE);
+    let before = Preferences::load(&path);
+    let after = match settings_page::set(&before, id, &value) {
+        Ok(after) => after,
+        Err(words) => return refused(words),
+    };
+    if after == before {
+        return done();
+    }
+    if let Err(error) = after.save(&path) {
+        tracing::warn!(%error, "Cera could not keep its settings");
+        return refused("Cera could not keep that setting.");
+    }
+    follow(inner, &before, &after);
+    touched(inner, false);
+    done()
+}
+
+/// What a setting changed does beyond being kept (`settings_page::follow`).
+fn follow(inner: &Inner, before: &Preferences, after: &Preferences) {
+    let follow = settings_page::follow(before, after);
+    if let Some(core) = inner.core() {
+        if let Some(on) = follow.avatars {
+            core.avatars().set_on(on);
+        }
+        if let Some(on) = follow.site_icons {
+            core.site_icons().set_on(on);
+        }
+    }
+    if let Some(on) = follow.agents
+        && let Some(owner) = &inner.serving.asked
+    {
+        let _ = owner.send(super::Asked::AiAgents(on));
+    }
+    if follow.menu_bar
+        && let Some(owner) = &inner.serving.asked
+    {
+        let _ = owner.send(super::Asked::MenuBar);
+    }
+}
+
+/// One of Proton's settings, written to the account at Proton.
+async fn proton(inner: &Inner, id: SettingId, account: Option<&str>, value: &Value) -> Ran {
+    let Some(setting) = settings_page::proton_setting(id, value) else { return refused("That is not a value this setting takes.") };
+    let Some(key) = account else { return refused("A setting of Proton's is for one account.") };
+    let open = match open(inner, key) {
+        Ok(open) => open,
+        Err(words) => return refused(words),
+    };
+    match open.set_proton(setting).await {
+        Ok(_) => {
+            touched(inner, true);
+            done()
+        }
+        Err(error) => {
+            open.note(&error);
+            refused(format!("Proton did not take the change: {error}"))
+        }
+    }
+}
+
+fn open(inner: &Inner, key: &str) -> Result<Arc<OpenAccount>, String> {
+    let accounts = inner.accounts.borrow();
+    match accounts.iter().find(|served| served.account.user_id == key) {
+        Some(served) => served.open.clone().ok_or_else(|| crate::tray::sign_in_words(&served.label)),
+        None => Err("Cera has no such account.".to_owned()),
+    }
+}
+
+/// Names the account, or takes its name away with an empty one.
+fn name(inner: &Inner, account: Option<&str>, value: &Value) -> Ran {
+    let (Some(key), Value::Text(text), Some(data)) = (account, value, data(inner)) else { return refused("A name is for one account.") };
+    let path = data.join(crate::account_names::FILE);
+    let mut kept = AccountNames::load(&path);
+    if let Err(error) = kept.set_name(key, text) {
+        return refused(match error {
+            NameError::Taken => "Another account has that name".to_owned(),
+            NameError::TooLong => format!("A name of at most {} characters", crate::account_names::LONGEST),
+        });
+    }
+    if let Err(error) = kept.save(&path) {
+        tracing::warn!(%error, "Cera could not keep the account's name");
+        return refused("Cera could not keep that name.");
+    }
+    relabel(inner, &kept);
+    touched(inner, false);
+    done()
+}
+
+/// Gives the account a tint, or none.
+fn tint(inner: &Inner, account: Option<&str>, value: &Value) -> Ran {
+    let (Some(key), Value::Choice(chosen), Some(data)) = (account, value, data(inner)) else { return refused("A tint is for one account.") };
+    let tint: Option<Tint> = if chosen.is_empty() {
+        None
+    } else {
+        match serde_json::from_value(serde_json::Value::String(chosen.clone())) {
+            Ok(tint) => Some(tint),
+            Err(_) => return refused(format!("Cera has no tint {chosen}.")),
+        }
+    };
+    let path = data.join(crate::account_names::FILE);
+    let mut kept = AccountNames::load(&path);
+    kept.set_tint(key, tint);
+    if let Err(error) = kept.save(&path) {
+        tracing::warn!(%error, "Cera could not keep the account's tint");
+        return refused("Cera could not keep that tint.");
+    }
+    relabel(inner, &kept);
+    touched(inner, false);
+    done()
+}
+
+/// The accounts served with the labels and tints `names` give them, so every window follows at once.
+fn relabel(inner: &Inner, names: &AccountNames) {
+    inner.accounts.send_modify(|accounts| {
+        let mut now = accounts.as_ref().clone();
+        for served in &mut now {
+            served.label = names.label(&served.account);
+            served.tint = names.tint(&served.account.user_id);
+        }
+        *accounts = Arc::new(now);
+    });
+}
+
+/// Whether an AI agent sees the account.
+fn agent_sees(inner: &Inner, account: Option<&str>, value: &Value) -> Ran {
+    let (Some(key), Value::Switch(seen), Some(data)) = (account, value, data(inner)) else { return refused("A choice of agents is for one account.") };
+    let path = data.join(crate::mcp::accounts::FILE);
+    let mut chosen = AgentAccounts::load(&path);
+    chosen.set(key, *seen);
+    if let Err(error) = chosen.save(&path) {
+        tracing::warn!(%error, "Cera could not keep which accounts an AI agent sees");
+        return refused("Cera could not keep that choice.");
+    }
+    touched(inner, false);
+    done()
+}
+
+/// Open at Login, switched through the platform (`SMAppService`); the setting keeps what the platform says.
+fn open_at_login(inner: &Inner, value: &Value) -> Ran {
+    let (Value::Switch(on), Some(login), Some(data)) = (value, inner.serving.login.as_ref(), data(inner)) else {
+        return refused("Cera cannot switch Open at Login here.");
+    };
+    let state = login.set(*on);
+    let path = data.join(crate::preferences::FILE);
+    let kept = Preferences::load(&path);
+    if let Err(error) = (Preferences { open_at_login: state.on, ..kept }).save(&path) {
+        tracing::warn!(%error, "Cera could not keep Open at Login");
+    }
+    touched(inner, false);
+    if *on && !state.on {
+        return refused(if state.approve_in_settings {
+            "Open at Login needs your approval in System Settings, Login Items.".to_owned()
+        } else {
+            "Cera could not switch Open at Login on.".to_owned()
+        });
+    }
+    done()
+}
+
+/// The answer to Open at Login's offer: spent whichever it is, and switched on if accepted.
+fn login_offer(inner: &Inner, value: &Value) -> Ran {
+    let (Value::Choice(answer), Some(data)) = (value, data(inner)) else { return refused("That is not an answer to the offer.") };
+    let accepted = match answer.as_str() {
+        "accept" => true,
+        "decline" => false,
+        _ => return refused("That is not an answer to the offer."),
+    };
+    let path = data.join(crate::preferences::FILE);
+    let kept = Preferences::load(&path);
+    let mut after = crate::login::answered(kept, accepted);
+    if accepted && let Some(login) = &inner.serving.login {
+        after.open_at_login = login.set(true).on;
+    }
+    if let Err(error) = after.save(&path) {
+        tracing::warn!(%error, "Cera could not keep the answer to Open at Login's offer");
+    }
+    touched(inner, false);
+    done()
+}
+
+/// Signs the account out, or (`forget`) takes one Proton had signed out off this computer.
+async fn sign_out(inner: &Inner, account: Option<&str>, forget: bool) -> Ran {
+    let Some(key) = account else { return refused("Sign Out is for one account.") };
+    let Some(core) = inner.core() else { return refused("Cera cannot sign out while it is not open.") };
+    // The account leaves what is served first, so the views and the background let go of it as they read again.
+    let mut taken: Option<Served> = None;
+    inner.accounts.send_modify(|accounts| {
+        let mut now = accounts.as_ref().clone();
+        if let Some(at) = now.iter().position(|served| served.account.user_id == key) {
+            taken = Some(now.remove(at));
+            *accounts = Arc::new(now);
+        }
+    });
+    let Some(served) = taken else { return refused("Cera has no such account.") };
+    let label = served.label.clone();
+    let Served { account, open, tint, label: kept_label } = served;
+    let result = match open {
+        Some(open) if !forget => OpenAccount::sign_out_alone(open, SIGN_OUT_WAIT).await.map_err(|error| error.to_string()),
+        Some(_) => Err("That account is signed in: sign it out instead.".to_owned()),
+        None => core.forget_account(key).await.map_err(|error| error.to_string()),
+    };
+    match result {
+        Ok(()) => {
+            forget_account(inner, key);
+            touched(inner, true);
+            tracing::info!("an account was signed out");
+            done()
+        }
+        Err(problem) => {
+            // Nothing was signed out: the account comes back as it was kept.
+            let reopened = core.open_account(key, false).await.ok().map(Arc::new);
+            inner.accounts.send_modify(|accounts| {
+                let mut now = accounts.as_ref().clone();
+                now.push(Served { account, open: reopened, tint, label: kept_label });
+                *accounts = Arc::new(now);
+            });
+            refused(format!("Cera could not sign out of {label}: {problem}"))
+        }
+    }
+}
+
+/// What Cera keeps of an account signed out: its name and tint, its place among the accounts an agent sees (signed in
+/// again later, an agent does not see it until the person says so).
+fn forget_account(inner: &Inner, key: &str) {
+    let Some(data) = data(inner) else { return };
+    let path = data.join(crate::account_names::FILE);
+    let mut names = AccountNames::load(&path);
+    names.forget(key);
+    if let Err(error) = names.save(&path) {
+        tracing::warn!(%error, "Cera could not forget the account's name");
+    }
+    let path = data.join(crate::mcp::accounts::FILE);
+    let mut agents = AgentAccounts::load(&path);
+    agents.forget(key);
+    if let Err(error) = agents.save(&path) {
+        tracing::warn!(%error, "Cera could not forget the account's place among those an AI agent sees");
+    }
+}

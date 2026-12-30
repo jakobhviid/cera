@@ -135,6 +135,11 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 // never done again (rule 7).
                 tokio::spawn(command_run(Arc::clone(&inner), ask, command, out.clone()));
             }
+            ToCore::Change { ask, change } => {
+                // The setting's name alone: its value may be a person's (an account's name).
+                tracing::debug!(setting = change.setting, "an app's change");
+                tokio::spawn(change_run(Arc::clone(&inner), ask, change, out.clone()));
+            }
             ToCore::Route { to, route } => inner.route(to, route),
             ToCore::SignIn { ask } => {
                 // Its own task: the wait is minutes long, and the app's other frames go on meanwhile.
@@ -202,6 +207,14 @@ async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::
                 let _ = out.send(frame).await;
             }
         }
+    }
+}
+
+/// A change of a setting, its answer said as a command's is.
+async fn change_run(inner: Arc<Inner>, ask: u64, change: cera_wire::messages::Change, out: mpsc::Sender<Frame>) {
+    let ran = super::commands::change(&inner, change).await;
+    if let Ok(frame) = Frame::of(&FromCore::Answer { ask, outcome: ran.outcome }) {
+        let _ = out.send(frame).await;
     }
 }
 

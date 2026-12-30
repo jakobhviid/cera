@@ -9,7 +9,7 @@ use std::time::Duration;
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
 use cera_wire::messages::{FromCore, ViewId};
-use cera_wire::views::{AccountRow, Changes, Keyed, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, Standing, ViewChanges, changes};
+use cera_wire::views::{AccountRow, Changes, Keyed, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, Standing, ViewChanges, changes};
 use tokio::sync::{mpsc, watch};
 
 use super::{Clock, Served};
@@ -36,6 +36,8 @@ impl<D> Drop for Shared<D> {
 pub(super) struct Views {
     accounts: Mutex<Weak<Shared<Vec<AccountState>>>>,
     places: Mutex<Weak<Shared<Vec<AccountPlaces>>>>,
+    settings: Mutex<Weak<Shared<Vec<SettingsRow>>>>,
+    preferences: Mutex<Weak<Shared<Vec<SettingsRow>>>>,
 }
 
 fn shared<D: Send + Sync + 'static>(
@@ -59,6 +61,14 @@ impl Views {
         let accounts = accounts.subscribe();
         let first = standing(&accounts.borrow());
         shared(&self.accounts, first, move |sender| tokio::spawn(keep_accounts(accounts, sender)))
+    }
+
+    /// The Settings window's rows (`proton`), or Cera's own settings alone, read again as `settings::keep` says.
+    pub(super) fn settings(&self, inner: &Arc<super::Inner>, proton: bool) -> Arc<Shared<Vec<SettingsRow>>> {
+        let weak = Arc::downgrade(inner);
+        let kept = if proton { &self.settings } else { &self.preferences };
+        // Nothing until the rows are first read: a subscription waits for them rather than send none.
+        shared(kept, Vec::new(), move |sender| tokio::spawn(super::settings::keep(weak, sender, proton)))
     }
 
     pub(super) fn places(&self, accounts: &watch::Sender<Arc<Vec<Served>>>) -> Arc<Shared<Vec<AccountPlaces>>> {
@@ -444,6 +454,18 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             let open = inner.views.accounts(&inner.accounts);
             let current = open.current.clone();
             feed(view, current, move |accounts| Some(menu_rows(accounts, app)), Rows::Menus, ViewChanges::Menus, out).await;
+            drop(open);
+        }
+        cera_wire::views::View::Settings => {
+            let open = inner.views.settings(&inner, true);
+            let current = open.current.clone();
+            feed(view, current, |rows| (!rows.is_empty()).then(|| rows.clone()), Rows::Settings, ViewChanges::Settings, out).await;
+            drop(open);
+        }
+        cera_wire::views::View::Preferences => {
+            let open = inner.views.settings(&inner, false);
+            let current = open.current.clone();
+            feed(view, current, |rows| (!rows.is_empty()).then(|| rows.clone()), Rows::Preferences, ViewChanges::Preferences, out).await;
             drop(open);
         }
         cera_wire::views::View::Places => {

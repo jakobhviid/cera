@@ -25,6 +25,7 @@ mod filters;
 mod finding;
 mod forwarding;
 mod guard;
+mod mac_settings;
 mod mail;
 mod managing;
 mod mcp;

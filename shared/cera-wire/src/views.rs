@@ -21,6 +21,13 @@ pub enum View {
     Pages,
     /// The app's menu bar and its Dock menu, from the core's command tables, for the app that opens it.
     Menus,
+    /// The Settings window's pages ([`SettingsRow`]): Cera's own settings, Proton's of each account, the accounts and
+    /// the AI agents' switches. Opening it reads the accounts' settings from the store, and from Proton what the store
+    /// lacks, as GNOME's Preferences does when it opens; open only while the window shows.
+    Settings,
+    /// Cera's own settings alone ([`SettingsRow`]), for what follows them outside the window (the style, a list's
+    /// density): the file on this computer, nothing from Proton.
+    Preferences,
 }
 
 /// A row with a stable key, by which its changes are said.
@@ -79,6 +86,8 @@ pub enum Rows {
     Places(Vec<PlaceRow>),
     Pages(Vec<PageRow>),
     Menus(Vec<MenuRow>),
+    Settings(Vec<SettingsRow>),
+    Preferences(Vec<SettingsRow>),
 }
 
 /// A view's changes.
@@ -89,6 +98,8 @@ pub enum ViewChanges {
     Places(Changes<PlaceRow>),
     Pages(Changes<PageRow>),
     Menus(Changes<MenuRow>),
+    Settings(Changes<SettingsRow>),
+    Preferences(Changes<SettingsRow>),
 }
 
 impl Rows {
@@ -98,6 +109,8 @@ impl Rows {
             Self::Places(_) => View::Places,
             Self::Pages(_) => View::Pages,
             Self::Menus(_) => View::Menus,
+            Self::Settings(_) => View::Settings,
+            Self::Preferences(_) => View::Preferences,
         }
     }
 
@@ -108,6 +121,8 @@ impl Rows {
             (Self::Places(rows), ViewChanges::Places(changes)) => apply(rows, changes),
             (Self::Pages(rows), ViewChanges::Pages(changes)) => apply(rows, changes),
             (Self::Menus(rows), ViewChanges::Menus(changes)) => apply(rows, changes),
+            (Self::Settings(rows), ViewChanges::Settings(changes)) => apply(rows, changes),
+            (Self::Preferences(rows), ViewChanges::Preferences(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
@@ -249,6 +264,73 @@ pub struct MenuItem {
     pub served: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub separator: bool,
+}
+
+/// One row of the Settings window, in the order drawn: a page's head (`head`), then its settings and, on the Accounts
+/// page, each account's. The window groups them by `page` and `group`; every word is the core's
+/// (`cera_core::settings_page`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsRow {
+    /// `page:<page>` for a page's head, `set:<setting>` for a setting, `account:<account>:<setting>` for what the
+    /// Accounts page holds of one account.
+    pub key: String,
+    /// The page's name (`general`, `accounts`, `appearance`, `notifications`, `mail`, `calendar`, `contacts`,
+    /// `privacy`, `agents`), which Go To's setting rows open the window at.
+    pub page: String,
+    /// A page's head says the page's title; a setting its group's.
+    pub head: bool,
+    /// The group on its page, as the window titles it; the account's label on the Accounts page.
+    pub group: String,
+    pub title: String,
+    /// The name a [`Change`](crate::messages::Change) of this row is made by; empty where nothing is changed (a page's
+    /// head, a note, a button that does an act of the window's own).
+    pub setting: String,
+    /// The line under the row, saying what it changes.
+    pub meaning: String,
+    /// "Your setting in Proton, the same on every device", where the setting is Proton's.
+    pub proton: Option<String>,
+    /// One control, or one for each account where the setting is Proton's and there are two or more.
+    pub slots: Vec<Slot>,
+}
+
+impl Keyed for SettingsRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// One control of a setting, and the account it is for where the setting is each account's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slot {
+    pub account: Option<String>,
+    /// The account's label, said beside the control where a setting has one for each.
+    pub label: Option<String>,
+    pub control: Control,
+}
+
+/// What a setting is drawn as, and its value now. The window sends a [`Change`] named by the row's setting, the
+/// slot's account and a [`Value`] of the control's kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "control", rename_all = "kebab-case")]
+pub enum Control {
+    Switch { on: bool, words: Option<String> },
+    Choice { options: Vec<Choice>, selected: String },
+    /// A number in whole steps, with its unit after it ("hours", "%").
+    Stepper { value: i64, min: i64, max: i64, step: i64, unit: String },
+    /// A name typed, `placeholder` shown while it is empty.
+    Text { value: String, placeholder: String },
+    /// A button: a [`Value::Press`] of the row's setting, or the act the window does itself (`act`, by its name:
+    /// `open-url` with `url`, `copy-command`, `add-account`, `sign-in-again`, `open-login-items`), asking first where
+    /// the core says to.
+    Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<crate::messages::Question> },
+    /// Words alone, where the setting cannot be changed now.
+    Note { words: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub key: String,
+    pub title: String,
 }
 
 #[cfg(test)]

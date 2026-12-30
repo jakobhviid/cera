@@ -76,13 +76,13 @@ async fn a_change_proton_refuses_leaves_the_setting() {
 }
 
 /// The fake's mail settings changed by `change`, as Proton's answer to a change gives them.
-fn mail_answer(change: impl FnOnce(&mut ApiMailSettings)) -> serde_json::Value {
+pub(crate) fn mail_answer(change: impl FnOnce(&mut ApiMailSettings)) -> serde_json::Value {
     let mut settings = message_body_test_mail_settings();
     change(&mut settings);
     json!({ "Code": 1000, "MailSettings": settings })
 }
 
-async fn mock_put(fake: &FakeProton, name: &str, body: serde_json::Value, answer: serde_json::Value, times: u64) {
+pub(crate) async fn mock_put(fake: &FakeProton, name: &str, body: serde_json::Value, answer: serde_json::Value, times: u64) {
     Mock::given(method("PUT"))
         .and(path(format!("/api/mail/v4/settings/{name}")))
         .and(body_json(body))
