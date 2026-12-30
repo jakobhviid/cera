@@ -706,6 +706,12 @@ app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Ce
   Mac is needed only for what is the Mac's: the bundles, the entitlements, AppKit and SwiftUI.
 - **The Mac's checks** are Vox Nubis's: `mac/check.py` compiling each check with the sources it checks, on the build
   Mac, and the bridge's own tests in the gate.
+- **The core on a Mac, proved (2026-12-30, 7A):** the core and `cera-dev` build on the build Mac with no `cfg` of
+  their own and no patch to the SDK, and the workspace's tests but `linux/`'s pass there against the fake Proton,
+  the request budgets among them (`mac/build-rust.sh test`; ARCHITECTURE.md, "The Mac"). What it found for the core
+  process: one core with one account holds 74 files open, and macOS starts an app allowed 256, so the core process,
+  which holds every account's stores, raises its own limit at its start (`stores::allow_open_files`, in
+  `Core::open`); nothing in the apps changes, since they open no store.
 - **The windows are checked on the shared test VMs** (the `mac-test-vm` skill): the lock first, the lab accounts'
   kept sessions signed in once, the log's per-minute request count watched, Quit Cera before the lock is released.
   With no `osascript` over SSH, an agent looks at and reads the windows through the core's MCP server (its Interface

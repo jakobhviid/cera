@@ -47,6 +47,41 @@ pub(crate) fn ready() {
     });
 }
 
+/// Lets this process open as many files as the system allows it, once, before the first store. One core with one
+/// account holds 74 files open (descriptors, its stores and their journals among them; measured on the Mac on
+/// 2026-12-30), and macOS starts an app with 256 allowed (launchd's soft limit; the hard one is unlimited), so a core
+/// process with a few accounts would fail at the next store with "unable to open database file". The soft limit is
+/// raised to the hard one, at most `OPEN_MAX` (10240), the most macOS's `setrlimit` takes for open files
+/// (getrlimit(2)). Linux's sessions allow 1024, a dozen accounts, and are left as they are: some libraries still
+/// `select()`, which a descriptor past 1024 breaks (ARCHITECTURE.md, "Using the SDK").
+pub(crate) fn allow_open_files() {
+    #[cfg(target_os = "macos")]
+    {
+        static RAISED: std::sync::Once = std::sync::Once::new();
+        RAISED.call_once(|| {
+            const OPEN_MAX: libc::rlim_t = 10240;
+            let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            // SAFETY: getrlimit and setrlimit read and write the one struct given, which lives through each call.
+            if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+                tracing::warn!("the open files allowed are unknown: {}", std::io::Error::last_os_error());
+                return;
+            }
+            let wanted = limit.rlim_max.min(OPEN_MAX);
+            if limit.rlim_cur >= wanted {
+                return;
+            }
+            let was = limit.rlim_cur;
+            limit.rlim_cur = wanted;
+            // SAFETY: as above.
+            if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } == 0 {
+                tracing::info!("open files allowed: {wanted}, from {was}");
+            } else {
+                tracing::warn!("open files allowed stay {was}: {}", std::io::Error::last_os_error());
+            }
+        });
+    }
+}
+
 /// Makes every store (`*.db`) in `folder` one the SDK opens with `key`.
 pub fn prepare(folder: &Path, key: &StashKey) -> Result<Vec<(PathBuf, Prepared)>, StoreError> {
     ready();
@@ -137,6 +172,19 @@ mod tests {
 
     fn key(byte: u8) -> StashKey {
         StashKey::new([byte; 32])
+    }
+
+    /// On the Mac the core may open far more than the 256 files macOS starts an app with.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_allows_more_open_files_than_an_app_starts_with() {
+        allow_open_files();
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit writes the one struct given.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        // At least: a shell may have raised it further already (mac/build-rust.sh test does).
+        assert!(limit.rlim_cur >= limit.rlim_max.min(10240), "{} of {}", limit.rlim_cur, limit.rlim_max);
+        assert!(limit.rlim_cur > 256);
     }
 
     fn plain_store(path: &Path) {

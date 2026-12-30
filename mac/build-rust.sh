@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Cera's Rust on the Mac: the core (shared/) and cera-dev for Apple silicon, alone (the apps are arm64 only,
+# docs/design/mac-process-model.md), with the release line's version built in; or the workspace's tests, the GTK app's
+# crates (linux/) left out. Runs on an Apple silicon Mac with rustup's aarch64-apple-darwin target, over SSH through
+# ci/mac.sh sh. Adapted from Vox Nubis's; the bridge (cera-bridge) and its Swift bindings join it with 8A.
+#
+#   mac/build-rust.sh [debug|release]      the core and cera-dev (release when not given)
+#   mac/build-rust.sh test [ARGS...]       cargo test on the workspace but linux/, ARGS passed on to cargo test
+#   mac/build-rust.sh clippy               the gate's two clippy runs on the same packages, for the code only the Mac
+#                                          builds (`cfg(target_os = "macos")`), which the Linux gate never sees
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage="usage: mac/build-rust.sh [debug|release] | test [cargo test arguments] | clippy"
+mode=release
+case "${1:-}" in
+  "") ;;
+  release | debug) mode=$1; shift; [ $# -eq 0 ] || { echo "$usage" >&2; exit 2; } ;;
+  test) mode=test; shift ;;
+  clippy) mode=clippy; shift; [ $# -eq 0 ] || { echo "$usage" >&2; exit 2; } ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+out=mac/build
+target=aarch64-apple-darwin
+
+# The release line's version (ci/version.sh, or CERA_VERSION where ci/release.sh build gives it), built into the core
+# as Linux's builds have it (`cera_core::product::VERSION`). The build number is CERA_BUILD where given (a release
+# build's, the same as its Linux files'), else this build's UTC time to the minute for Xcode; only a given one goes into
+# the core, so a debug build's core is not built again each minute.
+version=${CERA_VERSION:-$(ci/version.sh)}
+export CERA_VERSION=$version
+build=${CERA_BUILD:-$(date -u +%Y%m%d%H%M)}
+# The oldest macOS the apps run on (docs/design/mac-process-model.md, decision 4): rustc and the C compiler behind
+# SQLCipher, ring and aws-lc all read it. Without it the C parts are built for the SDK's own version, newer than the
+# apps'.
+export MACOSX_DEPLOYMENT_TARGET=26.0
+
+# Where Homebrew's `rust` formula is installed beside Homebrew's rustup, its cargo comes first on the PATH and has only
+# the host's standard library; rustup's own cargo has the target. Put it first, for this script only.
+if command -v brew >/dev/null && [ -x "$(brew --prefix rustup 2>/dev/null)/bin/cargo" ]; then
+  rustup_bin="$(brew --prefix rustup)/bin"
+  PATH="$rustup_bin:$PATH"
+  # Clippy only checks, for the host alone, and its lints change between versions: it is the newest on the Mac, as
+  # the gate's is the toolbox's. On 2026-12-30 rustup's stable was 1.99.1, whose clippy flags async_trait's expansion
+  # (double_must_use), and Homebrew's 1.100, as Linux's toolbox, does not. Updating rustup is the maintainer's.
+  homebrew_bin="$(brew --prefix)/bin"
+  if [ "$mode" = clippy ] && [ -x "$homebrew_bin/cargo-clippy" ]; then
+    older=$("$rustup_bin/rustc" -V | cut -d' ' -f2)
+    newer=$("$homebrew_bin/rustc" -V | cut -d' ' -f2)
+    if [ "$older" != "$newer" ] && [ "$(printf '%s\n%s\n' "$older" "$newer" | sort -V | tail -n 1)" = "$newer" ]; then
+      PATH="$homebrew_bin:$PATH"
+    fi
+  fi
+fi
+# Homebrew stays out of the build from here on: the core links nothing outside the system (SQLCipher on CommonCrypto,
+# the Security framework; ARCHITECTURE.md, "The Mac"), so no library of Homebrew's is found by a build script.
+export PATH="$(dirname "$(command -v cargo)"):/usr/bin:/bin:/usr/sbin:/sbin"
+export PKG_CONFIG_LIBDIR=/nonexistent PKG_CONFIG_PATH=
+export CFLAGS="-arch arm64" CXXFLAGS="-arch arm64" LDFLAGS="-arch arm64"
+
+if [ "$mode" = test ] || [ "$mode" = clippy ]; then
+  # Every package under linux/ is the GTK app's and builds on GTK, libadwaita and WebKitGTK, which the Mac has not:
+  # left out by name from cargo metadata, so a crate added there is left out too. The Linux gate tests them all.
+  excludes=()
+  while IFS= read -r name; do excludes+=(--exclude "$name"); done < <(
+    cargo metadata --no-deps --format-version 1 | /usr/bin/python3 -I -c '
+import json, os, sys
+metadata = json.load(sys.stdin)
+linux = os.path.join(metadata["workspace_root"], "linux") + os.sep
+for package in metadata["packages"]:
+    if package["manifest_path"].startswith(linux):
+        print(package["name"])')
+  [ ${#excludes[@]} -gt 0 ] || { echo "no package under linux/ found to leave out" >&2; exit 1; }
+  if [ "$mode" = clippy ]; then
+    # As AGENTS.md's gate: with the tests, and without them, since the SDK's test features join only with them.
+    cargo clippy -V
+    cargo clippy --workspace "${excludes[@]}" --all-targets --target "$target" -- -D warnings
+    exec cargo clippy --workspace "${excludes[@]}" --target "$target" -- -D warnings
+  fi
+  # A shell on macOS may open 256 files. The core raises its own limit (`stores::allow_open_files`), but the core's
+  # tests are one binary whose tests each open the SDK's fake and its stores before any core, several at once, which
+  # passes 256 first ("Too many open files", then SQLite's "unable to open database file"): this run alone may open as
+  # many as macOS lets one process (kern.maxfilesperproc), as Linux's toolbox does (524288).
+  ulimit -n "$(sysctl -n kern.maxfilesperproc)"
+  # Six test threads, as the gate on Linux (tools/agents/gate.sh): at the Mac's sixteen, a test with a time bound
+  # (scale.rs's twenty thousand contacts, 59 ms alone) took 900 ms beside the others.
+  export RUST_TEST_THREADS=${RUST_TEST_THREADS:-6}
+  exec cargo test --workspace "${excludes[@]}" --target "$target" "$@"
+fi
+
+# Never an empty array: macOS's bash 3.2 calls one unbound under `set -u`.
+case "$mode" in
+  release) cargo_profile=(--release) ;;
+  debug) cargo_profile=(--profile dev) ;;
+esac
+cargo build -p cera-core -p cera-dev "${cargo_profile[@]}" --target "$target"
+
+# The release line's version, the same as Linux's packages', and the build number (202612231435), which rises with
+# every build as Sparkle needs; the Xcode project's Config/Base.xcconfig reads them (7B). No channel in it
+# (AGENTS.md, "Versioning").
+mkdir -p "$out"
+printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\nCERA_FULL_VERSION = %s\n' \
+  "${version%%-*}" "$build" "$version" > "$out/Version.xcconfig"
+echo "built target/$target/$mode/cera-dev and the core ($version, build $build)"

@@ -407,6 +407,8 @@ impl Core {
         }
         let logs = || LogConfig::builder().name("cera".to_owned()).directory(folders[4].clone()).build();
         install_log(&LogService::new(logs()));
+        // Before the first store, and after the log, which says a raised limit.
+        crate::stores::allow_open_files();
         // The one app-wide key the SDK encrypts every account's tokens and key passphrase with; the only item Cera
         // keeps in the keyring (ARCHITECTURE.md, "Signing in").
         let session_key = key_chain.session_key(stores_kept(paths)).map_err(CoreError::KeyRing)?;
