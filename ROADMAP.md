@@ -95,6 +95,18 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 **From 9A, small:** a Sign Out can answer "still in use" for up to 10 s while the background fills hold the account
 (GNOME the same).
 
+**From EV1b (the events flow's defects, merged 2026-12-30):**
+- **A crash closing an event's card in a hurry** (SEGV in `gtk_accessible_update_children` from `gtk_widget_unparent`,
+  the idle `popover.unparent()` in `calendar::popover::open`'s `connect_closed`): a cancelled copy's card, ⋮, Remove
+  from Calendar…, and before its question showed (several seconds), another row and its menu clicked. Not reproduced
+  slowly. For EV2a, which rebuilds the cards.
+- **The card's reminders line says "Reminders from the calendar"** while the calendar's reminders are not known: the
+  core holds them only minutes after `calendar_details`. Keep them in the store with the calendar (EV3a or EV3c); no new
+  request.
+- **Stepping quickly through many periods** asked one account's events 64 times in a minute (Alt+Right held into
+  2028). A person's own use, but more than a glance needs: the views' fetch to wait for the period to settle (a short
+  debounce) or coalesce, with a budget test (EV2c, with opening on today and going to a date).
+
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
 File, `attachments.rs`, `invitation_card.rs`, `message_tools.rs`, `message_mode.rs`, `person_popover.rs` (defects only,
@@ -307,13 +319,13 @@ Each package is gated and merged alone; a beta after each wave.
     on today's build, since C0's loop grew memory the same way. *EV1c, Time Zones* (Sonnet): B's F2, the zone search
     on Cera's list engine (any word, the offset, the time there, recent zones; UTC shown as UTC).
   - **EV2, after EV1a:** *EV2a, The New Card* (Opus): people and a Meet link added in the card, the title it will
-    save shown, the default button naming Enter, *E5b* (Sonnet): the unnamed placeholder dragged and
-  resized, its ghost going on past midnight as E5's tails do (with `drag.rs`'s hold at the foot and
-  `place_drag_ghost`), a Week block continued past midnight in the next day's column made a drag target too (only an
-  event's first block is one now: `buttons` keeps one widget per event), and Preferences' Soft and Vivid samples
-  redrawn with the new tile (title semibold, time smaller), decided by the orchestrator 2026-12-30 so the samples
-  show what the grid shows; an opaque placeholder (B's F3, A's E5b,
-    the calendar review's finding 11). *EV2b, C1* (Opus): overlaps, wrapping, the past, the first hour. *EV2c, C4 and
+    save shown, the default button naming Enter, an opaque placeholder (B's F3, A's E5b, the calendar review's
+    finding 11), and what was E5b: the unnamed placeholder dragged and resized, its ghost going on past midnight as
+    E5's tails do (with `drag.rs`'s hold at the foot and `place_drag_ghost`), a Week block continued past midnight in
+    the next day's column made a drag target too (only an event's first block is one now: `buttons` keeps one widget
+    per event), and Preferences' Soft and Vivid samples redrawn with the new tile (title semibold, time smaller), so
+    the samples show what the grid shows (the orchestrator, 2026-12-30).
+    *EV2b, C1* (Opus): overlaps, wrapping, the past, the first hour. *EV2c, C4 and
     C5* (Sonnet): opening on today, the mini month's week band, the sidebar's headings, search rows naming the
     account, a date row in Go To and Ctrl+Shift+T, every menu showing its keys. Then *C2* (the dark Soft colours) and
     *C3* (Month and the narrow Agenda) on C1's track (Sonnet). **A beta after EV2.**
