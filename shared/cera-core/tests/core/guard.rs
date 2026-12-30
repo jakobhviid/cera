@@ -44,6 +44,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 use crate::calendar::{CALENDAR, at, bootstrap, calendar, fields, kept, sent};
 use crate::common::{FakeProton, quiet_event};
+use crate::remote;
 use crate::views::{inbox_message, inbox_view, inbox_with, settled};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -7448,4 +7449,186 @@ async fn a_form_saying_the_calendars_own_reminders_asks_for_them_once() {
     let again = settled_count(&fake).await - before - first;
     assert_eq!(details.timed_reminders.len(), 1);
     within("a form with the calendar's own reminders", &FORM_OPENED_ON_THE_CALENDARS_OWN, first, again);
+}
+
+// The Mac's apps through the core process (`cera_core::remote`; docs/design/mac-process-model.md, 3 and 5): the apps
+// ask the core process, which reads the store, so three apps cost Proton what one window does.
+
+/// The core process's start with a kept account, before any app connects: what any start of Cera's asks with one
+/// (GNOME's too), the SDK's session, its feature flags (`/feature/v2/frontend` twice, and `/core/v4/features`) and
+/// each event loop's first poll (core, mail, contacts). Nothing for the apps.
+const CORE_PROCESS_STARTED: Budget = Budget { first: 7, again: 0 };
+
+/// What one window does with the wire's slice (the accounts, the sidebar's places, Mark as Read of the messages it
+/// shows): the one request that marks them, none for the views. Three apps doing it at once on the same messages
+/// make the requests of one, and every view opened again in every app asks nothing.
+const THREE_APPS_AS_ONE_WINDOW: Budget = Budget { first: 1, again: 0 };
+
+/// An app that crashes and connects again, twenty times, opening its views each time: nothing.
+const AN_APP_RECONNECTING: Budget = Budget { first: 0, again: 0 };
+
+/// Three apps' feeds while the store changes (a message read and unread through the core): the two changes' own
+/// requests and nothing of the feeds'; their views opened and closed thirty times after: nothing.
+const THE_FEEDS: Budget = Budget { first: 2, again: 0 };
+
+/// A start held after three unclean ends: no session opened, nothing asked, however the apps look.
+const A_HELD_START: Budget = Budget { first: 0, again: 0 };
+
+/// The accounts and the places open in `app`, once each has the rows `inbox` says.
+async fn the_slice_open(app: &cera_client::Client, inbox: u64) -> Vec<cera_client::Subscription> {
+    use cera_wire::views::View;
+    let mut accounts = app.open(View::Accounts).await.expect("open");
+    remote::until(&mut accounts, |rows| remote::accounts(rows).len() == 1).await;
+    let mut places = app.open(View::Places).await.expect("open");
+    remote::until(&mut places, |rows| remote::count(rows, "all:inbox") == Some(inbox)).await;
+    vec![accounts, places]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_apps_asking_what_one_window_does_make_the_requests_of_one() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::Outcome;
+    let (fake, ids) = remote::kept_inbox(&["m-0", "m-1", "m-2"]).await;
+    fake.proton.mock_put_messages_read(remote::proton_ids(&["m-0"]), vec![]).await;
+    fake.proton.mock_put_messages_read(remote::proton_ids(&["m-1", "m-2"]), vec![]).await;
+    let before = settled_count(&fake).await;
+    let process = remote::process(&fake).await;
+    let started = settled_count(&fake).await;
+    within("the core process's start", &CORE_PROCESS_STARTED, started - before, 0);
+
+    // One window: its views, and Mark as Read of a message.
+    let (one, _) = remote::app(&process, App::Mail).await;
+    let mut views = the_slice_open(&one, 3).await;
+    let (_, outcome) = one.command(remote::mark_read(vec![ids["m-0"]])).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: vec![ids["m-0"]] });
+    remote::until(&mut views[1], |rows| remote::count(rows, "all:inbox") == Some(2)).await;
+    fake.waits_for("the first read", |request| request.method.as_str() == "PUT").await;
+    let alone = settled_count(&fake).await - started;
+    drop((views, one));
+
+    // Three apps, the same at once, on the next two messages.
+    let before = settled_count(&fake).await;
+    let mut apps = Vec::new();
+    for kind in [App::Mail, App::Calendar, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        let views = the_slice_open(&app, 2).await;
+        apps.push((app, views));
+    }
+    let both = vec![ids["m-1"], ids["m-2"]];
+    let answers =
+        futures::future::join_all(apps.iter().map(|(app, _)| app.command(remote::mark_read(both.clone())))).await;
+    let changed: Vec<usize> = answers
+        .into_iter()
+        .map(|answer| match answer.expect("answered").1 {
+            Outcome::Done { changed } => changed.len(),
+            other => panic!("not done: {other:?}"),
+        })
+        .collect();
+    assert_eq!(changed.iter().sum::<usize>(), 2, "the first marks both, the others find them read: {changed:?}");
+    for (_, views) in &mut apps {
+        remote::until(&mut views[1], |rows| remote::count(rows, "all:inbox") == Some(0)).await;
+    }
+    fake.waits_for("the second read", |request| request.method.as_str() == "PUT" && request.body.windows(3).any(|bytes| bytes == b"m-2")).await;
+    let three = settled_count(&fake).await - before;
+    assert_eq!(three, alone, "three apps ask Proton what one window does");
+
+    // Every view opened again in every app.
+    for (app, views) in &mut apps {
+        views.clear();
+        *views = the_slice_open(app, 0).await;
+    }
+    let again = settled_count(&fake).await - before - three;
+    within("three apps as one window", &THREE_APPS_AS_ONE_WINDOW, three, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apps_crash_and_its_reconnect_ask_nothing() {
+    use cera_wire::hello::App;
+    let (fake, _) = remote::kept_inbox(&["m-0"]).await;
+    let process = remote::process(&fake).await;
+    let before = settled_count(&fake).await;
+    for _ in 0..20 {
+        let (app, _) = remote::app(&process, App::Mail).await;
+        let views = the_slice_open(&app, 1).await;
+        // A crash: the connection goes with its views, nothing said first.
+        drop(app);
+        drop(views);
+    }
+    let asked = settled_count(&fake).await - before;
+    within("an app reconnecting", &AN_APP_RECONNECTING, asked, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_reads_the_store_only() {
+    use cera_wire::hello::App;
+    let (fake, ids) = remote::kept_inbox(&["m-0"]).await;
+    fake.proton.mock_put_messages_read(remote::proton_ids(&["m-0"]), vec![]).await;
+    fake.proton.mock_put_messages_unread(remote::proton_ids(&["m-0"]), vec![]).await;
+    let process = remote::process(&fake).await;
+    let mut apps = Vec::new();
+    for kind in [App::Mail, App::Calendar, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        let views = the_slice_open(&app, 1).await;
+        apps.push((app, views));
+    }
+    let before = settled_count(&fake).await;
+
+    // The store written under the feeds: read, then unread again.
+    let served = process.service().served();
+    let account = served[0].open.as_ref().expect("open");
+    for (act, count) in [(Act::Read, 0), (Act::Unread, 1)] {
+        account.act(act, &[ids["m-0"]]).await.expect("in the store").done(WAIT).await.expect("Proton has it");
+        for (_, views) in &mut apps {
+            remote::until(&mut views[1], |rows| remote::count(rows, "all:inbox") == Some(count)).await;
+        }
+    }
+    let first = settled_count(&fake).await - before;
+
+    // The views closed and opened again and again.
+    for _ in 0..30 {
+        for (app, views) in &mut apps {
+            views.clear();
+            *views = the_slice_open(app, 1).await;
+        }
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("the feeds", &THE_FEEDS, first, again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_start_asks_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::Outcome;
+    use cera_wire::views::View;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let before = settled_count(&fake).await;
+    // Three starts in the last minute that never ended cleanly.
+    let now = jiff::Timestamp::now().as_second();
+    for at in [now - 50, now - 30, now - 10] {
+        drop(cera_core::remote::starts::begin(&fake.paths().data, at));
+    }
+
+    let process = remote::process(&fake).await;
+    assert!(process.held() && process.core().is_none(), "held: no core, no session");
+    let (mail, mut heard) = remote::app(&process, App::Mail).await;
+    let page = tokio::time::timeout(WAIT, heard.recv()).await.expect("in time").expect("the page");
+    assert_eq!(
+        page,
+        cera_client::Event::Holding {
+            words: cera_core::remote::starts::HELD_WORDS.to_owned(),
+            offers: vec!["Try Again".to_owned(), "Copy Troubleshooting Information".to_owned()],
+        }
+    );
+    for what in [View::Accounts, View::Places] {
+        let mut view = mail.open(what).await.expect("open");
+        let rows = remote::until(&mut view, |_| true).await;
+        assert!(matches!(&rows, cera_wire::views::Rows::Accounts(rows) if rows.is_empty()) || matches!(&rows, cera_wire::views::Rows::Places(rows) if rows.is_empty()));
+    }
+    let (_, refused) = mail.command(remote::mark_read(vec![1])).await.expect("answered");
+    assert!(matches!(refused, Outcome::Refused { words } if words.contains("holding back")));
+    let asked = settled_count(&fake).await - before;
+    within("a held start", &A_HELD_START, asked, 0);
+    process.quit();
 }

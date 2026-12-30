@@ -1,7 +1,8 @@
 # Cera on the Mac: three apps and one core process
 
 How Cera Mail, Cera Calendar and Cera Contacts are three apps on the Mac, each with its own Dock icon, over one process
-that owns the accounts. The design the Mac app (ROADMAP.md, M3) is built on; nothing of it is built. Written
+that owns the accounts. The design the Mac app (ROADMAP.md, M3) is built on; of it, only the wire's frame and its
+first slice are built, on Linux (section 3; ARCHITECTURE.md, "The wire"). Written
 2026-12-29 for the maintainer's approval before any Mac code, and reviewed the same day against Apple's
 documentation, the developer forums and the family's own measurements (the review's corrections are in the text;
 what it could not settle from a desk is section 11). `docs/design/mac.md` says how each window looks and behaves;
@@ -134,7 +135,9 @@ listens on `core.sock` (0600) in the group's container; each app connects once a
 The socket's two ends are `cera_core::remote` (the service, over the real core) and `shared/cera-client` (the apps'
 library); Swift never touches a message. The core's MCP server already serves a socket this way on the core's runtime
 (`cera_core::mcp::server`), so the listener, the stale socket taken over and the peer's user checked are code that
-exists.
+exists, and the two bind the same way (`mcp::server::bind`). The frame, hello and one slice through them (the
+accounts and their standing, the sidebar's places with their counts, Mark as Read) are built and tested on Linux;
+ARCHITECTURE.md, "The wire", says how.
 
 **The messages are Rust's, not Swift's.** What crosses is defined once, in a new crate `shared/cera-wire` (serde
 types, no dependency on Proton's SDK). Why:
@@ -155,7 +158,10 @@ types, no dependency on Proton's SDK). Why:
 1. **A frame is a JSON head and an optional tail of raw bytes.** The head is serde's JSON (readable in a log when
    debugging, already a dependency); a picture, a body or a file's bytes ride as the tail, never as base64 in the
    head. A binary head only if measured to matter.
-2. **The same build at both ends,** checked at hello, so the wire has no versions to keep compatible, ever.
+2. **The same build at both ends,** checked at hello, so the wire has no versions to keep compatible, ever. Hello
+   alone has a shape fixed for good, since it is the one message two builds read; it carries the wire's own
+   protocol number too, raised with each change to a message, so two builds of one's own (no build number) refuse
+   each other as well.
 3. **A view is a subscription** (ARCHITECTURE.md, "How state reaches the windows"): a snapshot, then changes by
    stable key. **A feed that falls behind is replaced by a fresh snapshot,** never queued without bound: a slow or
    stopped app costs the core one snapshot of memory, not a backlog.
@@ -164,8 +170,8 @@ types, no dependency on Proton's SDK). Why:
    Linux.
 5. **Two windows on the same thing share its view in the core,** whichever apps they are in: two Mail viewers on the
    Inbox are one scroller and one page from Proton, not two.
-6. **A command is data from the core's own tables** (`cera_core::commands` and its siblings): its ID, its account and
-   Proton's IDs, its parameters. The wire has one message for commands, not one per command, so a command added to the
+6. **A command is data from the core's own tables** (`cera_core::commands` and its siblings): its name, its account,
+   the rows' IDs as the views give them (the store's), its parameters. The wire has one message for commands, not one per command, so a command added to the
    core reaches the Mac's Go To, menus and keys with no wire change. Its answer is the core's (done, undo token, or
    refused with its words).
 7. **A command is never sent twice.** After a lost connection the app reads its views again and shows what the store
@@ -198,7 +204,7 @@ one owner (and SQLCipher's stores are opened by one process at a time, as the SD
 
 | Kind | From | What |
 |---|---|---|
-| **Hello** | app | Its kind (Mail, Calendar, Contacts), version, build and the bundle tree it runs from. A different build of the same tree is refused with "Cera was updated; this app restarts" and the app restarts once as the bundle on disk is now; a core of another tree (a second copy of Cera Mail on the Mac) is named with its place, "Another copy of Cera is running from Downloads. Quit Cera there first.", and nothing restarts. An app and a core of different builds never talk |
+| **Hello** | app | Its kind (Mail, Calendar, Contacts), the wire's protocol, version, build and the bundle tree it runs from. A different build of the same tree is refused with "Cera was updated; this app restarts" and the app restarts once as the bundle on disk is now; a core of another tree (a second copy of Cera Mail on the Mac) is named with its place, "Another copy of Cera is running from Downloads. Quit Cera there first.", and nothing restarts. An app and a core of different builds never talk |
 | **Views** | app opens, core feeds | ARCHITECTURE.md's views as subscriptions: a place's rows, a thread, a week, the calendars, a contact list, a card, the sidebar's places and counts, the accounts and their standing, the window's notices (`cera_core::states`), the tray's `Summary`, the settings. A snapshot, then changes by stable key; closing the view, or the connection, drops it |
 | **Reads** | app asks | A message's body (HTML, for the app's `WKWebView` and its scheme handler), an inline picture's bytes, a sender's picture, an attachment opened or dragged out (decrypted into the App Group's `attachments` folder, section 6), a contact's photo |
 | **Commands** | app asks | The core's commands, as rule 6 says: archive, move, label, send, save a draft, save an event, answer an invitation, edit a card, the settings' changes, Undo |
@@ -294,7 +300,8 @@ ended is taken over; one a live core serves is not (the MCP server's rule).
 **A core that keeps stopping holds back:** the core notes each start that did not end cleanly, and after three within
 ten minutes it starts held: it opens no session and asks Proton nothing, and serves one page to the apps, "Cera
 stopped three times in ten minutes and is holding back." with Try Again and Copy Troubleshooting Information. The rule
-is the core's and is tested against the fake Proton (`tests/core/guard.rs`: a held start asks nothing), since each
+is the core's (`cera_core::remote::starts`) and is tested against the fake Proton (`tests/core/guard.rs`: a held
+start asks nothing), since each
 start otherwise costs a refresh and a poll per account, and an app reconnecting must never drive that as a loop
 (AGENTS.md).
 
@@ -552,10 +559,10 @@ loses settings or strands an update, so they are settled before the first beta a
   window and its ten minutes, the selection after a move, a message's flight and its words, the files it keeps
   itself), the Mac would have to write it again in Swift or go without. An inventory of those, each moved into the
   core with its test or named as drawing, comes before the wire is cut around them (ROADMAP.md, M3, 7D).
-- **The core:** gains the service (`cera_core::remote`) and the request-budget tests for it (`tests/core/guard.rs`):
-  three apps opening the same views and the same Go To ask Proton what one window does; an app's crash and its
-  reconnect ask nothing; a client's views read the store only; a held start asks nothing. A guard tripping in these
-  tests is a bug.
+- **The core:** has the service (`cera_core::remote`) and the request-budget tests for it (`tests/core/guard.rs`):
+  three apps opening the same views ask Proton what one window does (and the same Go To, once Go To is on the wire);
+  an app's crash and its reconnect ask nothing; a client's views read the store only; a held start asks nothing. A
+  guard tripping in these tests is a bug.
 - **The core has never been built for the Mac.** Its SQLCipher on CommonCrypto, the SDK's C code and the whole test
   suite on the fake Proton are assumed to work there (ROADMAP.md, M0, item 3). That is the first thing checked, on
   the build Mac, before any bundle (ROADMAP.md, M3, 7A).

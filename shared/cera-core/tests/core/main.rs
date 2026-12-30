@@ -31,6 +31,7 @@ mod mcp;
 mod meet;
 mod pickers;
 mod recipients;
+mod remote;
 mod places;
 mod public_key;
 mod sender;

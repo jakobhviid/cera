@@ -126,6 +126,26 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// A system place's name in Cera's words, as every sidebar says it (DESIGN.md, "The sidebar"): Proton's stored
+    /// names follow its "show moved" setting ("All Drafts", "All Sent"), which in a merged sidebar read as every
+    /// account's. None for a folder, a label or a system place Cera has no name for, which keep Proton's.
+    pub fn title(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Inbox => "Inbox",
+            Self::Snoozed => "Snoozed",
+            Self::Scheduled => "Scheduled",
+            Self::Drafts => "Drafts",
+            Self::Sent => "Sent",
+            Self::Outbox => "Outbox",
+            Self::Starred => "Starred",
+            Self::Archive => "Archive",
+            Self::Spam => "Spam",
+            Self::Trash => "Trash",
+            Self::AllMail => "All Mail",
+            Self::OtherSystem | Self::Folder | Self::Label => return None,
+        })
+    }
+
     fn of(description: &LabelDescription) -> Self {
         match description {
             LabelDescription::Folder => Self::Folder,

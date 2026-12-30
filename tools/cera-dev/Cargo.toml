@@ -11,6 +11,9 @@ publish.workspace = true
 cera-calendar = { workspace = true }
 jiff = { workspace = true }
 cera-core = { workspace = true, features = ["lab"] }
+# `serve` and `wire`: the core process's service and the apps' end of it, driven with no Mac (ARCHITECTURE.md, "The wire").
+cera-wire = { workspace = true }
+cera-client = { workspace = true }
 tokio = { workspace = true }
 # `delete-calendar`, on the lab's accounts alone: Proton's password scope unlocked as the SDK's `PasswordScope` does,
 # and the authenticator's code made from its secret (RFC 6238); every crate here is in the lock already.

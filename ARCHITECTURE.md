@@ -630,8 +630,8 @@ Anything that is not specific to one platform lives in the core, once (PRINCIPLE
 | `cera-calendar` | every platform | lib | Calendar, which the public SDK lacks: listing calendars, events by range, creating and editing, recurrence and time zones, reminders, invitations sent and answered, its own store and event loop, the week's and month's layout ("Calendar") |
 | `cera-contacts` | every platform | lib | Creating and editing contact cards, which the SDK lacks: vCard's signed and encrypted parts ("Contacts") |
 | `cera-bridge` | the Mac | lib | Not built (M3). The bridge the Mac's core process calls through UniFFI: the core opened with the Mac's parts (the Keychain, the folders, notifications) as foreign traits ("The Mac") |
-| `cera-wire` | every platform | lib | Not built (M3). What crosses between the Mac's core process and its three apps, defined once: the views' records, the one command message, Go To, routing; serde's and UniFFI's types at once, with no dependency on the SDK. Served by `cera_core::remote` and tested in the gate on Linux |
-| `cera-client` | the Mac | lib | Not built (M3). The three apps' end of the wire, through UniFFI: views with their changes, reads, commands. It links no SDK and holds no state of its own |
+| `cera-wire` | every platform | lib | What crosses between the Mac's core process and its three apps, defined once ("The wire"): frames, hello, the views' rows and changes, the one command message, routes; serde's types (UniFFI's too once the apps come, M3), with no dependency on the SDK. Served by `cera_core::remote` and tested in the gate on Linux |
+| `cera-client` | the Mac | lib | The three apps' end of the wire ("The wire"): hello, views kept from their snapshot and changes, commands, routes. Plain Rust on the caller's runtime until UniFFI comes with the apps (M3, 8B). It links no SDK and holds no state of its own |
 | `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background, FileTransfer and Global Shortcuts portals |
 | `cera` | Linux (GNOME) | bin | The GTK 4 and libadwaita app over `cera-core` |
 | `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions (`$CERA_DEV_HOME`, or `~/.local/share/cera-dev` and `~/.cache/cera-dev`), never the app's, so the two never rotate one refresh token |
@@ -2677,6 +2677,78 @@ fallback, harmless. Both read from the Shell's source and not yet seen in a buil
   (`context().user()`: paid Mail plan, used and maximum space), so showing them asks Proton nothing, checked by
   `tests/core/guard.rs`; the plan's name is a request of Proton's payments service and is not made. **Flatpak impact:**
   none for any of the three (the file sits in the app's data folder; no request, no permission).
+
+## The wire
+
+What crosses between the Mac's core process and its three apps (docs/design/mac-process-model.md, 3, its rules
+numbered there), built in `shared/cera-wire` (the messages), `cera_core::remote` (the service) and
+`shared/cera-client` (the apps' end), Rust at both ends, so Swift never touches a message. Linux's app does not use
+it; the gate tests it on Linux over a real socket, the real core and the fake Proton (`tests/core/remote.rs`, and the
+budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` drive it with no Mac. It grows one window
+at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
+accounts and their standing, the sidebar's places with their counts, and Mark as Read.
+
+- **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
+  head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; none yet). A head past 16 MB or a tail past
+  64 MB ends the connection unread. Why JSON: readable in a log, already a dependency, and a local socket's round
+  trip is not where the time goes; a binary head only if measured to matter (rule 1).
+- **Hello** (`cera_wire::hello`), the first frame each way, **its shape fixed for good**, since it is the one
+  message two builds read: the app sends its kind (`mail`, `calendar`, `contacts`, or `tool` for `cera-dev`), the
+  wire's `PROTOCOL`, the version and build number (`CERA_VERSION`, `CERA_BUILD`, as `cera_core::product`) and the
+  bundle tree it runs from. The core answers `welcome`, or `refused` with why and its words: another tree is named by
+  its place ("Another copy of Cera is running from Downloads. Quit Cera there first.", nothing restarts), another
+  build or protocol "Cera was updated; this app restarts." (rule 2). `PROTOCOL` rises with every change to a message
+  after hello, so two builds of one's own, which carry no build number, refuse each other too. A first frame that is
+  not a hello is closed unanswered.
+- **A view is a subscription** (`ToCore::Open`, `Close`; rule 3): a `snapshot` of its rows, then `changes` by
+  stable key (`removed` keys, rows `set` whole, the `order` of keys where a row came, went or moved; `views::changes`
+  and `views::apply`, the one diff both ends use). Every app that opens a view shares one reading of it in the core
+  (`remote::views`, rule 5): the accounts' standing is read from what the core knows, looked at every two seconds
+  since a notice has no ring of its own; the places are read from the store when an account comes or goes and when
+  its store rings (`OpenAccount::watch_places`), a burst read once after 50 ms. Nothing in a view asks Proton
+  (rule 4).
+- **Falling behind costs one snapshot:** each connection's frames go out through one queue of 16 (`remote::QUEUE`).
+  A view whose change finds the queue full lets its changes go and, once there is room, sends its rows as they are
+  then, whole: an app that stops reading costs the core one snapshot of memory, never a backlog
+  (`an_app_that_falls_behind_gets_the_snapshot_again_never_a_backlog`).
+- **The slice's views** (`cera_wire::views`): `accounts`, each row the account's key (Proton's user ID), its label
+  (`account_names`), address, tint and standing, `open` with the account's notice worded for the app's window
+  (`states::Notice`, with its kind, problem, offer, rank and whether it holds; a time in it in the platform's clock,
+  given to the service) or `signed-out` with "Jane Doe Must Sign In Again…" (it stays listed, `Service::signed_out`);
+  `places`, the sidebar's rows in their order (DESIGN.md, "The sidebar"): the places merged across accounts in Cera's
+  words by kind (`places::Kind::title`), with one row per account under each where there are two or more, then each
+  account's section (its label, its folders' unread for when it is closed), its folders nested by `parent`, each in
+  its colour where Proton's folder colours show (`Places::folder_colour`), and its labels with their dots. Each row
+  carries its account and the place's ID for the commands and views that name it.
+- **A command** (`ToCore::Command`; rule 6) is one message for every command: its name in the core's tables, its
+  account, the rows' IDs as the views give them (the store's), whether they are conversations, and the place they are
+  shown in. The answer is `done` with the rows it changed, or `refused` in the core's words; a later `failed` says
+  Proton did not take a change (the store put back). Commands reach the store one at a time (`Inner::commands`), so
+  three apps marking the same messages find them read after the first. A command the core has but the wire does not
+  serve yet is refused ("Archive is not served to the apps yet."), one it lacks too. **Mark as Read** (`mark-read`)
+  marks only what the store has unread at that moment, all in one request (`read_as_opened`), or a conversation's
+  messages in its place (`triage::act`, as GNOME's windows), its words `triage`'s. A command is never sent twice: `cera-client` answers one whose connection
+  ended `Lost`, and the app reads its views again (rule 7).
+- **Routes** (`ToCore::Route`, `FromCore::Routed`): a link to an app's window, carried to every connection of that
+  app or kept, sixteen at most, until its hello. The slice has one, `present` (bring the window forward); the rest of
+  mac-process-model.md's list comes with the windows that take them.
+- **The service** (`remote::Service`) binds as the AI agents' server does (`mcp::server::bind`): the folder 0700
+  where it is the caller's own, the socket 0600, another user's process closed unanswered, a stale socket taken over
+  and a live one refused. The Mac's check of the peer's code comes with the core process (M3, 8A). **The core
+  process** (`remote::Process::start`) notes the start, opens the core and every kept account (an account Proton
+  signed out stays listed, signed out), and only then binds, so an app says "Starting Cera…" until it can connect;
+  `Process::quit` notes a clean end. **A start held** (`remote::starts`, `starts.json` in the data folder): three
+  starts within ten minutes that did not end cleanly hold the next, which opens no core and no session, asks Proton
+  nothing, and sends each app the one page ("Cera stopped three times in ten minutes and is holding back.", Try Again
+  and Copy Troubleshooting Information), every command refused; Try Again forgives the ends (`Start::forgive`). The
+  socket's path is the caller's (the App Group's container on the Mac); no platform code is in `shared/`.
+- **Request budgets** (`tests/core/guard.rs`): the core process's start with a kept account asks what any start
+  asks (7: the SDK's session, its feature flags, each event loop's first poll); three apps opening the slice's views
+  and marking the same messages read at once ask what one window does (1, the mark), and every view opened again
+  nothing; an app that crashes and connects again, twenty times, nothing; three apps' feeds while the store changes,
+  only the changes' own requests, and their views opened and closed thirty times, nothing; a held start, nothing.
+
+Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpak changes).
 
 ## The Mac
 

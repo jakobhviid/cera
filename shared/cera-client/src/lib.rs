@@ -1,0 +1,245 @@
+//! The apps' end of Cera's wire (ARCHITECTURE.md, "The wire"; docs/design/mac-process-model.md, 3): connects to the
+//! core process's socket, says hello, and keeps each view it opens as the core sends it, a snapshot and then its
+//! changes applied. It holds no state of its own and decides nothing: every row and every word is the core's.
+//!
+//! Plain Rust on the caller's tokio runtime for now; UniFFI and its listeners come with the apps (ROADMAP.md, M3,
+//! 8B). A command is never sent twice: one whose connection ends unanswered is [`Lost`], and the app reads its views
+//! again rather than replay it (rule 7).
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cera_wire::frame::{self, Frame, FrameError};
+use cera_wire::hello::{self, App, Hello, Refusal};
+use cera_wire::messages::{Ask, Command, FromCore, Outcome, Route, ToCore, ViewId};
+use cera_wire::views::{Rows, View};
+use tokio::net::UnixStream;
+use tokio::net::unix::OwnedWriteHalf;
+use tokio::sync::{mpsc, oneshot, watch};
+
+/// Why a connection was not made.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error("Cera's core process could not be reached: {0}")]
+    Unreachable(std::io::Error),
+    /// The core is another build or another tree, and said so in `words`.
+    #[error("{words}")]
+    Refused { why: Refusal, words: String },
+    #[error("Cera's core process did not answer as it should: {0}")]
+    Wire(#[from] FrameError),
+}
+
+/// The connection ended before the core answered: whether the command was done is for the views to show, never for
+/// the command to be sent again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the connection to Cera's core process ended before it answered")]
+pub struct Lost;
+
+/// What the core says outside a view or an answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A link routed to this app.
+    Routed(Route),
+    /// Proton did not take the change of the command `ask`.
+    Failed { ask: Ask, words: String },
+    /// The core started held: the one page to show.
+    Holding { words: String, offers: Vec<String> },
+    /// The connection ended: the app says "Reconnecting…" and connects again.
+    Ended,
+}
+
+struct State {
+    views: HashMap<ViewId, watch::Sender<Option<Rows>>>,
+    asks: HashMap<Ask, oneshot::Sender<Outcome>>,
+    ended: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    writer: tokio::sync::Mutex<OwnedWriteHalf>,
+    next: AtomicU64,
+}
+
+impl Shared {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn send(&self, message: &ToCore) -> Result<(), Lost> {
+        let frame = Frame::of(message).map_err(|_| Lost)?;
+        let mut writer = self.writer.lock().await;
+        frame::write(&mut *writer, &frame).await.map_err(|_| Lost)
+    }
+}
+
+/// A connection to the core process. Dropped, it closes, and the core drops its views.
+pub struct Client {
+    shared: Arc<Shared>,
+    reader: tokio::task::AbortHandle,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
+}
+
+impl Client {
+    /// Connects to the core at `path` as `app` running from `tree`, and says hello. With it, what the core says
+    /// besides views and answers.
+    pub async fn connect(path: &Path, app: App, tree: Option<String>) -> Result<(Self, mpsc::UnboundedReceiver<Event>), ConnectError> {
+        let stream = UnixStream::connect(path).await.map_err(ConnectError::Unreachable)?;
+        let (mut reading, mut writing) = stream.into_split();
+        frame::write(&mut writing, &Frame::of(&Hello::this(app, tree))?).await?;
+        match frame::read(&mut reading).await?.message::<hello::Answer>()? {
+            hello::Answer::Welcome { .. } => {}
+            hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
+        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), ended: false }),
+            writer: tokio::sync::Mutex::new(writing),
+            next: AtomicU64::new(1),
+        });
+        let (events, heard) = mpsc::unbounded_channel();
+        let reader = tokio::spawn(read(reading, Arc::clone(&shared), events)).abort_handle();
+        Ok((Self { shared, reader }, heard))
+    }
+
+    /// Opens `what`: its rows come as the core sends them.
+    pub async fn open(&self, what: View) -> Result<Subscription, Lost> {
+        let view = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (rows, receiver) = watch::channel(None);
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            // Kept before the core is asked, so its snapshot cannot come first.
+            state.views.insert(view, rows);
+        }
+        self.shared.send(&ToCore::Open { view, what }).await?;
+        Ok(Subscription { view, rows: receiver, shared: Arc::clone(&self.shared) })
+    }
+
+    /// Does `command`, and waits for the core's answer.
+    pub async fn command(&self, command: Command) -> Result<(Ask, Outcome), Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.asks.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Command { ask, command }).await?;
+        Ok((ask, answered.await.map_err(|_| Lost)?))
+    }
+
+    /// Carries `route` to the app `to`.
+    pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Route { to, route }).await
+    }
+}
+
+/// An open view, its rows as the core last said them. Dropped, the view closes.
+pub struct Subscription {
+    view: ViewId,
+    rows: watch::Receiver<Option<Rows>>,
+    shared: Arc<Shared>,
+}
+
+impl Subscription {
+    /// The rows now; none before the first snapshot.
+    pub fn rows(&self) -> Option<Rows> {
+        self.rows.borrow().clone()
+    }
+
+    /// Waits for the rows to change (the first snapshot included), and gives them.
+    pub async fn changed(&mut self) -> Result<Rows, Lost> {
+        loop {
+            self.rows.changed().await.map_err(|_| Lost)?;
+            if let Some(rows) = self.rows.borrow_and_update().clone() {
+                return Ok(rows);
+            }
+        }
+    }
+
+    /// Waits until the rows hold for `test`, and gives them.
+    pub async fn until(&mut self, test: impl Fn(&Rows) -> bool) -> Result<Rows, Lost> {
+        if let Some(rows) = self.rows.borrow_and_update().clone()
+            && test(&rows)
+        {
+            return Ok(rows);
+        }
+        loop {
+            let rows = self.changed().await?;
+            if test(&rows) {
+                return Ok(rows);
+            }
+        }
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let removed = self.shared.state().views.remove(&self.view).is_some();
+        if removed && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (shared, view) = (Arc::clone(&self.shared), self.view);
+            runtime.spawn(async move {
+                let _ = shared.send(&ToCore::Close { view }).await;
+            });
+        }
+    }
+}
+
+/// Reads what the core sends until the connection ends, keeping each view and answering each ask.
+async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>, events: mpsc::UnboundedSender<Event>) {
+    loop {
+        let message = match frame::read(&mut reading).await.and_then(|frame| frame.message::<FromCore>()) {
+            Ok(message) => message,
+            Err(error) => {
+                if !matches!(error, FrameError::Ended) {
+                    tracing::warn!(%error, "the core process's connection failed");
+                }
+                break;
+            }
+        };
+        match message {
+            FromCore::Snapshot { view, rows } => {
+                if let Some(sender) = shared.state().views.get(&view) {
+                    sender.send_replace(Some(rows));
+                }
+            }
+            FromCore::Changes { view, changes } => {
+                if let Some(sender) = shared.state().views.get(&view) {
+                    sender.send_if_modified(|rows| rows.as_mut().is_some_and(|rows| rows.apply(changes)));
+                }
+            }
+            FromCore::Answer { ask, outcome } => {
+                if let Some(answer) = shared.state().asks.remove(&ask) {
+                    let _ = answer.send(outcome);
+                }
+            }
+            FromCore::Failed { ask, words } => {
+                let _ = events.send(Event::Failed { ask, words });
+            }
+            FromCore::Routed { route } => {
+                let _ = events.send(Event::Routed(route));
+            }
+            FromCore::Holding { words, offers } => {
+                let _ = events.send(Event::Holding { words, offers });
+            }
+        }
+    }
+    // Every view ends and every ask is lost; nothing is sent again.
+    {
+        let mut state = shared.state();
+        state.ended = true;
+        state.views.clear();
+        state.asks.clear();
+    }
+    let _ = events.send(Event::Ended);
+}

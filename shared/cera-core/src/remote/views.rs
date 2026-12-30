@@ -1,0 +1,489 @@
+//! The views the apps open, each read from the store once for every app that has it open (rule 5), and fed to each
+//! subscription as a snapshot, then its changes, and a snapshot again where the app fell behind (rule 3). Nothing
+//! here asks Proton: the accounts' standing is what the core already knows (`OpenAccount::notice`), the places are
+//! the store's, read again when the store rings (rule 4).
+
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
+
+use cera_wire::frame::Frame;
+use cera_wire::hello::App;
+use cera_wire::messages::{FromCore, ViewId};
+use cera_wire::views::{AccountRow, Changes, Keyed, NoticeRow, PlaceRow, Rows, Standing, ViewChanges, changes};
+use tokio::sync::{mpsc, watch};
+
+use super::{Clock, Served};
+use crate::places::{Kind, Place, Places};
+use crate::states::{Notice, Window};
+
+/// How often the accounts' standing is looked at, asking Proton nothing: a notice has no ring of its own.
+pub(super) const STANDING_LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// A view read once for every subscription to it: while one is open, its task keeps `current`.
+pub(super) struct Shared<D> {
+    current: watch::Receiver<D>,
+    task: tokio::task::AbortHandle,
+}
+
+impl<D> Drop for Shared<D> {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The views open, by kind; each goes with its last subscription.
+#[derive(Default)]
+pub(super) struct Views {
+    accounts: Mutex<Weak<Shared<Vec<AccountState>>>>,
+    places: Mutex<Weak<Shared<Vec<AccountPlaces>>>>,
+}
+
+fn shared<D: Send + Sync + 'static>(
+    kept: &Mutex<Weak<Shared<D>>>,
+    first: D,
+    run: impl FnOnce(watch::Sender<D>) -> tokio::task::JoinHandle<()>,
+) -> Arc<Shared<D>> {
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(open) = kept.upgrade() {
+        return open;
+    }
+    let (sender, current) = watch::channel(first);
+    let task = run(sender).abort_handle();
+    let open = Arc::new(Shared { current, task });
+    *kept = Arc::downgrade(&open);
+    open
+}
+
+impl Views {
+    pub(super) fn accounts(&self, accounts: &watch::Sender<Arc<Vec<Served>>>) -> Arc<Shared<Vec<AccountState>>> {
+        let accounts = accounts.subscribe();
+        let first = standing(&accounts.borrow());
+        shared(&self.accounts, first, move |sender| tokio::spawn(keep_accounts(accounts, sender)))
+    }
+
+    pub(super) fn places(&self, accounts: &watch::Sender<Arc<Vec<Served>>>) -> Arc<Shared<Vec<AccountPlaces>>> {
+        let accounts = accounts.subscribe();
+        // Nothing until the store is read: a subscription waits for the first reading rather than send an empty one.
+        shared(&self.places, Vec::new(), move |sender| tokio::spawn(keep_places(accounts, sender)))
+    }
+}
+
+/// An account as the accounts view holds it, before it is worded for an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AccountState {
+    key: String,
+    label: String,
+    address: Option<String>,
+    tint: Option<&'static str>,
+    /// None while signed out.
+    open: Option<Option<Notice>>,
+}
+
+fn standing(served: &[Served]) -> Vec<AccountState> {
+    served
+        .iter()
+        .map(|served| AccountState {
+            key: served.account.user_id.clone(),
+            label: served.label.clone(),
+            address: served.account.address.clone(),
+            tint: served.tint.map(crate::account_names::Tint::hex),
+            open: served.open.as_ref().map(|open| open.notice()),
+        })
+        .collect()
+}
+
+async fn keep_accounts(mut accounts: watch::Receiver<Arc<Vec<Served>>>, sender: watch::Sender<Vec<AccountState>>) {
+    let mut look = tokio::time::interval(STANDING_LOOK_EVERY);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            changed = accounts.changed() => if changed.is_err() { return },
+            _ = look.tick() => {}
+        }
+        let now = standing(&accounts.borrow_and_update());
+        sender.send_if_modified(|kept| {
+            let moved = *kept != now;
+            if moved {
+                *kept = now;
+            }
+            moved
+        });
+    }
+}
+
+/// The window an app's words are for.
+fn window_of(app: App) -> Window {
+    match app {
+        App::Calendar => Window::Calendar,
+        App::Contacts => Window::Contacts,
+        App::Mail | App::Tool => Window::Mail,
+    }
+}
+
+fn notice_kind(notice: Notice) -> &'static str {
+    match notice {
+        Notice::Offline => "offline",
+        Notice::Stopped => "stopped",
+        Notice::ProtonWaiting { .. } => "proton-waiting",
+        Notice::Unavailable => "unavailable",
+        Notice::VersionRefused => "version-refused",
+        Notice::AutoReply => "auto-reply",
+    }
+}
+
+/// The accounts' rows, worded for `app`.
+pub(super) fn account_rows(accounts: &[AccountState], app: App, clock: &Clock) -> Vec<AccountRow> {
+    let time = |unix: i64| {
+        let at = jiff::Timestamp::from_second(unix).unwrap_or_default().to_zoned(jiff::tz::TimeZone::system());
+        clock(&at)
+    };
+    accounts
+        .iter()
+        .map(|account| AccountRow {
+            key: account.key.clone(),
+            label: account.label.clone(),
+            address: account.address.clone(),
+            tint: account.tint.map(str::to_owned),
+            standing: match account.open {
+                Some(notice) => Standing::Open {
+                    notice: notice.map(|notice| NoticeRow {
+                        kind: notice_kind(notice).to_owned(),
+                        words: notice.words(window_of(app), &time),
+                        problem: notice.problem().map(str::to_owned),
+                        offer: notice.offer().map(|offer| offer.label().to_owned()),
+                        holds: notice.holds(),
+                        rank: notice.rank(),
+                    }),
+                },
+                None => Standing::SignedOut { words: crate::tray::sign_in_words(&account.label) },
+            },
+        })
+        .collect()
+}
+
+/// An account's places as the places view holds them; none where they could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AccountPlaces {
+    key: String,
+    label: String,
+    places: Option<Places>,
+}
+
+/// Keeps the places current from the store: read when an account comes or goes and when an account's store rings.
+async fn keep_places(mut accounts: watch::Receiver<Arc<Vec<Served>>>, sender: watch::Sender<Vec<AccountPlaces>>) {
+    // Changes in a burst (fifty messages marked read) are read once, a moment after (DESIGN.md, "The sidebar").
+    const SETTLE: Duration = Duration::from_millis(50);
+    loop {
+        let served = Arc::clone(&accounts.borrow_and_update());
+        let mut rings = Vec::new();
+        for open in served.iter().filter_map(|served| served.open.as_ref()) {
+            match open.watch_places().await {
+                Ok(watch) => rings.push(watch),
+                Err(error) => tracing::warn!(%error, "an account's places cannot be watched"),
+            }
+        }
+        loop {
+            let mut now = Vec::new();
+            for served in served.iter() {
+                let places = match &served.open {
+                    Some(open) => match open.places().await {
+                        Ok(places) => Some(places),
+                        Err(error) => {
+                            tracing::warn!(%error, "an account's places could not be read from the store");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                now.push(AccountPlaces { key: served.account.user_id.clone(), label: served.label.clone(), places });
+            }
+            sender.send_if_modified(|kept| {
+                let moved = *kept != now;
+                if moved {
+                    *kept = now;
+                }
+                moved
+            });
+            let rung = async {
+                if rings.is_empty() {
+                    std::future::pending::<()>().await;
+                }
+                futures::future::select_all(rings.iter_mut().map(|ring| Box::pin(ring.next()))).await;
+            };
+            tokio::select! {
+                changed = accounts.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    break;
+                }
+                () = rung => tokio::time::sleep(SETTLE).await,
+            }
+        }
+    }
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Inbox => "inbox",
+        Kind::Drafts => "drafts",
+        Kind::Scheduled => "scheduled",
+        Kind::Outbox => "outbox",
+        Kind::Snoozed => "snoozed",
+        Kind::Sent => "sent",
+        Kind::Starred => "starred",
+        Kind::Spam => "spam",
+        Kind::Archive => "archive",
+        Kind::Trash => "trash",
+        Kind::AllMail => "all-mail",
+        Kind::OtherSystem => "other",
+        Kind::Folder => "folder",
+        Kind::Label => "label",
+    }
+}
+
+/// The sidebar's rows (DESIGN.md, "The sidebar"): the places merged across accounts, each with one row per account
+/// under it where there are two or more; then each account's section with its folders, nested, and its labels.
+pub(super) fn place_rows(accounts: &[AccountPlaces]) -> Vec<PlaceRow> {
+    let with: Vec<(&AccountPlaces, &Places)> = accounts.iter().filter_map(|account| Some((account, account.places.as_ref()?))).collect();
+    let merged = crate::places::merged(&with.iter().map(|(_, places)| *places).collect::<Vec<_>>());
+    let mut rows = Vec::new();
+    for place in merged {
+        let kind = kind_name(place.kind);
+        let key = format!("all:{kind}");
+        let name = place.kind.title().map_or_else(|| place.name.clone(), str::to_owned);
+        let alone = match (with.len(), place.each.first()) {
+            (1, Some(each)) => Some((with[each.account].0.key.clone(), each.id)),
+            _ => None,
+        };
+        rows.push(PlaceRow {
+            key: key.clone(),
+            parent: None,
+            kind: kind.to_owned(),
+            name,
+            count: place.count,
+            account: alone.as_ref().map(|(account, _)| account.clone()),
+            id: alone.map(|(_, id)| id),
+            colour: None,
+        });
+        if with.len() >= 2 {
+            for each in &place.each {
+                let account = with[each.account].0;
+                rows.push(PlaceRow {
+                    key: format!("{key}:{}", account.key),
+                    parent: Some(key.clone()),
+                    kind: kind.to_owned(),
+                    name: account.label.clone(),
+                    count: each.count,
+                    account: Some(account.key.clone()),
+                    id: Some(each.id),
+                    colour: None,
+                });
+            }
+        }
+    }
+    for (account, places) in with {
+        let section = format!("account:{}", account.key);
+        rows.push(PlaceRow {
+            key: section.clone(),
+            parent: None,
+            kind: "account".to_owned(),
+            name: account.label.clone(),
+            // What a closed section shows: its folders' unread.
+            count: places.folders.iter().map(unread_within).sum(),
+            account: Some(account.key.clone()),
+            id: None,
+            colour: None,
+        });
+        fn folders(rows: &mut Vec<PlaceRow>, account: &str, places: &Places, list: &[Place], root: Option<&Place>, parent: &str) {
+            for folder in list {
+                let key = format!("place:{account}:{}", folder.id);
+                rows.push(PlaceRow {
+                    key: key.clone(),
+                    parent: Some(parent.to_owned()),
+                    kind: kind_name(folder.kind).to_owned(),
+                    name: folder.name.clone(),
+                    count: folder.count,
+                    account: Some(account.to_owned()),
+                    id: Some(folder.id),
+                    colour: places.folder_colour(folder, root.unwrap_or(folder)).map(str::to_owned),
+                });
+                folders(rows, account, places, &folder.children, Some(root.unwrap_or(folder)), &key);
+            }
+        }
+        folders(&mut rows, &account.key, places, &places.folders, None, &section);
+        for label in &places.labels {
+            rows.push(PlaceRow {
+                key: format!("place:{}:{}", account.key, label.id),
+                parent: Some(section.clone()),
+                kind: kind_name(label.kind).to_owned(),
+                name: label.name.clone(),
+                count: label.count,
+                account: Some(account.key.clone()),
+                id: Some(label.id),
+                colour: label.color.clone(),
+            });
+        }
+    }
+    rows
+}
+
+/// A folder's unread mail with its subfolders': a message is in one folder, so they add up.
+fn unread_within(folder: &Place) -> u64 {
+    folder.count + folder.children.iter().map(unread_within).sum::<u64>()
+}
+
+/// Feeds one subscription: the snapshot once `current` has something, then each change by key. Where the app is
+/// behind (`out` full), the changes are let go and the snapshot is sent again once it has room, made from the rows
+/// then, so a slow or stopped app costs one snapshot, never a backlog (rule 3).
+pub(super) async fn feed<D, R>(
+    view: ViewId,
+    mut current: watch::Receiver<D>,
+    rows: impl Fn(&D) -> Option<Vec<R>>,
+    whole: fn(Vec<R>) -> Rows,
+    changed: fn(Changes<R>) -> ViewChanges,
+    out: mpsc::Sender<Frame>,
+) where
+    R: Keyed + PartialEq + Clone,
+{
+    let mut sent: Option<Vec<R>> = None;
+    loop {
+        let now = rows(&current.borrow_and_update());
+        if let Some(now) = now {
+            let frame = match &sent {
+                None => Some(FromCore::Snapshot { view, rows: whole(now.clone()) }),
+                Some(before) => changes(before, &now).map(|found| FromCore::Changes { view, changes: changed(found) }),
+            };
+            if let Some(message) = frame {
+                let Ok(frame) = Frame::of(&message) else { return };
+                match out.try_reserve() {
+                    Ok(permit) => {
+                        permit.send(frame);
+                        sent = Some(now);
+                    }
+                    Err(mpsc::error::TrySendError::Full(())) => {
+                        // Behind: wait for room, and send the rows as they are by then, whole.
+                        let Ok(permit) = out.reserve().await else { return };
+                        let Some(latest) = rows(&current.borrow_and_update()) else { continue };
+                        let Ok(frame) = Frame::of(&FromCore::Snapshot { view, rows: whole(latest.clone()) }) else { return };
+                        permit.send(frame);
+                        sent = Some(latest);
+                    }
+                    Err(mpsc::error::TrySendError::Closed(())) => return,
+                }
+            }
+        }
+        if current.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Feeds the view `what` to one subscription of `app`.
+pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera_wire::views::View, app: App, out: mpsc::Sender<Frame>) {
+    match what {
+        cera_wire::views::View::Accounts => {
+            let open = inner.views.accounts(&inner.accounts);
+            let clock = Arc::clone(&inner.serving.clock);
+            let current = open.current.clone();
+            feed(view, current, move |accounts| Some(account_rows(accounts, app, &clock)), Rows::Accounts, ViewChanges::Accounts, out).await;
+            drop(open);
+        }
+        cera_wire::views::View::Places => {
+            let open = inner.views.places(&inner.accounts);
+            let current = open.current.clone();
+            // Before the store is first read there is nothing to send, unless no account is served at all.
+            let served = inner.accounts.subscribe();
+            feed(
+                view,
+                current,
+                move |accounts| (!accounts.is_empty() || served.borrow().is_empty()).then(|| place_rows(accounts)),
+                Rows::Places,
+                ViewChanges::Places,
+                out,
+            )
+            .await;
+            drop(open);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counts(count: &u32) -> Option<Vec<PlaceRow>> {
+        Some(vec![PlaceRow {
+            key: "all:inbox".into(),
+            parent: None,
+            kind: "inbox".into(),
+            name: "Inbox".into(),
+            count: u64::from(*count),
+            account: None,
+            id: None,
+            colour: None,
+        }])
+    }
+
+    fn count_of(frame: &Frame) -> (bool, u64) {
+        match frame.message::<FromCore>().expect("a message") {
+            FromCore::Snapshot { rows: Rows::Places(rows), .. } => (true, rows[0].count),
+            FromCore::Changes { changes: ViewChanges::Places(changes), .. } => (false, changes.set[0].count),
+            other => panic!("not the places: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_app_that_falls_behind_gets_the_snapshot_again_never_a_backlog() {
+        let (sender, current) = watch::channel(1u32);
+        let (out, mut read) = mpsc::channel(1);
+        let task = tokio::spawn(feed(7, current, counts, Rows::Places, ViewChanges::Places, out));
+        // The snapshot fills the app's one place; the changes after it find no room.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        for count in 2..=40 {
+            sender.send_replace(count);
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(count_of(&read.recv().await.expect("a frame")), (true, 1), "the first snapshot");
+        assert_eq!(count_of(&read.recv().await.expect("a frame")), (true, 40), "then the rows as they are now, whole");
+        // Caught up, changes again.
+        sender.send_replace(41);
+        assert_eq!(count_of(&read.recv().await.expect("a frame")), (false, 41));
+        assert!(read.try_recv().is_err(), "nothing queued behind");
+        task.abort();
+    }
+
+    fn place(id: u64, kind: Kind, name: &str, count: u64, children: Vec<Place>) -> Place {
+        Place { id, name: name.into(), kind, color: Some("#aa0000".into()), count, children }
+    }
+
+    fn account(key: &str, label: &str, inbox: u64) -> AccountPlaces {
+        let places = Places {
+            system: vec![place(1, Kind::Inbox, "Inbox", inbox, vec![]), place(2, Kind::Sent, "All Sent", 0, vec![])],
+            folders: vec![place(10, Kind::Folder, "Work", 1, vec![place(11, Kind::Folder, "Clients", 2, vec![])])],
+            labels: vec![place(20, Kind::Label, "Later", 0, vec![])],
+            ..Places::default()
+        };
+        AccountPlaces { key: key.into(), label: label.into(), places: Some(places) }
+    }
+
+    #[test]
+    fn one_account_has_no_rows_under_its_places_and_two_have_one_each() {
+        let one = place_rows(&[account("u1", "jane@example.com", 3)]);
+        let keys: Vec<&str> = one.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["all:inbox", "all:sent", "account:u1", "place:u1:10", "place:u1:11", "place:u1:20"]);
+        assert_eq!((one[0].account.as_deref(), one[0].id, one[0].count), (Some("u1"), Some(1), 3));
+        assert_eq!(one[1].name, "Sent", "Cera's words, not Proton's stored All Sent");
+        assert_eq!((one[2].kind.as_str(), one[2].count), ("account", 3), "a closed section's folders' unread");
+        assert_eq!(one[4].parent.as_deref(), Some("place:u1:10"));
+        assert_eq!(one[3].colour, None, "folder colours off: none drawn");
+        assert_eq!(one[5].colour.as_deref(), Some("#aa0000"), "a label's dot");
+
+        let two = place_rows(&[account("u1", "Work", 3), account("u2", "Private", 4)]);
+        let inbox: Vec<(&str, &str, u64)> =
+            two.iter().filter(|row| row.kind == "inbox").map(|row| (row.key.as_str(), row.name.as_str(), row.count)).collect();
+        assert_eq!(inbox, [("all:inbox", "Inbox", 7), ("all:inbox:u1", "Work", 3), ("all:inbox:u2", "Private", 4)]);
+        assert_eq!((two[0].account.clone(), two[0].id), (None, None), "merged over two: no one account's place");
+    }
+}

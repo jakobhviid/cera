@@ -194,6 +194,12 @@ impl FakeProton {
         }
     }
 
+    /// Holds a core opened outside [`Self::sign_in`] (the core process's, `cera_core::remote`) to the same rule: a
+    /// test whose requests trip its guard fails.
+    pub fn watch_guard(&self, guard: &Arc<cera_core::guard::Guard>) {
+        self.guards.lock().expect("the guards").push(Arc::clone(guard));
+    }
+
     /// Says this test trips the request guard on purpose.
     pub fn expect_stops(&self) {
         self.stops_expected.store(true, std::sync::atomic::Ordering::SeqCst);

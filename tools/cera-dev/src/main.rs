@@ -6,6 +6,7 @@
 
 mod keyring;
 mod lab;
+mod wire;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -227,6 +228,13 @@ usage:
                                 then every <then> for <for>; the log shows each poll with
                                 CERA_LOG=info,mail_muon::client::middleware::logging=debug
 
+  cera-dev serve <socket>       start the core process as the Mac's apps reach it (every kept account opened) and
+                                serve its wire at <socket> until Enter or the end of input
+  cera-dev wire <socket> [mark-read <account> <id>...]
+                                connect to a core process's wire as a tool and print the accounts and the sidebar's
+                                places as an app gets them; with mark-read, mark messages read through it and print
+                                the answer and the places after
+
 <account> is an account's address, name or Proton user ID. --requests before a command prints, when it ends, the
 requests it sent to Proton for each account, by kind (the request guard's counts; ARCHITECTURE.md, \"The request
 guard\").";
@@ -275,6 +283,14 @@ fn command(args: &[&str]) -> ExitCode {
             Err(error) => fail(error),
         },
         ["sign-in"] => run(sign_in()),
+        ["serve", socket] => run(wire::serve(socket)),
+        ["wire", socket] => run(wire::show(socket, None)),
+        ["wire", socket, "mark-read", account, ref ids @ ..] if !ids.is_empty() => {
+            match ids.iter().map(|id| id.parse()).collect::<Result<Vec<u64>, _>>() {
+                Ok(ids) => run(wire::show(socket, Some((account, ids)))),
+                Err(_) => fail("mark-read <account> <id>...: message IDs"),
+            }
+        }
         ["accounts"] => run(accounts()),
         ["sign-out", account] => run(sign_out(account)),
         ["inbox", account] => run(inbox(account)),

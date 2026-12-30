@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 cera-calendar = { workspace = true }
+# The wire the Mac's apps reach the core process by (`remote`).
+cera-wire = { workspace = true }
 jiff = { workspace = true }
 mail-calendar-api-v1 = { workspace = true }
 mail-calendar-common = { workspace = true }
@@ -93,6 +95,8 @@ libsqlite3-sys = { workspace = true, features = ["bundled-sqlcipher-vendored-ope
 lab = []
 
 [dev-dependencies]
+# The apps' end of the wire, for `tests/core/remote.rs`.
+cera-client = { workspace = true }
 uuid = { workspace = true }
 mail-core-common = { workspace = true, features = ["test-utils"] }
 mail-common = { workspace = true, features = ["test-utils"] }

@@ -48,26 +48,7 @@ impl Server {
     /// folder is the app's own already). Refused where another Cera serves there; a socket left by one that ended is
     /// taken over.
     pub fn start(path: &Path, own_folder: bool, host: Arc<dyn Host>, gate: Arc<Mutex<Gate>>, runtime: &tokio::runtime::Handle) -> io::Result<Self> {
-        use std::os::unix::fs::PermissionsExt as _;
-        let folder = path.parent().ok_or_else(|| io::Error::other("the socket has no folder"))?;
-        std::fs::create_dir_all(folder)?;
-        if own_folder {
-            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-        }
-        if path.exists() {
-            if std::os::unix::net::UnixStream::connect(path).is_ok() {
-                return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("another Cera serves {}", path.display())));
-            }
-            std::fs::remove_file(path)?;
-        }
-        let listener = std::os::unix::net::UnixListener::bind(path)?;
-        // The user's alone, as its folder is: bound with the umask's mode.
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
-        let listener = {
-            let _inside = runtime.enter();
-            tokio::net::UnixListener::from_std(listener)?
-        };
+        let listener = bind(path, own_folder, runtime)?;
         let connected = Arc::new(AtomicUsize::new(0));
         let counting = Arc::clone(&connected);
         let task = runtime.spawn(async move {
@@ -119,8 +100,32 @@ impl Drop for Server {
     }
 }
 
+/// Listens at `path` on `runtime`, the user's alone: its folder made (0700 where `own_folder`), the socket 0600. Refused
+/// where another Cera serves there; a socket left by one that ended is taken over. The AI agents' server and the
+/// apps' (`crate::remote`) both bind so.
+pub(crate) fn bind(path: &Path, own_folder: bool, runtime: &tokio::runtime::Handle) -> io::Result<tokio::net::UnixListener> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = path.parent().ok_or_else(|| io::Error::other("the socket has no folder"))?;
+    std::fs::create_dir_all(folder)?;
+    if own_folder {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+    }
+    if path.exists() {
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("another Cera serves {}", path.display())));
+        }
+        std::fs::remove_file(path)?;
+    }
+    let listener = std::os::unix::net::UnixListener::bind(path)?;
+    // The user's alone, as its folder is: bound with the umask's mode.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let _inside = runtime.enter();
+    tokio::net::UnixListener::from_std(listener)
+}
+
 /// Whether the process at the other end is this user's.
-fn same_user(stream: &UnixStream) -> bool {
+pub(crate) fn same_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions and cannot fail.
     let own = unsafe { libc::getuid() };
     stream.peer_cred().is_ok_and(|peer| peer.uid() == own)

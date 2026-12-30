@@ -1,0 +1,200 @@
+//! One app's connection: its hello answered, then its frames read in turn while what the core sends goes out through
+//! one queue of [`super::QUEUE`] frames. Closing it closes its views; nothing it asked is done again.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use cera_wire::frame::{self, Frame, FrameError};
+use cera_wire::hello::{self, Hello, Refusal};
+use cera_wire::messages::{FromCore, ToCore};
+use tokio::net::UnixStream;
+use tokio::sync::mpsc;
+
+use super::{Identity, Inner};
+
+/// The core's answer to `hello`: the same build of the same tree is welcome; another tree is named by its place, and
+/// another build told that Cera was updated.
+pub(super) fn answer(hello: &Hello, identity: &Identity) -> hello::Answer {
+    let refused = |why, words: String| hello::Answer::Refused {
+        why,
+        words,
+        protocol: cera_wire::PROTOCOL,
+        build: identity.build.clone(),
+        tree: identity.tree.clone(),
+    };
+    if let (Some(theirs), Some(ours)) = (&hello.tree, &identity.tree)
+        && theirs != ours
+    {
+        let path = std::path::Path::new(ours);
+        let place = path.parent().and_then(|folder| folder.file_name()).map_or_else(|| ours.clone(), |name| name.to_string_lossy().into_owned());
+        return refused(Refusal::OtherTree, format!("Another copy of Cera is running from {place}. Quit Cera there first."));
+    }
+    if hello.protocol != cera_wire::PROTOCOL || hello.build != identity.build {
+        return refused(Refusal::OtherBuild, "Cera was updated; this app restarts.".to_owned());
+    }
+    hello::Answer::Welcome { protocol: cera_wire::PROTOCOL, build: identity.build.clone() }
+}
+
+pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
+    let (mut reading, mut writing) = stream.into_split();
+    let hello: Hello = match frame::read(&mut reading).await.and_then(|frame| frame.message()) {
+        Ok(hello) => hello,
+        Err(error) => {
+            tracing::warn!(%error, "an app's first frame was not a hello: closed");
+            return;
+        }
+    };
+    let answered = answer(&hello, &inner.serving.identity);
+    let welcome = matches!(answered, hello::Answer::Welcome { .. });
+    let Ok(frame) = Frame::of(&answered) else { return };
+    if frame::write(&mut writing, &frame).await.is_err() || !welcome {
+        if !welcome {
+            tracing::info!(app = ?hello.app, "an app of another build or tree was refused");
+        }
+        return;
+    }
+
+    let connection = inner.next.fetch_add(1, Ordering::SeqCst);
+    let (out, mut queued) = mpsc::channel::<Frame>(super::QUEUE);
+    let writer = tokio::spawn(async move {
+        while let Some(frame) = queued.recv().await {
+            if frame::write(&mut writing, &frame).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut open = Open::new(Arc::clone(&inner), connection, writer.abort_handle());
+    if inner.serving.held {
+        let holding = FromCore::Holding {
+            words: super::starts::HELD_WORDS.to_owned(),
+            offers: super::starts::HELD_OFFERS.iter().map(|&offer| offer.to_owned()).collect(),
+        };
+        if let Ok(frame) = Frame::of(&holding) {
+            let _ = out.send(frame).await;
+        }
+    }
+    for route in inner.arrived(connection, hello.app, &out) {
+        if let Ok(frame) = Frame::of(&FromCore::Routed { route }) {
+            let _ = out.send(frame).await;
+        }
+    }
+
+    loop {
+        let message = match frame::read(&mut reading).await.and_then(|frame| frame.message::<ToCore>()) {
+            Ok(message) => message,
+            Err(FrameError::Ended) => break,
+            Err(error) => {
+                tracing::warn!(%error, "an app's frame could not be read: closed");
+                break;
+            }
+        };
+        match message {
+            ToCore::Open { view, what } => {
+                let task = tokio::spawn(super::views::subscribe(Arc::clone(&inner), view, what, hello.app, out.clone()));
+                if let Some(old) = open.views.insert(view, task.abort_handle()) {
+                    old.abort();
+                }
+            }
+            ToCore::Close { view } => {
+                if let Some(task) = open.views.remove(&view) {
+                    task.abort();
+                }
+            }
+            ToCore::Command { ask, command } => {
+                // The command's name alone: what it is for is the person's.
+                tracing::debug!(name = command.name, "an app's command");
+                // Its own task, so a command on its way when the app goes is done, its answer going nowhere, and
+                // never done again (rule 7).
+                tokio::spawn(command_run(Arc::clone(&inner), ask, command, out.clone()));
+            }
+            ToCore::Route { to, route } => inner.route(to, route),
+        }
+    }
+    // Its views close with it (`Open`'s drop).
+    drop(out);
+    drop(open);
+}
+
+/// A connection taken in: whenever it ends, by the app or by the service stopping, its views close, its writer stops
+/// and it leaves the routes.
+struct Open {
+    inner: Arc<Inner>,
+    connection: u64,
+    writer: tokio::task::AbortHandle,
+    views: HashMap<u64, tokio::task::AbortHandle>,
+}
+
+impl Open {
+    fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
+        inner.connected.fetch_add(1, Ordering::SeqCst);
+        Self { inner, connection, writer, views: HashMap::new() }
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        for task in self.views.values() {
+            task.abort();
+        }
+        self.writer.abort();
+        self.inner.left(self.connection);
+        self.inner.connected.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::Command, out: mpsc::Sender<Frame>) {
+    let ran = super::commands::run(&inner, command).await;
+    if let Ok(frame) = Frame::of(&FromCore::Answer { ask, outcome: ran.outcome }) {
+        let _ = out.send(frame).await;
+    }
+    let Some((account, pending)) = ran.pending else { return };
+    // As long as a GNOME window listens (`triage::WAIT`): one not answered by then is still in the SDK's queue.
+    match pending.done(crate::triage::WAIT).await {
+        Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
+        Err(error) => {
+            account.note(&error);
+            let words = crate::triage::refused_words(&error.to_string());
+            if let Ok(frame) = Frame::of(&FromCore::Failed { ask, words }) {
+                let _ = out.send(frame).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cera_wire::hello::{App, Build};
+
+    fn identity(build: Option<&str>, tree: Option<&str>) -> Identity {
+        Identity { build: Build { version: "0.1.0".into(), build: build.map(str::to_owned) }, tree: tree.map(str::to_owned) }
+    }
+
+    fn hello(build: Option<&str>, tree: Option<&str>) -> Hello {
+        Hello { protocol: cera_wire::PROTOCOL, app: App::Mail, build: identity(build, None).build, tree: tree.map(str::to_owned) }
+    }
+
+    #[test]
+    fn the_same_build_is_welcome_and_another_is_refused_in_words() {
+        let core = identity(Some("202612301200"), Some("/Applications/Cera Mail.app"));
+        assert!(matches!(answer(&hello(Some("202612301200"), Some("/Applications/Cera Mail.app")), &core), hello::Answer::Welcome { .. }));
+        let hello::Answer::Refused { why, words, .. } = answer(&hello(Some("202612291200"), Some("/Applications/Cera Mail.app")), &core) else {
+            panic!("another build is refused");
+        };
+        assert_eq!((why, words.as_str()), (Refusal::OtherBuild, "Cera was updated; this app restarts."));
+        let mut other_protocol = hello(Some("202612301200"), None);
+        other_protocol.protocol += 1;
+        assert!(matches!(answer(&other_protocol, &core), hello::Answer::Refused { why: Refusal::OtherBuild, .. }));
+    }
+
+    #[test]
+    fn a_core_of_another_tree_is_named_by_its_place() {
+        let core = identity(None, Some("/Users/jane/Downloads/Cera Mail.app"));
+        let hello::Answer::Refused { why, words, .. } = answer(&hello(None, Some("/Applications/Cera Mail.app")), &core) else {
+            panic!("another tree is refused");
+        };
+        assert_eq!(why, Refusal::OtherTree);
+        assert_eq!(words, "Another copy of Cera is running from Downloads. Quit Cera there first.");
+    }
+}
