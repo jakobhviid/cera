@@ -147,7 +147,7 @@ maintainer.
   beside it and nothing is added to the drawing; Seal Wax is dimmed there and says so. Six drawings for each launcher,
   `dev.hviid.Cera.Dev[.Calendar|.Contacts][-<ground>][-rounded].svg` (Ivory in GNOME's frame is
   `dev.hviid.Cera.Dev.svg` and so on), written by `draw.py`. On the Mac the Dev build's icon is an Icon Composer
-  document with the same blue dot (`AppIconDev.icon`), with the Mac app.
+  document with the same blue dot (`AppIconDev.icon`), written by `mac/make-icons.py` into `mac/Icons/`.
 - **The symbolic icon** (`dev.hviid.Cera-symbolic.svg`), for the top bar, the menu bar (as a template image),
   notifications, empty states and Cera's tab in another app's Go To ("The family's apps in Go To", always the plain
   icon, never a state): a solid letter, 14 by 11 on the 16 pixel grid with its top and bottom edges on whole
@@ -156,7 +156,7 @@ maintainer.
   whichever look is chosen. No seal in it: a dot in a letter at 16 pixels reads as the copyright sign or a camera.
   Its states are in "The tray and the menu bar item": new mail is the desktop's red dot at its upper right, the letter
   cut away round it. One evenodd path with KDE's `current-color-scheme` stylesheet, as Vox Nubis's are. The Mac's menu
-  bar template images are made from it with the Mac app.
+  bar template images are made from it by `mac/make-icons.py` (`mac/Icons/Core/`: the letter, unread, must sign in and offline).
 - **One icon per action, across Cera (maintainer, 2026-12-29):** an action wears the same icon wherever it shows: the
   header bar, a message's head, menus, the sidebar, the list's hover buttons, the touch bar. On GNOME: **New**
   (a message, an event, a contact; the create button of each window) is `list-add-symbolic`, the plus, and Mail's

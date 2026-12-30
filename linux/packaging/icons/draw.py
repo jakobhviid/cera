@@ -41,8 +41,8 @@ writes:
                                        disc with an exclamation mark, faded
 
 The Mac's app icon is Ivory in the rounded square (`-ivory-rounded`), in the light and the dark appearance alike
-(maintainer, 2026-12-29); the Mac's assets are made from these drawings when the Mac app exists (ROADMAP.md, "Priority:
-the app icon").
+(maintainer, 2026-12-29); the Mac's assets are made from these drawings by `mac/make-icons.py` into `mac/Icons/`
+(DESIGN.md, "The icon").
 
 Contacts' other body, the whole person in the dot's wax (`icon(..., body="wax")`), is kept here, as the maintainer asked
 (2026-12-29), and drawn on the sheet; it is written to no file and not offered under App Icon.
