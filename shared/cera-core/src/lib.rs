@@ -1,6 +1,10 @@
 //! Cera's shared core: the app's model over Proton's SDK. The only crate that calls the SDK
 //! (ARCHITECTURE.md, "What Cera adds in Rust").
 
+// The Mac's rustc computes the layout of the local DAV server's write future (an async chain through the core's contact
+// writes) deeper than the default 128 allows; the toolbox's does not.
+#![recursion_limit = "256"]
+
 /// The product's name, untranslated.
 pub const PRODUCT_NAME: &str = "Cera";
 
