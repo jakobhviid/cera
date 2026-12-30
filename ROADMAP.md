@@ -1677,24 +1677,18 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## Tests unsteady under load
 
-- **`guard::an_agents_read_of_text_not_held_costs_one_click_and_one_request`** (failed once, 2026-12-30, in 8E's
-  merge, which changed no Rust): `read["askedProton"]` was false, so the text was held by the time the agent read
-  it. The store's prefetch of the newest unread mail fetched the body between the list and the read. To fix: the test
-  uses a message the prefetch does not take (read, or not the newest), or waits for the prefetch to settle first, as
-  the Drafts test waits for `files::body_fetched`; the budget stays as it is.
+- **Tests that count with `views::asked`'s two quiet seconds** (`a_late_account_in_the_merged_inbox_keeps_to_its_budget`
+  and others) can still undercount under heavy load: `views::fed_until` now waits for the pages and bodies, but `asked`
+  itself does not (the flaky round, 2026-12-30).
 - **EAGAIN in the core tests** (`views::`, `public_key::`, 2026-12-30): the gate's toolbox reached podman's 2048
   tasks (the SDK's runtimes start blocking threads for SQLite). The gate toolboxes now allow 8192 (`gate.sh`); seen
   green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
-- The core library tests' process crashing at exit after every test passed: SQLite's start-up race is fixed
-  (`cera_core::stores::ready`), and the crash came back once after it, so a cause remains.
-- `views::a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline`: a timing test that failed once in a
-  gate (2026-12-29) and passed on every rerun and alone.
-- `finding::the_suggestions_find_mail_already_on_this_computer` (core): failed once in a gate under load
-  (2026-12-29) and passed on the rerun.
-- `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): not looked at.
+- `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
+  2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
+  time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
 
