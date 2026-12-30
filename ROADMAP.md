@@ -98,6 +98,9 @@ around with `America/Los_Angeles`); write it in ARCHITECTURE.md, "Using the SDK"
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
 not found); the menu bar's "Post a Test Notification" row is to go.
 
+**From 9A, small:** a Sign Out can answer "still in use" for up to 10 s while the background fills hold the account
+(GNOME the same).
+
 **Small, for the next package that touches them** (found 2026-12-30): a start asks Proton's feature flags twice (the
 fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`): find whether Cera or the SDK makes the second
 and guard it (AGENTS.md, "Guard every trap"); `linux/cera/src/sidebar.rs`'s `system_name` repeats
@@ -786,6 +789,15 @@ and wants the others to have them as well, for the web interface used now and th
   Contacts Account, Copy Contacts To and its switches) and **With Other Apps on This Computer** (Show Events in the
   System Calendar, the contacts' counterpart, the CardDAV and CalDAV server), each group shown only where it applies.
   AI Agents stays its own page (who may read, not where data goes).
+- **The Sync page explains itself, and nothing else in Preferences grows (maintainer, 2026-12-30).** There are several
+  ways to run (one account, a main account alone, a bond with followers, the system calendar and contacts, the DAV
+  server, imports), and without a word on each the page confuses. So above each kind of sync or import, a short line
+  or two says what it does and in which direction; never a long block: where more is needed, a small drawing shows it
+  instead (accounts as boxes, an arrow for the direction, "copies" on the follower). The page may also be guided:
+  "How do you keep your contacts?" with the common ways as choices (each account its own; all in one account; one
+  account copied to the others; also in other apps on this computer), each setting up the rows it needs and
+  explaining itself, the rows still there to change one by one. Whether guided or plain is decided with a design
+  pass in S3, shown to the maintainer first. Only this page is so; the rest of Preferences stays as it is.
 
 **Size (the orchestrator's estimate):** three packages, about one wave. *S1* (Opus): the core: the bond, the links,
 the preview, the backup with photos and Restore, the paced copy queue and its resume, a follower's own contacts
@@ -1465,6 +1477,11 @@ package moves these into the core first, with tests and no behaviour change, bef
   release text gets its Mac part, and `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac
   part the default again).
 - *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
+- *Settings on the Mac, what is left* (from 9A, merged 2026-12-30), for the package nearest each: Secondary Time Zone
+  and Default Calendar pickers (10D); Blocked Senders, New Mail per account on the Notifications page (Inbox Only,
+  Inbox and Chosen Folders, None, with the folder switches; a store read and write per account) and the filter rules
+  builder (10A); Auto-Reply, the account's addresses and plan on the Accounts page; App Icon rows (8D's assets); Get
+  Beta Versions (11A); the Edit menu's ⌘Z for every undoable action (only Mark as Read crosses the wire now). And:
 - *9A* (from 9D): Settings' rows and Settings… join Go To once `SERVED` holds "preferences" (Go To's `settings` act
   opening Settings at the row's id; it calls `showSettingsWindow:` until then); Forget What Go To Has Learned on
   Privacy, asking first, then sending `forget-go-to`.
@@ -1472,36 +1489,22 @@ package moves these into the core first, with tests and no behaviour change, bef
   (`cera_core::commands`, `pickers`; the levels and `pickers.json` are ready); New Message, Search Mail… and a
   message's actions joining Go To through `mac_menus::go_to_serves`; Mail's window showing the place from
   `ClientModel.place` for `show-place`.
-- *9A* (from 9C): Settings' Notifications page tells the running notifications (the preferences are read only when
-  they start); the notification permission asked after the first sign-in, not at each start of the core as now.
 - *10A, 10C, 10D* (from 9C): each shows the message, reply or event its app is routed to (`Route::Message`,
   `Route::Reply`, `Route::Event`, carried in the app's `place`).
 - *10B* (from 9C): the Mail window tells the core which conversation is in front, so new mail in it does not notify.
 - *10B* (from 9D): Show Mail, New Message, Show Contact, Edit Contact and Add to Contacts in a person's Go To level.
 - *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
   show and hide rows, and the grid's selection for Go To.
-- *9A* (from 9B): draw Show in Menu Bar and Show Next Event in Menu Bar (`SettingId::ShowInMenuBar`,
-  `ShowNextEventInMenuBar`); drop `mac/Core/MenuBar/MenuBarChecks.swift` and the `CoreMenuState` check rows once
-  Settings has them.
 - *10A to 10F* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
   message, an event, tomorrow, invitations, new message, event or contact, sign-in, settings).
-- *9A* (from 8B): the Settings scene (Settings… is dimmed until then), and Open at Login's offer after the first
-  sign-in with it.
 - *10A, 10D, 10E* (from 8B): each window's package adds its commands to `cera_core::mac_menus::SERVED` (empty now,
   so every core command is dimmed); menu items titled only for what is selected (Accept, Maybe and Decline; Show All
   Calendars; New Booking Page) are left out until their window comes. *10A:* the Message menu's pairs on one key
   (Mark as Read and Unread ⇧⌘U, Star and Unstar ⇧⌘L, Move to Spam and Not Spam ⇧⌘J) both show while dimmed; the Mail
   window shows the one that applies. *10A to 10C:* the signed-out row in the sidebar with the key, and the notices as
   list rows and at the sidebar's foot (a notice line sits over the accounts window until then).
-- *9A* (from 8C): the AI Agents page takes `Preferences::ai_agents` and `ai-agents.json`, replacing the menu bar
-  item's three stand-in rows; the count of agents connected (`Process::agents_connected`); Copy of the tool's command
-  (`Cera.app/Contents/MacOS/Cera --mcp`); a signed-out account forgotten there (`AgentAccounts::forget`). To check
-  then: the page, and the tool through a real MCP client.
 - *10A, 10D, 10F* (from 8C): each window says what it shows through `Looking.shows` (only the accounts the agent
   sees) and classifies itself through `Looking.classify`; until then `get_state`'s `shows` is `{}`.
-- *9A* (from 8A): Keep Running in the Background in Settings, General (the menu bar's row is for checks only).
-- *9A:* Preferences' pages and their order, each setting's effect (`preferences.rs`, `follow`), the choices, the
-  filter rules builder.
 - *10A:* which commands are on and the triage menu (`mail_window.rs`); search scope, opening a list or a selection,
   reply rules, New Message's account, the signed-out words; row dates, page size, loading and empty notes, the
   selection kept as rows move; the sidebar's entries, keys, menus and counts; Mark All as Read and Empty; the pickers'
@@ -1542,7 +1545,7 @@ Each brings its own messages through the wire with its Swift.
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 9A | **Settings and accounts** | Settings, one set of settings; Cera's own settings kept; Proton's settings read from and written to Proton; Sign an account out; Sign Out asks; Account labels; Open at Login offered once; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the pages from the core's catalog, `settings_rows`, as the maintainer settles decision 6), `mac/Shared/Settings/Accounts/` | none | yes | Sonnet |
+| 9A | **Settings and accounts** (merged 2026-12-30: the Settings scene in all three apps, its seven tabs from the core's catalog `cera_core::settings_page`; Proton's settings one write per changed value, a refusal shown; Sign Out asks; account labels and tints; Open at Login offered once and in General; Keep Running and AI Agents in Settings; the Notifications page telling the running notices, the permission asked once; `undo`; the guard's word to every app; wire protocol 8) | Settings, one set of settings; Cera's own settings kept; Proton's settings read from and written to Proton; Sign an account out; Sign Out asks; Account labels; Open at Login offered once; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the pages from the core's catalog, `settings_rows`, as the maintainer settles decision 6), `mac/Shared/Settings/Accounts/` | none | yes | Sonnet |
 | 9B | **The menu bar item** (merged 2026-12-30: `remote::menu_bar` from the core's `Summary`, each row routed and its app opened, wire protocol 5's routes, Show in Menu Bar and the next event's title as settings) | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed, the app opened by the core) | none | yes | Sonnet |
 | 9C | **Notifications** (merged 2026-12-30: every notice's words, buttons and route the core's, `notify::notice`, GNOME's too; posted by the core process, a contact's picture for mail, reminders handed to macOS 24 hours ahead and time-sensitive, the lock screen's words alone when previews are hidden; Archive, Mark as Read, Snooze and the answers done with no app open; notices kept after a quit; wire protocol 7 with `Route::Reply`; no request of its own) | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed, an answer with the core not running) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
 | 9D | **Go To on the Mac** (merged 2026-12-30: Go To served by the core over wire protocol 6, `remote/goto.rs`, one session per app and what one learns the others have at once; `goto::order`, `goto::learned`, `one_list` and `calendar::found` moved into the core, GNOME unchanged; the Swift card in `mac/Shared/GoTo/`; Help's Keyboard Shortcuts read from the menus; `forget-go-to`; the rows that need a selection or a window wait for 10A, 10B and 10D) | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned; Keyboard shortcuts list | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded), `mac/Shared/Shortcuts/` (Help ▸ Keyboard Shortcuts, read from the menus as Vox Nubis's) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
@@ -1628,6 +1631,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **Settings on the Mac, not seen live** (9A, 2026-12-30): the Open at Login offer after a sign-in; a real Sign Out
+  (a throwaway account, never lab A's); a Proton setting written on a live account; the guard's word; Return in an
+  account's Name field (it kept the name only on leaving the tab under synthetic input); Keep Running off; the menu
+  bar item's Settings… on a build with all of wave 9; the notification permission after a first sign-in; a Reminders
+  or Invitations switch reaching a running notice.
 - **The menu bar item, not seen live** (9B, 2026-12-30): the sign-in and offline icon states, the Join, invitations
   and tomorrow rows, and the icon at 1x.
 - **A Developer ID profile after a new capability** (8E, 2026-12-30): `mac/release-profile.py make` does not redo an
