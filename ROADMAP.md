@@ -83,10 +83,6 @@ Defects found in use or review are written here first, each with where it is and
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
-- **A short event covers the next event's title** with most of the day shown: the layout counts 15 minutes, the tile
-  is drawn at least 20 pixels. C1.
-- **The Calendar window opens with focus on the period's first event,** drawn as selected; and search rows do not
-  name the account where two calendars share a name. C4.
 
 **From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
@@ -103,15 +99,14 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **An end time zone picked keeps the instant** (EV1c): Copenhagen 11:00 to 11:00, then End Time Zone Tokyo, reads
   "19:00, 0 min". The designed "same on the clock there", but a flight keeps the clock: for EV3a's pane, which
   replaces the form.
-- **Two rows for one place in the zone picker,** where Proton lists both a zone and its old name (`Asia/Calcutta` and
-  `Asia/Kolkata`): show the current name only, found by either (the orchestrator, 2026-12-30). Small; with EV2c.
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
 - **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
   order); `FakeProton::with_user` (S1) now gives each fake its own user id, so one can be written.
-- **GNOME does not pace the event loop by its windows** (found with 10A): `Core::follow_windows` exists and
-  `calendar::windows_changed` could call it; GNOME's loop stays at 30 s while behind or closed, where the design says
-  60 s. Small; with EV2c or the next Linux batch.
+- **From EV2c (merged 2026-12-30), small, Linux:** Go To in Calendar with a date typed alone ("5 march") also offers
+  New Event "New Event", its detail without the year the date row says: no New Event row for a date with no title, or
+  the year said as the date row does. With every window minimized the calendars' change logs were still asked every
+  30 s while the event loop went to 60 s: the calendar timer's Behind pace to follow the design's background interval.
 - **A flaky test:** `mac_settings::an_account_proton_signed_out_is_removed_here_and_one_signed_in_cannot_be`
   (`mac_settings.rs:236`) takes the accounts view's next rows after the sign-out instead of waiting for Signed Out
   (found with S1, which fixed two races beside it in `remote/settings.rs` and `remote/connection.rs`).
@@ -124,9 +119,10 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   EV3b's telling). Decided by the orchestrator (2026-12-30, reversible): the dashed "not yet at Proton" outline is
   drawn 2 px in both styles, since 1 px in Soft is easy to miss (with EV2a); and the cards in the bottom sheet and the
   agenda follow the grid as the popover's do (with EV3a, whose pane replaces them).
-- **Stepping quickly through many periods** asked one account's events 64 times in a minute (Alt+Right held into
-  2028). A person's own use, but more than a glance needs: the views' fetch to wait for the period to settle (a short
-  debounce) or coalesce, with a budget test (EV2c, with opening on today and going to a date).
+- **The now-line is drawn under the events** in Day and Week, so it is hidden behind an event in progress (Google's
+  and Apple's draw it over): `views.rs`, the grid's draw (found with EV2b). Small; with C2.
+- **The app on the GNOME VM ignored a plain kill,** so `deploy.sh`'s `pkill -x cera` left the binary busy ("text file
+  busy") until a `kill -9`: `lab/gnome-vm/deploy.sh` (found with EV2b).
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Add to Contacts… end to end, and Show Mail and
 New Event With… on the card, with 10G's Mail window; drag and drop for Contacts (a `.vcf` or text dropped on the list,
@@ -363,10 +359,12 @@ Each package is gated and merged alone; a beta after each wave.
     the next day's column made a drag target too (only an event's first block is one now: `buttons` keeps one widget
     per event), and Preferences' Soft and Vivid samples redrawn with the new tile (title semibold, time smaller), so
     the samples show what the grid shows (the orchestrator, 2026-12-30).
-    *EV2b, C1* (Opus): overlaps, wrapping, the past, the first hour. *EV2c, C4 and
-    C5* (Sonnet): opening on today, the mini month's week band, the sidebar's headings, search rows naming the
-    account, a date row in Go To and Ctrl+Shift+T, every menu showing its keys. Then *C2* (the dark Soft colours) and
-    *C3* (Month and the narrow Agenda) on C1's track (Sonnet). **A beta after EV2.**
+    *EV2b, C1* merged 2026-12-30 (`cera_calendar::layout::stack`). *EV2c, C4 and
+    C5* merged 2026-12-30. Then *C2* (the dark Soft colours) and
+    *C3* (Month and the narrow Agenda) on C1's track (Sonnet). For C2: Soft is now
+    `mix(@window_bg_color, #hex, SOFT_FILL)` and the `past` rule uses `PAST_FILL` with a `#hex` edge; in the dark style
+    both take the lifted colour. For C3: Month's bars already take `past`; dot rows need their own quieter look (no
+    fill to make paler, and words never fade). **A beta after EV2.**
   - **EV3, after EV2a:** *EV3a, The Pane* (Opus): the pane replacing the form and Details…, people as rows with their
     answers and notes, the sub-pages, the bottom sheet, Day's pane open by default, the form's dates without this
     year. *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
@@ -847,12 +845,15 @@ and wants the others to have them as well, for the web interface used now and th
   pass in S3, shown to the maintainer first. Only this page is so; the rest of Preferences stays as it is.
 
 **The packages.** *S1*, the core, merged 2026-12-30 (`cera_core::contacts::bond`, ARCHITECTURE.md "Contacts across
-accounts: the bond"; `cera-dev bond-*`). *S2* (Opus): the one area: the person card, sender pictures, the suggestions, Go To's
+accounts: the bond"; `cera-dev bond-*`). *S2*, the one area, merged 2026-12-30 (`contacts/area.rs`, ARCHITECTURE.md
+"The one contacts area", the runner per follower). Before it, as planned, *S2* (Opus): the one area: the person card, sender pictures, the suggestions, Go To's
 people and the Contacts window reading the area, not each account. *S3* (Sonnet, beside S2): Preferences, Sync, its
 preview and progress, and moving the system calendar's and the DAV server's rows there; DESIGN.md and docs/parity.md.
-The Mac's Settings row comes with the Mac's Settings follow-ups, the bond's page through the bridge. Left from S1
-for S2 and S3: a runner per follower calling `bond::run` when the main account's contacts ring (`watch_contacts`)
-and again at `Ran::next`, resumed at the start from `standing`; the Sync page checking that the recorded main account
+The Mac's Settings row comes with the Mac's Settings follow-ups, the bond's page through the bridge. Left for S3:
+`area::settle` called after a bond is joined or left (the Mac's core process settles only when the accounts or Save
+Contacts In change, so a join made there needs it too); another computer's Cera shows a follower's copies until the
+bond is made there too (S3 could know another computer's bond by the copies' IDs); the local CardDAV server and the
+system's contacts still serve a follower's copies (outside the area); the Sync page checking that the recorded main account
 is still Save Contacts In's, offering to turn the follower off when it is not. Groups copied by name are tested on
 the fake Proton only (the lab accounts are free): for the maintainer's live check.
 
@@ -880,8 +881,9 @@ to decide on.** One Opus agent, read and try only, when the usage allows, after 
    outside: Proton's desktop app registers `proton-meet:` (`x-scheme-handler/proton-meet`, `DEEPLINK_PROTOCOL`), which
    Cera could register too; plain `https://meet.proton.me/...` links from other apps go to the browser on Linux and to
    Safari on the Mac unless the person routes them (what is possible on each, without a browser extension).
-5. **If WebKitGTK cannot:** the cost of a Chromium helper process inside Cera, based on Proton's meet-desktop (GPL):
-   its size, its security updates becoming Cera's, and the Flatpak (`zypak`); measured or read, not built.
+5. **If WebKitGTK cannot, try a stripped Chromium** (maintainer, 2026-12-30: WebKitGTK first, then a stripped
+   Chromium): the least Chromium that runs the call (CEF, or a helper process based on Proton's meet-desktop, GPL),
+   tried on the VM with the same call, with its size, its security updates becoming Cera's, and the Flatpak (`zypak`).
 The lab accounts are free plans: say what a free account may do in Meet, and clean up every meeting made.
 
 ## Cera for AI agents (MCP)
@@ -1593,7 +1595,10 @@ package moves these into the core first, with tests and no behaviour change, bef
   Signature in Replies and Forwards' row in `settings_rows.rs` then `BOTH`; the draft's life (nothing written, close, discard with 8 s Undo, save states), when Send is allowed and why
   not, the send-without-expiration question, expiry and schedule words, `link_address`, recipient splitting, merged
   suggestions, the footer menu's offers, list numbering and markers.
-- *10D:* the zone picker on `cera_core::zone_picker` as it is (EV1c); time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
+- *10D:* the zone picker on `cera_core::zone_picker` as it is (EV1c); Go To's date row and Search Events row,
+  the mini month's marks, the sidebar's headings and the menus' keys from the core as GNOME's (EV2c:
+  `calendar_commands::typed_rows`, `date_row`, `cera_calendar::quick::date_alone`, `cera_core::calendar_sidebar`,
+  `one_list::event_menu_key`); the overlap layout as it is (EV2b, `cera_calendar::layout::stack`); time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
   search words, the sidebar's menu.
 - *10E:* editable and removable, the change queue, the question's order and defaults, paste, nudges, the card's line
   order, the form read back, drag outcomes, Meet's state, share, manage and import words. The Calendar's Undo has no
