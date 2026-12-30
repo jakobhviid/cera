@@ -114,6 +114,13 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   60 s. Small; with EV2c or the next Linux batch.
 - **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
   `mac/build-rust.sh test` and passes alone (3 of 3).
+- **From EV1a (changes shown at once, merged 2026-12-30):** answers from Go To and from a notification do not name
+  the organiser in their toast (they call `answers::answer`, not `answer_telling`); the Delete key on an invitation
+  says "Only the organiser can change this event" instead of offering Remove from Calendar…; a refusal's toast has no
+  Try Again; the delete toast reads "… John Smith was told. This change cannot be undone" (to say in fewer words, with
+  EV3b's telling). Decided by the orchestrator (2026-12-30, reversible): the dashed "not yet at Proton" outline is
+  drawn 2 px in both styles, since 1 px in Soft is easy to miss (with EV2a); and the cards in the bottom sheet and the
+  agenda follow the grid as the popover's do (with EV3a, whose pane replaces them).
 - **Stepping quickly through many periods** asked one account's events 64 times in a minute (Alt+Right held into
   2028). A person's own use, but more than a glance needs: the views' fetch to wait for the period to settle (a short
   debounce) or coalesce, with a budget test (EV2c, with opening on today and going to a date).
@@ -307,9 +314,8 @@ Each package is gated and merged alone; a beta after each wave.
     ago; in the Calendar window, Go To's last row and the main menu say Search Events, Search Mail just before it.
 
   **The waves** (the orchestrator's, 2026-12-30). Each package's brief names both reviews' sections it builds.
-  - **EV1, at once, side by side:** *EV1a, At Once* (Opus): A's F1 and B's F1 (changes shown at once, pending marks,
-    moving back, the grid following the card, Escape, toasts naming who was told). *EV1b* (the flow's defects) and
-    *EV1c* (time zones) merged 2026-12-30; A's A5, A8 and A14 go with EV3a and EV3b.
+  - **EV1** merged 2026-12-30 (*EV1a* changes shown at once, *EV1b* the flow's defects, *EV1c* time zones); A's A5,
+    A8 and A14 go with EV3a and EV3b.
   - **EV2, after EV1a:** *EV2a, The New Card* (Opus): people and a Meet link added in the card, the title it will
     save shown, the default button naming Enter, an opaque placeholder (B's F3, A's E5b, the calendar review's
     finding 11), and what was E5b: the unnamed placeholder dragged and resized, its ghost going on past midnight as
