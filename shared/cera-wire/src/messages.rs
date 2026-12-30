@@ -16,6 +16,8 @@ pub type Ask = u64;
 /// From an app to the core.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
+// A contact's form is large, and a message is made, sent and dropped once: boxing it would break the client's UniFFI types.
+#[allow(clippy::large_enum_variant)]
 pub enum ToCore {
     /// Opens a view: a snapshot comes, then its changes. Opening asks Proton nothing (rule 4).
     Open { view: ViewId, what: View },
@@ -51,6 +53,8 @@ pub enum ToCore {
 /// From the core to an app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
+// A contact's form is large, and a message is made, sent and dropped once: boxing it would break the client's UniFFI types.
+#[allow(clippy::large_enum_variant)]
 pub enum FromCore {
     /// A view's rows, whole: first after it opens, and again in place of the changes an app fell behind on.
     Snapshot { view: ViewId, rows: Rows },
@@ -493,6 +497,8 @@ mod tests {
 /// decides every word, what is kept to undo and what Proton is asked, the app shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "kebab-case")]
+// A contact's form is large, and a message is made, sent and dropped once: boxing it would break the client's UniFFI types.
+#[allow(clippy::large_enum_variant)]
 pub enum ContactsRequest {
     /// The form to edit the contact `key`, or a new contact's, in `account` where the person is in one (the first
     /// account where none). Reads the store only.
@@ -517,6 +523,8 @@ pub enum ContactsRequest {
 /// The core's answer to a [`ContactsRequest`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "kebab-case")]
+// A contact's form is large, and a message is made, sent and dropped once: boxing it would break the client's UniFFI types.
+#[allow(clippy::large_enum_variant)]
 pub enum ContactsAnswer {
     /// A contact's form to fill: where it saves (`account`, and `id` for a contact that is edited), what to call the
     /// sheet, the form as it is, the accounts a new contact may go in (the first is chosen) and, in the core's words, a
