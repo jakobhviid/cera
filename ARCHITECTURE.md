@@ -2305,7 +2305,35 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
     `$XDG_RUNTIME_DIR/app/dev.hviid.Cera/mcp.sock`, which every instance of the app's sandbox shares
     (`cera_linux::paths::mcp_socket`). A connection whose peer is another user (`SO_PEERCRED`, `getpeereid` on the
     Mac) is closed unanswered. A socket left by a Cera that ended is taken over; one another Cera serves is not.
-  - **Not chosen: a port on the loopback,** which every local process and user reach, so it would need a token, and
+  - **On the Mac** (built 2026-12-30, 8C) the core process serves it (`remote::agents`, started by `Process` while
+  Allow AI Agents is on and the core is open, stopped and every agent's connection ended when it is switched off or
+  the service is replaced by a held start's page), the same `mcp::server` on `mcp.sock` in the App Group's container
+  beside `core.sock` (the folder is macOS's, the socket 0600; a path past 103 bytes bound with the longer address,
+  `mcp::server::long`). Beyond the user (`getpeereid`), the platform checks each connection's code before it is
+  answered (`Server::start_checked`, `remote::PeerCheck`, Swift's `MacPlatform.checkAgent` through the bridge): only
+  the core's own signed binary, which is the stdio tool, passes, so another program that took the socket's name or
+  an unsigned one is closed unanswered. **The tool** is that binary run with `--mcp` (`mac/Core/MCPTool.swift`,
+  `Cera.app/Contents/MacOS/Cera --mcp`): it takes no lock and opens nothing of the core's, checks that the core at
+  the socket is Cera's (the peer check the other way), and carries stdin and stdout across it. Where nothing serves
+  and Allow AI Agents is on (`aiAgents` in the core's `settings.json`, which the tool reads from its own container,
+  the same bundle's), it asks Launch Services to open the core, not brought forward, and waits up to 20 seconds for the
+  socket (the core opens every account first); with the switch off it says where to turn it on. Allow AI Agents is
+  the core's setting (`Preferences::ai_agents`, off by default, `CoreProcess::set_ai_agents`); Settings' AI Agents page
+  and its switch for each account are 9A's, and until then the core's menu bar item switches it, and "AI Agents See
+  Every Account" and "See No Account" stand in for the accounts' switches (`ai-agents.json`; `-allowAIAgents` and
+  `-agentsSeeEveryAccount` at the core's start, for the checks on the VM). The Interface tools cross the wire to the
+  apps (ARCHITECTURE.md, "The wire", "An AI agent looking"); each app draws its own window with AppKit
+  (`cacheDisplay` of the window's frame view, a `WKWebView` by WebKit's own snapshot composited over, since AppKit
+  leaves it blank), which needs no screen recording and has nothing else of the screen in it
+  (`mac/Shared/Looking/`). **Checked on test VM 2** (2026-12-30, the lab account's kept session): the tool run from SSH
+  and from Terminal.app, which holds no Full Disk Access, reached `mcp.sock` with no prompt; `tools/list`, the
+  account, `list_places` with the real inbox's counts, `get_state` (Cera Mail's window, 900 by 452 points, in front,
+  and Cera Calendar's once it ran) and `screenshot` (a PNG of Cera Mail's window with its web view) answered; Cera
+  Calendar's window was refused with "not running" while it was not; with the switch off the tool said so and
+  exited; with the switch on and no core running, it opened the core and was answered; Quit Cera took `mcp.sock`
+  away. The core's log showed four requests in its first minute (the start-up's own, `THE_BACKGROUND`) and none while
+  the agent asked.
+- **Not chosen: a port on the loopback,** which every local process and user reach, so it would need a token, and
     on the Mac the sandbox's network server entitlement. Nothing listens on the network.
 - **An agent never makes Cera noisier** (PRINCIPLES.md, 13; AGENTS.md: never more requests than the person's own
   use). Every tool answers from what Cera already holds: the store (the places, a place's messages, the senders and
@@ -2706,10 +2734,10 @@ it; the gate tests it on Linux over a real socket, the real core and the fake Pr
 budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` drive it with no Mac. It grows one window
 at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
 accounts and their standing, the sidebar's places with their counts, and Mark as Read; the core process's page while
-it is not open and its own commands; and signing an account in.
+it is not open and its own commands; signing an account in; and an AI agent's look at the apps' windows.
 
 - **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
-  head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; none yet). A head past 16 MB or a tail past
+  head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; so far a window's picture for an AI agent). A head past 16 MB or a tail past
   64 MB ends the connection unread. Why JSON: readable in a log, already a dependency, and a local socket's round
   trip is not where the time goes; a binary head only if measured to matter (rule 1).
 - **Hello** (`cera_wire::hello`), the first frame each way, **its shape fixed for good**, since it is the one
@@ -2771,6 +2799,18 @@ it is not open and its own commands; and signing an account in.
   `cancelled` or `ended` with the words GNOME's page has (`SignInError::words`; "The sign-in request ended. Proton
   keeps a sign-in request for nine minutes. Start again for a new code.") and whether starting again may help. One at
   a time, as one window has one: a new ask cancels the one waiting, and a connection that ends cancels its own.
+- **An AI agent looking** (`FromCore::Look`, `ToCore::Shown`, `ToCore::Drawn`; `remote::looks`, `remote::agents`;
+  protocol 3): the MCP server is the core's and the windows are the apps', so `get_state` asks each connected app
+  `Look::Windows` (with the accounts the agent sees, so a window names no other) and the app answers `Shown`, each
+  window's kind (`mail`, `viewer`, `calendar`, `contacts`, `preferences`, `composer`, else `other`), size in points,
+  whether it is the one in front and what it shows; `screenshot` asks the app that has the window (`mail` the Mail
+  app, `calendar` Calendar's, `contacts` Contacts', and `front` or `preferences` every running app in turn) with
+  `Look::Picture`, and the app answers `Drawn` with the window's kind and size and the PNG as the frame's tail, never
+  base64 on the wire; `front` asks again for `first` where no app is in front, as GNOME's falls back to its first
+  window. An app not running is said so ("Cera Calendar is not running, so there is no calendar window."), never
+  started for a look. An answer is accepted only from the connection asked, within five seconds (`looks::PATIENCE`);
+  a connection that ends takes its waiting looks with it. A look reads what the app shows and asks the core and
+  Proton nothing (`an_agent_looking_at_the_apps_windows_asks_nothing`, `tests/core/guard.rs`).
 - **The service** (`remote::Service`) binds as the AI agents' server does (`mcp::server::bind`): the folder 0700
   where it is the caller's own, the socket 0600, another user's process closed unanswered, a stale socket taken over
   and a live one refused. A path past `sockaddr_un`'s 104 bytes (a group container's under a long account name, Apple's
@@ -2918,10 +2958,12 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   the frame's Swift checks, among them the wire's messages as `cera-wire`'s own tests write them
   (`the_frames_messages_have_these_shapes`). The core process's socket is `cera_core::remote`'s; until `cera-client` is
   bridged (8B) the apps' end is a Swift stub of the wire (`mac/Shared/Frame/Wire.swift`): the frame, hello, `route` and
-  `routed` (Quit Cera's `quit` among them), `command` for the core process's own, the core's page, and the sign-in.
+  `routed` (Quit Cera's `quit` among them), `command` for the core process's own, the core's page, the sign-in, and
+  an AI agent's look at the windows (`mac/Shared/Looking/`: `Looking.answer` draws and says, `LookWire.swift` is its
+  messages).
   `cera-dev serve` does not stand in for the core process: it is not sandboxed, holds no lock, Keychain item,
-  notification or login item, and is not in the tree. `mcp.sock` is a Swift placeholder until the MCP server (8C),
-  carrying lines as `cera_core::mcp::server` reads them.
+  notification or login item, and is not in the tree. `mcp.sock` is the core's own MCP server (8C; ARCHITECTURE.md, "Cera for AI
+  agents", "On the Mac"), not Swift's.
 
 ## Testing
 

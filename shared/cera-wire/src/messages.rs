@@ -30,6 +30,11 @@ pub enum ToCore {
     SignIn { ask: Ask },
     /// Stops the sign-in `ask` began: it ends as cancelled.
     CancelSignIn { ask: Ask },
+    /// The answer to [`FromCore::Look`] of [`Look::Windows`]: the app's windows, as they are now.
+    Shown { ask: Ask, windows: Vec<Window> },
+    /// The answer to [`FromCore::Look`] of [`Look::Picture`]: whether the window was drawn, and where it was, the
+    /// PNG itself the frame's tail.
+    Drawn { ask: Ask, drawn: Drawn },
 }
 
 /// From the core to an app.
@@ -54,6 +59,46 @@ pub enum FromCore {
     SignInPage { ask: Ask, page: String, code: String },
     /// The sign-in `ask` ended.
     SignInEnded { ask: Ask, end: SignInEnd },
+    /// An AI agent looks at Cera (the MCP server's Interface tools, `cera_core::mcp`): the app answers with
+    /// [`ToCore::Shown`] or [`ToCore::Drawn`] for this `ask`, at once, never replaying it.
+    Look { ask: Ask, look: Look },
+}
+
+/// What the core asks of an app's windows for an AI agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "look", rename_all = "kebab-case")]
+pub enum Look {
+    /// Which windows are open and what each shows. `seen` are the accounts (Proton's user IDs) the agent may see: a
+    /// window names no other.
+    Windows { seen: Vec<String> },
+    /// A picture of the window `window` names: `front` (the key window, answered only by the app in front), `first`
+    /// (the app's first window, asked once no app is in front), or the kind a window says it is (`mail`, `calendar`,
+    /// `contacts`, `preferences`). The app draws it itself; nothing else on the screen is in it.
+    Picture { window: String },
+}
+
+/// One of an app's windows, as it says it is, for `get_state` (`cera_core::mcp::state::WindowShown`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    /// What it is: `mail`, `viewer` (a message in a window of its own), `calendar`, `contacts`, `preferences`,
+    /// `composer`, or `other`.
+    pub window: String,
+    pub width: i32,
+    pub height: i32,
+    /// It is the one in front: its app is in front and it is that app's key window.
+    pub front: bool,
+    /// What it shows, in the window's own words; never an account the agent does not see.
+    pub shows: serde_json::Value,
+}
+
+/// An app's answer to [`Look::Picture`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "drawn", rename_all = "kebab-case")]
+pub enum Drawn {
+    /// The window is drawn, as a PNG in the frame's tail, `width` by `height` points; `window` is the kind it is.
+    Picture { window: String, width: i32, height: i32 },
+    /// No such window here, or it could not be drawn, in words.
+    Nothing { words: String },
 }
 
 /// A page in a window's place, every word the core's.
@@ -173,6 +218,8 @@ mod tests {
             FromCore::SignInEnded { ask: 3, end: SignInEnd::SignedIn { account: "u1".into() } },
             FromCore::SignInEnded { ask: 4, end: SignInEnd::Ended { words: "No.".into(), again: true } },
             FromCore::Snapshot { view: 1, rows: Rows::Places(vec![]) },
+            FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } },
+            FromCore::Look { ask: 6, look: Look::Picture { window: "front".into() } },
         ] {
             let json = serde_json::to_string(&message).expect("JSON");
             assert_eq!(serde_json::from_str::<FromCore>(&json).expect("read"), message, "{json}");
@@ -219,5 +266,40 @@ mod tests {
             serde_json::to_value(ToCore::CancelSignIn { ask: 3 }).expect("JSON"),
             json!({ "type": "cancel-sign-in", "ask": 3 })
         );
+    }
+
+    #[test]
+    fn an_agents_look_and_the_apps_answers_have_these_shapes() {
+        use serde_json::json;
+        assert_eq!(
+            serde_json::to_value(FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } }).expect("JSON"),
+            json!({ "type": "look", "ask": 5, "look": { "look": "windows", "seen": ["u1"] } })
+        );
+        assert_eq!(
+            serde_json::to_value(FromCore::Look { ask: 6, look: Look::Picture { window: "mail".into() } }).expect("JSON"),
+            json!({ "type": "look", "ask": 6, "look": { "look": "picture", "window": "mail" } })
+        );
+        let shown = ToCore::Shown {
+            ask: 5,
+            windows: vec![Window { window: "mail".into(), width: 900, height: 600, front: true, shows: json!({}) }],
+        };
+        assert_eq!(
+            serde_json::to_value(&shown).expect("JSON"),
+            json!({ "type": "shown", "ask": 5, "windows": [{ "window": "mail", "width": 900, "height": 600, "front": true, "shows": {} }] })
+        );
+        let drawn = ToCore::Drawn { ask: 6, drawn: Drawn::Picture { window: "mail".into(), width: 900, height: 600 } };
+        assert_eq!(
+            serde_json::to_value(&drawn).expect("JSON"),
+            json!({ "type": "drawn", "ask": 6, "drawn": { "drawn": "picture", "window": "mail", "width": 900, "height": 600 } })
+        );
+        let nothing = ToCore::Drawn { ask: 7, drawn: Drawn::Nothing { words: "None.".into() } };
+        assert_eq!(
+            serde_json::to_value(&nothing).expect("JSON"),
+            json!({ "type": "drawn", "ask": 7, "drawn": { "drawn": "nothing", "words": "None." } })
+        );
+        for message in [shown, drawn, nothing] {
+            let json = serde_json::to_string(&message).expect("JSON");
+            assert_eq!(serde_json::from_str::<ToCore>(&json).expect("read"), message, "{json}");
+        }
     }
 }

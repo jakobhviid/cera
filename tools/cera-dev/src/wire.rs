@@ -28,6 +28,7 @@ pub async fn serve(socket: &str) -> Result<(), String> {
         peer: None,
         keeper: cera_core::keyring_page::Keeper::Keyring,
         background: None,
+        agents: None,
     };
     let process = Process::start(opening).await.map_err(|error| error.to_string())?;
     if let Some(core) = process.core()

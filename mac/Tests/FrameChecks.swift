@@ -105,7 +105,7 @@ struct FrameChecks {
              #"{"protocol": 1, "app": "calendar", "version": "0.0.0", "build": null, "tree": null}"#,
              "a hello of one's own build says null")
         same(HelloAnswer.welcome(version: "0.1.0", build: "202612261800"),
-             #"{"answer": "welcome", "protocol": 2, "version": "0.1.0", "build": "202612261800"}"#, "welcome")
+             #"{"answer": "welcome", "protocol": 3, "version": "0.1.0", "build": "202612261800"}"#, "welcome")
         let later = #"{"protocol": 9, "app": "calendar", "version": "2.0.0", "build": null, "tree": null, "more": true}"#
         let read = try? JSONDecoder().decode(Hello.self, from: Data(later.utf8))
         check(read?.protocolNumber == 9 && read?.app == .calendar, "a hello with more than it knows still reads")
@@ -134,6 +134,22 @@ struct FrameChecks {
         check(quit?.route?.route == "quit", "Quit Cera's route reads")
         same(ToCore.signIn(ask: 3), #"{"type": "sign-in", "ask": 3}"#, "a sign-in")
         same(ToCore.cancelSignIn(ask: 3), #"{"type": "cancel-sign-in", "ask": 3}"#, "a sign-in cancelled")
+        // messages.rs, an_agents_look_and_the_apps_answers_have_these_shapes.
+        let looked = try? JSONDecoder().decode(
+            FromCore.self, from: Data(#"{"type": "look", "ask": 5, "look": {"look": "windows", "seen": ["u1"]}}"#.utf8))
+        check(looked?.type == "look" && looked?.ask == 5 && looked?.look?.look == "windows" && looked?.look?.seen == ["u1"],
+              "a look at the windows reads")
+        let picture = try? JSONDecoder().decode(
+            FromCore.self, from: Data(#"{"type": "look", "ask": 6, "look": {"look": "picture", "window": "mail"}}"#.utf8))
+        check(picture?.look?.look == "picture" && picture?.look?.window == "mail", "a look for a picture reads")
+        same(LookAnswer(type: "shown", ask: 5, windows: [WireWindow(window: "mail", width: 900, height: 600, front: true, shows: [:])]),
+             #"{"type": "shown", "ask": 5, "windows": [{"window": "mail", "width": 900, "height": 600, "front": true, "shows": {}}]}"#,
+             "the windows said")
+        same(LookAnswer(type: "drawn", ask: 6, drawn: WireDrawn(drawn: "picture", window: "mail", width: 900, height: 600)),
+             #"{"type": "drawn", "ask": 6, "drawn": {"drawn": "picture", "window": "mail", "width": 900, "height": 600}}"#,
+             "a window drawn")
+        same(LookAnswer(type: "drawn", ask: 7, drawn: WireDrawn(drawn: "nothing", words: "None.")),
+             #"{"type": "drawn", "ask": 7, "drawn": {"drawn": "nothing", "words": "None."}}"#, "no window drawn")
         // frame.rs: [head length u32 BE][tail length u32 BE][head][tail].
         let frame = Wire.frame(head: Data("{}".utf8), tail: Data([9]))
         check([UInt8](frame) == [0, 0, 0, 2, 0, 0, 0, 1, 0x7B, 0x7D, 9], "a frame's bytes")

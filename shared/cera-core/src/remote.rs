@@ -13,10 +13,12 @@
 //! caller's ([`Opening`]; the Mac's through `cera-bridge`). Linux's app does not serve it; the gate tests it on Linux
 //! over a real socket and the fake Proton (`tests/core/remote.rs`, and the request budgets in `tests/core/guard.rs`).
 
+pub mod agents;
 mod background;
 mod commands;
 mod connection;
 pub mod lock;
+mod looks;
 mod sign_in;
 pub mod starts;
 mod views;
@@ -35,6 +37,8 @@ use crate::account_names::{AccountNames, Tint};
 use crate::core::{Account, Core, CoreError, OpenAccount, Paths, Server};
 use crate::keyring::{Keyring, Trouble};
 use crate::keyring_page::Keeper;
+
+pub(crate) use connection::passes;
 
 pub use background::{Background, Conditions, Pacing};
 
@@ -148,6 +152,8 @@ pub(crate) struct Inner {
     /// The core, for a sign-in: none while it is not open. Weak, so a connection's task never keeps it open.
     core: OnceLock<Weak<Core>>,
     signing: Mutex<Option<sign_in::Waiting>>,
+    /// What an AI agent's looks at the apps' windows wait for.
+    looks: looks::Looks,
 }
 
 impl Inner {
@@ -210,6 +216,7 @@ impl Inner {
 
     fn left(&self, connection: u64) {
         self.routes().open.retain(|(id, _, _)| *id != connection);
+        self.looks.left(connection);
     }
 }
 
@@ -235,6 +242,7 @@ impl Service {
             commands: tokio::sync::Mutex::new(()),
             core: OnceLock::new(),
             signing: Mutex::new(None),
+            looks: looks::Looks::default(),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -350,6 +358,9 @@ pub struct Opening {
     /// The background work once the accounts are open ([`Background`]), with what holds it back and its pace; none
     /// runs none (a test of the wire alone, `cera-dev serve`).
     pub background: Option<(Arc<dyn Conditions>, Pacing)>,
+    /// Where the AI agents' server serves while Allow AI Agents is on (`Preferences::ai_agents`), and who may reach
+    /// it; none serves none (`cera-dev serve`).
+    pub agents: Option<agents::Socket>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -385,6 +396,13 @@ pub struct Process {
     tries: u32,
     asking: mpsc::UnboundedSender<Asked>,
     asked: mpsc::UnboundedReceiver<Asked>,
+    /// Allow AI Agents, as the setting says (`Preferences::ai_agents`), read at the start and changed by
+    /// [`Process::set_agents`].
+    agents_allowed: bool,
+    /// The AI agents' server, while it is allowed and the core is open.
+    agents: Option<crate::mcp::server::Server>,
+    /// The agents' budget, per account, for the whole run: turning the switch off and on does not refill it.
+    gate: Arc<Mutex<crate::agents::Gate>>,
 }
 
 impl Process {
@@ -397,6 +415,7 @@ impl Process {
         let start = starts::begin(&opening.paths.data, jiff::Timestamp::now().as_second());
         let (asking, asked) = mpsc::unbounded_channel();
         let held = start.held();
+        let agents_allowed = crate::preferences::Preferences::load(&opening.paths.data.join(crate::preferences::FILE)).ai_agents;
         // Held, the page at once; else nothing is bound until the accounts are open.
         let service = if held { Self::serve(&opening, &asking, Some(held_page()))? } else { Self::serve_nowhere(&opening, &asking) };
         let mut process = Self {
@@ -410,6 +429,9 @@ impl Process {
             tries: 0,
             asking,
             asked,
+            agents_allowed,
+            agents: None,
+            gate: Arc::new(Mutex::new(crate::agents::Gate::default())),
         };
         if !held {
             process.open().await?;
@@ -487,13 +509,49 @@ impl Process {
         }
         self.core = Some(core);
         self.standing = Standing::Open;
+        self.follow_agents();
         Ok(())
+    }
+
+    /// Allow AI Agents changed (the setting is kept by the caller, `Preferences::ai_agents`): the server for AI agents
+    /// starts, or stops and ends every agent's connection, at once.
+    pub fn set_agents(&mut self, allowed: bool) {
+        self.agents_allowed = allowed;
+        self.follow_agents();
+    }
+
+    /// Lets an agent see every account served, or none (the AI Agents page's switch per account is 9A's).
+    pub fn set_agents_see_every_account(&self, on: bool) {
+        agents::see_every_account(&self.service.inner, &self.opening.paths.data, on);
+    }
+
+    /// How many agents are connected to the server.
+    pub fn agents_connected(&self) -> usize {
+        self.agents.as_ref().map_or(0, crate::mcp::server::Server::connected)
+    }
+
+    /// The server serves while it is allowed, the core is open and there is a socket for it.
+    fn follow_agents(&mut self) {
+        let serve = self.agents_allowed && self.core.is_some();
+        match (serve, self.agents.is_some()) {
+            (true, false) => {
+                let Some(socket) = &self.opening.agents else { return };
+                match agents::start(socket, &self.service.inner, &self.opening.paths.data, Arc::clone(&self.gate)) {
+                    Ok(server) => self.agents = Some(server),
+                    Err(error) => tracing::warn!(%error, "Cera's server for AI agents did not start"),
+                }
+            }
+            (false, true) => self.agents = None,
+            _ => {}
+        }
     }
 
     /// Serves anew with `page` (none: the core's accounts): the apps connected see their connection close, say
     /// "Reconnecting…" and connect again to what is served now.
     fn replace_service(&mut self, page: Option<Page>) -> io::Result<()> {
         self.background = None;
+        // The agents' server serves the accounts of the service it was started with.
+        self.agents = None;
         if let Some(task) = self.signed_out.take() {
             task.abort();
         }
@@ -516,6 +574,7 @@ impl Process {
             commands: tokio::sync::Mutex::new(()),
             core: OnceLock::new(),
             signing: Mutex::new(None),
+            looks: looks::Looks::default(),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }
@@ -594,7 +653,8 @@ impl Process {
 
     /// Quit Cera: stops serving and closes the core, noting a clean end.
     pub fn quit(self) {
-        let Self { service, core, background, start, signed_out, .. } = self;
+        let Self { service, core, background, start, signed_out, agents, .. } = self;
+        drop(agents);
         drop(background);
         if let Some(task) = signed_out {
             task.abort();

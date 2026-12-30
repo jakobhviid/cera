@@ -16,6 +16,7 @@ use tokio::net::UnixStream;
 use super::accounts::Seen;
 use super::{Allowed, Answer, Group, Handled, Tool, handle, read};
 use crate::agents::Gate;
+use crate::remote::PeerCheck;
 
 /// The socket's name in its folder.
 pub const SOCKET: &str = "mcp.sock";
@@ -48,6 +49,19 @@ impl Server {
     /// folder is the app's own already). Refused where another Cera serves there; a socket left by one that ended is
     /// taken over.
     pub fn start(path: &Path, own_folder: bool, host: Arc<dyn Host>, gate: Arc<Mutex<Gate>>, runtime: &tokio::runtime::Handle) -> io::Result<Self> {
+        Self::start_checked(path, own_folder, host, gate, runtime, None)
+    }
+
+    /// As [`Server::start`], each connection's process also checked by the platform (`peer`) before it is answered:
+    /// on the Mac the code of the stdio tool against Cera's team and identifier. One that fails is closed unanswered.
+    pub fn start_checked(
+        path: &Path,
+        own_folder: bool,
+        host: Arc<dyn Host>,
+        gate: Arc<Mutex<Gate>>,
+        runtime: &tokio::runtime::Handle,
+        peer: Option<Arc<dyn PeerCheck>>,
+    ) -> io::Result<Self> {
         let listener = bind(path, own_folder, runtime)?;
         let connected = Arc::new(AtomicUsize::new(0));
         let counting = Arc::clone(&connected);
@@ -61,9 +75,14 @@ impl Server {
                                 tracing::warn!("a process of another user reached Cera's server for AI agents, and was closed");
                                 continue;
                             }
-                            let (host, gate, counting) = (Arc::clone(&host), Arc::clone(&gate), Arc::clone(&counting));
-                            host.connected(counting.fetch_add(1, Ordering::SeqCst) + 1);
+                            let (host, gate, counting, peer) = (Arc::clone(&host), Arc::clone(&gate), Arc::clone(&counting), peer.clone());
                             connections.spawn(async move {
+                                if let Some(peer) = peer
+                                    && !crate::remote::passes(&stream, peer).await
+                                {
+                                    return;
+                                }
+                                host.connected(counting.fetch_add(1, Ordering::SeqCst) + 1);
                                 serve(stream, host.as_ref(), &gate).await;
                                 host.connected(counting.fetch_sub(1, Ordering::SeqCst).saturating_sub(1));
                             });

@@ -176,6 +176,10 @@ final class Connection {
                 }
             }
             if route == "quit" { NSApp.terminate(nil) }
+        case "look":
+            // An AI agent looks at this app's windows (Shared/Looking/): answered on the wire at once.
+            guard let ask = message.ask, let look = message.look, let socket else { return }
+            Looking.answer(ask: ask, look: look, over: socket, in: tree.kind)
         case "holding":
             guard let page = message.holding else { return }
             state = .holding(page)

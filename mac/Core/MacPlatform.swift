@@ -40,6 +40,18 @@ final class MacPlatform: Platform, @unchecked Sendable {
         }
     }
 
+    /// mcp.sock: the stdio tool is the core's own binary run with --mcp, so it must be signed as the core is.
+    func checkAgent(fd: Int32) -> PeerAnswer {
+        switch PeerCheck.check(fd: fd, team: tree.team, identifiers: [tree.identifier(of: .core)]) {
+        case .success(let identifier):
+            tree.log.notice("mcp.sock: the stdio tool passed the peer check as \(identifier, privacy: .public)")
+            return .passed(identifier: identifier)
+        case .failure(let refusal):
+            tree.log.error("mcp.sock: a peer closed unanswered: \(refusal.description, privacy: .public)")
+            return .refused(why: refusal.description)
+        }
+    }
+
     /// Low Power Mode, or Low Data Mode or an expensive network (a phone's hotspot): GNOME's metered connection.
     func heldBack() -> Bool {
         lock.lock()

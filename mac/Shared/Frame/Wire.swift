@@ -7,7 +7,7 @@ import Foundation
 
 enum Wire {
     /// cera_wire::PROTOCOL.
-    static let protocolNumber: UInt32 = 2
+    static let protocolNumber: UInt32 = 3
     /// cera_wire::frame's LONGEST_HEAD and LONGEST_TAIL: a frame past either ends the connection unread.
     static let longestHead = 16 << 20
     static let longestTail = 64 << 20
@@ -197,7 +197,8 @@ struct WireOutcome: Codable, Sendable {
 }
 
 /// What the core sends after hello (cera_wire::messages::FromCore), as far as the frame reads it: `routed` (route),
-/// `answer` (ask, outcome), `holding` (page), `sign-in-page` (ask, page, code) and `sign-in-ended` (ask, end).
+/// `answer` (ask, outcome), `holding` (page), `sign-in-page` (ask, page, code), `sign-in-ended` (ask, end) and `look`
+/// (ask, look: an AI agent looks at this app's windows, Shared/Looking/).
 struct FromCore: Codable, Sendable {
     var type: String
     var route: WireRoute?
@@ -208,9 +209,10 @@ struct FromCore: Codable, Sendable {
     var address: String?
     var code: String?
     var end: WireSignInEnd?
+    var look: WireLook?
 
     enum CodingKeys: String, CodingKey {
-        case type, route, ask, outcome, page, code, end
+        case type, route, ask, outcome, page, code, end, look
     }
 
     init(from decoder: Decoder) throws {
@@ -226,6 +228,7 @@ struct FromCore: Codable, Sendable {
         }
         code = try container.decodeIfPresent(String.self, forKey: .code)
         end = try container.decodeIfPresent(WireSignInEnd.self, forKey: .end)
+        look = try container.decodeIfPresent(WireLook.self, forKey: .look)
     }
 
     func encode(to encoder: Encoder) throws {

@@ -703,7 +703,10 @@ app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Ce
 11. **Holds** (section 7, the disk image's copy translocated, the words said, no core).
 12. **Holds** for the placeholder: the core's binary with `--mcp`, run from Terminal.app (which holds no Full Disk
     Access on the VM), reached `mcp.sock`, passed the core's peer check and echoed its lines, with no prompt, in both
-    builds. The MCP server itself on that socket is 8C's.
+    builds. **8C** (2026-12-30): the MCP server itself is on that socket now (the core's `mcp::server`, the tool's code
+    checked by the core as an app's is), and the tool from Terminal.app and from SSH listed the tools, read the lab
+    account's inbox places and returned a picture of Cera Mail's window, with no prompt (ARCHITECTURE.md, "Cera for AI
+    agents", "On the Mac").
 
 **What 8A showed** (2026-12-30; macOS 27.2.1 on test VM 2; Cera Mail Dev with the real core process through
 `cera-bridge`, signed for development, in `/Applications`). The core took `core.lock`, raised its open files to 10240

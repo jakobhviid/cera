@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
-use cera_wire::messages::{Ask, Command, FromCore, Outcome, Page, Route, SignInEnd, ToCore, ViewId};
+use cera_wire::messages::{Ask, Command, Drawn, FromCore, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -46,6 +46,8 @@ pub enum Event {
     Failed { ask: Ask, words: String },
     /// The core is not open (held, or the Keychain's trouble): the one page to show.
     Holding(Page),
+    /// An AI agent looks at this app's windows: answer with [`Client::shown`] or [`Client::drawn`] for `ask`.
+    Look { ask: Ask, look: Look },
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -150,6 +152,19 @@ impl Client {
     /// Carries `route` to the app `to`.
     pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
         self.shared.send(&ToCore::Route { to, route }).await
+    }
+
+    /// Says what this app's windows show, for the [`Event::Look`] `ask` of [`Look::Windows`].
+    pub async fn shown(&self, ask: Ask, windows: Vec<Window>) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Shown { ask, windows }).await
+    }
+
+    /// Says how the [`Event::Look`] `ask` of [`Look::Picture`] came out, `png` the window's picture where `drawn` is
+    /// one (the frame's tail, never encoded).
+    pub async fn drawn(&self, ask: Ask, drawn: Drawn, png: Vec<u8>) -> Result<(), Lost> {
+        let frame = Frame::with_tail(&ToCore::Drawn { ask, drawn }, png).map_err(|_| Lost)?;
+        let mut writer = self.shared.writer.lock().await;
+        frame::write(&mut *writer, &frame).await.map_err(|_| Lost)
     }
 
     /// Begins signing an account in through Proton's page: its page, then its end, come through what is given.
@@ -274,6 +289,9 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::Holding { page } => {
                 let _ = events.send(Event::Holding(page));
+            }
+            FromCore::Look { ask, look } => {
+                let _ = events.send(Event::Look { ask, look });
             }
             FromCore::SignInPage { ask, page, code } => {
                 if let Some(heard) = shared.state().sign_ins.get(&ask) {

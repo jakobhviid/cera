@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use super::{Identity, Inner, PeerCheck};
 
 /// Whether the peer at `stream` passes the platform's check of its code; one that does not is closed unanswered.
-pub(super) async fn passes(stream: &UnixStream, peer: Arc<dyn PeerCheck>) -> bool {
+pub(crate) async fn passes(stream: &UnixStream, peer: Arc<dyn PeerCheck>) -> bool {
     let socket = stream.as_raw_fd();
     // The stream is held open by the caller through the check.
     match tokio::task::spawn_blocking(move || peer.check(socket)).await {
@@ -98,9 +98,16 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     }
 
     loop {
-        let message = match frame::read(&mut reading).await.and_then(|frame| frame.message::<ToCore>()) {
-            Ok(message) => message,
+        let mut frame = match frame::read(&mut reading).await {
+            Ok(frame) => frame,
             Err(FrameError::Ended) => break,
+            Err(error) => {
+                tracing::warn!(%error, "an app's frame could not be read: closed");
+                break;
+            }
+        };
+        let message = match frame.message::<ToCore>() {
+            Ok(message) => message,
             Err(error) => {
                 tracing::warn!(%error, "an app's frame could not be read: closed");
                 break;
@@ -131,6 +138,10 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 tokio::spawn(super::sign_in::run(Arc::clone(&inner), connection, ask, out.clone()));
             }
             ToCore::CancelSignIn { ask } => super::sign_in::cancel(&inner, connection, Some(ask)),
+            ToCore::Shown { ask, windows } => inner.looks.answered(connection, ask, super::looks::Looked::Windows(windows)),
+            ToCore::Drawn { ask, drawn } => {
+                inner.looks.answered(connection, ask, super::looks::Looked::Drawn(drawn, std::mem::take(&mut frame.tail)));
+            }
         }
     }
     // Its views close with it (`Open`'s drop).

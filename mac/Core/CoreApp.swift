@@ -10,6 +10,8 @@
 //   -postTestNotification YES      a notification posted at the start
 //   -openAtLogin on|off            Open at Login switched, through SMAppService.mainApp
 //   -keepRunning on|off            Keep Running in the Background switched (the core's setting; Settings, 9A)
+//   -allowAIAgents on|off          Allow AI Agents switched (the core's setting: the MCP server on mcp.sock; Settings, 9A)
+//   -agentsSeeEveryAccount on|off  an agent sees every account, or none (a stand-in for 9A's switch per account)
 //   -probeLongPaths YES            sockets bound at the lengths a 31-character account name and longer give
 import AppKit
 import CeraCoreBridge
@@ -37,6 +39,7 @@ final class CoreMenuState {
     static let shared = CoreMenuState()
     var openAtLogin = CoreDelegate.loginStatus
     var keepRunning = true
+    var aiAgents = false
 }
 
 struct CoreMenu: View {
@@ -52,6 +55,9 @@ struct CoreMenu: View {
         Button("Keep Running in the Background: \(state.keepRunning ? "on" : "off")") {
             CoreDelegate.shared?.toggleKeepRunning()
         }
+        Button("Allow AI Agents: \(state.aiAgents ? "on" : "off")") { CoreDelegate.shared?.toggleAIAgents() }
+        Button("AI Agents See Every Account") { CoreDelegate.shared?.setAgentsSeeEveryAccount(true) }
+        Button("AI Agents See No Account") { CoreDelegate.shared?.setAgentsSeeEveryAccount(false) }
         Divider()
         Button("About Cera") {
             NSApp.activate()
@@ -66,7 +72,6 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     static private(set) var shared: CoreDelegate?
     let tree = Tree.current
     private var core: CoreProcess?
-    private var mcp: Server?
     private var ended = false
     /// macOS asked to terminate, and waits for the core's end (`.terminateLater`).
     private var terminating = false
@@ -97,13 +102,16 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             exit(0)
         }
         guard startCore() else { exit(0) }
-        serveTool()
         if UserDefaults.standard.bool(forKey: "probeLongPaths") { probeLongPaths() }
         setUpNotifications()
         if let wanted = UserDefaults.standard.string(forKey: "openAtLogin") { setOpenAtLogin(wanted == "on") }
         if let wanted = UserDefaults.standard.string(forKey: "keepRunning") { setKeepRunning(wanted == "on") }
+        if let wanted = UserDefaults.standard.string(forKey: "allowAIAgents") { setAIAgents(wanted == "on") }
+        if let wanted = UserDefaults.standard.string(forKey: "agentsSeeEveryAccount") {
+            setAgentsSeeEveryAccount(wanted == "on")
+        }
         showInMenu()
-        tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public); Keep Running in the Background: \(self.keepRunning ? "on" : "off", privacy: .public)")
+        tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public); Keep Running in the Background: \(self.keepRunning ? "on" : "off", privacy: .public); Allow AI Agents: \(self.aiAgents ? "on" : "off", privacy: .public)")
         if UserDefaults.standard.bool(forKey: "postTestNotification") { postTestNotification() }
     }
 
@@ -117,7 +125,6 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let path = tree.mcpSocketPath { unlink(path) }
         tree.log.notice("the core ends")
     }
 
@@ -165,18 +172,6 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             NSApp.reply(toApplicationShouldTerminate: true)
         } else {
             NSApp.terminate(nil)
-        }
-    }
-
-    /// mcp.sock: the stdio tool's placeholder until the MCP server (ROADMAP.md, M3, 8C).
-    private func serveTool() {
-        guard let path = tree.mcpSocketPath else { return }
-        let mcp = Server(tree: tree)
-        do {
-            try mcp.serve(path: path)
-            self.mcp = mcp
-        } catch {
-            tree.log.error("mcp.sock did not open: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -320,6 +315,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     private func showInMenu() {
         CoreMenuState.shared.openAtLogin = CoreDelegate.loginStatus
         CoreMenuState.shared.keepRunning = keepRunning
+        CoreMenuState.shared.aiAgents = aiAgents
     }
 
     // MARK: Keep Running in the Background (section 5; its switch is Settings, General's, 9A)
@@ -336,6 +332,30 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             tree.log.error("Keep Running in the Background not switched: \(error.localizedDescription, privacy: .public)")
         }
         showInMenu()
+    }
+
+    // MARK: Allow AI Agents (ARCHITECTURE.md, "Cera for AI agents"; its switch is Settings, AI Agents', 9A's)
+
+    /// The MCP server on mcp.sock is the core's (`cera_core::mcp::server`), served while this is on and the core is
+    /// open; the stdio tool (MCPTool.swift) reaches it.
+    var aiAgents: Bool { core?.aiAgents() ?? false }
+
+    func toggleAIAgents() { setAIAgents(!aiAgents) }
+
+    private func setAIAgents(_ on: Bool) {
+        do {
+            try core?.setAiAgents(on: on)
+            tree.log.notice("Allow AI Agents switched \(on ? "on" : "off", privacy: .public)")
+        } catch {
+            tree.log.error("Allow AI Agents not switched: \(error.localizedDescription, privacy: .public)")
+        }
+        showInMenu()
+    }
+
+    /// A stand-in until the AI Agents page has a switch for each account (9A): an agent sees every account, or none.
+    func setAgentsSeeEveryAccount(_ on: Bool) {
+        core?.setAgentsSeeEveryAccount(on: on)
+        tree.log.notice("AI agents see \(on ? "every account" : "no account", privacy: .public)")
     }
 
     // MARK: Quit Cera (section 5)

@@ -6470,6 +6470,9 @@ const AGENT_READ_HELD: Budget = Budget { first: 0, again: 0 };
 /// A message an agent reads whose text the store has not got: the body alone, one request, as the SDK's prefetch asks
 /// for it (no files, no pictures), once; read again, it is held. One click from the agents' budget, the first time only.
 const AGENT_READ_NOT_HELD: Budget = Budget { first: 1, again: 0 };
+/// An agent looking at Cera through the Mac's core process (its windows asked of the apps over the wire, a picture
+/// drawn by the app it belongs to) and reading beside it: nothing, however often; the windows are the apps'.
+const AGENT_LOOKING: Budget = Budget { first: 0, again: 0 };
 /// What an agent asks once the agents' budget for the account is spent: nothing, and a refusal saying when to try again.
 const AGENT_HELD_BACK: Budget = Budget { first: 0, again: 0 };
 
@@ -7910,4 +7913,40 @@ async fn the_core_processs_background_asks_what_gnomes_start_does() {
     let (restarted, again) = the_backgrounds(&fake, false).await;
     assert_eq!(restarted, ["GET /api/calendar/v1", "GET /api/mail/v4/settings"], "the first look and the auto-reply");
     within("the background started again", &THE_BACKGROUND_RESTARTED, restarted.len(), again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_looking_at_the_apps_windows_asks_nothing() {
+    use cera_wire::hello::App;
+    let (fake, _) = remote::kept_inbox(&["m-0", "m-1"]).await;
+    let process = crate::mcp::agents_process(&fake, true).await;
+    process.set_agents_see_every_account(true);
+    let _mail = crate::mcp::app_looking(&process, App::Mail, "mail", crate::mcp::mail_window()).await;
+    let _calendar = crate::mcp::app_looking(&process, App::Calendar, "calendar", crate::mcp::mail_window()).await;
+    let looks = |from: u64| -> Vec<Value> {
+        let call = |id: u64, name: &str, arguments: Value| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
+        };
+        (from..from + 10)
+            .flat_map(|n| [call(n * 3, "get_state", json!({})), call(n * 3 + 1, "screenshot", json!({})), call(n * 3 + 2, "list_messages", json!({}))])
+            .collect()
+    };
+    let before = settled_count(&fake).await;
+    let path = crate::mcp::agents_socket(&fake);
+    let mut asked = Vec::new();
+    for from in [1, 11] {
+        let (path, lines) = (path.clone(), looks(from));
+        let answers = tokio::task::spawn_blocking(move || {
+            let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            let mut output = Vec::new();
+            cera_core::mcp::pump::pump(&path, std::io::Cursor::new(input.into_bytes()), &mut output).expect("the pump ran");
+            String::from_utf8(output).expect("text").lines().count()
+        })
+        .await
+        .expect("the agent's side");
+        assert_eq!(answers, 30, "every call answered");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an agent looking", &AGENT_LOOKING, asked[0], asked[1] - asked[0]);
+    process.quit();
 }

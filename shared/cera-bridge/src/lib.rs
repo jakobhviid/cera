@@ -16,6 +16,7 @@ use cera_core::core::{Paths, Server};
 use cera_core::keyring::{ExposeSecret as _, Keyring, KeyringError, Secret, Timed};
 use cera_core::keyring_page::Keeper;
 use cera_core::remote::lock::{Lock, LockError};
+use cera_core::remote::agents::Socket as AgentsSocket;
 use cera_core::remote::{Asked, Conditions, Identity, Opening, Pacing, PeerCheck, Process, SOCKET, Standing};
 use cera_core::preferences::Preferences;
 use tokio::sync::{Notify, mpsc};
@@ -71,6 +72,9 @@ pub trait Platform: Send + Sync {
     /// The check of the app at the socket `fd`'s other end (mac-process-model.md, 3, "Who may connect"): its
     /// identifier when it is one of Cera's apps of this build's team, why not when it is not.
     fn check_peer(&self, fd: i32) -> PeerAnswer;
+    /// The check of the process at the AI agents' socket `fd`'s other end: the stdio tool, which is the core's own
+    /// binary run with `--mcp` (its identifier when it is, why not when it is not).
+    fn check_agent(&self, fd: i32) -> PeerAnswer;
     /// Whether the background's fills hold back: a constrained or expensive network, Low Power Mode.
     fn held_back(&self) -> bool;
     /// The core process has ended (Quit Cera, or the last app gone with Keep Running in the Background off): the app
@@ -162,6 +166,18 @@ impl PeerCheck for Peers {
     }
 }
 
+/// The platform's check of the stdio tool at the AI agents' socket.
+struct AgentPeers(Arc<dyn Platform>);
+
+impl PeerCheck for AgentPeers {
+    fn check(&self, socket: std::os::fd::RawFd) -> Result<String, String> {
+        match self.0.check_agent(socket) {
+            PeerAnswer::Passed { identifier } => Ok(identifier),
+            PeerAnswer::Refused { why } => Err(why),
+        }
+    }
+}
+
 /// What holds the background back, as the platform says.
 struct Held(Arc<dyn Platform>);
 
@@ -188,6 +204,16 @@ pub struct CoreProcess {
     settings: PathBuf,
     present: mpsc::UnboundedSender<AppKind>,
     presenting: Mutex<Option<mpsc::UnboundedReceiver<AppKind>>>,
+    switches: mpsc::UnboundedSender<Switch>,
+    switching: Mutex<Option<mpsc::UnboundedReceiver<Switch>>>,
+}
+
+/// What Swift switches in the running core process.
+enum Switch {
+    /// Allow AI Agents.
+    Agents(bool),
+    /// An agent sees every account (a stand-in for the AI Agents page's switch per account, ROADMAP.md, 9A), or none.
+    EveryAccount(bool),
 }
 
 #[uniffi::export]
@@ -221,6 +247,7 @@ impl CoreProcess {
             Arc::new(Timed::new(Arc::new(KeychainKeyring(keychain)), cera_core::keyring::LIMITS));
         let settings = paths.data.join(cera_core::preferences::FILE);
         let (present, presenting) = mpsc::unbounded_channel();
+        let (switches, switching) = mpsc::unbounded_channel();
         let opening = Opening {
             paths,
             keyring,
@@ -233,6 +260,12 @@ impl CoreProcess {
             peer: Some(Arc::new(Peers(Arc::clone(&platform)))),
             keeper: Keeper::Keychain,
             background: Some((Arc::new(Held(Arc::clone(&platform))), Pacing::START_UP)),
+            // mcp.sock beside core.sock, served while Allow AI Agents is on; the stdio tool is checked as an app is.
+            agents: Some(AgentsSocket {
+                path: PathBuf::from(&folders.group).join(cera_core::mcp::server::SOCKET),
+                own_folder: false,
+                peer: Some(Arc::new(AgentPeers(Arc::clone(&platform)))),
+            }),
         };
         Ok(Arc::new(Self {
             runtime,
@@ -244,17 +277,21 @@ impl CoreProcess {
             settings,
             present,
             presenting: Mutex::new(Some(presenting)),
+            switches,
+            switching: Mutex::new(Some(switching)),
         }))
     }
 
     /// Starts the core process on the bridge's runtime: its log, its start noted, the accounts opened and served (or
     /// the page of a held start or of the Keychain's trouble), and the background work. A second call does nothing.
     pub fn start(&self) {
-        let (Some(opening), Some(presenting)) = (locked(&self.opening).take(), locked(&self.presenting).take()) else {
+        let (Some(opening), Some(presenting), Some(switching)) =
+            (locked(&self.opening).take(), locked(&self.presenting).take(), locked(&self.switching).take())
+        else {
             return;
         };
         let (platform, quit, standing) = (Arc::clone(&self.platform), Arc::clone(&self.quit), Arc::clone(&self.standing));
-        self.runtime.spawn(drive(opening, platform, Ends { quit, presenting }, standing));
+        self.runtime.spawn(drive(opening, platform, Ends { quit, presenting, switching }, standing));
     }
 
     /// Present to `app`: its window brought forward (the menu bar item's rows, a notification's click), held for its
@@ -272,6 +309,25 @@ impl CoreProcess {
     pub fn set_keep_running(&self, on: bool) -> Result<(), BridgeError> {
         let preferences = Preferences { run_in_background: on, ..Preferences::load(&self.settings) };
         preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })
+    }
+
+    /// Allow AI Agents (the core's setting, `Preferences::ai_agents`, off by default; ROADMAP.md, "Cera for AI agents"):
+    /// on, the core serves the AI agents' server on `mcp.sock`, off it stops and every agent's connection ends.
+    pub fn ai_agents(&self) -> bool {
+        Preferences::load(&self.settings).ai_agents
+    }
+
+    pub fn set_ai_agents(&self, on: bool) -> Result<(), BridgeError> {
+        let preferences = Preferences { ai_agents: on, ..Preferences::load(&self.settings) };
+        preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
+        let _ = self.switches.send(Switch::Agents(on));
+        Ok(())
+    }
+
+    /// Lets an agent see every account the core serves, or none: a stand-in until the AI Agents page has a switch for
+    /// each account (ROADMAP.md, 9A).
+    pub fn set_agents_see_every_account(&self, on: bool) {
+        let _ = self.switches.send(Switch::EveryAccount(on));
     }
 
     /// Quit Cera: every app is asked to quit, and once they have gone (or [`QUIT_PATIENCE`] has passed) the core
@@ -304,6 +360,7 @@ fn standing_of(process: &Process) -> CoreStanding {
 struct Ends {
     quit: Arc<Notify>,
     presenting: mpsc::UnboundedReceiver<AppKind>,
+    switching: mpsc::UnboundedReceiver<Switch>,
 }
 
 /// The core process from its start to its end.
@@ -337,6 +394,10 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
             Some(app) = asks.presenting.recv() => {
                 process.service().route(app.into(), cera_wire::messages::Route::Present);
             }
+            Some(switch) = asks.switching.recv() => match switch {
+                Switch::Agents(on) => process.set_agents(on),
+                Switch::EveryAccount(on) => process.set_agents_see_every_account(on),
+            },
         }
     };
     tracing::info!(why, "the core process ends: any app still open is asked to quit first");
@@ -371,6 +432,9 @@ mod tests {
             String::new()
         }
         fn check_peer(&self, _fd: i32) -> PeerAnswer {
+            PeerAnswer::Refused { why: "a test".to_owned() }
+        }
+        fn check_agent(&self, _fd: i32) -> PeerAnswer {
             PeerAnswer::Refused { why: "a test".to_owned() }
         }
         fn held_back(&self) -> bool {
