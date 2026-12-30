@@ -233,6 +233,18 @@ maintainer says; each with where it is and how it shows):
   grid; the tray's colour letter keeps its own. A draft is on the local branch `wip/icon-fill` (one commit: the drawing,
   the SVGs, DESIGN.md, `site/build.py`), unchecked: start from it or redo it. Check the dash and app grid on the GNOME
   VM and KDE's panel beside other apps, the App Icon rows in Preferences, About and the sign-in page.
+- **One account for contacts, as a choice (maintainer, 2026-12-30).** A person who keeps all their contacts in one
+  account (their private one, which syncs better and serves their work too) wants Cera to save and read contacts there.
+  Preferences, Contacts (Settings on the Mac), shown only with two or more accounts: **Save Contacts In**, "The Account
+  in Use" (today's rule: the group's or card's account, asking when unsure) or one account by its label ("Private",
+  "Work"). With an account chosen, New Contact, Add to Contacts…, Save as New Contact, an import and Add to Existing
+  Contact… go to it without asking (the form names the account and can change it); and the person card, a sender's
+  name and picture, the composer's suggestions and Go To's people read that account's card first and the others' only
+  as a fallback. Cards are still never merged across accounts, and the Contacts window still shows every account. If
+  the chosen account is signed out, today's rule holds until it is back. In the core (`cera_core::preferences`, the
+  person card's and the suggestions' lookup), a budget test showing no new request; DESIGN.md's account rules and
+  docs/parity.md's rows; the Mac's Settings row with 9A's follow-ups. Answers the open item below on Add to Existing
+  Contact…'s list.
 - **The hover buttons overlap the row's time and labels** (maintainer's screenshot, 2026-12-30: the envelope, archive
   and bin drawn over "Private 05:14", both readable through the gaps). DESIGN.md asks for an overlay with a short fade
   over the text behind; the bar (`list_row.rs`, `.cera-hover`, `row_hover.rs`) has no background. Fix, decided with
