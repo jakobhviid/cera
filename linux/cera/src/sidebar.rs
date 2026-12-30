@@ -685,7 +685,9 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
         .map(|place| {
             let key = format!("all/{:?}", place.kind);
             let recipients = matches!(place.kind, Kind::Sent | Kind::Drafts | Kind::Scheduled | Kind::Outbox);
-            let title = system_name(place.kind).map_or_else(|| place.name.clone(), str::to_owned);
+            // A system place in Cera's words (`Kind::title`): Proton's stored names follow its "show moved" setting
+            // ("All Drafts", "All Sent"), which in a merged sidebar read as every account's.
+            let title = place.kind.title().map_or_else(|| place.name.clone(), str::to_owned);
             let children = if several {
                 place
                     .each
@@ -780,25 +782,6 @@ fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, who
 /// A folder's unread mail with its subfolders': a message is in one folder, so they add up.
 fn unread_within(folder: &Place) -> u64 {
     folder.count + folder.children.iter().map(unread_within).sum::<u64>()
-}
-
-/// A system place's name in Cera's words. Proton's stored names follow its "show moved" setting ("All Drafts", "All
-/// Sent"), which in a merged sidebar read as every account's.
-fn system_name(kind: Kind) -> Option<&'static str> {
-    Some(match kind {
-        Kind::Inbox => "Inbox",
-        Kind::Snoozed => "Snoozed",
-        Kind::Scheduled => "Scheduled",
-        Kind::Drafts => "Drafts",
-        Kind::Sent => "Sent",
-        Kind::Outbox => "Outbox",
-        Kind::Starred => "Starred",
-        Kind::Archive => "Archive",
-        Kind::Spam => "Spam",
-        Kind::Trash => "Trash",
-        Kind::AllMail => "All Mail",
-        Kind::OtherSystem | Kind::Folder | Kind::Label => return None,
-    })
 }
 
 /// A system place's icon, from Adwaita's (Cera's own icons are to come, ROADMAP.md, M2).
