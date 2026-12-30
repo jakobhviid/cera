@@ -748,10 +748,12 @@ DESIGN.md the page. Left:
   sees is chosen per account, a switch each under Allow AI Agents, all off at first; mail, calendar and contacts
   tools all came together, since all three windows exist; a picture of a window is offered only while every open
   account is seen.
-- **Act** (its own switch, off by default): send, move, delete and the rest, each confirmed in the app before it goes,
-  since an agent that reads mail and can send is a path for prompt injection (Vox Nubis's design: a confirmation per
-  act, its own limits, an activity list). Its tools read the core's command table (`cera_core::commands`), as Go To
-  and the menus do.
+- **Act, as two modes (maintainer, 2026-12-30; low priority, planned in when it makes sense):** what an agent may do is
+  one choice, **Read Only** (the default, and all there is today) or **Ask Before Each Change**: an agent may then ask
+  to send, move, delete, answer or change anything, and each ask is shown in the app for the person to allow or
+  refuse before it goes; nothing but reading ever happens without that yes, since an agent that reads mail and can
+  send is a path for prompt injection (Vox Nubis's design: a confirmation per act, its own limits, an activity list).
+  Its tools read the core's command table (`cera_core::commands`), as Go To and the menus do.
 - **Interface, moving about:** going to a place, opening a message or a day, answering once the window has settled
   (Verso's `navigate`, `open_photo`), for checking the windows without synthetic input. Each start of a window's own
   fetch counts as the person's click would, through the same gate.
