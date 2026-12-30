@@ -104,6 +104,28 @@ pub(super) fn show_date(button: &gtk::MenuButton, date: Date) {
     }
 }
 
+/// A combo's list shown in whole words: the stock list cuts a name at twenty characters ("Every Month on the Las…"),
+/// and the web calendar's names are longer. The chosen one keeps GTK's check, as the stock rows have it.
+fn whole_words() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let line = gtk::Box::builder().spacing(12).build();
+        line.append(&gtk::Label::builder().xalign(0.0).hexpand(true).build());
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        item.property_expression("selected").bind(&check, "visible", gtk::Widget::NONE);
+        line.append(&check);
+        item.set_child(Some(&line));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        if let (Some(words), Some(label)) = (item.item().and_downcast::<gtk::StringObject>(), item.child().and_then(|line| line.first_child()).and_downcast::<gtk::Label>()) {
+            label.set_label(&words.string());
+        }
+    });
+    factory
+}
+
 fn time_entry(spoken: &str) -> gtk::Entry {
     let entry = gtk::Entry::builder().width_chars(7).max_width_chars(8).valign(gtk::Align::Center).css_classes(["cera-time-entry"]).build();
     entry.update_property(&[gtk::accessible::Property::Label(spoken)]);
@@ -398,7 +420,8 @@ impl ReminderRow {
         let kind = gtk::DropDown::from_strings(&["Notification", "Email"]);
         kind.set_valign(gtk::Align::Center);
         kind.set_selected(u32::from(reminder.by_email));
-        let row = adw::ActionRow::builder().title("Reminder").build();
+        // Tab goes to its three fields, not to the row, which does nothing of itself.
+        let row = adw::ActionRow::builder().title("Reminder").focusable(false).build();
         row.add_suffix(&choice);
         row.add_suffix(&kind);
         let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Remove").build();
@@ -715,6 +738,7 @@ fn build(
     }));
     let first_rule = chosen_rule.borrow().clone();
     let repeat = adw::ComboRow::builder().title("Repeat").build();
+    repeat.set_list_factory(Some(&whole_words()));
     let edit_custom = gtk::Button::builder().icon_name("document-edit-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Edit Custom Repeat…").build();
     repeat.add_suffix(&edit_custom);
     let offered: Rc<RefCell<Vec<Preset>>> = Rc::default();
@@ -1492,7 +1516,7 @@ mod tests {
     fn tab_stops_are_the_fields_one_edits() {
         crate::gtk_test::run("form_tab_stops", || {
             crate::gtk_test::Animations::set(false);
-            let (window, content) = open_form("dev.hviid.CeraFormTabs", None, None, None, Vec::new());
+            let (window, content) = open_form("dev.hviid.CeraFormTabs", None, Some(vec![Reminder { minutes_before: 15, by_email: false }, Reminder { minutes_before: 15, by_email: true }]), None, Vec::new());
             let dialog = window.window().visible_dialog().expect("dialog");
             let mut stops: Vec<String> = Vec::new();
             for _ in 0..30 {
@@ -1522,8 +1546,8 @@ mod tests {
             }
             assert!(stops.iter().all(|stop| !stop.starts_with("GtkSwitch")), "a switch is a stop: {stops:?}");
             assert!(stops.iter().all(|stop| !stop.starts_with("AdwActionRow Starts") && !stop.starts_with("AdwActionRow Ends")), "a row is a stop: {stops:?}");
-            assert!(stops.iter().all(|stop| !stop.starts_with("GtkListBoxRow")), "a bare row is a stop: {stops:?}");
-            assert!(stops.last().is_some_and(|stop| stop.starts_with("GtkText")) && stops.len() <= 12, "Attendees after {} stops: {stops:?}", stops.len());
+            assert!(stops.iter().all(|stop| !stop.starts_with("GtkListBoxRow") && !stop.starts_with("AdwActionRow Reminder")), "a bare row is a stop: {stops:?}");
+            assert!(stops.last().is_some_and(|stop| stop.starts_with("GtkText")) && stops.len() <= 19, "Attendees after {} stops: {stops:?}", stops.len());
         });
     }
 

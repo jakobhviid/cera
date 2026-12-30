@@ -1861,7 +1861,8 @@ dragging mail in.
   destructive style; Save (Ctrl+S, Ctrl+Return), Cancel and Escape. A new event's form left by Cancel or Escape puts
   the person back in the placeholder's popover, or the one line, with what they typed; leaving any form puts the focus
   back on the event in the grid. Tab goes only to the fields one edits: the All Day row and its switch are one stop,
-  and the Starts and Ends rows none (their date, time and entry are), so Attendees is twelve Tabs from the title. A change to a repeating
+  and the Starts, Ends and Reminder rows none (their date, time, lists and Remove are), so a form with the Meet button
+  and two reminders has Attendees eighteen Tabs from the title, where it had twenty-four. A change to a repeating
   event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event (what Return does),
   All Future Events (not from its first event) and All Events (red in a delete; one giving it a new rule not for one
   event), the narrowest first and Cancel last; one with invitees "Send Update
