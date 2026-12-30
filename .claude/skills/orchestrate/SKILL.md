@@ -56,6 +56,10 @@ A fresh agent per task, in a freed worktree; archive an agent once its work is m
   three gates).
 - Commit on `develop` in the main checkout only under the merge lock (`flock ~/.local/state/cera-agents/merge.lock git commit ...`),
   so a commit lands between two merges and never under one that is gating (its fast-forward would be refused).
+- Editing ROADMAP.md by script after a merge: remove an entry by its own bounds (its first line to the line before
+  the next `- **` or `**` at its level), never from one named entry to another named later: entries added between them
+  since are cut too (2026-12-30: four new entries were lost that way and restored from history). Dry-run on a copy
+  and count what is removed.
 - `tools/agents/resolve.py parity|guard|rows FILE|both FILE` resolves the conflicts that recur (the parity sheet,
   appended budget tests, ROADMAP's package rows, lists). Read `git diff` after it; then check that every row a branch
   added survived (`git show <commit> -- docs/parity.md`, each `+|` row present).
