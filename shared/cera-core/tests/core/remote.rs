@@ -178,6 +178,19 @@ pub(crate) fn messages(rows: &Rows) -> Vec<cera_wire::views::MessageLine> {
     }
 }
 
+/// The SDK counts a kept list's place once when it opens the list again after a restart, as GNOME's opening does: the
+/// inbox's count answered, apart from the sign-in's (which the fake expects once).
+pub(crate) async fn recounts_the_inbox(fake: &FakeProton) {
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/mail/v4/messages/count"))
+        .and(wiremock::matchers::query_param("LabelIDs[0]", "0"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Counts": [] })))
+        .with_priority(1)
+        .expect(..=1)
+        .mount(fake.server())
+        .await;
+}
+
 /// The next event of `kind` the core sent the app, others let by.
 async fn next_event<T>(events: &mut UnboundedReceiver<Event>, pick: impl Fn(Event) -> Option<T>) -> T {
     tokio::time::timeout(WAIT, async {
@@ -201,15 +214,7 @@ async fn a_mailbox_lists_its_rows_and_archive_takes_the_selected_out_with_the_ne
     fake.proton.mock_label_messages(&LabelId::inbox(), proton_ids(&["m-1"])).await;
     fake.proton.mock_put_messages_read(proton_ids(&["m-0", "m-2"]), vec![]).await;
     fake.proton.mock_put_messages_unread(proton_ids(&["m-0", "m-2"]), vec![]).await;
-    // The SDK counts a kept list's place once when it opens it again after a restart, as GNOME's opening does.
-    wiremock::Mock::given(wiremock::matchers::method("GET"))
-        .and(wiremock::matchers::path("/api/mail/v4/messages/count"))
-        .and(wiremock::matchers::query_param("LabelIDs[0]", "0"))
-        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Counts": [] })))
-        .with_priority(1)
-        .expect(..=1)
-        .mount(fake.server())
-        .await;
+    recounts_the_inbox(&fake).await;
     let process = process(&fake).await;
     let (mail, mut events) = app(&process, App::Mail).await;
 

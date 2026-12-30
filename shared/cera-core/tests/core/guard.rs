@@ -7680,6 +7680,12 @@ const THREE_APPS_AS_ONE_WINDOW: Budget = Budget { first: 1, again: 0 };
 /// An app that crashes and connects again, twenty times, opening its views each time: nothing.
 const AN_APP_RECONNECTING: Budget = Budget { first: 0, again: 0 };
 
+/// The Mac's Mail list over the wire, opened in three apps at once and again and again: no more than GNOME's list makes
+/// on the same store (a kept inbox's first page of fifty: the newer than its kept rows, the place's count, the rest of
+/// the page), and nothing again. A selection said asks nothing; More, the next page only.
+const MAILBOX_OPENED: Budget = Budget { first: 3, again: 0 };
+const MAILBOX_MORE: Budget = Budget { first: 1, again: 0 };
+
 /// Three apps' feeds while the store changes (a message read and unread through the core): the two changes' own
 /// requests and nothing of the feeds'; their views opened and closed thirty times after: nothing.
 const THE_FEEDS: Budget = Budget { first: 2, again: 0 };
@@ -8395,4 +8401,91 @@ async fn the_contacts_apps_changes_ask_proton_what_the_changes_need() {
     within("a contact made over the wire", &CONTACT_MADE, made - before, 0);
     within("a contact changed over the wire", &CONTACT_CHANGED, changed - made, undone - changed);
     process.quit();
+}
+
+/// A hundred and twenty messages kept in the inbox, an app's slice open in a core process.
+async fn many_kept() -> (FakeProton, cera_core::remote::Process, cera_client::Client, tokio::sync::mpsc::UnboundedReceiver<cera_client::Event>, Vec<cera_client::Subscription>) {
+    use cera_wire::hello::App;
+    let subjects: Vec<String> = (0..120).map(|at| format!("m-{at:03}")).collect();
+    let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
+    let (fake, _) = remote::kept_inbox(&subjects).await;
+    remote::recounts_the_inbox(&fake).await;
+    let process = remote::process(&fake).await;
+    let (mail, events) = remote::app(&process, App::Mail).await;
+    let slice = the_slice_open(&mail, 120).await;
+    (fake, process, mail, events, slice)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    // GNOME's list on the same store: the inbox opened at the page Mail's window opens.
+    let (gnome, process, _app, _, _slice) = many_kept().await;
+    let before = settled_count(&gnome).await;
+    let served = process.service().served();
+    let open = served[0].open.as_ref().expect("open");
+    let mut view = {
+        let places = open.places().await.expect("places");
+        let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox).expect("an inbox").id;
+        open.open_place(inbox, cera_core::mail_window::PAGE).await.expect("the inbox open")
+    };
+    settled(&mut view, cera_core::mail_window::PAGE).await;
+    let alone = settled_count(&gnome).await - before;
+    drop((view, served));
+
+    // The Mac's: three apps with the same list open at once.
+    let (fake, process, mail, mut events, _slice) = many_kept().await;
+    let before = settled_count(&fake).await;
+    let mut apps = vec![(mail, None)];
+    for kind in [App::Calendar, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        apps.push((app, None));
+    }
+    for (app, list) in &mut apps {
+        *list = Some(app.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open"));
+    }
+    for (_, list) in &mut apps {
+        remote::until(list.as_mut().expect("open"), |rows| remote::messages(rows).len() >= cera_core::mail_window::PAGE).await;
+    }
+    let first = settled_count(&fake).await - before;
+    assert!(first <= alone, "three apps' lists ask {first}, GNOME's one {alone}");
+
+    // Opened again and again: the store's rows.
+    for _ in 0..10 {
+        for (app, list) in &mut apps {
+            *list = None;
+            let mut again = app.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+            remote::until(&mut again, |rows| remote::messages(rows).len() >= cera_core::mail_window::PAGE).await;
+            *list = Some(again);
+        }
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("a mailbox opened", &MAILBOX_OPENED, first, again);
+
+    // A selection said: nothing asked.
+    let before = settled_count(&fake).await;
+    let (mail, list) = &mut apps[0];
+    let list = list.as_mut().expect("open");
+    let rows = remote::until(list, |_| true).await;
+    let keys: Vec<String> = remote::messages(&rows).iter().take(3).map(|line| line.key.clone()).collect();
+    for at in 0..3 {
+        mail.select(list.view(), keys[..=at].to_vec()).await.expect("said");
+        tokio::time::timeout(WAIT, async {
+            while !matches!(events.recv().await, Some(cera_client::Event::Selected { .. })) {}
+        })
+        .await
+        .expect("the selection's commands");
+    }
+    within("a selection", &Budget { first: 0, again: 0 }, settled_count(&fake).await - before, 0);
+
+    // More: the next page.
+    let before = settled_count(&fake).await;
+    let shown = remote::messages(&rows).len();
+    mail.more(list.view()).await.expect("said");
+    remote::until(list, |rows| remote::messages(rows).len() > shown).await;
+    let more = settled_count(&fake).await - before;
+    mail.more(list.view()).await.expect("said");
+    let after = settled_count(&fake).await - before - more;
+    within("more of a mailbox", &MAILBOX_MORE, more, after);
 }
