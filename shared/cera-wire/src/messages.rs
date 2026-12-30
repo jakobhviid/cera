@@ -308,6 +308,8 @@ pub enum Route {
     /// One message in Mail's window, opened as its notification's click opens it: `account` is Proton's user ID, `id`
     /// the message's id in the store.
     Message { account: String, id: u64 },
+    /// A reply to the message `id` of `account`, in a window of its own (a notification's Reply).
+    Reply { account: String, id: u64 },
     /// One event in Calendar's window, its popover open: where the event is kept, and when it starts (Unix seconds)
     /// and whether it lasts all day, to show its day.
     Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
@@ -359,6 +361,7 @@ mod tests {
             FromCore::Routed { route: Route::Quit },
             FromCore::Routed { route: Route::Inbox },
             FromCore::Routed { route: Route::Message { account: "u1".into(), id: 9 } },
+            FromCore::Routed { route: Route::Reply { account: "u1".into(), id: 9 } },
             FromCore::Routed {
                 route: Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false },
             },

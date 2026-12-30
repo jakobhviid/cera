@@ -1,8 +1,10 @@
 //! The bridge the Mac's core process calls from Swift (docs/design/mac-process-model.md, 2 and 5): Cera's core process
 //! (`cera_core::remote::Process`) with what only the Mac knows given as foreign traits, the Keychain ([`Keychain`]),
 //! and the clock's words, the check of each app's code, whether the background is held back and the end
-//! ([`Platform`]). The core process runs on the bridge's own runtime; Swift starts it, asks Quit Cera of it, and is
-//! told when it has ended, to end the app.
+//! ([`Platform`]), and the notifications, which Swift posts under the core's bundle as it is told ([`Notifications`]),
+//! every word and target the core's. The core process runs on the bridge's own runtime; Swift starts it, asks Quit
+//! Cera of it, hands it a notification's click or button ([`CoreProcess::answer`]), and is told when it has ended, to
+//! end the app.
 //!
 //! Opening a URL is not here: Proton's sign-in page is opened by the app that asked, from the front (the wire's
 //! `SignInPage`), so the core never opens one. Open at Login is Swift's (`SMAppService.mainApp`), the core's own
@@ -86,6 +88,142 @@ pub trait Platform: Send + Sync {
     fn ended(&self);
 }
 
+/// The core process's notifications, posted by the platform under the core's bundle, "Cera" (Swift's
+/// `CoreNotifications`, `UNUserNotificationCenter`): every word, button and target the core's
+/// (`cera_core::notify::notice`). Called on the bridge's threads, which may wait.
+#[uniffi::export(with_foreign)]
+pub trait Notifications: Send + Sync {
+    /// Posts `notice` now, replacing one posted under its ID.
+    fn post(&self, notice: Posted);
+    /// Withdraws the notifications `ids`, shown or held for later.
+    fn withdraw(&self, ids: Vec<String>);
+    /// The reminders of `account` the system holds ahead, each at its time: the whole set now, in place of what was
+    /// handed before (none takes back every one held for the account), so they fire though the core has quit.
+    fn hand_ahead(&self, account: String, notices: Vec<Posted>);
+    /// The IDs of Cera's notifications the system shows or holds now.
+    fn shown(&self) -> Vec<String>;
+}
+
+/// A notification as the platform posts it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Posted {
+    pub id: String,
+    /// Its kind's category ([`categories`]).
+    pub category: String,
+    pub title: String,
+    /// The account's label, with two or more accounts open.
+    pub subtitle: Option<String>,
+    pub body: String,
+    /// What its click and buttons do, kept with it (`userInfo`) and given back to [`CoreProcess::answer`].
+    pub answers: String,
+    /// It breaks through a Focus: a reminder (time-sensitive).
+    pub urgent: bool,
+    /// What it is grouped with: a message's conversation.
+    pub group: Option<String>,
+    /// A new message's sender, for the communication notification.
+    pub sender: Option<PostedSender>,
+    /// When it is shown, the Unix second, for one handed ahead; none now.
+    pub at: Option<i64>,
+}
+
+/// A new message's sender.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PostedSender {
+    pub name: String,
+    pub address: String,
+    /// The contact's photo as the store keeps it.
+    pub picture: Option<Vec<u8>>,
+}
+
+impl From<cera_core::notify::notice::Notice> for Posted {
+    fn from(notice: cera_core::notify::notice::Notice) -> Self {
+        Self {
+            category: notice.kind.key().to_owned(),
+            answers: notice.answers(),
+            subtitle: notice.account.clone(),
+            urgent: notice.urgent,
+            group: notice.group.clone(),
+            sender: notice.sender.clone().map(|sender| PostedSender { name: sender.name, address: sender.address, picture: sender.picture }),
+            at: notice.at.map(jiff::Timestamp::as_second),
+            id: notice.id,
+            title: notice.title,
+            body: notice.body,
+        }
+    }
+}
+
+/// A kind of notification, as the platform registers it before any is posted (the Mac's category).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Category {
+    pub id: String,
+    /// Its buttons, in order.
+    pub buttons: Vec<CategoryButton>,
+    /// What the lock screen says in its place while previews are hidden.
+    pub hidden_words: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CategoryButton {
+    /// Its key, the action's identifier, given back to [`CoreProcess::answer`].
+    pub key: String,
+    pub title: String,
+    /// It opens something in front of the person (a window, a link): the platform brings it forward.
+    pub opens: bool,
+}
+
+/// Every kind of notification the core posts, with its buttons, in the core's words.
+#[uniffi::export]
+pub fn categories() -> Vec<Category> {
+    use cera_core::notify::notice::{KINDS, opens};
+    KINDS
+        .iter()
+        .map(|kind| Category {
+            id: kind.key().to_owned(),
+            buttons: kind
+                .buttons()
+                .into_iter()
+                .map(|(key, title)| CategoryButton { key: key.to_owned(), title: title.to_owned(), opens: opens(key) })
+                .collect(),
+            hidden_words: kind.hidden_words().to_owned(),
+        })
+        .collect()
+}
+
+/// The key a click on the notification itself is given back as.
+#[uniffi::export]
+pub fn click_key() -> String {
+    cera_core::notify::notice::CLICK.to_owned()
+}
+
+/// What a notification's click or button comes to, for the platform to do at once (the person has just clicked): the
+/// app to bring forward, the link to open. The rest is the core's, queued until it is open.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Answering {
+    pub open: Option<AppKind>,
+    pub link: Option<String>,
+}
+
+/// The core's notifications for the platform's.
+struct Poster(Arc<dyn Notifications>);
+
+impl cera_core::remote::notices::Notices for Poster {
+    fn post(&self, notice: cera_core::notify::notice::Notice) {
+        self.0.post(notice.into());
+    }
+
+    fn withdraw(&self, ids: Vec<String>) {
+        self.0.withdraw(ids);
+    }
+
+    fn hand_ahead(&self, account: String, notices: Vec<cera_core::notify::notice::Notice>) {
+        self.0.hand_ahead(account, notices.into_iter().map(Posted::from).collect());
+    }
+
+    fn shown(&self) -> Vec<String> {
+        self.0.shown()
+    }
+}
+
 /// A peer's check, as the platform answers it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PeerAnswer {
@@ -120,6 +258,18 @@ pub enum AppKind {
     Mail,
     Calendar,
     Contacts,
+}
+
+impl AppKind {
+    /// The app, where it is one of the three (not a tool, which no notification opens).
+    fn of(app: cera_wire::hello::App) -> Option<Self> {
+        match app {
+            cera_wire::hello::App::Mail => Some(Self::Mail),
+            cera_wire::hello::App::Calendar => Some(Self::Calendar),
+            cera_wire::hello::App::Contacts => Some(Self::Contacts),
+            cera_wire::hello::App::Tool => None,
+        }
+    }
 }
 
 impl From<AppKind> for cera_wire::hello::App {
@@ -258,6 +408,8 @@ pub struct CoreProcess {
     menu: Arc<menu_bar::Menu>,
     routes: mpsc::UnboundedSender<(cera_wire::hello::App, cera_wire::messages::Route)>,
     routing: Mutex<Option<mpsc::UnboundedReceiver<(cera_wire::hello::App, cera_wire::messages::Route)>>>,
+    answers: mpsc::UnboundedSender<cera_core::notify::notice::Target>,
+    answering: Mutex<Option<mpsc::UnboundedReceiver<cera_core::notify::notice::Target>>>,
 }
 
 /// What Swift switches in the running core process.
@@ -280,6 +432,7 @@ impl CoreProcess {
         tree: Option<String>,
         keychain: Arc<dyn Keychain>,
         platform: Arc<dyn Platform>,
+        notifications: Arc<dyn Notifications>,
     ) -> Result<Arc<Self>, BridgeError> {
         let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
         std::fs::create_dir_all(&paths.data).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
@@ -308,6 +461,7 @@ impl CoreProcess {
             &jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system()),
             &*clock,
         )));
+        let (answers, answering) = mpsc::unbounded_channel();
         let opening = Opening {
             paths,
             keyring,
@@ -326,6 +480,7 @@ impl CoreProcess {
                 own_folder: false,
                 peer: Some(Arc::new(AgentPeers(Arc::clone(&platform)))),
             }),
+            notices: Some(Arc::new(Poster(notifications))),
         };
         Ok(Arc::new(Self {
             runtime,
@@ -342,23 +497,45 @@ impl CoreProcess {
             menu,
             routes,
             routing: Mutex::new(Some(routing)),
+            answers,
+            answering: Mutex::new(Some(answering)),
         }))
     }
 
     /// Starts the core process on the bridge's runtime: its log, its start noted, the accounts opened and served (or
     /// the page of a held start or of the Keychain's trouble), and the background work. A second call does nothing.
     pub fn start(&self) {
-        let (Some(opening), Some(presenting), Some(switching), Some(routing)) = (
+        let (Some(opening), Some(presenting), Some(switching), Some(routing), Some(answering)) = (
             locked(&self.opening).take(),
             locked(&self.presenting).take(),
             locked(&self.switching).take(),
             locked(&self.routing).take(),
+            locked(&self.answering).take(),
         ) else {
             return;
         };
         let (platform, quit, standing) = (Arc::clone(&self.platform), Arc::clone(&self.quit), Arc::clone(&self.standing));
         let menu = Arc::clone(&self.menu);
-        self.runtime.spawn(drive(opening, platform, Ends { quit, presenting, switching, routing, menu }, standing));
+        let settings = self.settings.clone();
+        self.runtime.spawn(drive(
+            opening,
+            platform,
+            Ends { quit, presenting, switching, routing, menu, answering, settings },
+            standing,
+        ));
+    }
+
+    /// A notification clicked (`key` the click's, [`click_key`]) or one of its buttons, its `answers` as it was posted
+    /// with them: what the platform does at once (the app to open, the link), the rest queued for the core, which
+    /// does it once it is open (a click or an answer that started it). Unknown answers come to nothing.
+    pub fn answer(&self, answers: String, key: String) -> Answering {
+        let Some(target) = cera_core::notify::notice::answered(&answers, &key) else {
+            tracing::info!(key, "a notification's answer the core does not know");
+            return Answering { open: None, link: None };
+        };
+        let answering = Answering { open: target.app().and_then(AppKind::of), link: target.link().map(str::to_owned) };
+        let _ = self.answers.send(target);
+        answering
     }
 
     /// Present to `app`: its window brought forward (the menu bar item's rows, a notification's click), held for its
@@ -474,13 +651,16 @@ fn standing_of(process: &Process) -> CoreStanding {
     }
 }
 
-/// What Swift asks of the running core process: Quit Cera, and an app's window presented.
+/// What Swift asks of the running core process: Quit Cera, an app's window presented, a notification answered.
 struct Ends {
     quit: Arc<Notify>,
     presenting: mpsc::UnboundedReceiver<AppKind>,
     switching: mpsc::UnboundedReceiver<Switch>,
     routing: mpsc::UnboundedReceiver<(cera_wire::hello::App, cera_wire::messages::Route)>,
     menu: Arc<menu_bar::Menu>,
+    answering: mpsc::UnboundedReceiver<cera_core::notify::notice::Target>,
+    /// The settings' file, for Keep Running in the Background.
+    settings: PathBuf,
 }
 
 /// The core process from its start to its end.
@@ -532,6 +712,20 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                 Switch::EveryAccount(on) => process.set_agents_see_every_account(on),
                 Switch::MenuBar => process.menu_bar().refresh(),
             },
+            Some(target) = asks.answering.recv() => {
+                let work = process.answer(target);
+                // Started for an answer with no app and Keep Running in the Background off: it quits again once the
+                // answer is done (mac-process-model.md, 5).
+                if let Some(work) = work
+                    && process.service().connected() == 0
+                    && !Preferences::load(&asks.settings).run_in_background
+                {
+                    let _ = work.await;
+                    if process.service().connected() == 0 {
+                        break "a notification answered with no app, and Keep Running in the Background off";
+                    }
+                }
+            }
         }
     };
     tracing::info!(why, "the core process ends: any app still open is asked to quit first");
@@ -578,6 +772,33 @@ mod tests {
         fn ended(&self) {}
     }
 
+    struct Unposted;
+
+    impl Notifications for Unposted {
+        fn post(&self, _notice: Posted) {}
+        fn withdraw(&self, _ids: Vec<String>) {}
+        fn hand_ahead(&self, _account: String, _notices: Vec<Posted>) {}
+        fn shown(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn every_kind_is_registered_with_its_buttons_and_a_click_is_answered() {
+        let kinds = categories();
+        let message = kinds.iter().find(|kind| kind.id == "message").expect("mail's");
+        let titles: Vec<&str> = message.buttons.iter().map(|button| button.title.as_str()).collect();
+        assert_eq!(titles, ["Archive", "Mark as Read", "Reply"]);
+        assert!(message.buttons.iter().find(|button| button.key == "reply").is_some_and(|reply| reply.opens), "Reply opens");
+        assert_eq!(message.hidden_words, "New Mail");
+        let folder = tempfile::tempdir().expect("a folder");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted)).expect("a core");
+        let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
+        assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
+        assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some("https://meet.proton.me/x".into()) });
+        assert_eq!(core.answer("{}".into(), click_key()), Answering { open: None, link: None });
+    }
+
     fn folders(folder: &tempfile::TempDir) -> Folders {
         let at = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
         Folders { data: at("data"), cache: at("cache"), group: at("group") }
@@ -596,11 +817,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet)).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet));
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted)).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted));
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet)).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted)).is_ok(), "taken again");
     }
 
     #[test]

@@ -19,18 +19,15 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use cera_calendar::recurrence::When as Times;
 use cera_core::core::OpenAccount;
 use cera_core::invitations::Answer;
-use cera_core::notify::calendar::{
-    InvitationChange, ReminderChange, Waiting, invitation_id, invitation_title, join_offered, reminder_body,
-    reminder_id,
-};
+use cera_core::notify::calendar::{InvitationChange, ReminderChange, invitation_id, reminder_id};
+use cera_core::notify::notice::{self, Notice, Target, Words};
 use cera_core::notify::{self, Change, Choices};
-use cera_core::running::notifications::{Ask, Told};
+use cera_core::running::notifications::{Ask, Posting, Told};
 use gtk::{gio, glib};
 
 use crate::mail_window::MailWindow;
@@ -112,6 +109,7 @@ pub fn start(model: &Rc<Model>) {
                 Arc::clone(open),
                 account.user_id.clone(),
                 (wanted.notify_reminders, wanted.notify_invitations),
+                Posting::gnome(),
                 asked,
                 told.clone(),
             ));
@@ -122,7 +120,7 @@ pub fn start(model: &Rc<Model>) {
 }
 
 /// "Jane Doe must sign in again", once per account while it stays closed (DESIGN.md), with Sign In…; withdrawn once it
-/// is open again.
+/// is open again. The words are the core's (`notify::notice::sign_in`).
 fn sign_in_notices(model: &Model) {
     let Some(app) = gio::Application::default() else { return };
     let closed = model.closed_accounts();
@@ -130,25 +128,15 @@ fn sign_in_notices(model: &Model) {
         // Once per account while it stays closed (`running::SaidOnce`); taken back once it is open again.
         let (new, open_again) = told.follow(closed.iter().map(|(account, _)| account.user_id.as_str()));
         for user_id in open_again {
-            withdraw(&app, &sign_in_id(&user_id));
+            withdraw(&app, &notice::sign_in_id(&user_id));
         }
         for (account, problem) in &closed {
-            if !new.contains(&account.user_id) {
-                continue;
+            if new.contains(&account.user_id) {
+                let said = notice::sign_in(&account.user_id, &shown_name(account), problem);
+                post(&app, said.id.clone(), &gio_of(&said));
             }
-            let notice = gio::Notification::new(&format!("{} must sign in again", shown_name(account)));
-            if !problem.is_empty() {
-                notice.set_body(Some(problem));
-            }
-            notice.add_button_with_target_value("Sign In…", "app.sign-in", Some(&account.user_id.to_variant()));
-            notice.set_default_action_and_target_value("app.sign-in", Some(&account.user_id.to_variant()));
-            post(&app, sign_in_id(&account.user_id), &notice);
         }
     });
-}
-
-fn sign_in_id(user_id: &str) -> String {
-    format!("sign-in/{user_id}")
 }
 
 /// The account's label, said first in a notification when two or more accounts are open.
@@ -161,14 +149,73 @@ fn account_words(user_id: &str) -> Option<String> {
     open.iter().find(|(account, _)| account.user_id == user_id).map(|(account, _)| label(account))
 }
 
-/// Posts and withdraws what an account's task said.
+/// A notice of the core's as GNOME shows it: the title, the body after the account's label, the buttons in order, a
+/// click's action, reminders at high priority (DESIGN.md: not the portal's alarm-clock category).
+fn gio_of(said: &Notice) -> gio::Notification {
+    let shown = gio::Notification::new(&said.title);
+    let body = said.body_after_account();
+    if !body.is_empty() {
+        shown.set_body(Some(&body));
+    }
+    if said.urgent {
+        shown.set_priority(gio::NotificationPriority::High);
+    }
+    if let Some(click) = &said.click {
+        match action_of(click) {
+            (action, Some(target)) => shown.set_default_action_and_target_value(action, Some(&target)),
+            (action, None) => shown.set_default_action(action),
+        }
+    }
+    for button in &said.buttons {
+        match action_of(&button.target) {
+            (action, Some(target)) => shown.add_button_with_target_value(button.title, action, Some(&target)),
+            (action, None) => shown.add_button(button.title, action),
+        }
+    }
+    shown
+}
+
+/// The application's action for what a click or a button does (`application.rs` holds them), with its target.
+fn action_of(target: &Target) -> (&'static str, Option<glib::Variant>) {
+    match target.clone() {
+        Target::Message { account, id } => ("app.notification-open", Some((account, id).to_variant())),
+        Target::Inbox { .. } => ("app.inbox", None),
+        Target::Event { account, calendar, event, start, all_day } => {
+            ("app.notification-event", Some((account, calendar, event, start, all_day).to_variant()))
+        }
+        Target::Reply { account, id } => ("app.notification-reply", Some((account, id).to_variant())),
+        Target::SignIn { account } => ("app.sign-in", Some(account.to_variant())),
+        Target::Archive { account, id } => ("app.notification-archive", Some((account, id).to_variant())),
+        Target::Read { account, id } => ("app.notification-read", Some((account, id).to_variant())),
+        Target::Snooze { account, calendar, alarm } => ("app.notification-snooze", Some((account, calendar, alarm).to_variant())),
+        Target::Answer { account, calendar, event, answer, title } => (
+            "app.notification-answer",
+            Some((account, calendar, event, answer_key(answer.into()).to_owned(), title).to_variant()),
+        ),
+        Target::Join { link } => ("app.join", Some(link.to_variant())),
+    }
+}
+
+/// A time of day in the desktop's clock.
+fn clock_words(time: &jiff::Zoned) -> String {
+    glib::DateTime::from_local(
+        i32::from(time.year()),
+        i32::from(time.month()),
+        i32::from(time.day()),
+        i32::from(time.hour()),
+        i32::from(time.minute()),
+        0.0,
+    )
+    .map(|time| crate::clock::clock_of(&time))
+    .unwrap_or_default()
+}
+
+/// Posts and withdraws what an account's task said, in the core's words (`notify::notice`).
 fn show(user_id: &str, news: Told) {
     let Some(app) = gio::Application::default() else { return };
     let whose = account_words(user_id);
-    let with_account = |text: &str| match &whose {
-        Some(whose) => format!("{whose}: {text}"),
-        None => text.to_owned(),
-    };
+    let names = crate::card_names::get();
+    let words = Words { account: whose.as_deref(), names: &names, clock: &clock_words, zone: jiff::tz::TimeZone::system() };
     match news {
         Told::Mail(changes) => {
             for change in changes {
@@ -177,29 +224,17 @@ fn show(user_id: &str, news: Told) {
                         if reading(user_id, id, thread) {
                             continue;
                         }
-                        // By the card's name where the sender's address is on one (`cera_core::card_names`).
-                        let from_name = crate::card_names::get().name(Some(user_id), &from_name, &from);
-                        let sender = if from_name.is_empty() { from } else { from_name };
-                        let notice = gio::Notification::new(&sender);
-                        let subject = if subject.trim().is_empty() { "(No Subject)" } else { subject.trim() };
-                        notice.set_body(Some(&with_account(subject)));
-                        let target = (user_id.to_owned(), id).to_variant();
-                        notice.set_default_action_and_target_value("app.notification-open", Some(&target));
-                        notice.add_button_with_target_value("Archive", "app.notification-archive", Some(&target));
-                        notice.add_button_with_target_value("Mark as Read", "app.notification-read", Some(&target));
-                        notice.add_button_with_target_value("Reply", "app.notification-reply", Some(&target));
-                        post(&app, notify::mail_id(user_id, &remote), &notice);
+                        let said = notice::message(user_id, (id, &remote, thread), (&from, &from_name), &subject, &words);
+                        post(&app, said.id.clone(), &gio_of(&said));
                     }
                     Change::Summary { ids, news } => {
-                        let notice = gio::Notification::new(&notify::summary_title(ids.len()));
-                        notice.set_body(Some(&with_account("In the Inbox")));
-                        notice.set_default_action("app.inbox");
+                        let said = notice::summary(user_id, ids.len(), &words);
                         // Grown by new mail, it goes and comes again, so the server shows it as new: posted over itself,
                         // GLib replaces it in place (`replaces_id`), for which KDE Plasma shows no popup.
                         if news {
-                            withdraw(&app, &notify::summary_id(user_id));
+                            withdraw(&app, &said.id);
                         }
-                        post(&app, notify::summary_id(user_id), &notice);
+                        post(&app, said.id.clone(), &gio_of(&said));
                     }
                     Change::Withdraw { remote, .. } => withdraw(&app, &notify::mail_id(user_id, &remote)),
                     Change::WithdrawSummary => withdraw(&app, &notify::summary_id(user_id)),
@@ -208,23 +243,11 @@ fn show(user_id: &str, news: Told) {
         }
         Told::Calendar(changes) => {
             let now = jiff::Timestamp::now();
-            let zone = jiff::tz::TimeZone::system();
             for change in changes.reminders {
                 match change {
                     ReminderChange::Post(reminder) => {
-                        let title = if reminder.title.trim().is_empty() { "Event" } else { reminder.title.trim() };
-                        let notice = gio::Notification::new(title);
-                        notice.set_body(Some(&with_account(&reminder_body(&reminder, now, &zone))));
-                        // DESIGN.md: reminders at high priority, not the portal's alarm-clock category.
-                        notice.set_priority(gio::NotificationPriority::High);
-                        if let Some(link) = join_offered(&reminder, now) {
-                            notice.add_button_with_target_value("Join", "app.join", Some(&link.to_variant()));
-                        }
-                        let snooze = (user_id.to_owned(), reminder.calendar_id.clone(), reminder.alarm_id.clone()).to_variant();
-                        notice.add_button_with_target_value("Snooze", "app.notification-snooze", Some(&snooze));
-                        let event = event_target(user_id, &reminder.calendar_id, &reminder.event_id, reminder.starts_at, reminder.all_day);
-                        notice.set_default_action_and_target_value("app.notification-event", Some(&event));
-                        post(&app, reminder_id(user_id, &reminder.calendar_id, &reminder.alarm_id), &notice);
+                        let said = notice::reminder(user_id, &reminder, now, &words);
+                        post(&app, said.id.clone(), &gio_of(&said));
                     }
                     ReminderChange::Withdraw { calendar_id, alarm_id } => withdraw(&app, &reminder_id(user_id, &calendar_id, &alarm_id)),
                 }
@@ -232,20 +255,15 @@ fn show(user_id: &str, news: Told) {
             for change in changes.invitations {
                 match change {
                     InvitationChange::Post(waiting) => {
-                        let notice = gio::Notification::new(&invitation_title(&waiting, &crate::card_names::get(), user_id));
-                        notice.set_body(Some(&with_account(&when_words(&waiting))));
-                        for (answer, words) in crate::calendar::answers::ANSWERS {
-                            let target = (user_id.to_owned(), waiting.calendar_id.clone(), waiting.event_id.clone(), answer_key(answer).to_owned(), waiting.title.clone());
-                            notice.add_button_with_target_value(words, "app.notification-answer", Some(&target.to_variant()));
-                        }
-                        let event = event_target(user_id, &waiting.calendar_id, &waiting.event_id, waiting.start.timestamp(), waiting.all_day);
-                        notice.set_default_action_and_target_value("app.notification-event", Some(&event));
-                        post(&app, invitation_id(user_id, &waiting.calendar_id, &waiting.event_id), &notice);
+                        let said = notice::invitation(user_id, &waiting, &words);
+                        post(&app, said.id.clone(), &gio_of(&said));
                     }
                     InvitationChange::Withdraw { calendar_id, event_id } => withdraw(&app, &invitation_id(user_id, &calendar_id, &event_id)),
                 }
             }
         }
+        // GNOME hands nothing ahead (`Posting::gnome`).
+        Told::Ahead(_) => {}
     }
 }
 
@@ -254,23 +272,6 @@ fn reading(user_id: &str, message: u64, thread: u64) -> bool {
     let Some(mail) = crate::application::mail() else { return false };
     let Some(open) = FOLLOWED.with(|followed| followed.borrow().get(user_id).map(|followed| Arc::clone(&followed.open))) else { return false };
     mail.window().is_active() && mail.is_reading(&open, message, thread)
-}
-
-/// "Monday 28 December, 14:00", or the day alone for an all-day event: an invitation's time in the desktop's clock.
-fn when_words(waiting: &Waiting) -> String {
-    let local = waiting.start.with_time_zone(jiff::tz::TimeZone::system());
-    let Ok(time) = glib::DateTime::from_local(
-        i32::from(local.year()),
-        i32::from(local.month()),
-        i32::from(local.day()),
-        i32::from(local.hour()),
-        i32::from(local.minute()),
-        0.0,
-    ) else {
-        return String::new();
-    };
-    let day = time.format("%A %-d %B").map(|day| day.to_string()).unwrap_or_default();
-    if waiting.all_day { day } else { format!("{day}, {}", crate::clock::clock_of(&time)) }
 }
 
 fn answer_key(answer: Answer) -> &'static str {
@@ -288,12 +289,6 @@ fn answer_of(key: &str) -> Option<Answer> {
         "no" => Some(Answer::No),
         _ => None,
     }
-}
-
-/// An event to open in the Calendar window: its account, calendar, event, its occurrence's start and whether it is
-/// all day.
-fn event_target(user_id: &str, calendar_id: &str, event_id: &str, start: jiff::Timestamp, all_day: bool) -> glib::Variant {
-    (user_id.to_owned(), calendar_id.to_owned(), event_id.to_owned(), start.as_second(), all_day).to_variant()
 }
 
 /// The account whose key is `user_id`, if open.
@@ -357,29 +352,23 @@ pub fn reply(mail: &MailWindow, user_id: &str, id: u64) {
     crate::composer::Composer::reply_in_window(mail, at, id, how);
 }
 
-/// Archive or Mark as Read, with no window: the core's own action (the SDK's queue, as a window's), its failure said
-/// in a notification of its own, as no window shows it.
+/// Archive or Mark as Read, with no window: the core's own work (`OpenAccount::notification_work`, the SDK's queue as a
+/// window's), its failure said in a notification of its own, in the core's words, as no window shows it.
 pub fn act(user_id: &str, id: u64, archive: bool) {
     let Some(open) = account(user_id) else { return };
+    let account = user_id.to_owned();
+    let target = if archive { Target::Archive { account, id } } else { Target::Read { account, id } };
     tasks::run(
-        async move {
-            let act = if archive {
-                let places = open.places().await?;
-                let Some(archive) = places.system.iter().find(|place| place.kind == cera_core::places::Kind::Archive) else {
-                    return Err(cera_core::mail::MailError::Sdk("the account has no Archive".to_owned()));
-                };
-                cera_core::actions::Act::MoveTo(archive.id)
-            } else {
-                cera_core::actions::Act::Read
-            };
-            open.act(act, &[id]).await?.done(Duration::from_secs(30)).await
+        {
+            let target = target.clone();
+            async move { open.notification_work(&target).await }
         },
         move |done| {
-            if let Err(error) = done {
-                let Some(app) = gio::Application::default() else { return };
-                let notice = gio::Notification::new(if archive { "The message was not archived" } else { "The message was not marked as read" });
-                notice.set_body(Some(&error.to_string()));
-                app.send_notification(None, &notice);
+            if let Err(problem) = done
+                && let Some(said) = notice::not_done(&target, &problem)
+                && let Some(app) = gio::Application::default()
+            {
+                app.send_notification(None, &gio_of(&said));
             }
         },
     );

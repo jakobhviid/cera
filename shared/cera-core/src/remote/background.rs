@@ -5,9 +5,12 @@
 //! and its auto-reply. Every step is the same call GNOME's makes, with the same checks first, so the requests are
 //! GNOME's (`tests/core/guard.rs`).
 //!
-//! Not run here until their packages bring them to the Mac: the notifications' follow loop (9C;
-//! `running::notifications`; the menu bar item's summary is [`super::menu_bar`]'s, 9B), the system's calendars and contacts, the local CalDAV and CardDAV
-//! server, the desktop's search and the AI agents' server (8C). Whether "a window is in use" is, until the apps say
+//! Each account's notifications are followed here too where the platform posts them ([`super::notices`], the Mac's
+//! core process), at GNOME's step (`Step::Notifications`, at once); the menu bar item's summary is
+//! [`super::menu_bar`]'s (9B).
+//!
+//! Not run here until their packages bring them to the Mac: the system's calendars and contacts, the local CalDAV and
+//! CardDAV server, the desktop's search and the AI agents' server (8C). Whether "a window is in use" is, until the apps say
 //! which of their windows show (8B), whether an app is connected.
 
 use std::path::PathBuf;
@@ -51,9 +54,22 @@ impl Pacing {
     };
 }
 
+/// The platform's notifications, and the person's clock for their words.
+pub type Posting = (Arc<dyn super::notices::Notices>, super::Clock);
+
 /// The core process's background work while it runs: dropped, every step stops.
 pub struct Background {
     tasks: Vec<tokio::task::AbortHandle>,
+    /// The notifications, where the platform posts them.
+    notes: Option<Arc<super::notices::Notes>>,
+}
+
+impl Background {
+    /// A button's work with no window (Archive, Mark as Read, Snooze and the answers), where notifications are
+    /// followed: the work, to wait for.
+    pub fn answer(&self, target: crate::notify::notice::Target) -> Option<tokio::task::JoinHandle<()>> {
+        self.notes.as_ref().map(|notes| notes.answer(target))
+    }
 }
 
 impl Drop for Background {
@@ -124,13 +140,14 @@ fn windows(apps: usize) -> Windows {
 
 impl Background {
     /// Starts the steps for the accounts `served` gives, now and as they change, on the runtime it is called on.
-    /// `apps` is how many apps are connected.
+    /// `apps` is how many apps are connected; `notices`, where the platform posts notifications, with the person's
+    /// clock for their words.
     pub fn start(
         core: Arc<Core>,
         mut served: watch::Receiver<Arc<Vec<Served>>>,
         mut apps: watch::Receiver<usize>,
         conditions: Arc<dyn Conditions>,
-        data: PathBuf,
+        (data, notices): (PathBuf, Option<Posting>),
         pacing: Pacing,
     ) -> Self {
         let guard = Arc::clone(core.guard());
@@ -138,6 +155,13 @@ impl Background {
             let conditions = Arc::clone(&conditions);
             Arc::new(move || conditions.held_back())
         };
+        let mut tasks = Vec::new();
+        // Each account's notifications, at once (`Step::Notifications`).
+        let notes = notices.map(|(notices, clock)| {
+            let (notes, task) = super::notices::start(notices, served.clone(), data.clone(), clock);
+            tasks.push(task.abort_handle());
+            notes
+        });
         let shared = Shared {
             core: Arc::clone(&core),
             data,
@@ -145,7 +169,6 @@ impl Background {
             gates: Arc::default(),
             served: served.clone(),
         };
-        let mut tasks = Vec::new();
 
         // The content index's pace: held back as the platform says, and while no app is connected.
         core.content_pace().set_held_back(Arc::clone(&held_back), Arc::clone(&guard));
@@ -264,6 +287,6 @@ impl Background {
                 .abort_handle(),
             );
         }
-        Self { tasks }
+        Self { tasks, notes }
     }
 }

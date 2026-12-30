@@ -253,3 +253,28 @@ async fn the_core_process_ends_with_the_last_app_unless_kept_running() {
     assert!(ended.is_ok(), "the last app quit: it ends");
     process.quit();
 }
+
+/// A notification clicked, or a button that shows a window (`Process::answer`), is carried to the app whose window it
+/// is, waiting for its hello when it is not running yet (Launch Services is starting it for the click): a message to
+/// Cera Mail, an event to Cera Calendar. A button done with no window, with no background running it, routes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notifications_click_is_carried_to_its_app() {
+    use cera_core::notify::notice::Target;
+    let fake = signed_in().await;
+    let process = remote::process(&fake).await;
+    assert!(process.answer(Target::Message { account: TEST_USER_ID.to_owned(), id: 7 }).is_none(), "routed, not worked");
+    let event = Target::Event { account: TEST_USER_ID.to_owned(), calendar: "c".into(), event: "e".into(), start: 5, all_day: false };
+    process.answer(event);
+    assert!(process.answer(Target::Read { account: TEST_USER_ID.to_owned(), id: 7 }).is_none(), "no background here");
+    let (_mail, mut mail_heard) = remote::app(&process, App::Mail).await;
+    assert_eq!(in_time(mail_heard.recv()).await, Some(Event::Routed(Route::Message { account: TEST_USER_ID.to_owned(), id: 7 })));
+    let (_calendar, mut calendar_heard) = remote::app(&process, App::Calendar).await;
+    let heard = in_time(calendar_heard.recv()).await;
+    assert_eq!(
+        heard,
+        Some(Event::Routed(Route::Event { account: TEST_USER_ID.to_owned(), calendar: "c".into(), event: "e".into(), start: 5, all_day: false }))
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(mail_heard.try_recv().is_err(), "nothing more for Mail");
+    process.quit();
+}

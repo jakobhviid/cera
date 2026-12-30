@@ -12,6 +12,12 @@
 	<string>public.app-category.productivity</string>
 	<key>LSUIElement</key>
 	<true/>
+	<!-- A new message's notification is a communication notification (Notifications/CoreNotifications.swift): the
+	     intent it is made from is one the core says it handles. -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>
 	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>

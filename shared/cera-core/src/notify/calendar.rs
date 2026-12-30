@@ -138,6 +138,24 @@ impl Reminders {
         self.snoozed.insert(key, now.checked_add(SNOOZE).unwrap_or(now));
     }
 
+    /// What is handed to the system ahead at `now`, so it fires though Cera has quit (the Mac's): each of `kept`
+    /// firing after `now` not decided yet, at its time, and each snoozed, at its snooze's end while its event has not
+    /// ended by then; soonest first.
+    pub fn ahead(&self, kept: &[DueReminder], now: Timestamp) -> Vec<(DueReminder, Timestamp)> {
+        let mut ahead: Vec<(DueReminder, Timestamp)> = kept
+            .iter()
+            .filter(|reminder| reminder.fires_at > now && !self.decided.contains(&key_of(reminder)))
+            .map(|reminder| (reminder.clone(), reminder.fires_at))
+            .collect();
+        for (key, until) in &self.snoozed {
+            if let Some(reminder) = kept.iter().find(|reminder| key_of(reminder) == *key && reminder.ends_at > *until) {
+                ahead.push((reminder.clone(), *until));
+            }
+        }
+        ahead.sort_by(|first, second| first.1.cmp(&second.1).then_with(|| first.0.alarm_id.cmp(&second.0.alarm_id)));
+        ahead
+    }
+
     /// When something next changes for `kept` after `now`: a reminder fires, a snooze ends, or an event shown ends.
     pub fn next_change(&self, kept: &[DueReminder], now: Timestamp) -> Option<Timestamp> {
         let firing = kept.iter().filter(|reminder| reminder.fires_at > now && !self.decided.contains(&key_of(reminder))).map(|reminder| reminder.fires_at);
@@ -393,6 +411,19 @@ impl CalendarNotifier {
         Ok(changes)
     }
 
+    /// The reminders to hand to the system ahead at `now`, up to `horizon` after it (the Mac's 24 hours,
+    /// [`Reminders::ahead`]): read from the store only, none while reminders are off.
+    pub async fn ahead(&self, now: Timestamp, horizon: SignedDuration) -> Result<Vec<(DueReminder, Timestamp)>, MailError> {
+        if !self.want_reminders {
+            return Ok(Vec::new());
+        }
+        let calendars: Vec<String> = self.account.kept_calendars().await.into_iter().map(|calendar| calendar.id).collect();
+        let from = now.checked_sub(SHOWN_AT_MOST).map_err(sdk)?;
+        let to = now.checked_add(horizon).map_err(sdk)?;
+        let kept = self.account.kept_reminders(&calendars, from, to).await?;
+        Ok(self.reminders.ahead(&kept, now))
+    }
+
     /// Waits ([`Self::wait`]), then looks ([`Self::look`]). Changes that come in a burst make one look.
     pub async fn next(&mut self) -> Result<CalendarChanges, MailError> {
         self.wait().await;
@@ -463,6 +494,18 @@ mod tests {
         assert_eq!(reminders.next_change(&kept, at(9)), Some(at(10)));
         assert_eq!(posted(&reminders.update(&kept, at(10))), ["a"]);
         assert!(reminders.update(&kept, at(11)).is_empty(), "once");
+    }
+
+    #[test]
+    fn ahead_are_those_still_to_fire_and_those_snoozed() {
+        let mut reminders = Reminders::default();
+        let kept = [reminder("a", 10, 20), reminder("b", 30, 40)];
+        let alarms = |ahead: Vec<(DueReminder, Timestamp)>| ahead.into_iter().map(|(reminder, at)| (reminder.alarm_id, at)).collect::<Vec<_>>();
+        assert_eq!(alarms(reminders.ahead(&kept, at(9))), [("a".to_owned(), at(10)), ("b".to_owned(), at(30))]);
+        assert_eq!(posted(&reminders.update(&kept, at(10))), ["a"]);
+        assert_eq!(alarms(reminders.ahead(&kept, at(10))), [("b".to_owned(), at(30))], "posted: no longer ahead");
+        reminders.snooze("c", "a", at(11));
+        assert_eq!(alarms(reminders.ahead(&kept, at(11))), [("a".to_owned(), at(16)), ("b".to_owned(), at(30))], "snoozed: at its end");
     }
 
     #[test]

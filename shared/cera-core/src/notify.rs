@@ -29,6 +29,7 @@ use crate::mail::{MailError, sdk};
 
 pub mod calendar;
 mod choices;
+pub mod notice;
 
 pub use choices::{Choices, NewMail};
 
@@ -141,9 +142,19 @@ pub struct Notifications {
     summarized: BTreeSet<u64>,
     /// Every message already decided on, so a message is posted at most once, even after it is withdrawn.
     decided: BTreeSet<u64>,
+    /// Each message its own notification however many come, for a platform that groups them by conversation itself
+    /// (the Mac's), so none makes a summary.
+    each_alone: bool,
 }
 
 impl Notifications {
+    /// Each message its own notification however many come at once, never a summary: for a platform that groups
+    /// them by conversation itself (the Mac's, DESIGN.md, "Notifications").
+    #[must_use]
+    pub fn each_alone() -> Self {
+        Self { each_alone: true, ..Self::default() }
+    }
+
     /// The changes for the account's watched places as the store has them now (`arrivals`, any order). A message
     /// missing from `arrivals` is gone or moved out of every watched place.
     pub fn update(&mut self, arrivals: &[Arrival], watch: &Watch) -> Vec<Change> {
@@ -171,7 +182,8 @@ impl Notifications {
         self.decided.extend(arrivals.iter().filter(|arrival| arrival.time >= watch.since).map(|arrival| arrival.id));
         new.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
         // Only new mail makes or grows a summary: a look with nothing new (each store change brings one) says nothing.
-        let into_summary = !new.is_empty()
+        let into_summary = !self.each_alone
+            && !new.is_empty()
             && (new.len() + self.shown.len() + self.summarized.len() > SUMMARY_FROM || !self.summarized.is_empty());
         if into_summary {
             // Into the summary, with whatever was shown alone, which the summary replaces.
@@ -419,6 +431,13 @@ impl Notifier {
         Ok(())
     }
 
+    /// Each message its own notification, never a summary ([`Notifications::each_alone`]), from the first look.
+    #[must_use]
+    pub fn each_alone(mut self) -> Self {
+        self.shown = Notifications::each_alone();
+        self
+    }
+
     /// The thread open and focused in front of the person changed: its notifications go at the next look.
     pub fn focus(&mut self, thread: Option<u64>) {
         if self.watch.focused_thread != thread {
@@ -584,6 +603,16 @@ mod tests {
         let changes = notifications.update(&arrivals, &watch());
         let newest_first: Vec<u64> = (1..=SUMMARY_FROM as u64 + 1).rev().collect();
         assert_eq!(changes, [Change::Summary { ids: newest_first, news: true }]);
+    }
+
+    #[test]
+    fn each_alone_many_at_once_are_each_their_own() {
+        let mut notifications = Notifications::each_alone();
+        let arrivals: Vec<Arrival> = (1..=SUMMARY_FROM as u64 + 3).map(|id| arrival(id, 100 + id)).collect();
+        let changes = notifications.update(&arrivals, &watch());
+        assert_eq!(posted(&changes), (1..=SUMMARY_FROM as u64 + 3).rev().collect::<Vec<_>>(), "newest first, no summary");
+        let read: Vec<Arrival> = arrivals.iter().map(|arrival| Arrival { unread: arrival.id != 1, ..arrival.clone() }).collect();
+        assert_eq!(notifications.update(&read, &watch()), [Change::Withdraw { id: 1, remote: "r1".into() }]);
     }
 
     #[test]

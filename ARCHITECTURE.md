@@ -2217,6 +2217,33 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   posts nothing until one is installed (`lab/gnome-vm/deploy.sh` installs it on the lab VM). **Flatpak impact:** none
   to add; GApplication posts through the Notification portal in a sandbox, which needs no permission, and the
   Flatpak's desktop file is the app's (seen in the Flatpak on the lab VM, 2026-12-28).
+- **What a notification says and does is the core's** (`cera_core::notify::notice`), on both platforms: its title
+  (the sender by their card's name, "(No Subject)", "Anna invited you to Design review", "Jane Doe must sign in
+  again"), the account's label with two or more accounts open (GNOME before the body, the Mac in the subtitle), its
+  body ("In 10 minutes · Room 4", the invitation's day and time in the person's clock), its kind's buttons in order and
+  their titles, whether it is urgent (GNOME's high priority, the Mac's time-sensitive), its group (a message's
+  conversation) and a `Target` for its click and each button: a window to show (a message, the Inbox, an event, a
+  reply, a sign-in) or work done with no window (Archive and Mark as Read as `act`'s, Snooze, an answer as
+  `answer_event`'s, `OpenAccount::notification_work`), and what is said when that work fails. GNOME maps each target
+  to its application's actions; the Mac keeps a notice's targets in its `userInfo` and hands them back with the
+  button's key, so one answered after the core quit, or in a later run, is answered as it was posted
+  (`notice::answered`).
+- **On the Mac** (`remote::notices`, `mac/Core/Notifications/`): the core process follows each open account as GNOME
+  does (`running::notifications::follow`), with `Posting::mac`: each message its own notification, grouped by
+  conversation (`threadIdentifier`), never a summary; a communication notification (`INSendMessageIntent`, the
+  sender's contact photo as the store keeps it, `OpenAccount::notification_photo`, never a logo or a picture from the
+  web); reminders time-sensitive. **The next 24 hours of reminders are handed to the system ahead**
+  (`running::notifications::AHEAD`, `Told::Ahead`: each alarm still to fire at its time and each snooze at its end,
+  `Reminders::ahead`), read from the kept alarms with no request, so they fire though the core has quit; the core
+  does not post one again at its time, nor one the system shows or holds from an earlier run (`Handed::not_handed`,
+  from `Notices::shown` at the start), and takes back the ones that leave the set. What a run posted itself goes when
+  it ends, as on GNOME; what is handed ahead stays. A click or a button that shows a window brings forward the app
+  whose window it is (Launch Services starts the core for a click when it is not running) and the core carries it
+  the place (`Route::Message`, `Route::Event`, `Route::Reply`, `Route::SignIn`, waiting for the app's hello); work
+  with no window is the core's, queued until it is open, and a core started for an answer with Keep Running in the
+  Background off quits again once it is done. The lock screen is the system's previews setting; in a notification's
+  place it says only its kind (`Kind::hidden_words`). Nothing of this asks Proton but a button's own work
+  (`the_core_process_notifies_asking_nothing_of_its_own`, `tests/core/guard.rs`).
 - **The background's pace is the core's** (`cera_core::running`), so GNOME and the Mac's core process run the same
   steps at the same times: after the accounts open, each account's calendars kept current, the calendar's first look
   at ten seconds and its fill after it (one at a time, `OneAtATime`), the auto-replies at ten seconds, then at thirty
@@ -2225,7 +2252,8 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   reminders kept every five minutes, thirty seconds after a failure); one refresh at a time and its sixty seconds'
   wait, the tray's summary every minute, a picture that is not there forgotten after ten minutes, and "must sign in
   again" said once per account (`SaidOnce`). On GNOME the application runs them (`application.rs`); on the Mac the core
-  process (`remote::Background`), and the menu bar's summary by `remote::menu_bar` (9B); the notifications come with 9C.
+  process (`remote::Background`), the notifications among them (`remote::notices`), and the menu bar's summary by
+  `remote::menu_bar` (9B).
 - **The tray's dot** is unread mail that notifies: unread in an account whose new mail notifies of nothing counts in
   the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),

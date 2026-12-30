@@ -80,6 +80,11 @@ final class ClientModel {
         switch route {
         case .present: present()
         case .quit: NSApp.terminate(nil)
+        // A sign-in notification's Sign In… (9C): its page begins at once.
+        case .signIn:
+            place = route
+            present()
+            signIn.begin()
         default:
             // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
             // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.

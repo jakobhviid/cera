@@ -948,6 +948,28 @@ impl OpenAccount {
             || self.read_known(|known| known.domains.get(org).is_some_and(|asked| asked.known))
     }
 
+    /// The picture for message `id`'s notification (the Mac's communication notification): its sender's contact's
+    /// photo as the store keeps it, from the card that names them (this account's first, then `accounts`' in their
+    /// order, as [`Self::sender_picture_among`]); none for mail that is not checked (spam, phishing, unauthenticated)
+    /// or a sender whose card has no photo. Never a request: no logo, nothing from the web.
+    pub async fn notification_photo<A: Borrow<OpenAccount> + Sync>(&self, id: u64, accounts: &[A]) -> Option<Vec<u8>> {
+        let tether = self.context().user_stash().connection();
+        let params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(LocalMessageId::from(id))];
+        let message = Message::find("WHERE messages.local_id = ?", params, &tether).await.ok()?.into_iter().next()?;
+        let sender = &message.sender;
+        if unchecked(message.flags, sender.is_proton, &message.label_ids).is_some() {
+            return None;
+        }
+        let address = sender.address.as_clear_text_str().to_lowercase();
+        let others = accounts.iter().map(Borrow::borrow).filter(|other| !std::ptr::eq(*other, self));
+        for account in std::iter::once(self).chain(others) {
+            if let Some(photo) = account.contact_photo(&address).await {
+                return photo;
+            }
+        }
+        None
+    }
+
     /// The photo of the contact with `address` (lowercase) as the store keeps it: none when there is no such contact,
     /// and `Some(None)` when there is one whose card has no picture kept. No request.
     async fn contact_photo(&self, address: &str) -> Option<Option<Vec<u8>>> {

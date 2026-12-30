@@ -21,6 +21,7 @@ mod goto;
 pub mod lock;
 mod looks;
 pub mod menu_bar;
+pub mod notices;
 mod sign_in;
 pub mod starts;
 mod views;
@@ -371,6 +372,8 @@ pub struct Opening {
     /// Where the AI agents' server serves while Allow AI Agents is on (`Preferences::ai_agents`), and who may reach
     /// it; none serves none (`cera-dev serve`).
     pub agents: Option<agents::Socket>,
+    /// The platform's notifications, followed with the background ([`notices`]); none posts none.
+    pub notices: Option<Arc<dyn notices::Notices>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -521,7 +524,7 @@ impl Process {
                 self.service.inner.accounts.subscribe(),
                 self.service.apps(),
                 Arc::clone(conditions),
-                opening.paths.data.clone(),
+                (opening.paths.data.clone(), opening.notices.clone().map(|notices| (notices, Arc::clone(&opening.clock)))),
                 *pacing,
             ));
         }
@@ -598,6 +601,21 @@ impl Process {
             go_to: goto::Caches::default(),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
+    }
+
+    /// A notification clicked or one of its buttons (`notify::notice::Target`): one that shows a window is carried to
+    /// its app, waiting for its hello (the platform has opened the app already, the person having just clicked);
+    /// one done with no window is done by the background's notifications. Gives that work, to wait for.
+    pub fn answer(&self, target: crate::notify::notice::Target) -> Option<tokio::task::JoinHandle<()>> {
+        if let (Some(app), Some(route)) = (target.app(), target.route()) {
+            self.service.route(app, route);
+            return None;
+        }
+        if target.link().is_some() {
+            // Join: the platform opens the link itself.
+            return None;
+        }
+        self.background.as_ref().and_then(|background| background.answer(target))
     }
 
     /// The core, unless it is not open.

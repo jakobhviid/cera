@@ -142,6 +142,7 @@ pub enum Route {
     Quit,
     Inbox,
     Message { account: String, id: u64 },
+    Reply { account: String, id: u64 },
     Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
     Tomorrow,
     Invitations,

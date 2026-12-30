@@ -2817,6 +2817,13 @@ buttons. A click opens the right window at the message, event or account.
 - **On the Mac:** `UNUserNotificationCenter`; grouped by conversation; reminders time-sensitive, and the next 24
   hours' handed to the system ahead so they fire after a quit; mail as communication notifications so a Focus can let
   chosen people through (**unverified** that Mail does so on macOS 27). Lock-screen previews are the system's setting.
+  **Built (9C, 2026-12-30):** posted by the core process as "Cera", with the same words and buttons as GNOME's (the
+  core's, `notify::notice`), the account's label as the subtitle with two or more accounts; each new message its own
+  notification, never "5 New Messages", with the sender's contact photo where their card has one; Archive, Mark as
+  Read, Snooze, Accept, Maybe and Decline done with no app open (the core started for them where it is not running),
+  Reply, Join and Sign In… bringing Cera forward; a click brings forward Cera Mail for a message, Cera Calendar for a
+  reminder or an invitation, and tells it where (showing the message or the event there comes with those windows); the
+  lock screen shows only "New Mail", "Reminder" or "Invitation" in a notification's place while previews are hidden.
 
 ## The desktop's integration
 

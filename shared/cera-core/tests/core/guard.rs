@@ -4767,6 +4767,67 @@ async fn deciding_notifications_asks_nothing() {
     assert_eq!(all, 0, "deciding notifications asked Proton {all} times");
 }
 
+/// What the core process's notifications were told, as the Mac's poster would post them.
+#[derive(Default)]
+struct Posted {
+    posted: std::sync::Mutex<Vec<cera_core::notify::notice::Notice>>,
+    handed: std::sync::Mutex<Vec<(String, usize)>>,
+}
+
+impl cera_core::remote::notices::Notices for Posted {
+    fn post(&self, notice: cera_core::notify::notice::Notice) {
+        self.posted.lock().expect("posted").push(notice);
+    }
+    fn withdraw(&self, _ids: Vec<String>) {}
+    fn hand_ahead(&self, account: String, notices: Vec<cera_core::notify::notice::Notice>) {
+        self.handed.lock().expect("handed").push((account, notices.len()));
+    }
+    fn shown(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The core process's notifications (`remote::notices`, the Mac's) ask Proton nothing of their own: a message the
+/// event loop has brought into the store is posted with its words, its sender named from the cards and pictured from
+/// the store, and the reminders to hand ahead are read from the kept alarms. Only a button's work asks, on its own
+/// path's budget (Archive and Mark as Read as `act`'s, an answer as `answer_event`'s).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_core_process_notifies_asking_nothing_of_its_own() {
+    let soon = jiff::Timestamp::now().as_second().unsigned_abs() + 3600;
+    let fake = inbox_with(vec![inbox_message("m-new", "Cera test: a notice", soon, true)]).await;
+    let (core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    let served = cera_core::remote::Served {
+        account: core.accounts().await.expect("the accounts").remove(0),
+        label: "Lab".to_owned(),
+        tint: None,
+        open: Some(std::sync::Arc::new(account)),
+    };
+    let before = settled_count(&fake).await;
+
+    let posted = std::sync::Arc::new(Posted::default());
+    let (_accounts, served) = tokio::sync::watch::channel(std::sync::Arc::new(vec![served]));
+    let clock: cera_core::remote::Clock = std::sync::Arc::new(|time: &Zoned| time.strftime("%H:%M").to_string());
+    let (notes, task) = cera_core::remote::notices::start(posted.clone(), served, fake.paths().data, clock);
+    let notice = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(notice) = posted.posted.lock().expect("posted").first().cloned() {
+                return notice;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the new message posted");
+    assert_eq!((notice.title.as_str(), notice.body.as_str()), ("A", "Cera test: a notice"));
+    assert_eq!(notice.account, None, "one account: no label");
+    assert!(notice.id.starts_with("mail/") && notice.id.ends_with("/m-new"), "{}", notice.id);
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "notifying asked Proton {all} times");
+    task.abort();
+    drop(notes);
+}
+
 /// The system's calendar (`cera_core::calendar::mirror`) reads Cera's store only: choosing a calendar, its passes as
 /// the store rings (the event's change brought in by the poll, whose own requests are counted apart), the event's
 /// removal, turning it off, and an account's copies taken away at sign-out ask Proton nothing at all.

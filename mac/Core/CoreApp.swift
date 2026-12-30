@@ -46,6 +46,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     static private(set) var shared: CoreDelegate?
     let tree = Tree.current
     private(set) var core: CoreProcess?
+    /// The core's notifications, posted for it (Notifications/CoreNotifications.swift).
+    private lazy var notifications = CoreNotifications(tree: tree)
     private var ended = false
     /// macOS asked to terminate, and waits for the core's end (`.terminateLater`).
     private var terminating = false
@@ -123,7 +125,10 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             Task { @MainActor in CoreDelegate.shared?.coreEnded() }
         }
         do {
-            let core = try CoreProcess(folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform)
+            let core = try CoreProcess(
+                folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform,
+                notifications: notifications
+            )
             self.core = core
             listenForMenuBar(core)
             tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")
@@ -188,7 +193,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     // MARK: Opening an app (section 4)
 
     /// The person has just clicked something of the core's (the menu bar item, a notification), which is what lets
-    /// it bring an app forward (section 4).
+    /// it bring an app forward (section 4). `presenting` carries the app a present; the core has carried a place to it already for the
+    /// menu bar item's rows and a notification's click (the message, the event).
     func open(_ kind: Kind, why: String, presenting: Bool = true) {
         let identifier = tree.identifier(of: kind)
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: identifier)
@@ -204,15 +210,11 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         tree.log.notice("opening \(identifier, privacy: .public) for \(why, privacy: .public)")
     }
 
-    // MARK: Notifications (section 11, row 5; the notifications themselves are 9C's)
+    // MARK: Notifications (section 6; Notifications/CoreNotifications.swift posts them)
 
     private func setUpNotifications() {
         let center = UNUserNotificationCenter.current()
-        let archive = UNNotificationAction(identifier: "archive", title: "Archive")
-        let read = UNNotificationAction(identifier: "read", title: "Mark as Read")
-        center.setNotificationCategories([
-            UNNotificationCategory(identifier: "message", actions: [archive, read], intentIdentifiers: [])
-        ])
+        CoreNotifications.register()
         let tree = self.tree
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             tree.log.notice("notifications allowed: \(granted)\(error.map { " (\($0.localizedDescription))" } ?? "", privacy: .public)")
@@ -245,16 +247,36 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let action = response.actionIdentifier
-        let identifier = response.notification.request.identifier
-        let route = response.notification.request.content.userInfo["route"] as? String
+        let content = response.notification.request.content
+        let route = content.userInfo["route"] as? String
+        let answers = content.userInfo[CoreNotifications.answersKey] as? String
+        let kind = content.categoryIdentifier
         await MainActor.run {
             let age = Date().timeIntervalSince(self.started)
             self.tree.log.notice(
-                "notification \(identifier, privacy: .public) answered with \(action, privacy: .public), the core running for \(String(format: "%.1f", age), privacy: .public) s"
+                "a \(kind, privacy: .public) notification answered with \(action, privacy: .public), the core running for \(String(format: "%.1f", age), privacy: .public) s"
             )
-            if action == UNNotificationDefaultActionIdentifier, let route, let kind = Kind(rawValue: route) {
+            if let answers {
+                self.answered(answers, key: action == UNNotificationDefaultActionIdentifier ? clickKey() : action)
+            } else if action == UNNotificationDefaultActionIdentifier, let route, let kind = Kind(rawValue: route) {
+                // The frame's test notification (Post a Test Notification).
                 self.open(kind, why: "a notification's click")
             }
+        }
+    }
+
+    /// A notification's click or button: the core says what to bring forward or open now, and does the rest itself
+    /// (the route to the app, Archive, Mark as Read, Snooze, the answers), once it is open.
+    private func answered(_ answers: String, key: String) {
+        guard let core else {
+            tree.log.error("a notification answered before the core was made: nothing done")
+            return
+        }
+        let answering = core.answer(answers: answers, key: key)
+        if let app = answering.open { open(Kind(app), why: "a notification's \(key)", presenting: false) }
+        if let link = answering.link, let url = URL(string: link) {
+            NSWorkspace.shared.open(url)
+            tree.log.notice("opened a notification's link")
         }
     }
 

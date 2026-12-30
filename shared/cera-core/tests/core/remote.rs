@@ -43,6 +43,7 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         keeper: cera_core::keyring_page::Keeper::Keychain,
         background: None,
         agents: None,
+        notices: None,
     }
 }
 
