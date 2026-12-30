@@ -149,7 +149,9 @@ fn anchor_on(window: &CalendarWindow, following: &Rc<Following>, tile: &gtk::Wid
             return if frames.get() < LAYOUT_FRAMES { glib::ControlFlow::Continue } else { glib::ControlFlow::Break };
         };
         let anchor = &following.anchor;
-        if anchor.parent().is_some() {
+        // Where the tile has not moved, nothing moves: the card stays still under the pointer.
+        let moved = anchor.compute_bounds(window.ghost_layer()).is_none_or(|now| now != bounds);
+        if anchor.parent().is_some() && moved {
             anchor.set_size_request(bounds.width() as i32, bounds.height() as i32);
             window.ghost_layer().move_(anchor, f64::from(bounds.x()), f64::from(bounds.y()));
             if let Some(popover) = following.popover.upgrade()

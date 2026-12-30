@@ -379,6 +379,9 @@ fn change_with(
                 {
                     giving_way();
                 }
+                if asked.is_some() {
+                    super::drag::asking();
+                }
                 let this = window.clone();
                 ask(&window, asked, move |which| {
                     let Some(which) = which else {
@@ -387,6 +390,7 @@ fn change_with(
                         next();
                         return;
                     };
+                    super::drag::answered(&this);
                     let writing = Arc::clone(&open);
                     let changing = async move {
                         let mut fields = fields;

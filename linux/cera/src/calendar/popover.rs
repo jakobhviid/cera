@@ -47,13 +47,16 @@ const HEAD_BUTTONS: i32 = 112;
 /// The notes read in the card are cut at this many lines; pressed, they show whole in their field.
 const NOTES_LINES: i32 = 4;
 
-/// The event's own zone, where it differs from the person's: "09:00 to 10:00 in New York", its day where that differs.
-fn other_zone(item: &Item, zone: &jiff::tz::TimeZone) -> Option<String> {
-    let When::Timed { start, end } = &item.occurrence.occurrence.when else { return None };
-    let own = start.time_zone();
+/// The event's own zone, where it differs from the person's: "09:00 to 10:00 in New York", its day where that differs;
+/// for `when`, the times the card shows (changed in it, they are read in the event's zone all the same).
+fn other_zone(item: &Item, when: &When, zone: &jiff::tz::TimeZone) -> Option<String> {
+    let When::Timed { start: kept, .. } = &item.occurrence.occurrence.when else { return None };
+    let When::Timed { start, end } = when else { return None };
+    let own = kept.time_zone();
     if own.iana_name().is_none() || super::views::same_zone(own, zone) {
         return None;
     }
+    let start = &start.with_time_zone(own.clone());
     let name = own.iana_name().unwrap_or_default().replace('_', " ");
     let name = name.rsplit('/').next().unwrap_or(&name).to_owned();
     let day = if start.date() == start.with_time_zone(zone.clone()).date() { String::new() } else { format!("{}, ", short_day(start.date())) };
@@ -68,7 +71,7 @@ fn when_words(item: &Item, when: &When, zone: &jiff::tz::TimeZone, repeat: Optio
     if item.occurrence.recurring || item.occurrence.changed_occurrence {
         times = format!("{times} · {}", cera_calendar::card::repeat_tail(repeat));
     }
-    if let Some(there) = other_zone(item, zone) {
+    if let Some(there) = other_zone(item, when, zone) {
         times = format!("{times}\n{there}");
     }
     (day, times)

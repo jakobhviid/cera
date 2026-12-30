@@ -1666,7 +1666,8 @@ dragging mail in.
   same in light and dark), its tooltip and screen reader saying "not yet at Proton" and its card "Not yet at Proton:
   shown as it will be once Proton has it". A meeting's change goes with the same mails as before, but the event shows
   first, then the invitees are mailed, then Proton is given the change, so a meeting moved never jumps back while its
-  mails go; the order is the core's, the Mac's too. Refused, the event is back as Proton keeps it and a toast says why,
+  mails go; the order is the core's, the Mac's too. A drop that asks first (whom to tell, which occurrences) keeps
+  its ghost where it was dropped while the question is open. Refused, the event is back as Proton keeps it and a toast says why,
   naming it: "“Design review” is back as it was: Proton did not take the change (…)", "“…” is back: Proton did not
   take its removal (…)", "“…” was not made: Proton refused it (…)", "“…” is as it was: the answer was not sent (…)".
   The toasts name the event and who was told: "Moved “Design review”, Friday 2 January, 14:00. Anna Berg was told",

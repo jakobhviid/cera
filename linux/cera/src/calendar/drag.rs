@@ -773,6 +773,32 @@ pub fn hold_ghost(window: &CalendarWindow, event_id: Option<String>, when: &Time
     });
 }
 
+/// The change dropped asks the person first (whom to tell, which occurrences): its ghost stays while the question is
+/// open, so the event never shows back at its old place behind it, and waits [`LANDING_WAIT`] again from the answer
+/// ([`answered`]).
+pub fn asking() {
+    let number = LANDINGS.with(|count| {
+        count.set(count.get() + 1);
+        count.get()
+    });
+    LANDING.with(|landing| {
+        if let Some(landing) = landing.borrow_mut().as_mut() {
+            landing.number = number;
+        }
+    });
+}
+
+/// The question [`asking`] waited for is answered and the change goes: its ghost waits for it to show as a drop's does.
+pub fn answered(window: &CalendarWindow) {
+    let Some(number) = LANDING.with(|landing| landing.borrow().as_ref().map(|landing| landing.number)) else { return };
+    let window = window.clone();
+    glib::timeout_add_local_once(LANDING_WAIT, move || {
+        if LANDING.with(|landing| landing.borrow().as_ref().is_some_and(|landing| landing.number == number)) {
+            release_ghost(&window);
+        }
+    });
+}
+
 /// The change will not show (refused, cancelled, not possible): its ghost goes.
 pub fn release_ghost(window: &CalendarWindow) {
     if LANDING.with(|landing| landing.borrow_mut().take()).is_some() {
