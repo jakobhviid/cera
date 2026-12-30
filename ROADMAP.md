@@ -125,11 +125,13 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   2028). A person's own use, but more than a glance needs: the views' fetch to wait for the period to settle (a short
   debounce) or coalesce, with a budget test (EV2c, with opening on today and going to a date).
 
-**From 10F (the Mac's Contacts app, merged 2026-12-30), for a second Contacts package on the Mac:** vCard import and
-export (`transfer.rs`, the panels), Merge and Look for Duplicates (`merge.rs`), Share, the Encryption sheet, New
-Contact from pasted text (`parse_pasted`), Add to Contacts…, Add to Group for several contacts, the list's pictures,
-Go To serving the Contacts commands, and Show Mail and New Event With… on the card (with 10G). The form's photo well
-and name parts are built but were not run on the VM.
+**From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Add to Contacts… end to end, and Show Mail and
+New Event With… on the card, with 10G's Mail window; drag and drop for Contacts (a `.vcf` or text dropped on the list,
+a card dragged out) and the list rows' context menu; Stop, Merge All, Done and OK are still Swift's words, to come
+from the core as the rest do; "Not Now" on an import's retry keeps the core's import session until a restart; Mail's
+and Calendar's `Window` scenes show no File menu (Contacts needed `CoreMenu(key: "file")`): check and fix with 10B
+and 10D; Login Items not read on VM 2 without sudo, so Open at Login being off after a check is unconfirmed: find a
+way to read it; `cera-core` took `#![recursion_limit = "256"]` for the Mac's rustc (the DAV write's future).
 
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
@@ -364,8 +366,8 @@ it off once it is checked.
 - **Snooze's Custom…** (1B) and **Schedule Send's Custom…**: times picked on a paid plan.
 - **Contact groups** (4B, built on GNOME): New Group…, Rename… and Delete Group…; Add to Group… for several contacts
   and its Undo; a contact dropped on a group; the card's Add to Group and Remove from Group; a merge of contacts in
-  groups keeping them. Each is tested against the fake Proton only, the lab accounts being free. The Mac's (10F, built
-  2026-12-30) the same: New Group, Rename and Delete Group, Add to Group on the card.
+  groups keeping them. Each is tested against the fake Proton only, the lab accounts being free. The Mac's (10F and
+  10F2, built 2026-12-30) the same: New Group, Rename and Delete Group, Add to Group for one contact or several.
 - **Mail from outside Proton:** Report Phishing and Unsubscribe on a real message (1B; a report goes to Proton for
   good), a phishing verdict's notice, remote content blocked and loaded, the lock line on outside mail.
 - **Reply All in a message's head** (built on GNOME, 2026-12-29): the button is live only where a message has someone besides
@@ -1529,9 +1531,6 @@ package moves these into the core first, with tests and no behaviour change, bef
   order, the form read back, drag outcomes, Meet's state, share, manage and import words. The Calendar's Undo has no
   cap or lifetime where Mail keeps 30 and Contacts 10, each for ten minutes: decided by the orchestrator (2026-12-30)
   that it keeps 30 for ten minutes as Mail's, set when it moves.
-- *10F, left:* the import, export and merge words; Save Contacts In through `cera_core::save_in` and
-  `Preferences::save_contacts_in` where the core process serves Go To's people, its row in `settings_rows.rs` then
-  `BOTH`.
 - *10G:* drops' meanings and New Event with's invitees (`calendar/with_mail.rs`), the names of files dragged out.
 
 ### Wave 8: the core process and the apps' frame (5 packages; 8A first, then 8B, 8C and 8E at once; 8D any time)
@@ -1573,7 +1572,7 @@ first plan had one.
 | 10C | **The composer** | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
 | 10D | **Calendar: seeing** | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
 | 10E | **Calendar: making, changing and invitations** | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
-| 10F | **The Contacts app** (merged 2026-12-30: the window, the form, delete, groups and Undo, the core's words, wire protocols 9 and 10; the rest in 10F2) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
+| 10F | **The Contacts app** (merged 2026-12-30 in two parts: 10F the window, the form, delete, groups and Undo, wire protocols 9 and 10; 10F2 import and export, duplicates and merge, Share, Encryption, the paste box, the list's pictures, Go To over Contacts, Save Contacts In, protocol 12) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
 | 10G | **Between the apps** | One person popover; an invitation is a calendar card; Mail and events both ways; Insert Free Times; Drag and drop's rows (docs/design/drag-and-drop.md) | `mac/Shared/Person/`, `mac/Shared/Drag/` (the pasteboard type with the key), a line in each app | none | yes | Opus |
 
 10G comes last in the wave, once the windows have the views it links. The Mac's window switcher in each sidebar
