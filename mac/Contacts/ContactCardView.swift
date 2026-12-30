@@ -33,6 +33,7 @@ struct ContactCardView: View {
                     ForEach(sections, id: \.title) { section in
                         CardSection(contacts: contacts, title: section.title, rows: section.rows)
                     }
+                    if !encryption.isEmpty { EncryptionSection(contacts: contacts, rows: encryption) }
                     ForEach(contacts.card.filter { $0.kind == "signed" }, id: \.key) { row in
                         Label(row.value, systemImage: "checkmark.seal")
                             .font(.caption)
@@ -48,6 +49,11 @@ struct ContactCardView: View {
         }
     }
 
+    /// The Encryption section's rows: each address, its keys, its switches and its scheme.
+    private var encryption: [CardRow] {
+        contacts.card.filter { ["encryption", "key", "remove-key", "switch", "scheme", "choice", "import-key"].contains($0.kind) }
+    }
+
     /// The card's sections in the order the core gave them: the lines of one section, then the groups, the notes.
     private var sections: [(title: String, rows: [CardRow])] {
         var found: [(title: String, rows: [CardRow])] = []
@@ -55,6 +61,90 @@ struct ContactCardView: View {
             if let at = found.firstIndex(where: { $0.title == row.section }) { found[at].rows.append(row) } else { found.append((row.section, [row])) }
         }
         return found
+    }
+}
+
+/// The Encryption section: an address a block, as the web app's settings for an address say them. Which rows there are,
+/// what each says and what is on or dimmed are the core's; this draws them and sends what is changed.
+private struct EncryptionSection: View {
+    let contacts: ContactsModel
+    let rows: [CardRow]
+
+    /// The rows an address has, in order, each block starting at its `encryption` row.
+    private var blocks: [[CardRow]] {
+        var found: [[CardRow]] = []
+        for row in rows {
+            if row.kind == "encryption" || found.isEmpty { found.append([row]) } else { found[found.count - 1].append(row) }
+        }
+        return found
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(rows.first?.section ?? "").font(.headline)
+            VStack(spacing: 0) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { at, block in
+                    if at > 0 { Divider() }
+                    EncryptionBlock(contacts: contacts, rows: block)
+                }
+            }
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+private struct EncryptionBlock: View {
+    let contacts: ContactsModel
+    let rows: [CardRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let head = rows.first(where: { $0.kind == "encryption" }) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: head.on == true ? "lock.fill" : "lock.open").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(head.value).textSelection(.enabled)
+                        if let words = head.detail { Text(words).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            ForEach(rows.filter { !["encryption", "choice"].contains($0.kind) }, id: \.key) { row in
+                switch row.kind {
+                case "key":
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.label).font(.caption).foregroundStyle(.secondary)
+                        Text(row.value).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        if let why = row.detail { Text(why).font(.caption).foregroundStyle(.orange) }
+                    }
+                case "remove-key":
+                    Button(row.label, role: .destructive) { contacts.encryptionAct("remove-key", row) }
+                        .buttonStyle(.borderless).controlSize(.small)
+                case "switch":
+                    VStack(alignment: .leading, spacing: 1) {
+                        Toggle(row.label, isOn: Binding(get: { row.on ?? false },
+                                                        set: { contacts.encryptionAct(row.acts.first ?? "", row, on: $0) }))
+                            .disabled(row.dimmed)
+                        if let words = row.detail { Text(words).font(.caption).foregroundStyle(.secondary) }
+                    }
+                case "scheme":
+                    Picker(row.label, selection: Binding(
+                        get: { rows.first { $0.kind == "choice" && $0.on == true }?.key ?? "" },
+                        set: { chosen in
+                            if let choice = rows.first(where: { $0.key == chosen }), let act = choice.acts.first {
+                                contacts.encryptionAct(act, choice)
+                            }
+                        })) {
+                        ForEach(rows.filter { $0.kind == "choice" }, id: \.key) { Text($0.label).tag($0.key) }
+                    }
+                case "import-key":
+                    Button(row.label) { contacts.encryptionAct("import-key", row) }.buttonStyle(.borderless)
+                default: EmptyView()
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

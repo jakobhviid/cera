@@ -31,6 +31,9 @@ final class GoToModel {
     private(set) var focusSerial = 0
 
     private var card: GoToCard?
+    /// What the Contacts window shows and has selected, set by that app's model: the core decides from it which of the
+    /// window's commands apply (cera_core::remote, Go To over the Contacts window).
+    static var contactsFacts: (@MainActor () -> ContactsFacts)?
     /// The window and the view that had the focus before the card showed, given it back when it closes.
     private weak var window: NSWindow?
     private weak var responder: NSResponder?
@@ -63,7 +66,11 @@ final class GoToModel {
         moving = false
         shown = true
         focusSerial += 1
-        card?.open(here: here, text: text)
+        if here == "contacts", let facts = Self.contactsFacts?() {
+            card?.openContacts(text: text, facts: facts)
+        } else {
+            card?.open(here: here, text: text)
+        }
     }
 
     /// The field's text changed by the person.
@@ -180,6 +187,11 @@ final class GoToModel {
             NSPasteboard.general.setString(value, forType: .string)
         case "open-link":
             if let url = URL(string: value) { NSWorkspace.shared.open(url) }
+        case "command":
+            // One of the window's own commands, as its menu does it.
+            if ClientModel.shared.windowCommand?(value) != true {
+                ClientModel.shared.note("Go To: a command this window does not do: \(value)")
+            }
         case "settings":
             ClientModel.shared.note("Go To: settings \(value)")
             NSApp.activate()

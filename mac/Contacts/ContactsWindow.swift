@@ -1,6 +1,7 @@
 // Cera Contacts' window (docs/design/mac.md, 3.4): the sidebar, the list and the card, as Contacts.app has them. Every
 // word and every row is the core's (View::ContactsSidebar, View::Contacts, View::Card); this file draws them.
 #if !CERA_CORE
+import AppKit
 import CeraClientBridge
 import SwiftUI
 
@@ -79,6 +80,24 @@ private struct ContactsSplit: View {
         }
         .sheet(item: Binding(get: { contacts.groupEditor.map { _ in Marker.group } }, set: { if $0 == nil { contacts.groupEditor = nil } })) { _ in
             GroupSheet(contacts: contacts)
+        }
+        .sheet(isPresented: Binding(get: { contacts.importing != nil }, set: { if !$0 { contacts.cancelImport() } })) {
+            ImportSheetView(contacts: contacts).interactiveDismissDisabled(contacts.importing?.running == true)
+        }
+        .sheet(isPresented: Binding(get: { contacts.duplicates != nil }, set: { if !$0 { contacts.duplicates = nil } })) {
+            DuplicatesSheetView(contacts: contacts)
+        }
+        .sheet(isPresented: Binding(get: { contacts.sharing != nil }, set: { if !$0 { contacts.sharing = nil } })) {
+            ShareSheetView(contacts: contacts)
+        }
+        .sheet(isPresented: Binding(get: { contacts.choosingGroup != nil }, set: { if !$0 { contacts.choosingGroup = nil } })) {
+            GroupChoiceSheetView(contacts: contacts)
+        }
+        .alert(contacts.notice?.title ?? "", isPresented: Binding(get: { contacts.notice != nil }, set: { if !$0 { contacts.notice = nil } }),
+               presenting: contacts.notice) { _ in
+            Button("OK") {}
+        } message: { note in
+            Text(note.words)
         }
         .alert(contacts.asking?.question.title ?? "", isPresented: Binding(get: { contacts.asking != nil }, set: { if !$0 { contacts.asking = nil } }), presenting: contacts.asking) { asking in
             Button(asking.question.confirm, role: .destructive) { asking.yes() }
@@ -185,12 +204,23 @@ private struct ContactsList: View {
                 ForEach(sections, id: \.heading) { section in
                     Section(section.heading) {
                         ForEach(section.rows, id: \.key) { row in
-                            ContactLine(row: row).tag(row.key)
+                            if row.kind == "duplicates" {
+                                Button { contacts.lookForDuplicates() } label: {
+                                    Label(row.title, systemImage: "person.2.badge.gearshape").foregroundStyle(.tint)
+                                }
+                                .buttonStyle(.plain)
+                                .selectionDisabled()
+                                .accessibilityLabel(row.spoken)
+                            } else {
+                            ContactLine(row: row, picture: contacts.pictures[row.key])
+                                .onAppear { contacts.wantPictures([row.key]) }
+                                .tag(row.key)
                                 .contextMenu {
                                     Button("Edit Contact") { contacts.selection = [row.key]; contacts.editContact() }
                                     Divider()
                                     Button("Delete Contact…", role: .destructive) { contacts.selection = [row.key]; contacts.deleteSelected() }
                                 }
+                            }
                         }
                     }
                 }
@@ -202,9 +232,11 @@ private struct ContactsList: View {
 
 private struct ContactLine: View {
     let row: ContactRow
+    let picture: NSImage?
 
     var body: some View {
         HStack {
+            Avatar(picture: picture, initials: row.initials ?? "")
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).lineLimit(1)
                 if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
@@ -214,6 +246,28 @@ private struct ContactLine: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)
+    }
+}
+
+/// A contact's picture where the store holds one, else the initials the core chose, in a circle.
+private struct Avatar: View {
+    let picture: NSImage?
+    let initials: String
+
+    var body: some View {
+        Group {
+            if let picture {
+                Image(nsImage: picture).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(.quaternary)
+                    Text(initials).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 28, height: 28)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
     }
 }
 #endif

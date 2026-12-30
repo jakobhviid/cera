@@ -22,6 +22,9 @@ struct Editor: Identifiable {
     var saving = false
     /// The account chosen in the picker for a new contact.
     var accountChosen: String?
+    /// A new contact's paste box: its words from the core (none for a contact edited), and what is pasted in it.
+    var paste: Note?
+    var pastedText = ""
 }
 
 struct ContactFormSheet: View {
@@ -36,6 +39,16 @@ struct ContactFormSheet: View {
                     if editor.contact == nil, editor.accounts.count > 1 {
                         Picker("Account", selection: $contacts.editorAccount) {
                             ForEach(editor.accounts, id: \.userId) { Text($0.label).tag($0.userId) }
+                        }
+                    }
+                    // A new contact's paste box: the core reads the text into the fields below.
+                    if editor.contact == nil, let paste = editor.paste {
+                        Section(paste.title) {
+                            TextEditor(text: Binding(get: { contacts.editor?.pastedText ?? "" },
+                                                     set: { contacts.editor?.pastedText = $0; contacts.pasted($0) }))
+                                .frame(minHeight: 56).font(.body)
+                                .accessibilityLabel(paste.title)
+                            Text(paste.words).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Section {

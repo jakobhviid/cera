@@ -51,7 +51,17 @@ final class ContactsModel {
     /// What the core said of a change, shown a moment in the window's foot.
     private(set) var said: String?
     /// Undo has something to take back (the core's last word on it).
-    private(set) var canUndo = false
+    var canUndo = false
+    /// The sheets and dialogs of ContactsTransfer.swift: an import, the duplicates, a card's code, the groups to
+    /// choose from, and a small thing the core says in a dialog.
+    var importing: ImportSheet?
+    var duplicates: DuplicatesSheet?
+    var sharing: ShareSheet?
+    var choosingGroup: GroupsSheet?
+    var notice: Note?
+    /// The pictures the store holds of the contacts listed, and the keys already asked about.
+    var pictures: [String: NSImage] = [:]
+    var askedPictures: Set<String> = []
 
     private var sidebarView: OpenView?
     private var listView: OpenView?
@@ -74,6 +84,7 @@ final class ContactsModel {
         guard let route else { return }
         switch route {
         case .newContact: newContact()
+        case .addToContacts(let name, let address): addToContacts(name: name, address: address)
         case .showPlace(let key): place = key
         default: return
         }
@@ -85,6 +96,7 @@ final class ContactsModel {
         guard !started else { return }
         started = true
         ClientModel.shared.windowCommand = { [weak self] command in self?.menuCommand(command) ?? false }
+        GoToModel.contactsFacts = { [weak self] in self?.facts }
         sidebarView = ClientModel.shared.open(.contactsSidebar, listener: ContactsListener(kind: .sidebar, generation: 0))
         openList()
     }
@@ -139,14 +151,14 @@ final class ContactsModel {
         let yes: () -> Void
     }
 
-    private func ask(_ request: ContactsRequest, then handle: @escaping (ContactsAnswer) -> Void) {
+    func ask(_ request: ContactsRequest, then handle: @escaping (ContactsAnswer) -> Void) {
         Task { @MainActor in
             guard let client = ClientModel.shared.client else { return }
             handle(await client.contacts(request: request))
         }
     }
 
-    private func say(_ words: String) {
+    func say(_ words: String) {
         said = words
         let heard = words
         Task { @MainActor in
@@ -156,7 +168,7 @@ final class ContactsModel {
     }
 
     /// What every change's answer comes to, but a form's: words said, a question asked, a refusal told.
-    private func answered(_ answer: ContactsAnswer, again: @escaping () -> Void = {}) {
+    func answered(_ answer: ContactsAnswer, again: @escaping () -> Void = {}) {
         switch answer {
         case .done(let words, let key, let undo):
             canUndo = undo
@@ -195,11 +207,12 @@ final class ContactsModel {
         ask(.form(key: key, account: nil)) { [self] answer in openForm(answer) }
     }
 
-    private func openForm(_ answer: ContactsAnswer) {
+    func openForm(_ answer: ContactsAnswer) {
         switch answer {
-        case .form(let account, let id, let title, let form, let accounts, _):
+        case .form(let account, let id, let title, let form, let accounts, _, let paste):
             editorAccount = account
-            editor = Editor(title: title, account: account, contact: id, shown: form, typed: form, accounts: accounts)
+            editor = Editor(title: title, account: account, contact: id, shown: form, typed: form, accounts: accounts,
+                            paste: paste)
         case .refused(let words, _): say(words)
         default: break
         }
@@ -312,6 +325,8 @@ final class ContactsModel {
             if place != "all", !rows.contains(where: { $0.key == place }) { place = "all" }
         case (.list, .contacts(let rows)) where generation == listGeneration:
             self.rows = rows
+            forgetPictures()
+            wantPictures(rows.prefix(60).filter { $0.kind == "contact" }.map(\.key))
             selectIfListed()
             // What is selected stays selected where it is still listed.
             let kept = selection.filter { key in rows.contains { $0.key == key && $0.kind == "contact" } }
@@ -327,9 +342,21 @@ final class ContactsModel {
     func menuCommand(_ name: String) -> Bool {
         switch name {
         case "new-contact": newContact()
+        case "new-contact-from-clipboard": newContactFromClipboard()
         case "edit-contact": editContact()
         case "delete-contacts": deleteSelected()
         case "new-group": newGroup(account: nil)
+        case "rename-group": if place != "all" { renameGroup(place) }
+        case "delete-group": if place != "all" { deleteGroup(place) }
+        case "add-to-group": addSelectedToGroup()
+        case "merge-contacts": mergeSelected()
+        case "look-for-duplicates": lookForDuplicates()
+        case "import-contacts": importContacts()
+        case "export-contacts": exportContacts()
+        case "share-contact": shareSelected()
+        case "new-message-to": newMessageToSelected()
+        case "copy-address": copyAddress()
+        case "undo": undo()
         case "sidebar": sidebarShown.toggle()
         case "sort-first-name": order = .firstName
         case "sort-surname": order = .surname
@@ -344,14 +371,14 @@ final class ContactsModel {
     func act(_ act: String, _ row: CardRow) {
         switch act {
         case "copy", "copy-address":
-            let text = act == "copy-address" ? (card.first { $0.kind == "line" && $0.section == "Email" }?.value ?? "") : row.value
+            let text = act == "copy-address" ? firstAddress : row.value
             guard !text.isEmpty else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case "open-link":
             if let link = row.link, let url = URL(string: link) { NSWorkspace.shared.open(url) }
         case "new-message":
-            let address = row.kind == "line" ? row.value : (card.first { $0.kind == "line" && $0.section == "Email" }?.value ?? "")
+            let address = row.kind == "line" ? row.value : firstAddress
             if !address.isEmpty, let url = URL(string: "mailto:" + address) { NSWorkspace.shared.open(url) }
         case "try-again": tryAgain()
         case "join-group": if let group = row.group { setGroup(group, member: true) }

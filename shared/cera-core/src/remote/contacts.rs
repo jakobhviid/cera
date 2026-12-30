@@ -502,8 +502,14 @@ fn encryption_rows(addresses: &[crate::contacts::AddressEncryption]) -> Vec<Card
             row.value = key.fingerprint.clone();
             row.detail = key.why_not.map(str::to_owned);
             row.address = Some(address.email.clone());
-            row.acts.push("remove-key".into());
             rows.push(row);
+            let mut remove = card_row(&format!("remove-key:{at}:{index}"), "remove-key");
+            remove.section = words::ENCRYPTION_HEADING.into();
+            remove.label = words::REMOVE_KEY.into();
+            remove.value = key.fingerprint.clone();
+            remove.address = Some(address.email.clone());
+            remove.acts.push("remove-key".into());
+            rows.push(remove);
         }
         if !address.proton {
             if !address.keys.is_empty() {
@@ -685,15 +691,16 @@ mod tests {
         assert_eq!((signing[2].value.as_str(), signing[3].on, signing[4].on), ("PGP/MIME", Some(true), Some(false)));
         // An address with a key that encrypts: the key, Encrypt emails on, signing automatic (dimmed), the scheme.
         let keyed = encryption_rows(&[address("c@example.org", false, vec![key(true)], None, None, Some(Scheme::Inline))]);
-        assert_eq!(kinds(&keyed), ["encryption:0", "key:0:0", "encrypt:0", "sign:0", "scheme:0", "scheme:0:mime", "scheme:0:inline", "import-key:0"]);
+        assert_eq!(kinds(&keyed), ["encryption:0", "key:0:0", "remove-key:0:0", "encrypt:0", "sign:0", "scheme:0", "scheme:0:mime", "scheme:0:inline", "import-key:0"]);
         assert_eq!(keyed[0].on, Some(true));
-        assert_eq!((keyed[2].on, keyed[3].on, keyed[3].dimmed), (Some(true), Some(true), true));
-        assert_eq!(keyed[3].detail.as_deref(), Some("Emails are automatically signed"));
-        assert_eq!((keyed[4].value.as_str(), keyed[5].on, keyed[6].on), ("PGP/Inline", Some(false), Some(true)));
+        assert_eq!((keyed[3].on, keyed[4].on, keyed[4].dimmed), (Some(true), Some(true), true));
+        assert_eq!(keyed[4].detail.as_deref(), Some("Emails are automatically signed"));
+        assert_eq!((keyed[5].value.as_str(), keyed[6].on, keyed[7].on), ("PGP/Inline", Some(false), Some(true)));
+        assert_eq!((keyed[2].label.as_str(), keyed[2].value.as_str(), keyed[2].acts.as_slice()), ("Remove Key", "AAAA BBBB", ["remove-key".to_owned()].as_slice()));
         assert!(keyed.iter().all(|row| row.address.as_deref() == Some("c@example.org") || row.kind == "encryption" && row.address.is_some()));
         // Encryption turned off, or a key that cannot encrypt: the address is not secure and the key says why.
         let off = encryption_rows(&[address("d@example.org", false, vec![key(true)], Some(false), None, None)]);
-        assert_eq!((off[0].on, off[2].on, off[3].on, off[3].dimmed), (Some(false), Some(false), Some(false), false));
+        assert_eq!((off[0].on, off[3].on, off[4].on, off[4].dimmed), (Some(false), Some(false), Some(false), false));
         let expired = encryption_rows(&[address("e@example.org", false, vec![key(false)], None, None, None)]);
         assert_eq!((expired[0].on, expired[1].detail.as_deref()), (Some(false), Some("Expired")));
         // Two addresses: each its own rows, numbered.
