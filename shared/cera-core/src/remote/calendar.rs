@@ -34,6 +34,9 @@ use crate::states::{Notice, Window};
 /// How often a period held offline looks whether its accounts are back, asking Proton nothing.
 const BACK_ONLINE_EVERY: Duration = Duration::from_secs(5);
 
+/// How long a period's reading is kept after its last view closes.
+const LINGER: Duration = Duration::from_secs(3);
+
 /// How often a period's rows are made again with nothing read: an event that ends is drawn quieter the minute it does.
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -118,8 +121,8 @@ pub(super) struct Reading {
     minute: u64,
 }
 
-/// A period's reading, shared by every view of the same days while one is open.
-type SharedReading = Weak<Shared<Arc<Reading>>>;
+/// A period's reading, shared by every view of the same days while one is open, and how many show them.
+type SharedReading = (Weak<Shared<Arc<Reading>>>, Arc<Viewers>);
 
 /// Which calendars a change leaves shown.
 type Wanted<'a> = Box<dyn Fn(&str, &CalendarInfo) -> bool + Send + 'a>;
@@ -151,19 +154,23 @@ impl Calendars {
         shared(&self.lists, Arc::new(Lists::default()), move |sender| tokio::spawn(keep_lists(weak, accounts, shown, sender)))
     }
 
-    fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date)) -> Arc<Shared<Arc<Reading>>> {
+    /// The reading of `days`, shared by every view of them, and a view's hold on it ([`Viewing`]).
+    fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date)) -> (Arc<Shared<Arc<Reading>>>, Viewing) {
         let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
-        readings.retain(|_, reading| reading.strong_count() > 0);
-        if let Some(open) = readings.get(&days).and_then(Weak::upgrade) {
-            return open;
+        readings.retain(|_, (reading, _)| reading.strong_count() > 0);
+        if let Some((open, viewers)) = readings.get(&days).and_then(|(reading, viewers)| Some((reading.upgrade()?, Arc::clone(viewers)))) {
+            return (open, Viewing::new(viewers));
         }
         let settle = self.steps.settle();
         let lists_now = lists.current.clone();
         let kept = Mutex::new(Weak::new());
         let first = Arc::new(Reading { loading: true, ..Reading::default() });
-        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, sender)));
-        readings.insert(days, Arc::downgrade(&open));
-        open
+        let viewers = Arc::new(Viewers::default());
+        let viewing = Viewing::new(Arc::clone(&viewers));
+        let watched = Arc::clone(&viewers);
+        let open = shared(&kept, first, move |sender| tokio::spawn(keep_reading(lists_now, days, settle, watched, sender)));
+        readings.insert(days, (Arc::downgrade(&open), viewers));
+        (open, viewing)
     }
 }
 
@@ -248,7 +255,45 @@ fn zone() -> TimeZone {
 /// Reads the days `days` of the shown calendars once the accounts are listed (after `settle`, a quick step's wait),
 /// then again a moment after an account's store rings, when the lists change, once an account held offline is back,
 /// and makes its rows again each minute.
-async fn keep_reading(mut lists: watch::Receiver<Arc<Lists>>, days: (Date, Date), settle: Duration, sender: watch::Sender<Arc<Reading>>) {
+/// How many views show a period's days. A reading kept after its last view closed ([`Linger`]) reads the store alone,
+/// asking Proton nothing for days nobody looks at; a view coming back to it reads them again, Proton included.
+#[derive(Default)]
+pub(super) struct Viewers {
+    count: std::sync::atomic::AtomicUsize,
+    back: tokio::sync::Notify,
+}
+
+impl Viewers {
+    fn wanted(&self) -> bool {
+        self.count.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+}
+
+/// One view's hold on a reading's days, let go as the view closes.
+pub(super) struct Viewing(Arc<Viewers>);
+
+impl Viewing {
+    fn new(viewers: Arc<Viewers>) -> Self {
+        if viewers.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            viewers.back.notify_one();
+        }
+        Viewing(viewers)
+    }
+}
+
+impl Drop for Viewing {
+    fn drop(&mut self) {
+        self.0.count.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+async fn keep_reading(
+    mut lists: watch::Receiver<Arc<Lists>>,
+    days: (Date, Date),
+    settle: Duration,
+    viewers: Arc<Viewers>,
+    sender: watch::Sender<Arc<Reading>>,
+) {
     // The accounts listed first: their calendars are what is read.
     while lists.borrow_and_update().accounts.is_none() {
         if lists.changed().await.is_err() {
@@ -265,12 +310,17 @@ async fn keep_reading(mut lists: watch::Receiver<Arc<Lists>>, days: (Date, Date)
     let mut back_online = tokio::time::interval(BACK_ONLINE_EVERY);
     back_online.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut read_now = true;
+    let mut store_only = false;
     loop {
         if read_now {
             let now = Arc::clone(&lists.borrow_and_update());
             // The stores of the accounts listed rung, each watched once.
             rewatch(&now, &rang, &mut watched, &mut watching);
-            let read = read_days(&now, days).await;
+            let wanted = viewers.wanted();
+            let still = Arc::clone(&viewers);
+            let read = read_days(&now, days, Arc::new(move || still.wanted())).await;
+            // Read while no view wanted it: the store alone, so read again once one does.
+            store_only = !wanted;
             let mut reading = read;
             reading.minute = sender.borrow().minute;
             sender.send_replace(Arc::new(reading));
@@ -286,6 +336,9 @@ async fn keep_reading(mut lists: watch::Receiver<Arc<Lists>>, days: (Date, Date)
             Some(()) = rings.recv() => {
                 quiet(&mut rings).await;
                 read_now = true;
+            }
+            () = viewers.back.notified() => {
+                read_now = store_only;
             }
             _ = minute.tick() => {
                 sender.send_modify(|reading| Arc::make_mut(reading).minute += 1);
@@ -347,7 +400,7 @@ async fn quiet(rings: &mut mpsc::UnboundedReceiver<()>) {
 }
 
 /// The shown calendars' occurrences in `days`, every account read at once.
-async fn read_days(lists: &Lists, days: (Date, Date)) -> Reading {
+async fn read_days(lists: &Lists, days: (Date, Date), wanted: Arc<dyn Fn() -> bool + Send + Sync>) -> Reading {
     let zone = zone();
     let several = lists.accounts().len() > 1;
     let (Ok(from), Ok(to)) = (days.0.to_zoned(zone.clone()), days.1.tomorrow().unwrap_or(days.1).to_zoned(zone.clone())) else {
@@ -362,7 +415,8 @@ async fn read_days(lists: &Lists, days: (Date, Date)) -> Reading {
                 return None;
             }
             let (open, from, to, read_visible) = (Arc::clone(&account.open), from.clone(), to.clone(), visible.clone());
-            Some((account, visible, tokio::spawn(async move { open.period_read(&read_visible, &from, &to).await })))
+            let wanted = Arc::clone(&wanted);
+            Some((account, visible, tokio::spawn(crate::calendar::while_wanted(wanted, async move { open.period_read(&read_visible, &from, &to).await }))))
         })
         .collect();
     let mut items = Vec::new();
@@ -461,16 +515,19 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
     let week_start = current.borrow().week_start();
     let (period, mini_period) = periods(asked.view, date, mini, week_start, i64::from(preferences.days_per_week));
     let days = (period.first.min(mini_period.first), period.last().max(mini_period.last()));
-    let reading = inner.calendars.reading(&lists, days);
+    let (reading, viewing) = inner.calendars.reading(&lists, days);
+    let current = reading.current.clone();
+    let kept = Linger(Some((reading, lists)));
     let clock = inner.serving.clock.clone();
     let names = DateNames::default();
     let hour = f64::from(asked.hour);
     let month_rows = usize::try_from(asked.rows).unwrap_or(3).max(1);
     let show_declined = preferences.show_declined;
     let day_hours = (preferences.day_starts, preferences.day_ends);
+    let hours = preferences.calendar_hours;
     feed(
         view,
-        reading.current.clone(),
+        current,
         move |reading| {
             let zone = zone.clone();
             let now = jiff::Timestamp::now().to_zoned(zone.clone());
@@ -494,6 +551,7 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
                 hidden: reading.hidden,
                 loading: reading.loading,
                 day_hours,
+                hours,
             };
             Some(window::period_rows(&look, &items))
         },
@@ -502,7 +560,21 @@ pub(super) async fn period(inner: Arc<super::Inner>, view: ViewId, asked: Asked,
         out,
     )
     .await;
-    drop((reading, lists));
+    drop((viewing, kept));
+}
+
+/// Keeps what it holds a moment after it is dropped (a view closed: its task aborted), so the next view of the same
+/// days, which the app opens as it closes this one (another view, Month's lines), finds them read.
+struct Linger<T: Send + 'static>(Option<T>);
+
+impl<T: Send + 'static> Drop for Linger<T> {
+    fn drop(&mut self) {
+        let (Some(kept), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) else { return };
+        drop(runtime.spawn(async move {
+            tokio::time::sleep(LINGER).await;
+            drop(kept);
+        }));
+    }
 }
 
 // ---- search ----

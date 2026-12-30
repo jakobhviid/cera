@@ -9536,8 +9536,10 @@ const THE_CALENDAR_APP: Budget = Budget { first: 14, again: 0 };
 /// Stepping quickly through twelve weeks, then through six months (each step a view of its own, the one before
 /// closed, as the Mac's toolbar makes them): for each run the first step's days and the days stopped on (each step
 /// reads its period and mini month), each calendar's four kinds of event once for each, as `QUICK_STEPS` holds GNOME's
-/// window to, never the days passed; and stepped back over them, nothing.
-const THE_CALENDAR_APPS_STEPS: Budget = Budget { first: 32, again: 0 };
+/// window to, never the days passed; and stepped back over them, only the days it stops on that the first run passed
+/// (a step's read is cut short once the next comes, `calendar::while_wanted`), once. A view closed leaves its days read
+/// a moment for the next view of them, from the store alone.
+const THE_CALENDAR_APPS_STEPS: Budget = Budget { first: 32, again: 8 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread() {

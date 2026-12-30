@@ -138,7 +138,8 @@ fn view_name(view: View, narrow: bool) -> &'static str {
     }
 }
 
-fn period_word(view: View) -> &'static str {
+/// A view's period in a title: "Next Week", "Previous Month".
+pub fn period_word(view: View) -> &'static str {
     match view {
         View::Day => "Day",
         View::Week => "Week",

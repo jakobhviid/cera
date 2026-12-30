@@ -1047,7 +1047,7 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
         let Rows::CalendarPeriod(rows) = rows else { return None };
         rows.iter().find(|row| row.kind == "event" && row.title == "Lab review").cloned()
     };
-    let mut period = calendar.open(week).await.expect("open");
+    let mut period = calendar.open(week.clone()).await.expect("open");
     let rows = until(&mut period, |rows| event(rows).is_some()).await;
     let Rows::CalendarPeriod(all) = &rows else { panic!("not the period") };
     let head = all.iter().find(|row| row.kind == "head").expect("the head");
@@ -1068,6 +1068,23 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
     assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
     until(&mut sidebar, |rows| listed(rows, true)).await;
     until(&mut period, |rows| event(rows).is_some()).await;
+
+    // Month, as the app opens it: a view for its first look, then one with the lines its cells have room for, each
+    // closing the one before once open. The event is a bar in its week, with the week numbers Proton shows.
+    let month = |rows: u32| View::CalendarPeriod { view: CalendarView::Month, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, rows };
+    let first = calendar.open(month(3)).await.expect("open");
+    drop(period);
+    let mut lines = calendar.open(month(1)).await.expect("open");
+    drop(first);
+    let rows = until(&mut lines, |rows| event(rows).is_some()).await;
+    let lab = event(&rows).expect("the bar");
+    assert_eq!((lab.area.as_str(), lab.row, lab.day), ("month", 4, 0), "the fifth week's Monday");
+    // A view closed before the next of the same days opens: the next finds them read, not loading again.
+    drop(lines);
+    let mut period = calendar.open(week.clone()).await.expect("open");
+    let Rows::CalendarPeriod(first) = until(&mut period, |_| true).await else { panic!("not the period") };
+    assert!(first.iter().any(|row| row.kind == "head" && !row.states.contains(&"loading".to_owned())), "read again: {first:?}");
+    assert!(event(&Rows::CalendarPeriod(first)).is_some());
 
     // Search Events: the store's events matched by title, under their day; nothing found says so.
     let mut found = calendar.open(View::CalendarSearch { find: "lab rev".into() }).await.expect("open");

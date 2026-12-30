@@ -326,6 +326,8 @@ fn calendar_menus() -> Vec<MenuRow> {
             "View",
             vec![
                 go_to(),
+                c("go-to-date"),
+                c("find-events"),
                 separator(),
                 c("view-day"),
                 c("view-week"),

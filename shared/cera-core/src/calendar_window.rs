@@ -315,6 +315,8 @@ pub struct Look<'a> {
     pub loading: bool,
     /// The hours the person keeps (Day Starts, Day Ends), the rest tinted.
     pub day_hours: (u8, u8),
+    /// How many hours of the day the time grid shows in its height (`calendar_zoom`, Preferences' calendar hours).
+    pub hours: i32,
 }
 
 fn iso(date: Date) -> String {
@@ -399,6 +401,17 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
     }
 }
 
+/// The words of the window's own controls, in this order: the four views' names (the toolbar's Day | Week | Month |
+/// Year), the steps' ("Previous Week", "Next Week", "Today"), Search Events' field, and the mini month's arrows.
+#[must_use]
+pub fn control_words(view: View) -> Vec<String> {
+    let word = crate::calendar_commands::period_word(view);
+    let mut words: Vec<String> = [View::Day, View::Week, View::Month, View::Year].iter().map(|view| crate::calendar_commands::period_word(*view).to_owned()).collect();
+    words.extend([format!("Previous {word}"), format!("Next {word}"), "Today".to_owned(), SEARCH_PLACEHOLDER.to_owned()]);
+    words.extend(["Previous Month".to_owned(), "Next Month".to_owned()]);
+    words
+}
+
 /// The head: the period's title in steps, its long title, and the window's states.
 fn head_row(look: &Look<'_>) -> PeriodRow {
     let period = &look.period;
@@ -427,6 +440,8 @@ fn head_row(look: &Look<'_>) -> PeriodRow {
         day: u32::try_from(period.days).unwrap_or(0),
         start: i32::from(look.day_hours.0) * 60,
         end: i32::from(look.day_hours.1) * 60,
+        count: u32::try_from(crate::calendar_zoom::snap(look.hours)).unwrap_or(12),
+        labels: vec![iso(period.step(false)), iso(period.step(true)), iso(look.today)],
         ..PeriodRow::default()
     }
 }
@@ -475,6 +490,7 @@ fn mini_row(look: &Look<'_>, events: &[cera_calendar::layout::Event]) -> PeriodR
         date: Some(iso(mini.anchor)),
         labels,
         secondary: if look.week_numbers { weeks } else { Vec::new() },
+        steps: vec![iso(mini.step(false)), iso(mini.step(true))],
         cells,
         ..PeriodRow::default()
     }
@@ -505,7 +521,7 @@ fn hours_row(look: &Look<'_>) -> PeriodRow {
 pub fn period_rows(look: &Look<'_>, items: &[Item]) -> Vec<PeriodRow> {
     let period = look.period;
     let events: Vec<cera_calendar::layout::Event> = items.iter().map(|item| view::event_of(&item.occurrence.occurrence.when, look.zone)).collect();
-    let mut rows = vec![head_row(look)];
+    let mut rows = vec![head_row(look), PeriodRow { key: "words".into(), kind: "words".into(), labels: control_words(period.view), ..PeriodRow::default() }];
     if let Some(words) = &look.held {
         rows.push(PeriodRow { key: "note".into(), kind: "note".into(), title: words.clone(), spoken: words.clone(), ..PeriodRow::default() });
     }
@@ -950,6 +966,7 @@ mod tests {
             hidden: 0,
             loading: false,
             day_hours: (8, 18),
+            hours: 12,
         }
     }
 
@@ -1063,6 +1080,21 @@ mod tests {
         let fourteenth = december.cells.iter().find(|cell| cell.date == "2026-12-14").expect("the 14th");
         assert_eq!(fourteenth.heat, 3);
         assert_eq!(fourteenth.spoken, "Monday 14 December 2026, 5 events");
+    }
+
+    #[test]
+    fn a_month_with_one_line_of_bars_shows_its_events() {
+        let zone = TimeZone::UTC;
+        let names = DateNames::default();
+        let day = date(2026, 12, 30);
+        for lines in [1, 2, 3] {
+            let items = vec![timed("E0", &zone, day, (10, 0), (11, 0)), timed("E1", &zone, date(2026, 12, 29), (6, 0), (7, 0))];
+            let mut look = look(View::Month, day, &zone, &names);
+            look.month_rows = lines;
+            let rows = period_rows(&look, &items);
+            let bars: Vec<(&str, u32, u32)> = rows.iter().filter(|row| row.kind == "event" || row.kind == "more").map(|row| (row.title.as_str(), row.row, row.day)).collect();
+            assert_eq!(bars.len(), 2, "{lines} lines: {bars:?}");
+        }
     }
 
     #[test]

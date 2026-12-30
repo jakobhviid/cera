@@ -73,6 +73,10 @@ pub struct CalendarAct {
 /// - `head`: the period's title in steps, the longest first (`steps`), its long title (`title`) and what a screen
 ///   reader says; `states` holds `today-shown` while the period holds today, `hidden` while a calendar is hidden,
 ///   `loading` while the period is read with nothing of it held, `week-numbers` where Proton shows them.
+///   `start`..`end` are the day's hours (minutes, tinted outside them), `count` how many hours the time grid shows in
+///   its height; `labels` the days the steps go to: the period before, the period after, and today.
+/// - `words`: the words of the window's own controls in `labels` (`cera_core::calendar_window::control_words`): the
+///   four views' names, Previous and Next of the view's period, Today, Search Events' field, the mini month's arrows.
 /// - `note`: the window's one banner (offline, Proton out of reach), in `title`.
 /// - `day`: a day's head in Day and Week (`day` its place; `title` the weekday, `detail` the date's number), or a
 ///   Month cell (`row` its week, `day` its place in the week, `title` its number); `states`: `today`, `other-month`.
@@ -87,7 +91,8 @@ pub struct CalendarAct {
 /// - `more`: "3 more" in `area` `all-day` or `month` (`row`, `day`), or "+3" in `grid` (placed as an event).
 /// - `hours`: the hours' labels, `labels` 1 to 23 in the person's clock; `secondary` the secondary zone's for the same
 ///   hours where it shows, `title` and `detail` the two zones' cities.
-/// - `mini`: the sidebar's mini month, `title` its month and year, `labels` its weekdays' letters, `cells` its 42 days.
+/// - `mini`: the sidebar's mini month, `title` its month and year, `labels` its weekdays' letters, `cells` its 42 days,
+///   `secondary` its weeks' numbers where they show, `steps` the month before's day and the month after's.
 /// - `month`: one of the Year's twelve months (`row` 0 to 11), `title` its name, `cells` its days with their heat.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeriodRow {
