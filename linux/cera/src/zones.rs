@@ -210,7 +210,9 @@ mod tests {
             spin(100);
             type_and_return(&row, "utc+5:30");
             let india = row.zone();
-            assert!(["Asia/Kolkata", "Asia/Calcutta"].contains(&india.as_str()), "{india}");
+            // Several zones are UTC+5:30 (India's two names, Sri Lanka's): the top one is one of them.
+            let offset = jiff::tz::TimeZone::get(&india).map(|zone| zone.to_offset(jiff::Timestamp::now()).seconds()).ok();
+            assert_eq!(offset, Some(5 * 3600 + 1800), "{india}");
 
             // Escape closes with nothing chosen.
             row.open();
