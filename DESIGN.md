@@ -1738,7 +1738,9 @@ dragging mail in.
   until a line is pressed, and the focus starts on the title's line, so a key typed to do something else replaces
   nothing. Its lines, in order: the title as a heading (edits in place); for an invitation the answer first, Accept,
   Maybe and Decline as one toggle group (choosing another sends it and closes the card), and "Cancelled by the
-  organiser" for one called off; **When** as one sentence, "Wednesday 30 December" over "10:00 to 11:00 · 1 hour ·
+  organiser" for one called off, which then has no meeting line and counts no answers (its people are named, nothing
+  says "1 going"), and whose row in a list says "Cancelled", never "Invitation, not answered"; as a bottom sheet the
+  card scrolls where the window is shorter than it, never cut at the foot (2026-12-30); **When** as one sentence, "Wednesday 30 December" over "10:00 to 11:00 · 1 hour ·
   every week on Wednesday", the year only where it is not this one, the event's own zone under it where it differs
   (edits in place: the start's day, its time "to" the end's time, the end's day only where it differs, All Day); the
   **meeting** right under it, named by its service ("Proton Meet") and never by its link, which carries the meeting's
@@ -1853,7 +1855,9 @@ dragging mail in.
   Every Weekday (Monday to Friday; only where the start is a weekday), Every Week on Wednesday, Every Month on Day 30,
   Every Month on the Second Wednesday (not the fifth), Every Month on the Last Wednesday (only where it is the last),
   Every Year, and Custom… last; the names follow the start as it moves, and the choice a rule is, is the one shown
-  (Monday to Friday weekly is Every Weekday, not Custom). Cera's Every Weekday is Monday to Friday whatever the week's
+  (Monday to Friday weekly is Every Weekday, not Custom; said in a sentence, with an end, "Every weekday, 5 times", never
+  the five days listed; one occurrence of a series changed on its own has no rule of its own, and says "Part of a
+  Repeating Event" with Repeat dimmed, not "Does Not Repeat"). Cera's Every Weekday is Monday to Friday whatever the week's
   start, where the web calendar takes the first five days from it (Sunday to Thursday for a Sunday week); Custom… opens Custom Repeat over the form:
   Every so many days, weeks, months or years, a week's days with the start's always one (shown on and locked, never
   dimmed, which would read as off; pressing it leaves it on), a month's day as the
@@ -1881,7 +1885,7 @@ dragging mail in.
   or deleting all its events together, as Proton changes such a series as a whole. A one-off with no invitees asks
   nothing: Undo puts it back. Each change goes through the core at once, one after another (a second waits for the
   first, so two quick ones never cross), and a toast says it with Undo ("Moved “Lunch”, Friday 5 February, 14:15");
-  Ctrl+Z undoes the last, the window's after a text field's own: an event made is deleted, a change written back, a
+  Ctrl+Z undoes the last (and takes that toast away, as what it offered is done), the window's after a text field's own: an event made is deleted, a change written back, a
   deleted one made again, an occurrence deleted alone put back, a change to an event and those after it, or their
   deletion, joined back into the series as it was (its rule again, the new series gone, the single edits from there
   made again, in one request); a series deleted whole says it cannot be undone; undoing a change to an event with invitees asks
@@ -1913,7 +1917,10 @@ dragging mail in.
 - **The new event's card, built on GNOME (2026-12-30; the review's Decision 3):** one card to create, whichever
   way an event is begun: a drag across empty time, a double click, Return on a chosen time, the header's "+" (at the
   header's start since 2026-12-29) and Ctrl+N all make the placeholder and open the same card beside it, 360 pixels
-  wide and made of the event line, as the event's own card is. Its **title reads a sentence**, in English or Danish
+  wide and made of the event line, as the event's own card is; under 600sp it is a bottom sheet inside the window, as
+  the event's card is, never a popover pointing off it (2026-12-30). A time chosen in another week, or one let go
+  when an event was selected, is no time a new event begins at (the next whole hour, or 9:00 of a day shown, instead),
+  and a new event added takes the focus in the grid, never a day's header. Its **title reads a sentence**, in English or Danish
   ("Lunch with Anna Friday 12:30 at Café Noir", "Frokost med Anna fredag kl. 12 på Café Noir"), as it is typed
   (`cera_calendar::quick`; ARCHITECTURE.md, "Commands, Go To and typed times"); with nothing typed, a dimmed line
   under it says what may be typed. **The sentence grows:** repeats ("every Tuesday", "every other week", "daily
@@ -1943,7 +1950,8 @@ dragging mail in.
   **Its lines,** under the chips: **When** as the event's card says it ("Wednesday 30 December" over "10:00 to 11:00 ·
   every week on Wednesday"), edited in place, a time set there standing until the sentence says another; under it,
   where the time overlaps the person's own events in the period shown (not cancelled, not declined), "Overlaps
-  “Standup” 09:30 to 10:15" (and "and 2 more"), read from the store; the **calendar** with its dot, chosen in the
+  “Standup” 09:30 to 10:15" (and "and 2 more"), read from the store, an event the person holds in two of their
+  accounts (organised in one, invited to in the other) counted once; the **calendar** with its dot, chosen in the
   card from the account's calendars that can be written and show (never typed in the sentence); **Add Place** and
   **Add Notes**, each edited in place, a place typed there standing until the sentence says another. The keys move
   the time as they move an event: Alt+Shift and the arrows anywhere in the card, and in the title Up and Down half an
@@ -2481,7 +2489,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    Update Calendar or Remove from Calendar; an outside attendee's answer is applied as the mail opens and says
    "Anna accepted". Built on GNOME (2026-12-27): above the body, the title, the time in the person's zone (and how it repeats),
    the place, "Organised by" and how many attendees, the calendar it is in, the person's answer in words with Accept,
-   Maybe and Decline as one toggle group, and Show in Calendar (the Calendar window at the event, its popover open);
+   Maybe and Decline as one toggle group, and Show in Calendar (the Calendar window at the event, its popover open),
+   the answer in words on a line of its own and the buttons wrapping under it where there is no room in a row, so
+   none is ever cut to "A…" (2026-12-30);
    a cancelled, outdated or reminder message says so instead of the answers. An outside attendee's answer to an event
    the person organises is put in the event as the message opens, and a line says it ("Anna accepted “Lunch”"). Under a
    timed event's time, its time in its own zone where that is not the person's ("15:00 to 16:00 in New York"), and a

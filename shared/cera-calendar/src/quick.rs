@@ -21,6 +21,7 @@
 //! says so. The result says what it made of each part, and the caller shows it.
 //!
 //! **The rules where it could go either way** (each is a test):
+//! - **"from" or "fra" before a day** ("from tomorrow", "fra fredag") belongs to the day, not to the title.
 //! - A **bare weekday** is the next such day from today, today included; if a time is given that is already past, a
 //!   week on. "Next friday" is the Friday of the week after this one (weeks begin on the person's first day of the
 //!   week). "This friday" is "friday".

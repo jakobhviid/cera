@@ -76,10 +76,11 @@ impl Conference {
         }
     }
 
-    /// The link without its password, to show where the whole link is not needed (`meet.proton.me/join/id-…`).
+    /// The link without its password or any sign of one, to show where the whole link is not needed
+    /// (`meet.proton.me/join/id-…`): Copy Link and Join Meeting give it whole.
     pub fn shown(&self) -> String {
-        let link = without_password(&self.url);
-        link.strip_prefix("https://").unwrap_or(&link).to_owned()
+        let link = self.url.split_once("#pwd-").map_or(self.url.as_str(), |(before, _)| before);
+        link.strip_prefix("https://").unwrap_or(link).to_owned()
     }
 
     /// The Proton Meet password in the link (after `#pwd-`), for opening the meeting's key.
@@ -297,7 +298,7 @@ mod tests {
         let conference = meet();
         let debug = format!("{conference:?}");
         assert!(!debug.contains("aB3dE5gH9jK1"), "{debug}");
-        assert_eq!(conference.shown(), "meet.proton.me/join/id-ABCDEFGHIJ#pwd-…");
+        assert_eq!(conference.shown(), "meet.proton.me/join/id-ABCDEFGHIJ", "no password and no #pwd- marker either");
         assert_eq!(conference.meet_password(), Some("aB3dE5gH9jK1"));
         let zoom = Conference { password: Some("secret".into()), ..conference };
         assert!(!format!("{zoom:?}").contains("secret"));

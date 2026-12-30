@@ -1289,6 +1289,18 @@ mod tests {
     /// The form for a Wednesday event of two hours, open over a window with no account: `reminders` as the event
     /// holds them (none: the calendar's own, `defaults`), `rule` its repeat; the dialog's content.
     fn open_form(app_id: &str, rule: Option<&str>, reminders: Option<Vec<Reminder>>, defaults: Option<cera_core::calendar::CalendarDetails>, attendees: Vec<Invitee>) -> (CalendarWindow, gtk::Widget) {
+        open_form_of(app_id, rule, reminders, defaults, attendees, false)
+    }
+
+    /// [`open_form`] for one occurrence of a series changed on its own, where `changed_occurrence`.
+    fn open_form_of(
+        app_id: &str,
+        rule: Option<&str>,
+        reminders: Option<Vec<Reminder>>,
+        defaults: Option<cera_core::calendar::CalendarDetails>,
+        attendees: Vec<Invitee>,
+        changed_occurrence: bool,
+    ) -> (CalendarWindow, gtk::Widget) {
         let app = adw::Application::builder().application_id(app_id).build();
         let _ = app.register(gtk::gio::Cancellable::NONE);
         let window = CalendarWindow::new(&app);
@@ -1318,7 +1330,8 @@ mod tests {
             writable: true,
             disabled: false,
         };
-        let item = new_item("u", &calendar, &fields, &[], &zone);
+        let mut item = new_item("u", &calendar, &fields, &[], &zone);
+        item.occurrence.changed_occurrence = changed_occurrence;
         build(&window, &item, fields, Vec::new(), defaults, How { making: false, at_attendees: false, cancelled: None });
         settle();
         let content = window.window().visible_dialog().and_then(|dialog| dialog.child()).expect("the form is shown");
@@ -1372,6 +1385,25 @@ mod tests {
             assert!(!choices(&repeat).iter().any(|choice| choice.contains("Weekday")), "a Saturday has no weekday rule");
             assert_eq!(repeat.selected_item().and_downcast::<gtk::StringObject>().map(|text| text.string().to_string()).as_deref(), Some("Every Week on Saturday"));
             window.window().destroy();
+        });
+    }
+
+    /// One occurrence of a series changed on its own is part of the series, not "Does Not Repeat" (A's defect 6): its
+    /// Repeat says so and is not changed here.
+    #[test]
+    fn an_occurrence_changed_on_its_own_says_it_is_part_of_a_series() {
+        crate::gtk_test::run("an_occurrence_changed_on_its_own_says_it_is_part_of_a_series", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let (window, form) = open_form_of("dk.hviid.cera.test.form.occurrence", None, Some(Vec::new()), None, Vec::new(), true);
+            let repeat = repeat_row(&form);
+            assert_eq!(choices(&repeat)[0], "Part of a Repeating Event");
+            assert_eq!(repeat.selected(), 0);
+            assert!(!repeat.is_sensitive(), "the series' rule is not this form's to change");
+            window.window().close();
+            let (window, form) = open_form_of("dk.hviid.cera.test.form.oneoff", None, Some(Vec::new()), None, Vec::new(), false);
+            assert_eq!(choices(&repeat_row(&form))[0], "Does Not Repeat", "a one-off does not repeat");
+            assert!(repeat_row(&form).is_sensitive());
+            window.window().close();
         });
     }
 
