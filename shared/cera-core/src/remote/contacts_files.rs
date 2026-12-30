@@ -70,6 +70,11 @@ pub(super) fn ordered(inner: &Inner, hint: Option<&str>) -> Vec<ContactsAccount>
 
 // ---- a new contact from a name and address, or from pasted text ----
 
+/// The words of a new contact's paste box.
+pub(super) fn paste_box() -> Note {
+    Note { title: words::PASTE_HEADING.to_owned(), words: words::PASTE_NOTE.to_owned() }
+}
+
 /// The fields pasted text describes, its name in the parts a new contact is saved with.
 fn pasted_fields(text: &str) -> ContactFields {
     let mut fields = parse_pasted(text);
@@ -89,7 +94,7 @@ pub(super) fn new_from(inner: &Inner, name: &str, address: &str, pasted: Option<
             ..ContactFields::default()
         },
     };
-    ContactsAnswer::Form { account: first.user_id.clone(), id: None, title: "New Contact".to_owned(), form: form::of(&fields), accounts, note: None }
+    ContactsAnswer::Form { account: first.user_id.clone(), id: None, title: "New Contact".to_owned(), form: form::of(&fields), accounts, note: None, paste: Some(paste_box()) }
 }
 
 /// The form with the fields of `text` in it, its picture as it was; a text with nothing in it leaves the form as it is.
@@ -501,6 +506,7 @@ async fn import_end(inner: &Inner, session: u64, mut held: Session, open: &OpenA
         } else {
             said = words::import_nothing_made(error);
             retry = true;
+            offer = Some(Question { title: said.clone(), words: String::new(), confirm: "Try Again".to_owned(), cancel: "Not Now".to_owned() });
         }
     }
     let told = (offer.is_none() && !refused_lines.is_empty()).then(|| {
@@ -565,6 +571,12 @@ mod tests {
         assert!(one_account(&["u1/3".to_owned(), "u2/7".to_owned()]).is_err(), "never across accounts");
         assert!(one_account(&[]).is_err());
         assert!(one_account(&["nonsense".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn the_apps_file_limits_are_the_cores() {
+        assert_eq!(cera_wire::messages::LONGEST_IMPORT_FILE, MAX_IMPORT_FILE as u64);
+        assert_eq!(cera_wire::messages::LONGEST_KEY_FILE, MAX_KEY_FILE as u64);
     }
 
     #[test]

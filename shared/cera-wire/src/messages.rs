@@ -431,6 +431,8 @@ pub enum Route {
     NewMessage,
     NewEvent,
     NewContact,
+    /// A new contact made of a name and an address (Add to Contacts… on a sender or a person), in Contacts' window.
+    AddToContacts { name: String, address: String },
     /// The account that must sign in again, `account` its user ID: the app brings its page forward.
     SignIn { account: String },
     /// Settings, in the app last in front.
@@ -627,6 +629,11 @@ pub enum ContactsRequest {
     ImportCancel { session: u64 },
 }
 
+/// The longest file an import reads, and the longest key file: the app sends the bytes of a file no longer than these
+/// (`cera_core::contacts::MAX_IMPORT_FILE` and `MAX_KEY_FILE` are the same, a core test says so).
+pub const LONGEST_IMPORT_FILE: u64 = 10_000_000;
+pub const LONGEST_KEY_FILE: u64 = 1_000_000;
+
 /// A file chosen to import: its name, how long it is, and why the system could not read it where it could not (in the
 /// system's words; its bytes are then not in the tail). A file longer than the core takes is not read: `length` says so.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,8 +702,8 @@ pub struct DuplicateSet {
 pub enum ContactsAnswer {
     /// A contact's form to fill: where it saves (`account`, and `id` for a contact that is edited), what to call the
     /// sheet, the form as it is, the accounts a new contact may go in (the first is chosen) and, in the core's words, a
-    /// line to show above it.
-    Form { account: String, id: Option<u64>, title: String, form: crate::views::ContactForm, accounts: Vec<ContactsAccount>, note: Option<String> },
+    /// line to show above it; a new contact's form also has the heading and the line of its paste box (`paste`).
+    Form { account: String, id: Option<u64>, title: String, form: crate::views::ContactForm, accounts: Vec<ContactsAccount>, note: Option<String>, paste: Option<Note> },
     /// A group's form: its name and colour, and the colours a group may have.
     GroupForm { account: String, title: String, name: String, color: String, colours: Vec<GroupColour> },
     /// Done: what the window says of it (a toast), `key` the contact it made or changed, and whether Undo has something

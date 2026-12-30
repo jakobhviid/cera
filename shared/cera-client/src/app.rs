@@ -294,7 +294,7 @@ pub struct ContactsFacts {
 
 #[uniffi::remote(Enum)]
 pub enum ContactsAnswer {
-    Form { account: String, id: Option<u64>, title: String, form: ContactForm, accounts: Vec<ContactsAccount>, note: Option<String> },
+    Form { account: String, id: Option<u64>, title: String, form: ContactForm, accounts: Vec<ContactsAccount>, note: Option<String>, paste: Option<Note> },
     GroupForm { account: String, title: String, name: String, color: String, colours: Vec<GroupColour> },
     Done { said: String, key: Option<String>, undo: bool },
     Unchanged,
@@ -489,6 +489,7 @@ pub enum Route {
     NewMessage,
     NewEvent,
     NewContact,
+    AddToContacts { name: String, address: String },
     SignIn { account: String },
     Settings,
 }
@@ -1029,6 +1030,18 @@ pub struct ShortcutsWords {
 #[uniffi::export]
 pub fn shortcuts_words() -> ShortcutsWords {
     ShortcutsWords { search: crate::words::SEARCH_SHORTCUTS.to_owned(), space: crate::words::SPACE.to_owned() }
+}
+
+/// The longest file an import reads, in bytes: the app sends the bytes of no longer one (the core says so in its words).
+#[uniffi::export]
+pub fn longest_import_file() -> u64 {
+    cera_wire::messages::LONGEST_IMPORT_FILE
+}
+
+/// The longest key file the Encryption section takes, in bytes.
+#[uniffi::export]
+pub fn longest_key_file() -> u64 {
+    cera_wire::messages::LONGEST_KEY_FILE
 }
 
 /// A level of Go To as the card draws it (`cera_wire::messages::GoToLevel`).

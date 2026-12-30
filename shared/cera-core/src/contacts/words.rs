@@ -289,6 +289,11 @@ pub const PGP_MIME: &str = "PGP/MIME";
 pub const PGP_INLINE: &str = "PGP/Inline";
 pub const IMPORT_KEY: &str = "Import Key…";
 
+/// A new contact's paste box: its heading, what a screen reader says of it and the line under it.
+pub const PASTE_HEADING: &str = "Paste Details";
+pub const PASTE_LABEL: &str = "Paste details";
+pub const PASTE_NOTE: &str = "A name, addresses, numbers and the rest: the fields below fill in as you type";
+
 // ---- Add to Group ----
 
 /// The heading of the list of groups: for one contact, or for `count`.

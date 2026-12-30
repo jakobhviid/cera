@@ -277,12 +277,12 @@ impl Form {
             .left_margin(12)
             .right_margin(12)
             .build();
-        paste.update_property(&[gtk::accessible::Property::Label("Paste details")]);
+        paste.update_property(&[gtk::accessible::Property::Label(cera_core::contacts::words::PASTE_LABEL)]);
         let paste_frame = gtk::ScrolledWindow::builder().min_content_height(64).max_content_height(160).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).child(&paste).css_classes(["card"]).build();
         let paste_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).visible(false).build();
-        paste_section.append(&gtk::Label::builder().label("Paste Details").xalign(0.0).css_classes(["heading"]).build());
+        paste_section.append(&gtk::Label::builder().label(cera_core::contacts::words::PASTE_HEADING).xalign(0.0).css_classes(["heading"]).build());
         paste_section.append(&paste_frame);
-        paste_section.append(&gtk::Label::builder().label("A name, addresses, numbers and the rest: the fields below fill in as you type").xalign(0.0).wrap(true).css_classes(["caption", "dimmed"]).build());
+        paste_section.append(&gtk::Label::builder().label(cera_core::contacts::words::PASTE_NOTE).xalign(0.0).wrap(true).css_classes(["caption", "dimmed"]).build());
         root.append(&paste_section);
         // The name in its parts, then the name shown (DESIGN.md, "The Contacts window": the name in parts).
         let list = || gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();

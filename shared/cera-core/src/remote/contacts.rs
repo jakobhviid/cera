@@ -531,10 +531,18 @@ fn encryption_rows(addresses: &[crate::contacts::AddressEncryption]) -> Vec<Card
                 row.label = words::PGP_SCHEME.into();
                 let mime = address.scheme != Some(Scheme::Inline);
                 row.value = (if mime { words::PGP_MIME } else { words::PGP_INLINE }).into();
-                row.on = Some(mime);
                 row.address = Some(address.email.clone());
-                row.acts.extend(["scheme-mime".to_owned(), "scheme-inline".to_owned()]);
                 rows.push(row);
+                // The two schemes to choose from, the one in use marked.
+                for (name, title, chosen) in [("mime", words::PGP_MIME, mime), ("inline", words::PGP_INLINE, !mime)] {
+                    let mut choice = card_row(&format!("scheme:{at}:{name}"), "choice");
+                    choice.section = words::ENCRYPTION_HEADING.into();
+                    choice.label = title.into();
+                    choice.on = Some(chosen);
+                    choice.address = Some(address.email.clone());
+                    choice.acts.push(format!("scheme-{name}"));
+                    rows.push(choice);
+                }
             }
         }
         let mut import = card_row(&format!("import-key:{at}"), "import-key");
@@ -673,15 +681,15 @@ mod tests {
         assert_eq!(kinds(&bare), ["encryption:0", "sign:0", "import-key:0"]);
         assert_eq!((bare[0].on, bare[1].on, bare[1].dimmed, bare[1].detail.as_deref()), (Some(false), Some(false), false, None));
         let signing = encryption_rows(&[address("b@example.org", false, vec![], None, Some(true), None)]);
-        assert_eq!(kinds(&signing), ["encryption:0", "sign:0", "scheme:0", "import-key:0"]);
-        assert_eq!((signing[2].value.as_str(), signing[2].on), ("PGP/MIME", Some(true)));
+        assert_eq!(kinds(&signing), ["encryption:0", "sign:0", "scheme:0", "scheme:0:mime", "scheme:0:inline", "import-key:0"]);
+        assert_eq!((signing[2].value.as_str(), signing[3].on, signing[4].on), ("PGP/MIME", Some(true), Some(false)));
         // An address with a key that encrypts: the key, Encrypt emails on, signing automatic (dimmed), the scheme.
         let keyed = encryption_rows(&[address("c@example.org", false, vec![key(true)], None, None, Some(Scheme::Inline))]);
-        assert_eq!(kinds(&keyed), ["encryption:0", "key:0:0", "encrypt:0", "sign:0", "scheme:0", "import-key:0"]);
+        assert_eq!(kinds(&keyed), ["encryption:0", "key:0:0", "encrypt:0", "sign:0", "scheme:0", "scheme:0:mime", "scheme:0:inline", "import-key:0"]);
         assert_eq!(keyed[0].on, Some(true));
         assert_eq!((keyed[2].on, keyed[3].on, keyed[3].dimmed), (Some(true), Some(true), true));
         assert_eq!(keyed[3].detail.as_deref(), Some("Emails are automatically signed"));
-        assert_eq!((keyed[4].value.as_str(), keyed[4].on), ("PGP/Inline", Some(false)));
+        assert_eq!((keyed[4].value.as_str(), keyed[5].on, keyed[6].on), ("PGP/Inline", Some(false), Some(true)));
         assert!(keyed.iter().all(|row| row.address.as_deref() == Some("c@example.org") || row.kind == "encryption" && row.address.is_some()));
         // Encryption turned off, or a key that cannot encrypt: the address is not secure and the key says why.
         let off = encryption_rows(&[address("d@example.org", false, vec![key(true)], Some(false), None, None)]);

@@ -128,6 +128,7 @@ async fn form_for(inner: &Inner, key: Option<String>, account: Option<String>) -
                 form: form::of(&fields),
                 accounts: vec![ContactsAccount { user_id: user.to_owned(), label }],
                 note: None,
+                paste: None,
             },
             Err(words) => refused(words, false),
         };
@@ -137,7 +138,7 @@ async fn form_for(inner: &Inner, key: Option<String>, account: Option<String>) -
     if accounts.is_empty() {
         return refused("No account is signed in, so a contact cannot be made", false);
     }
-    ContactsAnswer::Form { account: accounts[0].user_id.clone(), id: None, title: "New Contact".to_owned(), form: form::of(&ContactFields::default()), accounts, note: None }
+    ContactsAnswer::Form { account: accounts[0].user_id.clone(), id: None, title: "New Contact".to_owned(), form: form::of(&ContactFields::default()), accounts, note: None, paste: Some(super::contacts_files::paste_box()) }
 }
 
 async fn save(inner: &Inner, user: &str, id: Option<u64>, shown: &form::ContactForm, typed: &form::ContactForm) -> ContactsAnswer {
