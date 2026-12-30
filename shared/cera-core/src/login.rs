@@ -34,7 +34,7 @@ mod tests {
         assert!(OFFER_BODY.starts_with("New mail and reminders reach this computer only while Cera is open"), "DESIGN.md's words");
         let fresh = Preferences::default();
         assert!(offer_due(&fresh));
-        let declined = answered(fresh, false);
+        let declined = answered(fresh.clone(), false);
         assert!(declined.told_login && !declined.open_at_login, "declining spends the offer and turns nothing on");
         assert!(!offer_due(&declined), "never again");
         let accepted = answered(fresh, true);

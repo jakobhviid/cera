@@ -57,7 +57,7 @@ pub fn offer(mail: &MailWindow) {
     dialog.connect_response(None, move |_, response| {
         let accepted = response == "accept";
         // Spent either way; a yes also turns the switch on, and a refusal by the desktop turns it off again with a word.
-        settings::change(|kept| *kept = words::answered(*kept, accepted));
+        settings::change(|kept| *kept = words::answered(kept.clone(), accepted));
         if accepted {
             let window = window.clone();
             apply(true, move |result| {

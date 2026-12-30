@@ -356,7 +356,7 @@ fn build(host: &Host, accounts: Accounts, asked: &Asked) {
                 Page::General => general_page(host),
                 Page::Mail => mail_page(host, &accounts),
                 Page::Calendar => calendar_page(host, &accounts),
-                Page::Contacts => contacts_page(&accounts),
+                Page::Contacts => contacts_page(&accounts, host.closed_accounts().iter().map(|(account, _)| (account.user_id.clone(), crate::model::label(account))).collect()),
                 Page::Notifications => notifications_page(host, &accounts),
                 Page::Privacy => privacy_page(host, &accounts),
                 Page::Appearance => appearance::page(),
@@ -759,6 +759,8 @@ fn mail_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
         kept.default_reply = choice;
     }));
     composing.add(&own_switch(SettingId::ReplyInWindow, |kept| kept.reply_in_window, |kept, on| kept.reply_in_window = on));
+    // On unless turned off: a reply and a forward begin with the From address's signature, as a new message does.
+    composing.add(&own_switch(SettingId::SignatureInReplies, |kept| kept.signature_in_replies, |kept, on| kept.signature_in_replies = on));
     add_proton(&composing, host, accounts, SettingId::UndoSend, Value::Seconds(|now| now.undo_send_seconds, ProtonSetting::UndoSendSeconds));
     add_proton(&composing, host, accounts, SettingId::SignExternal, Value::Switch(|now| now.sign_external, ProtonSetting::SignExternal));
     add_proton(&composing, host, accounts, SettingId::AttachPublicKey, Value::Switch(|now| now.attach_public_key, ProtonSetting::AttachPublicKey));
@@ -871,8 +873,11 @@ fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
 
 /// Contacts (DESIGN.md, "Settings and Preferences"): Contacts from the System, the address books of this computer
 /// synced into a Proton account. Where no account is open there is nothing to sync into, and the page says so.
-fn contacts_page(accounts: &Accounts) -> adw::PreferencesPage {
+fn contacts_page(accounts: &Accounts, signed_out: Vec<(String, String)>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
+    if let Some(saving) = save_contacts_in_group(accounts, signed_out) {
+        page.add(&saving);
+    }
     if accounts.is_empty() {
         let none = adw::PreferencesGroup::new();
         none.add(&adw::ActionRow::builder().title("Add an account to sync contacts into").css_classes(["dim-label"]).build());
@@ -880,6 +885,32 @@ fn contacts_page(accounts: &Accounts) -> adw::PreferencesPage {
     }
     page.add(&system::contacts_group(accounts));
     page
+}
+
+/// Save Contacts In (DESIGN.md, "Save Contacts In"): which account new contacts are saved in and whose card is read
+/// first, "The Account in Use" or one account by its label. Shown only with two or more accounts. An account that is
+/// signed out is offered only while it is the one chosen (`cera_core::save_in::offered`).
+fn save_contacts_in_group(accounts: &Accounts, signed_out: Vec<(String, String)>) -> Option<adw::PreferencesGroup> {
+    let mut known: Vec<(String, String, bool)> =
+        accounts.iter().map(|held| (held.account.user_id.clone(), held.label.clone(), false)).collect();
+    known.extend(signed_out.into_iter().map(|(user_id, label)| (user_id, label, true)));
+    let chosen = settings::get().save_contacts_in;
+    let (options, selected) = cera_core::save_in::offered(&known, chosen.as_deref())?;
+    let group = adw::PreferencesGroup::builder().title(cera_core::settings_rows::SAVING_CONTACTS).build();
+    let titles: Vec<&str> = options.iter().map(|(_, title)| title.as_str()).collect();
+    let row = searchable(
+        adw::ComboRow::builder().model(&gtk::StringList::new(&titles)).selected(u32::try_from(selected).unwrap_or(0)).build(),
+        SettingId::SaveContactsIn,
+    );
+    row.set_subtitle(SettingRow::of(SettingId::SaveContactsIn).meaning);
+    row.connect_selected_notify(move |row| {
+        if let Some((key, _)) = options.get(row.selected() as usize) {
+            let account = Some(key.clone()).filter(|key| !key.is_empty());
+            settings::change(|kept| kept.save_contacts_in = account);
+        }
+    });
+    group.add(&row);
+    Some(group)
 }
 
 /// The folders (with those inside them, by their path) and labels new mail may notify from beside the Inbox.
@@ -1517,7 +1548,7 @@ mod tests {
     #[test]
     fn the_contacts_page_holds_contacts_from_the_system() {
         crate::gtk_test::run("the_contacts_page_holds_contacts_from_the_system", || {
-            let page = contacts_page(&Rc::new(Vec::new()));
+            let page = contacts_page(&Rc::new(Vec::new()), Vec::new());
             let mut groups = Vec::new();
             let mut at = page.first_child();
             fn collect(widget: &gtk::Widget, groups: &mut Vec<adw::PreferencesGroup>) {

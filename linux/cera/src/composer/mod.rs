@@ -357,9 +357,11 @@ impl Composer {
         });
         this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
+        // Preferences, Composing: Signature in Replies and Forwards, read as the reply begins.
+        let signature = crate::settings::get().signature_in_replies;
         tasks::run(
             async move {
-                let draft = open.reply_draft(message, how).await.map_err(|error| error.to_string())?;
+                let draft = open.reply_draft_with(message, how, signature).await.map_err(|error| error.to_string())?;
                 Ok::<_, String>((open, draft))
             },
             move |made| {
@@ -383,9 +385,11 @@ impl Composer {
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.set_state("Opening…", false);
         let weak = Rc::downgrade(&this);
+        // Preferences, Composing: Signature in Replies and Forwards, read as the reply begins.
+        let signature = crate::settings::get().signature_in_replies;
         tasks::run(
             async move {
-                let draft = open.reply_draft(message, how).await.map_err(|error| error.to_string())?;
+                let draft = open.reply_draft_with(message, how, signature).await.map_err(|error| error.to_string())?;
                 Ok::<_, String>((open, draft))
             },
             move |made| {
@@ -1060,6 +1064,8 @@ impl Composer {
         let draft = Arc::clone(&held.draft);
         let accounts: Vec<Arc<OpenAccount>> = self.accounts.iter().map(|(_, open)| Arc::clone(open)).collect();
         let account = Arc::clone(&held.open);
+        // The suggestions lead with the account chosen in Save Contacts In.
+        let save_in = crate::settings::get().save_contacts_in;
         self.writes_from(&account);
         self.read_bookings(Arc::clone(&account));
         self.held.replace(Some(held));
@@ -1077,7 +1083,7 @@ impl Composer {
                 for field in Field::ALL {
                     tokens.push(draft.tokens(field).await.map_err(|error| error.to_string())?);
                 }
-                let suggestions = merged_suggestions(&accounts).await;
+                let suggestions = merged_suggestions(&accounts, save_in.as_deref()).await;
                 let mut pictures = Vec::new();
                 for line in fields.body.lines() {
                     for inline in &line.content {
@@ -3526,22 +3532,14 @@ pub fn schedule_words(at: u64) -> String {
 }
 
 /// What the recipient fields complete from: every open account's contacts and groups (the SDK's suggestions, from
-/// the store), an address once, a group's name once, the first account's first.
-async fn merged_suggestions(accounts: &[Arc<OpenAccount>]) -> Vec<Suggestion> {
-    let mut merged: Vec<Suggestion> = Vec::new();
+/// the store), an address once, a group's name once, the account chosen in Save Contacts In first, else the first
+/// account's (`cera_core::recipients::merge_suggestions`).
+async fn merged_suggestions(accounts: &[Arc<OpenAccount>], save_in: Option<&str>) -> Vec<Suggestion> {
+    let mut per_account = Vec::with_capacity(accounts.len());
     for account in accounts {
-        for suggestion in account.recipient_suggestions().await.unwrap_or_default() {
-            let known = merged.iter().any(|known| match (&known.kind, &suggestion.kind) {
-                (SuggestionKind::Person { email: a, .. }, SuggestionKind::Person { email: b, .. }) => a.eq_ignore_ascii_case(b),
-                (SuggestionKind::Group { .. }, SuggestionKind::Group { .. }) => known.name == suggestion.name,
-                _ => false,
-            });
-            if !known {
-                merged.push(suggestion);
-            }
-        }
+        per_account.push((account.user_id.clone(), account.recipient_suggestions().await.unwrap_or_default()));
     }
-    merged
+    cera_core::recipients::merge_suggestions(per_account, save_in)
 }
 
 /// Whether the file at `path` is a picture that goes in the text when dropped there: one Proton's apps and the

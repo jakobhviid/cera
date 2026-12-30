@@ -129,9 +129,11 @@ impl Shared {
         if self.held_back.as_ref()() {
             return;
         }
-        let pictures = fills::avatars(accounts.clone(), Arc::clone(&self.held_back), &self.gates.avatars).await;
+        // Held loosely between one account's fill and the next, so a Sign Out of one waits for none.
+        let accounts = fills::loosely(accounts);
+        let pictures = fills::avatars(accounts.iter().filter_map(std::sync::Weak::upgrade).collect(), Arc::clone(&self.held_back), &self.gates.avatars).await;
         let mut icons = 0;
-        for open in accounts {
+        for open in accounts.iter().filter_map(std::sync::Weak::upgrade) {
             icons += fills::site_icons(open).await;
         }
         tracing::debug!(pictures, icons, "the sender pictures' fill");

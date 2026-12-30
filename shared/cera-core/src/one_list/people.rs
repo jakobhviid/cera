@@ -34,8 +34,10 @@ impl Known {
 pub type Labelled = (String, Option<String>, Arc<OpenAccount>);
 
 /// Reads everyone known from the accounts' stores (no request): every contact, one row per address (a card with none
-/// once), and the senders of the mail on this computer who are none; in [`sort_people`]'s order.
-pub async fn gather(labelled: Vec<Labelled>) -> Vec<Known> {
+/// once), and the senders of the mail on this computer who are none; in [`sort_people`]'s order. With an account
+/// chosen in Save Contacts In (`save_in`, `crate::save_in`) its card is the person's for an address it holds: the
+/// other accounts' cards for that address are left out, and read again as the fallback where it has none.
+pub async fn gather(labelled: Vec<Labelled>, save_in: Option<&str>) -> Vec<Known> {
     let mut contacts: Vec<Known> = Vec::new();
     let mut senders: Vec<Known> = Vec::new();
     for (user_id, whose, account) in labelled {
@@ -57,7 +59,14 @@ pub async fn gather(labelled: Vec<Labelled>) -> Vec<Known> {
             senders.push(Known { name, address: Some(address), card: None, whose: whose.clone(), user_id: Some(user_id.clone()) });
         }
     }
+    prefer_chosen(&mut contacts, save_in);
     sort_people(contacts, senders)
+}
+
+/// Leaves out of `contacts` the cards of other accounts for an address the account chosen in Save Contacts In holds a
+/// card for (`crate::save_in::prefer_chosen`): its card is the person's, the others' the fallback.
+fn prefer_chosen(contacts: &mut Vec<Known>, save_in: Option<&str>) {
+    crate::save_in::prefer_chosen(contacts, |known| known.user_id.as_deref(), |known| known.address.as_deref().map(str::to_lowercase), save_in);
 }
 
 /// The contacts first, by name, then the senders who are no contact, each address once.
@@ -105,8 +114,10 @@ impl People {
     }
 
     /// The Contacts window's own list, fresher than the store's last read: its contacts stand in for the contacts
-    /// known.
-    pub fn seen_contacts(&mut self, contacts: Vec<Known>) {
+    /// known, with the account chosen in Save Contacts In (`save_in`) preferred as [`gather`] has it.
+    pub fn seen_contacts(&mut self, contacts: Vec<Known>, save_in: Option<&str>) {
+        let mut contacts = contacts;
+        prefer_chosen(&mut contacts, save_in);
         let senders: Vec<Known> = self.known.iter().filter(|known| !known.is_contact()).cloned().collect();
         self.known = sort_people(contacts, senders);
     }
@@ -185,9 +196,20 @@ impl People {
 
     /// The contacts, each once with all its addresses: what Add to Existing Contact… chooses from.
     pub fn contact_entries(&self) -> Vec<Entry> {
+        self.contact_entries_in(None)
+    }
+
+    /// [`contact_entries`](Self::contact_entries) of the account chosen in Save Contacts In alone, where it is among
+    /// them: the address goes there without asking, so the list is that account's contacts. With none chosen, or one
+    /// that is not open, every open account's, each row naming its account.
+    pub fn contact_entries_in(&self, save_in: Option<&str>) -> Vec<Entry> {
+        let chosen = save_in.filter(|chosen| self.known.iter().any(|known| known.card.is_some() && known.user_id.as_deref() == Some(chosen)));
         let mut entries: Vec<Entry> = Vec::new();
         for known in &self.known {
             let Some(card) = known.card.as_deref() else { continue };
+            if chosen.is_some_and(|chosen| known.user_id.as_deref() != Some(chosen)) {
+                continue;
+            }
             if let Some(entry) = entries.iter_mut().find(|entry| entry.key() == card) {
                 entry.emails.extend(known.address.clone());
                 continue;

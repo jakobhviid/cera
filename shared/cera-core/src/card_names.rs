@@ -28,6 +28,8 @@ use crate::mail::{MessagePerson, MessageRow};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CardNames {
     accounts: Vec<(String, HashMap<String, String>)>,
+    /// The account chosen in Save Contacts In: its card names a person before any other account's.
+    save_in: Option<String>,
 }
 
 /// The key an address is looked up by: trimmed, in lower case.
@@ -59,7 +61,14 @@ impl CardNames {
                 (user_id, names)
             })
             .collect();
-        Self { accounts }
+        Self { accounts, save_in: None }
+    }
+
+    /// The names with the account chosen in Save Contacts In (`crate::save_in`) read first, before the account the
+    /// person was met in; none leaves the rule as it was.
+    pub fn with_save_in(mut self, save_in: Option<String>) -> Self {
+        self.save_in = save_in;
+        self
     }
 
     /// The open accounts' cards' names, read from their stores in `accounts`' order: one query an account, no request
@@ -78,16 +87,19 @@ impl CardNames {
         self.accounts.iter().all(|(_, names)| names.is_empty())
     }
 
-    /// The name on the card holding `address`: in the account `user_id` first (the one the mail came to, the event is
-    /// in), then in the other open accounts in their order. None when no card holds it.
+    /// The name on the card holding `address`: in the account chosen in Save Contacts In first, then in the account
+    /// `user_id` (the one the mail came to, the event is in), then in the other open accounts in their order. None
+    /// when no card holds it.
     pub fn card_name(&self, user_id: Option<&str>, address: &str) -> Option<&str> {
         let address = key(address);
         if address.is_empty() {
             return None;
         }
-        let first = self.accounts.iter().filter(|(id, _)| Some(id.as_str()) == user_id);
-        let others = self.accounts.iter().filter(|(id, _)| Some(id.as_str()) != user_id);
-        first.chain(others).find_map(|(_, names)| names.get(&address)).map(String::as_str)
+        let chosen = self.save_in.as_deref();
+        let first = self.accounts.iter().filter(|(id, _)| Some(id.as_str()) == chosen);
+        let met = self.accounts.iter().filter(|(id, _)| Some(id.as_str()) != chosen && Some(id.as_str()) == user_id);
+        let others = self.accounts.iter().filter(|(id, _)| Some(id.as_str()) != chosen && Some(id.as_str()) != user_id);
+        first.chain(met).chain(others).find_map(|(_, names)| names.get(&address)).map(String::as_str)
     }
 
     /// The name to show for the person `address`, met in `user_id`, who gave the name `given`: the card's, or else
@@ -179,6 +191,20 @@ mod tests {
         // Met in no account (an account not open): the accounts in their order.
         assert_eq!(names.card_name(None, "bob@example.org"), Some("Bob (Work)"));
         assert_eq!(names.card_name(Some("gone"), "bob@example.org"), Some("Bob (Work)"));
+    }
+
+    /// With an account chosen in Save Contacts In its card names the person whichever account the mail came to; the
+    /// others' cards name them only where it has none, and a chosen account that is not open changes nothing.
+    #[test]
+    fn the_chosen_account_names_the_person_before_the_one_met() {
+        let chosen = names().with_save_in(Some("home".to_owned()));
+        assert_eq!(chosen.card_name(Some("work"), "bob@example.org"), Some("Bobby"));
+        assert_eq!(chosen.card_name(Some("home"), "bob@example.org"), Some("Bobby"));
+        assert_eq!(chosen.card_name(Some("work"), "jane@uni.example"), Some("Prof. Jane Doe, PhD"), "its fallback: another account's card");
+        assert_eq!(chosen.name(Some("work"), "Given", "nameless@example.net"), "Given", "its card with no name names no one");
+        let gone = names().with_save_in(Some("signed-out".to_owned()));
+        assert_eq!(gone.card_name(Some("work"), "bob@example.org"), Some("Bob (Work)"));
+        assert_eq!(gone.card_name(Some("home"), "bob@example.org"), Some("Bobby"));
     }
 
     #[test]

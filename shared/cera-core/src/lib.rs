@@ -86,6 +86,7 @@ pub mod save_pace;
 pub mod sending;
 pub mod site_icons;
 pub mod preferences;
+pub mod save_in;
 pub mod privacy;
 pub mod settings;
 pub mod settings_page;
@@ -103,6 +104,7 @@ pub mod triage;
 pub mod update_restart;
 pub mod views;
 pub mod windows;
+pub mod work;
 
 #[cfg(test)]
 mod testing;

@@ -149,12 +149,14 @@ impl ContactsWindow {
             return;
         }
         let accounts: Vec<(String, String)> = held.iter().map(|held| (held.account.user_id.clone(), label(&held.account))).collect();
-        // The account asked for (the one a message came to), else the group shown's, else the card shown's.
-        let preferred = account.map(str::to_owned).or_else(|| match &*inner.filter.borrow() {
+        // The account chosen in Save Contacts In, when it is open; else the one asked for (the one a message came to),
+        // else the group shown's, else the card shown's (`cera_core::save_in::default_index`).
+        let hint = account.map(str::to_owned).or_else(|| match &*inner.filter.borrow() {
             super::Filter::Group { user_id, .. } => Some(user_id.clone()),
             super::Filter::All => self.selected_entry().map(|entry| entry.user_id),
         });
-        let first = preferred.and_then(|user| held.iter().position(|held| held.account.user_id == user)).unwrap_or(0);
+        let save_in = crate::settings::get().save_contacts_in;
+        let first = cera_core::save_in::default_index(held.iter().map(|held| held.account.user_id.as_str()), save_in.as_deref(), hint.as_deref());
         let user_id = held[first].account.user_id.clone();
         drop(held);
         let (name, address) = prefill.unwrap_or_default();
@@ -413,6 +415,22 @@ impl ContactsWindow {
         }
         inner.card_page.set_title("New Contact");
         inner.form.elsewhere(None);
+        // Save Contacts In: made in the account chosen, when it is open and is not this contact's own, which the form
+        // names and can change.
+        let save_in = crate::settings::get().save_contacts_in;
+        let home = {
+            let held = inner.held.borrow();
+            let users = held.iter().map(|held| held.account.user_id.as_str());
+            cera_core::save_in::chosen_of(users, save_in.as_deref()).filter(|chosen| inner.editing.borrow().as_ref().is_some_and(|editing| editing.user_id != *chosen)).map(str::to_owned)
+        };
+        if let Some(home) = home {
+            let accounts: Vec<(String, String)> = inner.held.borrow().iter().map(|held| (held.account.user_id.clone(), label(&held.account))).collect();
+            let at = accounts.iter().position(|(user_id, _)| *user_id == home).unwrap_or(0);
+            inner.form.set_accounts(&accounts, at);
+            if let Some(editing) = inner.editing.borrow_mut().as_mut() {
+                editing.user_id = home;
+            }
+        }
         self.save_contact();
     }
 

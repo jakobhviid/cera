@@ -39,16 +39,13 @@ impl Facts {
     }
 }
 
-/// Reads what the stores of `accounts` say of `address`, the account `user_id` first (where the person was met, as a
-/// name is chosen: `card_names`), then the rest in order. Asks Proton nothing.
+/// Reads what the stores of `accounts` say of `address`, the account chosen in Save Contacts In first (`save_in`),
+/// then the account `user_id` (where the person was met, as a name is chosen: `card_names`), then the rest in order.
+/// Asks Proton nothing.
 pub async fn read(accounts: Vec<Arc<OpenAccount>>, user_id: Option<String>, address: String) -> Facts {
     let mut accounts = accounts;
-    if let Some(user_id) = &user_id
-        && let Some(at) = accounts.iter().position(|account| &account.user_id == user_id)
-    {
-        let first = accounts.remove(at);
-        accounts.insert(0, first);
-    }
+    let save_in = crate::settings::get().save_contacts_in;
+    cera_core::save_in::lookup_order(&mut accounts, |account| account.user_id.as_str(), user_id.as_deref(), save_in.as_deref());
     let mut facts = Facts::default();
     let mut card: Option<PersonCard> = None;
     for account in accounts {

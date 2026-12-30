@@ -279,6 +279,7 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         HoverActions => switch(now.hover_actions),
         DefaultReply => choice_of(&pref::DefaultReply::ALL, pref::DefaultReply::title, now.default_reply),
         ReplyInWindow => switch(now.reply_in_window),
+        SignatureInReplies => switch(now.signature_in_replies),
         AskLinks => choice_of(&pref::AskLinks::ALL, pref::AskLinks::title, now.ask_links),
         SenderAvatars => switch(now.sender_avatars),
         WebsiteIcons => switch(now.website_icons),
@@ -518,6 +519,16 @@ pub fn login_offer_row() -> SettingsRow {
     }
 }
 
+/// Save Contacts In's control: "The Account in Use" and each account by its label, shown only with two or more
+/// accounts (`crate::save_in::offered`).
+fn save_contacts_in_control(inputs: &Inputs<'_>) -> Option<Control> {
+    let accounts: Vec<(String, String, bool)> =
+        inputs.accounts.iter().map(|account| (account.key.clone(), account.label.clone(), account.signed_out)).collect();
+    let (options, selected) = crate::save_in::offered(&accounts, inputs.preferences.save_contacts_in.as_deref())?;
+    let selected = options[selected].0.clone();
+    Some(Control::Choice { options: options.into_iter().map(|(key, title)| Choice { key, title }).collect(), selected })
+}
+
 /// The Settings window's rows: the pages in order, each a head and its settings.
 pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
     let proton_accounts: Vec<&AccountInput> = inputs.accounts.iter().filter(|account| !account.signed_out).collect();
@@ -539,6 +550,12 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
             if id == SettingId::OpenAtLogin {
                 if let Some(login) = &inputs.login {
                     rows.push(login_row(login));
+                }
+                continue;
+            }
+            if id == SettingId::SaveContactsIn {
+                if let Some(control) = save_contacts_in_control(inputs) {
+                    rows.push(row_of(id, alone(control)));
                 }
                 continue;
             }
@@ -571,6 +588,9 @@ pub struct Follow {
     pub avatars: Option<bool>,
     /// Website icons turned on or off (`crate::site_icons`).
     pub site_icons: Option<bool>,
+    /// Save Contacts In changed: what reads a card (the person card, a sender's name and picture, the suggestions and
+    /// Go To's people) reads again in the new order, from the stores.
+    pub contacts_first: bool,
     /// What the Mac's menu bar item shows changed (it, or its next event's words).
     pub menu_bar: bool,
     /// Calendar Reminders or New Invitations changed: what the notifications running are to post now (reminders,
@@ -593,6 +613,7 @@ pub fn follow(before: &Preferences, after: &Preferences) -> Follow {
         agents: changed(before.ai_agents, after.ai_agents),
         avatars: changed(before.sender_avatars, after.sender_avatars),
         site_icons: changed(before.website_icons, after.website_icons),
+        contacts_first: before.save_contacts_in != after.save_contacts_in,
         menu_bar: before.show_in_top_bar != after.show_in_top_bar || before.next_event_in_menu_bar != after.next_event_in_menu_bar,
         notifications: (before.notify_reminders != after.notify_reminders || before.notify_invitations != after.notify_invitations)
             .then_some((after.notify_reminders, after.notify_invitations)),
@@ -603,7 +624,7 @@ pub fn follow(before: &Preferences, after: &Preferences) -> Follow {
 /// not set here (`login`).
 pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preferences, String> {
     use SettingId::*;
-    let mut after = *now;
+    let mut after = now.clone();
     let on = |value: &Value| match value {
         Value::Switch(on) => Ok(*on),
         _ => Err("That setting is a switch.".to_owned()),
@@ -631,6 +652,8 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
         HoverActions => after.hover_actions = on(value)?,
         DefaultReply => after.default_reply = parse(&chosen(value)?)?,
         ReplyInWindow => after.reply_in_window = on(value)?,
+        SignatureInReplies => after.signature_in_replies = on(value)?,
+        SaveContactsIn => after.save_contacts_in = Some(chosen(value)?).filter(|user_id| !user_id.is_empty()),
         AskLinks => after.ask_links = parse(&chosen(value)?)?,
         SenderAvatars => after.sender_avatars = on(value)?,
         WebsiteIcons => after.website_icons = on(value)?,
@@ -816,6 +839,50 @@ mod tests {
         assert_eq!(titles, ["Signed Out", "Remove from This Computer…"]);
         let work: Vec<&str> = all.iter().filter(|row| row.group == "Work").map(|row| row.title.as_str()).collect();
         assert_eq!(work.last(), Some(&"Sign Out…"), "Sign Out… last and apart");
+    }
+
+    fn made_on_linux(preferences: &Preferences, accounts: &[AccountInput]) -> Vec<SettingsRow> {
+        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None })
+    }
+
+    /// Save Contacts In (Preferences, Contacts) shows with two accounts or more only, offers "The Account in Use" and
+    /// each account by its label, and a change of it is kept as the account's key (none for "The Account in Use").
+    #[test]
+    fn save_contacts_in_shows_with_two_accounts_and_is_kept_by_account() {
+        let one = made_on_linux(&Preferences::default(), &[account("u1", "Work", false)]);
+        assert!(one.iter().all(|row| row.key != "set:save-contacts-in"), "one account: nothing to choose");
+        let accounts = [account("u1", "Work", false), account("u2", "Private", false)];
+        let two = made_on_linux(&Preferences::default(), &accounts);
+        let row = two.iter().find(|row| row.key == "set:save-contacts-in").expect("the row");
+        assert_eq!((row.page.as_str(), row.group.as_str(), row.title.as_str()), ("contacts", "Saving", "Save Contacts In"));
+        let Control::Choice { options, selected } = &row.slots[0].control else { panic!("a choice") };
+        assert_eq!(options.iter().map(|choice| choice.title.as_str()).collect::<Vec<_>>(), ["The Account in Use", "Work", "Private"]);
+        assert_eq!(selected, "", "The Account in Use until one is chosen");
+
+        let chosen = set(&Preferences::default(), SettingId::SaveContactsIn, &Value::Choice("u2".to_owned())).expect("kept");
+        assert_eq!(chosen.save_contacts_in.as_deref(), Some("u2"));
+        let again = made_on_linux(&chosen, &accounts);
+        let row = again.iter().find(|row| row.key == "set:save-contacts-in").expect("the row");
+        assert!(matches!(&row.slots[0].control, Control::Choice { selected, .. } if selected == "u2"));
+        let back = set(&chosen, SettingId::SaveContactsIn, &Value::Choice(String::new())).expect("kept");
+        assert_eq!(back.save_contacts_in, None);
+        assert!(follow(&Preferences::default(), &chosen).contacts_first && follow(&chosen, &back).contacts_first);
+        assert!(!follow(&chosen, &chosen).contacts_first);
+        // Go To finds it by name only where it shows.
+        let named = |accounts: &[(String, String)]| crate::settings_rows::goto_rows_for(Platform::Linux, accounts).iter().any(|row| row.id == "set:save-contacts-in");
+        assert!(named(&[("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Private".to_owned())]));
+        assert!(!named(&[("u1".to_owned(), "Work".to_owned())]));
+    }
+
+    /// Signature in Replies and Forwards is a switch in Mail's Composing, on until turned off.
+    #[test]
+    fn the_signature_in_replies_is_a_switch_that_is_on() {
+        let all = made_on_linux(&Preferences::default(), &[account("u1", "Work", false)]);
+        let row = all.iter().find(|row| row.key == "set:signature-in-replies").expect("the row");
+        assert_eq!((row.page.as_str(), row.group.as_str(), row.title.as_str()), ("mail", "Composing", "Signature in Replies and Forwards"));
+        assert!(matches!(row.slots[0].control, Control::Switch { on: true, .. }));
+        let off = set(&Preferences::default(), SettingId::SignatureInReplies, &Value::Switch(false)).expect("kept");
+        assert!(!off.signature_in_replies);
     }
 
     #[test]

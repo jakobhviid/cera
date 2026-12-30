@@ -4,7 +4,7 @@
 //! None asks anything while the request guard has stopped anything (`Guard::stops_made`); a platform says what else
 //! holds them back (a metered connection, Power Saver) through `held_back`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
@@ -25,6 +25,13 @@ fn stopped(guard: &Guard, held_back: &HeldBack) -> bool {
     !guard.stops_made().is_empty() || held_back()
 }
 
+/// The accounts a fill goes through, held loosely: a fill takes each account (`Weak::upgrade`) only while it works on it,
+/// so one waiting its turn behind another's long fill is no hold on it, and a Sign Out of it is never kept waiting.
+/// Each account's work runs through its [`crate::work::Work`], which a Sign Out stops first.
+pub fn loosely(accounts: Vec<Arc<OpenAccount>>) -> Vec<Weak<OpenAccount>> {
+    accounts.iter().map(Arc::downgrade).collect()
+}
+
 /// Starts each account's content index fill that is on and not done (`OpenAccount::start_content_search`); a running
 /// one runs on. Asks Proton nothing itself: the fill's own requests wait for the core's pace, which the platform holds
 /// back while no window is in use (`content_search::ContentPace`).
@@ -32,8 +39,8 @@ pub async fn content_search(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>, 
     if stopped(&guard, &held_back) {
         return;
     }
-    for open in accounts {
-        if let Err(error) = open.start_content_search().await {
+    for open in loosely(accounts).iter().filter_map(Weak::upgrade) {
+        if let Some(Err(error)) = open.work().run(open.start_content_search()).await {
             tracing::info!(%error, "an account's content index could not start");
         }
     }
@@ -47,10 +54,12 @@ pub async fn avatars(accounts: Vec<Arc<OpenAccount>>, held_back: HeldBack, runni
     }
     let Some(_running) = running.take() else { return 0 };
     let mut pictures = 0;
-    for open in accounts {
-        match open.fill_sender_avatars(crate::avatars::GAP).await {
-            Ok(filled) => pictures += filled.pictures,
-            Err(error) => tracing::info!(%error, "an account's senders could not be read for their pictures"),
+    for open in loosely(accounts) {
+        let Some(open) = open.upgrade() else { continue };
+        match open.work().run(open.fill_sender_avatars(crate::avatars::GAP)).await {
+            Some(Ok(filled)) => pictures += filled.pictures,
+            Some(Err(error)) => tracing::info!(%error, "an account's senders could not be read for their pictures"),
+            None => {}
         }
     }
     pictures
@@ -59,15 +68,16 @@ pub async fn avatars(accounts: Vec<Arc<OpenAccount>>, held_back: HeldBack, runni
 /// One account's website icons, where they are on: how many were kept. Each account's fill on its own, so one that
 /// is slow holds back no other's; the core keeps their requests one at a time.
 pub async fn site_icons(open: Arc<OpenAccount>) -> usize {
-    match open.fill_website_icons(crate::site_icons::GAP).await {
-        Ok(filled) => {
+    match open.work().run(open.fill_website_icons(crate::site_icons::GAP)).await {
+        Some(Ok(filled)) => {
             tracing::info!(searched = filled.searched, icons = filled.icons, "website icons filled");
             filled.icons
         }
-        Err(error) => {
+        Some(Err(error)) => {
             tracing::info!(%error, "an account's senders could not be read for their website icons");
             0
         }
+        None => 0,
     }
 }
 
@@ -77,9 +87,11 @@ pub async fn contact_cards(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>, h
     if stopped(&guard, &held_back) {
         return;
     }
-    for open in accounts {
-        match open.fill_contact_cards(crate::contacts::FILL_GAP).await {
-            Ok(filled) => tracing::info!(
+    for open in loosely(accounts) {
+        let Some(open) = open.upgrade() else { continue };
+        match open.work().run(open.fill_contact_cards(crate::contacts::FILL_GAP)).await {
+            None => {}
+            Some(Ok(filled)) => tracing::info!(
                 asked = filled.asked,
                 kept = filled.kept,
                 left = filled.left,
@@ -88,7 +100,7 @@ pub async fn contact_cards(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>, h
                 pictures_left = filled.pictures_left,
                 "the contacts' cards filled"
             ),
-            Err(error) => {
+            Some(Err(error)) => {
                 tracing::info!(%error, "the contacts' cards could not be filled");
                 return;
             }
@@ -101,8 +113,8 @@ pub async fn auto_replies(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>) {
     if !guard.stops_made().is_empty() {
         return;
     }
-    for open in accounts {
-        if let Err(error) = open.learn_auto_reply().await {
+    for open in loosely(accounts).iter().filter_map(Weak::upgrade) {
+        if let Some(Err(error)) = open.work().run(open.learn_auto_reply()).await {
             tracing::info!(%error, "an account's auto-reply could not be read");
         }
     }
@@ -113,12 +125,14 @@ pub async fn auto_replies(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>) {
 /// Whether every account's was made: the rest is left at the first failure (offline), and the fill does not follow.
 pub async fn calendar_warm(accounts: &[Arc<OpenAccount>], shown: &Shown, everywhere: bool, week_start: Weekday, zone: &TimeZone) -> bool {
     for open in accounts {
-        match open.warm_calendar(shown, everywhere, week_start, zone).await {
-            Ok(read) => tracing::info!(read, "the calendar's first look made ahead of its window"),
-            Err(error) => {
+        match open.work().run(open.warm_calendar(shown, everywhere, week_start, zone)).await {
+            Some(Ok(read)) => tracing::info!(read, "the calendar's first look made ahead of its window"),
+            Some(Err(error)) => {
                 tracing::info!(%error, "the calendar's first look could not be made ahead of its window");
                 return false;
             }
+            // The account is being signed out: nothing more is made for it, and the fill does not follow.
+            None => return false,
         }
     }
     true
@@ -133,6 +147,7 @@ pub async fn calendar(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>, held_b
         return;
     }
     let Some(_running) = running.take_or_again() else { return };
+    let accounts = loosely(accounts);
     let held: Arc<dyn Fn() -> bool + Send + Sync> = {
         let guard = Arc::clone(&guard);
         Arc::new(move || stopped(&guard, &held_back))
@@ -145,19 +160,22 @@ pub async fn calendar(accounts: Vec<Arc<OpenAccount>>, guard: Arc<Guard>, held_b
             if held() {
                 break;
             }
-            match open.fill_calendar_range(&shown, everywhere, &zone, crate::calendar::FILL_PART_GAP, &*held).await {
-                Ok(parts) => tracing::info!(parts, "the calendar's weeks around today widened"),
-                Err(error) => {
+            let Some(open) = open.upgrade() else { continue };
+            match open.work().run(open.fill_calendar_range(&shown, everywhere, &zone, crate::calendar::FILL_PART_GAP, &*held)).await {
+                Some(Ok(parts)) => tracing::info!(parts, "the calendar's weeks around today widened"),
+                Some(Err(error)) => {
                     tracing::info!(%error, "the calendar's weeks could not be widened");
                     break;
                 }
+                None => continue,
             }
-            match open.fill_calendar_whole(&shown, everywhere, &zone, crate::calendar::FILL_PART_GAP, &*held).await {
-                Ok(asked) => tracing::info!(asked, "the calendar filled whole"),
-                Err(error) => {
+            match open.work().run(open.fill_calendar_whole(&shown, everywhere, &zone, crate::calendar::FILL_PART_GAP, &*held)).await {
+                Some(Ok(asked)) => tracing::info!(asked, "the calendar filled whole"),
+                Some(Err(error)) => {
                     tracing::info!(%error, "the calendar could not be filled whole");
                     break;
                 }
+                None => {}
             }
         }
         if !running.asked_again() {

@@ -118,6 +118,8 @@ pub struct OpenAccount {
     /// What each message opened was read as for the calendar (an invitation, an answer, nothing), kept for the run
     /// and read afresh when a conversation is opened (`invitations`).
     read_for_calendar: crate::invitations::Kept,
+    /// What runs in the background for the account, which a Sign Out stops first (`work`).
+    work: crate::work::Work,
 }
 
 impl OpenAccount {
@@ -147,6 +149,11 @@ impl OpenAccount {
 
     pub(crate) fn messages_read_for_calendar(&self) -> &crate::invitations::Kept {
         &self.read_for_calendar
+    }
+
+    /// The account's background work, run through [`crate::work::Work::run`] so that a Sign Out can stop it.
+    pub fn work(&self) -> &crate::work::Work {
+        &self.work
     }
 
     pub(crate) fn senders(&self) -> &crate::senders::Senders {
@@ -230,6 +237,9 @@ impl OpenAccount {
     /// must close before its files go. When one holds on, nothing is signed out and the error says so; either way the
     /// caller's hold is gone, so the app opens the account again from its session when this fails.
     pub async fn sign_out_alone(account: Arc<Self>, wait: Duration) -> Result<(), crate::mail::MailError> {
+        // The account's background work (the fills, which hold it for minutes) is stopped and waited for first, so what
+        // is waited for below is the windows alone, which let go at once.
+        account.work.stop_and_wait().await;
         let started = tokio::time::Instant::now();
         let mut account = account;
         loop {
@@ -605,6 +615,7 @@ impl Core {
             file_locks: Default::default(),
             kept_pictures: Default::default(),
             read_for_calendar: Default::default(),
+            work: Default::default(),
         };
         // Content search is on for every account by default, given once (`content_search`); the store alone.
         if let Err(error) = account.content_search_by_default().await {

@@ -2575,6 +2575,55 @@ async fn a_person_card_and_a_signature_ask_nothing() {
     within("a person's card and signature", &PERSON_CARD, looked - before, again);
 }
 
+const SAVE_CONTACTS_IN: Budget = Budget { first: 0, again: 0 };
+
+/// Save Contacts In (`cera_core::save_in`) changes only the order the stores are read in: with an account chosen the
+/// names, the people Go To lists, the composer's suggestions and Add to Existing Contact…'s list are read from the
+/// stores of the open accounts alone and ask neither Proton, however often the setting changes or a list is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_contacts_in_one_account_asks_proton_nothing() {
+    use std::sync::Arc;
+
+    use cera_core::card_names::CardNames;
+    use cera_core::one_list::people::{self, People};
+    let card = |name: &str, address: &str| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name}\r\nEMAIL:{address}\r\nEND:VCARD\r\n");
+    let work = crate::contacts::contacts_with_cards_in(mail_common::test_utils::message_body::message_body_test_params(), vec![card("Anna (Work)", "anna@x.example"), card("Bob", "bob@x.example")]).await;
+    let private = crate::contacts::contacts_with_cards_in(mail_common::test_utils::message_body::message_body_test_params(), vec![card("Anna Berg", "anna@x.example"), card("Carol", "carol@x.example")]).await;
+    let (_core_w, w) = work.sign_in().await;
+    let (_core_p, p) = private.sign_in().await;
+    for account in [&w, &p] {
+        account.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+        account.contacts_changed();
+    }
+    let both = vec![Arc::new(w), Arc::new(p)];
+    // The fake Protons share one user ID, so the accounts are told apart by the keys Go To's lists are given.
+    let chosen = "private".to_owned();
+
+    let look = || async {
+        let labelled: Vec<people::Labelled> =
+            vec![("work".to_owned(), Some("Work".to_owned()), Arc::clone(&both[0])), ("private".to_owned(), Some("Private".to_owned()), Arc::clone(&both[1]))];
+        let everyone = people::gather(labelled.clone(), Some(&chosen)).await;
+        let anna: Vec<_> = everyone.iter().filter(|known| known.address.as_deref() == Some("anna@x.example")).collect();
+        assert_eq!(anna.len(), 1, "Anna once: the chosen account's card is hers, Work's is the fallback");
+        assert_eq!(anna[0].user_id.as_deref(), Some("private"));
+        assert_eq!(people::gather(labelled, None).await.iter().filter(|known| known.address.as_deref() == Some("anna@x.example")).count(), 2, "no choice: both cards");
+        let entries = People::new(everyone).contact_entries_in(Some(&chosen));
+        assert!(entries.iter().all(|entry| entry.user_id == chosen), "Add to Existing Contact…: the chosen account's contacts");
+        // The names, read from the stores (one query each), in the order the choice gives.
+        let read = CardNames::read(&both).await;
+        assert!(!read.is_empty());
+        for open in &both {
+            open.recipient_suggestions().await.expect("suggestions");
+        }
+    };
+    let before = settled_count(&work).await + settled_count(&private).await;
+    look().await;
+    let looked = settled_count(&work).await + settled_count(&private).await;
+    look().await;
+    let again = settled_count(&work).await + settled_count(&private).await - looked;
+    within("Save Contacts In", &SAVE_CONTACTS_IN, looked - before, again);
+}
+
 /// A message that failed its domain's check gives Add to Contacts… nothing from its signature.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signature_is_never_taken_from_a_message_that_failed_its_check() {

@@ -261,6 +261,35 @@ async fn a_contacts_photo_in_another_account_shows_on_the_senders_mail_here() {
     assert_ne!(named.source, Source::Contact, "the card that names them has no photo, and the other account's is not taken");
 }
 
+/// Save Contacts In: a sender's photo is looked for in the account chosen first (`cera_core::save_in::lookup_order`, tested
+/// there with accounts that differ; the fake Protons here all share one user ID). A chosen account that is not open leaves
+/// the order as it was, and asking for a photo in either order asks Proton nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_nothing() {
+    use mail_api::services::proton::response_data::MessageCount;
+    let jpeg = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Friend\r\nEMAIL:friend@shop.dk\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AEA\r\nEND:VCARD\r\n".to_owned();
+    let params = Params { message_count: vec![MessageCount { label_id: LabelId::inbox(), total: 0, unread: 0 }], ..message_body_test_params() };
+    let private = crate::contacts::contacts_with_cards_in(params, vec![jpeg.clone(), jpeg.replace("friend@", "spoof@")]).await;
+    let fake = inbox_with(vec![inbox_message("m-1", "friend@shop.dk", 1_700_000_100, checked())]).await;
+    let (_core_w, w) = fake.sign_in().await;
+    let rows = w.inbox(10, WAIT).await.expect("the inbox");
+    let (_core_p, p) = private.sign_in().await;
+    p.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+    let (asked_w, asked_p) = (fake.server().received_requests().await.expect("recorded").len(), private.server().received_requests().await.expect("recorded").len());
+
+    let today = w.sender_picture_among(&rows[0], false, &[&w, &p]).await.expect("a picture").expect("kept");
+    assert_eq!(today.source, Source::Contact, "the card in the other account gives the photo");
+    let gone = w.sender_picture_in(&rows[0], false, &[&w, &p], Some("not-open")).await.expect("a picture").expect("kept");
+    assert_eq!((gone.source, gone.image), (today.source, today.image), "a chosen account that is not open changes nothing");
+    let none = w.sender_picture_in(&rows[0], false, &[&w, &p], None).await.expect("a picture").expect("kept");
+    assert_eq!(none.source, Source::Contact);
+    assert_eq!(
+        (fake.server().received_requests().await.expect("recorded").len(), private.server().received_requests().await.expect("recorded").len()),
+        (asked_w, asked_p),
+        "read from the stores: neither Proton was asked"
+    );
+}
+
 /// The searches of the person's history Proton was asked for: sent mail to a domain, or mail from it.
 pub(crate) async fn history_searches(fake: &FakeProton) -> usize {
     let searches = fake.requests("GET", "/mail/v4/messages").await;

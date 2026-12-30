@@ -81,7 +81,9 @@ pub fn reread() {
 }
 
 fn read(labelled: Vec<Labelled>, then: impl FnOnce(&[Known]) + 'static) {
-    crate::tasks::run(people::gather(labelled), move |people: Vec<Known>| {
+    // The account chosen in Save Contacts In: its card is a person's, the others' only the fallback.
+    let save_in = crate::settings::get().save_contacts_in;
+    crate::tasks::run(async move { people::gather(labelled, save_in.as_deref()).await }, move |people: Vec<Known>| {
         PEOPLE.with(|kept| kept.replace(People::new(people.clone())));
         // A card changed since is read again as its row next shows.
         FACTS.with(|facts| facts.borrow_mut().retain(|_, facts| matches!(facts, Facts::Reading(_))));
@@ -91,7 +93,8 @@ fn read(labelled: Vec<Labelled>, then: impl FnOnce(&[Known]) + 'static) {
 
 /// The Contacts window's own list, fresher than the store's last read: its contacts stand in for the contacts known.
 pub fn seen_contacts(contacts: Vec<Known>) {
-    PEOPLE.with_borrow_mut(|kept| kept.seen_contacts(contacts));
+    let save_in = crate::settings::get().save_contacts_in;
+    PEOPLE.with_borrow_mut(|kept| kept.seen_contacts(contacts, save_in.as_deref()));
 }
 
 /// Everyone known, as Go To's rows.
@@ -239,7 +242,9 @@ pub fn act_on_person(known: &Known, id: &str, learned: &Rc<Learned>) -> Option<L
 
 /// The contacts as last read, each once with all its addresses: what Add to Existing Contact… chooses from.
 fn contact_entries() -> Vec<cera_core::contacts::Entry> {
-    PEOPLE.with_borrow(People::contact_entries)
+    // With an account chosen in Save Contacts In, the address goes there without asking: its contacts are the list.
+    let save_in = crate::settings::get().save_contacts_in;
+    PEOPLE.with_borrow(|people| people.contact_entries_in(save_in.as_deref()))
 }
 
 /// Add to Existing Contact… for `address` (met as `name`): a list of the contacts on Go To's engine, each its name with

@@ -312,3 +312,93 @@ async fn a_reply_keeps_its_quote_and_a_forward_goes_to_no_one() {
     assert!(fields.to.is_empty() && fields.cc.is_empty() && fields.bcc.is_empty(), "{fields:?}");
     assert!(quote(&fields.body).is_some_and(|quoted| quoted.contains("This is a test body.")));
 }
+
+/// The kind of each block, to read a draft's shape.
+fn shape(document: &Document) -> Vec<&'static str> {
+    document
+        .blocks
+        .iter()
+        .map(|block| match block {
+            Block::Kept(kept) if kept.kind == KeptKind::Signature => "signature",
+            Block::Kept(kept) if kept.kind == KeptKind::Quote => "quote",
+            Block::Kept(_) => "kept",
+            _ => "text",
+        })
+        .collect()
+}
+
+/// A fake Proton with one received message in the inbox, and the account's address with two signatures to choose from.
+async fn a_message_and_two_addresses() -> (FakeProton, u64, cera_core::core::OpenAccount, cera_core::core::Core) {
+    let mut message = message_body_test_message_simple();
+    message.metadata.flags = MessageFlags::RECEIVED;
+    message.metadata.sender.address = OUTSIDE.into();
+    message.body.reply_to.address = OUTSIDE.into();
+    let mut params = crate::mail::inbox_of(1, 0);
+    params.addresses[0].signature = "Jane at Example".to_owned();
+    let mut work = params.addresses[0].clone();
+    work.id = "work-address".into();
+    work.email = "jane@work.example".to_owned();
+    work.display_name = "Jane at Work".to_owned();
+    work.signature = "Jane, Head of Engines".to_owned();
+    work.order = 1;
+    params.addresses.push(work);
+    let fake = FakeProton::with(params).await;
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(vec![message.metadata.clone()]).await;
+    fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
+    fake.proton.core_test_context().mock_get_keys_all(OUTSIDE, no_keys()).await;
+    let (core, account) = fake.sign_in().await;
+    let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
+    (fake, id, account, core)
+}
+
+/// Every message Cera begins begins with the From address's signature: a reply and a forward between the place to
+/// write and the quoted original, as Proton's web app has it (`insertSignature` before the blockquote); a reply with
+/// nothing but its signature is nothing written; and From changed swaps it for the other address's, the words written
+/// above it kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_and_a_forward_begin_with_the_signature_between_the_place_to_write_and_the_quote() {
+    let (_fake, message, account, _core) = a_message_and_two_addresses().await;
+    for how in [Reply::Sender, Reply::All, Reply::Forward] {
+        let draft = account.reply_draft(message, how).await.expect("a draft");
+        let fields = draft.fields().await.expect("its fields");
+        let kinds = shape(&fields.body);
+        let (at_signature, at_quote) = (kinds.iter().position(|kind| *kind == "signature"), kinds.iter().position(|kind| *kind == "quote"));
+        assert!(at_signature.is_some() && at_signature < at_quote, "the signature, then the quote: {kinds:?}");
+        assert!(at_signature.is_some_and(|at| at >= 1 && kinds[..at].iter().all(|kind| *kind == "text")), "room to write above it: {kinds:?}");
+        assert!(fields.body.is_blank(), "nothing but its signature is nothing written ({how:?})");
+    }
+
+    let reply = account.reply_draft(message, Reply::Sender).await.expect("a reply");
+    let mut fields = reply.fields().await.expect("its fields");
+    fields.body.blocks.splice(0..1, Document::from_text("Dear Charles,").blocks);
+    assert!(!fields.body.is_blank(), "words above the signature are written");
+    let body = reply.change_sender("jane@work.example", &fields).await.expect("From changed");
+    let signatures: Vec<String> = body
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Kept(kept) if kept.kind == KeptKind::Signature => Some(kept.html.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(signatures.len(), 1, "one signature, swapped not added: {signatures:?}");
+    assert!(signatures[0].contains("Jane, Head of Engines"), "{signatures:?}");
+    assert!(body.to_text().starts_with("Dear Charles,"), "{}", body.to_text());
+    assert!(shape(&body).contains(&"quote"), "the quote stays");
+}
+
+/// With Signature in Replies and Forwards off, a reply and a forward begin without the address's signature and keep
+/// their quote, a place to write and nothing else; a message begun as new is not its business.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_the_signature_in_replies_off_a_reply_and_a_forward_begin_without_it() {
+    let (_fake, message, account, _core) = a_message_and_two_addresses().await;
+    for how in [Reply::Sender, Reply::All, Reply::Forward] {
+        let draft = account.reply_draft_with(message, how, false).await.expect("a draft");
+        let fields = draft.fields().await.expect("its fields");
+        let kinds = shape(&fields.body);
+        assert!(!kinds.contains(&"signature") && kinds.contains(&"quote"), "{how:?}: {kinds:?}");
+        assert!(fields.body.is_blank(), "nothing written yet");
+    }
+    let new = account.new_draft().await.expect("a new draft");
+    assert!(shape(&new.fields().await.expect("its fields").body).contains(&"signature"), "a new message always has its signature");
+}

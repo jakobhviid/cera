@@ -51,7 +51,7 @@ fn inbox_message(id: &str, subject: &str, from: &str, time: u64, unread: bool) -
 }
 
 /// The account's address and keys, with an inbox of `total` messages, `unread` of them unread.
-fn inbox_of(total: u64, unread: u64) -> Params {
+pub(crate) fn inbox_of(total: u64, unread: u64) -> Params {
     Params {
         message_count: vec![MessageCount { label_id: LabelId::inbox(), total, unread }],
         ..message_body_test_params()

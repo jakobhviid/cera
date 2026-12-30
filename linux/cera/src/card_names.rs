@@ -111,10 +111,19 @@ fn read_soon() {
     });
 }
 
-/// Reads the names from the stores and tells those following them, when they changed.
+/// Save Contacts In changed (`crate::settings`): the account chosen reads first, so the names are read again in that
+/// order and the pictures asked again, from the stores, asking Proton nothing.
+pub fn save_in_changed() {
+    read();
+    crate::pictures::refresh_soon();
+}
+
+/// Reads the names from the stores and tells those following them, when they changed. The account chosen in Save
+/// Contacts In names a person before any other.
 fn read() {
     let accounts = ACCOUNTS.with(|kept| kept.borrow().clone());
-    tasks::run(async move { CardNames::read(&accounts).await }, |names| {
+    let save_in = crate::settings::get().save_contacts_in;
+    tasks::run(async move { CardNames::read(&accounts).await.with_save_in(save_in) }, |names| {
         if *get() == names {
             return;
         }

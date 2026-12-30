@@ -215,6 +215,8 @@ setting_ids! {
     SystemCalendar = "system-calendar",
     BlockedSenders = "blocked-senders",
     SystemContacts = "system-contacts",
+    SaveContactsIn = "save-contacts-in",
+    SignatureInReplies = "signature-in-replies",
     SystemCalendars = "system-calendars",
     NewMailNotifies = "new-mail-notifies",
     RemindersNotify = "reminders-notify",
@@ -269,6 +271,7 @@ pub const COLOURS: &str = "Colours";
 pub const ACCESS: &str = "Access";
 pub const WITH_THE_DESKTOP: &str = "With the Desktop";
 pub const CALENDAR: &str = "Calendar";
+pub const SAVING_CONTACTS: &str = "Saving";
 pub const CONTACTS_FROM_THE_SYSTEM: &str = "Contacts from the System";
 pub const CALENDARS_FROM_THE_SYSTEM: &str = "Calendars from the System";
 
@@ -387,6 +390,12 @@ pub const ROWS: &[SettingRow] = &[
         ..row(SettingId::ReplyInWindow, Page::Mail, COMPOSING, "Reply in a New Window", Owner::Cera)
     },
     SettingRow {
+        meaning: "A message you begin, a reply and a forward too, starts with the signature of its From address, below the place to write",
+        keywords: "reply signature, forward signature, sign off",
+        platforms: LINUX,
+        ..row(SettingId::SignatureInReplies, Page::Mail, COMPOSING, "Signature in Replies and Forwards", Owner::Cera)
+    },
+    SettingRow {
         meaning: "How long Proton holds a message sent, for Undo",
         keywords: "delay, unsend, take back",
         ..row(SettingId::UndoSend, Page::Mail, COMPOSING, "Undo Send", Owner::Proton)
@@ -476,6 +485,12 @@ pub const ROWS: &[SettingRow] = &[
         meaning: "Addresses Proton deletes the mail of before it reaches any mailbox; Unblock lets one write to you again",
         keywords: "blocklist, unblock, banned",
         ..row(SettingId::BlockedSenders, Page::Accounts, BLOCKED_SENDERS, "Blocked Senders", Owner::Proton)
+    },
+    SettingRow {
+        meaning: "Where a new contact goes, and whose card is read first: the account in use, or always one account; the others' cards are read only where it has none",
+        keywords: "default account, main account, new contacts",
+        platforms: LINUX,
+        ..row(SettingId::SaveContactsIn, Page::Contacts, SAVING_CONTACTS, "Save Contacts In", Owner::Cera)
     },
     SettingRow {
         meaning: "Copies the contacts of an address book on this computer into a Proton account and keeps them in step",
@@ -653,6 +668,12 @@ impl SettingRow {
     pub fn per_account(&self) -> bool {
         self.id == SettingId::BlockedSenders
     }
+
+    /// Whether the setting is about telling accounts apart, so it shows (in the window and in Go To) only with two or
+    /// more accounts.
+    pub fn needs_several_accounts(&self) -> bool {
+        self.id == SettingId::SaveContactsIn
+    }
 }
 
 /// Go To's setting rows on `platform`, in the catalog's order: those on a page the platform's window shows.
@@ -677,6 +698,7 @@ pub fn goto_rows_for_in(platform: Platform, sandboxed: bool, accounts: &[(String
     ROWS.iter()
         .filter(|row| row.is_on(platform) && !(sandboxed && row.unsandboxed_only))
         .filter(|row| platform == Platform::Mac || row.page.shown_on_linux_in(sandboxed))
+        .filter(|row| !row.needs_several_accounts() || accounts.len() > 1)
         .flat_map(|row| {
             if row.per_account() && accounts.len() > 1 {
                 accounts.iter().map(|(user_id, label)| row.goto_row_of(Some((user_id, label)))).collect()
@@ -835,8 +857,10 @@ mod tests {
         assert_eq!(rows[1].detail.as_deref(), Some("Accounts · Private · Blocked Senders · Proton"));
         assert_eq!(rows[0].title, rows[1].title);
         assert_eq!(account_of_row(&rows[1].id), Some("u2"));
-        // No other row changes with the accounts, and the rows without accounts are as before.
-        assert_eq!(goto_rows_for(Platform::Linux, &two).len(), goto_rows(Platform::Linux).len() + 1);
+        // No other row changes with the accounts but the two that need several (one more Blocked Senders, and Save
+        // Contacts In), and the rows without accounts are as before.
+        assert_eq!(goto_rows_for(Platform::Linux, &two).len(), goto_rows(Platform::Linux).len() + 2);
+        assert_eq!(goto_rows_for(Platform::Linux, &one).len(), goto_rows(Platform::Linux).len());
         assert_eq!(goto_rows(Platform::Linux).iter().filter(|row| of_row(&row.id) == Some(SettingId::BlockedSenders)).count(), 1);
     }
 

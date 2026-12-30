@@ -149,14 +149,16 @@ impl ContactsWindow {
         });
     }
 
-    /// The account a new contact is made in by default: the group shown's, else the card shown's, else the first.
+    /// The account a new contact is made in by default: the one chosen in Save Contacts In, when it is open; else the
+    /// group shown's, else the card shown's, else the first (`cera_core::save_in::default_index`).
     fn default_account(&self) -> usize {
         let inner = self.inner();
-        let preferred = match &*inner.filter.borrow() {
+        let hint = match &*inner.filter.borrow() {
             Filter::Group { user_id, .. } => Some(user_id.clone()),
             Filter::All => self.selected_entry().map(|entry| entry.user_id),
         };
-        preferred.and_then(|user| inner.held.borrow().iter().position(|held| held.account.user_id == user)).unwrap_or(0)
+        let save_in = crate::settings::get().save_contacts_in;
+        cera_core::save_in::default_index(inner.held.borrow().iter().map(|held| held.account.user_id.as_str()), save_in.as_deref(), hint.as_deref())
     }
 
     /// Asks before anything is made: how many contacts, in which account, and what cannot be made one.

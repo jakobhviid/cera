@@ -327,12 +327,14 @@ impl Session {
         let events_of: Vec<(Served, bool)> = open.iter().map(|served| ((*served).clone(), several)).collect();
         let data = self.inner.serving.data.clone();
         let clock = self.inner.serving.clock.clone();
+        // Save Contacts In: a chosen account's card is a person's, the others' the fallback.
+        let save_in = data.as_ref().and_then(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in);
         let caches = &self.inner.go_to;
         let first_people = caches.people.lock().unwrap_or_else(PoisonError::into_inner).is_none();
         {
             let inner = Arc::clone(&self.inner);
             let reading = async move {
-                let people = Arc::new(People::new(people::gather(labelled).await));
+                let people = Arc::new(People::new(people::gather(labelled, save_in.as_deref()).await));
                 *inner.go_to.people.lock().unwrap_or_else(PoisonError::into_inner) = Some(people);
             };
             if first_people { reading.await } else { drop(tokio::spawn(reading)) }

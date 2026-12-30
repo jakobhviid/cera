@@ -19,7 +19,7 @@ fn path() -> Option<PathBuf> {
 
 /// The settings now.
 pub fn get() -> Preferences {
-    KEPT.with(|kept| *kept.borrow_mut().get_or_insert_with(|| path().map(|path| Preferences::load(&path)).unwrap_or_default()))
+    KEPT.with(|kept| kept.borrow_mut().get_or_insert_with(|| path().map(|path| Preferences::load(&path)).unwrap_or_default()).clone())
 }
 
 /// The settings as kept on disk, for a task on another thread (the settings in use are the main thread's).
@@ -30,12 +30,12 @@ pub fn on_disk() -> Preferences {
 /// Changes the settings with `change`, keeps them, and tells the Mail window, if open, what changed.
 pub fn change(change: impl FnOnce(&mut Preferences)) {
     let before = get();
-    let mut after = before;
+    let mut after = before.clone();
     change(&mut after);
     if after == before {
         return;
     }
-    KEPT.with(|kept| kept.replace(Some(after)));
+    KEPT.with(|kept| kept.replace(Some(after.clone())));
     if let Some(path) = path()
         && let Err(error) = after.save(&path)
     {
@@ -51,6 +51,9 @@ pub fn change(change: impl FnOnce(&mut Preferences)) {
     crate::mcp::settings_changed(&before, &after);
     crate::avatars::settings_changed(&before, &after);
     crate::site_icons::settings_changed(&before, &after);
+    if before.save_contacts_in != after.save_contacts_in {
+        crate::card_names::save_in_changed();
+    }
     if before.colours != after.colours {
         crate::calendar::colours_changed(after.colours);
         // A one-line tile's time is dimmed in Soft only, and is part of its words: the events are drawn again.

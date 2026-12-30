@@ -376,7 +376,7 @@ pub fn zoom_out(current: i32) -> i32 {
 }
 
 /// Cera's own settings, each with the default DESIGN.md decided.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
     /// A conversation reads newest first, the view starting at the top (maintainer, 2026-12-26); off gives Proton's
@@ -494,6 +494,16 @@ pub struct Preferences {
     /// DuckDuckGo through Proton's image proxy when the site refuses (`crate::site_icons`).
     #[serde(default = "on")]
     pub website_icons: bool,
+    /// The account new contacts are saved in, by Proton user ID (Preferences, Contacts: Save Contacts In), and the first
+    /// whose card is read; none is "The Account in Use", the rule before the choice (`crate::save_in`). Kept for an
+    /// account whatever its state: one signed out is passed over until it is back, never forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_contacts_in: Option<String>,
+    /// A message Cera begins as a reply or a forward begins with the From address's signature too (Preferences,
+    /// Composing: Signature in Replies and Forwards), between the place to write and the quoted part. A new message
+    /// always does.
+    #[serde(default = "on")]
+    pub signature_in_replies: bool,
 }
 
 const fn on() -> bool {
@@ -544,6 +554,8 @@ impl Default for Preferences {
             ai_agents: false,
             sender_avatars: false,
             website_icons: true,
+            save_contacts_in: None,
+            signature_in_replies: true,
         }
     }
 }
@@ -601,6 +613,8 @@ impl Preferences {
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
+            save_contacts_in: field(&kept, "saveContactsIn", defaults.save_contacts_in).filter(|user_id| !user_id.is_empty()),
+            signature_in_replies: field(&kept, "signatureInReplies", defaults.signature_in_replies),
         }
         .sane()
     }
@@ -762,6 +776,8 @@ mod tests {
             ai_agents: true,
             sender_avatars: true,
             website_icons: false,
+            save_contacts_in: Some("user-work".to_owned()),
+            signature_in_replies: false,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);
@@ -780,6 +796,8 @@ mod tests {
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
         assert!(!defaults.sender_avatars, "pictures from Gravatar and Libravatar are off until turned on");
         assert!(defaults.website_icons, "website icons are on until turned off");
+        assert_eq!(defaults.save_contacts_in, None, "contacts are saved by today's rule until an account is chosen");
+        assert!(defaults.signature_in_replies, "a reply and a forward begin with the signature (maintainer, 2026-12-30)");
         assert_eq!(defaults.launch_window, LaunchWindow::Mail);
         assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "ivory");
         assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "ivory", "Ivory in the dark style too (maintainer, 2026-12-29)");

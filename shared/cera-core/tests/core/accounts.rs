@@ -101,6 +101,34 @@ async fn an_account_held_by_a_window_is_signed_out_when_it_lets_go() {
     assert_eq!(paths_naming(fake.folder(), &user_id), Vec::<std::path::PathBuf>::new());
 }
 
+/// A Sign Out stops the account's background fills first and waits for them, so it answers at once: a contacts fill that
+/// would hold the account for many seconds (hundreds of cards, two seconds between its requests) ends where it is, the
+/// account is let go, and the account is signed out in well under the ten seconds it used to wait for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_out_stops_the_fills_holding_the_account_and_answers_at_once() {
+    let fake = crate::contacts::many_contacts(400).await;
+    let (core, account) = fake.sign_in().await;
+    let user_id = account.user_id.clone();
+    let held = std::sync::Arc::new(account);
+    let filling = tokio::spawn(cera_core::running::fills::contact_cards(
+        vec![std::sync::Arc::clone(&held)],
+        std::sync::Arc::clone(core.guard()),
+        std::sync::Arc::new(|| false),
+    ));
+    // Let it begin: the first of its paced requests is under way.
+    let began = tokio::time::Instant::now();
+    while fake.requests("GET", "/contacts/v4/contacts/export").await.is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(10), "the fill never began");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let started = tokio::time::Instant::now();
+    cera_core::core::OpenAccount::sign_out_alone(held, Duration::from_secs(10)).await.expect("signed out");
+    assert!(started.elapsed() < Duration::from_secs(4), "answered in {:?}, not after the fill", started.elapsed());
+    tokio::time::timeout(Duration::from_secs(5), filling).await.expect("the fill ended with it").expect("joined");
+    assert_eq!(core.account_ids().await.expect("the accounts"), Vec::<String>::new());
+    assert_eq!(paths_naming(fake.folder(), &user_id), Vec::<std::path::PathBuf>::new());
+}
+
 /// A window that never lets go leaves the account signed in: nothing is asked of Proton, and the account opens again.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_a_window_will_not_let_go_of_stays_signed_in() {

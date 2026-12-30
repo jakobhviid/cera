@@ -26,6 +26,7 @@ use mail_core_common::models::ModelExtension as _;
 pub mod flights;
 
 use crate::core::OpenAccount;
+use crate::composer::{Block, KeptKind};
 use crate::drafts::{DraftFields, OpenDraft, options};
 use crate::mail::{MailError, Sent, sdk, send_failed};
 use crate::problem::Problem;
@@ -251,6 +252,28 @@ impl OpenAccount {
     /// signature as a block that is never rewritten, and a forward's attachments. Nothing goes to Proton until it is
     /// saved; a reply never saved leaves no draft.
     pub async fn reply_draft(&self, message: u64, how: Reply) -> Result<OpenDraft, MailError> {
+        self.reply_draft_with(message, how, true).await
+    }
+
+    /// [`Self::reply_draft`] with or without the From address's signature (Preferences, Composing: Signature in Replies
+    /// and Forwards): the SDK begins a reply and a forward with it, between the place to write and the quote, as
+    /// Proton's web app does, and `signature` false takes that block out before the person sees it. The signature
+    /// the account's Proton setting appends ("Sent from Proton Mail") is not the address's and stays. A reply with
+    /// nothing but its signature is blank (`Document::is_blank`), as a new message's is.
+    pub async fn reply_draft_with(&self, message: u64, how: Reply, signature: bool) -> Result<OpenDraft, MailError> {
+        let draft = self.begin_reply(message, how).await?;
+        if !signature {
+            let mut fields = draft.fields().await?;
+            let before = fields.body.blocks.len();
+            fields.body.blocks.retain(|block| !matches!(block, Block::Kept(kept) if kept.kind == KeptKind::Signature));
+            if fields.body.blocks.len() != before {
+                draft.write_fields_unsaved(&fields).await?;
+            }
+        }
+        Ok(draft)
+    }
+
+    async fn begin_reply(&self, message: u64, how: Reply) -> Result<OpenDraft, MailError> {
         let mode = match how {
             Reply::Sender => ReplyMode::Sender,
             Reply::All => ReplyMode::All,

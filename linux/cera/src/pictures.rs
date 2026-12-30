@@ -314,7 +314,9 @@ fn show_with(overlay: &gtk::Overlay, account: &Arc<OpenAccount>, row: &MessageRo
         Next::Wait => {}
         Next::Ask => {
             let (account, row) = (Arc::clone(account), row.clone());
-            tasks::run(async move { account.sender_picture_among(&row, dark, &among).await }, move |picture| {
+            // The account chosen in Save Contacts In gives the card's photo before the one the mail came to.
+            let save_in = crate::settings::get().save_contacts_in;
+            tasks::run(async move { account.sender_picture_in(&row, dark, &among, save_in.as_deref()).await }, move |picture| {
                 let shown = match picture {
                     Ok(Some(picture)) => shown_of(picture),
                     // Not in the store yet, or the store would not say: initials, asked again later.

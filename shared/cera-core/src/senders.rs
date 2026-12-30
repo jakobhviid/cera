@@ -754,8 +754,21 @@ impl OpenAccount {
         dark: bool,
         accounts: &[A],
     ) -> Result<Option<SenderPicture>, MailError> {
+        self.sender_picture_in(row, dark, accounts, None).await
+    }
+
+    /// [`Self::sender_picture_among`] with the account chosen in Save Contacts In (`crate::save_in`) read first, before
+    /// this account: its card's photo is the person's wherever the mail came to, the others' only where it has no card
+    /// for the address. None chosen, or one not among `accounts`, is the order as it was.
+    pub async fn sender_picture_in<A: Borrow<OpenAccount> + Sync>(
+        &self,
+        row: &MessageRow,
+        dark: bool,
+        accounts: &[A],
+        save_in: Option<&str>,
+    ) -> Result<Option<SenderPicture>, MailError> {
         let Some(message) = self.message_of(row).await? else { return Ok(None) };
-        let (picture, why) = self.picture_for(&message, dark, accounts).await?;
+        let (picture, why) = self.picture_for(&message, dark, accounts, save_in).await?;
         tracing::debug!(org = org_of(&message).as_deref().unwrap_or("-"), id = row.id, "a sender's picture: {why}");
         Ok(Some(picture))
     }
@@ -765,7 +778,7 @@ impl OpenAccount {
     /// for `cera-dev why-picture`. None while the message is not in the store.
     pub async fn why_picture(&self, id: u64, dark: bool) -> Result<Option<(Option<String>, Source, Why)>, MailError> {
         let Some(message) = self.message_of(&bare_row(id)).await? else { return Ok(None) };
-        let (picture, why) = self.picture_for::<&OpenAccount>(&message, dark, &[]).await?;
+        let (picture, why) = self.picture_for::<&OpenAccount>(&message, dark, &[], None).await?;
         Ok(Some((org_of(&message), picture.source, why)))
     }
 
@@ -826,6 +839,7 @@ impl OpenAccount {
         message: &Message,
         dark: bool,
         accounts: &[A],
+        save_in: Option<&str>,
     ) -> Result<(SenderPicture, Why), MailError> {
         let sender = &message.sender;
         let address = sender.address.as_clear_text_str().to_lowercase();
@@ -837,10 +851,13 @@ impl OpenAccount {
         let Some(org) = org_domain(&domain) else { return Ok((SenderPicture::INITIALS, Why::NoOrganisation)) };
 
         // 1. The contact's photo, for the exact address, from the same card that names the person: this account's
-        // contact first, then another open account's in their order (`crate::card_names`). The first account with a
-        // contact for the address decides: a card with no photo gives none, whatever another account's card has.
+        // contact first, then another open account's in their order (`crate::card_names`); the account chosen in Save
+        // Contacts In before them all. The first account with a contact for the address decides: a card with no photo
+        // gives none, whatever another account's card has.
         let others = accounts.iter().map(Borrow::borrow).filter(|other| !std::ptr::eq(*other, self));
-        for account in std::iter::once(self).chain(others) {
+        let mut order: Vec<&OpenAccount> = std::iter::once(self).chain(others).collect();
+        crate::save_in::lookup_order(&mut order, |account| account.user_id.as_str(), Some(self.user_id.as_str()), save_in);
+        for account in order {
             match account.contact_photo(&address).await {
                 Some(Some(photo)) => {
                     return Ok((SenderPicture { image: Some(photo), source: Source::Contact, lookalike: None }, Why::Contact));

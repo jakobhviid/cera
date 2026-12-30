@@ -256,6 +256,28 @@ impl OpenAccount {
     }
 }
 
+/// What the composer's recipient fields complete from: every open account's suggestions, an address once, a group's name
+/// once. The accounts come in the order cards are looked for (`crate::save_in::lookup_order`), the first account's
+/// suggestion for an address winning: the chosen account's (Save Contacts In), else the first open.
+pub fn merge_suggestions(per_account: Vec<(String, Vec<Suggestion>)>, save_in: Option<&str>) -> Vec<Suggestion> {
+    let mut per_account = per_account;
+    crate::save_in::lookup_order(&mut per_account, |(user_id, _)| user_id, None, save_in);
+    let mut merged: Vec<Suggestion> = Vec::new();
+    for (_, suggestions) in per_account {
+        for suggestion in suggestions {
+            let known = merged.iter().any(|known| match (&known.kind, &suggestion.kind) {
+                (SuggestionKind::Person { email: a, .. }, SuggestionKind::Person { email: b, .. }) => a.eq_ignore_ascii_case(b),
+                (SuggestionKind::Group { .. }, SuggestionKind::Group { .. }) => known.name == suggestion.name,
+                _ => false,
+            });
+            if !known {
+                merged.push(suggestion);
+            }
+        }
+    }
+    merged
+}
+
 /// `text` read as one address, as a token is made from it: "anna@example.com", or "Anna Berg <anna@example.com>"
 /// (its name in quotes or not). Proton's own test of an address decides; anything else is not one.
 pub fn address(text: &str) -> Option<Address> {
@@ -768,6 +790,23 @@ mod tests {
     }
 
     const VALID: ValidationState = ValidationState::Valid { official: true, proton: true };
+
+    fn person(key: &str, name: &str, email: &str) -> Suggestion {
+        Suggestion { key: key.to_owned(), name: name.to_owned(), kind: SuggestionKind::Person { email: email.to_owned(), proton: false } }
+    }
+
+    /// Each address is offered once, by the first account's contact: the first open account's, or the one chosen in
+    /// Save Contacts In, whose name for the person wins and whose suggestions lead.
+    #[test]
+    fn suggestions_merge_with_the_chosen_account_first() {
+        let work = vec![person("w1", "Anna (Work)", "anna@x.example"), person("w2", "Bob", "bob@x.example")];
+        let private = vec![person("p1", "Anna Berg", "ANNA@x.example"), person("p2", "Carol", "carol@x.example")];
+        let both = || vec![("work".to_owned(), work.clone()), ("private".to_owned(), private.clone())];
+        let names = |merged: Vec<Suggestion>| merged.into_iter().map(|suggestion| suggestion.name).collect::<Vec<_>>();
+        assert_eq!(names(merge_suggestions(both(), None)), ["Anna (Work)", "Bob", "Carol"]);
+        assert_eq!(names(merge_suggestions(both(), Some("private"))), ["Anna Berg", "Carol", "Bob"]);
+        assert_eq!(names(merge_suggestions(both(), Some("signed-out"))), ["Anna (Work)", "Bob", "Carol"], "a chosen account not open changes nothing");
+    }
 
     /// With a password every recipient but a Proton address with its keys is password protected: an outside
     /// address with no key, one that is signed only, one with a PGP key of its own, and a Proton address whose
