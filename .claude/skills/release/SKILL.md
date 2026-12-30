@@ -69,7 +69,7 @@ tag), holds the uploaded files' digests to the build's, publishes it as a pre-re
 committed to its `main` as "cera@beta VERSION (build BUILD)" and pushed over SSH.
 
 **`publish BUILD stable`** does the same with the tag `vVERSION`, the title "Cera VERSION", Latest, the notes the
-maintainer approved in `docs/releases/VERSION.md` (none, and it stops), both casks, and moves `main` forward to the
+maintainer approved in `docs/releases/VERSION.md` (none, and it stops; the `release-notes` skill writes them), both casks, and moves `main` forward to the
 commit. Before stable: time on beta without a blocking report, notes the maintainer approved, `docs/parity.md` read.
 
 **`page [--dry-run]`**, and the last step of every publish: `site/build.py` builds the page (`jakob.hviid.phd/cera`,

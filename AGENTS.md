@@ -76,7 +76,7 @@ and the doc is the bug. Describe the current state, not the change; the docs are
 | [docs/shortcuts.md](docs/shortcuts.md) | Every keyboard shortcut on both platforms, its source and status. A key changes here first |
 | `docs/design/` | The design notes each platform's designer wrote, from which DESIGN.md is made, and `drag-and-drop.md`, every drag in, out and between the windows |
 | [third_party/](third_party/README.md) | Proton's SDK as copied, Cera's patches, and `upstream.toml`: what Cera takes from Proton, at which revision |
-| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`), `release` |
+| `.claude/skills/` | Procedures for agents: `follow-proton` (working through Proton's changes), `lab-desktop-vm`, `lab-kde-vm`, `mac-test-vm`, `orchestrate` (several agents at once: worktrees, the gate and the merge train in `tools/agents/`), `release`, `release-notes` (the notes a stable release ships with) |
 
 After changing a row, run `python3 tools/parity-count.py --check`; it fails when the summary no longer matches. After
 changing a key or docs/shortcuts.md, run `python3 tools/shortcuts-check.py --check`; it fails when a key the doc
