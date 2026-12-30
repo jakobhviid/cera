@@ -28,23 +28,27 @@ enum WindowsShown {
                 DispatchQueue.main.async { MainActor.assumeIsolated { tell(client) } }
             })
         }
-        tell(client)
+        // The first look once the app runs: `start` comes in the App's init, before there is an NSApp.
+        DispatchQueue.main.async { MainActor.assumeIsolated { tell(client) } }
     }
 
     private static func tell(_ client: AppClient) {
-        let now = standing()
+        guard let app = NSApp else { return }
+        let now = standing(app)
         guard now != said else { return }
         said = now
         client.windows(windows: now)
     }
 
     /// The app's windows now: one on screen, shown but each minimized or covered, or none.
-    private static func standing() -> Windows {
-        let open = NSApp.windows.filter { window in
-            !(window is NSPanel) && window.canBecomeMain && (window.isVisible || window.isMiniaturized)
+    private static func standing(_ app: NSApplication) -> Windows {
+        // A minimized window is open, behind: AppKit says it can become main only once it is back.
+        let open = app.windows.filter { window in
+            !(window is NSPanel) && window.level == .normal
+                && (window.isMiniaturized || (window.isVisible && window.canBecomeMain))
         }
         if open.isEmpty { return .closed }
-        let onScreen = !NSApp.isHidden && open.contains { !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
+        let onScreen = !app.isHidden && open.contains { !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
         return onScreen ? .inUse : .behind
     }
 }
