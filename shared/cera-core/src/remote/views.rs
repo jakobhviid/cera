@@ -434,6 +434,26 @@ pub(super) async fn feed<D, R>(
     }
 }
 
+/// Feeds the mailbox `mailbox` to one subscription, worded with the person's clock and settings.
+pub(super) async fn subscribe_mailbox(inner: Arc<super::Inner>, view: ViewId, mailbox: Arc<super::mailbox::Mailbox>, out: mpsc::Sender<Frame>) {
+    let clock = Arc::clone(&inner.serving.clock);
+    let settings = inner.serving.data.as_ref().map(|data| data.join(crate::preferences::FILE));
+    let current = mailbox.current.clone();
+    feed(
+        view,
+        current,
+        move |state| {
+            let preferences = settings.as_deref().map_or_else(crate::preferences::Preferences::default, crate::preferences::Preferences::load);
+            super::mailbox::rows(state, &clock, &preferences)
+        },
+        Rows::Mailbox,
+        ViewChanges::Mailbox,
+        out,
+    )
+    .await;
+    drop(mailbox);
+}
+
 /// Feeds the view `what` to one subscription of `app`.
 pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera_wire::views::View, app: App, out: mpsc::Sender<Frame>) {
     match what {
@@ -472,6 +492,10 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
         cera_wire::views::View::ContactsSidebar => super::contacts::sidebar(inner, view, out).await,
         cera_wire::views::View::Contacts { place, find, order, style } => super::contacts::list(inner, view, place, find, order, style, out).await,
         cera_wire::views::View::Card { key } => super::contacts::card(inner, view, key, out).await,
+        cera_wire::views::View::Mailbox { place } => {
+            let mailbox = inner.mailboxes.open(&inner, &place);
+            subscribe_mailbox(inner, view, mailbox, out).await;
+        }
         cera_wire::views::View::Places => {
             let open = inner.views.places(&inner.accounts);
             let current = open.current.clone();

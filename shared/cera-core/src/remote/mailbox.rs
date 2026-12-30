@@ -1,0 +1,521 @@
+//! The Mail list over the wire (`View::Mailbox`; docs/design/mac.md, 3.1): a sidebar row's places opened as GNOME's
+//! list opens them (each account's place in the row's kept filter and order, `OpenAccount::open_shaped`, merged by
+//! `MergedView::shaped` and fed by the core's `Feed`), read once for every app that has the same row open (rule 5),
+//! and worded for each by `cera_core::mail_window`. Opening it asks Proton what GNOME's list asks as it opens (the
+//! first page where the store lacks it, more while the list is shorter than a page), and nothing more until the
+//! person scrolls to its end (`ToCore::More`); opening it again while it is open asks nothing.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use cera_wire::views::{Chip, MailRow, MessageLine, NoteLine, RowAct};
+use tokio::sync::{Notify, mpsc, watch};
+
+use super::{Clock, Inner, Served};
+use crate::core::OpenAccount;
+use crate::list_views::Saved;
+use crate::mail_window::{self, Listing};
+use crate::places::{Kind, Place, Places};
+use crate::preferences::Preferences;
+use crate::states::ListState;
+use crate::views::feed::{Feed, FeedRow};
+use crate::views::live::{Held, MergedView};
+
+/// A sidebar row's list as it opens: its title, whose it is, what it is, and each account's place in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Opening {
+    pub(super) title: String,
+    /// "All Accounts" for a merged place over two or more; the account's label for one account's place when several
+    /// are open.
+    pub(super) subtitle: Option<String>,
+    pub(super) kind: Option<Kind>,
+    /// Each account's place: the account's user ID and the place's ID.
+    pub(super) places: Vec<(String, u64)>,
+}
+
+fn kind_named(name: &str) -> Option<Kind> {
+    Some(match name {
+        "inbox" => Kind::Inbox,
+        "drafts" => Kind::Drafts,
+        "scheduled" => Kind::Scheduled,
+        "outbox" => Kind::Outbox,
+        "snoozed" => Kind::Snoozed,
+        "sent" => Kind::Sent,
+        "starred" => Kind::Starred,
+        "spam" => Kind::Spam,
+        "archive" => Kind::Archive,
+        "trash" => Kind::Trash,
+        "all-mail" => Kind::AllMail,
+        _ => return None,
+    })
+}
+
+fn find(list: &[Place], id: u64) -> Option<&Place> {
+    list.iter().find_map(|place| if place.id == id { Some(place) } else { find(&place.children, id) })
+}
+
+/// What the sidebar row `key` (`views::PlaceRow::key`) opens, over `accounts` (each open account's user ID, label
+/// and places, in the sidebar's order): none for a row that opens no list (an account's section) or is not there.
+pub(super) fn opening(key: &str, accounts: &[(String, String, Places)]) -> Option<Opening> {
+    let several = accounts.len() > 1;
+    if let Some(rest) = key.strip_prefix("all:") {
+        let (kind, one) = rest.split_once(':').map_or((rest, None), |(kind, account)| (kind, Some(account)));
+        let kind = kind_named(kind)?;
+        let all: Vec<&Places> = accounts.iter().map(|(_, _, places)| places).collect();
+        let merged = crate::places::merged(&all).into_iter().find(|place| place.kind == kind)?;
+        let title = kind.title().map_or_else(|| merged.name.clone(), str::to_owned);
+        let places: Vec<(String, u64)> = merged
+            .each
+            .iter()
+            .map(|each| (accounts[each.account].0.clone(), each.id))
+            .filter(|(user, _)| one.is_none_or(|one| one == user))
+            .collect();
+        if places.is_empty() {
+            return None;
+        }
+        let subtitle = match one {
+            Some(one) => accounts.iter().find(|(user, _, _)| user == one).map(|(_, label, _)| label.clone()),
+            None => several.then(|| "All Accounts".to_owned()),
+        };
+        return Some(Opening { title, subtitle, kind: Some(kind), places });
+    }
+    let rest = key.strip_prefix("place:")?;
+    let (user, id) = rest.rsplit_once(':')?;
+    let id: u64 = id.parse().ok()?;
+    let (_, label, places) = accounts.iter().find(|(known, _, _)| known == user)?;
+    let place = find(&places.folders, id).or_else(|| find(&places.labels, id)).or_else(|| find(&places.system, id))?;
+    Some(Opening {
+        title: place.name.clone(),
+        subtitle: several.then(|| label.clone()),
+        kind: Some(place.kind),
+        places: vec![(user.to_owned(), id)],
+    })
+}
+
+/// A row's key on the wire: its account, its place and what it is.
+pub(super) fn row_key(user: &str, place: u64, conversation: bool, id: u64) -> String {
+    format!("{user}/{place}/{}{id}", if conversation { 'c' } else { 'm' })
+}
+
+/// A row's key read back: its account, its place, whether a conversation, and its ID.
+pub(super) fn read_key(key: &str) -> Option<(&str, u64, bool, u64)> {
+    let (rest, which) = key.rsplit_once('/')?;
+    let (user, place) = rest.rsplit_once('/')?;
+    let conversation = match which.chars().next()? {
+        'c' => true,
+        'm' => false,
+        _ => return None,
+    };
+    Some((user, place.parse().ok()?, conversation, which[1..].parse().ok()?))
+}
+
+/// A list as it stands, before it is worded for an app.
+#[derive(Clone, Default)]
+pub(super) struct State {
+    pub(super) opening: Opening,
+    /// The kept filter and order, and the words for them.
+    pub(super) saved: Saved,
+    /// For each of the feed's accounts (its place among `opening.places`): its user ID, its label where the list
+    /// mixes accounts, its tint, and the open account with the place.
+    pub(super) users: Vec<String>,
+    pub(super) names: Vec<Option<String>>,
+    pub(super) tints: Vec<Option<&'static str>>,
+    pub(super) opened: Vec<(Arc<OpenAccount>, u64)>,
+    pub(super) rows: Vec<FeedRow>,
+    pub(super) complete: bool,
+    pub(super) partial: Option<(u64, u64)>,
+    pub(super) held: Option<Held>,
+    pub(super) late: Vec<usize>,
+    /// Rows came, or none are to come.
+    pub(super) answered: bool,
+    /// Nothing came within `mail_window::SPINNER_AFTER`: the spinner shows.
+    pub(super) slow: bool,
+    /// Why the list could not open, in words.
+    pub(super) failed: Option<String>,
+    /// The row opens no list (an account's section), or is not there any more.
+    pub(super) missing: bool,
+}
+
+impl State {
+    /// The feed's row of `key`, where the list has it.
+    pub(super) fn row(&self, key: &str) -> Option<&FeedRow> {
+        let (user, _, conversation, id) = read_key(key)?;
+        let account = self.users.iter().position(|known| known == user)?;
+        self.rows.iter().find(|feed| feed.account == account && feed.row.id == id && feed.row.conversation == conversation)
+    }
+
+    /// The key of a feed's row.
+    pub(super) fn key_of(&self, feed: &FeedRow) -> Option<String> {
+        let user = self.users.get(feed.account)?;
+        let (_, place) = self.opened.get(feed.account)?;
+        Some(row_key(user, *place, feed.row.conversation, feed.row.id))
+    }
+}
+
+/// One list read for every app that has it open: dropped with its last subscription.
+pub(super) struct Mailbox {
+    pub(super) current: watch::Receiver<Arc<State>>,
+    more: mpsc::UnboundedSender<()>,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for Mailbox {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Mailbox {
+    /// The person scrolled to the end: the next page, if the list has more.
+    pub(super) fn more(&self) {
+        let _ = self.more.send(());
+    }
+}
+
+/// The lists open, by their sidebar key.
+#[derive(Default)]
+pub(super) struct Mailboxes {
+    open: Mutex<HashMap<String, Weak<Mailbox>>>,
+}
+
+impl Mailboxes {
+    /// The list of the sidebar row `key`, read now if no app has it open.
+    pub(super) fn open(&self, inner: &Arc<Inner>, key: &str) -> Arc<Mailbox> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|_, kept| kept.strong_count() > 0);
+        if let Some(kept) = open.get(key).and_then(Weak::upgrade) {
+            return kept;
+        }
+        let (sender, current) = watch::channel(Arc::new(State::default()));
+        let (more, asked) = mpsc::unbounded_channel();
+        let task = tokio::spawn(keep(Arc::downgrade(inner), key.to_owned(), sender, asked)).abort_handle();
+        let made = Arc::new(Mailbox { current, more, task });
+        open.insert(key.to_owned(), Arc::downgrade(&made));
+        made
+    }
+
+    /// Every list open now, as it stands.
+    pub(super) fn states(&self) -> Vec<Arc<State>> {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.values().filter_map(Weak::upgrade).map(|mailbox| Arc::clone(&mailbox.current.borrow())).collect()
+    }
+}
+
+/// The open accounts served now, with their places read from the store.
+async fn accounts_now(served: &[Served]) -> Vec<(String, String, Places, Arc<OpenAccount>)> {
+    let mut now = Vec::new();
+    for served in served {
+        let Some(open) = &served.open else { continue };
+        match open.places().await {
+            Ok(places) => now.push((served.account.user_id.clone(), served.label.clone(), places, Arc::clone(open))),
+            Err(error) => tracing::warn!(%error, "an account's places could not be read from the store"),
+        }
+    }
+    now
+}
+
+/// Keeps the list of `key` current: opened when it is first asked for and again when the accounts served change, fed
+/// by the core's `Feed`.
+async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>, mut asked: mpsc::UnboundedReceiver<()>) {
+    let Some(mut accounts) = inner.upgrade().map(|inner| inner.accounts.subscribe()) else { return };
+    loop {
+        let served = Arc::clone(&accounts.borrow_and_update());
+        let data = inner.upgrade().and_then(|inner| inner.serving.data.clone());
+        let now = accounts_now(&served).await;
+        let listed: Vec<(String, String, Places)> =
+            now.iter().map(|(user, label, places, _)| (user.clone(), label.clone(), places.clone())).collect();
+        let Some(opening) = opening(&key, &listed) else {
+            sender.send_replace(Arc::new(State { missing: true, answered: true, ..State::default() }));
+            if accounts.changed().await.is_err() {
+                return;
+            }
+            continue;
+        };
+        let saved = crate::list_views::Shapes::load(data.as_deref()).get(&key);
+        // One account's mail alone, where the filter asks it of a merged place.
+        let shown: Vec<(String, u64)> = opening
+            .places
+            .iter()
+            .filter(|(user, _)| saved.account.as_ref().is_none_or(|only| only == user))
+            .cloned()
+            .collect();
+        let shown = if shown.is_empty() { opening.places.clone() } else { shown };
+        let merged = shown.len() > 1;
+        let mut state = State { opening: opening.clone(), saved: saved.clone(), ..State::default() };
+        for (user, place) in &shown {
+            let Some((_, label, _, open)) = now.iter().find(|(known, ..)| known == user) else { continue };
+            state.users.push(user.clone());
+            state.names.push(merged.then(|| label.clone()));
+            state.tints.push(served.iter().find(|served| &served.account.user_id == user).and_then(|served| served.tint).map(crate::account_names::Tint::hex));
+            state.opened.push((Arc::clone(open), *place));
+        }
+        sender.send_replace(Arc::new(state.clone()));
+        // Every account's view at once, the same first page each, asked together, as GNOME's list does.
+        let opened = futures::future::join_all(
+            state.opened.iter().map(|(open, place)| open.open_shaped(*place, mail_window::PAGE, saved.shape)),
+        )
+        .await;
+        let views = match opened.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(views) => views,
+            Err(error) => {
+                state.failed = Some(format!("The mailbox could not open: {error}"));
+                state.answered = true;
+                sender.send_replace(Arc::new(state));
+                if accounts.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+        };
+        let woken = Arc::new(Notify::new());
+        let wake = Arc::clone(&woken);
+        let feed = Feed::new(MergedView::shaped(views, saved.shape), move || wake.notify_one());
+        let spinner = tokio::time::sleep(mail_window::SPINNER_AFTER);
+        tokio::pin!(spinner);
+        loop {
+            tokio::select! {
+                () = woken.notified() => {
+                    let taken = feed.take();
+                    state.rows = feed.rows();
+                    state.complete = taken.complete;
+                    state.partial = taken.partial;
+                    state.held = taken.held;
+                    state.late = taken.late;
+                    for failed in &taken.failed {
+                        if let Some((open, _)) = state.opened.get(failed.account) {
+                            open.note(&failed.error);
+                        }
+                    }
+                    if !state.rows.is_empty() || state.complete {
+                        state.answered = true;
+                    }
+                    sender.send_replace(Arc::new(state.clone()));
+                    // A list shorter than a page asks for more until the place has no more to give.
+                    if !state.complete && state.rows.len() < mail_window::PAGE {
+                        feed.more();
+                    }
+                }
+                () = &mut spinner, if !state.answered && !state.slow => {
+                    state.slow = true;
+                    sender.send_replace(Arc::new(state.clone()));
+                }
+                more = asked.recv() => match more {
+                    Some(()) => feed.more(),
+                    None => return,
+                },
+                changed = accounts.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn note(key: &str, kind: &str, title: Option<&str>, words: Option<String>) -> MailRow {
+    MailRow::Note(NoteLine { key: key.to_owned(), kind: kind.to_owned(), title: title.map(str::to_owned), words })
+}
+
+/// The list's rows for an app: its head, its notes and its messages; none until the store has answered or the
+/// spinner's moment has passed, so an app is never sent an empty list that is not empty.
+pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> Option<Vec<MailRow>> {
+    if !state.answered && !state.slow {
+        return None;
+    }
+    let mut rows = Vec::new();
+    if state.missing {
+        rows.push(note("empty", "empty", Some("No Mailbox"), Some("This mailbox is not in Cera any more.".to_owned())));
+        return Some(rows);
+    }
+    let only = state.saved.account.as_ref().and_then(|only| {
+        state.users.iter().position(|user| user == only).and_then(|at| state.names.get(at).cloned().flatten())
+    });
+    let whose = [state.opening.subtitle.clone(), crate::list_views::words(&state.saved, only.as_deref())].into_iter().flatten().collect::<Vec<_>>();
+    rows.push(note("head", "head", Some(&state.opening.title), (!whose.is_empty()).then(|| whose.join(" · "))));
+    if let Some(failed) = &state.failed {
+        rows.push(note("failed", "failed", None, Some(failed.clone())));
+        return Some(rows);
+    }
+    let late: Vec<String> = state.late.iter().filter_map(|at| state.names.get(*at).cloned().flatten()).collect();
+    if let Some(words) = mail_window::list_note(&late, state.partial, None) {
+        rows.push(note("note", "note", None, Some(words)));
+    }
+    match ListState::of(state.rows.len(), state.complete, state.held) {
+        ListState::Empty => {
+            let (title, words) = mail_window::empty_page(Listing::Place { filtered: !state.saved.is_default() });
+            rows.push(note("empty", "empty", Some(title), words.map(str::to_owned)));
+        }
+        ListState::Held(held) => {
+            let (title, words) = crate::states::nothing_yet(held);
+            rows.push(note("held", "held", Some(title), Some(words.to_owned())));
+        }
+        ListState::Loading => rows.push(note("loading", "loading", None, None)),
+        ListState::Rows => {}
+    }
+    let now = jiff::Zoned::now();
+    let names = crate::card_names::CardNames::default();
+    let recipients = mail_window::names_recipients(state.opening.kind);
+    for feed in &state.rows {
+        let Some(key) = state.key_of(feed) else { continue };
+        let (Some(user), Some((_, place))) = (state.users.get(feed.account), state.opened.get(feed.account)) else { continue };
+        let time = mail_window::row_time(feed.row.time, &now, &**clock);
+        let words = mail_window::row_words(feed, &names, Some(user), recipients, &time);
+        let hover = if preferences.hover_actions {
+            crate::hover::buttons(preferences.hover_choice, state.opening.kind, &feed.row)
+                .into_iter()
+                .map(|button| RowAct { title: button.title.to_owned(), command: button.command.to_owned() })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let [leading, trailing] = mail_window::swipes(&feed.row, state.opening.kind);
+        let act = |(title, command): (&str, &str)| RowAct { title: title.to_owned(), command: command.to_owned() };
+        rows.push(MailRow::Message(MessageLine {
+            key,
+            account: user.clone(),
+            id: feed.row.id,
+            conversation: feed.row.conversation,
+            place: *place,
+            person: words.person,
+            first: words.first,
+            address: words.address,
+            subject: words.subject,
+            time,
+            count: words.count,
+            unread: feed.row.unread,
+            starred: feed.row.starred,
+            attachments: feed.row.attachments,
+            chips: mail_window::chips(&feed.row.labels, 2).into_iter().map(|chip| Chip { name: chip.name, colour: chip.colour }).collect(),
+            account_label: state.names.get(feed.account).cloned().flatten(),
+            tint: state.tints.get(feed.account).copied().flatten().map(str::to_owned),
+            hover,
+            leading: Some(act(leading)),
+            trailing: Some(act(trailing)),
+            spoken: words.spoken,
+            found: words.found.map(str::to_owned),
+        }));
+    }
+    Some(rows)
+}
+
+/// The commands of a selection that move its rows out of the list: the row after them is selected next.
+pub(super) const MOVES: [&str; 5] = ["archive", "trash", "spam", "not-spam", "delete-forever"];
+
+/// The commands the Mail list serves over the wire, on rows named by their keys.
+pub(super) const ON_ROWS: [&str; 8] = ["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
+
+/// What the rows `keys` selected in `state` can have done to them: the commands on, by the core's names (a verb with
+/// an opposite by the way that applies), the other way of each such verb left out, and the rows' context menu.
+pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_wire::messages::Selection {
+    use cera_wire::views::MenuItem;
+    let rows: Vec<FeedRow> = keys.iter().filter_map(|key| state.row(key).cloned()).collect();
+    let here = state.opening.kind;
+    let context = crate::commands::Context {
+        selected: rows.len(),
+        unread: rows.iter().filter(|row| row.row.unread).count(),
+        starred: rows.iter().filter(|row| row.row.starred).count(),
+        place: here,
+        shape: state.saved.shape,
+        shaped: !state.saved.is_default(),
+        can_undo,
+        threads: !rows.is_empty() && rows.iter().all(|row| row.row.conversation),
+        ..crate::commands::Context::default()
+    };
+    let menu = mail_window::triage_menu(&rows, here, &context, false, true);
+    // A verb that turns is on by the way that applies, its other way left out while rows are selected.
+    let mut on: Vec<String> = Vec::new();
+    let mut hidden: Vec<String> = Vec::new();
+    for (name, enabled) in mail_window::commands_on(&rows, here, &context) {
+        let (way, other) = match name {
+            "read" => (mail_window::way_of("mark-read", &rows, here), Some(["mark-read", "mark-unread"])),
+            "star" => (mail_window::way_of("star", &rows, here), Some(["star", "unstar"])),
+            "spam" => (mail_window::way_of("spam", &rows, here), Some(["spam", "not-spam"])),
+            other => (other, None),
+        };
+        if enabled {
+            on.push(way.to_owned());
+        }
+        if let (Some(pair), false) = (other, rows.is_empty()) {
+            hidden.extend(pair.into_iter().filter(|name| *name != way).map(str::to_owned));
+        }
+    }
+    let mut items: Vec<MenuItem> = Vec::new();
+    for part in menu {
+        let mail_window::Part::Section(entries) = part else { continue };
+        if !items.is_empty() {
+            items.push(MenuItem { separator: true, ..MenuItem::default() });
+        }
+        for entry in entries {
+            let key = crate::commands::definition(entry.command).and_then(|definition| definition.key(crate::commands::Platform::Mac));
+            items.push(MenuItem {
+                title: entry.title.to_owned(),
+                key,
+                command: Some(entry.command.to_owned()),
+                served: crate::mac_menus::SERVED.contains(&entry.command),
+                ..MenuItem::default()
+            });
+        }
+    }
+    cera_wire::messages::Selection { on, hidden, menu: items }
+}
+
+/// The row to select once the rows `leaving` (keys) leave `state`'s list, as Settings' After Archiving or Deleting
+/// says, and whether it is selected or only given the focus; none where none of them is listed or no row stays.
+pub(super) fn follows(state: &State, leaving: &[String], after: crate::preferences::AfterMove) -> Option<(String, bool)> {
+    let keys: Vec<String> = state.rows.iter().filter_map(|feed| state.key_of(feed)).collect();
+    let indexes: Vec<usize> = (0..keys.len()).collect();
+    let gone: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| leaving.contains(key)).map(|(at, _)| at).collect();
+    let (at, select) = crate::triage::follows(&indexes, &gone, after)?;
+    Some((keys[at].clone(), select))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(id: u64, kind: Kind, name: &str, children: Vec<Place>) -> Place {
+        Place { id, name: name.into(), kind, color: None, count: 0, children }
+    }
+
+    fn account(user: &str, label: &str, inbox: u64) -> (String, String, Places) {
+        let places = Places {
+            system: vec![place(inbox, Kind::Inbox, "Inbox", vec![]), place(7, Kind::Sent, "All Sent", vec![])],
+            folders: vec![place(10, Kind::Folder, "Work", vec![place(11, Kind::Folder, "Clients", vec![])])],
+            labels: vec![place(20, Kind::Label, "Later", vec![])],
+            ..Places::default()
+        };
+        (user.into(), label.into(), places)
+    }
+
+    #[test]
+    fn a_sidebar_row_opens_its_places_with_its_title_and_whose_it_is() {
+        let one = [account("u1", "Work", 1)];
+        assert_eq!(
+            opening("all:inbox", &one),
+            Some(Opening { title: "Inbox".into(), subtitle: None, kind: Some(Kind::Inbox), places: vec![("u1".into(), 1)] })
+        );
+        assert_eq!(opening("all:sent", &one).map(|opened| opened.title), Some("Sent".into()), "Cera's words, not Proton's stored All Sent");
+        let two = [account("u1", "Work", 1), account("u2", "Home", 2)];
+        let merged = opening("all:inbox", &two).expect("merged");
+        assert_eq!((merged.subtitle.as_deref(), merged.places.len()), (Some("All Accounts"), 2));
+        let alone = opening("all:inbox:u2", &two).expect("one account's");
+        assert_eq!((alone.subtitle.as_deref(), alone.places), (Some("Home"), vec![("u2".into(), 2)]));
+        let folder = opening("place:u1:11", &two).expect("a subfolder");
+        assert_eq!((folder.title.as_str(), folder.kind, folder.subtitle.as_deref()), ("Clients", Some(Kind::Folder), Some("Work")));
+        assert_eq!(opening("place:u1:20", &one).map(|opened| opened.kind), Some(Some(Kind::Label)));
+        assert_eq!(opening("account:u1", &one), None, "a section opens no list");
+        assert_eq!(opening("place:u9:11", &one), None);
+        assert_eq!(opening("all:snoozed", &one), None, "a place no account has");
+    }
+
+    #[test]
+    fn a_rows_key_names_its_account_place_and_kind() {
+        let key = row_key("u1/x", 3, true, 42);
+        assert_eq!(read_key(&key), Some(("u1/x", 3, true, 42)));
+        assert_eq!(read_key(&row_key("u1", 3, false, 7)), Some(("u1", 3, false, 7)));
+        assert_eq!(read_key("u1/3/x7"), None);
+        assert_eq!(read_key("nonsense"), None);
+    }
+}

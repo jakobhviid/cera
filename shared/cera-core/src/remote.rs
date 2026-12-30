@@ -22,6 +22,7 @@ mod contacts_write;
 mod goto;
 pub mod lock;
 mod looks;
+mod mailbox;
 pub mod menu_bar;
 pub mod notices;
 mod settings;
@@ -181,6 +182,8 @@ pub(crate) struct Inner {
     undos: Mutex<crate::triage::Undos>,
     /// What the last changes of contacts can take back (the Contacts app's ⌘Z), the last ten minutes' of them.
     contact_undos: Mutex<contacts_write::Undos>,
+    /// The Mail lists open, each read once for every app that has it open.
+    mailboxes: mailbox::Mailboxes,
 }
 
 impl Inner {
@@ -299,6 +302,7 @@ impl Service {
             agents_connected: watch::channel(0).0,
             undos: Mutex::new(crate::triage::Undos::default()),
             contact_undos: Mutex::new(Vec::new()),
+            mailboxes: mailbox::Mailboxes::default(),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -681,6 +685,7 @@ impl Process {
             agents_connected: watch::channel(0).0,
             undos: Mutex::new(crate::triage::Undos::default()),
             contact_undos: Mutex::new(Vec::new()),
+            mailboxes: mailbox::Mailboxes::default(),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }

@@ -164,6 +164,121 @@ async fn an_app_sees_the_accounts_and_places_and_mark_as_read_changes_the_counts
     assert!(Client::connect(&path, App::Mail, None).await.is_err());
 }
 
+/// The messages of a mailbox's rows, in order.
+pub(crate) fn messages(rows: &Rows) -> Vec<cera_wire::views::MessageLine> {
+    match rows {
+        Rows::Mailbox(rows) => rows
+            .iter()
+            .filter_map(|row| match row {
+                cera_wire::views::MailRow::Message(line) => Some(line.clone()),
+                cera_wire::views::MailRow::Note(_) => None,
+            })
+            .collect(),
+        other => panic!("not a mailbox: {other:?}"),
+    }
+}
+
+/// The next event of `kind` the core sent the app, others let by.
+async fn next_event<T>(events: &mut UnboundedReceiver<Event>, pick: impl Fn(Event) -> Option<T>) -> T {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(found) = pick(events.recv().await.expect("an event")) {
+                return found;
+            }
+        }
+    })
+    .await
+    .expect("in time")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_lists_its_rows_and_archive_takes_the_selected_out_with_the_next_selected_and_undo() {
+    use mail_common::datatypes::SystemLabelId as _;
+    use mail_core_api::services::proton::LabelId;
+    let (fake, ids) = kept_inbox(&["m-0", "m-1", "m-2"]).await;
+    fake.proton.mock_label_messages(&LabelId::archive(), proton_ids(&["m-1"])).await;
+    fake.proton.mock_unlabel_messages(&LabelId::archive(), proton_ids(&["m-1"]), vec![]).await;
+    fake.proton.mock_label_messages(&LabelId::inbox(), proton_ids(&["m-1"])).await;
+    fake.proton.mock_put_messages_read(proton_ids(&["m-0", "m-2"]), vec![]).await;
+    fake.proton.mock_put_messages_unread(proton_ids(&["m-0", "m-2"]), vec![]).await;
+    // The SDK counts a kept list's place once when it opens it again after a restart, as GNOME's opening does.
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/mail/v4/messages/count"))
+        .and(wiremock::matchers::query_param("LabelIDs[0]", "0"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Counts": [] })))
+        .with_priority(1)
+        .expect(..=1)
+        .mount(fake.server())
+        .await;
+    let process = process(&fake).await;
+    let (mail, mut events) = app(&process, App::Mail).await;
+
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = until(&mut inbox, |rows| messages(rows).len() == 3).await;
+    let Rows::Mailbox(all) = &rows else { unreachable!() };
+    assert!(
+        matches!(&all[0], cera_wire::views::MailRow::Note(head) if head.kind == "head" && head.title.as_deref() == Some("Inbox")),
+        "the head first: {:?}",
+        all[0]
+    );
+    let lines = messages(&rows);
+    assert_eq!(lines.iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["m-0", "m-1", "m-2"], "newest first");
+    let first = &lines[0];
+    assert!(first.unread && first.key.starts_with(&format!("{TEST_USER_ID}/")) && first.id == ids["m-0"]);
+    assert_eq!(first.leading.as_ref().map(|act| act.command.as_str()), Some("mark-read"));
+    assert_eq!(first.trailing.as_ref().map(|act| act.command.as_str()), Some("archive"));
+    assert!(!first.hover.is_empty(), "hover actions are on by default");
+    assert_eq!(first.account_label, None, "one account: rows name none");
+    assert!(first.spoken.starts_with("Unread. From "), "{}", first.spoken);
+    let keys: Vec<String> = lines.iter().map(|line| line.key.clone()).collect();
+
+    // What the selection can have done to it: the way that applies, the other way of each left out.
+    mail.select(inbox.view(), vec![keys[1].clone()]).await.expect("said");
+    let selection = next_event(&mut events, |event| match event {
+        Event::Selected { selection, .. } => Some(selection),
+        _ => None,
+    })
+    .await;
+    assert!(selection.on.iter().any(|name| name == "archive") && selection.on.iter().any(|name| name == "mark-read"), "{selection:?}");
+    assert!(selection.hidden.iter().any(|name| name == "mark-unread") && !selection.on.iter().any(|name| name == "mark-unread"));
+    let titles: Vec<&str> = selection.menu.iter().filter(|item| !item.separator).map(|item| item.title.as_str()).collect();
+    assert!(titles.contains(&"Mark as Read") && titles.contains(&"Archive") && titles.contains(&"Move to Spam"), "{titles:?}");
+    assert!(selection.menu.iter().find(|item| item.title == "Archive").is_some_and(|item| item.served));
+
+    // Archive the row selected: the row after it is selected first, then it leaves the list.
+    let archive = Command { name: "archive".into(), rows: vec![keys[1].clone()], view: Some(inbox.view()), ..Command::default() };
+    let (_, outcome) = mail.command(archive).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: vec![ids["m-1"]] });
+    let (key, select) = next_event(&mut events, |event| match event {
+        Event::Follow { key, select, .. } => Some((key, select)),
+        _ => None,
+    })
+    .await;
+    assert_eq!((key.as_str(), select), (keys[2].as_str(), true), "the next row, selected");
+    until(&mut inbox, |rows| messages(rows).len() == 2).await;
+    fake.waits_for("the archive", |request| request.url.path().ends_with("/mail/v4/messages/label")).await;
+
+    // A mark by a row's key (a swipe), only where it changes the row.
+    let read = Command { name: "mark-read".into(), rows: vec![keys[0].clone(), keys[2].clone()], ..Command::default() };
+    let (_, outcome) = mail.command(read).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: vec![ids["m-0"], ids["m-2"]] });
+    until(&mut inbox, |rows| messages(rows).iter().filter(|line| line.unread).count() == 0).await;
+
+    // ⌘Z takes the mark back, then the archive: the row is in the inbox again.
+    let (_, undone) = mail.command(Command { name: "undo".into(), ..Command::default() }).await.expect("answered");
+    assert!(matches!(undone, Outcome::Done { .. }), "{undone:?}");
+    let (_, undone) = mail.command(Command { name: "undo".into(), ..Command::default() }).await.expect("answered");
+    assert!(matches!(undone, Outcome::Done { .. }), "{undone:?}");
+    until(&mut inbox, |rows| messages(rows).len() == 3).await;
+
+    // A row that opens no list, and one not there: said in a note, no request.
+    let mut section = mail.open(View::Mailbox { place: format!("account:{TEST_USER_ID}") }).await.expect("open");
+    let rows = until(&mut section, |_| true).await;
+    assert!(matches!(&rows, Rows::Mailbox(rows) if matches!(&rows[0], cera_wire::views::MailRow::Note(note) if note.kind == "empty")));
+    drop((inbox, section));
+    process.quit();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accounts_notice_reaches_every_app() {
     let fake = FakeProton::new().await;
@@ -278,6 +393,8 @@ impl cera_client::app::ViewListener for Host {
     fn rows(&self, rows: cera_client::app::ViewRows) {
         self.0.rows.lock().expect("told").push(rows);
     }
+    fn selected(&self, _selection: cera_wire::messages::Selection) {}
+    fn follow(&self, _key: String, _select: bool) {}
 }
 
 impl Told {

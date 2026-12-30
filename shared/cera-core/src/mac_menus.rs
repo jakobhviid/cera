@@ -46,9 +46,13 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
     }
 }
 
-/// The commands the apps can do now, through the wire, with no window giving them rows: none yet. Each window's
-/// package adds those it serves (ROADMAP.md, M3).
-pub const SERVED: &[&str] = &[];
+/// The commands the apps can do now, through the wire. Each window's package adds those it serves (ROADMAP.md, M3):
+/// Mail's list (10A), the triage of the rows selected, on their keys.
+pub const SERVED: &[&str] = &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
+
+/// The served commands that act on the rows selected in a Mail window: served through the window's own menus and
+/// keys, which know the selection, and out of Go To until its session knows it.
+const ON_SELECTION: &[&str] = &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
 
 /// The commands a window does from its menu with what it has selected or shows, which Go To does not offer yet (Go To's
 /// commands on the selection come with their window's Go To work, rule 10): enabled in the Contacts app's menus, left out
@@ -69,7 +73,7 @@ pub fn go_to_serves(id: &str) -> bool {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match kind {
         "place" | "person" | "contact" | "event" => true,
-        "cmd" => matches!(rest, "mail-window" | "calendar-window" | "contacts-window") || SERVED.contains(&rest),
+        "cmd" => matches!(rest, "mail-window" | "calendar-window" | "contacts-window") || (SERVED.contains(&rest) && !ON_SELECTION.contains(&rest)),
         "set" => SERVED.contains(&"preferences"),
         "search" => SERVED.contains(&"search-messages"),
         "act" => GO_TO_OWN.contains(&id) || SERVED.contains(&rest),
@@ -446,7 +450,7 @@ mod tests {
             assert!(go_to_serves(served), "{served}");
         }
         for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
-            assert!(!go_to_serves(waiting), "{waiting}: its window is not built");
+            assert!(!go_to_serves(waiting), "{waiting}: its window is not built, or Go To does not know the selection");
         }
         assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");
     }

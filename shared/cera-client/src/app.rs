@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsRequest, Drawn, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Value, Window};
+use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsRequest, Drawn, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window};
 use cera_wire::tree::Placement;
-use cera_wire::views::{AccountRow, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ConnectError, Event, Lost, SignInHeard, words};
@@ -261,6 +261,68 @@ pub struct Command {
     pub ids: Vec<u64>,
     pub threads: bool,
     pub place: Option<u64>,
+    pub rows: Vec<String>,
+    pub view: Option<u64>,
+    pub to: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum MailRow {
+    Message(MessageLine),
+    Note(NoteLine),
+}
+
+#[uniffi::remote(Record)]
+pub struct MessageLine {
+    pub key: String,
+    pub account: String,
+    pub id: u64,
+    pub conversation: bool,
+    pub place: u64,
+    pub person: String,
+    pub first: String,
+    pub address: Option<String>,
+    pub subject: String,
+    pub time: String,
+    pub count: Option<u64>,
+    pub unread: bool,
+    pub starred: bool,
+    pub attachments: bool,
+    pub chips: Vec<Chip>,
+    pub account_label: Option<String>,
+    pub tint: Option<String>,
+    pub hover: Vec<RowAct>,
+    pub leading: Option<RowAct>,
+    pub trailing: Option<RowAct>,
+    pub spoken: String,
+    pub found: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Chip {
+    pub name: String,
+    pub colour: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct RowAct {
+    pub title: String,
+    pub command: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct NoteLine {
+    pub key: String,
+    pub kind: String,
+    pub title: Option<String>,
+    pub words: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Selection {
+    pub on: Vec<String>,
+    pub hidden: Vec<String>,
+    pub menu: Vec<MenuItem>,
 }
 
 #[uniffi::remote(Record)]
@@ -455,6 +517,7 @@ pub enum ViewRows {
     ContactsSidebar { rows: Vec<SidebarRow> },
     Contacts { rows: Vec<ContactRow> },
     Card { rows: Vec<CardRow> },
+    Mailbox { rows: Vec<MailRow> },
 }
 
 impl From<Rows> for ViewRows {
@@ -469,6 +532,7 @@ impl From<Rows> for ViewRows {
             Rows::ContactsSidebar(rows) => Self::ContactsSidebar { rows },
             Rows::Contacts(rows) => Self::Contacts { rows },
             Rows::Card(rows) => Self::Card { rows },
+            Rows::Mailbox(rows) => Self::Mailbox { rows },
         }
     }
 }
@@ -527,6 +591,11 @@ pub trait AppHost: Send + Sync {
 #[uniffi::export(with_foreign)]
 pub trait ViewListener: Send + Sync {
     fn rows(&self, rows: ViewRows);
+    /// A mailbox's: what the rows selected can have done to them, each time the selection is said.
+    fn selected(&self, selection: Selection);
+    /// A mailbox's: the rows selected left it, and `key` is the row to select now (or only to focus, where `select`
+    /// is false).
+    fn follow(&self, key: String, select: bool);
 }
 
 /// A sign-in's listener: its page, then its end, or the connection lost.
@@ -558,6 +627,8 @@ struct Watched {
     what: View,
     listener: Arc<dyn ViewListener>,
     task: Option<tokio::task::AbortHandle>,
+    /// Its number on the wire on this connection, once opened, and the connection.
+    wire: Option<(u64, Arc<Client>)>,
 }
 
 #[derive(Default)]
@@ -656,10 +727,22 @@ impl AppClient {
     /// Opens `what`: `listener` is given its rows each time they change, on this connection and the next, until the
     /// view is closed.
     pub fn open(&self, what: ViewKind, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
+        self.open_view(what.into(), listener)
+    }
+
+    /// Opens the Mail list of the sidebar row `place` (`PlaceRow::key`), as [`AppClient::open`] does a view; its
+    /// selection and scrolling are said through the [`OpenView`].
+    pub fn open_mailbox(&self, place: String, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
+        self.open_view(View::Mailbox { place }, listener)
+    }
+}
+
+impl AppClient {
+    fn open_view(&self, what: View, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
         let id = self.inner.next.fetch_add(1, Ordering::SeqCst);
         let client = {
             let mut state = locked(&self.inner.state);
-            state.views.insert(id, Watched { what: what.into(), listener, task: None });
+            state.views.insert(id, Watched { what, listener, task: None, wire: None });
             state.client.clone()
         };
         if let Some(client) = client {
@@ -667,7 +750,10 @@ impl AppClient {
         }
         Arc::new(OpenView { id, inner: Arc::downgrade(&self.inner) })
     }
+}
 
+#[uniffi::export]
+impl AppClient {
     /// Does `command`, and gives the core's answer; never sent again.
     pub async fn command(&self, command: Command) -> Answer {
         let lost = || Answer::Lost { words: words::LOST.to_owned() };
@@ -936,6 +1022,30 @@ pub struct OpenView {
 
 #[uniffi::export]
 impl OpenView {
+    /// A mailbox's: the person scrolled to the end of what it holds.
+    pub fn more(&self) {
+        let Some(inner) = self.inner.upgrade() else { return };
+        let Some((view, client)) = locked(&inner.state).views.get(&self.id).and_then(|watched| watched.wire.clone()) else { return };
+        inner.runtime.spawn(async move {
+            let _ = client.more(view).await;
+        });
+    }
+
+    /// A mailbox's: the rows selected now, by their keys; the core answers through the listener's `selected`.
+    pub fn select(&self, rows: Vec<String>) {
+        let Some(inner) = self.inner.upgrade() else { return };
+        let Some((view, client)) = locked(&inner.state).views.get(&self.id).and_then(|watched| watched.wire.clone()) else { return };
+        inner.runtime.spawn(async move {
+            let _ = client.select(view, rows).await;
+        });
+    }
+
+    /// The view's number on the wire now, for a command acted on in it; none before it is open.
+    pub fn wire(&self) -> Option<u64> {
+        let inner = self.inner.upgrade()?;
+        locked(&inner.state).views.get(&self.id).and_then(|watched| watched.wire.as_ref().map(|(view, _)| *view))
+    }
+
     pub fn close(&self) {
         let Some(inner) = self.inner.upgrade() else { return };
         let watched = locked(&inner.state).views.remove(&self.id);
@@ -1067,6 +1177,16 @@ impl Inner {
                     Event::Holding(page) => inner.host.connection(Connection::Holding { page }),
                     Event::Look { ask, look } => inner.host.look(ask, look),
                     Event::Said(words) => inner.host.said(words),
+                    Event::Selected { view, selection } => {
+                        if let Some(listener) = inner.listener_of(&client, view) {
+                            listener.selected(selection);
+                        }
+                    }
+                    Event::Follow { view, key, select } => {
+                        if let Some(listener) = inner.listener_of(&client, view) {
+                            listener.follow(key, select);
+                        }
+                    }
                     Event::Ended => break,
                 }
             }
@@ -1086,6 +1206,7 @@ impl Inner {
                 if let Some(task) = watched.task.take() {
                     task.abort();
                 }
+                watched.wire = None;
             }
             state.welcomes.len() >= SHORT_LIVES && state.welcomes.iter().all(|welcome| welcome.elapsed() < SHORT_LIVED * SHORT_LIVES as u32)
         };
@@ -1099,6 +1220,16 @@ impl Inner {
         Self::connect(this);
     }
 
+    /// The listener of the view the wire numbers `view` on `client`.
+    fn listener_of(&self, client: &Arc<Client>, view: u64) -> Option<Arc<dyn ViewListener>> {
+        let state = locked(&self.state);
+        state
+            .views
+            .values()
+            .find(|watched| watched.wire.as_ref().is_some_and(|(wire, on)| *wire == view && Arc::ptr_eq(on, client)))
+            .map(|watched| Arc::clone(&watched.listener))
+    }
+
     /// Opens the view `id` on `client`, its rows given to its listener until the view or the connection closes.
     fn watch(this: &Arc<Self>, client: &Arc<Client>, id: u64) {
         let (what, listener) = {
@@ -1107,8 +1238,14 @@ impl Inner {
             (watched.what.clone(), Arc::clone(&watched.listener))
         };
         let client = Arc::clone(client);
+        let weak = Arc::downgrade(this);
         let task = this.runtime.spawn(async move {
             let Ok(mut subscription) = client.open(what).await else { return };
+            if let Some(this) = weak.upgrade()
+                && let Some(watched) = locked(&this.state).views.get_mut(&id)
+            {
+                watched.wire = Some((subscription.view(), Arc::clone(&client)));
+            }
             while let Ok(rows) = subscription.changed().await {
                 listener.rows(rows.into());
             }

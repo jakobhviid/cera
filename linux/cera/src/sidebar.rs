@@ -684,7 +684,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
         .into_iter()
         .map(|place| {
             let key = format!("all/{:?}", place.kind);
-            let recipients = matches!(place.kind, Kind::Sent | Kind::Drafts | Kind::Scheduled | Kind::Outbox);
+            let recipients = cera_core::mail_window::names_recipients(Some(place.kind));
             // A system place in Cera's words (`Kind::title`): Proton's stored names follow its "show moved" setting
             // ("All Drafts", "All Sent"), which in a merged sidebar read as every account's.
             let title = place.kind.title().map_or_else(|| place.name.clone(), str::to_owned);

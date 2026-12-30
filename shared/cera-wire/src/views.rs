@@ -3,7 +3,8 @@
 //! a row, it never words one.
 //!
 //! The views so far: the accounts and their standing, the sidebar's places with their counts, the pages an app shows
-//! in a window's place or its sign-in window, and the app's menus, read from the core's command tables.
+//! in a window's place or its sign-in window, the app's menus, read from the core's command tables, the Settings
+//! window's rows, and a mailbox's rows (the Mail list).
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,11 @@ pub enum View {
     /// Cera's own settings alone ([`SettingsRow`]), for what follows them outside the window (the style, a list's
     /// density): the file on this computer, nothing from Proton.
     Preferences,
+    /// The Mail list of a sidebar row, `place` its key ([`PlaceRow::key`]): its messages or conversations as the
+    /// store has them, in the place's kept filter and order, and the notes over them ([`MailRow`]). Opening it reads
+    /// the store, and asks Proton only for the first page where the store lacks it, as GNOME's list does; more comes
+    /// as the person scrolls ([`crate::messages::ToCore::More`]).
+    Mailbox { place: String },
     /// The Contacts window's sidebar ([`SidebarRow`]): All Contacts, then each account's groups, from the stores.
     ContactsSidebar,
     /// The contacts the list shows ([`ContactRow`]): those of `place` (`all`, or a group's key from the sidebar) that
@@ -165,6 +171,7 @@ pub enum Rows {
     ContactsSidebar(Vec<SidebarRow>),
     Contacts(Vec<ContactRow>),
     Card(Vec<CardRow>),
+    Mailbox(Vec<MailRow>),
 }
 
 /// A view's changes.
@@ -180,11 +187,14 @@ pub enum ViewChanges {
     ContactsSidebar(Changes<SidebarRow>),
     Contacts(Changes<ContactRow>),
     Card(Changes<CardRow>),
+    Mailbox(Changes<MailRow>),
 }
 
 impl Rows {
+    /// The kind of view the rows are of; a mailbox's without its place.
     pub fn view(&self) -> View {
         match self {
+            Self::Mailbox(_) => View::Mailbox { place: String::new() },
             Self::Accounts(_) => View::Accounts,
             Self::Places(_) => View::Places,
             Self::Pages(_) => View::Pages,
@@ -210,6 +220,7 @@ impl Rows {
             (Self::ContactsSidebar(rows), ViewChanges::ContactsSidebar(changes)) => apply(rows, changes),
             (Self::Contacts(rows), ViewChanges::Contacts(changes)) => apply(rows, changes),
             (Self::Card(rows), ViewChanges::Card(changes)) => apply(rows, changes),
+            (Self::Mailbox(rows), ViewChanges::Mailbox(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
@@ -509,6 +520,106 @@ impl Keyed for CardRow {
     }
 }
 
+/// One row of the Mail list, in its order: the list's head (its title, the window's), a note over the rows, the line
+/// a list held says, the empty page or the spinner, and the messages or conversations. Every word is the core's
+/// (`cera_core::mail_window`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "row", rename_all = "kebab-case")]
+#[allow(clippy::large_enum_variant, reason = "the apps' bindings mirror the enum as it is; nearly every row is a message")]
+pub enum MailRow {
+    Message(MessageLine),
+    Note(NoteLine),
+}
+
+impl Keyed for MailRow {
+    fn key(&self) -> &str {
+        match self {
+            Self::Message(line) => &line.key,
+            Self::Note(line) => &line.key,
+        }
+    }
+}
+
+/// A message, or a conversation (Proton's conversation mode), as its row shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageLine {
+    /// `<account>/<place>/c<id>` for a conversation, `<account>/<place>/m<id>` for a message: what a command names it
+    /// by ([`crate::messages::Command::rows`]).
+    pub key: String,
+    /// Proton's user ID.
+    pub account: String,
+    /// The store's ID of the message or conversation, and the place it is listed in.
+    pub id: u64,
+    pub conversation: bool,
+    pub place: u64,
+    /// Who it is from (in Sent and Drafts, to), as `cera_core::mail_window::row_words` names them.
+    pub person: String,
+    /// The first person alone, for the picture's initials; empty where the row names no one.
+    pub first: String,
+    /// The address beside the name, for the pointer, where a name shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    pub subject: String,
+    /// Its time as the list words it: "09:05", "Yesterday", "Saturday", "3 Mar", "3 Mar 2025".
+    pub time: String,
+    /// The messages in a conversation, where more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+    pub unread: bool,
+    pub starred: bool,
+    pub attachments: bool,
+    /// Its labels' chips: the first two, then "+N".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<Chip>,
+    /// The account's label, where the list mixes accounts, and its tint as `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+    /// The buttons the pointer's hover shows at its trailing edge, in order (`cera_core::hover`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hover: Vec<RowAct>,
+    /// What a trackpad's swipe does: to the right (leading), to the left (trailing), as Settings, Reading says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leading: Option<RowAct>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailing: Option<RowAct>,
+    /// What a screen reader says for it.
+    pub spoken: String,
+    /// Where a search's row was found, said in its tooltip, never as a mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
+}
+
+/// A label's chip: its name, and its colour as `#rrggbb` (the count of the rest has none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chip {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+}
+
+/// An act on one row (a hover button, a swipe): its title now, and the core's command it does on that row alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowAct {
+    pub title: String,
+    pub command: String,
+}
+
+/// What a list says beside its rows, by its key and kind: `head` (the list's title, the window's, and under it whose
+/// it is and its filter), `note` (still loading an account, sorted from part of the place, what a search searched),
+/// `held` (offline, or Proton stopped by Cera's guard: what this computer has is shown), `empty` (nothing here, with
+/// why), `loading` (nothing from the store yet, a moment after it was opened), `failed` (the mailbox could not open).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteLine {
+    pub key: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,5 +677,23 @@ mod tests {
         assert_eq!(json["rows"][0]["standing"]["state"], "open");
         assert_eq!(serde_json::from_value::<Rows>(json).expect("read"), rows);
         assert_eq!(serde_json::to_value(View::Places).expect("JSON"), serde_json::json!({ "kind": "places" }));
+        assert_eq!(
+            serde_json::to_value(View::Mailbox { place: "all:inbox".into() }).expect("JSON"),
+            serde_json::json!({ "kind": "mailbox", "place": "all:inbox" })
+        );
+    }
+
+    #[test]
+    fn a_mailboxs_rows_are_keyed_messages_and_notes() {
+        let rows = Rows::Mailbox(vec![
+            MailRow::Note(NoteLine { key: "head".into(), kind: "head".into(), title: Some("Inbox".into()), words: None }),
+            MailRow::Message(MessageLine { key: "u1/1/c9".into(), account: "u1".into(), id: 9, conversation: true, ..MessageLine::default() }),
+        ]);
+        let json = serde_json::to_value(&rows).expect("JSON");
+        assert_eq!(json["rows"][0]["row"], "note");
+        assert_eq!(json["rows"][1]["row"], "message");
+        assert_eq!(serde_json::from_value::<Rows>(json).expect("read"), rows);
+        let Rows::Mailbox(rows) = rows else { unreachable!() };
+        assert_eq!(rows.iter().map(Keyed::key).collect::<Vec<_>>(), ["head", "u1/1/c9"]);
     }
 }

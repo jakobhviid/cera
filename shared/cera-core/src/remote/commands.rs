@@ -14,11 +14,11 @@ use crate::triage;
 /// What a command came to, with what still waits for Proton's answer.
 pub(super) struct Ran {
     pub(super) outcome: Outcome,
-    pub(super) pending: Option<(Arc<OpenAccount>, Pending)>,
+    pub(super) pending: Vec<(Arc<OpenAccount>, Pending)>,
 }
 
 fn refused(words: impl Into<String>) -> Ran {
-    Ran { outcome: Outcome::Refused { words: words.into() }, pending: None }
+    Ran { outcome: Outcome::Refused { words: words.into() }, pending: Vec::new() }
 }
 
 /// A change of one setting: refused while the core is not open, else done one at a time with the commands.
@@ -46,7 +46,7 @@ pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
     };
     if let Some(asked) = asked {
         return match &inner.serving.asked {
-            Some(owner) if owner.send(asked).is_ok() => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None },
+            Some(owner) if owner.send(asked).is_ok() => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() },
             _ => refused("Cera's core process does not take that here."),
         };
     }
@@ -60,6 +60,7 @@ pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
     }
     let _one_at_a_time = inner.commands.lock().await;
     match command.name.as_str() {
+        name if !command.rows.is_empty() && super::mailbox::ON_ROWS.contains(&name) => on_rows(inner, command).await,
         "mark-read" => mark_read(inner, command).await,
         FORGET_GO_TO => forget_go_to(inner),
         "undo" => undo(inner).await,
@@ -76,7 +77,7 @@ pub(super) const FORGET_GO_TO: &str = "forget-go-to";
 /// Forgets what Go To and the pickers learned, for every app at once: the core keeps it once (`goto::learned`).
 fn forget_go_to(inner: &Inner) -> Ran {
     match crate::goto::learned::forget_everything(inner.serving.data.as_deref()) {
-        Ok(()) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None },
+        Ok(()) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() },
         Err(error) => {
             tracing::warn!(%error, "what Go To learned could not be forgotten");
             refused("Cera could not forget what Go To has learned.")
@@ -116,14 +117,122 @@ async fn mark_read(inner: &Inner, command: Command) -> Ran {
             // What marks them unread again, for Undo, on the rows that changed.
             let group = triage::Group { account: Arc::clone(&open), place: command.place.unwrap_or(0), threads: command.threads, ids: changed.clone() };
             inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(triage::Undo::Marks { groups: vec![group], act: Act::Unread });
-            Ran { outcome: Outcome::Done { changed }, pending: Some((open, pending)) }
+            Ran { outcome: Outcome::Done { changed }, pending: vec![(open, pending)] }
         }
-        Ok(None) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None },
+        Ok(None) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() },
         Err(error) => {
             open.note(&error);
             refused(triage::failed_words(triage::Failed::Mark, &error.to_string()))
         }
     }
+}
+
+/// The open account of the user `key`.
+fn open_of(inner: &Inner, key: &str) -> Option<Arc<OpenAccount>> {
+    inner.accounts.borrow().iter().find(|served| served.account.user_id == key).and_then(|served| served.open.clone())
+}
+
+/// A triage command on rows of the Mail list, named by their keys (`remote::mailbox::read_key`), as GNOME's window does
+/// it (`triage::meaning`, `triage::mark`, `triage::move_to`): a mark only on the rows it changes, as the lists open now
+/// have them, a move of each account's rows to its own place; its Undo kept for ⌘Z.
+async fn on_rows(inner: &Inner, command: Command) -> Ran {
+    use crate::actions::Act;
+    use crate::places::Kind;
+    use crate::triage::{Group, Meaning, To, Verb};
+    let states = inner.mailboxes.states();
+    // Each row as a list has it now, else as its key says (a row no list shows: changed as asked).
+    let mut rows: Vec<(String, u64, bool, u64, Option<crate::views::feed::FeedRow>)> = Vec::new();
+    for key in &command.rows {
+        let Some((user, place, conversation, id)) = super::mailbox::read_key(key) else {
+            return refused("Cera does not know that row.");
+        };
+        let feed = states.iter().find_map(|state| state.row(key).cloned());
+        rows.push((user.to_owned(), place, conversation, id, feed));
+    }
+    // The place they are shown in, as the list that has them names it.
+    let here = states.iter().find(|state| command.rows.iter().any(|key| state.row(key).is_some())).and_then(|state| state.opening.kind);
+    let feeds: Vec<crate::views::feed::FeedRow> = rows
+        .iter()
+        .map(|(_, _, conversation, id, feed)| {
+            feed.clone().unwrap_or_else(|| crate::views::feed::FeedRow {
+                account: 0,
+                row: crate::mail::MessageRow { id: *id, conversation: *conversation, unread: command.name == "mark-read", starred: command.name == "unstar", ..Default::default() },
+                found: None,
+            })
+        })
+        .collect();
+    let verb = match command.name.as_str() {
+        "archive" => Verb::Archive,
+        "trash" => Verb::Trash,
+        "spam" | "not-spam" => Verb::Spam,
+        _ => Verb::Read,
+    };
+    let meaning = match command.name.as_str() {
+        "mark-read" => Some(Meaning::Mark(Act::Read)),
+        "mark-unread" => Some(Meaning::Mark(Act::Unread)),
+        "star" => Some(Meaning::Mark(Act::Star)),
+        "unstar" => Some(Meaning::Mark(Act::Unstar)),
+        "not-spam" => Some(Meaning::Move(Kind::Inbox)),
+        "spam" if here == Some(Kind::Spam) => None,
+        _ => crate::triage::meaning(verb, &feeds, here),
+    };
+    let Some(meaning) = meaning else {
+        return Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() };
+    };
+    // The rows in groups of one account, one place and one kind; a mark only on those it changes.
+    let mut groups: Vec<Group> = Vec::new();
+    let mut changed: Vec<u64> = Vec::new();
+    for ((user, place, conversation, id, _), feed) in rows.iter().zip(&feeds) {
+        if let Meaning::Mark(act) = meaning
+            && !crate::triage::changes(act, feed)
+        {
+            continue;
+        }
+        let Some(open) = open_of(inner, user) else {
+            let label = inner.accounts.borrow().iter().find(|served| &served.account.user_id == user).map(|served| served.label.clone());
+            return refused(label.map_or_else(|| "Cera has no such account.".to_owned(), |label| crate::tray::sign_in_words(&label)));
+        };
+        changed.push(*id);
+        match groups.iter_mut().find(|group| Arc::ptr_eq(&group.account, &open) && group.place == *place && group.threads == *conversation) {
+            Some(group) => group.ids.push(*id),
+            None => groups.push(Group { account: open, place: *place, threads: *conversation, ids: vec![*id] }),
+        }
+    }
+    if groups.is_empty() {
+        return Ran { outcome: Outcome::Done { changed }, pending: Vec::new() };
+    }
+    let threads = rows.iter().all(|(_, _, conversation, _, _)| *conversation);
+    let (done, failed) = match meaning {
+        Meaning::Mark(act) => {
+            let done = crate::triage::mark(&groups, act).await;
+            if let Some(back) = crate::triage::opposite(act) {
+                inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(crate::triage::Undo::Marks { groups: groups.clone(), act: back });
+            }
+            (done, crate::triage::Failed::Mark)
+        }
+        Meaning::Move(kind) => {
+            let to = To::System(kind);
+            let (_, name) = crate::triage::move_words(&to, changed.len(), threads);
+            let mut done = crate::triage::move_to(&groups, &to).await;
+            let back = std::mem::take(&mut done.back);
+            if !back.is_empty() {
+                inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(crate::triage::Undo::TakeBack {
+                    back,
+                    first: None,
+                    name,
+                    count: changed.len(),
+                    threads,
+                });
+            }
+            (done, crate::triage::Failed::Move)
+        }
+        Meaning::Delete => return refused("Delete Forever is not served to the apps yet."),
+    };
+    if let Some(problem) = done.failed {
+        return refused(crate::triage::failed_words(failed, &problem));
+    }
+    let account = Arc::clone(&groups[0].account);
+    Ran { outcome: Outcome::Done { changed }, pending: done.pending.into_iter().map(|pending| (Arc::clone(&account), pending)).collect() }
 }
 
 /// Undo, ⌘Z: takes back the last change made through the wire that can still be taken back (ten minutes at most,
@@ -139,12 +248,12 @@ async fn undo(inner: &Inner) -> Ran {
     match last {
         triage::Undo::Marks { groups, act } => {
             let mut changed = Vec::new();
-            let mut pending = None;
+            let mut pending = Vec::new();
             for group in &groups {
                 match triage::act(group, act).await {
                     Ok(done) => {
                         changed.extend(group.ids.iter().copied());
-                        pending = Some((Arc::clone(&group.account), done));
+                        pending.push((Arc::clone(&group.account), done));
                     }
                     Err(error) => {
                         group.account.note(&error);
@@ -154,7 +263,14 @@ async fn undo(inner: &Inner) -> Ran {
             }
             Ran { outcome: Outcome::Done { changed }, pending }
         }
-        // Moves, labels, blocks and sends are taken back by the windows that make them (10A to 10C).
+        // A move, taken back by the SDK as GNOME's Undo does: every account's rows looked at first, so nothing is
+        // half undone.
+        triage::Undo::TakeBack { back, count, threads, .. } => match triage::take_back(back).await {
+            Ok(()) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() },
+            Err(triage::Refused::Not(why)) => refused(triage::not_undone_words(count, threads, why)),
+            Err(triage::Refused::Failed(problem)) => refused(triage::undo_failed_words(&problem)),
+        },
+        // Labels, blocks and sends are taken back by the windows that make them (10B, 10C).
         _ => refused(triage::NOTHING_TO_UNDO),
     }
 }

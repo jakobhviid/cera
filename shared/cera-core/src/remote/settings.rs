@@ -182,11 +182,11 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
 }
 
 fn refused(words: impl Into<String>) -> Ran {
-    Ran { outcome: Outcome::Refused { words: words.into() }, pending: None }
+    Ran { outcome: Outcome::Refused { words: words.into() }, pending: Vec::new() }
 }
 
 fn done() -> Ran {
-    Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None }
+    Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() }
 }
 
 fn touched(inner: &Inner, proton: bool) {

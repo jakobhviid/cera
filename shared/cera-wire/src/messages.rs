@@ -48,6 +48,12 @@ pub enum ToCore {
     /// A change to the contacts, asked by the Contacts app (`cera_core::remote::contacts_write`): one
     /// [`FromCore::Contacts`] answers it.
     Contacts { ask: Ask, request: ContactsRequest },
+    /// The person scrolled to the end of what a mailbox `view` holds: its next page, asked of Proton only where the
+    /// store has no more and Proton has (a person's act, rule 4).
+    More { view: ViewId },
+    /// The rows selected in the mailbox `view`, by their keys, each time they change: the core answers with what the
+    /// selection's commands are ([`FromCore::Selected`]), and Go To acts on it. Asks nothing.
+    Select { view: ViewId, rows: Vec<String> },
 }
 
 /// From the core to an app.
@@ -84,6 +90,24 @@ pub enum FromCore {
     GoTo { ask: Ask, answer: GoToAnswer },
     /// The answer to [`ToCore::Contacts`] `ask`.
     Contacts { ask: Ask, answer: ContactsAnswer },
+    /// What the rows selected in the mailbox `view` can have done to them now (`cera_core::mail_window`).
+    Selected { view: ViewId, selection: Selection },
+    /// Rows selected in the mailbox `view` left it by the person's act: `key` is the row to select next (as Settings'
+    /// After Archiving or Deleting says), or, where `select` is false, the one to give the keyboard's focus to with
+    /// nothing selected (Back to the List).
+    Follow { view: ViewId, key: String, select: bool },
+}
+
+/// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
+/// way that applies: `mark-unread` where every row is read), which are left out of the menus (the other way of such a
+/// verb, while there is a selection), and the context menu of the rows, in the one order, its sections split by
+/// separators.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selection {
+    pub on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+    pub menu: Vec<crate::views::MenuItem>,
 }
 
 /// What an app asks of Go To (DESIGN.md, "What Go To is for, and its rules"). The rows, their words, their order and
@@ -295,6 +319,16 @@ pub struct Command {
     /// The place the rows are shown in, by its ID in the account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<u64>,
+    /// The rows it is for, by their keys in a mailbox ([`crate::views::MessageLine::key`]): each names its account, its
+    /// place and whether it is a conversation, so rows of several accounts go in one command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<String>,
+    /// The mailbox they are acted on in, so the row after them is selected once they leave it ([`FromCore::Follow`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewId>,
+    /// Where it goes: Move To's folder, by its sidebar key (`place:<account>:<id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// A change of one setting, by its name in the core's catalog (`cera_core::settings_rows::SettingId::key`, or one of

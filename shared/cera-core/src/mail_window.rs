@@ -126,8 +126,10 @@ pub enum Part {
     Zoom,
 }
 
-/// The way of a verb with an opposite that the menu offers for `rows` in `here`, by the core's command name.
-fn way_of(name: &str, rows: &[FeedRow], here: Option<Kind>) -> &'static str {
+/// The way of a verb with an opposite that the menu offers for `rows` in `here` (`mark-read`, `star`, `spam`), by the
+/// core's command name: `mark-unread` where every row is read, `unstar` where every row is starred, `not-spam` in
+/// Spam; empty for another command.
+pub fn way_of(name: &str, rows: &[FeedRow], here: Option<Kind>) -> &'static str {
     use crate::actions::Act;
     use triage::{Meaning, Verb, meaning};
     match name {
@@ -263,6 +265,20 @@ pub fn row_time(seconds: u64, now: &jiff::Zoned, clock: &dyn Fn(&jiff::Zoned) ->
         Day::ThisYear => at.strftime("%-d %b").to_string(),
         Day::Before => at.strftime("%-d %b %Y").to_string(),
     }
+}
+
+/// Whether a place's rows name who the mail went to, not who sent it (DESIGN.md, "The list").
+pub fn names_recipients(kind: Option<Kind>) -> bool {
+    matches!(kind, Some(Kind::Sent | Kind::Drafts | Kind::Scheduled | Kind::Outbox))
+}
+
+/// What a trackpad's swipe does on a row in `here` (docs/design/mac.md, 3.1, as Mail): to the right, Mark as Read or
+/// Unread as the row stands; to the left, Archive, or Move to Trash where it is in Archive already. Each by its title
+/// and the core's command. A swipe never deletes for good.
+pub fn swipes(row: &crate::mail::MessageRow, here: Option<Kind>) -> [(&'static str, &'static str); 2] {
+    let leading = if row.unread { ("Mark as Read", "mark-read") } else { ("Mark as Unread", "mark-unread") };
+    let trailing = if here == Some(Kind::Archive) { ("Move to Trash", "trash") } else { ("Archive", "archive") };
+    [leading, trailing]
 }
 
 /// What a row shows where the message gives nothing.
@@ -436,6 +452,15 @@ mod tests {
         assert_eq!(words.spoken, "Unread. Starred. From Anna Berg, Hello, 3 messages, with attachments, 09:05");
         let to = row_words(&row, &names, None, true, "09:05");
         assert_eq!((to.person.as_str(), to.first.as_str()), (NO_RECIPIENTS, ""));
+    }
+
+    #[test]
+    fn a_swipe_marks_one_way_and_archives_or_trashes_the_other() {
+        let unread = feed("a", true, false);
+        assert_eq!(swipes(&unread.row, Some(Kind::Inbox)), [("Mark as Read", "mark-read"), ("Archive", "archive")]);
+        let read = feed("a", false, false);
+        assert_eq!(swipes(&read.row, Some(Kind::Archive)), [("Mark as Unread", "mark-unread"), ("Move to Trash", "trash")]);
+        assert!(names_recipients(Some(Kind::Sent)) && !names_recipients(Some(Kind::Inbox)) && !names_recipients(None));
     }
 
     #[test]

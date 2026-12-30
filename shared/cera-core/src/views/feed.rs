@@ -120,6 +120,11 @@ impl Feed {
         }
     }
 
+    /// Every row now, in the list's order: what a list kept elsewhere (the Mac's, over the wire) diffs by key itself.
+    pub fn rows(&self) -> Vec<FeedRow> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).latest.clone()
+    }
+
     /// Asks for the next page, as a list does while it is not full or the person scrolls to its end. The view asks
     /// Proton only when it has more and no ask is on its way, so asking often costs nothing.
     pub fn more(&self) {

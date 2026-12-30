@@ -62,6 +62,10 @@ pub enum Event {
     Look { ask: Ask, look: Look },
     /// The core says something once to the window in use: the request guard stopped a kind of request.
     Said(String),
+    /// What the rows selected in the mailbox `view` can have done to them.
+    Selected { view: ViewId, selection: cera_wire::messages::Selection },
+    /// The row to select in the mailbox `view` now that the rows selected left it.
+    Follow { view: ViewId, key: String, select: bool },
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -175,6 +179,16 @@ impl Client {
         }
         self.shared.send(&ToCore::Open { view, what }).await?;
         Ok(Subscription { view, rows: receiver, shared: Arc::clone(&self.shared) })
+    }
+
+    /// The person scrolled to the end of what the mailbox `view` holds.
+    pub async fn more(&self, view: ViewId) -> Result<(), Lost> {
+        self.shared.send(&ToCore::More { view }).await
+    }
+
+    /// The rows selected in the mailbox `view` now, by their keys.
+    pub async fn select(&self, view: ViewId, rows: Vec<String>) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Select { view, rows }).await
     }
 
     /// Does `command`, and waits for the core's answer.
@@ -299,6 +313,11 @@ pub struct Subscription {
 }
 
 impl Subscription {
+    /// The view's number on the wire, by which its mailbox's selection and scrolling are said.
+    pub fn view(&self) -> ViewId {
+        self.view
+    }
+
     /// The rows now; none before the first snapshot.
     pub fn rows(&self) -> Option<Rows> {
         self.rows.borrow().clone()
@@ -394,6 +413,12 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::Said { words } => {
                 let _ = events.send(Event::Said(words));
+            }
+            FromCore::Selected { view, selection } => {
+                let _ = events.send(Event::Selected { view, selection });
+            }
+            FromCore::Follow { view, key, select } => {
+                let _ = events.send(Event::Follow { view, key, select });
             }
             FromCore::SignInPage { ask, page, code, spoken, shown } => {
                 if let Some(heard) = shared.state().sign_ins.get(&ask) {

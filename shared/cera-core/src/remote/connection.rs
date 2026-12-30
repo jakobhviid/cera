@@ -118,19 +118,66 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
         };
         match message {
             ToCore::Open { view, what } => {
-                let task = tokio::spawn(super::views::subscribe(Arc::clone(&inner), view, what, hello.app, out.clone()));
+                // A mailbox is kept here too, for the person's scrolling, selection and the row after a move.
+                let mailbox = match &what {
+                    cera_wire::views::View::Mailbox { place } => Some(inner.mailboxes.open(&inner, place)),
+                    _ => None,
+                };
+                let task = match &mailbox {
+                    Some(mailbox) => tokio::spawn(super::views::subscribe_mailbox(Arc::clone(&inner), view, Arc::clone(mailbox), out.clone())),
+                    None => tokio::spawn(super::views::subscribe(Arc::clone(&inner), view, what, hello.app, out.clone())),
+                };
                 if let Some(old) = open.views.insert(view, task.abort_handle()) {
                     old.abort();
                 }
+                open.selections.remove(&view);
+                match mailbox {
+                    Some(mailbox) => open.mailboxes.insert(view, mailbox),
+                    None => open.mailboxes.remove(&view),
+                };
             }
             ToCore::Close { view } => {
                 if let Some(task) = open.views.remove(&view) {
                     task.abort();
                 }
+                open.mailboxes.remove(&view);
+                open.selections.remove(&view);
+            }
+            ToCore::More { view } => {
+                if let Some(mailbox) = open.mailboxes.get(&view) {
+                    mailbox.more();
+                }
+            }
+            ToCore::Select { view, rows } => {
+                let Some(mailbox) = open.mailboxes.get(&view) else { continue };
+                let state = Arc::clone(&mailbox.current.borrow());
+                let can_undo = inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).has();
+                let selection = super::mailbox::selection(&state, &rows, can_undo);
+                open.selections.insert(view, rows);
+                if let Ok(frame) = Frame::of(&FromCore::Selected { view, selection }) {
+                    let _ = out.send(frame).await;
+                }
             }
             ToCore::Command { ask, command } => {
                 // The command's name alone: what it is for is the person's.
                 tracing::debug!(name = command.name, "an app's command");
+                // Selected rows leaving the list by this act: the row after them is selected first, as GNOME's list
+                // does before the move is made.
+                if let Some(view) = command.view
+                    && super::mailbox::MOVES.contains(&command.name.as_str())
+                    && let (Some(mailbox), Some(selected)) = (open.mailboxes.get(&view), open.selections.get(&view))
+                    && command.rows.iter().any(|key| selected.contains(key))
+                {
+                    let state = Arc::clone(&mailbox.current.borrow());
+                    let after = inner.serving.data.as_deref().map_or_else(crate::preferences::Preferences::default, |data| {
+                        crate::preferences::Preferences::load(&data.join(crate::preferences::FILE))
+                    });
+                    if let Some((key, select)) = super::mailbox::follows(&state, &command.rows, after.after_move)
+                        && let Ok(frame) = Frame::of(&FromCore::Follow { view, key, select })
+                    {
+                        let _ = out.send(frame).await;
+                    }
+                }
                 // Its own task, so a command on its way when the app goes is done, its answer going nowhere, and
                 // never done again (rule 7).
                 tokio::spawn(command_run(Arc::clone(&inner), ask, command, out.clone()));
@@ -172,6 +219,9 @@ struct Open {
     connection: u64,
     writer: tokio::task::AbortHandle,
     views: HashMap<u64, tokio::task::AbortHandle>,
+    /// Its mailboxes open, by view, and the rows selected in each.
+    mailboxes: HashMap<u64, Arc<super::mailbox::Mailbox>>,
+    selections: HashMap<u64, Vec<String>>,
     /// Its Go To.
     go_to: Option<tokio::task::AbortHandle>,
 }
@@ -179,7 +229,7 @@ struct Open {
 impl Open {
     fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
         inner.connected.send_modify(|connected| *connected += 1);
-        Self { inner, connection, writer, views: HashMap::new(), go_to: None }
+        Self { inner, connection, writer, views: HashMap::new(), mailboxes: HashMap::new(), selections: HashMap::new(), go_to: None }
     }
 }
 
@@ -201,15 +251,17 @@ async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::
     if let Ok(frame) = Frame::of(&FromCore::Answer { ask, outcome: ran.outcome }) {
         let _ = out.send(frame).await;
     }
-    let Some((account, pending)) = ran.pending else { return };
-    // As long as a GNOME window listens (`triage::WAIT`): one not answered by then is still in the SDK's queue.
-    match pending.done(crate::triage::WAIT).await {
-        Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
-        Err(error) => {
-            account.note(&error);
-            let words = crate::triage::refused_words(&error.to_string());
-            if let Ok(frame) = Frame::of(&FromCore::Failed { ask, words }) {
-                let _ = out.send(frame).await;
+    for (account, pending) in ran.pending {
+        // As long as a GNOME window listens (`triage::WAIT`): one not answered by then is still in the SDK's queue.
+        match pending.done(crate::triage::WAIT).await {
+            Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
+            Err(error) => {
+                account.note(&error);
+                let words = crate::triage::refused_words(&error.to_string());
+                if let Ok(frame) = Frame::of(&FromCore::Failed { ask, words }) {
+                    let _ = out.send(frame).await;
+                }
+                return;
             }
         }
     }
