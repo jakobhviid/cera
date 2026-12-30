@@ -109,6 +109,11 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   that is more than one place.
 - **The fake Protons share one user id** (`TEST_USER_ID`), so no core test can show Save Contacts In's chosen
   account winning over the account met (unit tests cover the order): give each fake its own id.
+- **GNOME does not pace the event loop by its windows** (found with 10A): `Core::follow_windows` exists and
+  `calendar::windows_changed` could call it; GNOME's loop stays at 30 s while behind or closed, where the design says
+  60 s. Small; with EV2c or the next Linux batch.
+- **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
+  `mac/build-rust.sh test` and passes alone (3 of 3).
 - **Stepping quickly through many periods** asked one account's events 64 times in a minute (Alt+Right held into
   2028). A person's own use, but more than a glance needs: the views' fetch to wait for the period to settle (a short
   debounce) or coalesce, with a budget test (EV2c, with opening on today and going to a date).
@@ -1481,30 +1486,30 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *9A* (from 9D): Settings' rows and Settings… join Go To once `SERVED` holds "preferences" (Go To's `settings` act
   opening Settings at the row's id; it calls `showSettingsWindow:` until then); Forget What Go To Has Learned on
   Privacy, asking first, then sending `forget-go-to`.
-- *10A* (from 9D): Go To's commands on the selection, message mode (⇧⌘K), and Move to… and Label As… on Go To's card
+- *10A, left* (from 9D): Go To's commands on the selection (the session knowing the connection's selection;
+  `mac_menus` leaves them out until then), message mode (⇧⌘K), and Move to… and Label As… on Go To's card
   (`cera_core::commands`, `pickers`; the levels and `pickers.json` are ready); New Message, Search Mail… and a
-  message's actions joining Go To through `mac_menus::go_to_serves`; Mail's window showing the place from
-  `ClientModel.place` for `show-place`.
+  message's actions joining Go To through `mac_menus::go_to_serves`.
+- *10A, left:* the search field with Go To's list under it (search over the wire, `search-messages` served); the
+  Move to…, Label As… and Snooze… pickers (dimmed now); Mark All as Read and Empty; the chips drawn as chips; account
+  sections as text headings; the merged places' disclosure only on hover and focus; Mail's `Looking.classify` for the
+  viewer windows (with 10B). With 10B, as a package of its own or beside it.
 - *10A, 10C, 10D* (from 9C): each shows the message, reply or event its app is routed to (`Route::Message`,
   `Route::Reply`, `Route::Event`, carried in the app's `place`).
 - *10B* (from 9C): the Mail window tells the core which conversation is in front, so new mail in it does not notify.
 - *10B* (from 9D): Show Mail, New Message, Show Contact, Edit Contact and Add to Contacts in a person's Go To level.
 - *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
   show and hide rows, and the grid's selection for Go To.
-- *10A to 10E* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
+- *10B to 10E* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
   message, an event, tomorrow, invitations, new message, event or contact, sign-in, settings).
-- *10A, 10D, 10E* (from 8B): each window's package adds its commands to `cera_core::mac_menus::SERVED` (empty now,
-  so every core command is dimmed); menu items titled only for what is selected (Accept, Maybe and Decline; Show All
-  Calendars; New Booking Page) are left out until their window comes. *10A:* the Message menu's pairs on one key
-  (Mark as Read and Unread ⇧⌘U, Star and Unstar ⇧⌘L, Move to Spam and Not Spam ⇧⌘J) both show while dimmed; the Mail
-  window shows the one that applies. *10A to 10C:* the signed-out row in the sidebar with the key, and the notices as
-  list rows and at the sidebar's foot (a notice line sits over the accounts window until then).
-- *10A, 10D* (from 8C): each window says what it shows through `Looking.shows` (only the accounts the agent
-  sees) and classifies itself through `Looking.classify`; until then `get_state`'s `shows` is `{}`.
-- *10A:* which commands are on and the triage menu (`mail_window.rs`); search scope, opening a list or a selection,
-  reply rules, New Message's account, the signed-out words; row dates, page size, loading and empty notes, the
-  selection kept as rows move; the sidebar's entries, keys, menus and counts; Mark All as Read and Empty; the pickers'
-  destinations and a drop's meaning; Snooze's choices and the sender dialogs' words; rows' fallbacks and chips.
+- *10D, 10E* (from 8B): each window's package adds its commands to `cera_core::mac_menus::SERVED` (Mail's triage is
+  there); menu items titled only for what is selected (Accept, Maybe and Decline; Show All Calendars; New Booking
+  Page) are left out until their window comes. *10B, 10C:* the notices as list rows.
+- *10D* (from 8C): the Calendar window says what it shows through `Looking.shows` (only the accounts the agent
+  sees) and classifies itself through `Looking.classify` (Mail's and Contacts' do).
+- *10A, left:* search scope, opening a list or a selection, reply rules, New Message's account; the sidebar's row
+  menus and keys; Mark All as Read and Empty; the pickers' destinations and a drop's meaning; Snooze's choices and the
+  sender dialogs' words.
 - *10B:* mark-read batching (100 ms), four bodies at once, the notices and "N more unread", the head's words, editing
   a scheduled message, the tools per message, expiring mail never dragged out, the 1 MiB and 200 KiB limits, the
   attachment and link words.
@@ -1557,12 +1562,12 @@ first plan had one.
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 10A | **Mail: the sidebar, the list and triage** | The Mail rows of docs/parity.md for the sidebar, the list, triage, search and the viewer windows (mac.md 3.1) | `mac/Mail/Viewer/` (sidebar, list, the Mailbox menu, swipes and hover, the search field with Go To's list under it); first of all the list's own check: 5,000 rows taking changes in SwiftUI's `List`, else `NSTableView` (mac-process-model.md, 3) | none | yes | Opus, brief quotes Go To's rules for the search field |
+| 10A | **Mail: the sidebar, the list and triage** (merged 2026-12-30: `cera_core::mail_window`, wire protocol 11 with `View::Mailbox`, `Select`, `Follow`, `More` and `Windows`; the list an `NSTableView`, measured against SwiftUI's `List` on 5,000 rows; the core process's event loop paced by the apps' windows) | The Mail rows of docs/parity.md for the sidebar, the list, triage, search and the viewer windows (mac.md 3.1) | `mac/Mail/Viewer/` (sidebar, list, the Mailbox menu, swipes and hover, the search field with Go To's list under it); first of all the list's own check: 5,000 rows taking changes in SwiftUI's `List`, else `NSTableView` (mac-process-model.md, 3) | none | yes | Opus, brief quotes Go To's rules for the search field |
 | 10B | **Mail: the conversation** | The reading rows (mac.md 3.1): the conversation, the body, the lock and shield, attachments and Quick Look, the person inspector, a conversation in its own window | `mac/Mail/Conversation/` (`WKWebView` and its scheme served through the wire, the rule list, the Message menu, the toolbar's order) | none | yes | Opus |
 | 10C | **The composer** | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
 | 10D | **Calendar: seeing** | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
 | 10E | **Calendar: making, changing and invitations** | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
-| 10F | **The Contacts app** | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
+| 10F | **The Contacts app** (merged 2026-12-30: the window, the form, delete, groups and Undo, the core's words, wire protocols 9 and 10; the rest in 10F2) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
 | 10G | **Between the apps** | One person popover; an invitation is a calendar card; Mail and events both ways; Insert Free Times; Drag and drop's rows (docs/design/drag-and-drop.md) | `mac/Shared/Person/`, `mac/Shared/Drag/` (the pasteboard type with the key), a line in each app | none | yes | Opus |
 
 10G comes last in the wave, once the windows have the views it links. The Mac's window switcher in each sidebar
