@@ -274,8 +274,7 @@ struct ReplyForm {
     end_weekday: adw::ComboRow,
     end_monthday: adw::ComboRow,
     end_time: TimeRow,
-    zone: adw::ComboRow,
-    zones: Vec<String>,
+    zone: crate::zones::ZoneRow,
     message: gtk::TextView,
     /// The message as Proton has it, when it holds more than lines (sent as it is unless the text is changed).
     rich: Option<String>,
@@ -326,7 +325,7 @@ impl ReplyForm {
 
     /// The auto-reply the form says, on, from `kept`.
     fn reply(&self, kept: &AutoReply) -> AutoReply {
-        let zone = self.zones.get(self.zone.selected() as usize).cloned().unwrap_or_else(|| kept.zone.clone());
+        let zone = if self.zone.zone().is_empty() { kept.zone.clone() } else { self.zone.zone() };
         let zoned = AutoReply { zone, ..kept.clone() };
         let mut reply = zoned.with_schedule(&self.schedule());
         let text = text_of(&self.message);
@@ -450,15 +449,7 @@ fn auto_reply_form(rules: &Rules, header: &adw::HeaderBar, kept: AutoReply, paid
         })
         .collect();
     days.add_suffix(&toggles_box);
-    let zones = cera_calendar::zones::offered();
-    let zone_at = zones.iter().position(|zone| *zone == start.zone).unwrap_or(0);
-    let zone = adw::ComboRow::builder()
-        .title("Time Zone")
-        .model(&gtk::StringList::new(&zones.iter().map(String::as_str).collect::<Vec<_>>()))
-        .selected(zone_at as u32)
-        .enable_search(true)
-        .build();
-    zone.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
+    let zone = crate::zones::ZoneRow::new("Time Zone", Some(&start.zone).filter(|zone| !zone.is_empty()).map(String::as_str));
     let rich = plain_text(&start.message).is_none().then(|| start.message.clone());
     let shown_message = plain_text(&start.message).unwrap_or_else(|| html_as_text(&start.message));
     let (scroller, message) = text_area(&shown_message, "Message (auto-reply)", false);
@@ -475,7 +466,6 @@ fn auto_reply_form(rules: &Rules, header: &adw::HeaderBar, kept: AutoReply, paid
         end_monthday: day_row("End Day of Month", true, month_end),
         end_time: TimeRow::new("End Time", time_end),
         zone,
-        zones,
         message,
         rich,
     });
@@ -489,7 +479,7 @@ fn auto_reply_form(rules: &Rules, header: &adw::HeaderBar, kept: AutoReply, paid
     when.add(&form.end_weekday);
     when.add(&form.end_monthday);
     when.add(&form.end_time.row);
-    when.add(&form.zone);
+    when.add(&*form.zone);
     form.show();
     let shown = Rc::clone(&form);
     form.duration.connect_selected_notify(move |_| shown.show());

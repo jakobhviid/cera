@@ -36,6 +36,8 @@ pub enum RowKind {
     /// A search token in the search field's suggestions ("From: Anna Berg", "With Attachments"): Enter adds it to the
     /// field (`cera_core::finding`).
     Filter,
+    /// A time zone in the zone picker (`crate::zone_picker`): Enter chooses it.
+    Zone,
 }
 
 impl RowKind {
@@ -54,6 +56,7 @@ impl RowKind {
             RowKind::Search => "Search",
             RowKind::New => "New",
             RowKind::Filter => "Filter",
+            RowKind::Zone => "Time Zone",
         }
     }
 }

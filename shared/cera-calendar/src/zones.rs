@@ -637,16 +637,68 @@ fn unsupported_link(name: &str) -> &str {
     }
 }
 
-/// The zones a person is offered to choose from: those Proton keeps, by name, sorted.
+/// The zones a person is offered to choose from: those Proton keeps, by name, sorted, and UTC (which Proton keeps
+/// under that name alone).
 pub fn offered() -> Vec<String> {
     let mut names: Vec<String> = jiff::tz::db()
         .available()
         .map(|name| name.as_str().to_owned())
         .filter(|name| name.contains('/') && !name.starts_with("Etc/") && proton_zone(name) == name)
         .collect();
+    names.push("UTC".to_owned());
     names.sort();
     names.dedup();
     names
+}
+
+/// The name of the city or place a zone is named for, as a person says it: "America/Argentina/Buenos_Aires" is
+/// "Buenos Aires", "UTC" is "UTC".
+pub fn city_of(zone: &str) -> String {
+    zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
+}
+
+/// The region a zone's name starts with ("America", "Europe"), for a zone no country is known for.
+pub fn region_of(zone: &str) -> Option<&str> {
+    zone.split_once('/').map(|(region, _)| region)
+}
+
+/// The tz database's own table of the country each zone is in (`zone.tab`, public domain), and the countries' names
+/// (`iso3166.tab`), kept in the build so the same words are found on every platform whatever tz data it has.
+static ZONE_COUNTRIES: &str = include_str!("../data/zone-countries.tab");
+static COUNTRIES: &str = include_str!("../data/countries.tab");
+
+fn tab(text: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    text.lines().filter(|line| !line.starts_with('#')).filter_map(|line| line.split_once('\t'))
+}
+
+/// The country a zone is in, where the tz database has one for it: "Denmark" for "Europe/Copenhagen". A zone in
+/// several countries' tables (none are) would give the first.
+pub fn country_of(zone: &str) -> Option<&'static str> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static BY_ZONE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    let by_zone = BY_ZONE.get_or_init(|| {
+        let names: HashMap<&str, &str> = tab(COUNTRIES).collect();
+        tab(ZONE_COUNTRIES).filter_map(|(code, zone)| Some((zone, *names.get(code)?))).collect()
+    });
+    by_zone.get(zone).copied()
+}
+
+/// Other words people use for a country, matched with its name: what the tz database's names do not say.
+pub fn country_aliases(country: &str) -> &'static [&'static str] {
+    match country {
+        "United States" => &["USA", "US", "America"],
+        "Britain (UK)" => &["UK", "United Kingdom", "England", "Scotland", "Wales", "Great Britain"],
+        "Czech Republic" => &["Czechia"],
+        "Korea (South)" => &["South Korea", "Korea"],
+        "Korea (North)" => &["North Korea", "Korea"],
+        "Russia" => &["Russian Federation"],
+        "United Arab Emirates" => &["UAE", "Emirates"],
+        "Netherlands" => &["Holland"],
+        "Myanmar (Burma)" => &["Burma", "Myanmar"],
+        "Turkey" => &["Turkiye"],
+        _ => &[],
+    }
 }
 
 /// The zone the web calendar reads a Windows or Outlook name as (`MANUAL_TIMEZONE_LINKS`), by the name lowercased

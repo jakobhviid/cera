@@ -74,6 +74,7 @@ mod tooltips;
 mod tray;
 mod triage;
 mod window_state;
+mod zones;
 
 use gtk::glib;
 

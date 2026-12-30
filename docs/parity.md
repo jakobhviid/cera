@@ -30,13 +30,13 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 185 | 25 |
+| Built | 186 | 25 |
 | Partly | 41 | 26 |
-| Designed | 18 | 164 |
+| Designed | 18 | 165 |
 | Not built | 4 | 27 |
 | N/A | 9 | 15 |
 
-Of the 257 rows, 179 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 57 of them differ **on purpose** too), 1 **not planned**, 46 more **on purpose**, 22 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
+Of the 258 rows, 180 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 57 of them differ **on purpose** too), 1 **not planned**, 46 more **on purpose**, 22 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 9 are the same on both. No gaps.
 
 ## Accounts and the app
 
@@ -247,6 +247,7 @@ Of the 257 rows, 179 are **not yet** (built on GNOME and the Mac's in M3, or lat
 | Full event form | Partly | Designed | on purpose: GNOME Calendar's editor dialog on GNOME; Calendar.app's inspector (⌥⌘I) on the Mac. Not yet: built on GNOME (title, place, All Day, times, the time zone, Repeat in the web calendar's named choices for the start (Every Weekday, Every Week on Wednesday, Every Month on the Second Wednesday…, following the start as it moves), calendar, notifications said in words with Use the Calendar's, the end's length shown, attendees as tokens completed from contacts with each one's answer and Make Optional or Make Required, a Proton Meet link, notes, Delete Event, Repeat's Custom… with the web calendar's choices and the start's day locked on, Email Attendees… at the foot of the invitees; Cancel on a new event's form returns to the new event's card as it was, and the focus returns to the event); the Mac (M3) |
 | Get Info for a calendar or event | Built | Designed | on purpose: Calendar Settings… on GNOME (a calendar's name, colour, description, length and notifications for new events, each the member's own, so each kind offers what Proton's web calendar does: all for one's own, all but the length for one shared with the person or a subscription, the colour and notifications for a holiday calendar; maintainer, 2026-12-29); Calendar.app's Get Info (⌘I) on the Mac. Not yet: the Mac (M3); an event's Get Info is its popover on GNOME |
 | Per-event time zones | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME the form's Time Zone, among the zones Proton keeps, and a zone per end (Start Time Zone and End Time Zone, or Set End Time Zone…), each end typed as its zone's clock shows it |
+| The time zone picker: a city, country, offset or abbreviation found by any word; the time there, the offset and the country on each row; this computer's zone, then the latest chosen, then west to east; UTC shown as UTC | Built (unchecked) | Designed | not yet: the Mac (M3). On GNOME Go To's list over a row that holds a zone (the event form's zones, the secondary time zone, the auto-reply's), on `cera_core::zone_picker` (the rows and their words, which the Mac's picker takes as they are); checked on the VM 2026-12-30; asks Proton nothing |
 | Repeating events: this, all future, all | Built | Designed | not yet: the Mac (M3). On GNOME each change and delete asks as the web calendar offers (no All Future Events from the first event), the narrowest choice first and the default, All Events red in a delete, Undo joins a series split by All Future Events back, and Repeat's Custom… gives the web calendar's rules; checked on the GNOME VM (2026-12-28) |
 | Invitees told before an update or delete is mailed | Partly | Designed | not yet: built on GNOME, asking what the change mails ("Send Invitation to Jane Doe?" over the event, its time and who gets it, "Send Update to 3 Invitees?", "Send Cancellation to 1 Invitee?", "Send Mail to 4 Invitees?", nothing for a change that mails no one), "Delete and Notify", a repeating one with invitees both in one alert, Undo asking again; the Mac (M3) |
 | Undo of a change to an event, by key and toast | Partly | Designed | not yet: built on GNOME (Ctrl+Z and the toast's Undo: an event made, changed, moved, copied, deleted, an occurrence deleted alone, a change to an event and those after it or their deletion, joined back into the series; not a series deleted whole); the Mac (M3) |

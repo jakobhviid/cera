@@ -360,6 +360,12 @@ impl GoTo {
         self.showing.borrow().is_some()
     }
 
+    /// The field of what is shown, for a test to type in and press Return.
+    #[cfg(test)]
+    pub fn entry(&self) -> Option<gtk::SearchEntry> {
+        self.showing.borrow().as_ref().map(|showing| showing.entry.clone())
+    }
+
     /// Closes what is shown, if anything.
     pub fn close(&self) {
         let shell = self.showing.borrow().as_ref().map(|showing| showing.shell.clone());

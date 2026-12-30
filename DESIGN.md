@@ -1786,6 +1786,30 @@ dragging mail in.
   Repeat with Custom…; Calendar (moving between accounts is not offered, as Proton cannot; a copy is, for events without invitees); Reminders (notification or
   email, "10 minutes before"); Invitees (each with avatar, answer, Proton or outside, remove; Email Attendees… at the
   foot); Notes.
+- **Time zones: one picker wherever a zone is chosen** (built on GNOME 2026-12-30; the second events review's D5, D6
+  and R8): the event's form (Time Zone, Start Time Zone, End Time Zone), the secondary time zone in Preferences and the
+  auto-reply's Time Zone are a row whose value is the zone ("New York · UTC-05:00"; "UTC" for UTC) with a "›"; Enter or a
+  click opens the picker, Go To's list in its dialog over the row, under Go To's rules ("What Go To is for, and its
+  rules": Enter is the only key that acts on a row, no checkbox, Apply or modifier; its test is met because a row is
+  the zone it chooses, the dialog's title names what is being chosen and Escape closes with nothing changed). A row
+  is the city as its title ("New York", "Buenos Aires"), kind Time Zone dim at the end, and a second line: **the time
+  there now, its offset from UTC, and its country** ("07:00 · UTC-05:00 · United States"; the time with its weekday
+  where the date there is not today's here, "Sat 01:00"; the clock the desktop's, 12 or 24 hours; a zone with no
+  country in the tz database says its region). **Typing finds any word:** of the city ("york", "buenos"), of the zone's
+  name ("indiana", "europe/cop"), of the country ("denmark", "united states", "usa", "south korea"), the offset as
+  people type it ("utc+2", "+2", "gmt-5", "+5:30") and the abbreviation worn in winter or summer ("cet", "cest",
+  "pst"); case, accents and "_" do not matter, and the city typed whole comes first, the rest a tier below, as
+  everywhere on the engine (`cera_core::zone_picker`; the countries are the tz database's own `zone.tab` and
+  `iso3166.tab`, kept in the build so both platforms find the same words, with a few of the words people use). **Before
+  anything is typed:** this computer's zone first (the thing in view), then the zones chosen most lately (what the
+  picker learned, in `pickers.json`, forgotten with the rest in Privacy), then every other from west to east by its
+  offset, so a time difference is read off the list. The field's current zone says "Current" and this computer's "This
+  computer" at the row's end. **UTC is offered and shown as UTC**, and a zone Proton keeps under another name
+  (`Etc/UTC`, `Europe/Kyiv`) is shown as the name it keeps, never as the first zone of the list. Only the zones Proton
+  keeps are offered (`cera_calendar::zones::offered`); the zone data is local, so the picker asks Proton for nothing.
+  The picker is a function of a row that holds a zone (`crate::zones::ZoneRow`) and gives the zone chosen to whatever
+  asked, so a side pane that replaces the form takes it as it is. On the Mac the picker is Go To's list on the same
+  rows (M3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
 - **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each).
 - **Invitees told first:** a change that mails them asks "Send Update to 3 Invitees?" with Send and Cancel; deleting
   says "Delete and Notify". There is no Don't Send: Cera's changes mail what changed (ARCHITECTURE.md, "Invitations").
@@ -1848,7 +1872,7 @@ dragging mail in.
   The view behind waits while a card or the form is open, so the card stays on its event.
   The form (Edit…, Ctrl+E) is an `AdwDialog`: Title and Place; All Day, Starts and Ends; Time Zone (shown where the
   event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
-  there; only the zones Proton keeps), and a zone per end: Start Time Zone and End Time Zone where the event ends in
+  there; only the zones Proton keeps, chosen in **the time zone picker** ("Time zones", below)), and a zone per end: Start Time Zone and End Time Zone where the event ends in
   another zone than it starts in (a flight), else Set End Time Zone… under the Time Zone shown, the end then typed
   as the clock there shows it and the start's zone moving the end with it only while both are in one; Repeat
   in the web calendar's own named choices for the event's start (`FrequencyInput.tsx`): Does Not Repeat, Every Day,
@@ -3086,7 +3110,7 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   weekstart`), Days per Week (Cera's own: 7, or 5 for Monday to Friday whatever day weeks start on), Day Starts and Day
   Ends (Cera's own, whole hours: the grid opens scrolled to the start and tints the hours outside; one moved past the
   other takes it along), Show Week Numbers (Proton's) and Show Declined Events (Cera's own); in Time Zone, Show a
-  Secondary Time Zone and Secondary Time Zone (Proton's; the zone the computer is in is taken the first time the ruler
+  Secondary Time Zone and Secondary Time Zone (Proton's, chosen in the time zone picker; the zone the computer is in is taken the first time the ruler
   is turned on, as the web calendar's toggle does); in Calendars, Default Calendar (Proton's: among the calendars the
   person may write to) and Show and Hide Calendars on Every Device (Cera's own, off); in Invitations, Add Invitations
   Automatically (Proton's `AutoImportInvite`: Proton adds an invitation to the calendar marked pending) and Add Proton
@@ -3183,8 +3207,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
     this feature."). On a paid plan the switch shows the form: **Duration** (Fixed duration, Repeat daily, Repeat
     weekly, Repeat monthly, Permanent, with the web app's line for each under it), then what the kind has: Start Date
     and End Date (a calendar drops from each), Days of the Week (seven toggles, Monday first), Start and End Weekday,
-    Start and End Day of Month, Start Time and End Time (hours and minutes), **Time Zone** (Proton's zones, searched
-    by typing); and **Message**, plain lines (a message written with formatting on Proton's page is kept as it is
+    Start and End Day of Month, Start Time and End Time (hours and minutes), **Time Zone** (Proton's zones, in the time zone
+    picker, "Time zones" in the Calendar window); and **Message**, plain lines (a message written with formatting on Proton's page is kept as it is
     unless its text is changed here). A new one starts as the web app's does: fixed, from now to a week and two hours
     on, "I'm out of the office with limited access to my email." Save (in the header) sends it, "Auto-reply updated";
     an end before its start, or Daily with no day, is refused unsent. Turning the switch off saves at once ("Auto-reply

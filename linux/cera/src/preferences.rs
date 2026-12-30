@@ -847,7 +847,7 @@ fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
     if !accounts.is_empty() {
         let time = adw::PreferencesGroup::builder().title(TIME_ZONE).build();
         add_proton(&time, host, accounts, SettingId::SecondaryZoneShown, Value::Switch(|now| now.secondary_zone_shown.unwrap_or(false), ProtonSetting::SecondaryZoneShown));
-        add_proton(&time, host, accounts, SettingId::SecondaryZone, Value::Choice(secondary_zones, ProtonSetting::SecondaryZone));
+        add_proton(&time, host, accounts, SettingId::SecondaryZone, Value::Zone(|now| now.secondary_zone.clone(), ProtonSetting::SecondaryZone));
         page.add(&time);
     }
     let calendars = adw::PreferencesGroup::builder().title(CALENDARS).build();
@@ -1114,14 +1114,6 @@ fn week_start_of(key: String) -> ProtonSetting {
     })
 }
 
-/// The secondary time zone's choices: the zones Proton keeps, and the account's own where it is another.
-fn secondary_zones(now: &ProtonSettings, _: &[(String, String)]) -> Choices {
-    let options = cera_calendar::zones::offered().into_iter().map(|zone| (zone.clone(), zone)).collect();
-    // Before one is chosen, the zone this computer is in is what turning the ruler on takes.
-    let system = jiff::tz::TimeZone::system().iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned());
-    Choices::of(options, now.secondary_zone.as_deref().or(system.as_deref()))
-}
-
 /// Default Calendar's choices: the calendars the person may write to; where the account has chosen none, the one new
 /// events go to now.
 fn default_calendars(now: &ProtonSettings, calendars: &[(String, String)]) -> Choices {
@@ -1178,6 +1170,9 @@ enum Value {
     /// One of several things named, which the account offers (its calendars, the zones): the choices now, and how a
     /// choice makes the change, by the key it was offered under.
     Choice(fn(&ProtonSettings, &[(String, String)]) -> Choices, fn(String) -> ProtonSetting),
+    /// A time zone, chosen in the zone picker (`crate::zones`): the zone held now (this computer's before one is
+    /// chosen, as Proton's apps take it), and how a choice makes the change.
+    Zone(fn(&ProtonSettings) -> Option<String>, fn(String) -> ProtonSetting),
 }
 
 /// What a choice offers: each choice's key and words, and which holds now.
@@ -1213,6 +1208,7 @@ impl Value {
                 let choices = choices(&settings, &held.calendars);
                 choices.words.get(choices.current).cloned().unwrap_or_default()
             }
+            Value::Zone(get, _) => cera_core::zone_picker::label(&get(&settings).or_else(crate::zones::system_zone).unwrap_or_else(|| "UTC".to_owned()), jiff::Timestamp::now()),
         }
     }
 }
@@ -1341,6 +1337,19 @@ fn account_row(host: &Host, accounts: &Accounts, at: usize, value: Value, change
                 });
             });
             row.upcast()
+        }
+        Value::Zone(get, make) => {
+            let row = crate::zones::ZoneRow::new("", get(&held.now()).as_deref());
+            let (host, accounts, shown) = (host.clone(), Rc::clone(accounts), row.downgrade());
+            row.connect_chosen(move |zone| {
+                let shown = shown.clone();
+                write(&host, &accounts, at, make(zone.to_owned()), Rc::clone(&changed), move |now| {
+                    if let Some(row) = shown.upgrade() {
+                        row.set_zone(&get(now).or_else(crate::zones::system_zone).unwrap_or_else(|| "UTC".to_owned()));
+                    }
+                });
+            });
+            (*row).clone().upcast()
         }
         Value::Pair(get, make, words) => {
             let model = gtk::StringList::new(&words);

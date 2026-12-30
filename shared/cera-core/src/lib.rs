@@ -79,6 +79,7 @@ pub mod refresh;
 pub mod remote;
 pub mod running;
 pub mod sender_actions;
+pub mod zone_picker;
 pub mod picture_contrast;
 pub mod senders;
 pub mod save_pace;

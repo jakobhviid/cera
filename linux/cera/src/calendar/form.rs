@@ -636,44 +636,28 @@ fn build(
     when.add(&ends);
     // The time zone, where the event's differs from this computer's or the person asks for it; the end's own where
     // it ends in another (a flight), or the person asks.
-    let names = cera_calendar::zones::offered();
-    let zone_names = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
     let zone_row_for = |title: &str, zone: &TimeZone| {
-        let row = adw::ComboRow::builder().title(title).model(&zone_names).enable_search(true).build();
-        row.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
-        let current = zone.iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned()).unwrap_or_default();
-        if let Some(at) = names.iter().position(|name| *name == current) {
-            row.set_selected(at as u32);
-        }
-        row
+        let current = zone.iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned());
+        crate::zones::ZoneRow::new(title, current.as_deref())
     };
     let zone_row = zone_row_for(if ends_apart { "Start Time Zone" } else { "Time Zone" }, &editor.zone());
     let end_zone_row = zone_row_for("End Time Zone", &editor.end_zone());
-    let quiet_zones = Rc::new(Cell::new(false));
     {
-        let (editor, names, end_row, quiet) = (editor.clone(), names.clone(), end_zone_row.clone(), Rc::clone(&quiet_zones));
-        zone_row.connect_selected_notify(move |row| {
-            if quiet.get() {
-                return;
-            }
-            if let Some(zone) = names.get(row.selected() as usize).and_then(|name| TimeZone::get(name).ok()) {
+        let (editor, end_row) = (editor.clone(), end_zone_row.clone());
+        zone_row.connect_chosen(move |name| {
+            if let Ok(zone) = TimeZone::get(name) {
                 editor.set_zone(&zone);
                 // An end shown with the start follows it.
-                quiet.set(true);
-                if let Some(at) = editor.end_zone().iana_name().and_then(|name| names.iter().position(|offered| offered == cera_calendar::zones::proton_zone(name))) {
-                    end_row.set_selected(at as u32);
+                if let Some(end) = editor.end_zone().iana_name() {
+                    end_row.set_zone(end);
                 }
-                quiet.set(false);
             }
         });
     }
     {
-        let (editor, names, quiet) = (editor.clone(), names.clone(), Rc::clone(&quiet_zones));
-        end_zone_row.connect_selected_notify(move |row| {
-            if quiet.get() {
-                return;
-            }
-            if let Some(zone) = names.get(row.selected() as usize).and_then(|name| TimeZone::get(name).ok()) {
+        let editor = editor.clone();
+        end_zone_row.connect_chosen(move |name| {
+            if let Ok(zone) = TimeZone::get(name) {
                 editor.set_end_zone(&zone);
             }
         });
@@ -710,7 +694,7 @@ fn build(
             let timed = !switch.is_active();
             let (zoned, end_zoned) = (zone_row.is_visible() || ask_end.is_visible(), end_row.is_visible());
             if !timed {
-                for row in [zone_row.upcast_ref::<gtk::Widget>(), end_row.upcast_ref(), ask.upcast_ref(), ask_end.upcast_ref()] {
+                for row in [zone_row.upcast_ref::<gtk::Widget>(), end_row.upcast_ref::<gtk::Widget>(), ask.upcast_ref(), ask_end.upcast_ref()] {
                     row.set_visible(false);
                 }
             } else if !zoned && !end_zoned {
@@ -718,8 +702,8 @@ fn build(
             }
         });
     }
-    when.add(&zone_row);
-    when.add(&end_zone_row);
+    when.add(&*zone_row);
+    when.add(&*end_zone_row);
     when.add(&ask_zone);
     when.add(&ask_end_zone);
     page.add(&when);
