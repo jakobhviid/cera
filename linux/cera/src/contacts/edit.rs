@@ -16,8 +16,6 @@ use cera_core::actions::Waited;
 use cera_core::contacts::undo::{self as undoing, KEPT, PROTON_WAITS, UNDO_LIFE, WAITING_OFFLINE, WAITING_SLOW};
 pub use cera_core::contacts::undo::{Kept, Undo, retry_helps, why};
 use cera_core::contacts::{ContactFields, UndoStanding};
-use cera_core::mail::MailError;
-use cera_core::problem::Problem;
 use gtk::{gio, glib};
 
 use super::{ContactsWindow, Pending, form};
@@ -772,6 +770,8 @@ fn signature_words(name: &str, address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cera_core::mail::MailError;
+    use cera_core::problem::Problem;
 
     fn kept(user: &str, id: u64, at: Instant) -> Kept {
         Kept { undo: Undo::Made { user_id: user.to_owned(), id, fields: Box::default() }, at }

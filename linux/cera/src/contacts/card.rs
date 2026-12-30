@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::contacts::page::{Line, LineKind};
-use cera_core::contacts::{AddressEncryption, ContactCard, ContactEncryption, EncryptionChange, Entry, Scheme};
+use cera_core::contacts::{AddressEncryption, ContactCard, EncryptionChange, Entry, Scheme};
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -560,6 +560,7 @@ fn glib_escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cera_core::contacts::ContactEncryption;
 
     fn actions() -> Actions {
         Actions {
