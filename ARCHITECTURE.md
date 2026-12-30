@@ -2846,12 +2846,28 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   account's section (its label, its folders' unread for when it is closed), its folders nested by `parent`, each in
   its colour where Proton's folder colours show (`Places::folder_colour`), and its labels with their dots. Each row
   carries its account and the place's ID for the commands and views that name it.
+- **Mail's list** (`View::Mailbox`, a sidebar row's key; `remote::mailbox`, 10A, protocol 11): the list of that row,
+  read as GNOME's list reads it (`OpenAccount::open_shaped` at the row's kept filter and order, `MergedView::shaped`,
+  the core's `Feed`, `mail_window::PAGE` rows asked first), one reading for every app with the same row open (rule
+  5). Its rows are keyed `account/place/c|m id`: the head (the list's title and whose, the window's title), a note (a
+  failed list, an account late or partial, `mail_window::list_note`), the empty page, held or loading
+  (`states::ListState`), and the messages or conversations, each with the words GNOME's row shows
+  (`mail_window::row_words`, `row_time`, `chips`), its account's label and tint where several are listed, its hover
+  buttons (`hover::buttons`) and its swipes (`mail_window::swipes`). `more` asks the next page; an account's section
+  or a place gone is a note, asking nothing. **A selection** is said by its keys (`ToCore::Select`) and answered
+  `selected`: the commands on (a verb that turns by the way that applies), those off, the other way of each such verb
+  left out of the menus, and the rows' context menu (`mail_window::commands_on`, `triage_menu`), so the Mac's Message
+  menu shows Mark as Read or Unread, Star or Unstar, Move to Spam or Not Spam on one key as GNOME's does. A move of
+  rows selected answers `follow` first, the row to select next as Settings' After Archiving or Deleting says
+  (`triage::follows`). Opening it again, selecting and the rows' changes ask Proton nothing; `more` the next page
+  only (`a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page`).
 - **The window's pages and menus** (`View::Pages`, `View::Menus`, read from the accounts' view, so they ask nothing
   either): `pages`, by key, the sign-in window's first page (`sign-in`, naming the accounts Proton signed out), the
   notice naming them with Sign In… while there are some (`signed-out`), and the most pressing of the accounts' notices
   worded for the app (`notice`), each a page of the wire (a kind, a title, words and offers); `menus`, each app's menu
   bar and Dock menu (`cera_core::mac_menus`, DESIGN.md's menus), every title and key from the command tables, an item
-  either a command of the core's, marked served or not (none is served yet: each window's package serves its own), or
+  either a command of the core's, marked served or not (`mac_menus::SERVED`: each window's package serves its own;
+  Mail's list serves the triage of the rows selected, 10A), or
   an act of the app's own by name (About, Add Account…, Quit Cera, another app's window, Sign In Again for an account),
   and a command the tables title only for what is selected left out until its window comes. A page's offer is likewise
   a command, an act or a question asked first (`Offer::asks`). Every word of the sign-in is `cera_core::sign_in_page`'s,
@@ -2908,18 +2924,21 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   (`mac_menus::CONTACTS_IN_THE_MENUS`: New Contact, New Group, Edit Contact, Delete Contacts, the sidebar, the sort
   and the name order) are enabled in its menus but not offered by Go To, which waits for the same commands on a
   selection (`SERVED`). Flatpak: no change.
-- **Undo** is the command `undo`: the last Mark as Read the core did (`triage::Undo::Marks`, kept in the core, the
-  apps' alone for a window's life) marked unread, refused with "Nothing to undo" otherwise; ten minutes at most, as
-  GNOME's. The Mac has no toasts, so ⌘Z is its only way; moves, labels and sends come with their windows.
+- **Undo** is the command `undo`: the last mark the core did put back (`triage::Undo::Marks`), or the last move
+  taken back to where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo"
+  otherwise; ten minutes at most, as GNOME's. The Mac has no toasts, so ⌘Z is its only way (Edit ▸ Undo with the
+  list in front); labels and sends come with their windows.
 - **What the core says once** (`FromCore::Said`): a kind of request the request guard stopped
   (`guard::Stop::words`, the words GNOME's toast says) goes to every connected app, which shows it over its window
   until dismissed.
 - **A command** (`ToCore::Command`; rule 6) is one message for every command: its name in the core's tables, its
   account, the rows' IDs as the views give them (the store's), whether they are conversations, and the place they are
-  shown in. The answer is `done` with the rows it changed, or `refused` in the core's words; a later `failed` says
+  shown in, or, from Mail's list, the rows' keys and the list's view (`rows`, `view`): Archive, Move to Trash, Move to
+  Spam, Not Spam, Mark as Read and Unread, Star and Unstar act on those rows through the triage GNOME's window uses
+  (`triage::mark`, `move_to`), a mark only on the rows it changes. The answer is `done` with the rows it changed, or `refused` in the core's words; a later `failed` says
   Proton did not take a change (the store put back). Commands reach the store one at a time (`Inner::commands`), so
   three apps marking the same messages find them read after the first. A command the core has but the wire does not
-  serve yet is refused ("Archive is not served to the apps yet."), one it lacks too. **Mark as Read** (`mark-read`)
+  serve yet is refused ("Reply is not served to the apps yet."), one it lacks too. **Mark as Read** (`mark-read`)
   marks only what the store has unread at that moment, all in one request (`read_as_opened`), or a conversation's
   messages in its place (`triage::act`, as GNOME's windows), its words `triage`'s. A command is never sent twice: `cera-client` answers one whose connection
   ended `Lost`, and the app reads its views again (rule 7).
@@ -2929,7 +2948,7 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   rows carry (protocol 5): `inbox`, `message` (an account and a message), `event` (where it is kept, when it starts,
   all day or not), `tomorrow`, `invitations`, `new-message`, `new-event`, `new-contact`, `sign-in` (an account) and
   `settings`; and `show-place` (protocol 6), a place Go To chose in another app, by its sidebar key, which Mail's
-  window shows once it has its mailboxes (10A). An app that receives a place comes forward and keeps it (`ClientModel.place`) for the window that draws
+  window shows (10A), as it shows `inbox` and `message` (the Inbox, the message selected once it is listed). An app that receives a place comes forward and keeps it (`ClientModel.place`) for the window that draws
   it, which comes with that window's package (10A to 10F, 9A); the rest of mac-process-model.md's list comes with the
   windows that take them.
 - **Go To** (`ToCore::GoTo`, `FromCore::GoTo`; `remote::goto`; DESIGN.md, "What Go To is for, and its rules"): one
