@@ -2812,9 +2812,15 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   profile with the team's API key ("cloud-managed distribution certificates"), so the core's is made through the API by
   `mac/release-profile.py` and the release is signed by hand with it; the apps' one group is team-prefixed and needs no
   profile. `mac/check.py` holds the entitlements and Info.plists to the design (only the core with a Keychain group,
-  no network entitlement in Calendar and Contacts, the notice in each) and runs the frame's Swift checks. Until
-  `cera-client` is bridged (8B) the apps and the core say hello over the socket with a placeholder of their own
-  (`mac/Shared/Frame/`, JSON lines), which proved section 11 of the process model on the test VM.
+  no network entitlement in Calendar and Contacts, the notice in each) and runs the frame's Swift checks, among them
+  the wire's hello, route and command as `cera-wire`'s own tests write them. Until `cera-client` is bridged (8B) and
+  `cera_core::remote` serves the core process's socket (8A), both ends are Swift stubs of the wire
+  (`mac/Shared/Frame/Wire.swift`): the frame, hello and its answer as `cera_core::remote` gives it, `route` and
+  `routed`, and `command` for the core process's own two (a test notification, Quit Cera), with one message the wire
+  lacks, `quit`, by which Quit Cera ends the apps before the core (an app whose core went away starts it again).
+  `cera-dev serve` does not stand in for the core process: it is not sandboxed, holds no lock, Keychain item,
+  notification or login item, and is not in the tree. `mcp.sock` carries lines, as `cera_core::mcp::server` reads
+  them.
 
 ## Testing
 

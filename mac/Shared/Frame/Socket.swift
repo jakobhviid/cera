@@ -1,5 +1,4 @@
-// A Unix socket carrying one JSON message a line: the placeholder of the wire (cera-wire's frames replace it with 8B).
-// The path may be longer than sockaddr_un's 104 bytes: macOS takes an address up to 255 bytes long, its length in
+// A Unix socket: the wire's frames on core.sock (Wire.swift), the AI agents' lines on mcp.sock. The path may be longer than sockaddr_un's 104 bytes: macOS takes an address up to 255 bytes long, its length in
 // sun_len (mac-process-model.md, section 6, "A socket's path is short on the Mac").
 import Darwin
 import Foundation
@@ -50,7 +49,7 @@ private func newSocket() throws -> Int32 {
 func listenUnix(path: String) throws -> Int32 {
     let address = try unixAddress(path)
     if FileManager.default.fileExists(atPath: path) {
-        if let live = try? LineSocket.connect(path: path) {
+        if let live = try? UnixSocket.connect(path: path) {
             live.close()
             throw SocketError.system("bind (a live process serves \(path))", EADDRINUSE)
         }
@@ -73,14 +72,14 @@ func listenUnix(path: String) throws -> Int32 {
 }
 
 /// One connection, read a line at a time on the thread that calls `readLine`.
-final class LineSocket: @unchecked Sendable {
+final class UnixSocket: @unchecked Sendable {
     let fd: Int32
     private var buffer = Data()
     private let writing = NSLock()
 
     init(fd: Int32) { self.fd = fd }
 
-    static func connect(path: String) throws -> LineSocket {
+    static func connect(path: String) throws -> UnixSocket {
         let address = try unixAddress(path)
         let fd = try newSocket()
         let connected = withAddress(address) { Darwin.connect(fd, $0, $1) }
@@ -89,26 +88,26 @@ final class LineSocket: @unchecked Sendable {
             Darwin.close(fd)
             throw SocketError.system("connect", code)
         }
-        return LineSocket(fd: fd)
+        return UnixSocket(fd: fd)
     }
 
-    static func accept(on listener: Int32) throws -> LineSocket {
+    static func accept(on listener: Int32) throws -> UnixSocket {
         let fd = Darwin.accept(listener, nil, nil)
         guard fd >= 0 else { throw SocketError.system("accept", errno) }
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        return LineSocket(fd: fd)
+        return UnixSocket(fd: fd)
     }
 
-    func send(_ message: Message) throws {
-        var data = try JSONEncoder().encode(message)
-        data.append(0x0A)
+    /// Writes every byte of `data`, whole, before another write starts.
+    func write(_ data: Data) throws {
         writing.lock()
         defer { writing.unlock() }
         try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
             var sent = 0
             while sent < raw.count {
-                let n = write(fd, raw.baseAddress! + sent, raw.count - sent)
+                let n = Darwin.write(fd, base + sent, raw.count - sent)
                 if n < 0 {
                     if errno == EINTR { continue }
                     throw SocketError.system("write", errno)
@@ -118,19 +117,35 @@ final class LineSocket: @unchecked Sendable {
         }
     }
 
-    /// The next message, or nil at the end of the connection (or a line that is not one).
-    func receive() -> Message? {
+    /// Reads into the buffer until it holds `count` bytes; false at the end of the connection.
+    private func fill(_ count: Int) -> Bool {
+        while buffer.count < count {
+            var chunk = [UInt8](repeating: 0, count: 65536)
+            let n = Darwin.read(fd, &chunk, chunk.count)
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { return false }
+            buffer.append(contentsOf: chunk[0..<n])
+        }
+        return true
+    }
+
+    /// The next `count` bytes, or nil where the connection ends first.
+    func read(exactly count: Int) -> Data? {
+        guard fill(count) else { return nil }
+        let bytes = Data(buffer.prefix(count))
+        buffer.removeFirst(count)
+        return bytes
+    }
+
+    /// The next line without its newline, or nil at the end of the connection or past `longest` bytes.
+    func readLine(longest: Int = 1 << 20) -> Data? {
         while true {
             if let end = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[buffer.startIndex..<end]
+                let line = Data(buffer[buffer.startIndex..<end])
                 buffer.removeSubrange(buffer.startIndex...end)
-                return try? JSONDecoder().decode(Message.self, from: line)
+                return line
             }
-            var chunk = [UInt8](repeating: 0, count: 4096)
-            let n = read(fd, &chunk, chunk.count)
-            if n < 0 && errno == EINTR { continue }
-            if n <= 0 { return nil }
-            buffer.append(contentsOf: chunk[0..<n])
+            guard buffer.count <= longest, fill(buffer.count + 1) else { return nil }
         }
     }
 
@@ -146,23 +161,4 @@ final class LineSocket: @unchecked Sendable {
         shutdown(fd, SHUT_RDWR)
         Darwin.close(fd)
     }
-}
-
-/// What crosses, for now: one kind of message with the fields each use needs. cera-wire's frames replace it.
-struct Message: Codable, Sendable {
-    /// hello, welcome, refused, command, route, answer
-    var type: String
-    var kind: Kind?
-    var version: String?
-    var build: String?
-    var tree: String?
-    var process: Int32?
-    /// What the peer check found of the other end.
-    var peer: String?
-    var to: Kind?
-    /// A command's or a route's name: present, quit, quit-cera, post-notification.
-    var what: String?
-    var text: String?
-
-    init(type: String) { self.type = type }
 }

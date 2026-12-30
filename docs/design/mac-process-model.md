@@ -200,7 +200,16 @@ thread 850777), from it the peer's code (`SecCodeCopyGuestWithAttributes`), held
 apps' identifiers (a Dev build's own for a Dev build); the apps check the core the same way. A peer that fails is
 closed unanswered. Measured both ways (section 11, row 3): Security takes a sandboxed peer's token and names its code,
 in a Dev build and a Developer ID one; Apple's own `python3` connecting to either socket is closed unanswered
-(`-67050`, the requirement not met).
+(`-67050`, the requirement not met). **It holds only for a tree in `/Applications`:** Security reads the peer's
+bundle from disk, and the sandbox lets neither the core nor a nested app read the others' bundles in the person's
+home (`~/Applications`, Downloads), so there every check fails with `EPERM` and every app is closed unanswered (and
+Contacts cannot check the core; Cera Mail can, the core being inside its own bundle). What the kernel holds of a peer
+needs no file (`SecTaskCreateWithAuditToken`): every peer's signing identifier, but a team-bound
+`com.apple.application-identifier` only for a process signed with a provisioning profile, which is the core alone
+today. The check that holds wherever the tree is (the kernel's record with a profile for each app, a sandbox read
+exception for the tree, or `/Applications` required as the disk image already asks) is 8A's to choose, with the
+check itself. An app the core closes before it answers hello says so and waits for Try Again: connecting again at
+once would be refused again, without end.
 
 **Not chosen:** XPC to a Mach service (it needs the launchd job of section 2; with it Swift would carry each message
 between `NSXPCConnection` and the two libraries, two more crossings per message and no back-pressure of its own); a
@@ -654,7 +663,11 @@ On the macOS test VM, with empty apps in the real bundle tree, Dev identities an
 | 12 | The MCP tool, Cera's own signed binary run from a terminal, reaches `mcp.sock` in the group's container without macOS asking the person | The socket moves to a place of the person's own that the sandboxed core is let into, decided then |
 
 **What the VM showed** (2026-12-30, 7B; macOS 27.2.1 on test VM 2; the empty apps of `mac/`, Cera Mail Dev signed for
-development, then Cera Mail 2.3.0 signed with Developer ID, notarised and installed from its disk image):
+development, then Cera Mail 2.3.0 signed with Developer ID, notarised and installed from its disk image). The rows
+were proved with a hello of the frame's own in JSON lines; once the wire's frame and hello were built (7C), the
+apps and the core were changed to speak them (a Swift stub of each end, `mac/Shared/Frame/Wire.swift`) and rows 1, 2,
+3, 5 and 12 checked again on the Dev build: the three hellos welcome on protocol 1, a route carried and one held for an
+app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Cera, a line through `mcp.sock`.
 
 1. **Holds.** The three sandboxed apps, Cera Calendar and Cera Contacts with no network entitlement, connected to the
    sandboxed core over `core.sock` in the group's container, in both builds; paths of 103 to 200 bytes bound and
@@ -663,7 +676,8 @@ development, then Cera Mail 2.3.0 signed with Developer ID, notarised and instal
    started by its binary, and one by `open -n`, found `core.lock` held and ended having opened nothing; after a
    `kill -9` the three apps said "Reconnecting…", opened the core again, which took the socket left behind, and were
    connected 0.2 s later. Both builds.
-3. **Holds** both ways, both builds (section 3, "Who may connect").
+3. **Holds** both ways, both builds, for a tree in `/Applications`; **fails** for a tree in `~/Applications` or
+   Downloads, where the sandbox denies reading the peer's bundle (section 3, "Who may connect"; 8A chooses the way).
 4. **Holds**, both builds, at a login start too (section 6, "The Keychain").
 5. **Holds**, both builds: the core posts as "Cera" (one entry in System Settings, Notifications, with time-sensitive
    notifications offered); a click opens Cera Mail and brings it forward with the core running and with none (Launch

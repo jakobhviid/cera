@@ -74,8 +74,8 @@ def signed_checks(app):
 
 def swift_checks():
     out.mkdir(parents=True, exist_ok=True)
-    cases = {'frame': ['Shared/Frame/Tree.swift', 'Shared/Frame/Socket.swift', 'Shared/Frame/PeerCheck.swift',
-                       'Tests/FrameChecks.swift']}
+    cases = {'frame': ['Shared/Frame/Tree.swift', 'Shared/Frame/Socket.swift', 'Shared/Frame/Wire.swift',
+                       'Shared/Frame/PeerCheck.swift', 'Tests/FrameChecks.swift']}
     for name, sources in cases.items():
         binary = out / name
         built = subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-parse-as-library', '-module-name', 'Checks',

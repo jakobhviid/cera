@@ -13,7 +13,7 @@ enum PeerCheck {
     }
 
     /// The peer's identifier when it passes; why not when it does not.
-    static func check(_ socket: LineSocket, team: String, identifiers: [String]) -> Result<String, PeerRefusal> {
+    static func check(_ socket: UnixSocket, team: String, identifiers: [String]) -> Result<String, PeerRefusal> {
         var token = audit_token_t()
         var length = socklen_t(MemoryLayout<audit_token_t>.size)
         guard getsockopt(socket.fd, 0 /* SOL_LOCAL */, 0x006 /* LOCAL_PEERTOKEN */, &token, &length) == 0 else {
@@ -24,7 +24,7 @@ enum PeerCheck {
         var status = SecCodeCopyGuestWithAttributes(
             nil, [kSecGuestAttributeAudit as String: tokenData] as CFDictionary, [], &code)
         guard status == errSecSuccess, let code else {
-            return .failure(PeerRefusal("no code for the peer's token: \(describe(status))"))
+            return .failure(PeerRefusal("no code for the peer's token: \(describe(status)); \(kernelRecord(token))"))
         }
         let identifier = signingIdentifier(code)
         guard !team.isEmpty else {
@@ -41,6 +41,17 @@ enum PeerCheck {
             return .failure(PeerRefusal("\(identifier) does not pass: \(describe(status))"))
         }
         return .success(identifier)
+    }
+
+    /// What the kernel holds of the peer's signature, read with no access to its bundle (SecTask): said beside a
+    /// refusal, for the check of a tree outside /Applications, where the sandbox denies reading the peer's bundle
+    /// (section 11, row 3). It admits nobody.
+    static func kernelRecord(_ token: audit_token_t) -> String {
+        guard let task = SecTaskCreateWithAuditToken(nil, token) else { return "no task for the token" }
+        let identifier = SecTaskCopySigningIdentifier(task, nil) as String? ?? "none"
+        let application = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
+        let team = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil)
+        return "the kernel's record: identifier \(identifier), application-identifier \(application.map { "\($0)" } ?? "none"), team-identifier \(team.map { "\($0)" } ?? "none")"
     }
 
     static func signingIdentifier(_ code: SecCode) -> String {

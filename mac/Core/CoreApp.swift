@@ -108,8 +108,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     // MARK: The socket (rows 1, 3 and 12)
 
     private func serve() {
-        let server = Server(tree: tree) { message in
-            Task { @MainActor in CoreDelegate.shared?.command(message) }
+        let server = Server(tree: tree) { name in
+            Task { @MainActor in CoreDelegate.shared?.command(name) }
         }
         self.server = server
         guard let core = tree.coreSocketPath, let mcp = tree.mcpSocketPath else {
@@ -124,11 +124,11 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         }
     }
 
-    private func command(_ message: Message) {
-        switch message.what {
-        case "post-notification": postTestNotification()
+    private func command(_ name: String) {
+        switch name {
+        case "post-test-notification": postTestNotification()
         case "quit-cera": quitCera()
-        default: tree.log.notice("an unknown command: \(message.what ?? "?", privacy: .public)")
+        default: tree.log.notice("an unknown command: \(name, privacy: .public)")
         }
     }
 
@@ -149,7 +149,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             do {
                 let listener = try listenUnix(path: path)
                 do {
-                    let client = try LineSocket.connect(path: path)
+                    let client = try UnixSocket.connect(path: path)
                     outcome = "bound and connected"
                     client.close()
                 } catch {
@@ -194,7 +194,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, error in
             if let error { tree.log.error("\(identifier, privacy: .public) did not open: \(error.localizedDescription, privacy: .public)") }
         }
-        server?.route(to: kind, what: "present")
+        server?.route(.present, to: kind)
         tree.log.notice("opening \(identifier, privacy: .public) for \(why, privacy: .public)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nothing"
@@ -290,7 +290,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     func quitCera() {
         let apps = server?.connected ?? []
         tree.log.notice("Quit Cera: asking \(apps.count) apps to quit")
-        for kind in apps { server?.route(to: kind, what: "quit") }
+        server?.quitApps()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
     }
 }

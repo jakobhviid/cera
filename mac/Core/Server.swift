@@ -1,19 +1,20 @@
 // The core's side of the socket (mac-process-model.md, section 3): core.sock for the three apps, mcp.sock for the
-// stdio tool, each peer checked before it is answered, hello and its build, and the commands routed to the app whose
-// window it is, held for that app's hello when it is not running (section 4). A placeholder until cera_core::remote is
-// bridged (ROADMAP.md, M3, 8A).
+// stdio tool, each peer checked before it is answered. On core.sock the wire's frames (Wire.swift): hello answered as
+// cera_core::remote answers it, then routes carried to the app whose window it is, held for that app's hello when it
+// is not running (section 4), and the core process's own commands. A Swift stub until cera_core::remote serves the
+// socket in the core process (ROADMAP.md, M3, 8A).
 import AppKit
 import Foundation
 
 final class Server: @unchecked Sendable {
     let tree: Tree
     private let lock = NSLock()
-    private var apps: [Kind: LineSocket] = [:]
-    private var held: [Kind: [Message]] = [:]
-    /// What the core is asked to do that is the core process's own (a notification posted, Quit Cera).
-    let onCommand: @Sendable (Message) -> Void
+    private var apps: [Kind: UnixSocket] = [:]
+    private var held: [Kind: [WireRoute]] = [:]
+    /// A command of the core process's own (post-test-notification, quit-cera), by its name.
+    let onCommand: @Sendable (String) -> Void
 
-    init(tree: Tree, onCommand: @escaping @Sendable (Message) -> Void) {
+    init(tree: Tree, onCommand: @escaping @Sendable (String) -> Void) {
         self.tree = tree
         self.onCommand = onCommand
     }
@@ -23,7 +24,7 @@ final class Server: @unchecked Sendable {
         tree.log.notice("listening on \(path, privacy: .public) (\(path.utf8.count) bytes)")
         Thread.detachNewThread { [self] in
             while true {
-                guard let socket = try? LineSocket.accept(on: listener) else { continue }
+                guard let socket = try? UnixSocket.accept(on: listener) else { continue }
                 Thread.detachNewThread { [self] in
                     if mcp { self.serveTool(socket) } else { self.serveApp(socket) }
                 }
@@ -31,7 +32,7 @@ final class Server: @unchecked Sendable {
         }
     }
 
-    private func serveApp(_ socket: LineSocket) {
+    private func serveApp(_ socket: UnixSocket) {
         let process = socket.peerProcess
         let allowed = Kind.apps.map { tree.identifier(of: $0) }
         let peer: String
@@ -43,45 +44,52 @@ final class Server: @unchecked Sendable {
             return
         }
         tree.log.notice("core.sock: process \(process) passed the peer check as \(peer, privacy: .public)")
-        guard let hello = socket.receive(), hello.type == "hello", let kind = hello.kind,
+        // A first frame that is not a hello is closed unanswered, as is a hello of another app than the peer is.
+        guard let hello = socket.receiveFrame()?.message(Hello.self), let kind = hello.app.kind,
             tree.identifier(of: kind) == peer
         else {
-            tree.log.error("core.sock: \(peer, privacy: .public) sent no hello of its own kind")
+            tree.log.error("core.sock: \(peer, privacy: .public) sent no hello of its own app: closed")
             socket.close()
             return
         }
-        // The same build at both ends, and the same tree (section 3, "What crosses", Hello).
-        if hello.tree != tree.root.path || hello.build != tree.build {
-            var refused = Message(type: "refused")
-            refused.text = hello.tree != tree.root.path
-                ? "Another copy of Cera is running from \(tree.root.deletingLastPathComponent().path). Quit Cera there first."
-                : "Cera was updated; this app restarts"
-            try? socket.send(refused)
-            tree.log.notice("core.sock: refused \(peer, privacy: .public): \(refused.text ?? "", privacy: .public)")
+        let answer = answer(hello)
+        try? socket.send(answer)
+        guard answer.answer == "welcome" else {
+            tree.log.notice("core.sock: refused \(peer, privacy: .public): \(answer.words ?? "", privacy: .public)")
             socket.close()
             return
         }
-        var welcome = Message(type: "welcome")
-        welcome.text = tree.name(of: .core)
-        welcome.version = tree.version
-        welcome.build = tree.build
-        welcome.process = getpid()
-        welcome.peer = peer
-        try? socket.send(welcome)
         lock.lock()
         apps[kind]?.close()
         apps[kind] = socket
         let waiting = held.removeValue(forKey: kind) ?? []
         lock.unlock()
-        tree.log.notice("hello from \(peer, privacy: .public), process \(hello.process ?? 0); \(waiting.count) held for it")
-        for message in waiting { try? socket.send(message) }
-        while let message = socket.receive() {
-            guard message.type == "command" else { continue }
-            tree.log.notice("\(kind.rawValue, privacy: .public) asks: \(message.what ?? "?", privacy: .public)")
-            if message.what == "route", let to = message.to {
-                route(to: to, what: message.text ?? "present")
-            } else {
-                onCommand(message)
+        tree.log.notice(
+            "hello from \(peer, privacy: .public), process \(process), protocol \(hello.protocolNumber), build \(hello.build ?? "none", privacy: .public); \(waiting.count) held for it"
+        )
+        for route in waiting { try? socket.send(FromCore.routed(route)) }
+        while let frame = socket.receiveFrame() {
+            guard let message = frame.message(ToCore.self) else {
+                tree.log.error("\(kind.rawValue, privacy: .public) sent a frame that is not the wire's")
+                continue
+            }
+            switch message.type {
+            case "route":
+                guard let to = message.to?.kind, let route = message.route else { continue }
+                tree.log.notice("\(kind.rawValue, privacy: .public) routes \(route.route, privacy: .public) to \(to.rawValue, privacy: .public)")
+                self.route(route, to: to)
+            case "command":
+                guard let ask = message.ask, let command = message.command else { continue }
+                tree.log.notice("\(kind.rawValue, privacy: .public) asks: \(command.name, privacy: .public)")
+                if ["post-test-notification", "quit-cera"].contains(command.name) {
+                    try? socket.send(FromCore.answer(ask, .done))
+                    onCommand(command.name)
+                } else {
+                    let words = "\(command.name) is not served to the apps yet."
+                    try? socket.send(FromCore.answer(ask, WireOutcome(result: "refused", words: words)))
+                }
+            default:
+                tree.log.notice("\(kind.rawValue, privacy: .public) sent \(message.type, privacy: .public), not served")
             }
         }
         lock.lock()
@@ -91,20 +99,46 @@ final class Server: @unchecked Sendable {
         tree.log.notice("\(kind.rawValue, privacy: .public) closed its connection")
     }
 
-    /// Delivers to the app whose window it is, or holds it for that app's hello.
-    func route(to kind: Kind, what: String) {
-        var message = Message(type: "route")
-        message.what = what
+    /// cera_core::remote's answer to a hello: another tree named by its folder's name, another build or protocol told
+    /// that Cera was updated, the same build of the same tree welcome.
+    private func answer(_ hello: Hello) -> HelloAnswer {
+        let ours = tree.root.path
+        let build: String? = tree.build.isEmpty ? nil : tree.build
+        var refused = HelloAnswer(
+            answer: "refused", protocolNumber: Wire.protocolNumber, version: tree.version, build: build, tree: ours)
+        if let theirs = hello.tree, theirs != ours {
+            refused.why = "other-tree"
+            refused.words = "Another copy of Cera is running from \(tree.root.deletingLastPathComponent().lastPathComponent). Quit Cera there first."
+            return refused
+        }
+        if hello.protocolNumber != Wire.protocolNumber || hello.build != build {
+            refused.why = "other-build"
+            refused.words = "Cera was updated; this app restarts."
+            return refused
+        }
+        return .welcome(version: tree.version, build: build)
+    }
+
+    /// Delivers `route` to the app whose window it is, or holds it for that app's hello.
+    func route(_ route: WireRoute, to kind: Kind) {
         lock.lock()
         let socket = apps[kind]
-        if socket == nil { held[kind, default: []].append(message) }
+        if socket == nil { held[kind, default: []].append(route) }
         lock.unlock()
         if let socket {
-            try? socket.send(message)
-            tree.log.notice("routed \(what, privacy: .public) to \(kind.rawValue, privacy: .public)")
+            try? socket.send(FromCore.routed(route))
+            tree.log.notice("routed \(route.route, privacy: .public) to \(kind.rawValue, privacy: .public)")
         } else {
-            tree.log.notice("\(what, privacy: .public) held for \(kind.rawValue, privacy: .public)'s hello")
+            tree.log.notice("\(route.route, privacy: .public) held for \(kind.rawValue, privacy: .public)'s hello")
         }
+    }
+
+    /// Quit Cera: every app told to quit (the frame's own message, Wire.swift).
+    func quitApps() {
+        lock.lock()
+        let sockets = Array(apps.values)
+        lock.unlock()
+        for socket in sockets { try? socket.send(FromCore.quit) }
     }
 
     /// Every app connected, for Quit Cera.
@@ -115,8 +149,9 @@ final class Server: @unchecked Sendable {
     }
 
     /// mcp.sock: the stdio tool, which is the core's own binary run with --mcp, so it must be signed as the core is.
-    /// A placeholder for the MCP server of ROADMAP.md, M3, 8C: it answers hello and echoes each line.
-    private func serveTool(_ socket: LineSocket) {
+    /// A placeholder for the MCP server of ROADMAP.md, M3, 8C, which answers an agent's lines in turn (as
+    /// `cera_core::mcp::server`): this one echoes each line.
+    private func serveTool(_ socket: UnixSocket) {
         let process = socket.peerProcess
         switch PeerCheck.check(socket, team: tree.team, identifiers: [tree.identifier(of: .core)]) {
         case .success(let identifier):
@@ -126,14 +161,9 @@ final class Server: @unchecked Sendable {
             socket.close()
             return
         }
-        var welcome = Message(type: "welcome")
-        welcome.text = "\(tree.name(of: .core))'s MCP socket, a placeholder until the MCP server is served here"
-        welcome.process = getpid()
-        try? socket.send(welcome)
-        while let message = socket.receive() {
-            var answer = Message(type: "answer")
-            answer.text = message.text
-            try? socket.send(answer)
+        while var line = socket.readLine() {
+            line.append(0x0A)
+            try? socket.write(line)
         }
         socket.close()
     }

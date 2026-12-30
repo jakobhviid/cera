@@ -1,7 +1,7 @@
 // An app's connection to the core (mac-process-model.md, sections 3 and 5): connect to core.sock in the group's
 // container; where nothing answers, ask Launch Services to open the core from this tree, not brought forward, and try
-// again for ten seconds; check the core's signature; say hello; follow what the core routes here. A placeholder until
-// cera-client is bridged (ROADMAP.md, M3, 8B).
+// again for ten seconds; check the core's signature; say the wire's hello (Wire.swift); follow what the core routes
+// here. A hand-written stub of the wire until cera-client is bridged through UniFFI (ROADMAP.md, M3, 8B).
 #if !CERA_CORE
 import AppKit
 import Foundation
@@ -24,8 +24,10 @@ final class Connection {
     private(set) var state = State.starting
     /// What happened, newest last, for the window.
     private(set) var events: [String] = []
-    private var socket: LineSocket?
+    private var socket: UnixSocket?
     private var started = false
+    private var asked: UInt64 = 0
+    private var asking: [UInt64: String] = [:]
 
     func start() {
         guard !started else { return }
@@ -46,6 +48,7 @@ final class Connection {
     }
 
     func tryAgain() {
+        refused = false
         state = .starting
         connect()
     }
@@ -59,7 +62,7 @@ final class Connection {
     }
 
     /// On a thread of its own: the socket, the core opened where nothing answers, the core's signature checked.
-    nonisolated private static func reach(_ tree: Tree) -> Result<(LineSocket, String), PeerRefusal> {
+    nonisolated private static func reach(_ tree: Tree) -> Result<(UnixSocket, String), PeerRefusal> {
         guard let path = tree.coreSocketPath else {
             return .failure(PeerRefusal("no container for the App Group \(tree.appGroup)"))
         }
@@ -68,7 +71,7 @@ final class Connection {
         var lastError = ""
         while true {
             do {
-                let socket = try LineSocket.connect(path: path)
+                let socket = try UnixSocket.connect(path: path)
                 switch PeerCheck.check(socket, team: tree.team, identifiers: [tree.identifier(of: .core)]) {
                 case .success(let identifier):
                     return .success((socket, identifier))
@@ -97,7 +100,7 @@ final class Connection {
         }
     }
 
-    private func reached(_ outcome: Result<(LineSocket, String), PeerRefusal>) {
+    private func reached(_ outcome: Result<(UnixSocket, String), PeerRefusal>) {
         switch outcome {
         case .failure(let refusal):
             state = .failed(refusal.description)
@@ -105,74 +108,109 @@ final class Connection {
         case .success(let (socket, identifier)):
             self.socket = socket
             note("connected to core.sock; the core's signature checked: \(identifier)")
-            var hello = Message(type: "hello")
-            hello.kind = tree.kind
-            hello.version = tree.version
-            hello.build = tree.build
-            hello.tree = tree.root.path
-            hello.process = getpid()
+            let hello = Hello(
+                protocolNumber: Wire.protocolNumber, app: WireApp(tree.kind) ?? .tool, version: tree.version,
+                build: tree.build.isEmpty ? nil : tree.build, tree: tree.root.path)
             do { try socket.send(hello) } catch { note("hello not sent: \(error)") }
             let tree = self.tree
             Thread.detachNewThread {
-                while let message = socket.receive() {
-                    Task { @MainActor in Connection.shared.received(message) }
+                // The core's answer to hello first, then what it sends after.
+                var welcomed = false
+                if let frame = socket.receiveFrame() {
+                    let answer = frame.message(HelloAnswer.self)
+                    welcomed = answer?.answer == "welcome"
+                    let core = socket.peerProcess
+                    Task { @MainActor in Connection.shared.answered(answer, core: core, identifier: identifier) }
+                    while welcomed, let frame = socket.receiveFrame() {
+                        let message = frame.message(FromCore.self)
+                        Task { @MainActor in Connection.shared.received(message) }
+                    }
                 }
                 tree.log.notice("the core closed the connection")
-                Task { @MainActor in Connection.shared.closed(socket) }
+                Task { @MainActor in Connection.shared.closed(socket, welcomed: welcomed) }
             }
         }
     }
 
-    private func received(_ message: Message) {
-        switch message.type {
-        case "welcome":
-            let text = "Hello from \(message.text ?? "Cera") (process \(message.process ?? 0)), build \(message.build ?? "?"); it checked this app as \(message.peer ?? "?")"
+    private var refused = false
+
+    private func answered(_ answer: HelloAnswer?, core: pid_t, identifier: String) {
+        guard let answer else {
+            note("the core's first frame is not an answer to hello")
+            return
+        }
+        if answer.answer == "welcome" {
+            let text = "Hello from \(tree.name(of: .core)) (process \(core), \(identifier)): welcome, protocol \(answer.protocolNumber), build \(answer.build ?? "none")"
             state = .connected(text)
             note(text)
-        case "refused":
-            state = .failed(message.text ?? "refused")
-            note("the core refused this app: \(message.text ?? "")")
-        case "route":
-            note("routed here: \(message.what ?? "?")")
-            switch message.what {
-            case "present":
+        } else {
+            // Another tree is named and nothing restarts; another build restarts this app once (8B), not here.
+            refused = true
+            state = .failed(answer.words ?? "refused")
+            note("the core refused this app (\(answer.why ?? "?")): \(answer.words ?? "")")
+        }
+    }
+
+    private func received(_ message: FromCore?) {
+        guard let message else {
+            note("a frame that is not the wire's")
+            return
+        }
+        switch message.type {
+        case "routed":
+            let route = message.route?.route ?? "?"
+            note("routed here: \(route)")
+            if route == "present" {
                 NSApp.activate()
                 if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
                     window.makeKeyAndOrderFront(nil)
                 } else {
                     note("no window to present")
                 }
-            case "quit":
-                NSApp.terminate(nil)
-            default: break
             }
+        case "quit":
+            NSApp.terminate(nil)
         case "answer":
-            note("the core answers: \(message.text ?? "")")
+            let name = message.ask.flatMap { asking.removeValue(forKey: $0) } ?? "?"
+            let outcome = message.outcome
+            note("the core answers \(name): \(outcome?.result ?? "?")\(outcome?.words.map { ", \($0)" } ?? "")")
         default:
-            note("an unknown message: \(message.type)")
+            note("the core sent \(message.type), not read here")
         }
     }
 
-    private func closed(_ closing: LineSocket) {
+    private func closed(_ closing: UnixSocket, welcomed: Bool) {
         guard socket === closing else { return }
         closing.close()
         socket = nil
+        // A refused app stays as it is: another tree is not reached again, and nothing restarts (section 3).
+        guard !refused else { return }
+        // A core that closes before it answers hello refused this app's code (its peer check, section 3) or could not
+        // read it: connecting again would be refused again, at once and without end. Try Again is the person's.
+        guard welcomed else {
+            state = .failed("Cera's background part closed the connection without answering.")
+            note("the core closed the connection before answering hello: not connecting again until Try Again")
+            return
+        }
         // Section 5: keep what was drawn with "Reconnecting…", open the core again; no command is replayed.
         state = .reconnecting
         note("Reconnecting…")
         connect()
     }
 
-    func send(_ what: String, to: Kind? = nil, text: String? = nil) {
+    /// One of the core process's own commands (cera_wire's Command, by name).
+    func command(_ name: String) {
+        asked += 1
+        asking[asked] = name
+        send(.command(name, ask: asked), what: name)
+    }
+
+    private func send(_ message: ToCore, what: String) {
         guard let socket else {
             note("not connected: \(what) not sent")
             return
         }
-        var command = Message(type: "command")
-        command.what = what
-        command.to = to
-        command.text = text
-        do { try socket.send(command) } catch { note("\(what) not sent: \(error)") }
+        do { try socket.send(message) } catch { note("\(what) not sent: \(error)") }
     }
 
     /// Go To's way to another app (section 4): the app in front yields its activation to the other and opens it; the
@@ -188,7 +226,7 @@ final class Connection {
                 Task { @MainActor in Connection.shared.note("\(identifier) did not open: \(error.localizedDescription)") }
             }
         }
-        send("route", to: kind, text: "present")
+        if let app = WireApp(kind) { send(.route(.present, to: app), what: "present") }
         note("asked to show \(tree.name(of: kind))")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             MainActor.assumeIsolated {

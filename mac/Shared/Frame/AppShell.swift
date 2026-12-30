@@ -17,7 +17,7 @@ struct FrameWindow<Extra: View>: View {
                 ForEach(Kind.apps.filter { $0 != tree.kind }, id: \.self) { kind in
                     Button("Show in \(tree.name(of: kind))") { connection.show(kind) }
                 }
-                Button("Post a Test Notification") { connection.send("post-notification") }
+                Button("Post a Test Notification") { connection.command("post-test-notification") }
                 Button("Ask for the Core's Keychain Item") { connection.askForTheCoresItem() }
             }
             .disabled(connection.state == .moveToApplications)
@@ -73,7 +73,7 @@ struct FrameCommands: Commands {
             }
         }
         CommandGroup(after: .appTermination) {
-            Button("Quit Cera") { connection.send("quit-cera") }
+            Button("Quit Cera") { connection.command("quit-cera") }
         }
     }
 }

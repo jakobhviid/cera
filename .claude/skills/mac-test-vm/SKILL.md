@@ -86,6 +86,11 @@ again with `-allowProvisioningUpdates`.
   the login start.
 - **A disk image as a download:** `xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;" FILE.dmg`
   before mounting; Gatekeeper's first-open question is then answered by a click on Open.
+- **Clicking where a screenshot shows:** VM 2's screen is 4770 pixels wide and 2385 points; `cliclick` takes points.
+  A screenshot scaled to 1400 wide (`sips -Z 1400`) is multiplied by 1.70; one of a region (`screencapture -R`) is in
+  pixels, halved. `cliclick p` says where the pointer went, `screencapture -C` draws it.
+- **Only `/Applications` passes the peer check:** a tree in `~/Applications` or Downloads is refused at every
+  connection (mac-process-model.md, section 3), so a second copy for a check goes nowhere in the home folder.
 
 ## The Mac rules (Vox Nubis's AGENTS.md, Verso's mac-dev skill)
 
