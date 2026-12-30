@@ -140,6 +140,9 @@ pub struct FakeProton {
     stops_expected: std::sync::atomic::AtomicBool,
     /// The keyring every core opened on this fake shares, as one computer's does across runs.
     keyring: Arc<InMemory>,
+    /// The account's Proton user ID: the SDK's fixtures' (`TEST_USER_ID`) unless the fake was made with another
+    /// ([`FakeProton::with_user`]), so a test of two accounts can tell them apart.
+    pub user_id: String,
 }
 
 impl Drop for FakeProton {
@@ -150,7 +153,7 @@ impl Drop for FakeProton {
             use std::io::Write as _;
             if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
                 for guard in &guards {
-                    let _ = writeln!(out, "{} {:?}", std::thread::current().name().unwrap_or("?"), guard.peaks(TEST_USER_ID));
+                    let _ = writeln!(out, "{} {:?}", std::thread::current().name().unwrap_or("?"), guard.peaks(&self.user_id));
                 }
             }
         }
@@ -171,12 +174,20 @@ impl FakeProton {
     }
 
     pub async fn with(params: Params) -> Self {
+        Self::with_user(params, TEST_USER_ID).await
+    }
+
+    /// [`FakeProton::with`], the account's user ID `user_id`: the same keys and address, another account to Cera.
+    pub async fn with_user(mut params: Params, user_id: &str) -> Self {
+        if let Some(user) = params.user_info.as_mut() {
+            user.id = UserId::from(user_id);
+        }
         let proton =
-            MailTestContext::with_user_secret_and_user_id(message_body_test_user_secret(), UserId::from(TEST_USER_ID))
+            MailTestContext::with_user_secret_and_user_id(message_body_test_user_secret(), UserId::from(user_id))
                 .await;
         // The SDK's helpers expect each request once; the sign-in fetches the user and their settings once more,
         // before the account is opened.
-        let user = json!({ "Code": 1000, "User": message_body_test_user_info() });
+        let user = json!({ "Code": 1000, "User": params.user_info.clone().unwrap_or_else(message_body_test_user_info) });
         let settings = json!({ "Code": 1000, "UserSettings": DEFAULT_USER_SETTINGS() });
         for (at, body, name) in [("/api/core/v4/users", user, "the sign-in's user"), ("/api/core/v4/settings", settings, "the sign-in's settings")] {
             Mock::given(method("GET"))
@@ -201,6 +212,7 @@ impl FakeProton {
             guards: std::sync::Mutex::default(),
             stops_expected: std::sync::atomic::AtomicBool::new(false),
             keyring: Arc::default(),
+            user_id: user_id.to_owned(),
         }
     }
 
@@ -238,10 +250,10 @@ impl FakeProton {
         let sign_in = core.begin_sign_in().await.expect("a fork from Proton");
         let (_, key, _) = page_reads(&sign_in.url());
         let payload = page_encrypts(&key, &key_password(&message_body_test_user_secret()));
-        fork_completed(self.server(), TEST_USER_ID, payload).await;
+        fork_completed(self.server(), &self.user_id, payload).await;
         let signed_in = sign_in.wait(Duration::from_millis(10), Duration::from_secs(10)).await.expect("signed in");
-        assert_eq!(signed_in.user_id, TEST_USER_ID);
-        let account = core.open_account(TEST_USER_ID, true).await.expect("the account opens");
+        assert_eq!(signed_in.user_id, self.user_id);
+        let account = core.open_account(&self.user_id, true).await.expect("the account opens");
         // Opening ends with work in the background; its last request is the incoming defaults. Waiting for it keeps
         // a short test from ending before a request the SDK's helpers expect.
         let started = tokio::time::Instant::now();
@@ -261,7 +273,7 @@ impl FakeProton {
             .await
             .expect("the core opens again");
         self.guards.lock().expect("the guards").push(Arc::clone(core.guard()));
-        let account = core.open_account(TEST_USER_ID, false).await.expect("the kept account opens");
+        let account = core.open_account(&self.user_id, false).await.expect("the kept account opens");
         (core, account)
     }
 

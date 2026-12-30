@@ -14,6 +14,7 @@ use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 
 mod book;
+pub mod bond;
 pub(crate) mod dav;
 mod edit;
 mod fields;

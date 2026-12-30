@@ -10,6 +10,7 @@ mod attachments;
 mod avatars;
 mod actions;
 mod bodies;
+mod bond;
 mod booking;
 mod calendar;
 mod calendars_from_system;

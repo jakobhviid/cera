@@ -1,0 +1,503 @@
+//! Contacts across accounts (`cera_core::contacts::bond`) against two fake Protons, each its own account: the preview,
+//! the backup and Restore, the paced first copy and its resume, one write per change, a follower's own contacts
+//! brought in or deleted, what is added or changed outside Cera, and a follower turned off. The budgets are in
+//! `guard.rs`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use cera_core::contacts::bond::{self, Leave, Options, OwnContacts, Phase, Ran};
+use cera_core::contacts::{ContactFields, read_vcards};
+use cera_core::core::{Core, OpenAccount};
+use mail_common::test_utils::message_body::message_body_test_params;
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, ResponseTemplate};
+
+use crate::common::FakeProton;
+
+pub(crate) const PRIVATE: &str = "user-private-0000000000000000000000000000000000000000000000000000000000000000000000000==";
+pub(crate) const WORK: &str = "user-work-000000000000000000000000000000000000000000000000000000000000000000000000000000==";
+const GAP: Duration = Duration::from_millis(5);
+
+/// The options of the tests: the pace's gaps short, so a test runs the pace's steps at once.
+pub(crate) fn options() -> Options {
+    Options { first_gap: GAP, change_gap: GAP, ..Options::default() }
+}
+
+/// A fake Proton's contacts as Proton keeps them: made ten to a request (`Overwrite` put in place of the one with the
+/// same UID, as Proton does), changed, fetched and deleted, so each fetch gives what was last written.
+#[derive(Clone, Default)]
+pub(crate) struct Book {
+    pub(crate) made: Arc<Mutex<HashMap<String, Value>>>,
+    modified: Arc<Mutex<i64>>,
+}
+
+impl Book {
+    fn next_time(&self) -> i64 {
+        let mut time = self.modified.lock().expect("the time");
+        *time += 1;
+        *time
+    }
+
+    /// The cards Proton holds for the contact `id`, each card's text joined.
+    pub(crate) fn text_of(&self, id: &str) -> String {
+        let made = self.made.lock().expect("the contacts");
+        let cards = made.get(id).map(|contact| contact["Cards"].clone()).unwrap_or_default();
+        cards.as_array().into_iter().flatten().filter(|card| card["Type"] != 3).map(|card| card["Data"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>().join("\n")
+    }
+
+    pub(crate) fn ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.made.lock().expect("the contacts").keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+}
+
+impl wiremock::Respond for Book {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let at = request.url.path().to_owned();
+        let id = at.rsplit('/').next().unwrap_or_default().to_owned();
+        match (request.method.as_str(), at.as_str()) {
+            ("POST", "/api/contacts/v4/contacts") => {
+                let sent: Value = request.body_json().expect("JSON");
+                let mut body = crate::contacts::batch_answer(&sent);
+                let mut made = self.made.lock().expect("the contacts");
+                for item in body["Responses"].as_array_mut().into_iter().flatten() {
+                    let Some(id) = item["Response"]["Contact"]["ID"].as_str().map(str::to_owned) else { continue };
+                    let time = self.next_time();
+                    item["Response"]["Contact"]["ModifyTime"] = json!(time);
+                    let mut contact = item["Response"]["Contact"].clone();
+                    let at = item["Index"].as_u64().and_then(|at| usize::try_from(at).ok()).unwrap_or_default();
+                    contact["Cards"] = sent["Contacts"][at]["Cards"].clone();
+                    for email in contact["ContactEmails"].as_array_mut().into_iter().flatten() {
+                        email["CanonicalEmail"] = email["Email"].clone();
+                        email["IsProton"] = json!(0);
+                    }
+                    made.insert(id, contact);
+                }
+                ResponseTemplate::new(200).set_body_json(body)
+            }
+            ("PUT", "/api/contacts/v4/contacts/delete") => {
+                let body: Value = request.body_json().expect("JSON");
+                let mut made = self.made.lock().expect("the contacts");
+                let responses: Vec<Value> = body["IDs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|id| {
+                        made.remove(id.as_str().unwrap_or_default());
+                        json!({ "ID": id, "Response": { "Code": 1000 } })
+                    })
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+            }
+            ("PUT", _) => {
+                let body: Value = request.body_json().expect("JSON");
+                let time = self.next_time();
+                let mut made = self.made.lock().expect("the contacts");
+                let Some(contact) = made.get_mut(&id) else {
+                    return ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Contact does not exist" }));
+                };
+                contact["Cards"] = body["Cards"].clone();
+                contact["ModifyTime"] = json!(time);
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": contact.clone() }))
+            }
+            _ => match self.made.lock().expect("the contacts").get(&id) {
+                Some(contact) => ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Contact": contact })),
+                None => ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Contact does not exist" })),
+            },
+        }
+    }
+}
+
+/// A fake Proton for the account `user_id` whose contacts are a [`Book`]; with a paid Mail plan when `paid` (groups).
+pub(crate) async fn account_of(user_id: &str, paid: bool) -> (FakeProton, Book) {
+    let mut params = message_body_test_params();
+    if paid {
+        let mut user = params.user_info.clone().expect("a user");
+        user.subscribed = 1;
+        params.user_info = Some(user);
+    }
+    let fake = FakeProton::with_user(params, user_id).await;
+    let book = Book::default();
+    for (verb, at) in [("POST", r"^/api/contacts/v4/contacts$"), ("PUT", r"^/api/contacts/v4/contacts/(delete|c-[^/]+)$"), ("GET", r"^/api/contacts/v4/contacts/c-[^/]+$")] {
+        Mock::given(method(verb)).and(path_regex(at)).respond_with(book.clone()).mount(fake.server()).await;
+    }
+    (fake, book)
+}
+
+/// Two accounts signed in, Private (to be the main one) and Work, each with its contacts as [`Book`]s.
+pub(crate) struct Two {
+    pub(crate) private: FakeProton,
+    pub(crate) work: FakeProton,
+    pub(crate) private_book: Book,
+    pub(crate) work_book: Book,
+    pub(crate) _private_core: Core,
+    pub(crate) work_core: Core,
+    pub(crate) main: OpenAccount,
+    pub(crate) follower: OpenAccount,
+}
+
+pub(crate) async fn two(paid: bool) -> Two {
+    let ((private, private_book), (work, work_book)) = tokio::join!(account_of(PRIVATE, paid), account_of(WORK, paid));
+    let ((private_core, main), (work_core, follower)) = tokio::join!(private.sign_in(), work.sign_in());
+    assert_ne!(main.user_id, follower.user_id, "two accounts, told apart");
+    Two { private, work, private_book, work_book, _private_core: private_core, work_core, main, follower }
+}
+
+/// `count` contacts named "`prefix` N", at `prefixN@example.com` (lower case, no spaces), made in `account` as an
+/// import makes them.
+pub(crate) async fn make(account: &OpenAccount, prefix: &str, count: usize) {
+    let slug: String = prefix.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
+    let vcf: String = (0..count)
+        .map(|n| format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{prefix} {n}\r\nEMAIL:{slug}{n}@example.com\r\nTEL:+45 1000 {n:04}\r\nEND:VCARD\r\n"))
+        .collect();
+    let file = read_vcards(vcf.as_bytes()).expect("a file");
+    let imported = account.import_contacts(&file.cards, GAP, |_, _| true).await;
+    assert!(imported.stopped.is_none() && imported.failed.is_empty(), "{imported:?}");
+}
+
+/// The backups both accounts need before they are joined.
+pub(crate) async fn backed_up(two: &Two) -> Vec<bond::BackupFile> {
+    let main = bond::back_up(&two.main, "Private", GAP).await.expect("Private backed up");
+    let follower = bond::back_up(&two.follower, "Work", GAP).await.expect("Work backed up");
+    vec![main.file, follower.file]
+}
+
+/// Runs the follower until it is in step, as the app's runner would, each step at once; gives each run.
+pub(crate) async fn run_through(two: &Two, options: &Options) -> Vec<Ran> {
+    let mut runs = Vec::new();
+    loop {
+        let ran = bond::run(&two.main, &two.follower, options).await.expect("ran");
+        assert!(ran.stopped.is_none(), "{ran:?}");
+        let next = ran.next;
+        runs.push(ran);
+        if next.is_none() {
+            return runs;
+        }
+        assert!(runs.len() < 50, "the bond never came to rest: {runs:?}");
+    }
+}
+
+/// The names of `account`'s contacts, sorted.
+pub(crate) async fn names(account: &OpenAccount) -> Vec<String> {
+    let mut names: Vec<String> = account.contacts().await.expect("the contacts").into_iter().map(|row| row.name).collect();
+    names.sort();
+    names
+}
+
+/// The preview is the stores' alone, and says what the person will see: the counts, the direction, the follower's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_preview_says_what_the_bond_would_do() {
+    let two = two(false).await;
+    make(&two.main, "Friend", 3).await;
+    make(&two.follower, "Colleague", 2).await;
+    make(&two.follower, "Friend", 1).await; // Friend 0, as Work has the person too.
+    let preview = bond::preview(&two.main, "Private", &two.follower, "Work").await.expect("a preview");
+    assert_eq!((preview.main.contacts, preview.follower.contacts), (3, 3));
+    assert_eq!((preview.already_there, preview.own, preview.own_matched, preview.copies_found), (1, 3, 1, 0));
+    assert_eq!(preview.direction(), "Private → Work. Cera's copies follow Private");
+    assert_eq!(preview.copied(), "Private's 3 contacts are copied to Work, 1 of them there already by address");
+    assert_eq!(preview.own_line().as_deref(), Some("Work has 3 contacts of its own"));
+    assert_eq!(preview.call_out(), None);
+    let reversed = bond::preview(&two.follower, "Work", &two.main, "Private").await.expect("a preview");
+    assert_eq!(reversed.main.label, "Work");
+}
+
+/// A backup holds every property Proton keeps (the sending preferences, the UID) and each picture in the file: one on
+/// the web fetched once through Proton's proxy. It is listed with its account, and Remove takes it away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_holds_every_property_and_each_picture_in_the_file() {
+    let two = two(false).await;
+    let fields = ContactFields { name: "Ada Lovelace".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    two.main
+        .create_contact_with(&fields, "PHOTO;VALUE=uri:https://example.com/ada.jpg\r\nITEM1.X-PM-ENCRYPT:true\r\n")
+        .await
+        .expect("made");
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"\xff\xd8\xffjpeg".to_vec()))
+        .expect(1)
+        .mount(two.private.server())
+        .await;
+    let preview = bond::preview(&two.main, "Private", &two.follower, "Work").await.expect("a preview");
+    assert_eq!(preview.pictures_to_fetch, 1);
+    let backed = bond::back_up(&two.main, "Private", GAP).await.expect("backed up");
+    assert_eq!((backed.file.contacts, backed.file.whole, backed.pictures_fetched, backed.pictures_linked), (1, true, 1, 0), "{backed:?}");
+    assert_eq!(backed.line(), "Backed up 1 contact of Private, with their pictures");
+    let text = std::fs::read_to_string(&backed.file.path).expect("the file");
+    assert!(text.contains("PHOTO;VALUE=uri:data:image/jpeg;base64,/9j/anBlZw=="), "the picture in the file: {text}");
+    assert!(!text.contains("https://example.com"), "never a link: {text}");
+    assert!(text.contains("X-PM-ENCRYPT:true") && text.contains("UID:cera-"), "every property Proton keeps: {text}");
+    let listed = bond::backups(&two.private.paths().data);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].user_id.as_deref(), Some(PRIVATE));
+    bond::remove_backup(&two.private.paths().data, &listed[0]).expect("removed");
+    assert!(bond::backups(&two.private.paths().data).is_empty());
+}
+
+/// Nothing is written before both accounts are backed up; an account cannot follow itself; and Save Contacts In
+/// pointing elsewhere stops the bond in words.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bond_asks_first() {
+    let two = two(false).await;
+    let refused = bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &[], &options()).await;
+    assert_eq!(refused.expect_err("no backup").to_string(), "Back up Private first: nothing is written before both accounts are backed up");
+    let backups = backed_up(&two).await;
+    let itself = bond::join(&two.main, "Private", &two.main, "Private", OwnContacts::default(), &backups, &options()).await;
+    assert_eq!(itself.expect_err("itself").to_string(), "An account cannot copy its contacts to itself");
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    let again = bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await;
+    assert_eq!(again.expect_err("twice").to_string(), "Work already follows Private");
+    assert!(matches!(bond::standing(&two.follower).await.expect("standing"), bond::Standing::Follows { phase: Phase::Copying, .. }));
+    let backwards = bond::run(&two.follower, &two.main, &options()).await;
+    assert!(backwards.is_err(), "Private follows nothing");
+}
+
+/// The first copy goes a batch a run, the progress readable between, and goes on after a restart where it stopped;
+/// then each change in the main account (made, edited, deleted) is one write.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_copy_is_paced_resumes_after_a_restart_and_then_each_change_is_one_write() {
+    let mut two = two(false).await;
+    make(&two.main, "Friend", 25).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+
+    let first = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!((first.written, first.next), (10, Some(GAP)), "{first:?}");
+    let progress = bond::progress(&two.main, &two.follower, &options()).await.expect("progress");
+    assert_eq!(progress.line("Private", "Work"), "Copied 10 of 25");
+
+    // Cera quits and starts again: the copy goes on where it stopped.
+    let (work_core, follower) = two.work.restart(two.work_core).await;
+    two.work_core = work_core;
+    two.follower = follower;
+    let rest = run_through(&two, &options()).await;
+    assert_eq!(rest.iter().map(|ran| ran.written).sum::<usize>(), 15, "{rest:?}");
+    assert!(rest.iter().all(|ran| ran.asked() <= 1), "one request a run: {rest:?}");
+    let progress = bond::progress(&two.main, &two.follower, &options()).await.expect("progress");
+    assert_eq!(progress.line("Private", "Work"), "In step: 25 contacts");
+    assert_eq!(names(&two.follower).await, names(&two.main).await, "Work holds a copy of every one");
+    let copy = two.work_book.ids().into_iter().find(|id| two.work_book.text_of(id).contains("FN:Friend 7")).expect("a copy of Friend 7");
+    assert!(copy.starts_with(&format!("c-{}", bond::main_mark(PRIVATE))), "linked by its UID: {copy}");
+
+    // In step, a run asks nothing.
+    let idle = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!((idle.asked(), idle.next), (0, None), "{idle:?}");
+
+    // A change in Private: one write in Work.
+    let rows = two.main.contacts().await.expect("contacts");
+    let friend = rows.iter().find(|row| row.name == "Friend 3").expect("Friend 3");
+    let shown: ContactFields = two.main.contact(friend.id).await.expect("the card").into();
+    let edited = ContactFields { notes: vec!["Met at the lab".to_owned()], ..shown.clone() };
+    two.main.update_contact(friend.id, &shown, &edited).await.expect("edited");
+    let changed = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!((changed.written, changed.asked(), changed.next), (1, 1, None), "{changed:?}");
+    let copy = two.work_book.ids().into_iter().find(|id| two.work_book.text_of(id).contains("FN:Friend 3")).expect("the copy");
+    let card = two.follower.contact(two.follower.contact_local_id(&copy).await.expect("in the store")).await.expect("its card");
+    assert_eq!(card.notes, ["Met at the lab"], "the change reached Work");
+
+    // Deleted in Private: its copy goes, in one request.
+    two.main.delete_contacts(&[friend.id]).await.expect("deleted").done(Duration::from_secs(10)).await.expect("Proton has it");
+    let deleted = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!((deleted.deleted, deleted.asked()), (1, 1), "{deleted:?}");
+    assert!(!names(&two.follower).await.contains(&"Friend 3".to_owned()));
+}
+
+/// The follower's own contacts are brought into the main account, matched by address so no one is there twice (a
+/// match's details the main card lacks added to it), and deleted from the follower only once the copy is through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followers_own_contacts_are_brought_in_matched_by_address() {
+    let two = two(false).await;
+    make(&two.main, "Friend", 2).await;
+    make(&two.follower, "Colleague", 2).await;
+    let theirs = read_vcards(b"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Friend 0\r\nEMAIL:friend0@example.com\r\nNOTE:Works with us too\r\nEND:VCARD\r\n").expect("a card");
+    two.follower.import_contacts(&theirs.cards, GAP, |_, _| true).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::BringIntoMain, &backups, &options()).await.expect("joined");
+    let first = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!((first.brought, first.asked_main, first.asked_follower), (3, 1, 0), "one request into Private: {first:?}");
+    assert_eq!(names(&two.follower).await.len(), 3, "Work keeps its own until the copy is through");
+    run_through(&two, &options()).await;
+    assert_eq!(names(&two.main).await, ["Colleague 0", "Colleague 1", "Friend 0", "Friend 1"], "no one twice");
+    assert_eq!(names(&two.follower).await, names(&two.main).await, "Work holds copies only");
+    let rows = two.main.contacts().await.expect("contacts");
+    let friend = rows.iter().find(|row| row.name == "Friend 0").expect("Friend 0");
+    assert_eq!(two.main.contact(friend.id).await.expect("the card").notes, ["Works with us too"], "the match took what it lacked");
+    let brought: Vec<String> = two.private_book.ids().into_iter().filter(|id| id.starts_with(&format!("c-{}", bond::BROUGHT))).collect();
+    assert_eq!(brought.len(), 2, "Work's two own made in Private, the third matched: {brought:?}");
+    let copies = bond::main_mark(PRIVATE);
+    let follower_uids: Vec<String> = two.work_book.ids();
+    assert!(follower_uids.iter().all(|id| id.starts_with(&format!("c-{copies}"))), "only copies are left in Work: {follower_uids:?}");
+}
+
+/// Delete Them: the follower's own contacts go once the copy is through, in one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followers_own_contacts_are_deleted_when_the_person_says_so() {
+    let two = two(false).await;
+    make(&two.main, "Friend", 2).await;
+    make(&two.follower, "Colleague", 3).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::Delete, &backups, &options()).await.expect("joined");
+    let runs = run_through(&two, &options()).await;
+    assert_eq!(runs.iter().map(|ran| ran.deleted).sum::<usize>(), 3);
+    assert_eq!(names(&two.follower).await, ["Friend 0", "Friend 1"]);
+    assert_eq!(names(&two.main).await, ["Friend 0", "Friend 1"], "nothing reached Private");
+}
+
+/// After the copy: a contact added in the follower outside Cera is said, and moved into the main account (then copied
+/// back) or deleted; a copy changed outside Cera is said, and replaced by the main account's version at that person's
+/// next change, not before.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_happens_outside_cera_is_said_and_dealt_with() {
+    let two = two(false).await;
+    make(&two.main, "Friend", 2).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+
+    make(&two.follower, "Newcomer", 2).await;
+    let added = bond::added_outside(&two.main, &two.follower, &options()).await.expect("listed");
+    assert_eq!(bond::OutsideContact::line(&added, "Work").as_deref(), Some("2 contacts added in Work outside Cera"));
+    let moved = bond::move_to_main(&two.main, &two.follower, &[added[0].id], &options()).await.expect("moved");
+    assert_eq!((moved.brought, moved.deleted), (1, 1), "{moved:?}");
+    let deleted = bond::delete_outside(&two.follower, "added outside Cera", &[added[1].id]).await.expect("deleted");
+    assert_eq!(deleted.deleted, 1);
+    assert!(bond::added_outside(&two.main, &two.follower, &options()).await.expect("listed").is_empty());
+    run_through(&two, &options()).await;
+    assert_eq!(names(&two.main).await, ["Friend 0", "Friend 1", "Newcomer 0"]);
+    assert_eq!(names(&two.follower).await, names(&two.main).await, "moved, then copied back");
+
+    // A copy edited in Work's web interface: said, and left until the person's next change in Private.
+    let rows = two.follower.contacts().await.expect("contacts");
+    let copy = rows.iter().find(|row| row.name == "Friend 1").expect("the copy");
+    let shown: ContactFields = two.follower.contact(copy.id).await.expect("its card").into();
+    let outside = ContactFields { notes: vec!["Edited in the web app".to_owned()], ..shown.clone() };
+    two.follower.update_contact(copy.id, &shown, &outside).await.expect("edited outside Cera");
+    let seen = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!(seen.written, 0, "not written over at once: {seen:?}");
+    let progress = bond::progress(&two.main, &two.follower, &options()).await.expect("progress");
+    assert_eq!(progress.changed_outside, ["Friend 1"]);
+    assert_eq!(
+        progress.changed_outside_line("Private", "Work").as_deref(),
+        Some("1 copy was changed in Work outside Cera. Private's version replaces it at its next change")
+    );
+    let rows = two.main.contacts().await.expect("contacts");
+    let original = rows.iter().find(|row| row.name == "Friend 1").expect("Friend 1");
+    let shown: ContactFields = two.main.contact(original.id).await.expect("the card").into();
+    let edited = ContactFields { phones: vec!["+45 2222 2222".to_owned()], ..shown.clone() };
+    two.main.update_contact(original.id, &shown, &edited).await.expect("edited");
+    let replaced = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!(replaced.written, 1);
+    let copy = two.follower.contacts().await.expect("contacts").into_iter().find(|row| row.name == "Friend 1").expect("the copy");
+    let card = two.follower.contact(copy.id).await.expect("its card");
+    assert_eq!((card.phones, card.notes.is_empty()), (vec!["+45 2222 2222".to_owned()], true), "Private's version");
+    assert!(bond::progress(&two.main, &two.follower, &options()).await.expect("progress").changed_outside.is_empty());
+}
+
+/// Turning a follower off removes Cera's copies (one request) or keeps them as ordinary cards (none); turned on again,
+/// kept copies are found by their UID and linked with no request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follower_turned_off_keeps_or_removes_its_copies_and_kept_ones_are_found_again() {
+    let two = two(false).await;
+    make(&two.main, "Friend", 3).await;
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+    let kept = bond::leave(&two.follower, Leave::KeepCopies, &options()).await.expect("left");
+    assert_eq!((kept.deleted, kept.asked()), (0, 0));
+    assert_eq!(bond::standing(&two.follower).await.expect("standing"), bond::Standing::NotFollowing);
+    assert_eq!(names(&two.follower).await.len(), 3, "kept as ordinary cards");
+
+    let preview = bond::preview(&two.main, "Private", &two.follower, "Work").await.expect("a preview");
+    assert_eq!((preview.copies_found, preview.own), (3, 0));
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined again");
+    let found = run_through(&two, &options()).await;
+    assert_eq!(found.iter().map(Ran::asked).sum::<usize>(), 0, "found again, nothing written: {found:?}");
+    assert_eq!(bond::progress(&two.main, &two.follower, &options()).await.expect("progress").copied, 3);
+
+    let removed = bond::leave(&two.follower, Leave::RemoveCopies, &options()).await.expect("left");
+    assert_eq!((removed.deleted, removed.asked()), (3, 1));
+    assert!(names(&two.follower).await.is_empty());
+}
+
+/// Restore puts an account back as a backup has it: refused while it follows; then each contact not as it was is
+/// written again, and what the bond made since is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_puts_an_account_back_as_its_backup_has_it() {
+    let two = two(false).await;
+    make(&two.main, "Friend", 2).await;
+    make(&two.follower, "Colleague", 3).await;
+    let backups = backed_up(&two).await;
+    let work = backups.iter().find(|backup| backup.user_id.as_deref() == Some(WORK)).expect("Work's backup").clone();
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::Delete, &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+    assert_eq!(names(&two.follower).await, ["Friend 0", "Friend 1"]);
+    let refused = bond::restore(&two.follower, "Work", &work, GAP).await;
+    assert_eq!(
+        refused.expect_err("while following").to_string(),
+        "Turn off Copy Contacts To for Work first: Cera would copy the main account's contacts back"
+    );
+    bond::leave(&two.follower, Leave::KeepCopies, &options()).await.expect("left");
+    let restored = bond::restore(&two.follower, "Work", &work, GAP).await.expect("restored");
+    assert_eq!((restored.written, restored.deleted, restored.unchanged, restored.asked), (3, 2, 0, 2), "{restored:?}");
+    assert_eq!(restored.line(), "3 contacts put back, 2 contacts Cera made since removed");
+    assert_eq!(names(&two.follower).await, ["Colleague 0", "Colleague 1", "Colleague 2"]);
+    let again = bond::restore(&two.follower, "Work", &work, GAP).await.expect("restored again");
+    assert_eq!((again.written, again.unchanged, again.asked), (0, 3, 0), "as it was: nothing asked");
+}
+
+/// Copy Encryption Keys Too: off, a copy carries no key; turned on, every copy is written again with them, at the
+/// first copy's pace.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_are_copied_only_when_asked() {
+    let two = two(false).await;
+    let fields = ContactFields { name: "Ada Lovelace".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    two.main.create_contact_with(&fields, "ITEM1.X-PM-ENCRYPT:true\r\nITEM1.X-PM-SIGN:true\r\n").await.expect("made");
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    run_through(&two, &options()).await;
+    let copy = two.work_book.ids().pop().expect("the copy");
+    assert!(!two.work_book.text_of(&copy).contains("X-PM-"), "{}", two.work_book.text_of(&copy));
+    let with_keys = Options { copy_keys: true, ..options() };
+    let runs = run_through(&two, &with_keys).await;
+    assert_eq!(runs.iter().map(|ran| ran.written).sum::<usize>(), 1);
+    assert!(two.work_book.text_of(&copy).contains("X-PM-ENCRYPT:true"), "{}", two.work_book.text_of(&copy));
+}
+
+/// Groups by name: a copy's address is put in the follower's group of its original's group's name, made there first
+/// when the follower has none (paid plans only, as Proton allows).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_in_the_groups_of_its_original_by_name() {
+    let two = two(true).await;
+    make(&two.main, "Friend", 2).await;
+    let group = json!({ "ID": "g-friends", "Name": "Friends", "Path": "Friends", "Color": "#DB60D6", "Type": 2, "Display": 1, "Order": 1, "Sticky": 0, "Notify": 0 });
+    for (fake, id) in [(&two.private, "g-friends"), (&two.work, "g-friends-work")] {
+        let mut label = group.clone();
+        label["ID"] = json!(id);
+        Mock::given(method("POST")).and(path("/api/core/v4/labels")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Label": label }))).mount(fake.server()).await;
+        Mock::given(method("PUT"))
+            .and(path("/api/contacts/v4/contacts/emails/label"))
+            .respond_with(|request: &wiremock::Request| {
+                let asked: Value = request.body_json().expect("JSON");
+                let responses: Vec<Value> = asked["ContactEmailIDs"].as_array().expect("addresses").iter().map(|id| json!({ "ID": id, "Response": { "Code": 1000 } })).collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+            })
+            .mount(fake.server())
+            .await;
+    }
+    two.main.create_contact_group("Friends", "#DB60D6").await.expect("a group");
+    let friend = two.main.contacts().await.expect("contacts").into_iter().find(|row| row.name == "Friend 1").expect("Friend 1");
+    two.main.add_contacts_to_group(&[friend.id], "g-friends").await.expect("in the group");
+    let backups = backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options()).await.expect("joined");
+    let runs = run_through(&two, &options()).await;
+    assert_eq!(runs.iter().map(|ran| ran.regrouped).sum::<usize>(), 1, "{runs:?}");
+    let groups = two.follower.contact_groups().await.expect("Work's groups");
+    assert_eq!(groups.iter().map(|group| (group.name.as_str(), group.members)).collect::<Vec<_>>(), [("Friends", 1)]);
+    let again = bond::run(&two.main, &two.follower, &options()).await.expect("ran");
+    assert_eq!(again.asked(), 0, "{again:?}");
+}

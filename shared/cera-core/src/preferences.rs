@@ -504,6 +504,14 @@ pub struct Preferences {
     /// always does.
     #[serde(default = "on")]
     pub signature_in_replies: bool,
+    /// Copy Encryption Keys Too (Preferences, Sync: Copy Contacts To): a follower's copies carry the main account's
+    /// keys and sending preferences for each address. Off by default: a copy carries the card's ordinary details only,
+    /// so a follower's keys and trust are never set by Cera unasked (`crate::contacts::bond`).
+    #[serde(default)]
+    pub copy_encryption_keys: bool,
+    /// What becomes of a contact added in a follower outside Cera: asked about by default.
+    #[serde(default)]
+    pub contacts_added_outside: crate::contacts::bond::Outside,
 }
 
 const fn on() -> bool {
@@ -556,6 +564,8 @@ impl Default for Preferences {
             website_icons: true,
             save_contacts_in: None,
             signature_in_replies: true,
+            copy_encryption_keys: false,
+            contacts_added_outside: crate::contacts::bond::Outside::Ask,
         }
     }
 }
@@ -615,6 +625,8 @@ impl Preferences {
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
             save_contacts_in: field(&kept, "saveContactsIn", defaults.save_contacts_in).filter(|user_id| !user_id.is_empty()),
             signature_in_replies: field(&kept, "signatureInReplies", defaults.signature_in_replies),
+            copy_encryption_keys: field(&kept, "copyEncryptionKeys", defaults.copy_encryption_keys),
+            contacts_added_outside: field(&kept, "contactsAddedOutside", defaults.contacts_added_outside),
         }
         .sane()
     }
@@ -778,6 +790,8 @@ mod tests {
             website_icons: false,
             save_contacts_in: Some("user-work".to_owned()),
             signature_in_replies: false,
+            copy_encryption_keys: true,
+            contacts_added_outside: crate::contacts::bond::Outside::MoveToMain,
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);
@@ -798,6 +812,8 @@ mod tests {
         assert!(defaults.website_icons, "website icons are on until turned off");
         assert_eq!(defaults.save_contacts_in, None, "contacts are saved by today's rule until an account is chosen");
         assert!(defaults.signature_in_replies, "a reply and a forward begin with the signature (maintainer, 2026-12-30)");
+        assert!(!defaults.copy_encryption_keys, "a copy carries the ordinary details only until Copy Encryption Keys Too");
+        assert_eq!(defaults.contacts_added_outside, crate::contacts::bond::Outside::Ask, "a contact added outside Cera is asked about");
         assert_eq!(defaults.launch_window, LaunchWindow::Mail);
         assert_eq!(defaults.app_icon(Platform::Linux, false).key(), "ivory");
         assert_eq!(defaults.app_icon(Platform::Linux, true).key(), "ivory", "Ivory in the dark style too (maintainer, 2026-12-29)");

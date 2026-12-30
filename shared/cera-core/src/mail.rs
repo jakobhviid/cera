@@ -134,6 +134,10 @@ pub enum MailError {
     /// An invitation not answered, and why, said before anything was asked of Proton.
     #[error("{0}")]
     Invitation(&'static str),
+    /// The contacts bond would not do what it was asked, and why (`contacts::bond`), said before anything was asked of
+    /// Proton.
+    #[error("{0}")]
+    Bond(#[from] crate::contacts::bond::Refusal),
     /// The conversation or message is not at Proton any more: it was deleted there, or from another device. A window
     /// says so in words, never with an ID.
     #[error("it was deleted at Proton, or from another device")]
@@ -160,6 +164,7 @@ impl MailError {
             | Self::Extra(_)
             | Self::Invitation(_)
             | Self::Filter(_)
+            | Self::Bond(_)
             | Self::Gone => false,
         }
     }

@@ -183,7 +183,7 @@ impl OpenAccount {
     }
 
     /// The addresses of `wanted` put in the group or taken out of it, those already so left out of the one request.
-    async fn relabel(&self, wanted: &[(u64, String)], group: &str, member: bool) -> Result<Vec<(u64, String)>, MailError> {
+    pub(super) async fn relabel(&self, wanted: &[(u64, String)], group: &str, member: bool) -> Result<Vec<(u64, String)>, MailError> {
         self.needs_the_line()?;
         let mut changed: Vec<(u64, ContactEmail)> = Vec::new();
         let mut contacts: Vec<u64> = wanted.iter().map(|(contact, _)| *contact).collect();

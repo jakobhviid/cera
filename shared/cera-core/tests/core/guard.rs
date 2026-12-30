@@ -365,6 +365,22 @@ const SEARCHED_OVER_ACCOUNTS: Budget = Budget { first: 1, again: 0 };
 /// event loop keeps current, so the web app's own request for it (its dashboard's) is not Cera's to make: nothing.
 const PLAN_READ: Budget = Budget { first: 0, again: 0 };
 
+/// Contacts across accounts (`cera_core::contacts::bond`). The preview is read from the two stores: nothing. A backup
+/// asks only for what the store lacks, here one picture on the web, through Proton's proxy as the fill asks it; again,
+/// nothing. The first copy of 25 contacts: ten to a request, as the web app imports, one request a run and a run every
+/// `FIRST_COPY_GAP` (five cards a minute); in step, nothing. A change in the main account, one write in the follower; a
+/// deletion, one. A follower's own contacts brought in: one request into the main account for up to ten, and one
+/// deletion in the follower once the copy is through; deleted instead, the one deletion. Restore of three contacts with
+/// the bond's two copies to remove: one request each way; again, as it was, nothing.
+const BOND_PREVIEWED: Budget = Budget { first: 0, again: 0 };
+const BOND_BACKED_UP: Budget = Budget { first: 1, again: 0 };
+const BOND_FIRST_COPY: Budget = Budget { first: 3, again: 0 };
+const BOND_CHANGE: Budget = Budget { first: 1, again: 0 };
+const BOND_DELETION: Budget = Budget { first: 1, again: 0 };
+const BOND_OWN_BROUGHT_IN: Budget = Budget { first: 2, again: 0 };
+const BOND_OWN_DELETED: Budget = Budget { first: 1, again: 0 };
+const BOND_RESTORED: Budget = Budget { first: 2, again: 0 };
+
 /// Every request Proton has had, once none has come for a while: the background work a flow leaves (the SDK's
 /// prefetch) counts as the flow's.
 async fn settled_count(fake: &FakeProton) -> usize {
@@ -8762,4 +8778,145 @@ async fn the_contacts_apps_duplicates_and_merge_ask_proton_what_a_merge_asks() {
     assert_eq!(key.as_deref(), Some(sets[0].keys[0].as_str()));
     within("three duplicates merged over the wire", &THREE_MERGED, settled_count(&fake).await - before, 0);
     process.quit();
+}
+
+/// The bond's preview and backup: the preview asks nothing of either account, and a backup only for the picture on the
+/// web its store did not keep, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bonds_preview_and_backup_keep_to_their_budgets() {
+    use cera_core::contacts::ContactFields;
+    use cera_core::contacts::bond;
+    let two = crate::bond::two(false).await;
+    crate::bond::make(&two.main, "Friend", 12).await;
+    crate::bond::make(&two.follower, "Colleague", 5).await;
+    let fields = ContactFields { name: "Ada Lovelace".to_owned(), emails: vec!["ada@example.com".to_owned()], ..ContactFields::default() };
+    two.main.create_contact_with(&fields, "PHOTO;VALUE=uri:https://example.com/ada.jpg\r\n").await.expect("made");
+    Mock::given(method("GET"))
+        .and(path("/api/core/v4/images"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"\xff\xd8\xffjpeg".to_vec()))
+        .mount(two.private.server())
+        .await;
+
+    let before = (settled_count(&two.private).await, settled_count(&two.work).await);
+    let preview = bond::preview(&two.main, "Private", &two.follower, "Work").await.expect("a preview");
+    assert_eq!((preview.main.contacts, preview.own, preview.pictures_to_fetch), (13, 5, 1));
+    let first = settled_count(&two.private).await + settled_count(&two.work).await - before.0 - before.1;
+    bond::preview(&two.main, "Private", &two.follower, "Work").await.expect("a preview again");
+    let again = settled_count(&two.private).await + settled_count(&two.work).await - before.0 - before.1 - first;
+    within("the bond's preview", &BOND_PREVIEWED, first, again);
+
+    let before = settled_count(&two.private).await;
+    let backed = bond::back_up(&two.main, "Private", Duration::ZERO).await.expect("backed up");
+    assert_eq!((backed.file.contacts, backed.pictures_fetched), (13, 1));
+    let first = settled_count(&two.private).await - before;
+    bond::back_up(&two.main, "Private", Duration::ZERO).await.expect("backed up again");
+    let again = settled_count(&two.private).await - before - first;
+    within("a backup with one picture on the web not kept", &BOND_BACKED_UP, first, again);
+}
+
+/// The first copy at its pace, one request a run; in step, nothing; then a change and a deletion in the main account,
+/// one write each in the follower, and nothing asked of the main account at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bonds_first_copy_and_its_changes_keep_to_their_budgets() {
+    use cera_core::contacts::ContactFields;
+    use cera_core::contacts::bond::{self, Options, OwnContacts, Phase};
+    assert_eq!((bond::FIRST_COPY_BATCH, bond::FIRST_COPY_GAP), (10, Duration::from_secs(120)), "five cards a minute");
+    assert_eq!(Options::default().first_gap, bond::FIRST_COPY_GAP);
+    let two = crate::bond::two(false).await;
+    crate::bond::make(&two.main, "Friend", 25).await;
+    let options = crate::bond::options();
+    let backups = crate::bond::backed_up(&two).await;
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::default(), &backups, &options).await.expect("joined");
+
+    let before = (settled_count(&two.private).await, settled_count(&two.work).await);
+    let mut runs = 0;
+    loop {
+        let start = settled_count(&two.work).await;
+        let ran = bond::run(&two.main, &two.follower, &options).await.expect("ran");
+        let asked = settled_count(&two.work).await - start;
+        assert!(asked <= 1, "one request a run, at the pace's gap: {asked} ({ran:?})");
+        assert_eq!(ran.asked(), asked, "{ran:?}");
+        runs += 1;
+        if ran.next.is_none() {
+            assert_eq!(ran.phase, Some(Phase::Following));
+            break;
+        }
+        assert_eq!(ran.next, Some(options.first_gap), "{ran:?}");
+        assert!(runs < 10, "{ran:?}");
+    }
+    let first = settled_count(&two.work).await - before.1;
+    assert_eq!(settled_count(&two.private).await, before.0, "the main account is asked nothing");
+    bond::run(&two.main, &two.follower, &options).await.expect("in step");
+    let again = settled_count(&two.work).await - before.1 - first;
+    within("the bond's first copy of 25 contacts", &BOND_FIRST_COPY, first, again);
+
+    let rows = two.main.contacts().await.expect("contacts");
+    let friend = rows.iter().find(|row| row.name == "Friend 4").expect("Friend 4");
+    let shown: ContactFields = two.main.contact(friend.id).await.expect("the card").into();
+    let edited = ContactFields { notes: vec!["Changed".to_owned()], ..shown.clone() };
+    two.main.update_contact(friend.id, &shown, &edited).await.expect("edited");
+    let before = (settled_count(&two.private).await, settled_count(&two.work).await);
+    bond::run(&two.main, &two.follower, &options).await.expect("ran");
+    let first = settled_count(&two.work).await - before.1;
+    bond::run(&two.main, &two.follower, &options).await.expect("ran again");
+    let again = settled_count(&two.work).await - before.1 - first;
+    assert_eq!(settled_count(&two.private).await, before.0, "the main account is asked nothing");
+    within("a change copied", &BOND_CHANGE, first, again);
+
+    two.main.delete_contacts(&[friend.id]).await.expect("deleted").done(WAIT).await.expect("Proton has it");
+    let before = settled_count(&two.work).await;
+    bond::run(&two.main, &two.follower, &options).await.expect("ran");
+    let first = settled_count(&two.work).await - before;
+    bond::run(&two.main, &two.follower, &options).await.expect("ran again");
+    within("a deletion copied", &BOND_DELETION, first, settled_count(&two.work).await - before - first);
+}
+
+/// A follower's own contacts brought into the main account (one request for three, one of them matched by address)
+/// and deleted from it once the copy is through; or deleted, one request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followers_own_contacts_brought_in_or_deleted_keep_to_their_budgets() {
+    use cera_core::contacts::bond::{self, OwnContacts};
+    for own in [OwnContacts::BringIntoMain, OwnContacts::Delete] {
+        let two = crate::bond::two(false).await;
+        crate::bond::make(&two.main, "Friend", 2).await;
+        crate::bond::make(&two.follower, "Colleague", 2).await;
+        crate::bond::make(&two.follower, "Friend", 1).await;
+        let options = crate::bond::options();
+        let backups = crate::bond::backed_up(&two).await;
+        bond::join(&two.main, "Private", &two.follower, "Work", own, &backups, &options).await.expect("joined");
+        let before = (settled_count(&two.private).await, settled_count(&two.work).await);
+        let runs = crate::bond::run_through(&two, &options).await;
+        let into_main = settled_count(&two.private).await - before.0;
+        let written: usize = runs.iter().map(|ran| ran.written).sum();
+        // What is not the copies' own writes: the bringing in, and the deletion in the follower.
+        let own_asked = into_main + settled_count(&two.work).await - before.1 - written.div_ceil(bond::FIRST_COPY_BATCH);
+        let again_before = (settled_count(&two.private).await, settled_count(&two.work).await);
+        bond::run(&two.main, &two.follower, &options).await.expect("in step");
+        let again = settled_count(&two.private).await + settled_count(&two.work).await - again_before.0 - again_before.1;
+        match own {
+            OwnContacts::BringIntoMain => within("a follower's own three contacts brought in", &BOND_OWN_BROUGHT_IN, own_asked, again),
+            OwnContacts::Delete => within("a follower's own three contacts deleted", &BOND_OWN_DELETED, own_asked, again),
+        }
+    }
+}
+
+/// Restore of a follower's backup once it is turned off: its three contacts written in one request, the two copies
+/// removed in one; again, nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_keeps_to_its_budget() {
+    use cera_core::contacts::bond::{self, Leave, OwnContacts};
+    let two = crate::bond::two(false).await;
+    crate::bond::make(&two.main, "Friend", 2).await;
+    crate::bond::make(&two.follower, "Colleague", 3).await;
+    let options = crate::bond::options();
+    let backups = crate::bond::backed_up(&two).await;
+    let work = backups.iter().find(|backup| backup.user_id.as_deref() == Some(crate::bond::WORK)).expect("Work's").clone();
+    bond::join(&two.main, "Private", &two.follower, "Work", OwnContacts::Delete, &backups, &options).await.expect("joined");
+    crate::bond::run_through(&two, &options).await;
+    bond::leave(&two.follower, Leave::KeepCopies, &options).await.expect("left");
+    let before = settled_count(&two.work).await;
+    bond::restore(&two.follower, "Work", &work, Duration::ZERO).await.expect("restored");
+    let first = settled_count(&two.work).await - before;
+    bond::restore(&two.follower, "Work", &work, Duration::ZERO).await.expect("restored again");
+    within("a restore", &BOND_RESTORED, first, settled_count(&two.work).await - before - first);
 }

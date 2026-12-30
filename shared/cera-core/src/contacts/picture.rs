@@ -242,6 +242,31 @@ impl OpenAccount {
         Ok(())
     }
 
+    /// How many pictures the contacts' cards name on the web that the next fill would fetch (not kept, and not found
+    /// missing lately under the rules of now): what a backup fetches first. The store only.
+    pub(crate) async fn web_pictures_to_fetch(&self) -> Result<usize, MailError> {
+        let mut tether = self.context().user_stash().connection();
+        tables(&mut tether).await?;
+        let shown = self.web_pictures_shown().await?;
+        let retry = i64::try_from(PICTURE_RETRY.as_secs()).unwrap_or(i64::MAX);
+        let fresh: HashSet<String> = tether
+            .do_query("SELECT url, image IS NOT NULL, tried, rules FROM cera_contact_pictures", vec![], move |mut rows| {
+                let mut fresh = HashSet::new();
+                while let Ok(Some(row)) = rows.next() {
+                    if let (Ok(url), Ok(got), Ok(tried), Ok(rules)) =
+                        (row.get::<_, String>(0), row.get::<_, bool>(1), row.get::<_, i64>(2), row.get::<_, i64>(3))
+                        && (got || (rules >= PICTURE_RULES && now().saturating_sub(tried) < retry))
+                    {
+                        fresh.insert(url);
+                    }
+                }
+                fresh
+            })
+            .await
+            .map_err(sdk)?;
+        Ok(shown.iter().filter(|url| !fresh.contains(*url)).count())
+    }
+
     /// Keeps each of `urls` as an earlier version did when the proxy could not get it: not got, tried now, judged by no
     /// rules. For the tests, to show such a picture is asked once again.
     #[doc(hidden)]

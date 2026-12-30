@@ -416,6 +416,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | An export of cards the store lacks would fetch each by itself, and a drag out must never ask Proton | `OpenAccount::export_contacts` reads the cards from the store and fetches only those it lacks, each by itself a pause apart when a few are missing and by the fill's pages of fifty when many are (the person asked for these cards); `export_stored_contacts`, which a drag out uses, asks nothing and leaves out a contact whose cards are not on this computer (tested: 3 missing contacts 3 requests, 120 in 3, a second export none, the stored one none) |
 | The SDK's list watch rings on `contacts` and `contact_emails` only, so a group changed on another device shows when a contact next changes; Proton's refresh stores every contact again under a new local ID, so a window holding the old one finds nothing; a save into a contact deleted elsewhere fails in the SDK's words (`ContactDoesNotHaveRemoteId`), or after a request | `watch_contacts` also watches the groups' tables; a window follows its contact by Proton's ID (`contact_standing`: same, moved or gone, from the store); `update_contact` says "the contact no longer exists" (`is_gone`) before any request for a contact the store lacks and for one Proton says is not there (tested: events for a group, a deletion and a refresh; the budget in `guard.rs` is 0) |
 | A contact made or changed, by an import, a merge, a copy to another account, a sync from the system's address book or on any device, comes back in Proton's next poll of the contacts' events, which names only its ID and the action (v6), and the SDK's event source (`ContactEventCache::fetch_contacts`) asked for each with `GET contacts/v4/contacts/{id}`, one request each and all at once, though the store holds it already, kept whole from the `POST`'s answer with the cards Cera sent (seen on a GNOME VM after a copy to the other account and after four contacts synced from the system, 2026-12-28): 120 contacts imported, merged or synced cost 120 requests where the web app's loop asks two | As the web app (`packages/shared/lib/eventManager/updateCollectionAsyncV6.ts`, `n = 6`, with `packages/mail/store/contacts/index.ts` and `packages/account/contactEmails/index.ts`), by patch 0023, never above the web app's count: the web app counts every entry of the event against its six, deletes included, fetches each for six or fewer (`getContact` for each contact, and `getContactEmail` for each address too, which the SDK does not), and reloads its list past six. The event source loads the list and its addresses once, paged as the SDK's own list load (`Contact::fetch_listed`, a thousand to a page, as the web app's `CONTACTS_LIMIT` and `CONTACT_EMAILS_LIMIT`, so two requests at least), when the event has more than six entries and more than two contacts to fetch, and takes the named contacts from it; otherwise it fetches each, once however often the event names it, so seven deletions cost nothing and one contact made among six deleted one request. The list has no cards: a contact whose `ModifyTime` is the one the store holds keeps its stored cards (`keep_unchanged_cards`), so a contact Cera has just made or changed is saved as it is with nothing more asked, and one changed since is saved without its old cards and fetched whole when next read, as `sync_with_card` does. The request is the event loop's cost, never the making's: the budgets of an import, a copy or a sync count Cera's own requests. The fake Proton models it (`announce_made`: the poll's event naming each contact made, served whole as Proton's `GET` serves it, and in Proton's list and its addresses), and `guard.rs` holds it to the web app's count: `contacts_copied_to_another_account_keep_to_their_budget` one request for one contact copied and none on a poll with nothing new (`COPIES_ANNOUNCED`), `contacts_from_the_system_announced_keep_to_the_web_apps_count` three for three synced (`SYSTEM_CONTACTS_ANNOUNCED`), `many_contacts_announced_load_the_list_once_as_the_web_app_does` six for six imported and two for 20 or 120 (`FEW_CONTACTS_ANNOUNCED`, `MANY_CONTACTS_ANNOUNCED`), `contacts_made_and_deleted_announced_cost_no_more_than_the_web_apps` two for three made and four deleted, one for one made and six deleted, none for seven deleted; `a_contact_changed_at_proton_among_many_named_is_kept_without_its_old_card` shows the cards kept and dropped |
+| The SDK's contact create makes a new contact at each call, and keeps no record of which contact was made from which, so a copy to another account repeated after a quit, a lost answer or a reinstall makes a second card for the same person | The bond (`contacts/bond`, "Contacts") writes each copy with `POST contacts/v4/contacts`, `Overwrite` 1 and a UID made from the two accounts' and the original's IDs (`copy_uid`), so Proton replaces the copy in place, keeping its ID (seen for the lab accounts, 2026-12-30), and a copy found again by its UID is linked with no request when its card is unchanged (tested: `tests/core/bond.rs`, `a_follower_turned_off_keeps_or_removes_its_copies_and_kept_ones_are_found_again`, `the_first_copy_is_paced_resumes_after_a_restart_and_then_each_change_is_one_write`; budgets in `guard.rs`) |
 | The SDK's contact list (`Contact::contact_list`) loads every contact with three store queries each (its groups, its addresses, and one per address), about a second for 20,000 contacts in a debug build, and the Contacts window read it on every ring for every account | `OpenAccount::contacts` is one query, the contacts not deleted joined with their addresses in the SDK's order (`display_order`), held to give the SDK's list exactly (`tests/core/contacts.rs`, `the_list_query_gives_what_the_sdks_list_gives`) and bounded at 20,000 (`tests/core/scale.rs`); the window reads only the accounts that rang |
 | A password under eight characters is refused by the SDK as a `PasswordError` deep in `MailContextError` | `OpenDraft::set_password` refuses it first, in words (`ExtraRefusal::PasswordTooShort`, tested) |
 | The SDK attaches the sender's public key only as the account's setting says (`MailSettings::attach_public_key`), as a draft begins: it offers no choice for one draft | `OpenDraft::set_public_key` takes the SDK's own steps for one draft (`Attachment::gen_public_key`, the file kept waiting for the draft's save as the SDK keeps it, uploaded at once when Proton has the draft), and `attaches_public_key` reads the draft's own key by its name, never a key forwarded with a message (tested: the account's setting as the default, off and on again with nothing asked of Proton before a save, uploaded with the save, taken off at Proton) |
@@ -614,7 +615,7 @@ its details and the change, as the web calendar) and deleted (1), a meeting rena
 (1, none again), the filters listed (1, none again while kept), a filter made, changed, turned on or off, ordered or
 deleted (1 each; the web app's order is 2), a Sieve filter saved (2: Proton's check, then the filter), the
 auto-reply read (1, none again while kept) and set (1 each time), and a folder moved, its editor saved or a folder
-colour setting changed (1, none again).
+colour setting changed (1, none again), and each step of the contacts bond ("Contacts across accounts: the bond").
 
 Flatpak impact: none (in-process counts, no permission).
 
@@ -1791,6 +1792,72 @@ duplicates 5 the first time, as the web app's (the three cards fetched, the merg
 when the store holds the cards, and 0 again; an address's encryption read 0; a change 3 (the fresh copy, the put,
 the contact fetched), as an edit. Flatpak impact: none in the core; Import Key… is the window's file chooser, through
 the portal.
+
+**Contacts across accounts: the bond** (ROADMAP.md, "Contacts across accounts", approved 2026-12-30; the core,
+`contacts/bond.rs` and its parts; the Sync page that drives it is the windows'). One direction only: the **main**
+account is the one Preferences' Save Contacts In chose (`cera_core::save_in`), and each other account may **follow**
+it (Copy Contacts To, a switch per account), holding Cera's copy of each of main's contacts. Two accounts or more, as
+every account is a key: the bond is recorded in each follower's own store (`cera_bond`, `cera_bond_links`,
+`cera_bond_own`), never in main's and never as one global, so a follower names its main by Proton's user ID and a
+main never follows. A caller checks the recorded main against Save Contacts In: a follower whose copies follow another
+account is refused (`Refusal::FollowsAnother`) until turned off, so changing Save Contacts In never rewrites a
+follower's cards in silence. What each step does, and why:
+
+- **A copy names its original in its UID**, `cera-copy-<main>-<original>` (`copy_uid`; each part the short hash
+  `contacts/sync.rs` uses, so the UID says nothing of either account or contact), and the store's link row keeps the
+  original's Proton ID, the copy's UID, the original's `ModifyTime` and a key of what was written. The UID is in the
+  signed card, so the link survives a reinstall: a copy found again by its UID is linked with no request when its
+  card is what Cera would write. Writes are `POST contacts/v4/contacts` with `Overwrite` 1 and the copy's UID, so a
+  write repeated after a quit or a lost answer replaces the same contact in place (seen live, 2026-12-30: the contact
+  keeps its ID) and never makes a second.
+- **The preview reads the store only** (`preview`, no request): how many contacts are copied, how many of them the
+  follower has already by address, the follower's own, the direction in words ("Private → Work. Cera's copies follow
+  Private"), and a call-out when main has few and the follower many (`FEW_AND_MANY`: the follower's own more than
+  twice main's and at least 20 more), since the likeliest mistake is choosing the wrong main.
+- **Nothing is written before each account is backed up whole** (`back_up`; `join` refuses without a whole backup
+  of each made in the last hour). A backup is a vCard file of every contact with every property Proton keeps (the
+  signed and encrypted parts, `X-PM-*` and `KEY` included, the groups as `CATEGORIES` from the store), in the data
+  folder's `contacts-bond/backups` (`0700`, files `0600`), listed in an index with the account and the count. A
+  picture on the web is embedded as a `data:` URI from what the contacts' fill kept, never left as a link, since a
+  link may be gone when the backup is needed; one the fill has not kept is fetched first, once, paced as the fill
+  is (`fill_contact_cards`), so a backup asks only for the cards and pictures the store lacks, and a picture the
+  proxy could not get is kept as its link and counted. **Restore** (`restore`) puts an account back as its file has
+  it: each card that differs written with `Overwrite`, ten to a request, and the bond's own copies and brought-in
+  contacts the file lacks deleted; nothing else is deleted, and it is refused while the account follows, which would
+  undo it at the next run.
+- **The first copy is paced** (`run`): ten cards to a request (`FIRST_COPY_BATCH`), two minutes between two
+  (`FIRST_COPY_GAP`, five a minute), main's contacts nearest first (the last used, then by name), main asked nothing.
+  Its state is the store's (`Phase`: Bringing, Copying, Finishing, Following), so a quit or a restart goes on where it
+  was and `progress` says how far in words ("Copied 120 of 400"); a follower with nothing of its own to delete is
+  in step as the last batch lands. After it, each change is one write (`CHANGE_GAP`, two seconds, between the
+  requests of one run; more than ten cards changed at once go at the first copy's pace): a contact new or edited in
+  main is one `POST` to each follower, one deleted one deletion, a picture travels in the card, and groups go by name (`bond/groups.rs`: a group main has is made in the
+  follower with its colour and the copies put in it through the labels' calls, only on a plan that may edit groups,
+  and only when a membership differs). A copy carries no `CATEGORIES`, since the follower's groups are its own
+  labels.
+- **Encryption keys stay behind unless asked** (Copy Encryption Keys Too, Preferences' `copyEncryptionKeys`, off by
+  default): a key pinned in main is the person's decision for main, and the follower's own pinned keys for an address
+  are kept in the copy, with that address.
+- **The follower's own contacts** from before the bond are the person's choice, after the backup: brought into main
+  (one batch at a time before the copy; one matched by address is merged into main's with the merge's rules and
+  written only if that adds something, the others made in main under a `cera-brought-` UID, so a repeat finds them)
+  or deleted. Either way the follower's own are deleted only once the copy is through (one request), so the follower
+  is never without a card for a person.
+- **What happens outside Cera.** A contact added to a follower elsewhere is listed (`added_outside`) with Move to Main
+  and Delete (`move_to_main`, `delete_outside`, which backs it up first); Preferences' `contactsAddedOutside` may do
+  either on its own, off (Ask) by default. A copy edited elsewhere is noted ("changed outside") and replaced by main's
+  at the next change to it, and one deleted elsewhere is made again then; nothing is overwritten the moment it is
+  seen, so the Sync page can say it first. A card Proton refuses is noted and not tried again until main's changes.
+- **Turning a follower off** (`leave`) removes its copies (one request) or keeps them as ordinary cards, and clears
+  its record; kept copies keep their UIDs, so following again finds them with no request.
+
+Requests (`guard.rs`): the preview 0; a backup 1 when the store lacks the cards (the fill's own, 0 when it holds them
+and their pictures); the first copy of 25 contacts 3, one a run; a change 1 and a deletion 1; the follower's own
+brought in 2 (the batch into main and the deletion after) or deleted 1; a restore 2; main is asked nothing by the copy.
+The copies come back in the follower's next event poll, which the event source asks for as the web app's count allows
+("Using the SDK"); that is the loop's cost, never the bond's. What drives `run` (the main's contacts ringing, and
+`Ran::next`) is the windows'. Flatpak impact: none (the backups are files in the app's own data folder; the requests
+are the ones the window makes).
 
 ## What Cera may keep itself
 

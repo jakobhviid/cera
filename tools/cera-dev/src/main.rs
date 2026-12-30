@@ -228,6 +228,28 @@ usage:
                                 then every <then> for <for>; the log shows each poll with
                                 CERA_LOG=info,mail_muon::client::middleware::logging=debug
 
+  cera-dev bond-preview <main> <follower>
+                                what copying <main>'s contacts to <follower> would do (Copy Contacts To), from the
+                                stores alone
+  cera-dev bond-backup <account>
+                                back up every contact of the account for the bond, pictures in the file
+  cera-dev bond-backups         the bond's backups, newest first
+  cera-dev bond-remove-backup <file>
+                                remove one of the bond's backups
+  cera-dev bond-restore <account> <file>
+                                put the account's contacts back as a backup has them
+  cera-dev bond-join <main> <follower> bring|delete [only <prefix>]
+                                make <follower> follow <main> (backups of both made in the last hour), its own
+                                contacts brought into <main> or deleted; with only, the bond touches contacts whose
+                                name starts with <prefix> alone (for the lab accounts' live check)
+  cera-dev bond-run <main> <follower> [only <prefix>]
+                                run the bond until it is in step, at its pace (a batch every two minutes in the first
+                                copy), printing each run and its requests
+  cera-dev bond-progress <main> <follower> [only <prefix>]
+                                how far the follower is, and what was added or changed in it outside Cera
+  cera-dev bond-leave <follower> keep|remove [only <prefix>]
+                                turn the follower off, its copies kept as ordinary cards or removed
+
   cera-dev serve <socket>       start the core process as the Mac's apps reach it (every kept account opened) and
                                 serve its wire at <socket> until Enter or the end of input
   cera-dev wire <socket> [mark-read <account> <id>...]
@@ -428,6 +450,27 @@ fn command(args: &[&str]) -> ExitCode {
         ["contract", account, "record", "writes"] => run(contract(account, true, true)),
         ["contacts", account] => run(contacts(account)),
         ["fill-cards", account] => run(fill_cards(account)),
+        ["bond-preview", main, follower] => run(bond_preview(main, follower)),
+        ["bond-backup", account] => run(bond_backup(account)),
+        ["bond-backups"] => run(bond_backups()),
+        ["bond-remove-backup", file] => run(bond_remove_backup(file)),
+        ["bond-restore", account, file] => run(bond_restore(account, file)),
+        ["bond-join", main, follower, own @ ("bring" | "delete"), ref only @ ..] => match bond_only(only) {
+            Ok(only) => run(bond_join(main, follower, own, only)),
+            Err(error) => fail(error),
+        },
+        ["bond-run", main, follower, ref only @ ..] => match bond_only(only) {
+            Ok(only) => run(bond_run(main, follower, only)),
+            Err(error) => fail(error),
+        },
+        ["bond-progress", main, follower, ref only @ ..] => match bond_only(only) {
+            Ok(only) => run(bond_progress(main, follower, only)),
+            Err(error) => fail(error),
+        },
+        ["bond-leave", follower, way @ ("keep" | "remove"), ref only @ ..] => match bond_only(only) {
+            Ok(only) => run(bond_leave(follower, way, only)),
+            Err(error) => fail(error),
+        },
         ["poll", account] => run(poll(account)),
         ["alarms", account, calendar, from, to] => run(alarms(account, calendar, from, to)),
         ["reminders", account] => run(reminders(account, "24")),
@@ -1760,6 +1803,169 @@ async fn fill_cards(which: &str) -> Result<(), String> {
         "{} requests, {} contacts given their cards, {} left; pictures on the web: {} asked, {} kept, {} left",
         filled.asked, filled.kept, filled.left, filled.pictures_asked, filled.pictures, filled.pictures_left
     );
+    Ok(())
+}
+
+/// `[only <prefix>]` of a bond command.
+fn bond_only(rest: &[&str]) -> Result<Option<String>, String> {
+    match rest {
+        [] => Ok(None),
+        ["only", prefix] => Ok(Some((*prefix).to_owned())),
+        _ => Err("expected only <prefix>".to_owned()),
+    }
+}
+
+/// The label an account is called by in the bond's lines and file names: its display name, never its address.
+async fn bond_label(core: &Core, account: &OpenAccount) -> String {
+    let accounts = core.accounts().await.unwrap_or_default();
+    accounts
+        .iter()
+        .find(|kept| kept.user_id == account.user_id)
+        .and_then(|kept| kept.display_name.clone())
+        .unwrap_or_else(|| "Account".to_owned())
+}
+
+fn bond_options(only: Option<String>) -> cera_core::contacts::bond::Options {
+    cera_core::contacts::bond::Options { only, ..Default::default() }
+}
+
+async fn bond_preview(main: &str, follower: &str) -> Result<(), String> {
+    use cera_core::contacts::bond;
+    let core = open().await?;
+    let (main, follower) = (open_account(&core, main).await?, open_account(&core, follower).await?);
+    for account in [&main, &follower] {
+        account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    }
+    let (main_label, follower_label) = (bond_label(&core, &main).await, bond_label(&core, &follower).await);
+    let preview = bond::preview(&main, &main_label, &follower, &follower_label).await.map_err(|error| error.to_string())?;
+    println!("{}", preview.direction());
+    println!("{}", preview.copied());
+    for line in [preview.call_out(), preview.own_line(), preview.copies_found_line()].into_iter().flatten() {
+        println!("{line}");
+    }
+    for (choice, title) in preview.own_choices() {
+        println!("  {title}: {}", preview.own_choice_line(choice));
+    }
+    println!("{}", preview.backup_line());
+    Ok(())
+}
+
+async fn bond_backup(which: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let label = bond_label(&core, &account).await;
+    let backed = cera_core::contacts::bond::back_up(&account, &label, cera_core::contacts::FILL_GAP).await.map_err(|error| error.to_string())?;
+    println!("{}; {} requests", backed.line(), backed.asked);
+    println!("{}", backed.file.path.display());
+    Ok(())
+}
+
+async fn bond_backups() -> Result<(), String> {
+    let paths = paths()?;
+    for backup in cera_core::contacts::bond::backups(&paths.data) {
+        println!("{}  {}{}", backup.path.display(), backup.line(), if backup.whole { "" } else { " (not whole)" });
+    }
+    Ok(())
+}
+
+async fn bond_remove_backup(file: &str) -> Result<(), String> {
+    let paths = paths()?;
+    let path = PathBuf::from(file);
+    let backup = cera_core::contacts::bond::backups(&paths.data).into_iter().find(|backup| backup.path == path).ok_or("not one of the bond's backups")?;
+    cera_core::contacts::bond::remove_backup(&paths.data, &backup).map_err(|error| error.to_string())
+}
+
+async fn bond_restore(which: &str, file: &str) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    let label = bond_label(&core, &account).await;
+    let path = PathBuf::from(file);
+    let backup = cera_core::contacts::bond::backups(&paths()?.data).into_iter().find(|backup| backup.path == path).ok_or("not one of the bond's backups")?;
+    let restored = cera_core::contacts::bond::restore(&account, &label, &backup, cera_core::contacts::IMPORT_GAP).await.map_err(|error| error.to_string())?;
+    println!("{}; {} requests", restored.line(), restored.asked);
+    Ok(())
+}
+
+async fn bond_join(main: &str, follower: &str, own: &str, only: Option<String>) -> Result<(), String> {
+    use cera_core::contacts::bond::{self, OwnContacts};
+    let core = open().await?;
+    let (main, follower) = (open_account(&core, main).await?, open_account(&core, follower).await?);
+    for account in [&main, &follower] {
+        account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    }
+    let (main_label, follower_label) = (bond_label(&core, &main).await, bond_label(&core, &follower).await);
+    let own = if own == "delete" { OwnContacts::Delete } else { OwnContacts::BringIntoMain };
+    let backups = bond::backups(&paths()?.data);
+    bond::join(&main, &main_label, &follower, &follower_label, own, &backups, &bond_options(only)).await.map_err(|error| error.to_string())?;
+    println!("{follower_label} follows {main_label}");
+    Ok(())
+}
+
+async fn bond_run(main: &str, follower: &str, only: Option<String>) -> Result<(), String> {
+    use cera_core::contacts::bond;
+    let core = open().await?;
+    let (main, follower) = (open_account(&core, main).await?, open_account(&core, follower).await?);
+    for account in [&main, &follower] {
+        account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    }
+    let (main_label, follower_label) = (bond_label(&core, &main).await, bond_label(&core, &follower).await);
+    let options = bond_options(only);
+    for _ in 0..100 {
+        let ran = bond::run(&main, &follower, &options).await.map_err(|error| error.to_string())?;
+        let progress = bond::progress(&main, &follower, &options).await.map_err(|error| error.to_string())?;
+        println!(
+            "{:?}: {} written, {} brought in, {} deleted, {} regrouped; requests {} to {main_label}, {} to {follower_label}. {}",
+            ran.phase.unwrap_or(bond::Phase::Following),
+            ran.written,
+            ran.brought,
+            ran.deleted,
+            ran.regrouped,
+            ran.asked_main,
+            ran.asked_follower,
+            progress.line(&main_label, &follower_label)
+        );
+        for (name, why) in &ran.skipped {
+            println!("  skipped {name}: {why}");
+        }
+        if let Some(stopped) = &ran.stopped {
+            return Err(stopped.clone());
+        }
+        let Some(next) = ran.next else { return Ok(()) };
+        println!("  next run in {} s", next.as_secs());
+        tokio::time::sleep(next).await;
+    }
+    Err("the bond never came to rest".to_owned())
+}
+
+async fn bond_progress(main: &str, follower: &str, only: Option<String>) -> Result<(), String> {
+    use cera_core::contacts::bond;
+    let core = open().await?;
+    let (main, follower) = (open_account(&core, main).await?, open_account(&core, follower).await?);
+    for account in [&main, &follower] {
+        account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    }
+    let (main_label, follower_label) = (bond_label(&core, &main).await, bond_label(&core, &follower).await);
+    let options = bond_options(only);
+    println!("{:?}", bond::standing(&follower).await.map_err(|error| error.to_string())?);
+    let progress = bond::progress(&main, &follower, &options).await.map_err(|error| error.to_string())?;
+    println!("{}", progress.line(&main_label, &follower_label));
+    if let Some(line) = progress.changed_outside_line(&main_label, &follower_label) {
+        println!("{line}");
+    }
+    let added = bond::added_outside(&main, &follower, &options).await.map_err(|error| error.to_string())?;
+    if let Some(line) = bond::OutsideContact::line(&added, &follower_label) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+async fn bond_leave(follower: &str, way: &str, only: Option<String>) -> Result<(), String> {
+    use cera_core::contacts::bond::{self, Leave};
+    let core = open().await?;
+    let follower = open_account(&core, follower).await?;
+    let leave = if way == "remove" { Leave::RemoveCopies } else { Leave::KeepCopies };
+    let left = bond::leave(&follower, leave, &bond_options(only)).await.map_err(|error| error.to_string())?;
+    println!("{}: {} copies deleted, {} requests", leave.title(), left.deleted, left.asked());
     Ok(())
 }
 

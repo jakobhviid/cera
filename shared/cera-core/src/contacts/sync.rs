@@ -207,7 +207,7 @@ impl Synced {
 }
 
 /// A tag of `text` that says nothing of it: the first 16 hex digits of its SHA-256.
-fn tag(text: &str) -> String {
+pub(super) fn tag(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))[..16].to_owned()
 }
 
