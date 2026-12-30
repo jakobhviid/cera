@@ -301,8 +301,8 @@ fn app_icon_group() -> adw::PreferencesGroup {
         .title(APP_ICON)
         .description(
             "Mail's, Calendar's and Contacts' launchers and windows and About show it, and it follows the desktop's \
-             light or dark style. GNOME shows a new icon in the dash and the overview when Cera starts again; KDE \
-             Plasma at once.",
+             light or dark style. GNOME shows a new icon in the dash when Cera starts again and in the app grid after the \
+             next login; KDE Plasma at once.",
         )
         .build();
     let kept = settings::get();

@@ -130,8 +130,12 @@ maintainer.
   Ivory, Ink or Red, drawn beside its name in the wax and frame chosen and the one chosen drawn before the row for
   Mail, Calendar and Contacts; **Seal Wax** (Red, Violet); and **Frame** (Own Shapes, GNOME's objects; Rounded Square). A
   choice is kept at once, with no Apply: the windows', About's and the sign-in page's icon turn at once, the three
-  launcher entries are written at once, and the dash and the app grid show it when Cera starts again (KDE Plasma's
-  panel at once). The icon follows the desktop's style: the look of the style now is the one named, and it is named
+  launcher entries are written at once, and the dash shows it when Cera starts again (KDE Plasma's panel at once). **The
+  app grid keeps the icon it drew** until GNOME Shell starts again, which on Wayland is the next login (checked on the
+  VM, 2026-12-30: the entry's `Icon=` is the new look's own file, a new name for each look so no cache can serve the
+  old, and the Shell's own app info reads it, yet its grid shows Ivory after Ink was chosen and Cera restarted, and Ink
+  after the Shell restarted). That is the Shell's: it keeps the grid's icons it has built when an entry changes, and
+  Cera has nothing to ask it. Preferences says so beside the choice. The icon follows the desktop's style: the look of the style now is the one named, and it is named
   again when the style turns, while Cera runs (also with its window hidden). Go To finds each row. A look kept from
   the earlier icon (a tablet or an envelope) is no ground any more, and Ivory shows; the wax chosen is kept.
 - **As a picture** (the website's page and the shared link's card, the release page, a listing, the maintainer's
@@ -1283,7 +1287,13 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   written since the last save (maintainer, 2026-12-29). A new message with nothing written goes at once, with no toast.
   A discard Proton refuses says so in a toast.
 - **Signatures** per address from Proton, replaced when From changes; quoted and forwarded parts are opaque blocks
-  shown with a quote bar, never rewritten.
+  shown with a quote bar, never rewritten. **In a reply or a forward** (Reply, Reply All, Forward) the From address's
+  signature sits between the place to write and the quoted part, as the SDK begins one and as Proton's web app does
+  (its composer puts the signature before the quote); it is replaced when From changes, and a reply with only its
+  signature counts as nothing written (no draft is saved, no question asked on closing). Preferences, Mail, Composing:
+  **Signature in Replies and Forwards**, on, takes it out of the replies and forwards begun after the switch is
+  turned off (built on GNOME, 2026-12-30; the Mac follows, the rule is the core's `reply_draft_with`). "Sent from
+  Proton Mail" is the account's mobile footer, not the address's signature, and stays either way.
 - **Sending:** the window closes; during Proton's undo-send delay (Proton's setting, Undo Send in Composing) Undo takes it back to the
   composer; then sent, or "Not Sent" with Open Draft and Retry. With no Mail window open, a notification carries the
   Undo. Scheduled mail waits in Scheduled with its time.
@@ -2548,7 +2558,8 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    its subject. Both read the store only: neither asks Proton for anything until the draft is saved or sent.
 4a. **An address joins a contact already in Contacts** (maintainer's report, 2026-12-29: a second or a new work
    address of someone saved): **Add to Existing Contact…** ("›") beside Add to Contacts…, in the person popover and in
-   Go To's person list, from every window. It opens, in the same place, a list of the open accounts' contacts on Go
+   Go To's person list, from every window. It opens, in the same place, a list of the open accounts' contacts (with Save
+   Contacts In chosen, that account's alone while it has any) on Go
    To's engine (the same list as Move to… and Label As…, with the person's name and the address being added at its
    top): each row the contact's name, with its addresses on the second line (and the account when several are open),
    so two Annas are told apart; typing filters. Enter on the lit row opens that contact's card in the Contacts window
@@ -2946,6 +2957,18 @@ buttons. A click opens the right window at the message, event or account.
   Remove them from the system calendar too?") with Remove…, which saves those events in an `.ics` file in Cera's
   folder (`system-calendar/backups`) first; until then the copies stay. A computer without Evolution Data Server
   shows the rows off and says so. **Not yet:** Plasma, the Mac.
+- **Save Contacts In** (built on GNOME, 2026-12-30; shown only with two or more accounts): Preferences, Contacts,
+  Saving, one row with **The Account in Use** (the rule before: a new contact goes to the account the window is on)
+  and each account by its label (one that is signed out is offered only while it is the choice, "Work (signed out)").
+  With one chosen, **New Contact**, **Add to Contacts…**, **Save as New Contact**, an import and **Add to Existing
+  Contact…** go to that account without asking, the form naming the account in its Account row, where it can still be
+  changed; Add to Existing Contact… lists that account's contacts, and the other accounts' only when it has none (it
+  held every open account's, until this). The person card, a sender's name and picture in Mail, the composer's
+  suggestions and Go To's people read the chosen account's card first and the others' only where it has none; a person
+  in both accounts is one row, never merged. A chosen account that is signed out falls back to The Account in Use. All
+  from the store: no request (`tests/core/guard.rs`, `saving_contacts_in_one_account_asks_proton_nothing`). The rule
+  and the lookup order are the core's (`cera_core::save_in`), for the Mac to follow; the setting moves to the Sync page
+  with S3 (ROADMAP, "Contacts across accounts"), where the main account of a bond is the account chosen here.
 - **Contacts from the system** (opt-in, off by default; the maintainer would use it, 2026-12-26): Settings, Contacts,
   "Contacts from the System", one row per address book of this computer's, each off or synced into one account (with
   one account a switch, with several a choice of Off or "Into Work"), one way, the system's address book the truth for
@@ -3062,9 +3085,9 @@ One set of settings, laid out each platform's way. A Proton setting says so and 
 | Notifications | New mail per account (Inbox Only, Inbox and Chosen Folders, None) · Reminders · Invitations |
 | Reading | Conversation mode (Proton's) · Show Newest Message at the Top · Show Sender Images (Proton's) · Categories (Proton's) · Mark Messages as Read (When Opened, After 3 Seconds, the default since 2026-12-29 so a message passed over with the arrow keys stays unread, or Manually; an earlier After 2 Seconds reads as After 3, a kept When Opened stays) · After Archiving or Deleting (Next Message, Previous Message, Back to the List) · Message Backgrounds (Automatic, Every Message Light, Every Message Dark: Standard on each message's switcher, "Message backgrounds") |
 | List | List Density (Comfortable, Compact, Relaxed) · Hover Actions (the switch, and up to three of Mark as Read or Unread, Star, Snooze, Move to…, Archive, Trash, Spam; "The list") |
-| Composing | Default reply (Reply, Reply All) · Reply in a New Window · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
+| Composing | Default reply (Reply, Reply All) · Reply in a New Window · Signature in Replies and Forwards (Cera's, on) · Undo-send delay (Proton's) · Sign Messages to Outside Recipients, Attach Public Key and Format for New Messages (Proton's) |
 | Calendar | Default calendar per account · Week starts on (Proton's, else the system's) · Days per week · Day starts and ends · Show Week Numbers (Proton's) · Show and Hide Calendars on Every Device (Cera's, off; maintainer, 2026-12-27) · Secondary time zone (Proton's) · Time zones per event · Show Declined Events (Cera's, off: Proton keeps none) · Add invitations automatically and Add Proton Meet links automatically (Proton's) · Show Events in the System Calendar (per account and calendar, off) · Calendars from the System (per calendar: off, or synced into one Proton calendar of one account) |
-| Contacts | Contacts from the System (per address book: off, or synced into one account) |
+| Contacts | Save Contacts In (Cera's, with two or more accounts: The Account in Use, or one account) · Contacts from the System (per address book: off, or synced into one account) |
 | Privacy | Load Remote Content (Ask, or through Proton's proxy; Proton's) · Embedded images (Proton's) · Block Email Trackers (Proton's) · Ask Before Opening Links (Only When Suspicious, Always; Cera's own, as Proton's Confirm Links is not followed, "Links") · Collect Usage Diagnostics (Proton's) · Forget What Go To Has Learned · Search Message Content (per account, on by default; the local encrypted index: progress, Pause and Resume, size; off deletes it) · Pictures From Gravatar and Libravatar (Sender Pictures; off by default, the maintainer's decision, 2026-12-29; off removes what was fetched; "Sender pictures") · Website Icons (Sender Pictures; on by default, the maintainer's decision, 2026-12-29; off asks no website and removes what was kept; "Sender pictures") · Spotlight (Mac) · Lock When the Screen Locks (to decide, ROADMAP.md) |
 | Shortcuts Outside Cera | GNOME: a row per action (Go To, New Message, New Event, New Contact, Mail, Calendar, Contacts), each the desktop's key or "Not Set" with Set… or Change…, Go To suggesting Super+K; each action's command with Copy, and the steps on GNOME and KDE Plasma ("Go To from anywhere") |
 | AI Agents | The family's MCP page: Allow AI Agents, off until switched on; while on, the accounts an agent sees (a switch each, all off at first), the command that adds Cera to an agent with Copy, and how many agents are connected |

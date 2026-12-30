@@ -171,9 +171,13 @@ the CAPTCHA is on Proton's page in the browser and needs nothing.
 the disk, and it leaves the list (`OpenAccount::sign_out`, the SDK's `delete_account`). Only an account Proton signs
 out stays listed (decided 2026-12-25: what the person ends should leave nothing behind). The windows hold the account
 through an `Arc`, and its stores must close before its files go, so the model takes the account out of its list and
-tells the windows first, and `OpenAccount::sign_out_alone` waits (ten seconds at most) for the last holder to let go
-before signing out; when one holds on, nothing is signed out, the error says so, and the account opens again from its
-session. An account Proton had signed out, which has no session to end, is taken off the computer by
+tells the windows first, and `OpenAccount::sign_out_alone` first stops the account's background fills and waits for
+them (each fill runs an account's turn through its `OpenAccount::work`, `cera_core::work::Work`: a stop that ends a turn
+at its next await and a count of turns running, and the fills hold the accounts loosely, a `Weak` upgraded for each turn,
+so a fill between turns holds nothing), then waits (ten seconds at most) for the last window to let go before signing
+out, so a Sign Out no longer answers "still in use" while a fill is mid-run; it is shown against the fake Proton in
+`a_sign_out_stops_the_fills_holding_the_account_and_answers_at_once`. When a window holds on, nothing is signed out, the
+error says so, and the account opens again from its session. An account Proton had signed out, which has no session to end, is taken off the computer by
 `Core::forget_account` (its record, files and caches; the SDK makes a session of its own to do it, four requests, in
 `guard.rs`). Preferences, Accounts asks first, with no default button.
 
@@ -809,6 +813,22 @@ opened, a week never fetched) pretends to work.
   event's fields); the contacts come from the SDK's store (`recipient_suggestions`) when the window shows and when
   the card opens, never per keystroke. Flatpak impact: none (no new permission; nothing new
   is kept).
+
+**Save Contacts In** (DESIGN.md, "Contacts from the system" beside it) is `Preferences::save_contacts_in`, an account's
+id or none (The Account in Use), and the rules are `cera_core::save_in`: which accounts the choice offers (none with fewer
+than two; a signed-out one only while chosen), the account a new contact goes to (`default_index`), and the order the
+lookups read the accounts' cards in (`lookup_order`: the chosen account, then the account the mail came to, then the
+rest), used by `CardNames`, the sender's picture (`senders::sender_picture_in`), the composer's suggestions
+(`recipients::merge_suggestions`), Go To's people (`one_list::people`, which drops another account's copy of a person
+the chosen account holds) and the person card. Cards are never merged across accounts. Every read is the store's, so no
+request is added (`guard.rs`, `saving_contacts_in_one_account_asks_proton_nothing`). The seam for "Contacts across
+accounts" (ROADMAP): the bond's main account is this setting's account.
+
+**Signature in Replies and Forwards** is `Preferences::signature_in_replies` (on). The SDK's reply and forward drafts
+begin with the From address's signature between the place to write and the quote, as Proton's web app's composer does
+(`insertSignature` before the quote), so the setting only takes the signature block out when it is off
+(`OpenAccount::reply_draft_with`); a reply holding only its signature is blank (`Document::is_blank`) and changing From
+swaps the signature (`change_sender`), both shown in `tests/core/sending.rs`.
 
 ### Settings
 
@@ -1571,7 +1591,8 @@ same contacts for suggestions and for attendees.
 rule in the core, `cera_core::card_names`: `CardNames` holds each open account's cards' names by address (in lower
 case, every address of a card), read with `OpenAccount::contacts` (one query of the store an account, no request), and
 names a person by the card of the account the mail came to, then by the other open accounts' in their order, else by
-the name given. The rows keep what Proton gave: `MessageRow` carries its `senders` and `addressees` with the names the
+the name given (with Preferences' Save Contacts In chosen, the chosen account's card comes first, whatever account the
+mail came to). The rows keep what Proton gave: `MessageRow` carries its `senders` and `addressees` with the names the
 message gives (and `from_name` and `to` as before), so a window names them from memory as it draws, the person
 popover can say the name given beside the card's, and nothing shaped in the core (a list's fingerprint, Sort by
 Sender, the MCP server's rows) changes with a card. A window holds one `CardNames` for the app (GNOME:
