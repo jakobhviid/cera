@@ -88,6 +88,13 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 - **The Calendar window opens with focus on the period's first event,** drawn as selected; and search rows do not
   name the account where two calendars share a name. C4.
 
+**From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
+mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
+not found); the menu bar's "Post a Test Notification" row is to go.
+
+**From 9A, small:** a Sign Out can answer "still in use" for up to 10 s while the background fills hold the account
+(GNOME the same).
+
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
 File, `attachments.rs`, `invitation_card.rs`, `message_tools.rs`, `message_mode.rs`, `person_popover.rs` (defects only,
@@ -197,6 +204,26 @@ maintainer says; each with where it is and how it shows):
   (Ivory cut to its bounds and made square, and `-rounded`), and the page `ci/release.sh` builds
   (`site/build.py`) and the shared link's card use it (DESIGN.md, "The icon"). The software page's icon is the cut,
   rounded copy (the website's repository, 2026-12-29). Since 2026-12-30 the desktop's icons fill their square too.
+- **One account for contacts, as a choice (maintainer, 2026-12-30).** A person who keeps all their contacts in one
+  account (their private one, which syncs better and serves their work too) wants Cera to save and read contacts there.
+  Preferences, Contacts (Settings on the Mac), shown only with two or more accounts: **Save Contacts In**, "The Account
+  in Use" (today's rule: the group's or card's account, asking when unsure) or one account by its label ("Private",
+  "Work"). With an account chosen, New Contact, Add to Contacts…, Save as New Contact, an import and Add to Existing
+  Contact… go to it without asking (the form names the account and can change it); and the person card, a sender's
+  name and picture, the composer's suggestions and Go To's people read that account's card first and the others' only
+  as a fallback. Cards are still never merged across accounts, and the Contacts window still shows every account. If
+  the chosen account is signed out, today's rule holds until it is back. In the core (`cera_core::preferences`, the
+  person card's and the suggestions' lookup), a budget test showing no new request; DESIGN.md's account rules and
+  docs/parity.md's rows; the Mac's Settings row with 9A's follow-ups. Answers the open item below on Add to Existing
+  Contact…'s list. It stands on its own, with no bond (maintainer, 2026-12-30); the bond ("Contacts across
+  accounts") builds on it, its main account the one chosen here, and the setting moves to the Sync page with S3.
+- **The signature in replies and forwards too, on by default (maintainer, 2026-12-30).** Today only a new message
+  begins with the address's signature; a reply or forward begins without it, and adding it means digging for it.
+  Easier to have it and delete it than to find it: every message Cera begins (new, Reply, Reply All, Forward, Edit as
+  New) begins with the From address's signature, in a reply or forward between the place to write and the quoted part,
+  replaced when From changes as now (DESIGN.md, "Signatures"); a reply with nothing but its signature counts as
+  nothing written, as a new message's does. Preferences, Composing: **Signature in Replies and Forwards**, a switch,
+  on (Settings, Mail on the Mac, with 10C). DESIGN.md and docs/parity.md with it.
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
