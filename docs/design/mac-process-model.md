@@ -722,6 +722,19 @@ Cera from the menu bar item quit Cera Mail and the core ended 20 ms later, no pr
 the calendar was refused by Proton (2011, "The time zone is not supported"): the VM's zone is `US/Pacific`, an alias
 Proton does not take, which Cera sends as the system names it (ROADMAP.md).
 
+**What 8E showed** (2026-12-30; macOS 27.2.1 on test VM 1; Cera Mail 2.4.0, the wave 8 frame signed with Developer ID,
+notarised, from `cera-2.4.0-202612300559-arm64.dmg`, which `ci/release.sh build` made). The app and the disk image were
+each accepted by the notary service and stapled, and `spctl` said "Notarized Developer ID" of both. On the VM the image
+marked as a download passed Gatekeeper; its copy in `/Applications` marked the same way was run translocated and
+started no core (row 11), and without the mark the core started, passed Cera Mail's check of its signature and the
+core's check of the app, and the web view drew the body. The release-signed sandbox refused nothing a Dev build is
+given: the socket in the group's container, the Keychain, the notification entitlements (the core posted its test
+notification; macOS allows none until the person does). The core's Keychain item was refused to the app (-34018), and
+after Quit Cera the core started again on the session kept in its group with no sign-in, which is the Developer ID
+profile covering the Keychain group in a release. Lab account A signed in through Proton's page in Safari ("Proton Mail
+for macOS", apart from the Dev build's session). The guard's lines: 30 requests in the first minute, then 6 a minute;
+the start on the kept session 20 in its first minute, then 9; nothing stopped.
+
 ## 12. Building, testing, and the size of the work
 
 - **The gate tests the wire where it runs.** `cera-wire`, `cera_core::remote` and `cera-client` build and are tested

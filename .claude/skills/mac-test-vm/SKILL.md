@@ -93,6 +93,43 @@ again with `-allowProvisioningUpdates`.
   tree in `~/Applications` or Downloads starts no core and each app says Move to Applications; a second copy for a
   check goes nowhere in the home folder.
 
+## A release from its disk image (8E, 2026-12-30)
+
+A release build is `dev.hviid.Cera` and its siblings, apart from a Dev build's `dev.hviid.Cera.Dev`: its own containers,
+App Group and Keychain items, so a lab account is signed in once more on it, with the Dev build's session untouched.
+`ci/release.sh build` makes `target/builds/VERSION-BUILD/cera-VERSION-BUILD-arm64.dmg`; on the VM (`ssh verso-mac-vm1`,
+`verso-mac-vm2`; `cliclick` is `/opt/homebrew/bin/cliclick`, not on the SSH PATH):
+- **Copy and judge it as a download:** `scp` it to `/tmp`, `xattr -w com.apple.quarantine "0083;$(printf %x $(date
+  +%s));Safari;" FILE.dmg`, then `spctl --assess --type open --context context:primary-signature -v FILE.dmg` and
+  `xcrun stapler validate FILE.dmg` say "Notarized Developer ID" and worked.
+- **Install:** `hdiutil attach -nobrowse -quiet FILE.dmg`, `ditto "/Volumes/Cera/Cera Mail.app" /Applications/"Cera
+  Mail.app"`, `hdiutil detach`; then `spctl --assess --type execute -v`, `codesign --verify --deep --strict` and
+  `stapler validate` on the app. A copy `ditto` makes carries no quarantine; to meet Gatekeeper's question, mark the app
+  with `xattr -w com.apple.quarantine ...` and `open` it: **it is then run translocated** (`AppTranslocation`, no core:
+  the design's row 11), since only Finder's copy and a click on Open clear that. For a real run, quit that copy, take
+  the mark off (`xattr -dr com.apple.quarantine "/Applications/Cera Mail.app"`), and `open` it again; a question left
+  on the screen is answered by a click on Open.
+- **Sign in once:** Sign In… in the frame opens Proton's page in Safari, a new tab in the window that is there (leave
+  other projects' tabs alone; close yours with ⌘W). Type the lab account's user, then password and the TOTP code from the
+  main checkout's git-ignored `.env.local`, **piped to the VM's stdin, never on a command line**:
+  `printf '%s\n' "$value" | ssh VM 'IFS= read -r v; /opt/homebrew/bin/cliclick "t:$v" w:300'`, then `kp:return`;
+  the TOTP from a short python (`hmac` over the base32 secret, 30 s steps, waiting for a fresh window); decline
+  Safari's "Save Password" with Not Now; press Confirm. The frame logs `the sign-in ended: signed-in`. The script that
+  reads `.env.local` stays in `~/scratch/`, never in the repository, and the screenshots of the pages (they show the
+  lab user name and the VM's public address) are deleted with it.
+- **Coordinates on VM 1:** the screen is 3848 pixels wide, 1924 points: a screenshot scaled to 1400 wide (`sips -Z 1400`)
+  multiplies by 1.374 into the points `cliclick` takes (VM 2 is 4770 pixels: 1.70). A window from another project in
+  front is no reason to touch it: click the Cera window's own title to bring it forward.
+- **What to read:** the core's log (`~/Library/Containers/dev.hviid.Cera.Core/Data/Library/Caches/logs/cera.log`) has the
+  guard's `requests sent to Proton in the last minute or more, by kind` line once a minute: 30 in the first minute of
+  a signed-in account, 6 a minute after (the event loops); a start on the kept session, with no sign-in, 20 in its first
+  minute and 9 after, which also shows the release profile covers the core's Keychain group. `Ask for the Core's
+  Keychain Item` in the frame must be refused (-34018). The menu bar item (an envelope at the top right, about
+  x=1647, y=14 points on VM 1) has the test notification, Open at Login, Keep Running and Quit Cera.
+- **Leave it as 7B left it:** Quit Cera (the menu bar item's last row), `pgrep -fl Cera` empty, nothing of Cera in
+  `sudo sfltool dumpbtm`, the app and its kept session left installed (never sign out), the lock released. Do not
+  `open` the core by its path to look at it: that starts one.
+
 ## The Mac rules (Vox Nubis's AGENTS.md, Verso's mac-dev skill)
 
 - No `osascript` over SSH, ever.
