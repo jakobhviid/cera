@@ -313,16 +313,60 @@ Each package is gated and merged alone; a beta after each wave.
 - **Wave 2**: merged (the last, Pictures' third round, 2026-12-30).
 - **Wave 3**: merged (Drafts, and the viewer: Standard, Light, Dark, a message's own actions, V4).
 - **Wave 4**: merged (Viewer V5, files and the rest; the message viewer's review is done).
-- **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
-  `docs/design/events-overhaul.md` with `docs/design/events-overhaul-review.md`, whose "Changes to the package plan"
-  rules. In order: *E1*, *E2*, *E3* and *E5* merged; **the rest waits for the maintainer to test
-  the new card and events (maintainer, 2026-12-30)**; then *E5b* (Sonnet): the unnamed placeholder dragged and
+- **Events, a modern overhaul: the plan from both flow reviews (approved by the maintainer, 2026-12-30: "its approved
+  to make the changes and plan all this in").** *E1*, *E2*, *E3*, *E5* and the calendar review's *C0* are merged. Two
+  independent reviews of the whole flow, `docs/design/events-flow-review.md` (A) and `docs/design/events-flow-review-b.md`
+  (B), agree that making an event starts modern and everything after it is old: changes wait for Proton, every deeper
+  edit is a modal form, meetings ask modal questions, and the invitee is second class. They replace the rest of
+  `events-overhaul.md`'s plan (E4a, E4b, E5b, E6) and fold in `calendar-review.md`'s C1 to C5. **Decided:**
+  - **Work is first class in the new card** (maintainer): people are added in the card itself, as rows with
+    suggestions from contacts (optional by a row's menu), and a Proton Meet link by a row, not only by typing them
+    into the sentence; nothing a meeting needs sends the person to another window.
+  - **The side pane replaces the form and Details… entirely** (A's question 2, B's 1); a bottom sheet under 600sp.
+  - **Changes show at once,** marked while Proton is asked and moved back if it refuses; the grid follows a card
+    still open; Escape discards a held change, and a held change is shown as held.
+  - **Mail to the people of an event waits, with Undo, instead of asking** (A's question 1, B's 2): invitations,
+    updates, cancellations and answers wait the account's Undo Send delay (at least 5 s); the card or pane says
+    beforehand who will be told, the toast names them with Undo, and an undone change sends nothing. The series
+    question becomes a small popover on the event. The four alerts go.
+  - **The default button names what Enter does** ("Add and Invite John", "Send Update"; B's question 3).
+  - **The invitee owns their copy:** their own reminders and calendar, what the invitation overlaps, "you" for
+    themselves, a note with an answer (A's question 3: an SDK patch), what changed in an update, a mark for Maybe, a
+    cancelled copy with Remove on its card.
+  - **Join on every event with a meeting link,** stronger from ten minutes before (B's question 4).
+  - **Busy times** behind the plan's flag, with their budget test, checked live once a paid account is there (B's
+    question 5).
+  - **The calendar review's four questions,** taken as recommended on the maintainer's approval of its plan
+    (reversible): past events quieter (a paler fill, never faded words); a later event over an earlier one,
+    indented, when it starts 30 minutes or more after it; the window opens on today unless closed less than an hour
+    ago; in the Calendar window, Go To's last row and the main menu say Search Events, Search Mail just before it.
+
+  **The waves** (the orchestrator's, 2026-12-30). Each package's brief names both reviews' sections it builds.
+  - **EV1, at once, side by side:** *EV1a, At Once* (Opus): A's F1 and B's F1 (changes shown at once, pending marks,
+    moving back, the grid following the card, Escape, toasts naming who was told). *EV1b, The Flow's Defects*
+    (Sonnet): A's fourteen and B's nineteen, less those another package takes, first checking B's memory hang (D1)
+    on today's build, since C0's loop grew memory the same way. *EV1c, Time Zones* (Sonnet): B's F2, the zone search
+    on Cera's list engine (any word, the offset, the time there, recent zones; UTC shown as UTC).
+  - **EV2, after EV1a:** *EV2a, The New Card* (Opus): people and a Meet link added in the card, the title it will
+    save shown, the default button naming Enter, *E5b* (Sonnet): the unnamed placeholder dragged and
   resized, its ghost going on past midnight as E5's tails do (with `drag.rs`'s hold at the foot and
   `place_drag_ghost`), a Week block continued past midnight in the next day's column made a drag target too (only an
   event's first block is one now: `buttons` keeps one widget per event), and Preferences' Soft and Vivid samples
   redrawn with the new tile (title semibold, time smaller), decided by the orchestrator 2026-12-30 so the samples
-  show what the grid shows; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
-  and the scope at the top (Opus); *E6* invitees' busy times last, after Cera reads the plan's features (Opus).
+  show what the grid shows; an opaque placeholder (B's F3, A's E5b,
+    the calendar review's finding 11). *EV2b, C1* (Opus): overlaps, wrapping, the past, the first hour. *EV2c, C4 and
+    C5* (Sonnet): opening on today, the mini month's week band, the sidebar's headings, search rows naming the
+    account, a date row in Go To and Ctrl+Shift+T, every menu showing its keys. Then *C2* (the dark Soft colours) and
+    *C3* (Month and the narrow Agenda) on C1's track (Sonnet). **A beta after EV2.**
+  - **EV3, after EV2a:** *EV3a, The Pane* (Opus): the pane replacing the form and Details…, people as rows with their
+    answers and notes, the sub-pages, the bottom sheet, Day's pane open by default, the form's dates without this
+    year. *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
+    person's terms. *EV3c, The Invitee* (Opus, beside EV3b): their reminders and calendar, overlap, a note with the
+    answer (an SDK patch through `third_party/`), what changed, the Maybe mark, the cancelled card, Join always, other
+    services' links, Mail's Meet line. *EV3d, The Calendar in Mail* (Sonnet, low priority, any time): the reply that
+    moves the invitation card, notifications and rows naming the event. Last, *E6, Busy Times* (Opus).
+  - **The Mac:** *10D* after EV2b (the core's layout settled), *10E* after EV3.
+
   Found with E3, for E4a: Details… from the new event's card loses the Proton Meet chip, and the form offers Add
   Proton Meet Link again instead of saying one will be added (`form.rs`, `meet.rs`). E3 changed the 2026-12-27 rule:
   only Return adds a new event; a click elsewhere after typing adds nothing and offers Reopen.
@@ -331,13 +375,6 @@ Each package is gated and merged alone; a beta after each wave.
   "optional" as the form's token does. Found with E2, for E4a: the read-first card closes when the repeat or invitees confirmation opens (it should stay
   open behind the dialog); the bottom sheet under 600sp was not seen on the VM; GTK tests cannot show a popover under
   broadway, so the card's tests build it in a window.
-  **Calendar review (2026-12-30):** `docs/design/calendar-review.md`, packages C0 to C5 (C0 the hang first and alone;
-  then C1 overlaps, wrapping, the past and the first hour, C4 opening on today, the mini month's week band, the
-  sidebar's headings and search rows naming the account, and C5 a date row in Go To and Ctrl+Shift+T, side by side;
-  then C2 the dark Soft colours and C3 Month and the narrow Agenda on C1's track), with additions to E5b (the new
-  card's title line, an opaque placeholder, after C2) and E4a (Day's pane open by default, the form's dates without
-  this year); four questions for the maintainer in the review. Waits for the maintainer's yes and their test of the
-  new card.
 ## For the maintainer to check live, with the beta
 
 The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
