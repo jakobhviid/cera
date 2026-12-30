@@ -806,7 +806,7 @@ opened, a week never fetched) pretends to work.
   hour read as written on a 24-hour clock and on a 12-hour clock 1 to 6 as the afternoon, a bare number a time only
   after "at", "kl.", "from", "fra" or a day or date, a range whose end is not after its start the afternoon's or the
   next day's. The parser is the one place these rules live, so GNOME and the Mac cannot read a line differently.
-  Typed times for Snooze's and Schedule Send's Custom… ("friday 9", "fredag 9") are the same reading with no title.
+  A time typed alone is read by `typed`, below, on the same words (`quick::lexicon`).
   The same module says the card's words, so the Mac's say the same: each reading as a chip (`Reading::chips`, which
   the card's "from your words ×" takes back by), and what a new event overlaps among the person's own (`overlaps`,
   from what the window holds). **The card as the event it makes is `cera_calendar::new_card`:** what the card adds to
@@ -823,6 +823,32 @@ opened, a week never fetched) pretends to work.
   `set_people` the card's people with their roles); the contacts come from the SDK's store
   (`recipient_suggestions`) when the window shows and when the card opens, never per keystroke, and Add People
   completes from the same read. Flatpak impact: none (no new permission; nothing new is kept).
+- **A time typed in a field is read in the core** (`cera_calendar::typed`, docs/design/typed-times.md): a whole text,
+  in English and Danish, as a moment for a time field (Snooze, and later Schedule Send and Expiration) or as a day or
+  week for an open one (the Calendar's Go To to a date, where `quick::dates::date_alone` is a thin call on it). It
+  gives every reading the text has, in a fixed order, four at most (`MOST`): the hour as written, then the other half,
+  then the day of the month; `5 days` at the field's hour, then at the hour it is now; day first, then month first.
+  It reads ISO 8601 in all its forms, numbers, spoken clock times ("half past 2", "halv 3", "kvart over 8"), the parts
+  of the day with their Danish words, spans and a span with a time ("3 days at 10"), weeks by number, half-typed names
+  of three letters or more and one slip in a word of five letters or more, each only where it has one meaning; and it
+  says why a text is read as nothing where it can ("31 February is not a date.", a weekday not the date's). The
+  sentence reader and it share one vocabulary (`quick::lexicon`: the names, `Clock`, `Day`, the units,
+  `date_of_day`) with two grammars: the sentence finds parts inside a title and stays careful, `typed` reads a whole
+  text and is generous; a test holds the first reading to the sentence's start for every text both read.
+  **What a field offers is `cera_core::times`:** the field's purpose (`Purpose`: its verb, its hour, its soonest and
+  latest), how the person writes (`Writing`: the clock, the date order, the week's first day, from the window) and
+  `rows`, which turns the readings into Go To's rows: Proton's own row where a reading is one of Proton's times, a
+  typed row (`snooze:at:` and the moment, never learned) where the plan has custom times, and where no reading can be
+  done one dimmed row saying why (passed, too soon, past the limit, the plan's). **Snooze's level is
+  `snoozing::Level`:** Proton's times with their dates and Custom… on a paid plan when nothing is typed, the typed
+  rows first and the rows whose names the text starts below them (`goto::order::Of::reads_first`, so `tomorrow` shows
+  once), and the dim line when nothing shows. On a free plan only Proton's times can be sent, reached by any words
+  that mean them. The Mac takes the level over the wire (`GoTo::OpenSnooze`, protocol 16; `remote::goto`): the rows
+  are kept per text so Return snoozes until the moment shown, one `snooze` request per account and place, its toast's
+  words back, and ⌘Z its Unsnooze (`Undo::Again`). Typing asks Proton nothing (`tests/core/guard.rs`,
+  `typing_in_snoozes_level_asks_nothing_and_return_one_snooze`: one request for Return, one for its undo); GNOME
+  draws the level in TT2 and until then reads through `snoozing::read_time`. Flatpak impact: none (no permission, no
+  file: the reader keeps nothing and a typed row is not learned).
 
 **Save Contacts In** (DESIGN.md, "Contacts from the system" beside it) is `Preferences::save_contacts_in`, an account's
 id or none (The Account in Use), and the rules are `cera_core::save_in`: which accounts the choice offers (none with fewer

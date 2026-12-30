@@ -1,6 +1,6 @@
 # Typed times in Go To and the pickers
 
-A design, not built. Asked for by the maintainer on 2026-12-30: "in the ctrl + k, can we make the snooze function not
+A design, its core built (TT1, below), GNOME's drawing not yet (TT2). Asked for by the maintainer on 2026-12-30: "in the ctrl + k, can we make the snooze function not
 just open the picker, but actually let us write when? like if i write 2027-01-01 14:00, or 9am, etc, that i can guess
 below what i want to do, and i can move down and pick it? can we ACTUALLY make something that works in danish and
 english well enough to do this? it would make the snooze function work with just a keyboard. i coud also say 5 days,
@@ -275,16 +275,16 @@ At the moment given above, in Snooze's level, on a paid plan. Each cell under "R
 | `tonight` | `i aften` | Snooze Until Wed 30 December, 19:00 · Today, in 4 hours | |
 | `friday afternoon` | `fredag eftermiddag` | Snooze Until Fri 1 January, 13:00 · In 2 days | |
 | `monday morning` | `mandag morgen` | Snooze Until Next Week · Mon 4 January, 09:00 | morning is the field's hour |
-| `next month` | `næste måned` | Snooze Until Mon 1 February, 09:00 · In 33 days | |
+| `next month` | `næste måned` | Snooze Until Later This Week · Fri 1 January, 09:00 | the next month's first day, which is Proton's own here |
 | `weekend` | `i weekenden` | Snooze Until This Weekend · Sat 2 January, 09:00 | |
 | `1430` | `kl 1430` | Snooze Until Thu 31 December, 14:30 · Tomorrow | |
 | `tomorow` | `i mogren` | Snooze Until Tomorrow · Thu 31 December, 09:00 | one slip |
 | `firday 14` | `fredga 14` | Snooze Until Fri 1 January, 14:00 · In 2 days | one slip; the number is as typed |
 | `frid` | `fred` | Snooze Until Later This Week · Fri 1 January, 09:00 | half-typed |
-| `tom`, `w` | | Snooze Until Tomorrow; then for `w` This Weekend, Next Week, Later This Week | by name, as today |
+| `tom`, `w` | | Snooze Until Tomorrow, then Snooze Until Custom…; for `w` This Weekend, Next Week, Later This Week | by name, as today |
 | `today 8` | `i dag 8` | Snooze Until Wed 30 December, 20:00 · Today, in 5 hours | 08:00 has passed, the other half has not |
 | `today 08:00` | `i dag kl. 08.00` | dimmed: Snooze Until Wed 30 December, 08:00 · has passed | read, and cannot be done |
-| `2026-12-01`, `yesterday` | `i går` | dimmed: Snooze Until Tue 1 December, 09:00 · has passed (for yesterday, Tue 29 December) | |
+| `2026-12-01`, `yesterday` | `i går` | dimmed: Snooze Until Tue 1 December 2026, 09:00 · has passed (for yesterday, Tue 29 December) | a year typed is shown |
 | `31/2` | `31. februar` | no row; "31 February is not a date." | |
 | `friday 25:00`, `call friday` | `fredag med Anna` | no row; "Not read as a time. Try …" | never a guess |
 | `custom` | | Snooze Until Custom… | opens the dialog |
@@ -454,6 +454,29 @@ ROADMAP.md.
 | TT2 | **Typed times on GNOME, everywhere a time is asked:** `snooze.rs` drawing the core's level and the field's words; the Custom… dialogs' typed field (Snooze, Schedule Send, Expiration) with Schedule Send's 90 days; the Calendar's date mode on the reader; `snooze fri 14` at Go To's top level (question 3); seen on the lab VM; DESIGN.md, docs/parity.md and docs/shortcuts.md | `linux/cera/src/snooze.rs`, `goto.rs`, `composer/window.rs`, `pick_time`, `calendar_commands.rs`, `one_list.rs` | Sonnet; after TT1 |
 
 TT1 alone touches `quick.rs`, so no package that edits the sentence reader runs beside it.
+
+### What TT1 built, and the details it settled
+
+- **Built:** `quick/lexicon.rs` (moved, the sentence's 88 tests unchanged); `cera_calendar::typed` (`read`, `How`,
+  `Field`, `Reading`, `Took`, `Unread`, `MOST`), with this doc's tables as its tests; `date_alone` a thin call on it;
+  `cera_core::times` (`Purpose`, `Writing`, `Custom`, `rows` and the lines); `snoozing::Level`; `goto::order`'s
+  `Of::reads_first`; the wire's `GoTo::OpenSnooze` (protocol 16); the guard test; `cera-dev typed TEXT [--field
+  snooze|schedule|expiration] [--free] [--at TIME] [--twelve] [--month-first]`.
+- **`next month`** is the next calendar month's first day at the field's hour: at the moment above, Fri 1 January,
+  which is Proton's Later This Week (the table said Mon 1 February before; that was the month after).
+- **A year typed is shown,** for a time that has passed too (`2026-12-01`).
+- **`tom`** finds Custom… by its name as well, below Tomorrow, as Go To's ranker finds any row.
+- **A slip is corrected only towards words of four letters or more,** and only where the text as written reads as
+  nothing; a lone `-`, `:` or `.` between words is passed over (`den 3 -`), and `from` and `fra` are fill words as
+  `at` and `kl.` are.
+- **Over the wire,** the level's rows for a text are kept until the text changes, so Return snoozes until the moment
+  the row showed even when the minute has turned since. Return answers with the toast's words ("Conversation snoozed
+  until Fri 1 January, 14:00"), ⌘Z unsnoozes through the same `Undo::Again` as GNOME's, and a time passed since it was
+  shown snoozes nothing and says so.
+- **Left for later:** Custom… is not offered on the Mac until it has the dialog, and the Mac's client has no call for
+  the level yet (the Mac's pickers package). GNOME keeps `snoozing::read_time` and shows `tomorrow` twice until TT2
+  draws the core's level; `Picking` folds into `Purpose` in TT2 with the dialogs and Schedule Send's 90 days
+  (`Purpose` reads `Picking`'s limits until then).
 
 ## Decided (maintainer, 2026-12-30)
 
