@@ -99,15 +99,6 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   that is more than one place.
 - **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
   order); `FakeProton::with_user` (S1) now gives each fake its own user id, so one can be written.
-- **From EV2c (merged 2026-12-30), small, Linux:** Go To in Calendar with a date typed alone ("5 march") also offers
-  New Event "New Event", its detail without the year the date row says: no New Event row for a date with no title, or
-  the year said as the date row does. With every window minimized the calendars' change logs were still asked every
-  30 s while the event loop went to 60 s: the calendar timer's Behind pace to follow the design's background interval.
-- **A flaky test:** `mac_settings::an_account_proton_signed_out_is_removed_here_and_one_signed_in_cannot_be`
-  (`mac_settings.rs:236`) takes the accounts view's next rows after the sign-out instead of waiting for Signed Out
-  (found with S1, which fixed two races beside it in `remote/settings.rs` and `remote/connection.rs`).
-- **Mail's list menu for drafts in Trash** offers Move to Trash and dims Delete Forever (found with 10C, on the Mac;
-  check GNOME's too).
 - **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
   `mac/build-rust.sh test` and passes alone (3 of 3).
 - **Flaky under a loaded gate:** `guard::a_bodys_remote_pictures_are_fetched_once_a_run` and
@@ -134,8 +125,6 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   agenda follow the grid as the popover's do (with EV3a, whose pane replaces them).
 - **The now-line is drawn under the events** in Day and Week, so it is hidden behind an event in progress (Google's
   and Apple's draw it over): `views.rs`, the grid's draw (found with EV2b). Small; with C2.
-- **The app on the GNOME VM ignored a plain kill,** so `deploy.sh`'s `pkill -x cera` left the binary busy ("text file
-  busy") until a `kill -9`: `lab/gnome-vm/deploy.sh` (found with EV2b).
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Add to Contacts… end to end, and Show Mail and
 New Event With… on the card, with 10G's Mail window; drag and drop for Contacts (a `.vcf` or text dropped on the list,
@@ -145,40 +134,18 @@ and Calendar's `Window` scenes show no File menu (Contacts needed `CoreMenu(key:
 and 10D; Login Items not read on VM 2 without sudo, so Open at Login being off after a check is unconfirmed: find a
 way to read it; `cera-core` took `#![recursion_limit = "256"]` for the Mac's rustc (the DAV write's future).
 
-**The composer's Discard, seen (maintainer, 2026-12-30, approved).** On the beta the footer's trash went unseen: it
-looks like one more formatting tool in the corner, nothing ties it to the draft, and closing said nothing. To build, in
-the window and the inline reply alike (DESIGN.md's composer sections change with it): the trash and the draft's state
-as one group at the far left (`[trash  Saved]`; the state dim: "Saved", "Saving…", "Not saved: offline" with its
-warning icon; no state while nothing is written), set apart from the formatting tools by clear space, not a thin line;
-the state shortens first in a narrow window and the trash never folds into the menu. The trash is grey at rest and
-GNOME's destructive red on hover and keyboard focus, its tooltip "Discard Draft (Ctrl+Shift+Delete)". Discard never
-asks now (the "Discard Draft?" question goes; Undo covers it): nothing written or never saved, the composer closes and
-nothing is shown; saved at Proton, it closes with "Draft discarded" and Undo, the draft deleted at Proton once the
-toast is gone. Closing (the close button, Escape, Ctrl+W) never asks: with something written the Mail window says
-"Draft saved" with Open; with nothing, no toast. Check that the toast shows on close (the maintainer saw none). For
-the next Linux batch, where the core already says it (`composer::window::discard_shows_undo`, from 10C); the Mac's
-composer has it (10C, 2026-12-30).
-
-**From the maintainer's use of 2.4.0 (build 202612301246), 2026-12-30, for the next Linux batch:**
-- **The message's text blinks while a reply is written in its conversation:** only the body's own text (the part the
-  dark style recolours), never its links (the accent's fixed rule) or Cera's head. First a quick skim of the code for
-  an obvious cause: the leading guess is that each paced draft save changes the store, the conversation view hears its
-  conversation changed, and reloads or re-styles the body, which shows its own colours for a moment before the dark
-  recolouring is applied again. If so, a draft's save must not touch the other messages' bodies (and never fetch one:
-  bodies come from the store). Less likely: WebKitGTK repainting with the caret's blink, or the recolouring following
-  the window's focus. Compare the message's Light view, which does not recolour.
-- **Ctrl+K is Go To everywhere on GNOME, the composer's body too (maintainer, 2026-12-30: "ctrl+k is so integral to
-  navigation now, that its very bad that the key gets taken over").** Add Link… moves to Ctrl+L, as Geary's. Today the
-  rich text body takes Ctrl+K for Add Link… and disables Go To's item (docs/shortcuts.md, the conflicts' table); the
-  maintainer pressed it in the body and got no Go To. docs/shortcuts.md first (Add Link… Ctrl+L on GNOME; the
-  conflict's row rewritten; check Ctrl+L is free in the composer and the inline reply), then the binding, the menu's
-  shown key and the tooltip, and `tools/shortcuts-check.py --check`. The Mac keeps ⌘K for Add Link in the body,
-  Apple's system key in every text view (the orchestrator's recommendation, 2026-12-30), Go To from the menu and from
-  plain fields.
-- **Signature in Replies and Forwards does nothing on the maintainer's account:** the switch is on, a new message
-  begins with the signature, a reply does not (batch 2 saw the SDK add it with a plain test signature on lab A, in
-  `reply_draft_with`). Check the inline reply and the reply window both, with a signature like the maintainer's
-  (several lines, links), and where the SDK leaves it out, add it in `reply_draft_with`.
+**From the maintainer's use of 2.4.0 (build 202612301246), left after Linux batch 3 (merged 2026-12-30):**
+- **Signature in Replies and Forwards: not reproduced.** With a rich signature on lab A, a reply and an inline reply
+  both began with it (`a_rich_signature_begins_a_reply_and_a_forward_whole`). Ask the maintainer which address the
+  mail arrived on and whether the signature is set on that address (a reply takes that address's). Known gaps: a
+  plain-text original flattens a rich signature and loses its links; unbalanced signature HTML swallows the quote.
+  `cera-dev signature` and `cera-dev reply-start` show what the core starts a reply with.
+- **The message's text blinks while a reply is written:** cause not found. A draft's save neither reloads nor
+  restyles the other bodies and fetches nothing, and 30 frames sampled on the VM with saves running were the same.
+  The leading guess is WebKitGTK repainting on a GPU path the VM lacks: to look at on real hardware.
+- **"Sent from Proton Mail." shows as signature text** in a new message and a reply on lab A, whose address
+  signature is empty: find where it comes from (likely the free plan's footer, Proton's, which the web app shows
+  apart from the signature) and show it as Proton's web app does.
 
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
