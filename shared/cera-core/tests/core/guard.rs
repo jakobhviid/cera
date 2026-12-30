@@ -8637,6 +8637,9 @@ async fn the_core_processs_event_loop_follows_the_apps_windows() {
     paced(BACKGROUND_INTERVAL, "no app").await;
     let again = settled_count(&fake).await - before - switched;
     within("the apps' windows switched", &WINDOWS_SWITCHED, switched, again);
+    process.quit();
+}
+
 /// The Contacts app's import over the wire: reading the files and the question asked before anything is made ask Proton
 /// nothing; each ten contacts made are one request, the core keeping the pause between two (`CONTACTS_IMPORTED`, the same
 /// calls as GNOME's import); a cancelled import asks nothing.
