@@ -1,0 +1,470 @@
+// The Mail list (docs/design/mac.md, 3.1), an NSTableView, since SwiftUI's List missed frames taking changes over
+// 5,000 rows (docs/design/mac-process-model.md, 3; mac/Checks/ListCheck.swift). Its rows are the core's
+// (View::Mailbox): the head is the window's title, the notes and messages are rows, a change is applied by the rows'
+// keys, and the selection is kept by key as rows move. Swipes, hover buttons and the context menu do the core's
+// commands on the rows by their keys; which apply and their words are the core's.
+#if CERA_MAIL
+import AppKit
+import CeraClientBridge
+import SwiftUI
+
+struct MailList: NSViewRepresentable {
+    let mail: MailModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(mail: mail) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let table = ListTable()
+        table.addTableColumn(NSTableColumn(identifier: .init("row")))
+        table.headerView = nil
+        table.style = .inset
+        table.allowsMultipleSelection = true
+        table.allowsEmptySelection = true
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        table.coordinator = context.coordinator
+        table.setAccessibilityLabel("Messages")
+        let menu = NSMenu()
+        // Each item's own state, the core's, not AppKit's guess from its target.
+        menu.autoenablesItems = false
+        menu.delegate = context.coordinator
+        table.menu = menu
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        context.coordinator.table = table
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.apply(mail.rows.filter(\.listed))
+        if let (key, select) = mail.follow {
+            mail.follow = nil
+            context.coordinator.follow(key, select: select)
+        }
+        _ = mail.selection
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        let mail: MailModel
+        weak var table: NSTableView?
+        private(set) var shown: [MailRow] = []
+        /// Set while the table is changed by the core's rows, so its selection change is not the person's.
+        private var applying = false
+
+        init(mail: MailModel) { self.mail = mail }
+
+        // MARK: The core's rows
+
+        /// The rows now: those gone removed and those new inserted where the rest keep their order, the changed
+        /// reloaded, the selection kept by key; otherwise (rows reordered) all reloaded.
+        func apply(_ now: [MailRow]) {
+            guard let table, now != shown else { return }
+            applying = true
+            defer { applying = false }
+            let old = shown.map(\.key)
+            let new = now.map(\.key)
+            let newSet = Set(new)
+            let oldSet = Set(old)
+            let removed = IndexSet(old.indices.filter { !newSet.contains(old[$0]) })
+            let inserted = IndexSet(new.indices.filter { !oldSet.contains(new[$0]) })
+            let keptOld = old.filter(newSet.contains)
+            let keptNew = new.filter(oldSet.contains)
+            if keptOld == keptNew, !shown.isEmpty {
+                let before = Dictionary(shown.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                table.beginUpdates()
+                shown = shown.filter { newSet.contains($0.key) }
+                table.removeRows(at: removed, withAnimation: .effectFade)
+                shown = now
+                table.insertRows(at: inserted, withAnimation: .effectFade)
+                table.endUpdates()
+                let changed = IndexSet(now.indices.filter { at in
+                    guard let was = before[now[at].key] else { return false }
+                    return was != now[at]
+                })
+                if !changed.isEmpty {
+                    table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+                    table.noteHeightOfRows(withIndexesChanged: changed)
+                }
+            } else {
+                shown = now
+                table.reloadData()
+            }
+            keepSelection()
+        }
+
+        /// The model's selection drawn: the rows selected by key, wherever they are now.
+        private func keepSelection() {
+            guard let table else { return }
+            let selected = Set(mail.selected)
+            let indexes = IndexSet(shown.indices.filter { selected.contains(shown[$0].key) })
+            if indexes != table.selectedRowIndexes { table.selectRowIndexes(indexes, byExtendingSelection: false) }
+        }
+
+        /// The row the core said to go to after rows left: selected, or given the focus with nothing selected.
+        func follow(_ key: String, select: Bool) {
+            guard let table, let at = shown.firstIndex(where: { $0.key == key }) else { return }
+            table.scrollRowToVisible(at)
+            if select {
+                table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: false)
+            } else {
+                table.deselectAll(nil)
+            }
+            table.window?.makeFirstResponder(table)
+        }
+
+        // MARK: The table
+
+        func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            guard shown.indices.contains(row) else { return 24 }
+            switch shown[row] {
+            case .message: return 46
+            case .note(let note): return note.kind == "empty" || note.kind == "loading" ? 120 : 36
+            }
+        }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+            guard shown.indices.contains(row), case .message = shown[row] else { return false }
+            return true
+        }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = tableView.makeView(withIdentifier: HoverRow.identifier, owner: nil) as? HoverRow ?? HoverRow()
+            view.identifier = HoverRow.identifier
+            return view
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard shown.indices.contains(row) else { return nil }
+            switch shown[row] {
+            case .message(let line):
+                let cell = tableView.makeView(withIdentifier: MessageCell.identifier, owner: nil) as? MessageCell
+                    ?? MessageCell()
+                cell.show(line) { [weak self] command in self?.mail.run(command, on: [line.key]) }
+                return cell
+            case .note(let note):
+                let cell = tableView.makeView(withIdentifier: NoteCell.identifier, owner: nil) as? NoteCell ?? NoteCell()
+                cell.show(note)
+                return cell
+            }
+        }
+
+        func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+            // Near the list's end: the core's next page, where it has one.
+            if row >= shown.count - 5 { mail.more() }
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !applying, let table else { return }
+            let keys = table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0] : nil }
+                .compactMap { row -> String? in if case .message = row { row.key } else { nil } }
+            mail.select(keys)
+        }
+
+        /// A swipe: the row's own act on each edge, as the core says it (Mark as Read or Unread leading; Archive, or
+        /// Move to Trash in Archive, trailing).
+        func tableView(_ tableView: NSTableView, rowActionsForRow row: Int, edge: NSTableView.RowActionEdge)
+            -> [NSTableViewRowAction] {
+            guard shown.indices.contains(row), case .message(let line) = shown[row],
+                  let act = edge == .leading ? line.leading : line.trailing else { return [] }
+            let style: NSTableViewRowAction.Style = act.command == "trash" ? .destructive : .regular
+            let action = NSTableViewRowAction(style: style, title: act.title) { [weak self] _, _ in
+                tableView.rowActionsVisible = false
+                self?.mail.run(act.command, on: [line.key])
+            }
+            if edge == .leading { action.backgroundColor = .controlAccentColor }
+            return [action]
+        }
+
+        // MARK: The context menu
+
+        /// The rows' menu, the core's for the selection: a row clicked outside the selection is selected first, and
+        /// the menu waits a moment for the core to say what it can have done.
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let table, shown.indices.contains(table.clickedRow), case .message(let line) = shown[table.clickedRow]
+            else { return }
+            if !mail.selected.contains(line.key) {
+                let said = mail.said
+                table.selectRowIndexes(IndexSet(integer: table.clickedRow), byExtendingSelection: false)
+                let until = Date().addingTimeInterval(0.3)
+                while mail.said == said, Date() < until {
+                    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                }
+            }
+            for item in mail.selection?.menu ?? [] {
+                if item.separator {
+                    menu.addItem(.separator())
+                    continue
+                }
+                let entry = NSMenuItem(title: item.title, action: #selector(chosen(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = item.command
+                entry.isEnabled = item.served
+                menu.addItem(entry)
+            }
+        }
+
+        @objc private func chosen(_ sender: NSMenuItem) {
+            guard let command = sender.representedObject as? String else { return }
+            mail.run(command, on: mail.selected)
+        }
+    }
+}
+
+private extension MailRow {
+    var key: String {
+        switch self {
+        case .message(let line): line.key
+        case .note(let note): note.key
+        }
+    }
+
+    /// Whether the row is one of the list's: the head is the window's title, not a row.
+    var listed: Bool {
+        if case .note(let note) = self { note.kind != "head" } else { true }
+    }
+}
+
+private final class ListTable: NSTableView, NSMenuItemValidation {
+    weak var coordinator: MailList.Coordinator?
+
+    /// Edit ▸ Undo (⌘Z) with the list in front: the core takes back what was last done (a mark, a move).
+    @objc func undo(_ sender: Any?) { ClientModel.shared.command("undo") }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(undo(_:)) ? true : responds(to: item.action)
+    }
+}
+
+/// A row that shows its message's hover buttons while the pointer is over it.
+private final class HoverRow: NSTableRowView {
+    static let identifier = NSUserInterfaceItemIdentifier("hover-row")
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering(true) }
+    override func mouseExited(with event: NSEvent) { hovering(false) }
+
+    private func hovering(_ over: Bool) {
+        for view in subviews { (view as? MessageCell)?.hovering = over }
+    }
+}
+
+/// A message's row, in two lines as GNOME's: who and when, then the subject, its chips and marks; the account's
+/// label where the list holds several; the hover buttons over its trailing end. Its spoken words are the core's.
+private final class MessageCell: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("message")
+    private let person = NSTextField(labelWithString: "")
+    private let time = NSTextField(labelWithString: "")
+    private let subject = NSTextField(labelWithString: "")
+    private let account = NSTextField(labelWithString: "")
+    private let chips = NSTextField(labelWithString: "")
+    private let unread = NSImageView()
+    private let star = NSImageView()
+    private let paperclip = NSImageView()
+    private let count = NSTextField(labelWithString: "")
+    private let buttons = NSStackView()
+    private var act: ((String) -> Void)?
+    private var hover: [RowAct] = []
+
+    var hovering = false {
+        didSet {
+            buttons.isHidden = !hovering || hover.isEmpty
+            time.isHidden = hovering && !hover.isEmpty
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        for label in [person, time, subject, account, chips, count] {
+            label.lineBreakMode = .byTruncatingTail
+            label.maximumNumberOfLines = 1
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+        }
+        time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        time.textColor = .secondaryLabelColor
+        time.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        account.textColor = .secondaryLabelColor
+        account.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        chips.textColor = .secondaryLabelColor
+        chips.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        count.textColor = .secondaryLabelColor
+        count.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        unread.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+        unread.contentTintColor = .controlAccentColor
+        unread.symbolConfiguration = .init(pointSize: 7, weight: .regular)
+        star.image = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)
+        star.contentTintColor = .systemOrange
+        star.symbolConfiguration = .init(pointSize: 10, weight: .regular)
+        paperclip.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)
+        paperclip.contentTintColor = .secondaryLabelColor
+        paperclip.symbolConfiguration = .init(pointSize: 10, weight: .regular)
+        buttons.orientation = .horizontal
+        buttons.spacing = 2
+        buttons.isHidden = true
+        for view in [unread, star, paperclip, buttons] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            unread.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            unread.centerYAnchor.constraint(equalTo: person.centerYAnchor),
+            unread.widthAnchor.constraint(equalToConstant: 10),
+            person.leadingAnchor.constraint(equalTo: unread.trailingAnchor, constant: 4),
+            person.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            count.leadingAnchor.constraint(equalTo: person.trailingAnchor, constant: 4),
+            count.firstBaselineAnchor.constraint(equalTo: person.firstBaselineAnchor),
+            account.leadingAnchor.constraint(greaterThanOrEqualTo: count.trailingAnchor, constant: 6),
+            account.firstBaselineAnchor.constraint(equalTo: person.firstBaselineAnchor),
+            time.leadingAnchor.constraint(equalTo: account.trailingAnchor, constant: 6),
+            time.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            time.firstBaselineAnchor.constraint(equalTo: person.firstBaselineAnchor),
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            buttons.centerYAnchor.constraint(equalTo: person.centerYAnchor),
+            subject.leadingAnchor.constraint(equalTo: person.leadingAnchor),
+            subject.topAnchor.constraint(equalTo: person.bottomAnchor, constant: 2),
+            chips.leadingAnchor.constraint(greaterThanOrEqualTo: subject.trailingAnchor, constant: 6),
+            chips.firstBaselineAnchor.constraint(equalTo: subject.firstBaselineAnchor),
+            star.leadingAnchor.constraint(equalTo: chips.trailingAnchor, constant: 4),
+            star.centerYAnchor.constraint(equalTo: subject.centerYAnchor),
+            paperclip.leadingAnchor.constraint(equalTo: star.trailingAnchor, constant: 2),
+            paperclip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            paperclip.centerYAnchor.constraint(equalTo: subject.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    func show(_ line: MessageLine, act: @escaping (String) -> Void) {
+        self.act = act
+        person.stringValue = line.person
+        person.font = line.unread ? .boldSystemFont(ofSize: NSFont.systemFontSize) : .systemFont(ofSize: NSFont.systemFontSize)
+        person.toolTip = line.address
+        count.stringValue = line.count.map { "\($0)" } ?? ""
+        time.stringValue = line.time
+        subject.stringValue = line.subject
+        subject.toolTip = line.found
+        account.stringValue = line.accountLabel ?? ""
+        account.textColor = line.tint.flatMap { NSColor(hex: $0) } ?? .secondaryLabelColor
+        chips.stringValue = line.chips.map(\.name).joined(separator: "  ")
+        unread.isHidden = !line.unread
+        star.isHidden = !line.starred
+        paperclip.isHidden = !line.attachments
+        hover = line.hover
+        for view in buttons.arrangedSubviews { view.removeFromSuperview() }
+        for act in line.hover {
+            let button = NSButton(image: NSImage(systemSymbolName: Self.symbol(act.command), accessibilityDescription: act.title)
+                ?? NSImage(), target: self, action: #selector(pressed(_:)))
+            button.bezelStyle = .accessoryBarAction
+            button.isBordered = false
+            button.toolTip = act.title
+            button.identifier = NSUserInterfaceItemIdentifier(act.command)
+            buttons.addArrangedSubview(button)
+        }
+        hovering = false
+        setAccessibilityLabel(line.spoken)
+        setAccessibilityElement(true)
+        setAccessibilityCustomActions(line.hover.map { act in
+            NSAccessibilityCustomAction(name: act.title) { [weak self] in
+                self?.act?(act.command)
+                return true
+            }
+        })
+    }
+
+    @objc private func pressed(_ sender: NSButton) {
+        guard let command = sender.identifier?.rawValue else { return }
+        act?(command)
+    }
+
+    /// The Mac's symbol for a hover button's command.
+    private static func symbol(_ command: String) -> String {
+        switch command {
+        case "mark-read": "envelope.open"
+        case "mark-unread": "envelope.badge"
+        case "star": "star"
+        case "unstar": "star.slash"
+        case "snooze": "clock"
+        case "move-to": "folder"
+        case "archive": "archivebox"
+        case "trash": "trash"
+        case "spam": "xmark.bin"
+        case "not-spam": "tray"
+        default: "ellipsis"
+        }
+    }
+}
+
+/// A note in the list: a failed list's words, the line a held or late list says, the empty page, the spinner.
+private final class NoteCell: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("note")
+    private let title = NSTextField(labelWithString: "")
+    private let words = NSTextField(wrappingLabelWithString: "")
+    private let spinner = NSProgressIndicator()
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize + 2)
+        title.alignment = .center
+        words.textColor = .secondaryLabelColor
+        words.alignment = .center
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        let stack = NSStackView(views: [spinner, title, words])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    func show(_ note: NoteLine) {
+        title.stringValue = note.title ?? ""
+        title.isHidden = note.title == nil
+        words.stringValue = note.words ?? ""
+        words.isHidden = note.words == nil
+        let loading = note.kind == "loading"
+        spinner.isHidden = !loading
+        if loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        setAccessibilityElement(true)
+        setAccessibilityLabel([note.title, note.words].compactMap(\.self).joined(separator: ". "))
+    }
+}
+
+extension NSColor {
+    /// A colour the core writes as `#rrggbb`.
+    convenience init?(hex: String) {
+        guard hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        self.init(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                  blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+}
+#endif

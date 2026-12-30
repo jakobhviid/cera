@@ -1,0 +1,204 @@
+// Cera Mail's window as the core says it (docs/design/mac.md, 3.1): the sidebar's places (View::Places), the list of
+// the place chosen (View::Mailbox, `cera_core::remote::mailbox`), and what the rows selected can have done to them
+// (Selected), each kept here as the core last said it. Every row, word, order, command on or off, and the row to
+// select once rows leave is the core's; this model holds the selection, sends it, and draws nothing.
+#if CERA_MAIL
+import AppKit
+import CeraClientBridge
+import Observation
+
+@MainActor
+@Observable
+final class MailModel {
+    static let shared = MailModel()
+
+    /// The sidebar's rows, in the core's order: merged places, each account's row under them, the accounts'
+    /// sections with their folders and labels.
+    private(set) var places: [PlaceRow] = []
+    /// The sidebar row whose list is open (`PlaceRow.key`).
+    private(set) var place = "all:inbox"
+    /// The list's rows: its head, notes and messages.
+    private(set) var rows: [MailRow] = []
+    /// The rows selected, by key, in the list's order.
+    private(set) var selected: [String] = []
+    /// What the selection can have done to it; none until the core has said, or while no list is open.
+    private(set) var selection: Selection?
+    /// How many selections the core has said, for a menu that waits for the next.
+    private(set) var said = 0
+    /// The commands the core's selections name, for the menus to dim while no list is open.
+    private var named: Set<String> = []
+    /// A row the core said to select after rows left, for the list to take.
+    var follow: (key: String, select: Bool)?
+
+    private var placesView: OpenView?
+    private var list: OpenView?
+    private var listening: Listening?
+
+    var messages: [MessageLine] {
+        rows.compactMap { if case .message(let line) = $0 { line } else { nil } }
+    }
+
+    var head: NoteLine? {
+        rows.lazy.compactMap { if case .note(let note) = $0, note.kind == "head" { note } else { nil } }.first
+    }
+
+    /// The window opened: the places and the list of the place it shows.
+    func open() {
+        guard let client = ClientModel.shared.client else { return }
+        let listening = self.listening ?? Listening()
+        self.listening = listening
+        if placesView == nil { placesView = client.open(what: .places, listener: listening) }
+        if list == nil { show(place) }
+    }
+
+    /// The window closed: nothing kept open for it.
+    func close() {
+        placesView?.close()
+        placesView = nil
+        list?.close()
+        list = nil
+        rows = []
+        selected = []
+        selection = nil
+    }
+
+    /// The list of the sidebar row `key`, its selection empty.
+    func show(_ key: String) {
+        guard let client = ClientModel.shared.client, let listening else { return }
+        if key == place, list != nil { return }
+        list?.close()
+        place = key
+        rows = []
+        selected = []
+        selection = nil
+        list = client.openMailbox(place: key, listener: listening)
+    }
+
+    /// A place carried here (`ClientModel.place`): Go To's place, the Inbox, a message's notification.
+    func take(_ route: Route) -> Bool {
+        switch route {
+        case .showPlace(let key):
+            show(key)
+        case .inbox:
+            show("all:inbox")
+        case .message(let account, let id):
+            show("all:inbox")
+            follow = nil
+            pendingMessage = (account, id)
+            takePending()
+        default:
+            return false
+        }
+        return true
+    }
+
+    private var pendingMessage: (account: String, id: UInt64)?
+
+    private func takePending() {
+        guard let (account, id) = pendingMessage,
+              let line = messages.first(where: { $0.account == account && $0.id == id }) else { return }
+        pendingMessage = nil
+        follow = (line.key, true)
+    }
+
+    /// The rows `keys` selected in the list: said to the core, which answers with what they can have done.
+    func select(_ keys: [String]) {
+        guard keys != selected else { return }
+        selected = keys
+        list?.select(rows: keys)
+    }
+
+    /// The list was scrolled to its end: the core's next page, where there is one.
+    func more() { list?.more() }
+
+    /// A command on rows: the selection's (a menu, a key), or one row's (a swipe, a hover button), by their keys.
+    func run(_ name: String, on keys: [String]) {
+        guard let client = ClientModel.shared.client, !keys.isEmpty else { return }
+        ClientModel.shared.note("asked: \(name) on \(keys.count)")
+        let command = Command(
+            name: name, account: nil, ids: [], threads: false, place: nil, rows: keys, view: list?.wire(), to: nil)
+        Task {
+            switch await client.command(command: command) {
+            case .done: ClientModel.shared.note("done: \(name)")
+            case .refused(let words), .lost(let words):
+                ClientModel.shared.note("\(name): \(words)")
+                ClientModel.shared.say(words)
+            }
+        }
+    }
+
+    // MARK: What the core says
+
+    fileprivate func told(_ rows: ViewRows) {
+        switch rows {
+        case .places(let rows): places = rows
+        case .mailbox(let rows):
+            let chosen = Set(selected)
+            let before = messages.filter { chosen.contains($0.key) }
+            self.rows = rows
+            let listed = Set(messages.map(\.key))
+            let kept = selected.filter(listed.contains)
+            if kept != selected {
+                select(kept)
+            } else if selection == nil || messages.filter({ chosen.contains($0.key) }) != before {
+                // The list's first rows (the commands of no selection, for the menus to dim), or a row selected
+                // changed (read, starred): what it can have done now is the core's to say again.
+                list?.select(rows: selected)
+            }
+            takePending()
+        default: break
+        }
+    }
+
+    fileprivate func told(_ selection: Selection) {
+        self.selection = selection
+        named.formUnion(selection.on + selection.off + selection.hidden)
+        said += 1
+    }
+
+    fileprivate func told(follow key: String, select: Bool) { follow = (key, select) }
+
+    // MARK: What an agent sees
+
+    /// What the window shows, for `get_state` (mac/Shared/Looking/): the list's title, its messages and the rows
+    /// selected; nothing of a place of an account the agent does not see.
+    func shows(seen: [String]) -> [String: String] {
+        guard let head else { return [:] }
+        let parts = place.split(separator: ":", maxSplits: 2).map(String.init)
+        let whose: String? = switch parts.first {
+        case "place", "account": parts.count > 1 ? parts[1] : nil
+        case "all": parts.count > 2 ? parts[2] : nil
+        default: nil
+        }
+        if let whose, !seen.contains(whose) { return [:] }
+        return ["place": head.title ?? "", "messages": "\(messages.count)", "selected": "\(selected.count)"]
+    }
+
+    // MARK: The menus
+
+    /// How the menu item `item` stands with this window's selection: left out (the other way of a verb that turns),
+    /// on or dimmed as the core said; an item the selection does not name as the core's menus say it.
+    func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
+        guard let command = item.command else { return nil }
+        guard let selection else { return named.contains(command) ? (true, false) : nil }
+        if selection.hidden.contains(command) { return (false, false) }
+        if selection.on.contains(command) { return (true, item.served) }
+        if selection.off.contains(command) { return (true, false) }
+        return nil
+    }
+
+    /// A menu's command chosen: the selection's, on its rows, where the selection names it.
+    func choose(_ command: String) -> Bool {
+        guard let selection, selection.on.contains(command) else { return false }
+        run(command, on: selected)
+        return true
+    }
+}
+
+/// What cera-client says of the window's views, taken to the main actor in the order it came.
+private final class Listening: ViewListener {
+    func rows(rows: ViewRows) { onMain { MailModel.shared.told(rows) } }
+    func selected(selection: Selection) { onMain { MailModel.shared.told(selection) } }
+    func follow(key: String, select: Bool) { onMain { MailModel.shared.told(follow: key, select: select) } }
+}
+#endif

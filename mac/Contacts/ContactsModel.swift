@@ -377,5 +377,9 @@ final class ContactsListener: ViewListener {
         let (kind, generation) = (self.kind, self.generation)
         onMain { ContactsModel.shared.told(rows, kind: kind, generation: generation) }
     }
+
+    /// A mailbox's (Cera Mail's list): none here.
+    func selected(selection: Selection) {}
+    func follow(key: String, select: Bool) {}
 }
 #endif

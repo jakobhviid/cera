@@ -88,7 +88,7 @@ final class ClientModel {
         case .preferences(let rows):
             preferences = rows
             applyStyle()
-        case .places: break
+        case .places, .mailbox: break
         // The Contacts app's views are opened by its own model, each with a listener of its own (mac/Contacts/).
         case .contactsSidebar, .contacts, .card: break
         }
@@ -247,7 +247,8 @@ final class ClientModel {
     func command(_ name: String, account: String? = nil) {
         guard let client else { return }
         note("asked: \(name)")
-        let command = Command(name: name, account: account, ids: [], threads: false, place: nil)
+        let command = Command(
+            name: name, account: account, ids: [], threads: false, place: nil, rows: [], view: nil, to: nil)
         Task {
             let answer = await client.command(command: command)
             switch answer {
@@ -392,6 +393,9 @@ final class ClientHost: AppHost, ViewListener {
     }
 
     func rows(rows: ViewRows) { onMain { ClientModel.shared.told(rows) } }
+    /// A mailbox's, which its window listens for itself (mac/Mail/Viewer/).
+    func selected(selection: Selection) {}
+    func follow(key: String, select: Bool) {}
     func said(words: String) { onMain { ClientModel.shared.told(said: words) } }
 
     /// An AI agent looks at this app's windows (mac/Shared/Looking/).

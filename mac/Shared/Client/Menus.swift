@@ -41,14 +41,25 @@ func groups(_ items: [MenuItem]) -> [[MenuItem]] {
     items.split(whereSeparator: \.separator).map(Array.init)
 }
 
-/// One item of a menu: the core's title and key, dimmed until its command is served.
+/// A window's say over the menu items its selection names (Mail's list, mac/Mail/Viewer/): whether each shows and is
+/// on, as the core said for the selection. Set by the window's package; doing it is `ClientModel.windowCommand`.
+@MainActor
+enum MenuServing {
+    static var stands: ((MenuItem) -> (shown: Bool, enabled: Bool)?)?
+}
+
+/// One item of a menu: the core's title and key, dimmed until its command is served, or as the window's selection
+/// says (MenuServing).
 struct MenuEntry: View {
     let item: MenuItem
 
     var body: some View {
-        let button = Button(item.title) { ClientModel.shared.choose(item) }
-            .disabled(item.command != nil && !item.served)
-        if let key = shortcut(item.key) { button.keyboardShortcut(key) } else { button }
+        let stands = MenuServing.stands?(item)
+        if stands?.shown != false {
+            let button = Button(item.title) { ClientModel.shared.choose(item) }
+                .disabled(!(stands?.enabled ?? (item.command == nil || item.served)))
+            if let key = shortcut(item.key) { button.keyboardShortcut(key) } else { button }
+        }
     }
 }
 
