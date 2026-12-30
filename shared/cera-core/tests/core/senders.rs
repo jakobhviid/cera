@@ -260,3 +260,76 @@ async fn a_contacts_photo_in_another_account_shows_on_the_senders_mail_here() {
     let named = c.sender_picture_among(&rows[0], false, &[&c, &b]).await.expect("a picture").expect("kept");
     assert_ne!(named.source, Source::Contact, "the card that names them has no photo, and the other account's is not taken");
 }
+
+/// The searches of the person's history Proton was asked for: sent mail to a domain, or mail from it.
+pub(crate) async fn history_searches(fake: &FakeProton) -> usize {
+    let searches = fake.requests("GET", "/mail/v4/messages").await;
+    searches.iter().filter(|request| request.url.query_pairs().any(|(name, _)| name == "To" || name == "From")).count()
+}
+
+/// A domain whose earlier mail on this computer passed its check is known from the store, with no search of the
+/// person's history at Proton; its first message here, with none before it, is asked of Proton as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_domain_with_earlier_checked_mail_here_is_known_without_asking_proton() {
+    use cera_core::senders::{Knowing, Why};
+    use cera_core::site_icons::Kept;
+    let fake = inbox_with(vec![
+        inbox_message("m-2", "news@info.shop.dk", 1_700_000_100, checked()),
+        inbox_message("m-1", "orders@shop.dk", 1_700_000_000, checked()),
+    ])
+    .await;
+    fake.proton.mock_get_images_logo("news@info.shop.dk", Vec::new()).await;
+    let none = GetMessagesResponse { messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false, total: 0 };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(none))
+        .with_priority(10)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let newest = row_from(&rows, "news@info.shop.dk");
+
+    let (org, source, why) = account.why_picture(newest.id, false).await.expect("a picture").expect("kept");
+    assert_eq!(org.as_deref(), Some("shop.dk"), "judged by its organisation");
+    assert_eq!(source, Source::Initials, "no icon kept yet");
+    assert_eq!(why, Why::Site { kept: Kept::Nothing, known: Knowing::Store });
+    assert_eq!(history_searches(&fake).await, 0, "known from the store: Proton not asked");
+    let words = why.to_string();
+    assert!(words.contains("not searched yet") && !words.contains('@'), "{words}");
+}
+
+/// Each reason a sender shows initials is named, and never with the address.
+#[tokio::test(flavor = "multi_thread")]
+async fn why_a_sender_has_no_picture_is_named() {
+    use cera_core::senders::{Knowing, Unchecked, Why};
+    let fake = inbox_with(vec![
+        inbox_message("m-3", "hello@stranger.dk", 1_700_000_300, checked()),
+        inbox_message("m-2", "hello@unchecked.dk", 1_700_000_200, MessageFlags::RECEIVED),
+        inbox_message("m-1", "friend@gmail.com", 1_700_000_100, checked()),
+    ])
+    .await;
+    for from in ["hello@stranger.dk", "friend@gmail.com"] {
+        fake.proton.mock_get_images_logo(from, Vec::new()).await;
+    }
+    let none = GetMessagesResponse { messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false, total: 0 };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(none))
+        .with_priority(10)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let why = |from: &'static str| {
+        let account = &account;
+        let rows = &rows;
+        async move { account.why_picture(row_from(rows, from).id, false).await.expect("a picture").expect("kept").2 }
+    };
+    assert_eq!(why("hello@unchecked.dk").await, Why::Unchecked(Unchecked::NoPass));
+    assert_eq!(why("friend@gmail.com").await, Why::Shared { avatar: false });
+    let stranger = why("hello@stranger.dk").await;
+    assert!(matches!(stranger, Why::NotKnown(Knowing::No { earlier: 0, .. })), "{stranger:?}");
+    assert!(stranger.to_string().contains("asked again after"), "{stranger}");
+    assert!(account.why_picture(999_999, false).await.expect("an answer").is_none(), "not in the store");
+}

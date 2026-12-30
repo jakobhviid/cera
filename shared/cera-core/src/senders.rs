@@ -150,26 +150,171 @@ pub fn shared(org: &str) -> bool {
     SHARED_PROVIDERS.contains(&org)
 }
 
-/// Whether a message's sender passed its domain's check: DMARC passed, or the mail is Proton's own or between
-/// Proton addresses (Proton signs those itself), or the account sent it itself (Proton's sent flag, which no one
-/// outside the account can set: a copy in Sent carries no check of its own); and nothing says spam or phishing
-/// (rule 1).
-pub fn authenticated(flags: MessageFlags, is_proton: bool, labels: &[LabelId]) -> bool {
-    let flagged = MessageFlags::PHISHING_AUTO
-        | MessageFlags::PHISHING_MANUAL
-        | MessageFlags::SPAM_AUTO
-        | MessageFlags::SPAM_MANUAL
-        | MessageFlags::FLAG_SUSPICIOUS
-        | MessageFlags::DMARC_FAIL
-        | MessageFlags::SPF_FAIL
-        | MessageFlags::DKIM_FAIL;
-    if flags.intersects(flagged) || labels.contains(&LabelId::spam()) {
-        return false;
+/// Why a message's sender does not count as authenticated (rule 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unchecked {
+    /// Proton marked it phishing.
+    Phishing,
+    /// It is in Spam, or Proton marked it spam.
+    Spam,
+    /// Proton marked it suspicious.
+    Suspicious,
+    /// Its domain's check failed (DMARC, SPF or DKIM).
+    Failed,
+    /// No check passed: Proton recorded no DMARC pass for it (the domain publishes no DMARC record, or the mail is
+    /// older than its record).
+    NoPass,
+}
+
+/// Why a message's sender has not passed its domain's check (rule 1), or none when it has: DMARC passed, or the mail
+/// is Proton's own or between Proton addresses (Proton signs those itself), or the account sent it itself (Proton's
+/// sent flag, which no one outside the account can set: a copy in Sent carries no check of its own); and nothing
+/// says spam or phishing.
+pub fn unchecked(flags: MessageFlags, is_proton: bool, labels: &[LabelId]) -> Option<Unchecked> {
+    if flags.intersects(MessageFlags::PHISHING_AUTO | MessageFlags::PHISHING_MANUAL) {
+        return Some(Unchecked::Phishing);
     }
-    flags.contains(MessageFlags::DMARC_PASS)
+    if flags.intersects(MessageFlags::SPAM_AUTO | MessageFlags::SPAM_MANUAL) || labels.contains(&LabelId::spam()) {
+        return Some(Unchecked::Spam);
+    }
+    if flags.contains(MessageFlags::FLAG_SUSPICIOUS) {
+        return Some(Unchecked::Suspicious);
+    }
+    if flags.intersects(MessageFlags::DMARC_FAIL | MessageFlags::SPF_FAIL | MessageFlags::DKIM_FAIL) {
+        return Some(Unchecked::Failed);
+    }
+    let passed = flags.contains(MessageFlags::DMARC_PASS)
         || flags.contains(MessageFlags::INTERNAL)
         || flags.contains(MessageFlags::SENT)
-        || (is_proton && flags.contains(MessageFlags::PROTON))
+        || (is_proton && flags.contains(MessageFlags::PROTON));
+    (!passed).then_some(Unchecked::NoPass)
+}
+
+/// Whether a message's sender passed its domain's check and nothing says spam or phishing ([`unchecked`]).
+pub fn authenticated(flags: MessageFlags, is_proton: bool, labels: &[LabelId]) -> bool {
+    unchecked(flags, is_proton, labels).is_none()
+}
+
+/// Whether the person knows a domain (rule 2), and by what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Knowing {
+    /// A contact is at it.
+    Contact,
+    /// This computer holds mail the person sent to it, or earlier mail from it that passed its check, outside Spam.
+    Store,
+    /// Proton's history said so (now, or when last asked).
+    History,
+    /// Proton's history said no, at `at` (seconds since the epoch): no mail sent to it, and of the `earlier` messages
+    /// from it before this one that Proton gave (its newest, at most a page), none passed its check outside Spam.
+    No { at: u64, earlier: u32 },
+    /// Proton could not be asked (offline, busy): asked again on the next look.
+    Unanswered,
+}
+
+impl Knowing {
+    pub fn known(self) -> bool {
+        matches!(self, Self::Contact | Self::Store | Self::History)
+    }
+}
+
+/// Why a sender's picture is what it is: the rule or step of DESIGN.md, "Sender pictures", that decided. For
+/// `cera-dev why-picture` and the log at debug level; it never holds the sender's address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The contact's photo (1).
+    Contact,
+    /// The message did not pass its domain's check (rule 1).
+    Unchecked(Unchecked),
+    /// The address has no domain on the public list of suffixes (rule 7).
+    NoOrganisation,
+    /// Proton's Show Sender Images is off: only contacts' photos show.
+    SenderImagesHidden,
+    /// Proton's logo (2).
+    ProtonLogo,
+    /// A shared mail provider's domain (rule 5): only the sender's own picture, `avatar` whether one showed.
+    Shared { avatar: bool },
+    /// A domain the person does not know (rule 2), and why not.
+    NotKnown(Knowing),
+    /// A domain the person does not know that passes itself off as `like`, one they do (rule 3).
+    Lookalike { like: String },
+    /// The sender's own picture from Gravatar and Libravatar (3).
+    Avatar,
+    /// Cera's registry (4).
+    Registry,
+    /// The website icon, or why there is none (5), the domain known by `known`.
+    Site { kept: crate::site_icons::Kept, known: Knowing },
+}
+
+/// A time, as a date and minute in UTC.
+pub(crate) fn when(seconds: u64) -> String {
+    i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+        .map_or_else(|| seconds.to_string(), |at| at.strftime("%Y-%m-%d %H:%M UTC").to_string())
+}
+
+impl std::fmt::Display for Knowing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Contact => write!(f, "a contact is at the domain"),
+            Self::Store => write!(f, "this computer holds earlier checked mail from the domain, or mail sent to it"),
+            Self::History => write!(f, "Proton's history has mail sent to the domain, or earlier checked mail from it"),
+            Self::No { at, earlier } => write!(
+                f,
+                "Proton's history, asked {}, has no mail sent to the domain, and none of the {earlier} earlier messages from it \
+                 passed its check outside Spam; asked again after {}",
+                when(*at),
+                when(at.saturating_add(UNKNOWN_LIFE.as_secs()))
+            ),
+            Self::Unanswered => write!(f, "Proton could not be asked whether the domain is known (offline or busy); asked again on the next look"),
+        }
+    }
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::site_icons::Kept;
+        match self {
+            Self::Contact => write!(f, "the contact's photo"),
+            Self::Unchecked(why) => write!(
+                f,
+                "initials: the message did not pass its domain's check ({})",
+                match why {
+                    Unchecked::Phishing => "Proton marked it phishing",
+                    Unchecked::Spam => "it is spam",
+                    Unchecked::Suspicious => "Proton marked it suspicious",
+                    Unchecked::Failed => "its DMARC, SPF or DKIM check failed",
+                    Unchecked::NoPass => "Proton recorded no DMARC pass for it",
+                }
+            ),
+            Self::NoOrganisation => write!(f, "initials: the address's domain is on no known suffix"),
+            Self::SenderImagesHidden => write!(f, "initials: Show Sender Images is off at Proton"),
+            Self::ProtonLogo => write!(f, "Proton's logo, verified"),
+            Self::Shared { avatar: true } => write!(f, "the sender's own picture (a shared mail provider's domain)"),
+            Self::Shared { avatar: false } => write!(f, "initials: a shared mail provider's domain gives no domain picture"),
+            Self::NotKnown(knowing) => write!(f, "initials: a domain not known: {knowing}"),
+            Self::Lookalike { like } => write!(f, "initials and a warning: a domain not known that looks like {like}"),
+            Self::Avatar => write!(f, "the sender's own picture from Gravatar and Libravatar"),
+            Self::Registry => write!(f, "Cera's registry"),
+            Self::Site { kept, known } => match kept {
+                Kept::Icon => write!(f, "the website icon ({known})"),
+                Kept::Off => write!(f, "initials: Website Icons is off in Preferences"),
+                Kept::Nothing => write!(
+                    f,
+                    "initials: known ({known}), but its website icon is not searched yet: the background fill takes it in its turn"
+                ),
+                Kept::Earlier => write!(
+                    f,
+                    "initials: known ({known}); the \"none\" an earlier version kept is not trusted, so the next fill searches again"
+                ),
+                Kept::None { until } => write!(
+                    f,
+                    "initials: known ({known}), but its website and DuckDuckGo gave no icon; kept until {}, then searched again",
+                    when(*until)
+                ),
+            },
+        }
+    }
 }
 
 /// A letter for the letter it passes for, beyond what dropping accents does: the confusables of Unicode's UTS #39
@@ -472,7 +617,42 @@ pub(crate) fn picture_like(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"BM")
 }
 
+/// A row standing for message `id` alone, for looking its message up.
+fn bare_row(id: u64) -> MessageRow {
+    MessageRow {
+        trashed: false,
+        id,
+        conversation: false,
+        from: String::new(),
+        from_name: String::new(),
+        to: String::new(),
+        subject: String::new(),
+        time: 0,
+        unread: false,
+        messages: 1,
+        starred: false,
+        attachments: false,
+        size: 0,
+        draft: false,
+        recipients: Vec::new(),
+        labels: Vec::new(),
+        senders: Vec::new(),
+        addressees: Vec::new(),
+    }
+}
+
+/// The organisation's domain of `message`'s sender, never the address.
+fn org_of(message: &Message) -> Option<String> {
+    domain_of(message.sender.address.as_clear_text_str()).as_deref().and_then(org_domain)
+}
+
 // What is kept.
+
+/// Which rules a "not known" in `known.json` was found by. One found by earlier rules is dropped as the file is read,
+/// so the domain is asked once more, by these. 0: before there were any (the oldest page of earlier mail read, so a
+/// sender of many years whose first mail predates its DMARC record was never known: maintainer's report on EWII,
+/// 2026-12-29); 1: the store's own mail first, then Proton's newest page of earlier mail.
+pub const KNOWN_RULES: u32 = 1;
 
 /// What the person's history says of the domains they had mail from, kept for the account.
 #[derive(Default, Serialize, Deserialize)]
@@ -482,12 +662,18 @@ struct Known {
     domains: HashMap<String, Asked>,
     /// The domains Proton had a logo for: what a lookalike is held against, beside the known ones.
     verified: HashSet<String>,
+    /// The [`KNOWN_RULES`] the answers were found by (0 in a file of before).
+    #[serde(default)]
+    rules: u32,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Asked {
     known: bool,
     at: u64,
+    /// For a "no": how many earlier messages from the domain Proton gave, none of which passed its check.
+    #[serde(default)]
+    earlier: u32,
 }
 
 /// A sender's address, and whether the logo is for a dark look.
@@ -569,34 +755,25 @@ impl OpenAccount {
         accounts: &[A],
     ) -> Result<Option<SenderPicture>, MailError> {
         let Some(message) = self.message_of(row).await? else { return Ok(None) };
-        self.picture_for(&message, dark, accounts).await.map(Some)
+        let (picture, why) = self.picture_for(&message, dark, accounts).await?;
+        tracing::debug!(org = org_of(&message).as_deref().unwrap_or("-"), id = row.id, "a sender's picture: {why}");
+        Ok(Some(picture))
+    }
+
+    /// Why message `id`'s sender gets the picture it does: the rule or step that decided, and the organisation's
+    /// domain it was judged by. What a row asks, the same way (Proton asked what a row would ask, and nothing more):
+    /// for `cera-dev why-picture`. None while the message is not in the store.
+    pub async fn why_picture(&self, id: u64, dark: bool) -> Result<Option<(Option<String>, Source, Why)>, MailError> {
+        let Some(message) = self.message_of(&bare_row(id)).await? else { return Ok(None) };
+        let (picture, why) = self.picture_for::<&OpenAccount>(&message, dark, &[]).await?;
+        Ok(Some((org_of(&message), picture.source, why)))
     }
 
     /// Whether message `id`'s sender passes itself off as another: a domain the person does not know that nearly
     /// matches one they do, or one with a verified logo (rule 3). A sender with no DMARC record at all is not
     /// suspect by that alone (many small domains have none); a failed check is Proton's notice.
     pub(crate) async fn sender_suspect(&self, id: u64) -> bool {
-        let row = MessageRow {
-            trashed: false,
-            id,
-            conversation: false,
-            from: String::new(),
-            from_name: String::new(),
-            to: String::new(),
-            subject: String::new(),
-            time: 0,
-            unread: false,
-            messages: 1,
-            starred: false,
-            attachments: false,
-            size: 0,
-            draft: false,
-            recipients: Vec::new(),
-            labels: Vec::new(),
-            senders: Vec::new(),
-            addressees: Vec::new(),
-        };
-        let Ok(Some(message)) = self.message_of(&row).await else { return false };
+        let Ok(Some(message)) = self.message_of(&bare_row(id)).await else { return false };
         let address = message.sender.address.as_clear_text_str().to_lowercase();
         let Some(domain) = domain_of(&address) else { return false };
         let Some(org) = org_domain(&domain) else { return false };
@@ -643,15 +820,21 @@ impl OpenAccount {
             .max_by_key(|message| message.time.as_u64()))
     }
 
-    async fn picture_for<A: Borrow<OpenAccount> + Sync>(&self, message: &Message, dark: bool, accounts: &[A]) -> Result<SenderPicture, MailError> {
+    /// The picture for `message`'s sender by the rules, and why.
+    async fn picture_for<A: Borrow<OpenAccount> + Sync>(
+        &self,
+        message: &Message,
+        dark: bool,
+        accounts: &[A],
+    ) -> Result<(SenderPicture, Why), MailError> {
         let sender = &message.sender;
         let address = sender.address.as_clear_text_str().to_lowercase();
-        if !authenticated(message.flags, sender.is_proton, &message.label_ids) {
+        if let Some(why) = unchecked(message.flags, sender.is_proton, &message.label_ids) {
             let lookalike = self.unchecked_lookalike(&address).await;
-            return Ok(SenderPicture { lookalike, ..SenderPicture::INITIALS });
+            return Ok((SenderPicture { lookalike, ..SenderPicture::INITIALS }, Why::Unchecked(why)));
         }
-        let Some(domain) = domain_of(&address) else { return Ok(SenderPicture::INITIALS) };
-        let Some(org) = org_domain(&domain) else { return Ok(SenderPicture::INITIALS) };
+        let Some(domain) = domain_of(&address) else { return Ok((SenderPicture::INITIALS, Why::NoOrganisation)) };
+        let Some(org) = org_domain(&domain) else { return Ok((SenderPicture::INITIALS, Why::NoOrganisation)) };
 
         // 1. The contact's photo, for the exact address, from the same card that names the person: this account's
         // contact first, then another open account's in their order (`crate::card_names`). The first account with a
@@ -659,7 +842,9 @@ impl OpenAccount {
         let others = accounts.iter().map(Borrow::borrow).filter(|other| !std::ptr::eq(*other, self));
         for account in std::iter::once(self).chain(others) {
             match account.contact_photo(&address).await {
-                Some(Some(photo)) => return Ok(SenderPicture { image: Some(photo), source: Source::Contact, lookalike: None }),
+                Some(Some(photo)) => {
+                    return Ok((SenderPicture { image: Some(photo), source: Source::Contact, lookalike: None }, Why::Contact));
+                }
                 Some(None) => break,
                 None => {}
             }
@@ -669,19 +854,21 @@ impl OpenAccount {
         // answer is kept for the process, so a logo fetched before the setting was turned off would show still.
         let tether = self.context().user_stash().connection();
         if MailSettings::get_or_default(&tether).await.hide_sender_images {
-            return Ok(SenderPicture::INITIALS);
+            return Ok((SenderPicture::INITIALS, Why::SenderImagesHidden));
         }
 
         // 2. Proton's logo.
         if let Some(logo) = self.proton_logo(message, dark).await {
             self.change_known(|known| known.verified.insert(org.clone())).await;
-            return Ok(SenderPicture { image: Some(logo), source: Source::Certified, lookalike: None });
+            return Ok((SenderPicture { image: Some(logo), source: Source::Certified, lookalike: None }, Why::ProtonLogo));
         }
         if shared(&org) {
             // 3. At a shared provider, only the sender's own picture, for an address one knows.
             return Ok(match self.kept_avatar(message, &address, &org, false).await {
-                Some(picture) => SenderPicture { image: Some(picture), source: Source::Avatar, lookalike: None },
-                None => SenderPicture::INITIALS,
+                Some(picture) => {
+                    (SenderPicture { image: Some(picture), source: Source::Avatar, lookalike: None }, Why::Shared { avatar: true })
+                }
+                None => (SenderPicture::INITIALS, Why::Shared { avatar: false }),
             });
         }
 
@@ -692,21 +879,28 @@ impl OpenAccount {
             Arc::clone(domains.entry(org.clone()).or_default())
         };
         let _one = lock.lock().await;
-        if !self.knows(&org, message.time.as_u64()).await {
+        let known = self.knowing(&org, message.time.as_u64()).await;
+        if !known.known() {
             let against = self.lookalike_targets().await;
             let lookalike = lookalike(&domain, against.iter().map(String::as_str));
-            return Ok(SenderPicture { lookalike, ..SenderPicture::INITIALS });
+            let why = match &lookalike {
+                Some(found) => Why::Lookalike { like: found.like.clone() },
+                None => Why::NotKnown(known),
+            };
+            return Ok((SenderPicture { lookalike, ..SenderPicture::INITIALS }, why));
         }
         if let Some(picture) = self.kept_avatar(message, &address, &org, true).await {
-            return Ok(SenderPicture { image: Some(picture), source: Source::Avatar, lookalike: None });
+            return Ok((SenderPicture { image: Some(picture), source: Source::Avatar, lookalike: None }, Why::Avatar));
         }
         if let Some(icon) = registry(&org, dark) {
-            return Ok(SenderPicture { image: Some(icon), source: Source::Registry, lookalike: None });
+            return Ok((SenderPicture { image: Some(icon), source: Source::Registry, lookalike: None }, Why::Registry));
         }
         // Read from what the website icons' own fill kept (`crate::site_icons`): never a request here.
-        Ok(match self.site_icons().kept_icon(&org) {
-            Some(icon) => SenderPicture { image: Some(icon), source: Source::Site, lookalike: None },
-            None => SenderPicture::INITIALS,
+        let (icon, kept) = self.site_icons().kept_with_state(&org);
+        let why = Why::Site { kept, known };
+        Ok(match icon {
+            Some(icon) => (SenderPicture { image: Some(icon), source: Source::Site, lookalike: None }, why),
+            None => (SenderPicture::INITIALS, why),
         })
     }
 
@@ -836,9 +1030,47 @@ impl OpenAccount {
         let _ = tokio::task::spawn_blocking(move || keep(&path, &bytes)).await;
     }
 
+    /// What is kept of domains, a "not known" found by earlier [`KNOWN_RULES`] dropped, so it is asked once more.
     fn load_known(&self) -> Known {
         let path = self.senders_folder().join("known.json");
-        std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+        let mut known: Known = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        if known.rules < KNOWN_RULES {
+            known.domains.retain(|_, asked| asked.known);
+            known.rules = KNOWN_RULES;
+        }
+        known
+    }
+
+    /// The domains found known before (by Proton's history or this computer's mail), the most lately found first: the
+    /// website icons' fill takes them beside the senders of the newest mail. No request.
+    pub(crate) fn domains_found_known(&self) -> Vec<String> {
+        let mut found: Vec<(String, u64)> = self.read_known(|known| {
+            known.domains.iter().filter(|(_, asked)| asked.known).map(|(org, asked)| (org.clone(), asked.at)).collect()
+        });
+        found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        found.into_iter().map(|(org, _)| org).collect()
+    }
+
+    /// Keeps `org` as an earlier version did when Proton's history said no: not known, asked now, by no rules, in the
+    /// file alone (what is in memory is read from it again). For the tests, to show it is asked once more.
+    #[doc(hidden)]
+    pub fn domain_not_known_under_earlier_rules(&self, org: &str) {
+        let mut domains = serde_json::Map::new();
+        domains.insert(org.to_owned(), serde_json::json!({ "known": false, "at": now() }));
+        let file = serde_json::json!({ "domains": domains, "verified": [] });
+        keep(&self.senders_folder().join("known.json"), file.to_string().as_bytes());
+        self.senders().known.lock().expect("the known domains").take();
+    }
+
+    /// Keeps `org` known, as a row found it before. For the tests, to stand for a domain whose mail is no longer among
+    /// the newest.
+    #[doc(hidden)]
+    pub async fn domain_found_known_earlier(&self, org: &str) {
+        self.change_known(|kept| {
+            kept.domains.insert(org.to_owned(), Asked { known: true, at: now(), earlier: 0 });
+            true
+        })
+        .await;
     }
 
     /// The domains a lookalike is held against: the contacts', the known ones and those with a verified logo.
@@ -862,27 +1094,76 @@ impl OpenAccount {
     /// Whether the person knows the organisation `org` (rule 2): a contact is at it, they wrote to it, or it mailed
     /// them before `time` outside Spam. Proton is asked at most daily while the answer is no.
     async fn knows(&self, org: &str, time: u64) -> bool {
+        self.knowing(org, time).await.known()
+    }
+
+    /// [`Self::knows`], saying by what: the contacts, then what is kept, then the mail this computer holds, then
+    /// Proton's history, asked at most daily while the answer is no. A domain found known here is kept known, so the
+    /// website icons' fill takes it.
+    async fn knowing(&self, org: &str, time: u64) -> Knowing {
         if self.contacts_now().await.orgs.contains(org) {
-            return true;
+            return Knowing::Contact;
         }
         let asked = self.read_known(|known| known.domains.get(org).copied());
         match asked {
-            Some(Asked { known: true, .. }) => return true,
-            Some(Asked { at, .. }) if now().saturating_sub(at) < UNKNOWN_LIFE.as_secs() => return false,
+            Some(Asked { known: true, .. }) => return Knowing::History,
+            Some(Asked { at, earlier, .. }) if now().saturating_sub(at) < UNKNOWN_LIFE.as_secs() => {
+                return Knowing::No { at, earlier };
+            }
             _ => {}
         }
-        let Some(known) = self.ask_proton_knows(org, time).await else { return false };
+        if self.known_by_store(org, time).await {
+            self.change_known(|kept| {
+                kept.domains.insert(org.to_owned(), Asked { known: true, at: now(), earlier: 0 });
+                true
+            })
+            .await;
+            return Knowing::Store;
+        }
+        let Some((known, earlier)) = self.ask_proton_knows(org, time).await else { return Knowing::Unanswered };
+        let at = now();
         self.change_known(|kept| {
-            kept.domains.insert(org.to_owned(), Asked { known, at: now() });
+            kept.domains.insert(org.to_owned(), Asked { known, at, earlier });
             true
         })
         .await;
-        known
+        tracing::debug!(org, known, earlier, "a domain's history asked of Proton");
+        if known { Knowing::History } else { Knowing::No { at, earlier } }
     }
 
-    /// Asks Proton for the person's history with `org`: two small searches, sent mail to it, then mail from it
-    /// before `time`. None when Proton could not answer.
-    async fn ask_proton_knows(&self, org: &str, time: u64) -> Option<bool> {
+    /// Whether this computer's store holds mail the person sent to `org`, or mail from it before `time` that passed
+    /// its check, outside Spam: rule 2 answered with no request.
+    async fn known_by_store(&self, org: &str, time: u64) -> bool {
+        let tether = self.context().user_stash().connection();
+        // The addresses are kept quoted in the store's columns: `"news@info.ewii.dk"`.
+        let (at, under) = (format!("@{org}\""), format!(".{org}\""));
+        let query = "WHERE messages.deleted = 0 AND messages.time < ? AND (instr(lower(messages.sender), ?) > 0 \
+                     OR instr(lower(messages.sender), ?) > 0 OR instr(lower(messages.to_list), ?) > 0 \
+                     OR instr(lower(messages.to_list), ?) > 0 OR instr(lower(messages.cc_list), ?) > 0 \
+                     OR instr(lower(messages.cc_list), ?) > 0 OR instr(lower(messages.bcc_list), ?) > 0 \
+                     OR instr(lower(messages.bcc_list), ?) > 0) ORDER BY messages.time DESC LIMIT 50";
+        let mut params: Vec<Box<dyn ToSql + Send>> = vec![Box::new(i64::try_from(time).unwrap_or(i64::MAX))];
+        for _ in 0..4 {
+            params.push(Box::new(at.clone()));
+            params.push(Box::new(under.clone()));
+        }
+        let Ok(found) = Message::find(query, params, &tether).await else { return false };
+        let of_org = |address: &str| domain_of(address).as_deref().and_then(org_domain).as_deref() == Some(org);
+        found.iter().any(|message| {
+            let sent = message.flags.contains(MessageFlags::SENT);
+            let wrote = sent && message.to_list.value.iter().chain(&message.cc_list.value).chain(&message.bcc_list.value).any(|to| of_org(to.address.as_clear_text_str()));
+            let mailed = !sent
+                && of_org(message.sender.address.as_clear_text_str())
+                && authenticated(message.flags, message.sender.is_proton, &message.label_ids);
+            wrote || mailed
+        })
+    }
+
+    /// Asks Proton for the person's history with `org`: two small searches, sent mail to it, then the newest page of
+    /// mail from it before `time` (the newest, since a sender of many years may have mailed before its domain had a
+    /// DMARC record, and its oldest mail then passed no check). Whether it is known, and for a no, how many earlier
+    /// messages Proton gave. None when Proton could not answer.
+    async fn ask_proton_knows(&self, org: &str, time: u64) -> Option<(bool, u32)> {
         let _turn = self.senders().asking.acquire().await.ok()?;
         let session = self.context().session();
         let of_org = |address: &str| domain_of(address).as_deref().and_then(org_domain).as_deref() == Some(org);
@@ -904,23 +1185,24 @@ impl OpenAccount {
                 .any(|recipient| of_org(recipient.address.as_clear_text_str()))
         });
         if wrote {
-            return Some(true);
+            return Some((true, 0));
         }
 
         let earlier = GetMessagesOptions {
             from: Some(org.to_owned()),
             auto_wildcard: Some(true),
             end: Some(time.saturating_sub(1)),
-            desc: Some(false),
+            desc: Some(true),
             page_size: 25,
             ..GetMessagesOptions::default()
         };
         let earlier = session.get_messages(earlier).await.ok()?;
-        Some(earlier.messages.iter().any(|message| {
-            of_org(message.sender.address.as_clear_text_str())
-                && !message.label_ids.contains(&LabelId::spam())
+        let from_org: Vec<_> = earlier.messages.iter().filter(|message| of_org(message.sender.address.as_clear_text_str())).collect();
+        let known = from_org.iter().any(|message| {
+            !message.label_ids.contains(&LabelId::spam())
                 && authenticated(MessageFlags::from_bits_retain(message.flags.bits()), message.sender.is_proton, &message.label_ids)
-        }))
+        });
+        Some((known, u32::try_from(from_org.len()).unwrap_or(u32::MAX)))
     }
 
     /// What Proton's image proxy answers for `address`, as it came: its content type and bytes, or the error's text.

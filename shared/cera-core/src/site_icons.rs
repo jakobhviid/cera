@@ -75,6 +75,32 @@ const NEWEST: i64 = 400;
 /// DuckDuckGo's icon service, the fallback, asked through Proton's image proxy alone.
 pub const ICON_SERVICE: &str = "https://icons.duckduckgo.com/ip3/";
 
+/// Which rules a kept "none" was found by, written in its file (`none 1`). A "none" kept by earlier rules (an empty
+/// file, as 2.3.0 kept them) is not trusted and the domain is searched once more, by these. 1: a domain none of whose
+/// hosts answered asks the fallback too, and keeps nothing when Proton cannot be reached, where 0 kept "none" for a
+/// week whenever no host answered (offline, a slow site).
+pub const SITE_RULES: u32 = 1;
+
+/// What is kept for a domain's website icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// Website Icons is off.
+    Off,
+    /// An icon, fresh.
+    Icon,
+    /// A search that found none, by these rules, kept until `until` (seconds since the epoch).
+    None { until: u64 },
+    /// A "none" kept by earlier [`SITE_RULES`]: searched again by the next fill.
+    Earlier,
+    /// Nothing, or nothing fresh: the next fill searches it, in its turn.
+    Nothing,
+}
+
+/// The file's content for a "none" kept by these rules.
+fn none_mark() -> Vec<u8> {
+    format!("none {SITE_RULES}").into_bytes()
+}
+
 /// What one fill did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Filled {
@@ -196,6 +222,16 @@ fn picture_like(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"BM")
 }
 
+/// What one domain's search found.
+enum Searched {
+    /// An icon, and where from.
+    Icon(Vec<u8>, String),
+    /// None, kept.
+    None,
+    /// The fallback could not reach Proton: nothing kept.
+    Unreached,
+}
+
 /// How one site host answered.
 enum Site {
     /// An icon.
@@ -265,34 +301,56 @@ impl SiteIcons {
         self.folder.join(format!("{org}.img"))
     }
 
-    /// What is kept for `org` and still fresh: `Some(Some(icon))`, `Some(None)` for a search that found none, `None`
-    /// when nothing is (or the setting is off).
-    fn kept(&self, org: &str) -> Option<Option<Vec<u8>>> {
+    /// What is kept for `org`, and the icon when it is one: never a request.
+    pub fn kept_with_state(&self, org: &str) -> (Option<Vec<u8>>, Kept) {
         if !self.on() {
-            return None;
+            return (None, Kept::Off);
         }
         let path = self.path(org);
-        let age = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
-        let bytes = std::fs::read(&path).ok()?;
-        let life = if bytes.is_empty() { NONE_LIFE } else { LIFE };
-        (age < life).then(|| (!bytes.is_empty()).then_some(bytes))
+        let Some(modified) = std::fs::metadata(&path).ok().and_then(|meta| meta.modified().ok()) else { return (None, Kept::Nothing) };
+        let Ok(bytes) = std::fs::read(&path) else { return (None, Kept::Nothing) };
+        let age = modified.elapsed().unwrap_or_default();
+        if bytes == none_mark() {
+            let until = modified.duration_since(std::time::UNIX_EPOCH).unwrap_or_default() + NONE_LIFE;
+            return if age < NONE_LIFE { (None, Kept::None { until: until.as_secs() }) } else { (None, Kept::Nothing) };
+        }
+        if bytes.is_empty() || bytes.starts_with(b"none ") {
+            return (None, Kept::Earlier);
+        }
+        if age < LIFE { (Some(bytes), Kept::Icon) } else { (None, Kept::Nothing) }
+    }
+
+    /// Whether something fresh is kept for `org` by these rules (an icon, or a search that found none), so the fill
+    /// does not search it.
+    fn kept(&self, org: &str) -> bool {
+        matches!(self.kept_with_state(org).1, Kept::Icon | Kept::None { .. })
     }
 
     /// The icon kept for `org`, if one is: never a request.
     pub fn kept_icon(&self, org: &str) -> Option<Vec<u8>> {
-        self.kept(org).flatten()
+        self.kept_with_state(org).0
     }
 
-    /// Keeps `icon` (or a search that found none) for `org`, unless the setting went off meanwhile.
+    /// Keeps `icon` (or a search that found none, marked with its rules) for `org`, unless the setting went off
+    /// meanwhile.
     fn keep(&self, org: &str, icon: Option<&[u8]>) {
         let _keeping = self.keeping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.on() {
             return;
         }
         let _ = std::fs::create_dir_all(&self.folder);
-        if let Err(error) = std::fs::write(self.path(org), icon.unwrap_or_default()) {
+        let bytes = icon.map_or_else(none_mark, <[u8]>::to_vec);
+        if let Err(error) = std::fs::write(self.path(org), bytes) {
             tracing::warn!(%error, "a website icon could not be kept");
         }
+    }
+
+    /// Keeps a "none" for `org` as 2.3.0 did (an empty file, by no rules). For the tests, to show it is searched once
+    /// more.
+    #[doc(hidden)]
+    pub fn none_kept_under_earlier_rules(&self, org: &str) {
+        let _ = std::fs::create_dir_all(&self.folder);
+        let _ = std::fs::write(self.path(org), b"");
     }
 
     /// The client: no cookies, no referrer, Cera's own name, a short timeout, a few redirects.
@@ -409,23 +467,15 @@ impl OpenAccount {
     }
 
     /// Searches `org`'s website icon: its home page and those of [`SITE_HOSTS`] until one answers, each page's declared
-    /// icons and its `favicon.ico`; then, when a site refused or declared nothing, DuckDuckGo's service through Proton's
-    /// image proxy. Keeps what it found, or that it found none; nothing when Proton could not be reached for the
-    /// fallback (offline), so the next fill tries again.
-    async fn search_icon(&self, org: &str, gap: Duration) -> Option<Vec<u8>> {
-        self.search_website_icon(org, gap).await.map(|(bytes, _)| bytes)
-    }
-
-    /// [`OpenAccount::search_icon`], saying where the icon came from: the site's host, or the fallback. For
-    /// `cera-dev`, to see the search on real sites; a window never calls it.
-    #[doc(hidden)]
-    pub async fn search_website_icon(&self, org: &str, gap: Duration) -> Option<(Vec<u8>, String)> {
+    /// icons and its `favicon.ico`; then, when a site refused, declared nothing or none answered at all, DuckDuckGo's
+    /// service through Proton's image proxy. Keeps what it found, or that it found none; nothing when Proton could not
+    /// be reached for the fallback (offline, or busy after the SDK's own retries), so the next fill tries again.
+    async fn search_icon(&self, org: &str, gap: Duration) -> Searched {
         let icons = Arc::clone(self.site_icons());
-        let mut refused = false;
         let mut answered = false;
         for prefix in SITE_HOSTS {
             if !icons.on() {
-                return None;
+                return Searched::None;
             }
             if answered {
                 break;
@@ -434,33 +484,53 @@ impl OpenAccount {
             match icons.ask_site(&host, gap).await {
                 Site::Icon(bytes) => {
                     icons.keep(org, Some(&bytes));
-                    return Some((bytes, host));
+                    tracing::debug!(org, "a website icon found on its site");
+                    return Searched::Icon(bytes, host);
                 }
-                Site::Refused => refused = true,
+                Site::Refused | Site::Silent => {}
                 Site::Nothing => answered = true,
-                Site::Silent => {}
             }
             tokio::time::sleep(gap).await;
         }
-        if refused || answered {
-            let service = format!("{ICON_SERVICE}{org}.ico");
-            match self.through_proxy(&service).await {
-                Ok(Some(bytes)) => {
-                    icons.keep(org, Some(&bytes));
-                    return Some((bytes, "DuckDuckGo, through Proton".to_owned()));
-                }
-                Ok(None) => {}
-                Err(()) => return None,
+        if !icons.on() {
+            return Searched::None;
+        }
+        // Whether a host refused, answered with no icon or none answered at all (no such site, or not reachable from
+        // here): DuckDuckGo, through Proton. Offline, Proton is not reached either, and nothing is kept.
+        let service = format!("{ICON_SERVICE}{org}.ico");
+        match self.through_proxy(&service).await {
+            Ok(Some(bytes)) => {
+                icons.keep(org, Some(&bytes));
+                tracing::debug!(org, "a website icon found by the fallback");
+                return Searched::Icon(bytes, "DuckDuckGo, through Proton".to_owned());
+            }
+            Ok(None) => {}
+            Err(()) => {
+                tracing::debug!(org, "a website icon's fallback not reached: nothing kept");
+                return Searched::Unreached;
             }
         }
         icons.keep(org, None);
-        None
+        tracing::debug!(org, "no website icon found: none kept");
+        Searched::None
+    }
+
+    /// [`OpenAccount::search_icon`], saying where the icon came from: the site's host, or the fallback. For
+    /// `cera-dev`, to see the search on real sites; a window never calls it.
+    #[doc(hidden)]
+    pub async fn search_website_icon(&self, org: &str, gap: Duration) -> Option<(Vec<u8>, String)> {
+        match self.search_icon(org, gap).await {
+            Searched::Icon(bytes, from) => Some((bytes, from)),
+            Searched::None | Searched::Unreached => None,
+        }
     }
 
     /// Searches, `gap` apart, the website icon of each domain not kept yet among the account's own (not a shared mail
-    /// provider's) and those of the senders of the store's newest messages that the rules give one: authenticated,
-    /// not at a shared provider, a domain the person knows by what this computer keeps. [`AT_MOST`] domains a fill.
-    /// Asks nothing with the setting off or Proton's Show Sender Images off; stops as soon as the setting goes off.
+    /// provider's), those of the senders of the store's newest messages that the rules give one (authenticated, not
+    /// at a shared provider, a domain the person knows by what this computer keeps), then every other domain a row
+    /// found known before, however old its mail. [`AT_MOST`] domains a fill. Asks nothing with the setting off or
+    /// Proton's Show Sender Images off; stops as soon as the setting goes off, and at the first domain whose fallback
+    /// could not reach Proton.
     pub async fn fill_website_icons(&self, gap: Duration) -> Result<Filled, MailError> {
         let icons = Arc::clone(self.site_icons());
         let mut filled = Filled::default();
@@ -500,7 +570,15 @@ impl OpenAccount {
                 wanted.push(org);
             }
         }
-        for org in wanted.into_iter().filter(|org| icons.kept(org).is_none()).take(AT_MOST) {
+        // A domain found known as its row was drawn, whose mail is older than the newest (a monthly bill's sender).
+        for org in self.domains_found_known() {
+            if !shared(&org) && seen.insert(org.clone()) {
+                wanted.push(org);
+            }
+        }
+        let due: Vec<String> = wanted.into_iter().filter(|org| !icons.kept(org)).collect();
+        tracing::debug!(due = due.len(), "website icons due");
+        for org in due.into_iter().take(AT_MOST) {
             if !icons.on() {
                 break;
             }
@@ -508,8 +586,12 @@ impl OpenAccount {
                 tokio::time::sleep(gap).await;
             }
             filled.searched += 1;
-            if self.search_icon(&org, gap).await.is_some() {
-                filled.icons += 1;
+            match self.search_icon(&org, gap).await {
+                Searched::Icon(..) => filled.icons += 1,
+                Searched::None => {}
+                // Proton not reached (offline, or failing after the SDK's own retries): the rest wait for the next
+                // fill, rather than each asking a Proton that does not answer.
+                Searched::Unreached => break,
             }
         }
         Ok(filled)

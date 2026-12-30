@@ -697,17 +697,18 @@ which only a certificate (Proton's logo) or one's own history with it shows. So:
 
 Fetching: a row never asks anything; it draws what is kept. Proton's logos come through Proton, kept for the process.
 Website icons are fetched by their own step, a few domains at a time in the background, two seconds apart, not on a
-metered network, never when a message opens or arrives: the domains of the account's own addresses and of the authenticated senders one
-knows among the newest mail, once per domain, the icon kept a month and "none" a week, the same for every sender of
-the domain. They are asked from the person's computer, since Proton's image proxy answers no page, only pictures,
+metered network, never when a message opens or arrives: the domains of the account's own addresses, of the authenticated senders one
+knows among the newest mail, and of every other domain a row found known, however old its mail (a monthly bill's
+sender), once per domain, the icon kept a month and "none" a week, the same for every sender of the domain. They are asked from the person's computer, since Proton's image proxy answers no page, only pictures,
 and a company declares its icon only in its page (seen 2026-12-29 on every site in the report: Shopify's and
 other shops' icons sit on their own content servers). What is asked is fixed by the domain, never by the message:
 the organisation's domain, then `www.`, `shop.` and `store.` under it, never the sender's own host, which could be
 made per recipient and act as a read receipt. Only the page's head is read (at most 256 KB, ten seconds, no scripts),
 its declared icons taken the largest square first (`icon`, `apple-touch-icon`, `shortcut icon`; no SVG), wherever
 they live, and `/favicon.ico` when it declares none. Where the site refuses (401, 403, 429, 503: bot protection) or
-gives no icon, DuckDuckGo's icon service is asked for the domain, through Proton's image proxy, so DuckDuckGo sees
-Proton and not the computer. Pictures from Gravatar and Libravatar are asked from the person's computer too, once
+gives no icon, or no host of the domain answers at all, DuckDuckGo's icon service is asked for the domain, through
+Proton's image proxy, so DuckDuckGo sees Proton and not the computer; offline, nothing is kept and the next fill asks
+again. A "none" an earlier version kept, by rules since changed, is searched once more. Pictures from Gravatar and Libravatar are asked from the person's computer too, once
 they turn them on, and only of Libravatar's own server (`seccdn.libravatar.org`), which answers from Gravatar
 itself where it has none, so Gravatar never sees the computer; never of a server the sender's domain names for
 itself (Libravatar's federation), which would be the sender learning who received its mail. Asked by their own step,
@@ -716,9 +717,15 @@ this computer that the rules give one, once per address, the answer (a picture, 
 the switch off stops all asking and removes what was fetched (`cera_core::avatars`). Proton's "hide sender images"
 setting (Show Sender Images in Reading) turns off every picture but contact photos, at once, Proton's logos,
 website icons and pictures from Gravatar and Libravatar included. Whether one
-knows a domain is answered from the contacts and two small questions to Proton per domain (its earliest message to
-one, and whether one wrote to it), kept on this computer and asked again at most daily while the answer is no. All
-of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep itself").
+knows a domain is answered from the contacts, then from the mail on this computer (earlier mail from it that passed
+its check, outside Spam, or mail one sent to it), and only then from two small questions to Proton (whether one wrote
+to it, and its newest messages before this one: the newest, since a company that has mailed one for years may have
+mailed before it had a DMARC record, its oldest mail passing no check; the maintainer's report on EWII, 2026-12-29),
+kept on this computer and asked again at most daily while the answer is no; a "no" found by an earlier version's
+rules is asked once more. All of it is a cache that can be built again (ARCHITECTURE.md, "What Cera may keep
+itself"). Why a sender shows initials is said by `cera-dev why-picture`, and in the log at debug level
+(`CERA_LOG=info,cera_core::senders=debug,cera_core::site_icons=debug`), by the organisation's domain, never the
+address.
 
 ### The conversation
 

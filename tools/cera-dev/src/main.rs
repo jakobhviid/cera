@@ -27,6 +27,11 @@ usage:
   cera-dev sender-pictures <account>
                                 the picture each of the inbox's newest rows gets, and from where (a contact's
                                 photo, Proton's logo, a website icon, initials), as the list asks for it
+  cera-dev why-picture <account> <id>...
+                                why each message's sender gets the picture it does: the rule or step that decided
+                                (not checked, not known and why, no icon found until when, not searched yet, ...),
+                                with the organisation's domain it was judged by, never the address; asks what a
+                                row would ask (`inbox`, `messages` and `search` give the IDs)
   cera-dev account-picture <account>
                                 the picture the account is drawn with, and from where (chosen in Cera, Proton's
                                 logo, the domain's website icon, the person's own contact or Libravatar, initials)
@@ -275,6 +280,10 @@ fn command(args: &[&str]) -> ExitCode {
         ["inbox", account] => run(inbox(account)),
         ["sender-pictures", account] => run(sender_pictures(account)),
         ["account-picture", account] => run(account_picture(account)),
+        ["why-picture", account, ref ids @ ..] if !ids.is_empty() => match ids.iter().map(|id| id.parse()).collect::<Result<Vec<u64>, _>>() {
+            Ok(ids) => run(why_picture(account, ids)),
+            Err(_) => fail("why-picture <account> <id>...: message IDs, as inbox, messages and search print them"),
+        },
         ["website-icon", account, ref domains @ ..] if !domains.is_empty() => run(website_icon(account, domains)),
         ["proxy", account, ref urls @ ..] if !urls.is_empty() => run(proxy(account, urls)),
         ["places", account] => run(places(account)),
@@ -656,6 +665,19 @@ async fn website_icon(which: &str, domains: &[&str]) -> Result<(), String> {
                 println!("{domain}: {} bytes from {from} ({head})", bytes.len());
             }
             None => println!("{domain}: none"),
+        }
+    }
+    Ok(())
+}
+
+async fn why_picture(which: &str, ids: Vec<u64>) -> Result<(), String> {
+    let core = open().await?;
+    let account = open_account(&core, which).await?;
+    account.catch_up(WAIT).await.map_err(|error| error.to_string())?;
+    for id in ids {
+        match account.why_picture(id, false).await.map_err(|error| error.to_string())? {
+            Some((org, _, why)) => println!("{id:>6}  {}  {why}", org.as_deref().unwrap_or("-")),
+            None => println!("{id:>6}  not in this computer's store"),
         }
     }
     Ok(())

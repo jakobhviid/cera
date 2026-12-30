@@ -952,9 +952,18 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   (`image_for_sender`, which keeps the logo itself and honours "hide sender images"), then the sender's own picture
   from Gravatar and Libravatar when the person turned them on (below), then Cera's registry (empty for
   now), then the domain's website icon as the background fill kept it (below; a row never fetches one) for a domain
-  the person knows. Whether they know one comes from the contacts and two searches per domain (sent mail to it, and
-  earlier mail from it), asked again at most daily while the answer is no; `known.json` under
-  `senders/<hash of the account>/` in the cache folder. A look-up asks Proton at most twice at once, and one domain only
+  the person knows. Whether they know one comes from the contacts, then the store (earlier mail from the domain that
+  passed its check outside Spam, or mail sent to it: `known_by_store`, no request), then two searches per domain
+  (sent mail to it, and the newest page of earlier mail from it, `Desc=1`: the oldest page, read before, holds a
+  long-time sender's mail from before its DMARC record, which passed no check, so EWII was never known; maintainer's
+  report, 2026-12-29), asked again at most daily while the answer is no; `known.json` under
+  `senders/<hash of the account>/` in the cache folder, with the `KNOWN_RULES` its answers were found by: a "no" found
+  by earlier rules is dropped as the file is read, so it is asked once more (`SENDER_NOT_KNOWN_EARLIER`), and a
+  domain known from the store costs no search (`SENDER_KNOWN_FROM_STORE`). Every picture comes with its reason
+  (`senders::Why`: not checked and how, no organisation, Show Sender Images off, a shared provider, not known and
+  why, a lookalike, the website icon kept, none found until when, not searched yet), which `cera-dev why-picture`
+  prints and a row's look logs at debug level with the organisation's domain and the message's local ID, never the
+  address. A look-up asks Proton at most twice at once, and one domain only
   once at a time. The window keeps what it drew for the process; "no picture" is asked again after ten minutes, in case
   Cera was offline. The core keeps the contacts and their photos five minutes; the window follows each account's
   contacts (`OpenAccount::watch_contacts`, which rings for `cera_contact_pictures` too) and on a change clears the
@@ -966,7 +975,8 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
 - **Website icons** (`cera_core::site_icons`, DESIGN.md, "Sender pictures", 5; the maintainer's decision, 2026-12-29)
   are their own step (`OpenAccount::fill_website_icons`), run by the platform a while after start and every 20 minutes
   after, not on a metered network: the account's own sending domains, then the organisations of the authenticated,
-  known senders among the newest 400 messages, eight domains a fill at most, two seconds between requests. **They are
+  known senders among the newest 400 messages, then every other domain `known.json` holds known, however old its mail
+  (a monthly bill's sender), eight domains a fill at most, two seconds between requests. **They are
   asked from the person's computer**, not through Proton's image proxy, because the proxy answers an HTML page with
   an empty body (seen 2026-12-29), and every site in the report declares its icon only in its page's head, often on
   another host (Shopify's `/cdn/shop/files/…`, imagedelivery.net); the old search of fixed places through the proxy
@@ -977,11 +987,15 @@ Two kinds, never mixed (DESIGN.md, "Settings and Preferences"; "What Cera may ke
   agent "Cera", no cookie, no referrer, five redirects, ten seconds), read up to `</head>` or 256 KB; no script runs.
   The declared `icon`, `apple-touch-icon` and `shortcut icon` links are taken the largest square first (no SVG),
   three at most, then `/favicon.ico`, each checked to be a picture (its first bytes) under 512 KB. Where the site
-  refuses (401, 403, 429, 503; proshop.dk's bot protection) or answers with no icon, DuckDuckGo's icon service
+  refuses (401, 403, 429, 503; proshop.dk's bot protection), answers with no icon or no host answers at all,
+  DuckDuckGo's icon service
   (`icons.duckduckgo.com/ip3/DOMAIN.ico`) is asked once **through Proton's image proxy**, so DuckDuckGo sees Proton
   and never the computer; the proxy passes only a 2xx, so DuckDuckGo's placeholder never shows. The answer is kept
-  under the cache folder's `website-icons/` by domain, an icon a month and "none" (an empty file) a week, one answer
-  for every sender of the domain; a failure to reach Proton keeps nothing. Proton's "hide sender images" stops the
+  under the cache folder's `website-icons/` by domain, an icon a month and "none" a week (a file saying `none` and
+  the `SITE_RULES` it was found by), one answer for every sender of the domain; a failure to reach Proton (offline,
+  or failing after the SDK's own retries of a 429 or 5xx) keeps nothing and stops the fill, the other domains waiting
+  for the next. A "none" kept by earlier rules (2.3.0's empty file, kept whenever no host answered, offline included) is
+  searched once more (`WEBSITE_ICON_EARLIER_NONE`). Proton's "hide sender images" stops the
   fill. One switch, `websiteIcons` in `settings.json`, on by default (`SiteIcons::set_on`): off asks nothing, removes
   `website-icons/`, and rows show no website icon. Budgets (`tests/core/guard.rs`): one domain's search
   (`WEBSITE_ICON_SEARCH`, one request to Proton for the knowing), "none" kept (`WEBSITE_ICON_NONE`), six senders of

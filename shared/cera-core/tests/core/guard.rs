@@ -4822,11 +4822,12 @@ async fn a_paragraph_typed_saves_the_draft_a_few_times_never_once_per_key() {
     assert!(saves >= 4, "typing on for over a minute is kept in Proton on the way: {saves} saves");
 }
 
-/// Sender pictures for a page of twenty rows from five domains, four rows each, two of the domains written to before:
-/// Proton's logo asked once per address (none here), one search of the sent mail per known domain, and two small
-/// searches per unknown domain (sent mail to it, then mail from it before). No website icon: those are their own
-/// fill's (`site_icons`). Drawn again, and for the rows of a sender already drawn, nothing.
-const SENDER_PICTURES: Budget = Budget { first: 13, again: 0 };
+/// Sender pictures for a page of twenty rows from five domains, four rows each, all checked: Proton's logo asked once
+/// per address (none here), and no search of the person's history, since each domain's newest row has its earlier
+/// checked mail on this computer (it was 13 with two searches per domain before the store was read first). No
+/// website icon: those are their own fill's (`site_icons`). Drawn again, and for the rows of a sender already drawn,
+/// nothing.
+const SENDER_PICTURES: Budget = Budget { first: 5, again: 0 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sender_pictures_for_a_page_keep_to_their_budget() {
@@ -7081,6 +7082,90 @@ async fn opening_a_message_asks_no_website() {
     }
     assert!(asked(&web).await.is_empty(), "no website asked on drawing or opening");
     assert!(fake.requests("GET", "/core/v4/images").await.is_empty(), "no proxy asked for an icon");
+}
+
+/// A "none" an earlier version kept (an empty file, by no rules; 2.3.0 kept one whenever no host answered) is searched
+/// once more: its site again, and Proton once, for the fallback; the "none" then kept by these rules is not searched
+/// again.
+const WEBSITE_ICON_EARLIER_NONE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_website_icon_none_kept_under_earlier_rules_is_searched_once_more() {
+    use crate::site_icons::{asked, shop_mail, signed_in, web};
+    let fake = shop_mail(&["news@shop.dk"]).await;
+    let web = web(200, "<html><head><title>No icon</title></head></html>").await;
+    let (core, account, _) = signed_in(&fake, &web).await;
+    core.site_icons().none_kept_under_earlier_rules("shop.dk");
+    let before = settled_count(&fake).await;
+    let filled = account.fill_website_icons(Duration::ZERO).await.expect("the fill");
+    assert_eq!((filled.searched, filled.icons), (1, 0), "searched once more");
+    let first = settled_count(&fake).await - before;
+    assert_eq!(asked(&web).await, ["shop.dk/", "shop.dk/favicon.ico"]);
+    for _ in 0..2 {
+        assert_eq!(account.fill_website_icons(Duration::ZERO).await.expect("the fill").searched, 0, "then kept");
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("a website icon's none of earlier rules", &WEBSITE_ICON_EARLIER_NONE, first, again);
+    assert_eq!(asked(&web).await.len(), 2, "the site not asked again");
+}
+
+/// A "not known" an earlier version found (by the oldest page of earlier mail) is asked once more as the row is drawn:
+/// the two searches of the person's history; the answer then kept by these rules, drawn again, nothing.
+const SENDER_NOT_KNOWN_EARLIER: Budget = Budget { first: 2, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_domain_not_known_under_earlier_rules_is_asked_once_more() {
+    use crate::senders::{checked, history_searches, inbox_message, inbox_with};
+    use mail_api::services::proton::responses::{GetMessagesResponse, RunningTasks};
+    let fake = inbox_with(vec![inbox_message("m-1", "news@shop.dk", 1_700_000_000, checked())]).await;
+    fake.proton.mock_get_images_logo("news@shop.dk", Vec::new()).await;
+    let none = GetMessagesResponse { messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false, total: 0 };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(none))
+        .with_priority(10)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    // Proton's logo asked once for the process, before: what follows is the history's alone.
+    account.sender_picture(&rows[0], false).await.expect("a picture");
+    assert_eq!(history_searches(&fake).await, 2);
+    account.domain_not_known_under_earlier_rules("shop.dk");
+    let before = settled_count(&fake).await;
+    account.sender_picture(&rows[0], false).await.expect("a picture");
+    let first = settled_count(&fake).await - before;
+    assert_eq!(history_searches(&fake).await, 4, "asked once more");
+    for _ in 0..2 {
+        account.sender_picture(&rows[0], false).await.expect("a picture");
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("a domain not known by earlier rules", &SENDER_NOT_KNOWN_EARLIER, first, again);
+}
+
+/// A sender whose earlier checked mail is on this computer: known from the store, so drawing its row asks Proton's logo
+/// alone, never the person's history; drawn again, nothing.
+const SENDER_KNOWN_FROM_STORE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sender_known_from_the_store_asks_no_history() {
+    use crate::senders::{checked, history_searches, inbox_message, inbox_with};
+    let fake = inbox_with(vec![
+        inbox_message("m-2", "news@shop.dk", 1_700_000_100, checked()),
+        inbox_message("m-1", "orders@shop.dk", 1_700_000_000, checked()),
+    ])
+    .await;
+    fake.proton.mock_get_images_logo("news@shop.dk", Vec::new()).await;
+    let (_core, account) = fake.sign_in().await;
+    let rows = account.inbox(10, WAIT).await.expect("the inbox");
+    let newest = rows.iter().find(|row| row.from == "news@shop.dk").expect("the row");
+    let before = settled_count(&fake).await;
+    account.sender_picture(newest, false).await.expect("a picture");
+    let first = settled_count(&fake).await - before;
+    account.sender_picture(newest, false).await.expect("a picture");
+    let again = settled_count(&fake).await - before - first;
+    within("a sender known from the store", &SENDER_KNOWN_FROM_STORE, first, again);
+    assert_eq!(history_searches(&fake).await, 0, "no search of the history");
 }
 
 /// An account's picture drawn (Preferences): Proton's logo for its domain, asked once a session; drawn again, nothing.
