@@ -85,7 +85,8 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 **Proton refuses an alias time zone** (found on the Mac VM by 8A, 2026-12-30): with the system's zone `US/Pacific`,
 the calendar's first look gets 2011, "The time zone is not supported". Cera passes the zone as the system names it;
 map aliases to the names Proton takes, as Proton's web client does (record the port in `third_party/upstream.toml`),
-with a fake-server test. Linux is affected too where a system names an alias.
+with a fake-server test. Linux is affected too where a system names an alias. Met again by 9B on the VM (worked
+around with `America/Los_Angeles`); write it in ARCHITECTURE.md, "Using the SDK", with the fix.
 
 **Small, for the next package that touches them** (found 2026-12-30): a start asks Proton's feature flags twice (the
 fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`): find whether Cera or the SDK makes the second
@@ -1362,6 +1363,11 @@ package moves these into the core first, with tests and no behaviour change, bef
   release text gets its Mac part, and `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac
   part the default again).
 - *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
+- *9A* (from 9B): draw Show in Menu Bar and Show Next Event in Menu Bar (`SettingId::ShowInMenuBar`,
+  `ShowNextEventInMenuBar`); drop `mac/Core/MenuBar/MenuBarChecks.swift` and the `CoreMenuState` check rows once
+  Settings has them.
+- *10A to 10F* (from 9B): each window takes `ClientModel.place`, the route kept for a window not yet built (inbox, a
+  message, an event, tomorrow, invitations, new message, event or contact, sign-in, settings).
 - *9A* (from 8B): the Settings scene (Settings… is dimmed until then), and Open at Login's offer after the first
   sign-in with it.
 - *10A, 10D, 10E* (from 8B): each window's package adds its commands to `cera_core::mac_menus::SERVED` (empty now,
@@ -1377,8 +1383,8 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10A, 10D, 10F* (from 8C): each window says what it shows through `Looking.shows` (only the accounts the agent
   sees) and classifies itself through `Looking.classify`; until then `get_state`'s `shows` is `{}`.
 - *9A* (from 8A): Keep Running in the Background in Settings, General (the menu bar's row is for checks only).
-- *9B, 9C* (from 8A): the tray's summary and notifications in the core process (`cera_core::running::notifications`
-  is ready for them); refresh's one at a time stays Linux's until then.
+- *9C* (from 8A): notifications in the core process (`cera_core::running::notifications` is ready for them);
+  refresh's one at a time stays Linux's until then.
 - *9A:* Preferences' pages and their order, each setting's effect (`preferences.rs`, `follow`), the choices, the
   filter rules builder.
 - *9D:* Go To's order (`goto::Open::rows`), the learned files and their rule, Go To's assembly in each window, the
@@ -1424,7 +1430,7 @@ Each brings its own messages through the wire with its Swift.
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
 | 9A | **Settings and accounts** | Settings, one set of settings; Cera's own settings kept; Proton's settings read from and written to Proton; Sign an account out; Sign Out asks; Account labels; Open at Login offered once; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the pages from the core's catalog, `settings_rows`, as the maintainer settles decision 6), `mac/Shared/Settings/Accounts/` | none | yes | Sonnet |
-| 9B | **The menu bar item** | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed, the app opened by the core) | none | yes | Sonnet |
+| 9B | **The menu bar item** (merged 2026-12-30: `remote::menu_bar` from the core's `Summary`, each row routed and its app opened, wire protocol 5's routes, Show in Menu Bar and the next event's title as settings) | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed, the app opened by the core) | none | yes | Sonnet |
 | 9C | **Notifications** | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed, an answer with the core not running) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
 | 9D | **Go To on the Mac** | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned; Keyboard shortcuts list | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded), `mac/Shared/Shortcuts/` (Help ▸ Keyboard Shortcuts, read from the menus as Vox Nubis's) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
 
@@ -1509,6 +1515,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## To check
 
+- **The menu bar item, not seen live** (9B, 2026-12-30): the sign-in and offline icon states, the Join, invitations
+  and tomorrow rows, and the icon at 1x.
 - **A Developer ID profile after a new capability** (8E, 2026-12-30): `mac/release-profile.py make` does not redo an
   existing profile, so a capability turned on later needs a regenerate step.
 - **The Mac's frame on the test VMs** (8B, 2026-12-30): the Dev build's Dock icon showed as a blank square on test VM
