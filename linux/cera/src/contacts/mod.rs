@@ -28,6 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
+use cera_core::contacts::sidebar;
 use cera_core::contacts::{Book, CardRead, ContactCard, ContactFields, ContactGroupRow, ContactRow, Entry, Order, Source, Standing, Style};
 use cera_core::core::{Account, OpenAccount};
 use gtk::{gdk, gio, glib};
@@ -1289,32 +1290,31 @@ impl ContactsWindow {
     /// count of members changes in place, and the row chosen is chosen by name, so hover and focus stay.
     fn update_groups(&self) {
         let inner = self.inner();
-        let several = inner.held.borrow().len() > 1;
-        let mut lines = vec![SideLine::All];
+        // The lines and their words are the core's (`contacts::sidebar`); a group's count of members is kept apart, since
+        // it changes in place while the line stays.
+        let held = inner.held.borrow();
+        let labels: Vec<String> = held.iter().map(|held| label(&held.account)).collect();
+        let accounts: Vec<sidebar::Account<'_>> = held
+            .iter()
+            .zip(&labels)
+            .map(|(held, label)| sidebar::Account { user_id: &held.account.user_id, label, paid: held.paid, groups: &held.groups })
+            .collect();
         let mut counts: Vec<(String, String)> = Vec::new();
-        for held in inner.held.borrow().iter() {
-            let heading = if several { label(&held.account) } else { String::new() };
-            lines.push(if several {
-                SideLine::AccountHeading { text: format!("{heading}: Groups"), user_id: held.account.user_id.clone() }
-            } else {
-                SideLine::Heading("Groups".to_owned())
-            });
-            if !held.paid && held.groups.is_empty() {
-                lines.push(SideLine::Note("Contact groups need a paid Proton plan"));
-                continue;
-            }
-            if held.groups.is_empty() {
-                lines.push(SideLine::Note("No groups"));
-            }
-            for group in &held.groups {
-                let key = format!("group:{}/{}", held.account.user_id, group.id);
-                counts.push((key.clone(), group.members.to_string()));
-                lines.push(SideLine::Group { key, name: group.name.clone(), color: group.color.clone() });
-            }
-            if held.paid {
-                lines.push(SideLine::NewGroup(held.account.user_id.clone()));
-            }
-        }
+        let lines: Vec<SideLine> = sidebar::lines(&accounts)
+            .into_iter()
+            .map(|line| match line {
+                sidebar::Line::All => SideLine::All,
+                sidebar::Line::Heading(text) => SideLine::Heading(text),
+                sidebar::Line::AccountHeading { text, user_id } => SideLine::AccountHeading { text, user_id },
+                sidebar::Line::Note(text) => SideLine::Note(text),
+                sidebar::Line::Group { key, name, color, members } => {
+                    counts.push((key.clone(), members.to_string()));
+                    SideLine::Group { key, name, color }
+                }
+                sidebar::Line::NewGroup(user_id) => SideLine::NewGroup(user_id),
+            })
+            .collect();
+        drop(held);
         self.apply_groups(&lines, &counts);
     }
 

@@ -9,7 +9,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::contacts::{AddressEncryption, Birthday, ContactCard, ContactEncryption, ContactGroupRow, ContactPicture, EncryptionChange, Entry, PostalAddress, Scheme};
+use cera_core::contacts::page::{Line, LineKind};
+use cera_core::contacts::{AddressEncryption, ContactCard, ContactEncryption, ContactGroupRow, EncryptionChange, Entry, Scheme};
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -211,15 +212,7 @@ impl Card {
         }
 
         // Under the name: the job title and the organisation ("Associate Professor, University of Southern Denmark").
-        let work = card.map(|card| {
-            [card.titles.first().map(String::as_str), card.organizations.first().map(|organization| organization.name.as_str())]
-                .into_iter()
-                .flatten()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
-        let organization = work.filter(|work| !work.is_empty());
+        let organization = card.and_then(cera_core::contacts::page::subtitle);
         block("head", format!("{name}\n{organization:?}\n{:?}\n{}", entry.whose, picture_sig(picture)), &|| {
             let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
             let avatar = adw::Avatar::builder().size(96).text(cera_core::initials::avatar_name(&name)).show_initials(true).halign(gtk::Align::Center).build();
@@ -256,28 +249,18 @@ impl Card {
             Some(buttons.upcast())
         });
 
-        // Read in a moment: the addresses the list knows are shown meanwhile.
-        let emails = card.map_or(&entry.emails, |card| &card.emails);
-        block("Email", format!("{emails:?}"), &|| group("Email", emails.iter().map(|address| address_row(address, actions)).collect()));
+        // The sections of lines are the core's (`contacts::page`): Email, from the list's addresses until the card is read,
+        // then Phone, Address, Work, Birthday and Other.
+        for section in cera_core::contacts::page::sections(entry, card) {
+            block(section.title, format!("{:?}", section.lines), &|| group(section.title, section.lines.iter().map(|line| line_row(line, actions)).collect()));
+        }
         if let Some(card) = card {
-            block("Phone", format!("{:?}", card.phones), &|| group("Phone", card.phones.iter().map(|number| copy_row(number, "Phone", actions)).collect()));
-            let postal: Vec<&PostalAddress> = card.addresses.iter().filter(|address| !address.is_empty()).collect();
-            block("Address", format!("{postal:?}"), &|| group("Address", postal.iter().map(|address| copy_row(&address.line(), "Address", actions)).collect()));
-            block("Work", format!("{:?}{:?}{:?}", card.titles, card.roles, card.organizations), &|| group("Work", work_rows(card, actions)));
-            block("Birthday", format!("{:?}", card.birthday), &|| card.birthday.as_ref().and_then(|birthday| group("Birthday", vec![plain_row(&birthday_text(birthday), "Birthday")])));
-            let other = format!(
-                "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
-                card.nicknames, card.websites, card.anniversary, card.gender, card.languages, card.time_zones, card.logos, card.members
-            );
-            block("Other", other, &|| group("Other", other_rows(card, actions)));
             if !card.emails.is_empty() {
                 block("Groups", format!("{groups:?}"), &|| groups_section(groups, actions));
             }
             block("Notes", format!("{:?}", card.notes), &|| {
-                if card.notes.is_empty() {
-                    return None;
-                }
-                let notes = gtk::Label::builder().label(card.notes.join("\n\n")).wrap(true).xalign(0.0).selectable(true).margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build();
+                let text = cera_core::contacts::page::notes(card)?;
+                let notes = gtk::Label::builder().label(text).wrap(true).xalign(0.0).selectable(true).margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build();
                 let frame = gtk::Box::builder().css_classes(["card"]).build();
                 frame.append(&notes);
                 let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
@@ -346,11 +329,8 @@ fn picture_sig(picture: Option<&[u8]>) -> String {
 /// The groups the contact is in, each with Remove from Group, and Add to Group; on a plan with no contact groups
 /// the controls are dimmed with the reason beside them.
 fn groups_section(view: &Extras, actions: &Actions) -> Option<gtk::Widget> {
-    let joined: Vec<&ContactGroupRow> = view.joined.iter().filter_map(|id| view.all.iter().find(|group| group.id == *id)).collect();
-    let others: Vec<&ContactGroupRow> = view.all.iter().filter(|group| !view.joined.contains(&group.id)).collect();
-    if joined.is_empty() && view.paid && view.all.is_empty() {
-        return None;
-    }
+    let part = cera_core::contacts::page::groups(view.paid, &view.all, &view.joined)?;
+    let (joined, others) = (&part.joined, &part.others);
     let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
     section.append(&heading("Groups"));
     if !joined.is_empty() {
@@ -371,17 +351,11 @@ fn groups_section(view: &Extras, actions: &Actions) -> Option<gtk::Widget> {
         section.append(&group("Groups", rows)?);
     }
     let menu = gtk::MenuButton::builder().label("Add to Group").halign(gtk::Align::Start).css_classes(["pill"]).build();
-    let reason = if !view.paid {
-        Some("Contact groups need a paid Proton plan")
-    } else if others.is_empty() {
-        Some("In every group of this account")
-    } else {
-        None
-    };
+    let reason = part.reason;
     if reason.is_none() {
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         let popover = gtk::Popover::builder().child(&list).build();
-        for group in &others {
+        for group in others {
             let join = gtk::Button::builder().label(&group.name).css_classes(["flat"]).build();
             let (set, id, popover) = (Rc::clone(&actions.set_group), group.id.clone(), popover.clone());
             join.connect_clicked(move |_| {
@@ -511,74 +485,36 @@ fn address_encryption(address: &AddressEncryption, actions: &Actions, opened: &R
     row
 }
 
-/// The Work section's rows: each job title, role, and organisation with its department, in GNOME Contacts' words.
-fn work_rows(card: &ContactCard, actions: &Actions) -> Vec<adw::ActionRow> {
-    let mut rows: Vec<adw::ActionRow> = Vec::new();
-    rows.extend(card.titles.iter().map(|title| copy_row(title, "Job Title", actions)));
-    rows.extend(card.roles.iter().map(|role| copy_row(role, "Role", actions)));
-    for organization in &card.organizations {
-        if !organization.name.is_empty() {
-            rows.push(copy_row(&organization.name, "Organisation", actions));
-        }
-        if !organization.department.is_empty() {
-            rows.push(copy_row(&organization.department, "Department", actions));
-        }
-    }
-    rows
-}
-
-/// The Other section's rows, in the form's order (Nickname, Website, Anniversary, Gender, Language, Time Zone), then
-/// what is shown and never edited: a logo (one on the web by its address alone, never loaded) and a group's members.
-fn other_rows(card: &ContactCard, actions: &Actions) -> Vec<adw::ActionRow> {
-    let mut rows: Vec<adw::ActionRow> = Vec::new();
-    rows.extend(card.nicknames.iter().map(|nickname| copy_row(nickname, "Nickname", actions)));
-    rows.extend(card.websites.iter().map(|website| website_row(website, actions)));
-    rows.extend(card.anniversary.iter().map(|anniversary| plain_row(&birthday_text(anniversary), "Anniversary")));
-    rows.extend(card.gender.iter().map(|gender| plain_row(gender, "Gender")));
-    rows.extend(card.languages.iter().map(|language| copy_row(language, "Language", actions)));
-    rows.extend(card.time_zones.iter().map(|zone| copy_row(zone, "Time Zone", actions)));
-    for logo in &card.logos {
-        rows.push(match logo {
-            ContactPicture::Data { data, .. } => {
-                let row = adw::ActionRow::builder().title("Logo").css_classes(["property"]).build();
-                if let Some(texture) = crate::pictures::texture_of(data) {
-                    let picture = gtk::Picture::builder().paintable(&texture).content_fit(gtk::ContentFit::Contain).height_request(48).width_request(96).build();
-                    picture.update_property(&[gtk::accessible::Property::Label("Logo")]);
-                    row.add_suffix(&picture);
-                }
-                row
+/// One line of a section as a row: Copy where the text can be copied, an address's New Message, a website's Open, a
+/// logo held in the card as its picture.
+fn line_row(line: &Line, actions: &Actions) -> adw::ActionRow {
+    match &line.kind {
+        LineKind::Address => address_row(&line.value, actions),
+        LineKind::Copyable => copy_row(&line.value, line.label, actions),
+        LineKind::Plain => plain_row(&line.value, line.label),
+        LineKind::Website { link } => {
+            let row = copy_row(&line.value, line.label, actions);
+            if let Some(link) = link.clone() {
+                let open = gtk::Button::builder().icon_name("adw-external-link-symbolic").tooltip_text("Open Website").valign(gtk::Align::Center).css_classes(["flat"]).build();
+                open.update_property(&[gtk::accessible::Property::Label("Open Website")]);
+                open.connect_clicked(move |button| {
+                    let window = button.root().and_downcast::<gtk::Window>();
+                    gtk::UriLauncher::new(&link).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+                });
+                row.add_suffix(&open);
             }
-            ContactPicture::Remote(url) => copy_row(url, "Logo", actions),
-        });
+            row
+        }
+        LineKind::Logo { picture } => {
+            let row = adw::ActionRow::builder().title(line.label).css_classes(["property"]).build();
+            if let Some(texture) = crate::pictures::texture_of(picture) {
+                let picture = gtk::Picture::builder().paintable(&texture).content_fit(gtk::ContentFit::Contain).height_request(48).width_request(96).build();
+                picture.update_property(&[gtk::accessible::Property::Label("Logo")]);
+                row.add_suffix(&picture);
+            }
+            row
+        }
     }
-    rows.extend(card.members.iter().map(|member| copy_row(member, "Member", actions)));
-    rows
-}
-
-/// A website: Copy, and Open in the browser for one on the web (`www.example.com` too, as Proton's web app opens it).
-fn website_row(website: &str, actions: &Actions) -> adw::ActionRow {
-    let row = copy_row(website, "Website", actions);
-    if let Some(link) = web_link(website) {
-        let open = gtk::Button::builder().icon_name("adw-external-link-symbolic").tooltip_text("Open Website").valign(gtk::Align::Center).css_classes(["flat"]).build();
-        open.update_property(&[gtk::accessible::Property::Label("Open Website")]);
-        open.connect_clicked(move |button| {
-            let window = button.root().and_downcast::<gtk::Window>();
-            gtk::UriLauncher::new(&link).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
-        });
-        row.add_suffix(&open);
-    }
-    row
-}
-
-/// The link a website opens: one with `http` or `https`, or one starting `www.` given `https`; none for anything else
-/// (a `file:` or `javascript:` address is never opened from a card).
-fn web_link(website: &str) -> Option<String> {
-    let website = website.trim();
-    let lower = website.to_ascii_lowercase();
-    if lower.starts_with("https://") || lower.starts_with("http://") {
-        return Some(website.to_owned());
-    }
-    (lower.starts_with("www.") && !website.contains(char::is_whitespace)).then(|| format!("https://{website}"))
 }
 
 fn heading(title: &str) -> gtk::Label {
@@ -632,33 +568,9 @@ fn glib_escape(text: &str) -> String {
     gtk::glib::markup_escape_text(text).to_string()
 }
 
-const MONTHS: [&str; 12] =
-    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-/// A birthday as words: "10 December 1815", or "10 December" when the year is not known.
-fn birthday_text(birthday: &Birthday) -> String {
-    match birthday {
-        Birthday::Date { year, month, day } => {
-            let month = MONTHS.get(usize::from(month.saturating_sub(1))).copied().unwrap_or("");
-            match year {
-                Some(year) => format!("{day} {month} {year}"),
-                None => format!("{day} {month}"),
-            }
-        }
-        Birthday::Text(text) => text.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_birthday_reads_as_words_with_or_without_its_year() {
-        assert_eq!(birthday_text(&Birthday::Date { year: Some(1815), month: 12, day: 10 }), "10 December 1815");
-        assert_eq!(birthday_text(&Birthday::Date { year: None, month: 1, day: 2 }), "2 January");
-        assert_eq!(birthday_text(&Birthday::Text("circa 1900".to_owned())), "circa 1900");
-    }
 
     fn actions() -> Actions {
         Actions {

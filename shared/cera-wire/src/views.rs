@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::messages::Page;
 
 /// What an app opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum View {
     /// Every account, in the person's order, with its label and its standing.
@@ -28,6 +28,32 @@ pub enum View {
     /// Cera's own settings alone ([`SettingsRow`]), for what follows them outside the window (the style, a list's
     /// density): the file on this computer, nothing from Proton.
     Preferences,
+    /// The Contacts window's sidebar ([`SidebarRow`]): All Contacts, then each account's groups, from the stores.
+    ContactsSidebar,
+    /// The contacts the list shows ([`ContactRow`]): those of `place` (`all`, or a group's key from the sidebar) that
+    /// `find` finds, sorted by `order` and written in `style`, under their letter headings. From the stores alone.
+    Contacts { place: String, find: String, order: ListOrder, style: NameStyle },
+    /// One contact's card ([`CardRow`]), by the key of its row in the list: from the store, and fetched from Proton
+    /// once if the store lacks it, when the person's selection has rested (the core's `contacts::Reads::SETTLE`).
+    Card { key: String },
+}
+
+/// Which name the contacts list sorts by (the View menu's Sort by First Name and Sort by Surname).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ListOrder {
+    #[default]
+    FirstName,
+    Surname,
+}
+
+/// How the contacts list writes a name (the View menu's First Last and Last, First).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NameStyle {
+    #[default]
+    FirstLast,
+    LastFirst,
 }
 
 /// A row with a stable key, by which its changes are said.
@@ -88,6 +114,9 @@ pub enum Rows {
     Menus(Vec<MenuRow>),
     Settings(Vec<SettingsRow>),
     Preferences(Vec<SettingsRow>),
+    ContactsSidebar(Vec<SidebarRow>),
+    Contacts(Vec<ContactRow>),
+    Card(Vec<CardRow>),
 }
 
 /// A view's changes.
@@ -100,6 +129,9 @@ pub enum ViewChanges {
     Menus(Changes<MenuRow>),
     Settings(Changes<SettingsRow>),
     Preferences(Changes<SettingsRow>),
+    ContactsSidebar(Changes<SidebarRow>),
+    Contacts(Changes<ContactRow>),
+    Card(Changes<CardRow>),
 }
 
 impl Rows {
@@ -111,6 +143,10 @@ impl Rows {
             Self::Menus(_) => View::Menus,
             Self::Settings(_) => View::Settings,
             Self::Preferences(_) => View::Preferences,
+            Self::ContactsSidebar(_) => View::ContactsSidebar,
+            // The rows do not say which place, find or card they are of: the app that opened the view knows.
+            Self::Contacts(_) => View::Contacts { place: String::new(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast },
+            Self::Card(_) => View::Card { key: String::new() },
         }
     }
 
@@ -123,6 +159,9 @@ impl Rows {
             (Self::Menus(rows), ViewChanges::Menus(changes)) => apply(rows, changes),
             (Self::Settings(rows), ViewChanges::Settings(changes)) => apply(rows, changes),
             (Self::Preferences(rows), ViewChanges::Preferences(changes)) => apply(rows, changes),
+            (Self::ContactsSidebar(rows), ViewChanges::ContactsSidebar(changes)) => apply(rows, changes),
+            (Self::Contacts(rows), ViewChanges::Contacts(changes)) => apply(rows, changes),
+            (Self::Card(rows), ViewChanges::Card(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
@@ -331,6 +370,95 @@ pub enum Control {
 pub struct Choice {
     pub key: String,
     pub title: String,
+}
+
+/// One line of the Contacts window's sidebar, in the order drawn (`cera_core::contacts::sidebar`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarRow {
+    /// `all` for All Contacts, `group:<account>/<id>` for a group (the `place` a [`View::Contacts`] is opened with),
+    /// `heading:<n>`, `note:<n>` and `new-group:<account>` for the rest.
+    pub key: String,
+    /// `all`, `heading`, `account` (an account's heading when there are two or more: contacts dropped on it are
+    /// copied there), `note`, `group` or `new-group`.
+    pub kind: String,
+    /// The line's words: "All Contacts", "Groups", "Work: Groups", a group's name, "New Group…", or a note's.
+    pub name: String,
+    /// How many addresses are in a group.
+    pub count: Option<u64>,
+    /// The account a heading, group or New Group… is of.
+    pub account: Option<String>,
+    /// A group's colour as `#rrggbb`.
+    pub colour: Option<String>,
+}
+
+impl Keyed for SidebarRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// One row of the contacts list, in order, under its letter heading (`cera_core::contacts`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactRow {
+    /// `<account>/<id>`: the key a [`View::Card`] is opened with, and a command names the contact by.
+    pub key: String,
+    /// `contact`, or `note` where the list has none to show: `title` then holds the words ("No Contacts").
+    pub kind: String,
+    pub account: String,
+    pub id: u64,
+    /// The letter heading it is under ("A", "Æ", "#").
+    pub heading: String,
+    /// What the list calls it, in the name style Settings gives; "No Name" for a card with neither.
+    pub title: String,
+    /// The contact's first address where the title is a name.
+    pub detail: Option<String>,
+    /// The account's label, with two accounts or more.
+    pub whose: Option<String>,
+    /// What a screen reader says for it.
+    pub spoken: String,
+}
+
+impl Keyed for ContactRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// One row of a contact's card, in the order drawn (`cera_core::contacts::page`): the words are the core's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardRow {
+    /// `notice`, `head`, `actions`, `line:<section>:<n>`, `groups`, `notes`, `signed`, `gone`.
+    pub key: String,
+    /// The same, its kind: `notice`, `head`, `action`, `line`, `group`, `add-group`, `group-note`, `notes`, `signed`,
+    /// `gone`.
+    pub kind: String,
+    /// The section's heading ("Email", "Work", "Groups"), for a line, a group and what follows it.
+    pub section: String,
+    /// A line's kind of thing ("Job Title"), an action's title, a group's name.
+    pub label: String,
+    /// A line's value, the name on the head, a notice's words.
+    pub value: String,
+    /// The head's job title and organisation; a line's `link` is its web address to open.
+    pub detail: Option<String>,
+    /// What a line can do beyond copying: `new-message` (an address), `open-link` (a website, `link` its address),
+    /// `show-mail`, `new-event-with`, `copy-address`, `try-again`, `leave-group`, `join-group`.
+    pub acts: Vec<String>,
+    pub link: Option<String>,
+    /// The id a group's act names (a group's Proton ID).
+    pub group: Option<String>,
+    /// The head's initials for a card with no picture, and the account's label for the head.
+    pub initials: Option<String>,
+    pub whose: Option<String>,
+    /// The head's picture, base64 of its bytes (a JPEG of at most 180 pixels as Proton keeps it), the logo's on its line.
+    pub picture: Option<String>,
+    /// The act is offered but dimmed (a free plan's Add to Group), `detail` saying why.
+    pub dimmed: bool,
+}
+
+impl Keyed for CardRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
 }
 
 #[cfg(test)]
