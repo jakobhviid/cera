@@ -89,8 +89,20 @@ final class ClientModel {
             preferences = rows
             applyStyle()
         case .places: break
+        // The Contacts app's views are opened by its own model, each with a listener of its own (mac/Contacts/).
+        case .contactsSidebar, .contacts, .card: break
         }
     }
+
+    /// Opens `kind` for a window of the app, its rows given to `listener` until it is closed or the connection ends
+    /// (the core's views, one listener each, so a window can tell which of its views a row set is from).
+    func open(_ kind: ViewKind, listener: ViewListener) -> OpenView? {
+        client?.open(what: kind, listener: listener)
+    }
+
+    /// Does a menu command in the app's own window, where it has one that does it: set by the window (the Contacts
+    /// app's), asked before the core is, and true where it did the command.
+    var windowCommand: ((String) -> Bool)?
 
     /// The Settings window opens its view while it shows, as GNOME's Preferences reads when it opens, and closes it.
     func settingsShown(_ shown: Bool) {
@@ -261,7 +273,7 @@ final class ClientModel {
     /// A menu item: the core's command where it is served, else the app's own act.
     func choose(_ item: MenuItem) {
         if let command = item.command {
-            if item.served { self.command(command, account: item.account) }
+            if item.served, windowCommand?(command) != true { self.command(command, account: item.account) }
             return
         }
         if let act = item.act { perform(act, account: item.account) }

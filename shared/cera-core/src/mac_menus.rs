@@ -50,6 +50,11 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
 /// package adds those it serves (ROADMAP.md, M3).
 pub const SERVED: &[&str] = &[];
 
+/// The commands a window does from its menu with what it has selected or shows, which Go To does not offer yet (Go To's
+/// commands on the selection come with their window's Go To work, rule 10): enabled in the Contacts app's menus, left out
+/// of Go To (10F). Each is [`SERVED`] once Go To can do it too.
+pub const CONTACTS_IN_THE_MENUS: &[&str] = &["sidebar", "sort-first-name", "sort-surname", "names-first-last", "names-last-first"];
+
 /// The actions of a person's and an event's level that the Mac does now with no window of the core's (the address put
 /// on the pasteboard, the events found with them in place, a meeting's link in the browser).
 const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join"];
@@ -84,7 +89,7 @@ fn command_titled(table: Table, name: &str, title: Option<&str>) -> MenuItem {
         title: title.map_or(titled, str::to_owned),
         key,
         command: Some(name.to_owned()),
-        served: SERVED.contains(&name),
+        served: SERVED.contains(&name) || (table == Table::Contacts && CONTACTS_IN_THE_MENUS.contains(&name)),
         ..MenuItem::default()
     }
 }

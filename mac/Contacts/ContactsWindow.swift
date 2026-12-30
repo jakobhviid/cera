@@ -1,0 +1,178 @@
+// Cera Contacts' window (docs/design/mac.md, 3.4): the sidebar, the list and the card, as Contacts.app has them. Every
+// word and every row is the core's (View::ContactsSidebar, View::Contacts, View::Card); this file draws them.
+#if !CERA_CORE
+import CeraClientBridge
+import SwiftUI
+
+struct ContactsWindow: View {
+    let model: ClientModel
+    @Bindable var contacts = ContactsModel.shared
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Connected(model: model) {
+            if let accounts = model.accounts {
+                if accounts.isEmpty {
+                    SignInView(model: model, own: false).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 0) {
+                        if let said = model.said { SaidLine(model: model, words: said) }
+                        if let notice = model.pages["signed-out"] ?? model.pages["notice"] { NoticeLine(page: notice) }
+                        ContactsSplit(contacts: contacts)
+                    }
+                }
+            } else {
+                Waiting(words: "")
+            }
+        }
+        .frame(minWidth: 760, minHeight: 440)
+        .onAppear {
+            let open = openWindow
+            let dismiss = dismissWindow
+            model.openWindow = { open(id: $0) }
+            model.dismissWindow = { dismiss(id: $0) }
+            let settings = openSettings
+            model.openSettings = { settings() }
+            model.start()
+            contacts.start()
+        }
+    }
+}
+
+private struct ContactsSplit: View {
+    @Bindable var contacts: ContactsModel
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: Binding(
+            get: { contacts.sidebarShown ? .all : .doubleColumn },
+            set: { contacts.sidebarShown = $0 != .doubleColumn })
+        ) {
+            ContactsSidebar(contacts: contacts)
+                .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 280)
+        } content: {
+            ContactsList(contacts: contacts)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 420)
+        } detail: {
+            ContactCardView(contacts: contacts)
+        }
+        .navigationTitle("Contacts")
+        .searchable(text: $contacts.find, placement: .toolbar, prompt: "Search")
+    }
+}
+
+private struct ContactsSidebar: View {
+    @Bindable var contacts: ContactsModel
+
+    /// The lines in the sections the headings make: All Contacts first, then each heading with what is under it.
+    private var sections: [(heading: SidebarRow?, lines: [SidebarRow])] {
+        var found: [(heading: SidebarRow?, lines: [SidebarRow])] = []
+        for line in contacts.sidebar {
+            switch line.kind {
+            case "all": found.append((nil, [line]))
+            case "heading", "account": found.append((line, []))
+            default:
+                if found.isEmpty { found.append((nil, [])) }
+                found[found.count - 1].lines.append(line)
+            }
+        }
+        return found
+    }
+
+    var body: some View {
+        List(selection: Binding(get: { contacts.place }, set: { contacts.place = $0 ?? "all" })) {
+            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                if let heading = section.heading {
+                    Section(heading.name) { lines(section.lines) }
+                } else {
+                    lines(section.lines)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    @ViewBuilder
+    private func lines(_ lines: [SidebarRow]) -> some View {
+        ForEach(lines, id: \.key) { line in
+            switch line.kind {
+            case "all":
+                Label(line.name, systemImage: "person.crop.circle").tag(line.key)
+            case "group":
+                HStack {
+                    Label {
+                        Text(line.name)
+                    } icon: {
+                        Image(systemName: "person.2").foregroundStyle(colour(line.colour))
+                    }
+                    Spacer()
+                    if let count = line.count { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
+                }
+                .tag(line.key)
+            case "note":
+                Text(line.name).font(.caption).foregroundStyle(.secondary).selectionDisabled()
+            default:
+                Text(line.name).selectionDisabled()
+            }
+        }
+    }
+
+    private func colour(_ hex: String?) -> Color {
+        guard let hex, hex.hasPrefix("#"), let value = UInt32(hex.dropFirst(), radix: 16) else { return .secondary }
+        return Color(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
+                     blue: Double(value & 0xFF) / 255)
+    }
+}
+
+private struct ContactsList: View {
+    @Bindable var contacts: ContactsModel
+
+    /// The rows under their letter headings, as the core gave them (each row says its heading).
+    private var sections: [(heading: String, rows: [ContactRow])] {
+        var found: [(heading: String, rows: [ContactRow])] = []
+        for row in contacts.rows {
+            if found.last?.heading == row.heading { found[found.count - 1].rows.append(row) } else { found.append((row.heading, [row])) }
+        }
+        return found
+    }
+
+    var body: some View {
+        if contacts.rows.count == 1, let note = contacts.rows.first, note.kind == "note" {
+            ContentUnavailableView {
+                Label(note.title, systemImage: "person.crop.circle")
+            } description: {
+                if let words = note.detail { Text(words) }
+            }
+        } else {
+            List(selection: $contacts.selection) {
+                ForEach(sections, id: \.heading) { section in
+                    Section(section.heading) {
+                        ForEach(section.rows, id: \.key) { row in
+                            ContactLine(row: row).tag(row.key)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+    }
+}
+
+private struct ContactLine: View {
+    let row: ContactRow
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title).lineLimit(1)
+                if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer()
+            if let whose = row.whose { Text(whose).font(.caption).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.spoken)
+    }
+}
+#endif

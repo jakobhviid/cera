@@ -1,0 +1,213 @@
+// The card (docs/design/mac.md, 3.4): the picture, the name with its work line, the action buttons, then the fields in
+// the core's sections, the groups, the notes and "Signed", as Contacts.app's card reads. The rows, their sections and
+// every word are the core's (cera_core::contacts::page, View::Card); this file draws them.
+#if !CERA_CORE
+import AppKit
+import CeraClientBridge
+import SwiftUI
+
+struct ContactCardView: View {
+    let contacts: ContactsModel
+
+    var body: some View {
+        if contacts.selection.count > 1 {
+            ContentUnavailableView("\(contacts.selection.count) Contacts Selected", systemImage: "person.2")
+        } else if contacts.selection.isEmpty {
+            ContentUnavailableView("No Contact Selected", systemImage: "person.crop.circle")
+        } else if let gone = contacts.card.first(where: { $0.kind == "gone" }) {
+            ContentUnavailableView {
+                Label(gone.label, systemImage: "person.crop.circle.badge.xmark")
+            } description: {
+                Text(gone.value)
+            }
+        } else if contacts.card.isEmpty {
+            Color.clear
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(contacts.card.filter { $0.kind == "notice" }, id: \.key) { row in CardNotice(contacts: contacts, row: row) }
+                    if let head = contacts.card.first(where: { $0.kind == "head" }) {
+                        CardHead(row: head)
+                        CardActions(contacts: contacts, rows: contacts.card.filter { $0.kind == "action" })
+                    }
+                    ForEach(sections, id: \.title) { section in
+                        CardSection(contacts: contacts, title: section.title, rows: section.rows)
+                    }
+                    ForEach(contacts.card.filter { $0.kind == "signed" }, id: \.key) { row in
+                        Label(row.value, systemImage: "checkmark.seal")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .help(row.detail ?? "")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    /// The card's sections in the order the core gave them: the lines of one section, then the groups, the notes.
+    private var sections: [(title: String, rows: [CardRow])] {
+        var found: [(title: String, rows: [CardRow])] = []
+        for row in contacts.card where ["line", "group", "add-group", "join-group", "notes"].contains(row.kind) {
+            if let at = found.firstIndex(where: { $0.title == row.section }) { found[at].rows.append(row) } else { found.append((row.section, [row])) }
+        }
+        return found
+    }
+}
+
+private struct CardNotice: View {
+    let contacts: ContactsModel
+    let row: CardRow
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(row.value).frame(maxWidth: .infinity, alignment: .leading)
+            if row.acts.contains("try-again") {
+                Button("Try Again") { contacts.act("try-again", row) }.controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct CardHead: View {
+    let row: CardRow
+
+    var body: some View {
+        VStack(spacing: 6) {
+            picture
+                .frame(width: 96, height: 96)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+            Text(row.value).font(.title).multilineTextAlignment(.center).textSelection(.enabled)
+            if let work = row.detail { Text(work).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            if let whose = row.whose { Text(whose).font(.caption).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let encoded = row.picture, let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else {
+            ZStack {
+                Circle().fill(.quaternary)
+                Text(row.initials ?? "").font(.system(size: 36, weight: .medium)).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The card's own actions: those the Mac does now, in the core's order and titles.
+private struct CardActions: View {
+    let contacts: ContactsModel
+    let rows: [CardRow]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(rows.filter { done($0) }, id: \.key) { row in
+                Button(row.label) { contacts.act(row.acts.first ?? "", row) }
+                    .disabled(row.dimmed)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The acts the Mac does itself now; Show Mail and New Event With… come with Mail's and Calendar's windows (10G).
+    private func done(_ row: CardRow) -> Bool {
+        ["new-message", "copy-address"].contains(row.acts.first ?? "")
+    }
+}
+
+private struct CardSection: View {
+    let contacts: ContactsModel
+    let title: String
+    let rows: [CardRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.key) { at, row in
+                    if at > 0 { Divider() }
+                    switch row.kind {
+                    case "notes": Text(row.value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                    case "add-group": AddToGroup(contacts: contacts, row: row, groups: rows.filter { $0.kind == "join-group" })
+                    case "join-group": EmptyView()
+                    default: CardLine(contacts: contacts, row: row)
+                    }
+                }
+            }
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+private struct CardLine: View {
+    let contacts: ContactsModel
+    let row: CardRow
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.label).font(.caption).foregroundStyle(.secondary)
+                if row.picture != nil, let encoded = row.picture, let data = Data(base64Encoded: encoded), let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().scaledToFit().frame(height: 48)
+                } else {
+                    Text(row.value).textSelection(.enabled)
+                }
+            }
+            Spacer()
+            ForEach(row.acts.filter { ["copy", "new-message", "open-link"].contains($0) }, id: \.self) { act in
+                Button { contacts.act(act, row) } label: { Image(systemName: icon(act)) }
+                    .buttonStyle(.borderless)
+                    .help(help(act))
+                    .accessibilityLabel(help(act))
+            }
+        }
+        .padding(10)
+    }
+
+    private func icon(_ act: String) -> String {
+        switch act {
+        case "copy": "doc.on.doc"
+        case "new-message": "square.and.pencil"
+        default: "arrow.up.right.square"
+        }
+    }
+
+    private func help(_ act: String) -> String {
+        switch act {
+        case "copy": row.kind == "line" && row.section == "Email" ? "Copy Address" : "Copy"
+        case "new-message": "New Message"
+        default: "Open Website"
+        }
+    }
+}
+
+private struct AddToGroup: View {
+    let contacts: ContactsModel
+    let row: CardRow
+    let groups: [CardRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Menu(row.label) {
+                ForEach(groups, id: \.key) { group in Button(group.value) {} }
+            }
+            .disabled(row.dimmed)
+            .fixedSize()
+            if let reason = row.detail { Text(reason).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+#endif
