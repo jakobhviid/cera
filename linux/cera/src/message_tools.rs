@@ -495,6 +495,7 @@ impl Tools {
             // In the one order of a message's actions (`cera_core::one_list::MESSAGE_ACTIONS`): the answers; the mark;
             // Move to… and Label As…; the message's tools and its background; Archive and Move to Trash together;
             // Delete Forever… last, alone.
+            let (watched, sizes) = (std::cell::Cell::new(false), Rc::new(MenuSizes::default()));
             menu.set_create_popup_func(move |button| {
                 let model = gio::Menu::new();
                 if !draft {
@@ -542,10 +543,70 @@ impl Tools {
                     }
                 }
                 button.set_menu_model(Some(&model));
+                // The button gives its popover the side of its direction as it opens.
+                if let Some(popover) = button.popover() {
+                    button.set_direction(side_for(button.upcast_ref(), &popover, &sizes));
+                    if !watched.replace(true) {
+                        beside_when_cut(button, &popover, Rc::clone(&sizes));
+                    }
+                }
             });
         }
         HeadButtons { answers, widgets: vec![shield.button.clone().upcast(), switch.upcast(), menu.upcast()] }
     }
+}
+
+/// What `side_for` knows of a message's menu: its content's height as measured before it was last shown, and how much
+/// taller it was when shown (1 before it has been).
+#[derive(Default)]
+struct MenuSizes {
+    measured: std::cell::Cell<i32>,
+    shown_over_measured: std::cell::Cell<Option<f64>>,
+}
+
+/// Where a message's menu opens from its button: below it where the window has room for the whole menu there, and
+/// beside it, to its left, where it has not. The menu is taller than half a laptop's screen, and a popover keeps the
+/// side it is given unless the other side holds it whole, cut to the screen with a scroll (a head low in the pane
+/// opened its menu above or below and scrolled to reach Archive and Move to Trash); beside its button it slides along
+/// the screen's height instead, whole.
+fn side_for(button: &gtk::Widget, popover: &gtk::Popover, sizes: &MenuSizes) -> gtk::ArrowType {
+    // The popover itself measures nothing before it is shown; its content does (the menu's scrolled window, whose own
+    // content is the menu's height), if short of what is shown (on the lab's GNOME by a fifth): so it is scaled by
+    // what the last showing found, and the first time `beside_when_cut` makes up the rest.
+    let measured = std::iter::successors(popover.child(), gtk::Widget::first_child)
+        .take(4)
+        .map(|widget| widget.measure(gtk::Orientation::Vertical, -1).1)
+        .max()
+        .unwrap_or(0);
+    sizes.measured.set(measured);
+    let tall = (f64::from(measured) * sizes.shown_over_measured.get().unwrap_or(1.0)).ceil() as i32;
+    let Some(root) = button.root() else { return gtk::ArrowType::Down };
+    let below = button
+        .compute_point(&root, &gtk::graphene::Point::new(0.0, button.height() as f32))
+        .map_or(0, |bottom| root.height() - bottom.y() as i32);
+    // The popover's frame, its padding and margin, comes on top of its content.
+    const FRAME: i32 = 60;
+    if tall + FRAME <= below { gtk::ArrowType::Down } else { gtk::ArrowType::Left }
+}
+
+/// A message's menu shown cut, scrolling, goes beside its button, where it slides along the screen's height whole; and
+/// how much taller it is shown than `side_for` measured it is kept for the next time.
+fn beside_when_cut(button: &gtk::MenuButton, popover: &gtk::Popover, sizes: Rc<MenuSizes>) {
+    let Some(scrolled) = popover.child().and_downcast::<gtk::ScrolledWindow>() else { return };
+    let (button, popover) = (button.downgrade(), popover.downgrade());
+    scrolled.vadjustment().connect_changed(move |adjustment| {
+        let (Some(button), Some(popover)) = (button.upgrade(), popover.upgrade()) else { return };
+        if !popover.is_visible() || adjustment.page_size() <= 0.0 {
+            return;
+        }
+        if sizes.measured.get() > 0 {
+            sizes.shown_over_measured.set(Some((adjustment.upper() / f64::from(sizes.measured.get())).max(1.0)));
+        }
+        let cut = adjustment.page_size() + 0.5 < adjustment.upper();
+        if cut && button.direction() != gtk::ArrowType::Left {
+            button.set_direction(gtk::ArrowType::Left);
+        }
+    });
 }
 
 /// The background's three as radio items of the message's `background` action: Standard, Light, Dark.

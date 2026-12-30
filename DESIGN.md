@@ -1033,7 +1033,10 @@ address.
   conversation's does, After Archiving or Deleting's row selected next, never an empty pane (2026-12-29). Where the pane shows
   that one message only, the actions are the conversation's own, as the header bar's, and it leaves the list as a
   conversation does. A draft has Move to Trash alone. Archive is not offered in Archive, nor Move to Trash on a
-  message in Trash.
+  message in Trash. On GNOME the menu opens below its button where the window has room for it whole, and beside it,
+  to its left, where it has not: a popover keeps its side unless the other holds it whole, so a head low in a short
+  window opened it cut, scrolling to reach Archive and Move to Trash; beside its button it slides along the screen
+  whole (`message_tools.rs`, `side_for`; 2026-12-30).
 - **Reply** opens inline at the top, above the newest message (at the foot with the oldest at the top), with Pop
   Out to a window; Composing's "Reply in a New Window", for Mail's habit, opens it in a window at once. A new message
   always opens in a window. Composing's "Default Reply" (Reply or Reply All) is what the Reply button does, the other
