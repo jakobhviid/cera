@@ -39,6 +39,19 @@ final class ContactsModel {
     }
     /// The window's sidebar is shown.
     var sidebarShown = true
+    /// The contact's form, open as a sheet; and the group's.
+    var editor: Editor?
+    var groupEditor: GroupEditor?
+    /// The account a new contact is made in, as the form's picker has it.
+    var editorAccount = "" {
+        didSet { if editor != nil, editor?.contact == nil { editor?.accountChosen = editorAccount } }
+    }
+    /// A question the core asked before it did something, and what asking again with its yes does.
+    var asking: Asking?
+    /// What the core said of a change, shown a moment in the window's foot.
+    private(set) var said: String?
+    /// Undo has something to take back (the core's last word on it).
+    private(set) var canUndo = false
 
     private var sidebarView: OpenView?
     private var listView: OpenView?
@@ -105,6 +118,178 @@ final class ContactsModel {
         openCard()
     }
 
+    // MARK: Changes: every one is the core's, answered in its words
+
+    /// A question to the person: its words from the core, and what is done when it is answered yes.
+    struct Asking: Identifiable {
+        let id = UUID()
+        let question: Question
+        let yes: () -> Void
+    }
+
+    private func ask(_ request: ContactsRequest, then handle: @escaping (ContactsAnswer) -> Void) {
+        Task { @MainActor in
+            guard let client = ClientModel.shared.client else { return }
+            handle(await client.contacts(request: request))
+        }
+    }
+
+    private func say(_ words: String) {
+        said = words
+        let heard = words
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            if said == heard { said = nil }
+        }
+    }
+
+    /// What every change's answer comes to, but a form's: words said, a question asked, a refusal told.
+    private func answered(_ answer: ContactsAnswer, again: @escaping () -> Void = {}) {
+        switch answer {
+        case .done(let words, let key, let undo):
+            canUndo = undo
+            say(words)
+            // A contact made is shown once the list has it.
+            if let key { selectWhenListed = key }
+        case .refused(let words, _):
+            say(words)
+        case .unchanged: break
+        default: break
+        }
+    }
+
+    /// The key of a contact made, selected when the list has it.
+    private var selectWhenListed: String? {
+        didSet { selectIfListed() }
+    }
+
+    private func selectIfListed() {
+        guard let key = selectWhenListed, rows.contains(where: { $0.key == key }) else { return }
+        selectWhenListed = nil
+        place = "all"
+        selection = [key]
+    }
+
+    func newContact() {
+        guard editor == nil else { return }
+        // The account of the group shown, else of the card shown: the core says which is first.
+        ask(.form(key: nil, account: place == "all" ? selected?.account : sidebar.first { $0.key == place }?.account)) { [self] answer in
+            openForm(answer)
+        }
+    }
+
+    func editContact() {
+        guard editor == nil, let key = selected?.key else { return }
+        ask(.form(key: key, account: nil)) { [self] answer in openForm(answer) }
+    }
+
+    private func openForm(_ answer: ContactsAnswer) {
+        switch answer {
+        case .form(let account, let id, let title, let form, let accounts, _):
+            editorAccount = account
+            editor = Editor(title: title, account: account, contact: id, shown: form, typed: form, accounts: accounts)
+        case .refused(let words, _): say(words)
+        default: break
+        }
+    }
+
+    func cancelEditing() { editor = nil }
+
+    func save() {
+        guard var open = editor, !open.saving else { return }
+        open.saving = true
+        open.problem = nil
+        editor = open
+        let account = open.contact == nil ? (open.accountChosen ?? open.account) : open.account
+        ask(.save(account: account, id: open.contact, shown: open.shown, typed: open.typed)) { [self] answer in
+            switch answer {
+            case .refused(let words, _):
+                editor?.problem = words
+                editor?.saving = false
+            case .unchanged:
+                editor = nil
+            default:
+                editor = nil
+                answered(answer)
+            }
+        }
+    }
+
+    func deleteSelected() {
+        let keys = rows.filter { selection.contains($0.key) && $0.kind == "contact" }.map(\.key)
+        guard !keys.isEmpty else { return }
+        ask(.delete(keys: keys, asked: false, style: style)) { [self] answer in
+            switch answer {
+            case .ask(let question):
+                asking = Asking(question: question) { [self] in
+                    ask(.delete(keys: keys, asked: true, style: style)) { [self] done in answered(done) }
+                }
+            default: answered(answer)
+            }
+        }
+    }
+
+    func setGroup(_ group: String, member: Bool) {
+        guard let key = selected?.key else { return }
+        ask(.setGroup(key: key, group: group, member: member)) { [self] answer in answered(answer) }
+    }
+
+    func newGroup(account: String?) {
+        ask(.groupForm(group: nil, account: account)) { [self] answer in openGroupForm(answer, group: nil) }
+    }
+
+    func renameGroup(_ group: String) {
+        ask(.groupForm(group: group, account: nil)) { [self] answer in openGroupForm(answer, group: group) }
+    }
+
+    private func openGroupForm(_ answer: ContactsAnswer, group: String?) {
+        switch answer {
+        case .groupForm(let account, let title, let name, let color, let colours):
+            groupEditor = GroupEditor(title: title, account: account, group: group, name: name, color: color, colours: colours)
+        case .refused(let words, _): say(words)
+        default: break
+        }
+    }
+
+    func saveGroup() {
+        guard let open = groupEditor else { return }
+        ask(.saveGroup(group: open.group, account: open.group == nil ? open.account : nil, name: open.name, color: open.color)) { [self] answer in
+            switch answer {
+            case .refused(let words, _): groupEditor?.problem = words
+            case .done(_, let key, _):
+                groupEditor = nil
+                answered(answer)
+                if let key { place = key }
+            default: groupEditor = nil
+            }
+        }
+    }
+
+    func deleteGroup(_ group: String) {
+        ask(.deleteGroup(group: group, asked: false)) { [self] answer in
+            switch answer {
+            case .ask(let question):
+                asking = Asking(question: question) { [self] in
+                    ask(.deleteGroup(group: group, asked: true)) { [self] done in
+                        if case .done = done { place = "all" }
+                        answered(done)
+                    }
+                }
+            default: answered(answer)
+            }
+        }
+    }
+
+    func undo(anyway: Bool = false) {
+        ask(.undo(anyway: anyway)) { [self] answer in
+            switch answer {
+            case .ask(let question):
+                asking = Asking(question: question) { [self] in undo(anyway: true) }
+            default: answered(answer)
+            }
+        }
+    }
+
     // MARK: What the core says
 
     fileprivate func told(_ rows: ViewRows, kind: ContactsListener.Kind, generation: Int) {
@@ -115,6 +300,7 @@ final class ContactsModel {
             if place != "all", !rows.contains(where: { $0.key == place }) { place = "all" }
         case (.list, .contacts(let rows)) where generation == listGeneration:
             self.rows = rows
+            selectIfListed()
             // What is selected stays selected where it is still listed.
             let kept = selection.filter { key in rows.contains { $0.key == key && $0.kind == "contact" } }
             if kept != selection { selection = kept }
@@ -128,6 +314,10 @@ final class ContactsModel {
 
     func menuCommand(_ name: String) -> Bool {
         switch name {
+        case "new-contact": newContact()
+        case "edit-contact": editContact()
+        case "delete-contacts": deleteSelected()
+        case "new-group": newGroup(account: nil)
         case "sidebar": sidebarShown.toggle()
         case "sort-first-name": order = .firstName
         case "sort-surname": order = .surname
@@ -152,6 +342,8 @@ final class ContactsModel {
             let address = row.kind == "line" ? row.value : (card.first { $0.kind == "line" && $0.section == "Email" }?.value ?? "")
             if !address.isEmpty, let url = URL(string: "mailto:" + address) { NSWorkspace.shared.open(url) }
         case "try-again": tryAgain()
+        case "join-group": if let group = row.group { setGroup(group, member: true) }
+        case "leave-group": if let group = row.group { setGroup(group, member: false) }
         default: ClientModel.shared.note("a card act this build does not know: \(act)")
         }
     }

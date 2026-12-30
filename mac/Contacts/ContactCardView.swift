@@ -165,7 +165,7 @@ private struct CardLine: View {
                 }
             }
             Spacer()
-            ForEach(row.acts.filter { ["copy", "new-message", "open-link"].contains($0) }, id: \.self) { act in
+            ForEach(row.acts.filter { ["copy", "new-message", "open-link", "leave-group"].contains($0) }, id: \.self) { act in
                 Button { contacts.act(act, row) } label: { Image(systemName: icon(act)) }
                     .buttonStyle(.borderless)
                     .help(help(act))
@@ -179,6 +179,7 @@ private struct CardLine: View {
         switch act {
         case "copy": "doc.on.doc"
         case "new-message": "square.and.pencil"
+        case "leave-group": "minus.circle"
         default: "arrow.up.right.square"
         }
     }
@@ -187,6 +188,7 @@ private struct CardLine: View {
         switch act {
         case "copy": row.kind == "line" && row.section == "Email" ? "Copy Address" : "Copy"
         case "new-message": "New Message"
+        case "leave-group": "Remove from Group"
         default: "Open Website"
         }
     }
@@ -200,7 +202,7 @@ private struct AddToGroup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Menu(row.label) {
-                ForEach(groups, id: \.key) { group in Button(group.value) {} }
+                ForEach(groups, id: \.key) { group in Button(group.value) { contacts.act("join-group", group) } }
             }
             .disabled(row.dimmed)
             .fixedSize()

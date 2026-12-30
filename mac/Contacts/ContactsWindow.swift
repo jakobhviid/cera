@@ -21,6 +21,10 @@ struct ContactsWindow: View {
                         if let said = model.said { SaidLine(model: model, words: said) }
                         if let notice = model.pages["signed-out"] ?? model.pages["notice"] { NoticeLine(page: notice) }
                         ContactsSplit(contacts: contacts)
+                        if let said = contacts.said {
+                            Text(said).font(.callout).padding(8).frame(maxWidth: .infinity).background(.bar)
+                                .accessibilityAddTraits(.updatesFrequently)
+                        }
                     }
                 }
             } else {
@@ -41,6 +45,12 @@ struct ContactsWindow: View {
     }
 }
 
+/// Which sheet is open, for `.sheet(item:)`.
+private enum Marker: Identifiable {
+    case form, group
+    var id: Self { self }
+}
+
 private struct ContactsSplit: View {
     @Bindable var contacts: ContactsModel
 
@@ -59,6 +69,21 @@ private struct ContactsSplit: View {
         }
         .navigationTitle("Contacts")
         .searchable(text: $contacts.find, placement: .toolbar, prompt: "Search")
+        .toolbar {
+            ToolbarItem { Button { contacts.newContact() } label: { Label("New Contact", systemImage: "plus") } }
+        }
+        .sheet(item: Binding(get: { contacts.editor.map { _ in Marker.form } }, set: { if $0 == nil { contacts.editor = nil } })) { _ in
+            ContactFormSheet(contacts: contacts)
+        }
+        .sheet(item: Binding(get: { contacts.groupEditor.map { _ in Marker.group } }, set: { if $0 == nil { contacts.groupEditor = nil } })) { _ in
+            GroupSheet(contacts: contacts)
+        }
+        .alert(contacts.asking?.question.title ?? "", isPresented: Binding(get: { contacts.asking != nil }, set: { if !$0 { contacts.asking = nil } }), presenting: contacts.asking) { asking in
+            Button(asking.question.confirm, role: .destructive) { asking.yes() }
+            Button(asking.question.cancel, role: .cancel) {}
+        } message: { asking in
+            Text(asking.question.words)
+        }
     }
 }
 
@@ -110,6 +135,15 @@ private struct ContactsSidebar: View {
                     if let count = line.count { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
                 }
                 .tag(line.key)
+                .contextMenu {
+                    Button("Rename…") { contacts.renameGroup(line.key) }
+                    Divider()
+                    Button("Delete Group…", role: .destructive) { contacts.deleteGroup(line.key) }
+                }
+            case "new-group":
+                Button { contacts.newGroup(account: line.account) } label: { Label(line.name, systemImage: "plus") }
+                    .buttonStyle(.borderless)
+                    .selectionDisabled()
             case "note":
                 Text(line.name).font(.caption).foregroundStyle(.secondary).selectionDisabled()
             default:
@@ -150,6 +184,11 @@ private struct ContactsList: View {
                     Section(section.heading) {
                         ForEach(section.rows, id: \.key) { row in
                             ContactLine(row: row).tag(row.key)
+                                .contextMenu {
+                                    Button("Edit Contact") { contacts.selection = [row.key]; contacts.editContact() }
+                                    Divider()
+                                    Button("Delete Contact…", role: .destructive) { contacts.selection = [row.key]; contacts.deleteSelected() }
+                                }
                         }
                     }
                 }

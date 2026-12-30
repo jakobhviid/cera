@@ -17,6 +17,11 @@ struct ContactsApp: App {
             .commands {
                 CoreMenus(model: model)
                 CoreMenu(model: model, key: "card")
+                CommandGroup(replacing: .undoRedo) {
+                    Button("Undo") { ContactsModel.shared.undo() }
+                        .keyboardShortcut("z")
+                        .disabled(!ContactsModel.shared.canUndo)
+                }
             }
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)

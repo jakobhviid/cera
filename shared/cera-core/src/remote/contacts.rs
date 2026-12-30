@@ -369,7 +369,7 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
                 row.section = "Groups".into();
                 row.label = "Group".into();
                 row.value = group.name.clone();
-                row.group = Some(group.id.clone());
+                row.group = Some(sidebar::group_key(&entry.user_id, &group.id));
                 row.acts.push("leave-group".into());
                 row.dimmed = !part.paid;
                 rows.push(row);
@@ -379,12 +379,12 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
             add.label = "Add to Group".into();
             add.dimmed = part.reason.is_some();
             add.detail = part.reason.map(str::to_owned);
-            // The groups it can join, as `group` rows' ids and names in order.
+            // The groups it can join, as the sidebar's keys (`SetGroup`'s) and names in order.
             for group in &part.others {
                 let mut option = card_row(&format!("join:{}", group.id), "join-group");
                 option.section = "Groups".into();
                 option.value = group.name.clone();
-                option.group = Some(group.id.clone());
+                option.group = Some(sidebar::group_key(&entry.user_id, &group.id));
                 option.acts.push("join-group".into());
                 rows.push(option);
             }

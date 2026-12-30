@@ -53,7 +53,8 @@ pub const SERVED: &[&str] = &[];
 /// The commands a window does from its menu with what it has selected or shows, which Go To does not offer yet (Go To's
 /// commands on the selection come with their window's Go To work, rule 10): enabled in the Contacts app's menus, left out
 /// of Go To (10F). Each is [`SERVED`] once Go To can do it too.
-pub const CONTACTS_IN_THE_MENUS: &[&str] = &["sidebar", "sort-first-name", "sort-surname", "names-first-last", "names-last-first"];
+pub const CONTACTS_IN_THE_MENUS: &[&str] =
+    &["new-contact", "new-group", "edit-contact", "delete-contacts", "sidebar", "sort-first-name", "sort-surname", "names-first-last", "names-last-first"];
 
 /// The actions of a person's and an event's level that the Mac does now with no window of the core's (the address put
 /// on the pasteboard, the events found with them in place, a meeting's link in the browser).
