@@ -97,6 +97,10 @@ map aliases to the names Proton takes, as Proton's web client does (record the p
 with a fake-server test. Linux is affected too where a system names an alias. Met again by 9B on the VM (worked
 around with `America/Los_Angeles`); write it in ARCHITECTURE.md, "Using the SDK", with the fix.
 
+**From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
+mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
+not found); the menu bar's "Post a Test Notification" row is to go.
+
 **Small, for the next package that touches them** (found 2026-12-30): a start asks Proton's feature flags twice (the
 fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`): find whether Cera or the SDK makes the second
 and guard it (AGENTS.md, "Guard every trap"); `linux/cera/src/sidebar.rs`'s `system_name` repeats
@@ -1395,6 +1399,11 @@ package moves these into the core first, with tests and no behaviour change, bef
   (`cera_core::commands`, `pickers`; the levels and `pickers.json` are ready); New Message, Search Mail… and a
   message's actions joining Go To through `mac_menus::go_to_serves`; Mail's window showing the place from
   `ClientModel.place` for `show-place`.
+- *9A* (from 9C): Settings' Notifications page tells the running notifications (the preferences are read only when
+  they start); the notification permission asked after the first sign-in, not at each start of the core as now.
+- *10A, 10C, 10D* (from 9C): each shows the message, reply or event its app is routed to (`Route::Message`,
+  `Route::Reply`, `Route::Event`, carried in the app's `place`).
+- *10B* (from 9C): the Mail window tells the core which conversation is in front, so new mail in it does not notify.
 - *10B* (from 9D): Show Mail, New Message, Show Contact, Edit Contact and Add to Contacts in a person's Go To level.
 - *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
   show and hide rows, and the grid's selection for Go To.
@@ -1418,8 +1427,6 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *10A, 10D, 10F* (from 8C): each window says what it shows through `Looking.shows` (only the accounts the agent
   sees) and classifies itself through `Looking.classify`; until then `get_state`'s `shows` is `{}`.
 - *9A* (from 8A): Keep Running in the Background in Settings, General (the menu bar's row is for checks only).
-- *9C* (from 8A): notifications in the core process (`cera_core::running::notifications` is ready for them);
-  refresh's one at a time stays Linux's until then.
 - *9A:* Preferences' pages and their order, each setting's effect (`preferences.rs`, `follow`), the choices, the
   filter rules builder.
 - *10A:* which commands are on and the triage menu (`mail_window.rs`); search scope, opening a list or a selection,
@@ -1464,7 +1471,7 @@ Each brings its own messages through the wire with its Swift.
 |---|---|---|---|---|---|---|
 | 9A | **Settings and accounts** | Settings, one set of settings; Cera's own settings kept; Proton's settings read from and written to Proton; Sign an account out; Sign Out asks; Account labels; Open at Login offered once; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the pages from the core's catalog, `settings_rows`, as the maintainer settles decision 6), `mac/Shared/Settings/Accounts/` | none | yes | Sonnet |
 | 9B | **The menu bar item** (merged 2026-12-30: `remote::menu_bar` from the core's `Summary`, each row routed and its app opened, wire protocol 5's routes, Show in Menu Bar and the next event's title as settings) | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed, the app opened by the core) | none | yes | Sonnet |
-| 9C | **Notifications** | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed, an answer with the core not running) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
+| 9C | **Notifications** (merged 2026-12-30: every notice's words, buttons and route the core's, `notify::notice`, GNOME's too; posted by the core process, a contact's picture for mail, reminders handed to macOS 24 hours ahead and time-sensitive, the lock screen's words alone when previews are hidden; Archive, Mark as Read, Snooze and the answers done with no app open; notices kept after a quit; wire protocol 7 with `Route::Reply`; no request of its own) | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed, an answer with the core not running) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
 | 9D | **Go To on the Mac** (merged 2026-12-30: Go To served by the core over wire protocol 6, `remote/goto.rs`, one session per app and what one learns the others have at once; `goto::order`, `goto::learned`, `one_list` and `calendar::found` moved into the core, GNOME unchanged; the Swift card in `mac/Shared/GoTo/`; Help's Keyboard Shortcuts read from the menus; `forget-go-to`; the rows that need a selection or a window wait for 10A, 10B and 10D) | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned; Keyboard shortcuts list | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded), `mac/Shared/Shortcuts/` (Help ▸ Keyboard Shortcuts, read from the menus as Vox Nubis's) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
 
 Why together: each is in its own folder, and each later window needs all four.
