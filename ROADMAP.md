@@ -266,9 +266,12 @@ Each package is gated and merged alone; a beta after each wave.
 - **Wave 4**: merged (Viewer V5, files and the rest; the message viewer's review is done).
 - **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
   `docs/design/events-overhaul.md` with `docs/design/events-overhaul-review.md`, whose "Changes to the package plan"
-  rules. In order: *E1* and *E2* merged; *E3* the new-event card, with "on Meet" (Opus,
-  building) and *E5* the event tiles and an end past midnight (Sonnet, building) side by side, then E5's placeholder
-  drag and resize once E3 is in; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
+  rules. In order: *E1*, *E2* and *E5* merged; *E3* the new-event card, with "on Meet" (Opus,
+  building); then *E5b* (Sonnet): the unnamed placeholder dragged and resized (with `drag.rs`'s hold at the foot and
+  `place_drag_ghost`), a Week block continued past midnight in the next day's column made a drag target too (only an
+  event's first block is one now: `buttons` keeps one widget per event), and Preferences' Soft and Vivid samples
+  redrawn with the new tile (title semibold, time smaller), decided by the orchestrator 2026-12-30 so the samples
+  show what the grid shows; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
   and the scope at the top (Opus); *E6* invitees' busy times last, after Cera reads the plan's features (Opus).
   For E4a, decided by the orchestrator (2026-12-30): Repeat's Every Weekday follows the week start as Proton's does
   (Sunday to Thursday for a Sunday week; E1 built Monday to Friday); the read-first card's attendee line says
