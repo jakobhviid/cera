@@ -2225,7 +2225,7 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   reminders kept every five minutes, thirty seconds after a failure); one refresh at a time and its sixty seconds'
   wait, the tray's summary every minute, a picture that is not there forgotten after ten minutes, and "must sign in
   again" said once per account (`SaidOnce`). On GNOME the application runs them (`application.rs`); on the Mac the core
-  process (`remote::Background`), until 9B and 9C bring the menu bar's summary and the notifications there.
+  process (`remote::Background`), and the menu bar's summary by `remote::menu_bar` (9B); the notifications come with 9C.
 - **The tray's dot** is unread mail that notifies: unread in an account whose new mail notifies of nothing counts in
   the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),
@@ -2245,6 +2245,28 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   writes `~/.config/autostart/dev.hviid.Cera.desktop` running `flatpak run --command=cera dev.hviid.Cera --background`
   itself, and an answer without the autostart asked for puts the switch back with a word (seen on the lab VM,
   2026-12-28).
+- **The Mac's menu bar item is the tray's `Summary` kept by the core process** (9B; `cera_core::remote::menu_bar`,
+  `cera-bridge`'s `menu_bar`, `mac/Core/MenuBar/`). `Summary::compose` makes the summary from each open account's
+  `tray_reading` (GNOME's `tray.rs` calls it as well, so the sums, the sign-in rows and an account's label on a
+  message are one rule), and the service reads again on a minute's tick (`SUMMARY_EVERY`), half a second after an
+  account's places change (`watch_places`), when an account signs in or is signed out, on `refresh()`, and when the
+  preferences' file's time changes (looked at every two seconds, so any writer shows at once). A `View` is what it
+  says: the rows (`Summary::lines_on(Platform::Mac)`, the same as GNOME's but Settings… for Preferences…), each with
+  its key and its `Act` (open an app and carry a place to it, the same in the app last in front, an address, Quit
+  Cera), the icon's `Badge`, the status line as tooltip, and, with Show Next Event in Menu Bar on, `Summary::bar_words`
+  ("Design review, 14:00": the title cut at 24 characters, never the time). Swift draws the `View` as the bridge tells it
+  (`MenuBarListener`) and hands a chosen row's key back (`choose_menu_item`): the core sends the route to the app
+  (waiting for its hello when it is not running) and answers which app Swift opens, from the click, which is what lets
+  the core bring it forward; the app last in front is told by Swift (`set_app_in_front`) and decided here; Join's
+  address is opened only if it is http or https. Show in Menu Bar is `Preferences::show_in_top_bar` (the Mac's row
+  `ShowInMenuBar`, "Show Next Event in Menu Bar" `next_event_in_menu_bar`, both in the catalog, `settings_rows`); off,
+  the item is not inserted and the core runs on (a Command-drag out of the bar is the system's own and is not this setting). While the core is not
+  open (held, the Keychain's trouble) the item says what a first run's does: the three apps, Settings… and Quit Cera.
+  The menu has no About row (each app's app menu has it). Its check-only rows from 8A and 8C (Keep Running, Allow AI
+  Agents, Open at Login, a test notification) stay in one group at its end, marked as checks (`MenuBarChecks.swift`),
+  until Settings (9A) draws them. `the_menu_bar_item_with_two_accounts_asks_nothing` (`tests/core/guard.rs`) holds the
+  whole of it, over two accounts and several ticks, a refresh and a setting changed, to no request.
+  **Flatpak impact:** none (the Mac's).
 - **The tray reads the store and asks Proton nothing** (`cera_core::tray`; `OpenAccount::tray_reading`). Its menu's
   lines, its icon's state and its status line are the core's, made from a `Summary`, so the Mac's menu bar item has
   the same words; the summary is read from what the core already holds: the Inbox's unread count in the SDK's store
@@ -2789,9 +2811,13 @@ window-level pages and menus.
   messages in its place (`triage::act`, as GNOME's windows), its words `triage`'s. A command is never sent twice: `cera-client` answers one whose connection
   ended `Lost`, and the app reads its views again (rule 7).
 - **Routes** (`ToCore::Route`, `FromCore::Routed`): a link to an app's window, carried to every connection of that
-  app or kept, sixteen at most, until its hello. There are two, `present` (bring the window forward) and `quit` (Quit
-  Cera: the app quits before the core does, since an app whose core went away starts it again); the rest of
-  mac-process-model.md's list comes with the windows that take them.
+  app or kept, sixteen at most, until its hello. `present` (bring the window forward) and `quit` (Quit Cera: the app
+  quits before the core does, since an app whose core went away starts it again); and the places the menu bar item's
+  rows carry (protocol 5): `inbox`, `message` (an account and a message), `event` (where it is kept, when it starts,
+  all day or not), `tomorrow`, `invitations`, `new-message`, `new-event`, `new-contact`, `sign-in` (an account) and
+  `settings`. An app that receives a place comes forward and keeps it (`ClientModel.place`) for the window that draws
+  it, which comes with that window's package (10A to 10F, 9A); the rest of mac-process-model.md's list comes with the
+  windows that take them.
 - **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
   in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
   in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble

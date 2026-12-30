@@ -2654,6 +2654,15 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   Contacts); launching again raises the last window; the first close says once "Cera is still running" with Quit;
   Quit in the main menu, since otherwise there is none visible. Show in Top Bar in Preferences, General, beside Run in
   Background (the table below puts both there; Appearance holds Style and the app icon).
+  - **On the Mac** (built as package 9B, 2026-12-30): the same rows from the same `Summary`, in the core process's
+    `MenuBarExtra` (a menu), with "Settings…" for "Preferences…"; the icon is the template image of each state (the
+    plain letter, the dot, a key for sign-in, faded for offline), drawn in the menu bar's own colour; each row opens
+    the app it belongs to at its place (Inbox and a message in Cera Mail, an event, Tomorrow and Invitations in Cera
+    Calendar, New Message, New Event and New Contact in the app that makes it), Settings… and an account's sign-in in
+    the app last in front else Cera Mail; Join Meeting opens the link in the browser. **Show in Menu Bar** (on by
+    default) and **Show Next Event in Menu Bar** (off) are settings in General: the second shows the next event's title
+    beside the icon ("Design review, 14:00", the title cut at 24 characters, never the time; "…, until 15:00" once
+    begun; tomorrow's when today holds no more). No About row: each app's app menu has it.
   - **Built on GNOME:** the StatusNotifierItem and its menu (`cera_linux::tray`, `cera_core::tray`), Run in Background
     (on by default: the application holds itself, so closing the last window leaves Cera running; off, closing it
     quits) and Show in Top Bar (on by default; off, the item says it is passive and the desktop hides it), both in

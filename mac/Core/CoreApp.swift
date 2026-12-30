@@ -12,6 +12,8 @@
 //   -keepRunning on|off            Keep Running in the Background switched (the core's setting; Settings, 9A)
 //   -allowAIAgents on|off          Allow AI Agents switched (the core's setting: the MCP server on mcp.sock; Settings, 9A)
 //   -agentsSeeEveryAccount on|off  an agent sees every account, or none (a stand-in for 9A's switch per account)
+//   -showInMenuBar on|off          Show in Menu Bar switched (the core's setting; Settings, 9A, draws its row)
+//   -showNextEvent on|off          Show Next Event in Menu Bar switched (the same)
 //   -probeLongPaths YES            sockets bound at the lengths a 31-character account name and longer give
 import AppKit
 import CeraCoreBridge
@@ -24,11 +26,7 @@ struct CoreApp: App {
     @NSApplicationDelegateAdaptor(CoreDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra {
-            CoreMenu()
-        } label: {
-            Image("MenuBarIcon")
-        }
+        MenuBarItem()
     }
 }
 
@@ -40,38 +38,14 @@ final class CoreMenuState {
     var openAtLogin = CoreDelegate.loginStatus
     var keepRunning = true
     var aiAgents = false
-}
-
-struct CoreMenu: View {
-    var body: some View {
-        let tree = Tree.current
-        let state = CoreMenuState.shared
-        ForEach(Kind.apps, id: \.self) { kind in
-            Button(tree.name(of: kind)) { CoreDelegate.shared?.open(kind, why: "the menu bar item") }
-        }
-        Divider()
-        Button("Post a Test Notification") { CoreDelegate.shared?.postTestNotification() }
-        Button("Open at Login: \(state.openAtLogin)") { CoreDelegate.shared?.toggleOpenAtLogin() }
-        Button("Keep Running in the Background: \(state.keepRunning ? "on" : "off")") {
-            CoreDelegate.shared?.toggleKeepRunning()
-        }
-        Button("Allow AI Agents: \(state.aiAgents ? "on" : "off")") { CoreDelegate.shared?.toggleAIAgents() }
-        Button("AI Agents See Every Account") { CoreDelegate.shared?.setAgentsSeeEveryAccount(true) }
-        Button("AI Agents See No Account") { CoreDelegate.shared?.setAgentsSeeEveryAccount(false) }
-        Divider()
-        Button("About Cera") {
-            NSApp.activate()
-            NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: unofficialNotice)])
-        }
-        Button("Quit Cera") { CoreDelegate.shared?.quitCera() }
-    }
+    var nextEvent = false
 }
 
 @MainActor
 final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static private(set) var shared: CoreDelegate?
     let tree = Tree.current
-    private var core: CoreProcess?
+    private(set) var core: CoreProcess?
     private var ended = false
     /// macOS asked to terminate, and waits for the core's end (`.terminateLater`).
     private var terminating = false
@@ -110,6 +84,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         if let wanted = UserDefaults.standard.string(forKey: "agentsSeeEveryAccount") {
             setAgentsSeeEveryAccount(wanted == "on")
         }
+        startMenuBar()
         showInMenu()
         tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public); Keep Running in the Background: \(self.keepRunning ? "on" : "off", privacy: .public); Allow AI Agents: \(self.aiAgents ? "on" : "off", privacy: .public)")
         if UserDefaults.standard.bool(forKey: "postTestNotification") { postTestNotification() }
@@ -150,6 +125,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         do {
             let core = try CoreProcess(folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform)
             self.core = core
+            listenForMenuBar(core)
             tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")
             core.start()
             return true
@@ -213,7 +189,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
 
     /// The person has just clicked something of the core's (the menu bar item, a notification), which is what lets
     /// it bring an app forward (section 4).
-    func open(_ kind: Kind, why: String) {
+    func open(_ kind: Kind, why: String, presenting: Bool = true) {
         let identifier = tree.identifier(of: kind)
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: identifier)
         let configuration = NSWorkspace.OpenConfiguration()
@@ -223,7 +199,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, error in
             if let error { tree.log.error("\(identifier, privacy: .public) did not open: \(error.localizedDescription, privacy: .public)") }
         }
-        if let app = AppKind(kind) { core?.present(app: app) }
+        // Presented unless the core has carried a place to it already (the menu bar item's rows).
+        if presenting, let app = AppKind(kind) { core?.present(app: app) }
         tree.log.notice("opening \(identifier, privacy: .public) for \(why, privacy: .public)")
     }
 
@@ -323,6 +300,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         CoreMenuState.shared.openAtLogin = CoreDelegate.loginStatus
         CoreMenuState.shared.keepRunning = keepRunning
         CoreMenuState.shared.aiAgents = aiAgents
+        CoreMenuState.shared.nextEvent = showNextEventInMenuBar
     }
 
     // MARK: Keep Running in the Background (section 5; its switch is Settings, General's, 9A)

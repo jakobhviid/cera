@@ -28,6 +28,9 @@ final class ClientModel {
     private(set) var notes: [String] = []
     /// The account the window shows (Show Account after An account already in Cera).
     var selected: String?
+    /// The place the core last carried here, for the window that draws it to show (a message, an event, a new item,
+    /// Settings): none once shown.
+    var place: Route?
     let signIn = SignInModel()
 
     private(set) var client: AppClient?
@@ -73,9 +76,15 @@ final class ClientModel {
 
     func routed(_ route: Route) {
         note("routed here: \(route)")
+        tree.log.notice("routed here: \(String(describing: route).prefix(while: { $0 != "(" }), privacy: .public)")
         switch route {
         case .present: present()
         case .quit: NSApp.terminate(nil)
+        default:
+            // A place in a window (the menu bar item's rows, a notification's click): this app comes forward, and the
+            // window that draws the place (10A to 10F) takes it from `place`.
+            place = route
+            present()
         }
     }
 

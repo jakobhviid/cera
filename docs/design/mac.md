@@ -502,7 +502,7 @@ The menu, top to bottom:
 - **Inbox: 12 Unread**, which opens Mail at the merged inbox.
 - New Message, New Event.
 - "Jane Doe Must Sign In Again…", one per account, only when needed.
-- Mail, Calendar, Contacts; Settings…; Quit Cera.
+- Mail, Calendar, Contacts; Settings…; Quit Cera (alone, last). No About row: each app's app menu has it.
 
 A popover with a month and an agenda, as Fantastical's, was the alternative; the flat menu is settled (DESIGN.md, "The
 tray and the menu bar item"). Showing the next meeting's title as text in the menu bar is an option, off by default.
