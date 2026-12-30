@@ -1388,6 +1388,16 @@ package moves these into the core first, with tests and no behaviour change, bef
   release text gets its Mac part, and `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac
   part the default again).
 - *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
+- *9A* (from 9D): Settings' rows and Settings… join Go To once `SERVED` holds "preferences" (Go To's `settings` act
+  opening Settings at the row's id; it calls `showSettingsWindow:` until then); Forget What Go To Has Learned on
+  Privacy, asking first, then sending `forget-go-to`.
+- *10A* (from 9D): Go To's commands on the selection, message mode (⇧⌘K), and Move to… and Label As… on Go To's card
+  (`cera_core::commands`, `pickers`; the levels and `pickers.json` are ready); New Message, Search Mail… and a
+  message's actions joining Go To through `mac_menus::go_to_serves`; Mail's window showing the place from
+  `ClientModel.place` for `show-place`.
+- *10B* (from 9D): Show Mail, New Message, Show Contact, Edit Contact and Add to Contacts in a person's Go To level.
+- *10D* (from 9D): an event's Open, answers, Duplicate, Email Attendees and New Event With… in Go To, the calendars'
+  show and hide rows, and the grid's selection for Go To.
 - *9A* (from 9B): draw Show in Menu Bar and Show Next Event in Menu Bar (`SettingId::ShowInMenuBar`,
   `ShowNextEventInMenuBar`); drop `mac/Core/MenuBar/MenuBarChecks.swift` and the `CoreMenuState` check rows once
   Settings has them.
@@ -1412,8 +1422,6 @@ package moves these into the core first, with tests and no behaviour change, bef
   refresh's one at a time stays Linux's until then.
 - *9A:* Preferences' pages and their order, each setting's effect (`preferences.rs`, `follow`), the choices, the
   filter rules builder.
-- *9D:* Go To's order (`goto::Open::rows`), the learned files and their rule, Go To's assembly in each window, the
-  calendar event cache (28 days back, 84 ahead, 60 s).
 - *10A:* which commands are on and the triage menu (`mail_window.rs`); search scope, opening a list or a selection,
   reply rules, New Message's account, the signed-out words; row dates, page size, loading and empty notes, the
   selection kept as rows move; the sidebar's entries, keys, menus and counts; Mark All as Read and Empty; the pickers'
@@ -1457,7 +1465,7 @@ Each brings its own messages through the wire with its Swift.
 | 9A | **Settings and accounts** | Settings, one set of settings; Cera's own settings kept; Proton's settings read from and written to Proton; Sign an account out; Sign Out asks; Account labels; Open at Login offered once; Undo of the last action; the request guard's word | `mac/Shared/Settings/` (the pages from the core's catalog, `settings_rows`, as the maintainer settles decision 6), `mac/Shared/Settings/Accounts/` | none | yes | Sonnet |
 | 9B | **The menu bar item** (merged 2026-12-30: `remote::menu_bar` from the core's `Summary`, each row routed and its app opened, wire protocol 5's routes, Show in Menu Bar and the next event's title as settings) | Tray or menu bar item, running with no window; the menu's rows; the icon's states; Show in Menu Bar; Next event's title in the bar | `mac/Core/MenuBar/` (from the core's `Summary`, each row routed, the app opened by the core) | none | yes | Sonnet |
 | 9C | **Notifications** | Notifications posted, withdrawn, opening the right place; Notification content hidden on the lock screen; the reminders scheduled ahead | `mac/Core/Notifications/` (categories and actions, the communication notification, time-sensitive reminders, clicks routed, an answer with the core not running) | none | yes (a lab message sent between the two accounts, a lab event's reminder) | Opus |
-| 9D | **Go To on the Mac** | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned; Keyboard shortcuts list | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded), `mac/Shared/Shortcuts/` (Help ▸ Keyboard Shortcuts, read from the menus as Vox Nubis's) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
+| 9D | **Go To on the Mac** (merged 2026-12-30: Go To served by the core over wire protocol 6, `remote/goto.rs`, one session per app and what one learns the others have at once; `goto::order`, `goto::learned`, `one_list` and `calendar::found` moved into the core, GNOME unchanged; the Swift card in `mac/Shared/GoTo/`; Help's Keyboard Shortcuts read from the menus; `forget-go-to`; the rows that need a selection or a window wait for 10A, 10B and 10D) | Go To across Mail, Calendar and Contacts, one list; Go To's commands act on the selection; Go To's message mode; A person's, an event's and a message's actions; Move to… and Label As…; Forget What Go To Has Learned; Keyboard shortcuts list | `mac/Shared/GoTo/` (the card on ⌘K, levels, routed acts with the activation yielded), `mac/Shared/Shortcuts/` (Help ▸ Keyboard Shortcuts, read from the menus as Vox Nubis's) | none | yes | Opus, brief quotes DESIGN.md "What Go To is for, and its rules" and its test |
 
 Why together: each is in its own folder, and each later window needs all four.
 
