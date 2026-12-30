@@ -19,8 +19,9 @@ const LEAST: i32 = 360;
 /// a bin, the last added of those that match, so each hides what the wider ones hide too. No `groups`: no gaps to
 /// close.
 ///
-/// `last` (more buttons, also reachable another way) goes too in a pane narrower than the bar is with the optional
-/// buttons gone and the gaps closed, measured as the whole bar is: so the bar fits the least pane (360) on any desktop.
+/// `last` (more buttons, also reachable another way) and the bar's title go too in a pane narrower than the bar is with
+/// the optional buttons gone and the gaps closed, measured as the whole bar is: so the bar fits the least pane (360) on
+/// any desktop. The title goes since a header bar keeps it centred, and so asks twice its heavier side besides it.
 pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, groups: &[gtk::Box], close_below: f64, last: Option<&gtk::Box>) -> adw::BreakpointBin {
     let bin = fit_by(header, optional, child, LEAST, 0, false, groups, close_below as i32);
     if let Some(last) = last {
@@ -30,6 +31,9 @@ pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::W
             least.add_setter(group, "margin-start", Some(&0i32.to_value()));
         }
         least.add_setter(last, "visible", Some(&false.to_value()));
+        // A centred title makes the bar ask twice its heavier side and the title (407 pixels for the reading pane's,
+        // Reply, Archive and Trash being the heavier): the title, a few letters by then, goes too.
+        least.add_setter(header, "show-title", Some(&false.to_value()));
         bin.add_breakpoint(least.clone());
         // Measured as the whole bar is, when it shows with every button: the optional buttons and the gaps taken away
         // for the moment of the measure and put back, so nothing is drawn without them.
@@ -243,14 +247,14 @@ mod tests {
                 window.present();
                 spin(Duration::from_millis(300));
                 let (least, _, _, _) = header.measure(gtk::Orientation::Horizontal, -1);
-                let seen = (optional.is_visible(), steps.is_visible(), least, window.width());
+                let seen = (optional.is_visible(), steps.is_visible() || header.shows_title(), least, window.width());
                 window.close();
                 seen
             };
             let (optional, steps, _, _) = bar(1000);
-            assert!(optional && steps, "room: every button shows");
+            assert!(optional && steps, "room: every button and the title show");
             let (optional, steps, least, width) = bar(LEAST);
-            assert!(!optional && !steps, "the least pane: the optional buttons and the steps are gone");
+            assert!(!optional && !steps, "the least pane: the optional buttons, the steps and the title are gone");
             assert!(least <= width, "the bar fits the least pane: {least} in {width}");
         });
     }

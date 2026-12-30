@@ -1061,7 +1061,9 @@ address.
   wider gap between the groups, no linked boxes. The gap stays when Move to, Label As and Snooze leave the bar, so Reply
   and the pair after it are still two groups. In a pane narrower than 440 pixels (a folded window) the gaps close, the bar
   having no room for them; narrower than the bar is then (measured in the window, about 420 on GNOME), Next and
-  Previous Message leave it too, so the bar fits the narrowest window, 360 (`header_fit.rs`; 2026-12-30).
+  Previous Message and the title leave it too (a header bar keeps its title centred, and so asks twice its heavier side
+  besides it; the title is a few letters by then), so the bar fits the narrowest window, 360 (`header_fit.rs`;
+  2026-12-30).
 - **On the Mac:** the toolbar's three groups in the header bar's own order (Reply, Reply All, Forward; Archive,
   Trash; Move To, Label As, Snooze), so the main actions come alike on both for a person who uses both (the
   maintainer, 2026-12-29; `docs/design/mac-process-model.md`, decision 7, until confirmed), customizable, with Move to

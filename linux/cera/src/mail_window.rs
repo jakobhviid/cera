@@ -2832,7 +2832,7 @@ impl MailWindow {
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
         // In a pane too narrow for the groups' gaps they close, the buttons keeping their order; narrower still, the
-        // steps go.
+        // steps and the title go.
         let fitted = crate::header_fit::fit(&reading_header, &optional, &reading_toolbar, &[triage.clone(), optional.clone()], GROUP_GAP_LEAST_PANE, Some(&steps));
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&fitted).build();
         self.reading.replace(Some(Reading {
