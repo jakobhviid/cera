@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::contacts::page::{Line, LineKind};
-use cera_core::contacts::{AddressEncryption, ContactCard, ContactEncryption, ContactGroupRow, EncryptionChange, Entry, Scheme};
+use cera_core::contacts::{AddressEncryption, ContactCard, ContactEncryption, EncryptionChange, Entry, Scheme};
 use gtk::gdk;
 
 /// What a row's buttons do with the address or number they hold.
@@ -39,18 +39,7 @@ pub type SetGroup = Rc<dyn Fn(&str, bool)>;
 /// An address's encryption changed: the address, and the change.
 pub type ChangeEncryption = Rc<dyn Fn(&str, EncryptionChange)>;
 
-/// What the card shows beside its own fields, all from the store: the groups of the contact's account and which of
-/// them the contact is in, and the contact's encryption.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Extras {
-    /// The plan allows joining and leaving groups (Proton's web app: a paid Mail plan).
-    pub paid: bool,
-    pub all: Vec<ContactGroupRow>,
-    /// The IDs of the groups any of the contact's addresses is in.
-    pub joined: Vec<String>,
-    /// Each address's keys and preferences, and whether the card is signed; none while the store lacks the whole card.
-    pub encryption: Option<ContactEncryption>,
-}
+pub use cera_core::contacts::page::Extras;
 
 /// The card's page: an empty state, or one card.
 pub struct Card {

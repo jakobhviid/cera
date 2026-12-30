@@ -17,6 +17,7 @@ pub mod agents;
 mod background;
 mod commands;
 mod connection;
+mod contacts;
 mod goto;
 pub mod lock;
 mod looks;

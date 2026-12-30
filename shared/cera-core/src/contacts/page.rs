@@ -3,7 +3,8 @@
 //! (`ContactCard`) and from the store alone; a window draws it and decides none of it (ROADMAP.md, "What GNOME's
 //! windows still decide": the card's sections).
 
-use super::{Birthday, ContactCard, ContactGroupRow, ContactPicture, Entry};
+use super::{Birthday, ContactCard, ContactEncryption, ContactGroupRow, ContactPicture, Entry};
+use crate::core::OpenAccount;
 
 /// What a line is, for what a window offers on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +147,37 @@ pub fn sections(entry: &Entry, card: Option<&ContactCard>) -> Vec<Section> {
 /// The Notes section's text: the notes joined by a blank line; none when there are none.
 pub fn notes(card: &ContactCard) -> Option<String> {
     (!card.notes.is_empty()).then(|| card.notes.join("\n\n"))
+}
+
+/// What the card shows beside its own fields, all from the store: the groups of the contact's account and which of them
+/// the contact is in, and the contact's encryption.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// The plan allows joining and leaving groups (Proton's web app: a paid Mail plan).
+    pub paid: bool,
+    pub all: Vec<ContactGroupRow>,
+    /// The IDs of the groups any of the contact's addresses is in.
+    pub joined: Vec<String>,
+    /// Each address's keys and preferences, and whether the card is signed; none while the store lacks the whole card.
+    pub encryption: Option<ContactEncryption>,
+}
+
+impl OpenAccount {
+    /// What the card of contact `id` shows beside its fields, read from the store: no request.
+    pub async fn card_extras(&self, id: u64) -> Extras {
+        let all = self.contact_groups().await.unwrap_or_default();
+        let paid = self.can_edit_contact_groups().await.unwrap_or(false);
+        let mut joined: Vec<String> = Vec::new();
+        for address in self.contact_addresses(id).await.unwrap_or_default() {
+            for group in address.groups {
+                if all.iter().any(|candidate| candidate.id == group) && !joined.contains(&group) {
+                    joined.push(group);
+                }
+            }
+        }
+        let encryption = self.contact_encryption(id).await.ok().flatten();
+        Extras { paid, all, joined, encryption }
+    }
 }
 
 /// What the card says of the contact's groups, from the store: the groups the contact is in, each of which can be left,

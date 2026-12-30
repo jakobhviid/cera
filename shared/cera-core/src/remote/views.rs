@@ -21,7 +21,7 @@ pub(super) const STANDING_LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// A view read once for every subscription to it: while one is open, its task keeps `current`.
 pub(super) struct Shared<D> {
-    current: watch::Receiver<D>,
+    pub(super) current: watch::Receiver<D>,
     task: tokio::task::AbortHandle,
 }
 
@@ -38,9 +38,10 @@ pub(super) struct Views {
     places: Mutex<Weak<Shared<Vec<AccountPlaces>>>>,
     settings: Mutex<Weak<Shared<Vec<SettingsRow>>>>,
     preferences: Mutex<Weak<Shared<Vec<SettingsRow>>>>,
+    pub(super) contacts: Mutex<Weak<Shared<Arc<super::contacts::Data>>>>,
 }
 
-fn shared<D: Send + Sync + 'static>(
+pub(super) fn shared<D: Send + Sync + 'static>(
     kept: &Mutex<Weak<Shared<D>>>,
     first: D,
     run: impl FnOnce(watch::Sender<D>) -> tokio::task::JoinHandle<()>,
@@ -468,6 +469,9 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             feed(view, current, |rows| (!rows.is_empty()).then(|| rows.clone()), Rows::Preferences, ViewChanges::Preferences, out).await;
             drop(open);
         }
+        cera_wire::views::View::ContactsSidebar => super::contacts::sidebar(inner, view, out).await,
+        cera_wire::views::View::Contacts { place, find, order, style } => super::contacts::list(inner, view, place, find, order, style, out).await,
+        cera_wire::views::View::Card { key } => super::contacts::card(inner, view, key, out).await,
         cera_wire::views::View::Places => {
             let open = inner.views.places(&inner.accounts);
             let current = open.current.clone();

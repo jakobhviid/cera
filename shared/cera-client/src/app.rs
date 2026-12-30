@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use cera_wire::hello::{App, Refusal};
 use cera_wire::messages::{Change, Command, Drawn, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Value, Window};
 use cera_wire::tree::Placement;
-use cera_wire::views::{AccountRow, Choice, Control, MenuItem, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, Slot, Standing, View};
+use cera_wire::views::{AccountRow, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ConnectError, Event, Lost, SignInHeard, words};
@@ -100,6 +100,58 @@ pub struct PlaceRow {
     pub account: Option<String>,
     pub id: Option<u64>,
     pub colour: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SidebarRow {
+    pub key: String,
+    pub kind: String,
+    pub name: String,
+    pub count: Option<u64>,
+    pub account: Option<String>,
+    pub colour: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ContactRow {
+    pub key: String,
+    pub kind: String,
+    pub account: String,
+    pub id: u64,
+    pub heading: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub whose: Option<String>,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct CardRow {
+    pub key: String,
+    pub kind: String,
+    pub section: String,
+    pub label: String,
+    pub value: String,
+    pub detail: Option<String>,
+    pub acts: Vec<String>,
+    pub link: Option<String>,
+    pub group: Option<String>,
+    pub initials: Option<String>,
+    pub whose: Option<String>,
+    pub picture: Option<String>,
+    pub dimmed: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ListOrder {
+    FirstName,
+    Surname,
+}
+
+#[uniffi::remote(Enum)]
+pub enum NameStyle {
+    FirstLast,
+    LastFirst,
 }
 
 #[uniffi::remote(Record)]
@@ -283,7 +335,7 @@ impl From<AppKind> for App {
 }
 
 /// A view an app opens (`cera_wire::views::View`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ViewKind {
     Accounts,
     Places,
@@ -291,6 +343,12 @@ pub enum ViewKind {
     Menus,
     Settings,
     Preferences,
+    /// The Contacts window's sidebar.
+    ContactsSidebar,
+    /// The contacts of `place` (`all` or a group's key) that `find` finds.
+    Contacts { place: String, find: String, order: ListOrder, style: NameStyle },
+    /// One contact's card, by the key of its list row.
+    Card { key: String },
 }
 
 impl From<ViewKind> for View {
@@ -302,6 +360,9 @@ impl From<ViewKind> for View {
             ViewKind::Menus => Self::Menus,
             ViewKind::Settings => Self::Settings,
             ViewKind::Preferences => Self::Preferences,
+            ViewKind::ContactsSidebar => Self::ContactsSidebar,
+            ViewKind::Contacts { place, find, order, style } => Self::Contacts { place, find, order, style },
+            ViewKind::Card { key } => Self::Card { key },
         }
     }
 }
@@ -315,6 +376,9 @@ pub enum ViewRows {
     Menus { rows: Vec<MenuRow> },
     Settings { rows: Vec<SettingsRow> },
     Preferences { rows: Vec<SettingsRow> },
+    ContactsSidebar { rows: Vec<SidebarRow> },
+    Contacts { rows: Vec<ContactRow> },
+    Card { rows: Vec<CardRow> },
 }
 
 impl From<Rows> for ViewRows {
@@ -326,6 +390,9 @@ impl From<Rows> for ViewRows {
             Rows::Menus(rows) => Self::Menus { rows },
             Rows::Settings(rows) => Self::Settings { rows },
             Rows::Preferences(rows) => Self::Preferences { rows },
+            Rows::ContactsSidebar(rows) => Self::ContactsSidebar { rows },
+            Rows::Contacts(rows) => Self::Contacts { rows },
+            Rows::Card(rows) => Self::Card { rows },
         }
     }
 }
@@ -950,7 +1017,7 @@ impl Inner {
         let (what, listener) = {
             let state = locked(&this.state);
             let Some(watched) = state.views.get(&id) else { return };
-            (watched.what, Arc::clone(&watched.listener))
+            (watched.what.clone(), Arc::clone(&watched.listener))
         };
         let client = Arc::clone(client);
         let task = this.runtime.spawn(async move {

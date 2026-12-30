@@ -65,18 +65,7 @@ enum Fetch {
 /// The groups of the contact's account, which of them its addresses are in, whether the plan has groups, and the
 /// contact's encryption: all from the store.
 async fn extras_of(open: &OpenAccount, id: u64) -> card::Extras {
-    let all = open.contact_groups().await.unwrap_or_default();
-    let paid = open.can_edit_contact_groups().await.unwrap_or(false);
-    let mut joined: Vec<String> = Vec::new();
-    for address in open.contact_addresses(id).await.unwrap_or_default() {
-        for group in address.groups {
-            if all.iter().any(|candidate| candidate.id == group) && !joined.contains(&group) {
-                joined.push(group);
-            }
-        }
-    }
-    let encryption = open.contact_encryption(id).await.ok().flatten();
-    card::Extras { paid, all, joined, encryption }
+    open.card_extras(id).await
 }
 
 /// What a contact's row in the list holds: the contact, how the list calls it, and where it sits.
@@ -1530,16 +1519,9 @@ impl ContactsWindow {
         let empty = crate::states::page("system-users-symbolic", "", None);
         if count == 0 {
             let in_group = matches!(&*inner.filter.borrow(), Filter::Group { .. });
-            empty.set_title(match (query.trim().is_empty(), in_group) {
-                (false, _) => "No Results",
-                (true, true) => "No Contacts in This Group",
-                (true, false) => "No Contacts",
-            });
-            empty.set_description(Some(match (query.trim().is_empty(), in_group) {
-                (false, _) => "Try another name or address.",
-                (true, true) => "Add a contact to it from the contact's card.",
-                (true, false) => "Contacts made in Proton appear here.",
-            }));
+            let (title, description) = sidebar::empty_words(!query.trim().is_empty(), in_group);
+            empty.set_title(title);
+            empty.set_description(Some(description));
             if query.trim().is_empty() && !in_group {
                 crate::states::with_button(&empty, "New Contact…", "win.new-contact");
             }

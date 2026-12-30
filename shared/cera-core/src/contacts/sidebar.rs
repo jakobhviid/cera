@@ -70,6 +70,16 @@ pub fn lines(accounts: &[Account<'_>]) -> Vec<Line> {
     lines
 }
 
+/// What an empty list says: its title and the line under it (DESIGN.md, "States"), by whether something was typed to find
+/// and whether the list is a group's.
+pub fn empty_words(found_by_typing: bool, in_group: bool) -> (&'static str, &'static str) {
+    match (found_by_typing, in_group) {
+        (true, _) => ("No Results", "Try another name or address."),
+        (false, true) => ("No Contacts in This Group", "Add a contact to it from the contact's card."),
+        (false, false) => ("No Contacts", "Contacts made in Proton appear here."),
+    }
+}
+
 /// Whether the window has a sidebar at all: two accounts or more, or a group (GNOME Contacts' two panes; the Mac always
 /// has one).
 pub fn has_sidebar(accounts: &[Account<'_>]) -> bool {
@@ -110,6 +120,13 @@ mod tests {
         assert!(has_sidebar(&accounts));
         let none = [Account { user_id: "u1", label: "Work", paid: true, groups: &[] }];
         assert_eq!(lines(&none)[2], Line::Note("No groups"));
+    }
+
+    #[test]
+    fn an_empty_list_says_why() {
+        assert_eq!(empty_words(true, true).0, "No Results");
+        assert_eq!(empty_words(false, true).0, "No Contacts in This Group");
+        assert_eq!(empty_words(false, false), ("No Contacts", "Contacts made in Proton appear here."));
     }
 
     #[test]
