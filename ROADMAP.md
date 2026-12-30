@@ -200,13 +200,6 @@ maintainer says; each with where it is and how it shows):
   GNOME's dash and app grid the drawing is as large as GNOME's own (Calendar's page 48 by 51 and Contacts' card 44 by
   51 pixels in the dash, Files 44 by 56, Settings 60 by 61, the Tour's balloon 48 by 62), a little shorter than the
   tallest of them; not redrawn. The software page's icon is the cut, rounded copy (the website's repository, 2026-12-29).
-- **EWII shows no picture in 2.3.0 (build 202612292159)** (maintainer's report, 2026-12-29). Its site is not the
-  cause: ewii.dk answers Cera's own client (301 to www.ewii.dk/privat/, then 200) and declares its icons in the head
-  (`/Static/Favicon/favicon.ico` and apple-touch-icons). So one of: the sender's domain is not ewii.dk (a mailing
-  service's), the rules (known sender, DMARC) hold it back, the fill has not reached it, or an earlier failure is
-  kept as "none" for a week. To find on a lab account given mail from a domain like it, and fix: a "none" kept under
-  an earlier version's rules asked once more, as contact pictures now are; and a way to see why a sender has no
-  picture (`cera-dev` and the log, never the address).
 - **gavekort.dk shows no website icon.** Its site answers Cera's request with an empty 202 (a bot check that wants
   a browser), and DuckDuckGo has no icon for it (404), so the fill keeps "none" a week (seen 2026-12-29 with
   `cera-dev website-icon`). Of the domains in the maintainer's report it is the one left; the others are found. Cera's
@@ -257,11 +250,7 @@ Each package is gated and merged alone; a beta after each wave.
   - *Settings frame* (Opus): a calendar's own settings by kind, Preferences from any window, and the Style
     choice (Follow System, Light, Dark).
     `calendar/properties.rs`, `cera_core::calendar::own_settings`, `application.rs`, `preferences.rs`.
-- **Wave 2** (left of it; V2 and V3, Loose ends, Vivid colours, the icon, Launching, Preferences' order, Menus,
-  Pictures, second round, Calendar loose ends and Add to an existing contact are merged):
-  - *Pictures, third round* (Opus): EWII without a picture found and fixed, a "none" kept under an earlier
-    version's rules asked once more, and a way to see why a sender has no picture. `site_icons.rs`, `pictures.rs`,
-    `senders.rs`, `cera-dev`.
+- **Wave 2**: merged (the last, Pictures' third round, 2026-12-30).
 - **Wave 3**: merged (Drafts, and the viewer: Standard, Light, Dark, a message's own actions, V4).
 - **Wave 4**: merged (Viewer V5, files and the rest; the message viewer's review is done).
 - **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
@@ -315,6 +304,10 @@ it off once it is checked.
   the fill's twenty minutes; turning Preferences, Privacy and Security, Website Icons off brings the initials back.
   The search was run on the lab account for those domains (`cera-dev website-icon`, each found) and the rows are
   tested on the fake Proton and a fake web, but the lab gets no outside mail, so the list with them was not seen.
+- **EWII's picture** (Pictures' third round, 2026-12-30): a long-time sender is now known by its newest earlier mail,
+  every known domain's icon is searched, and a "none" kept under earlier rules is asked once more. If EWII still shows
+  initials, `CERA_LOG=info,cera_core::senders=debug,cera_core::site_icons=debug cera`, then
+  `grep 'org="ewii.dk"' ~/.cache/cera/logs/cera.log` names the step that decided it (`cera-dev why-picture` the same).
 - **Invitations from outside Proton** (1E): answered with a choice of calendar, and a reply from an outside attendee
   applied to the event.
 - **Content search on a large mailbox** (2E and the index by default): the fill's pace, Pause, a word in every message.
@@ -1530,6 +1523,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## Tests unsteady under load
 
+- **EAGAIN in the core tests** (`views::`, `public_key::`, 2026-12-30): the gate's toolbox reached podman's 2048
+  tasks (the SDK's runtimes start blocking threads for SQLite). The gate toolboxes now allow 8192 (`gate.sh`); seen
+  green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
