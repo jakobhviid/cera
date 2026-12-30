@@ -90,11 +90,11 @@ pub fn read(window: &CalendarWindow, text: &str) -> Option<Made> {
     Some(Made { reading, user_id, calendar })
 }
 
-/// Makes the event `made` reads, asking first where it invites people, with its Proton Meet link where the line asks
-/// for one. Where the person cancels that question, `again` shows the line they typed again.
-pub fn make(window: &CalendarWindow, made: &Made, again: impl FnOnce() + 'static) {
+/// Makes the event `made` reads, with its Proton Meet link where the line asks for one; one that invites people waits
+/// for Undo before anyone is told (`edit::make_event`).
+pub fn make(window: &CalendarWindow, made: &Made) {
     let meet = if made.reading.meet { edit::Meet::Add } else { edit::Meet::IfAsked };
-    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), again, meet, true);
+    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), meet);
 }
 
 /// What the line makes: its title, time, place, repeat, reminders and the people invited.
@@ -188,10 +188,9 @@ pub fn go_to_row(window: &CalendarWindow, text: &str) -> Option<Row> {
     Some(Row::new("new:event", RowKind::New, format!("New Event “{}”", made.reading.event_title())).detail(Some(words.join(" · "))))
 }
 
-/// Enter on Go To's New Event row: the text typed, read again, made; where the question of inviting people is
-/// cancelled, Go To opens again with the text.
+/// Enter on Go To's New Event row: the text typed, read again, made; one that invites people waits for Undo before
+/// anyone is told, as from the new event's card.
 pub fn make_from_go_to(window: &CalendarWindow, text: &str) {
     let Some(made) = read(window, text) else { return };
-    let (again, text) = (window.clone(), text.to_owned());
-    make(window, &made, move || again.go_to(&text));
+    make(window, &made);
 }

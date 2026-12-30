@@ -70,6 +70,23 @@ pub fn toast_in_front(text: &str) {
     }
 }
 
+/// [`toast_in_front`] for a toast with a button (an answer's Undo or Try Again).
+pub fn toast_in_front_with(toast: adw::Toast) {
+    let (mail, calendar, contacts) = (mail(), crate::calendar::open_window(), crate::contacts::open_window());
+    let active = [
+        mail.as_ref().is_some_and(|window| window.window().is_active()),
+        calendar.as_ref().is_some_and(|window| window.window().is_active()),
+        contacts.as_ref().is_some_and(|window| window.window().is_active()),
+    ];
+    let open = [mail.is_some(), calendar.is_some(), contacts.is_some()];
+    match front(active, open) {
+        Some(Opens::Mail) => mail.iter().for_each(|window| window.add_toast(&toast)),
+        Some(Opens::Calendar) => calendar.iter().for_each(|window| window.add_toast(toast.clone())),
+        Some(Opens::Contacts) => contacts.iter().for_each(|window| window.add_toast(&toast)),
+        None => {}
+    }
+}
+
 thread_local! {
     /// What was asked of a window that was not ready yet (the tray's items, the launcher's options): run when the window
     /// says it is ([`ready`]).
@@ -512,6 +529,8 @@ pub fn run() -> glib::ExitCode {
         crate::attachments::clear_staging();
         crate::notifications::withdraw_all(None);
         crate::mcp::shut_down();
+        // Changes waiting to tell people go before Cera does (DESIGN.md, "Telling people, with Undo").
+        crate::calendar::answers::send_held_before_quit();
     });
     app.connect_startup(|app| {
         quit_on_signals();

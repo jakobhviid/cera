@@ -12,7 +12,7 @@
 //! (`cera_core::windows::Layout`). In Day with nothing chosen it shows the event going on now, else the next today.
 //!
 //! What it shows asks Proton nothing: the event as the store has it (`popover::fill_from_store`). A change to an event
-//! that repeats or has invitees is held, said in the bar at its foot with Discard and Send Update…, and sent as one
+//! that repeats or has invitees is held, said in the bar at its foot with who is told, Discard and Send Now, and sent as one
 //! change when the pane leaves the event (another chosen, the pane hidden, the window closed).
 
 use std::cell::{Cell, RefCell};

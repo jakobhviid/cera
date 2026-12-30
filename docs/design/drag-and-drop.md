@@ -166,10 +166,12 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | Calendars within an account's section | Reorders them, a view kept on this computer (Calendar.app) | | Across accounts | Move Up, Move Down |
 | Copy and paste | Copy ⌘C, Ctrl+C on an event, Paste at the focused slot (Calendar.app's) *new* | | | Duplicate ⌘D, Ctrl+D |
 
-- **Repeating events:** after the drop, Proton's choice: "Only This Event", "All Future Events", "All Events"
-  (where Proton allows each); Cancel puts the event back. A copy of an occurrence is a single event.
-- **Invitees:** then "Send Update to 3 Invitees?" with Send and Cancel. Both questions come in one alert when both
-  apply. Undo moves it back and asks before mailing again.
+- **Repeating events:** after the drop, for a series with no one invited, Proton's choice in a popover at the
+  dropped ghost: "Only This Event", "All Future Events", "All Events" (where Proton allows each); Escape puts the
+  event back. A series with people moves whole. A copy of an occurrence is a single event.
+- **Invitees:** nothing asks: the move shows at once and its update waits the account's Undo Send delay, the toast
+  naming who is told, "Anna Berg is told in 10 s", with Undo, which sends nothing (DESIGN.md, "Telling people, with
+  Undo"). Ctrl+Z after the wait moves it back and tells them again, waiting the same way.
 - **An invitation from someone else** does not drag: the pointer shows no grab and the tooltip says "Only the
   organiser can change the time". Subscribed, holiday and see-only shared calendars likewise.
 - **Escape** during a drag cancels it, on both. The time being set shows beside the event as it moves ("14:15 to

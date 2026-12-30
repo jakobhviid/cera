@@ -878,6 +878,11 @@ fn forget_landing() {
     LANDING.with(|landing| landing.replace(None));
 }
 
+/// The ghost of a change dropped or nudged, while it shows: where the series' question is asked.
+pub fn ghost() -> Option<gtk::Label> {
+    GHOST.with(|ghost| ghost.borrow().clone())
+}
+
 /// Takes the ghost away.
 pub fn clear_ghost(window: &CalendarWindow) {
     TAILS.with(|tails| {

@@ -1,6 +1,7 @@
 //! A window's changes to events, each with what puts it back (DESIGN.md, "Making and changing events": each change
-//! goes through the core at once and is undone with Ctrl+Z and the toast's Undo), and the question a change asks
-//! first: which occurrences of a repeating event, and whether to mail those invited ("both questions in one alert").
+//! goes through the core at once and is undone with Ctrl+Z and the toast's Undo), and the one question a change may
+//! ask first: which occurrences of a repeating event ([`series_question`]). Who a change tells is said before it, never
+//! asked: the change waits for Undo instead (`telling`).
 //!
 //! The window names an event as a view shows it ([`Target`]), reads what it says ([`OpenAccount::read_target`]),
 //! and gives back the fields as the person changed them; the core makes the change and answers with the [`Undo`]
@@ -42,8 +43,8 @@ pub enum Undo {
 }
 
 impl Undo {
-    /// How many it mails: undoing a change to an event with invitees sends them the change again, which the window
-    /// asks about first.
+    /// How many it mails: undoing a change to an event with invitees sends them the change again, which waits for Undo
+    /// as the change did (`telling`).
     pub fn invitees(&self) -> usize {
         match self {
             Undo::Rewrite { fields, .. } | Undo::Remake { fields, .. } => fields.attendees.len(),
@@ -63,17 +64,24 @@ pub struct Done {
 }
 
 impl OpenAccount {
-    /// What the event a view shows says, for a window to change: an occurrence's own times for one that repeats.
+    /// What the event a view shows says, for a window to show or copy: an occurrence's own times for one that repeats,
+    /// with a change of it still waiting to tell its people laid over it (`telling`), as the views show it. Reading
+    /// sends nothing: a card or pane open on the event reads it again as the change waits, and must leave its Undo be.
     pub async fn read_target(&self, target: &Target) -> Result<EventFields, MailError> {
-        match target.moment {
+        let mut fields = match target.moment {
             Some(moment) => self.occurrence(&target.calendar_id, &target.event_id, moment).await,
             None => self.event(&target.calendar_id, &target.event_id).await,
-        }
+        }?;
+        self.holds().fields_over(&target.calendar_id, &target.event_id, &mut fields);
+        Ok(fields)
     }
 
-    /// What a change to the event `target` names asks first ([`question`]): whether it repeats and the occurrence is
-    /// its first, and how many are invited. `new_rule` says the change gives it another rule. Read from the store.
+    /// What a change to the event `target` names asks first ([`series_question`]): whether it repeats and the occurrence is
+    /// its first, and how many are invited. `new_rule` says the change gives it another rule. Read from the store, once
+    /// a change of the event still waiting to tell its people has gone (`telling`), so the new change is made on what
+    /// Proton has.
     pub async fn asking(&self, target: &Target, doing: Doing, new_rule: bool) -> Result<(Asking, EventFields), MailError> {
+        self.settle_held(&target.calendar_id, &target.event_id).await;
         let fields = self.read_target(target).await?;
         let first = match target.moment {
             Some(moment) => self.occurrence_named(&target.calendar_id, &target.event_id, moment).await?.3,
@@ -195,7 +203,7 @@ impl OpenAccount {
 /// A series' own times `series`, moved as far as one of its occurrences was moved from `was` to `now`, as the web
 /// calendar's `updateAllRecurrence` moves them: its first day by as many days, at the occurrence's new time of day,
 /// as long as the occurrence now is.
-fn shifted(series: &When, was: &When, now: &When) -> Result<When, jiff::Error> {
+pub(super) fn shifted(series: &When, was: &When, now: &When) -> Result<When, jiff::Error> {
     let day_of = |when: &When| match when {
         When::AllDay { first, .. } => *first,
         When::Timed { start, .. } => start.date(),
@@ -317,139 +325,49 @@ pub fn said_told(said: &str, told: Option<&str>) -> String {
     }
 }
 
-/// The question a change asks before it is made (DESIGN.md, "Repeating events", "Invitees told first"), both in one
-/// alert, the occurrences offered as the web calendar offers them (WebClients, `getRecurringSaveType.ts`,
-/// `getRecurringDeleteType.ts`: "All Future Events" not from the first, a new rule not for one occurrence): its heading, its words, and the answers besides Cancel, each with the occurrences it changes. None where
-/// nothing needs asking (a one-off event with no invitees, which Undo puts back).
+/// Which occurrences of a repeating event a change is for, asked in a small popover on the event (DESIGN.md,
+/// "Repeating events"; the flow's review A, step 5): its heading ("Move “Standup”"), and the choices the web calendar
+/// offers (WebClients, `getRecurringSaveType.ts`, `getRecurringDeleteType.ts`: All Future Events not from the first, a
+/// new rule not for one occurrence), the narrowest first, which Return takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Question {
+pub struct SeriesQuestion {
     pub heading: String,
-    pub body: String,
-    pub answers: Vec<(Occurrences, String)>,
+    pub choices: Vec<(Occurrences, &'static str)>,
 }
 
-fn invitees_words(count: usize) -> String {
-    if count == 1 { "1 Invitee".to_owned() } else { format!("{count} Invitees") }
+/// What a change to the event `asking` describes is for: all of it for an event that does not repeat, and for a series
+/// with people (Proton changes and deletes such a series whole, mailing them, so there is nothing to choose); else
+/// none, the person choosing ([`series_question`]).
+pub fn occurrences_for(asking: Asking) -> Option<Occurrences> {
+    let given_people = asking.mailing.is_some_and(|mailing| mailing.invited > 0);
+    (!asking.repeats || asking.invitees > 0 || given_people).then_some(Occurrences::All)
 }
 
-/// What `mailing` sends, as an alert's heading says it ("Send Update to 3 Invitees"); none when it mails no one.
-fn mail_heading(mailing: Mailing) -> Option<String> {
-    let Mailing { invited, updated, cancelled } = mailing;
-    match (invited, updated, cancelled) {
-        (0, 0, 0) => None,
-        (0, count, 0) => Some(format!("Send Update to {}", invitees_words(count))),
-        (count, 0, 0) => Some(format!("Send Invitation to {}", invitees_words(count))),
-        (0, 0, count) => Some(format!("Send Cancellation to {}", invitees_words(count))),
-        _ => Some(format!("Send Mail to {}", invitees_words(mailing.total()))),
+/// The series' question for `asking` an event titled `title`, `verb` saying the change ("Move", "Change", "Delete"):
+/// none where [`occurrences_for`] knows the answer.
+pub fn series_question(asking: Asking, title: &str, verb: &str) -> Option<SeriesQuestion> {
+    if occurrences_for(asking).is_some() {
+        return None;
     }
+    let mut choices = Vec::new();
+    if !asking.new_rule || asking.doing == Doing::Delete {
+        choices.push((Occurrences::This, "Only This Event"));
+    }
+    if !asking.first {
+        choices.push((Occurrences::ThisAndFollowing, "All Future Events"));
+    }
+    choices.push((Occurrences::All, "All Events"));
+    let named = if title.trim().is_empty() { "the event".to_owned() } else { format!("“{}”", title.trim()) };
+    Some(SeriesQuestion { heading: format!("{verb} {named}"), choices })
 }
 
-/// What `mailing` sends, as an alert's words say it: "1 is sent the invitation, 3 the update and 1 a cancellation".
-fn mail_words(mailing: Mailing) -> String {
-    let Mailing { invited, updated, cancelled } = mailing;
-    let mut parts = Vec::new();
-    if invited > 0 {
-        parts.push(format!("{invited} newly invited {} sent the invitation", if invited == 1 { "is" } else { "are" }));
-    }
-    if updated > 0 {
-        parts.push(format!("{updated} still invited {} sent the update", if updated == 1 { "is" } else { "are" }));
-    }
-    if cancelled > 0 {
-        parts.push(format!("{cancelled} taken off {} sent a cancellation", if cancelled == 1 { "is" } else { "are" }));
-    }
-    match parts.as_slice() {
+/// A list of names in words: "Jane Doe", "Jane Doe and John Smith", "Jane Doe, John Smith and Bo".
+fn names_listed(names: &[String]) -> String {
+    match names {
         [] => String::new(),
-        [one] => format!("{one}, by mail."),
-        [first, rest @ ..] => format!("{first}, {}, by mail.", rest.join(", and ")),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// The question for `asking` an event titled `title`. A repeating event with invitees changes as a whole, as Proton
-/// changes such a series (the core refuses one occurrence of it), so its one answer says so and what it mails. A
-/// change that mails no one (only its reminders, say) asks nothing of a one-off event: Undo puts it back.
-pub fn question(asking: Asking, title: &str) -> Option<Question> {
-    let named = if title.trim().is_empty() { "The event".to_owned() } else { format!("“{}”", title.trim()) };
-    let Asking { doing, repeats, first, new_rule, invitees, mailing } = asking;
-    let mails = match (doing, mailing) {
-        (Doing::Change, Some(mailing)) => mailing,
-        _ => Mailing { updated: invitees, ..Mailing::default() },
-    };
-    // An event that has invitees, or is given some, is changed by Proton as a whole when it repeats.
-    let with_people = invitees > 0 || mails.invited > 0;
-    match (repeats, with_people, doing) {
-        (false, _, Doing::Change) => mail_heading(mails).map(|heading| Question {
-            heading: format!("{heading}?"),
-            body: format!("Saving {named} mails those it concerns: {}", mail_words(mails)),
-            answers: vec![(Occurrences::All, "Send".to_owned())],
-        }),
-        (false, false, Doing::Delete) => None,
-        (false, true, Doing::Delete) => Some(Question {
-            heading: format!("Delete and Notify {}?", invitees_words(invitees)),
-            body: format!("{named} is cancelled for those invited, and each is told by mail."),
-            answers: vec![(Occurrences::All, "Delete and Notify".to_owned())],
-        }),
-        (true, false, doing) => {
-            let mut answers = Vec::new();
-            if !new_rule || doing == Doing::Delete {
-                answers.push((Occurrences::This, "Only This Event".to_owned()));
-            }
-            if !first {
-                answers.push((Occurrences::ThisAndFollowing, "All Future Events".to_owned()));
-            }
-            answers.push((Occurrences::All, "All Events".to_owned()));
-            let (heading, verb) = match doing {
-                Doing::Change => ("Change a Repeating Event?", "change"),
-                Doing::Delete => ("Delete a Repeating Event?", "delete"),
-            };
-            Some(Question { heading: heading.to_owned(), body: format!("{named} repeats. Which of its events do you want to {verb}?"), answers })
-        }
-        (true, true, Doing::Change) => Some(match mail_heading(mails) {
-            Some(heading) => Question {
-                heading: format!("Change All Events and {heading}?"),
-                body: format!("{named} repeats and has invitees, so Proton changes all its events together: {}", mail_words(mails)),
-                answers: vec![(Occurrences::All, "Change All and Send".to_owned())],
-            },
-            None => Question {
-                heading: "Change All Events?".to_owned(),
-                body: format!("{named} repeats and has invitees, so Proton changes all its events together. Nothing the invitation says changed, so no one is mailed."),
-                answers: vec![(Occurrences::All, "Change All".to_owned())],
-            },
-        }),
-        (true, true, Doing::Delete) => Some(Question {
-            heading: format!("Delete All Events and Notify {}?", invitees_words(invitees)),
-            body: format!("{named} repeats and has invitees, so Proton deletes all its events together, and each invitee is told by mail."),
-            answers: vec![(Occurrences::All, "Delete All and Notify".to_owned())],
-        }),
-    }
-}
-
-/// The question Remove from Calendar… asks for an invitation titled `title`, as the web calendar's delete alert words
-/// it for an attendee: the organiser is told that the person declines where they had said yes or maybe (and it was not
-/// cancelled), and no one is told otherwise. One answer, Remove, besides Cancel; never a choice of occurrences.
-pub fn removal_question(answer: Option<crate::invitations::Answer>, cancelled: bool, title: &str) -> Question {
-    use crate::invitations::Answer;
-    let named = if title.trim().is_empty() { "The event".to_owned() } else { format!("“{}”", title.trim()) };
-    let tells = !cancelled && matches!(answer, Some(Answer::Yes | Answer::Maybe));
-    Question {
-        heading: "Remove from Calendar?".to_owned(),
-        body: if tells {
-            format!("{named} is taken off your calendar, and its organiser is told by mail that you decline.")
-        } else {
-            format!("{named} is taken off your calendar. No one is told.")
-        },
-        answers: vec![(Occurrences::All, "Remove".to_owned())],
-    }
-}
-
-/// Who a change invites and when the event is, so the invitation's question can say them (DESIGN.md, "Invitees told
-/// first"): "Send Invitation to Jane Doe?" over "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by
-/// mail."
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Told {
-    /// Those newly invited, as the person knows them (their name, else their address).
-    pub who: Vec<String>,
-    /// When the event is: "Wednesday 30 December at 10:00".
-    pub when: String,
 }
 
 /// Those `after` invites that `before` did not, by `name_of` their address, as the invitation names them.
@@ -465,53 +383,6 @@ pub fn newly_invited(before: &EventFields, after: &EventFields, name_of: impl Fn
         .collect()
 }
 
-/// A list of names in words: "Jane Doe", "Jane Doe and John Smith", "Jane Doe, John Smith and Bo".
-fn names_listed(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// [`question`], where the change only invites (an event that does not repeat, and no one else to tell) saying who is
-/// invited and when, as the review's V7 words it: the heading names one or two people, or counts more; the body names
-/// the event as the person gave it and when it is, then who gets it by mail.
-pub fn question_told(asking: Asking, title: &str, told: &Told) -> Option<Question> {
-    let asked = question(asking, title)?;
-    let invites_only = asking.doing == Doing::Change
-        && !asking.repeats
-        && asking.invitees == 0
-        && asking.mailing.is_some_and(|mailing| mailing.invited > 0 && mailing.updated == 0 && mailing.cancelled == 0);
-    if !invites_only || told.who.is_empty() {
-        return Some(asked);
-    }
-    let named = if title.trim().is_empty() { "The event".to_owned() } else { format!("“{}”", title.trim()) };
-    let heading = if told.who.len() <= 2 { names_listed(&told.who) } else { invitees_words(told.who.len()) };
-    let gets = if told.who.len() == 1 { "gets" } else { "get" };
-    let when = if told.when.is_empty() { String::new() } else { format!(", {}", told.when) };
-    Some(Question {
-        heading: format!("Send Invitation to {heading}?"),
-        body: format!("{named}{when}. {} {gets} it by mail.", names_listed(&told.who)),
-        ..asked
-    })
-}
-
-/// The question as it says that a Proton Meet link is made with the change (`adds_meet`: the person asked for one,
-/// or Proton's Add Proton Meet Links Automatically gives an event its first invitees), so the person reads it before
-/// anyone is mailed (DESIGN.md, "Proton Meet links").
-pub fn with_meet_said(asked: Option<Question>, adds_meet: bool) -> Option<Question> {
-    asked.map(|mut question| {
-        if adds_meet {
-            question.body = format!("{} {MEET_ADDED}", question.body.trim_end());
-        }
-        question
-    })
-}
-
-/// What a question adds where the change makes a Proton Meet link.
-pub const MEET_ADDED: &str = "A Proton Meet link is added to it.";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,43 +391,33 @@ mod tests {
         Asking { doing, repeats, first, new_rule: false, invitees, mailing: None }
     }
 
-    fn answers(question: &Option<Question>) -> Vec<Occurrences> {
-        question.as_ref().map(|question| question.answers.iter().map(|(which, _)| *which).collect()).unwrap_or_default()
+    fn answers(question: &Option<SeriesQuestion>) -> Vec<Occurrences> {
+        question.as_ref().map(|question| question.choices.iter().map(|(which, _)| *which).collect()).unwrap_or_default()
     }
 
+    /// The four alerts went (the flow's review A, question 1): only which occurrences of a series is asked, in the
+    /// popover; a one-off, or a series with people (Proton changes it whole), asks nothing.
     #[test]
-    fn removing_an_invitation_says_whether_the_organiser_is_told() {
-        use crate::invitations::Answer;
-        let yes = removal_question(Some(Answer::Yes), false, "Lunch");
-        assert_eq!(yes.heading, "Remove from Calendar?");
-        assert!(yes.body.contains("organiser is told"), "{}", yes.body);
-        assert_eq!(yes.answers, [(Occurrences::All, "Remove".to_owned())], "one answer: an invitee never picks occurrences");
-        assert!(removal_question(Some(Answer::Maybe), false, "Lunch").body.contains("organiser is told"));
-        for quiet in [removal_question(None, false, "Lunch"), removal_question(Some(Answer::No), false, "Lunch"), removal_question(Some(Answer::Yes), true, "Lunch")] {
-            assert!(quiet.body.ends_with("No one is told."), "{}", quiet.body);
+    fn only_a_series_without_people_asks_which_occurrences() {
+        for one_off in [asking(Doing::Change, false, false, 0), asking(Doing::Delete, false, false, 0), asking(Doing::Change, false, false, 3), asking(Doing::Delete, false, false, 1)] {
+            assert_eq!(series_question(one_off, "Lunch", "Change"), None);
+            assert_eq!(occurrences_for(one_off), Some(Occurrences::All));
         }
-    }
+        for with_people in [asking(Doing::Change, true, false, 2), asking(Doing::Delete, true, false, 2)] {
+            assert_eq!(series_question(with_people, "Standup", "Change"), None, "Proton changes it whole");
+            assert_eq!(occurrences_for(with_people), Some(Occurrences::All));
+        }
+        let given_people = Asking { mailing: Some(Mailing { invited: 1, ..Mailing::default() }), ..asking(Doing::Change, true, false, 0) };
+        assert_eq!(occurrences_for(given_people), Some(Occurrences::All), "a series given its first people changes whole too");
 
-    #[test]
-    fn a_change_asks_what_it_must_in_one_alert() {
-        assert_eq!(question(asking(Doing::Change, false, false, 0), "Lunch"), None, "a one-off is undone, not asked");
-        assert_eq!(question(asking(Doing::Delete, false, false, 0), "Lunch"), None);
-
-        let told = question(asking(Doing::Change, false, false, 3), "Lunch").expect("asked");
-        assert_eq!(told.heading, "Send Update to 3 Invitees?");
-        assert_eq!(told.answers, [(Occurrences::All, "Send".to_owned())]);
-        assert_eq!(question(asking(Doing::Delete, false, false, 1), "Lunch").expect("asked").heading, "Delete and Notify 1 Invitee?");
-
-        let later = question(asking(Doing::Change, true, false, 0), "Standup");
+        let later = series_question(asking(Doing::Change, true, false, 0), "Standup", "Move");
         assert_eq!(answers(&later), [Occurrences::This, Occurrences::ThisAndFollowing, Occurrences::All]);
-        assert!(later.as_ref().is_some_and(|question| question.body.starts_with("“Standup” repeats")));
-        assert_eq!(answers(&question(asking(Doing::Delete, true, true, 0), "")), [Occurrences::This, Occurrences::All], "from the first, all future is all");
+        assert_eq!(later.as_ref().map(|question| question.heading.as_str()), Some("Move “Standup”"));
+        assert_eq!(later.as_ref().map(|question| question.choices[0].1), Some("Only This Event"), "the narrowest first, which Return takes");
+        assert_eq!(answers(&series_question(asking(Doing::Delete, true, true, 0), "", "Delete")), [Occurrences::This, Occurrences::All], "from the first, all future is all");
         let new_rule = Asking { new_rule: true, ..asking(Doing::Change, true, false, 0) };
-        assert_eq!(answers(&question(new_rule, "Standup")), [Occurrences::ThisAndFollowing, Occurrences::All], "one occurrence takes no rule");
-
-        let both = question(asking(Doing::Change, true, false, 2), "Standup").expect("asked");
-        assert_eq!(both.heading, "Change All Events and Send Update to 2 Invitees?");
-        assert_eq!(answers(&Some(both)), [Occurrences::All], "a series with invitees changes as a whole");
+        assert_eq!(answers(&series_question(new_rule, "Standup", "Change")), [Occurrences::ThisAndFollowing, Occurrences::All], "one occurrence takes no rule");
+        assert_eq!(occurrences_for(new_rule), None);
     }
 
     #[test]
@@ -574,17 +435,14 @@ mod tests {
         };
         let only_reminders = EventFields { reminders: Some(Vec::new()), ..before.clone() };
         assert_eq!(mailing(&before, &only_reminders).total(), 0, "a reminder is the person's own");
-        let ask = |after: &EventFields| question(Asking { mailing: Some(mailing(&before, after)), ..asking(Doing::Change, false, false, 2) }, "Planning");
-        assert_eq!(ask(&only_reminders), None, "nobody needs to hear it, so nothing is asked and nothing mailed");
 
         let renamed = EventFields { title: "Planning 2".into(), ..before.clone() };
         assert_eq!(mailing(&before, &renamed), Mailing { updated: 2, ..Mailing::default() });
-        assert_eq!(ask(&renamed).expect("asked").heading, "Send Update to 2 Invitees?");
 
         // The same person by another spelling of a Proton address is kept, not invited again.
         let added = EventFields { attendees: vec![Invitee::new("Anna@example.org"), Invitee::new("b.o@proton.me"), Invitee::new("carl@example.org")], ..before.clone() };
         assert_eq!(mailing(&before, &added), Mailing { invited: 1, ..Mailing::default() });
-        assert_eq!(ask(&added).expect("asked").heading, "Send Invitation to 1 Invitee?");
+        assert_eq!(newly_invited(&before, &added, |_| String::new()), ["carl@example.org"]);
 
         let removed = EventFields { attendees: vec![Invitee::new("anna@example.org")], ..before.clone() };
         let linked = EventFields {
@@ -592,72 +450,15 @@ mod tests {
             ..before.clone()
         };
         assert_eq!(mailing(&before, &linked), Mailing { updated: 2, ..Mailing::default() }, "a Meet link added is an update");
-        assert_eq!(mailing(&before, &removed), Mailing { cancelled: 1, ..Mailing::default() });
-        assert_eq!(ask(&removed).expect("asked").heading, "Send Cancellation to 1 Invitee?", "an attendee is never removed silently");
+        assert_eq!(mailing(&before, &removed), Mailing { cancelled: 1, ..Mailing::default() }, "an attendee is never removed silently");
 
         let both = EventFields { title: "Moved".into(), attendees: vec![Invitee::new("anna@example.org"), Invitee::new("carl@example.org")], ..before.clone() };
-        let asked = ask(&both).expect("asked");
-        assert_eq!(asked.heading, "Send Mail to 3 Invitees?");
-        assert!(asked.body.contains("1 newly invited is sent the invitation") && asked.body.contains("1 taken off is sent a cancellation"), "{}", asked.body);
+        assert_eq!(mailing(&before, &both), Mailing { invited: 1, updated: 1, cancelled: 1 });
 
-        // Invitees given to a repeating event that had none: Proton changes it as a whole.
-        let no_one = EventFields { attendees: Vec::new(), repeat: Some("FREQ=WEEKLY".into()), ..before.clone() };
-        let invited = EventFields { attendees: vec![Invitee::new("anna@example.org")], ..no_one.clone() };
-        let asked = question(Asking { mailing: Some(mailing(&no_one, &invited)), ..asking(Doing::Change, true, false, 0) }, "Standup").expect("asked");
-        assert_eq!(answers(&Some(asked.clone())), [Occurrences::All]);
-        assert_eq!(asked.heading, "Change All Events and Send Invitation to 1 Invitee?");
-    }
-
-    /// The invitation's question names who and when (V7), and a role changed mails no one (Proton's `getAttendeesDiff`:
-    /// a role alone is saved, never mailed).
-    #[test]
-    fn the_invitation_names_who_is_invited_and_when() {
-        use super::super::Invitee;
-        let nobody = EventFields {
-            title: "Design review".into(),
-            location: String::new(),
-            description: String::new(),
-            when: When::AllDay { first: jiff::civil::date(2026, 12, 30), last: jiff::civil::date(2026, 12, 30) },
-            repeat: None,
-            reminders: None,
-            attendees: Vec::new(),
-            conference: None,
-        };
-        let one = EventFields { attendees: vec![Invitee::new("jane@example.org")], ..nobody.clone() };
-        let told = |before: &EventFields, after: &EventFields| Told {
-            who: newly_invited(before, after, |email| if email == "jane@example.org" { "Jane Doe".to_owned() } else { String::new() }),
-            when: "Wednesday 30 December at 10:00".to_owned(),
-        };
-        let ask = |before: &EventFields, after: &EventFields| {
-            question_told(Asking { mailing: Some(mailing(before, after)), ..asking(Doing::Change, false, true, 0) }, &after.title, &told(before, after)).expect("asked")
-        };
-        let asked = ask(&nobody, &one);
-        assert_eq!(asked.heading, "Send Invitation to Jane Doe?");
-        assert_eq!(asked.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail.");
-        let with_meet = with_meet_said(Some(asked.clone()), true).expect("asked");
-        assert_eq!(with_meet.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail. A Proton Meet link is added to it.");
-        assert_eq!(with_meet_said(Some(asked.clone()), false), Some(asked.clone()));
-        assert_eq!(with_meet_said(None, true), None, "nothing asked, nothing said");
-        assert_eq!(asked.answers, [(Occurrences::All, "Send".to_owned())]);
-
-        let three = EventFields { attendees: vec![Invitee::new("jane@example.org"), Invitee::new("bo@example.org"), Invitee::new("cy@example.org")], ..nobody.clone() };
-        let asked = ask(&nobody, &three);
-        assert_eq!(asked.heading, "Send Invitation to 3 Invitees?");
-        assert_eq!(asked.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe, bo@example.org and cy@example.org get it by mail.");
-        let two = EventFields { attendees: three.attendees[..2].to_vec(), ..nobody.clone() };
-        assert_eq!(ask(&nobody, &two).heading, "Send Invitation to Jane Doe and bo@example.org?");
-
-        // An update, or a series, is worded as before.
-        let renamed = EventFields { title: "Planning".into(), ..one.clone() };
-        let before = EventFields { attendees: one.attendees.clone(), ..nobody.clone() };
-        let update = question_told(Asking { mailing: Some(mailing(&before, &renamed)), ..asking(Doing::Change, false, true, 1) }, "Planning", &told(&before, &renamed)).expect("asked");
-        assert_eq!(update.heading, "Send Update to 1 Invitee?");
-
-        // Made optional: saved, and no one is mailed or asked.
-        let optional = EventFields { attendees: vec![Invitee { optional: true, ..Invitee::new("jane@example.org") }], ..nobody.clone() };
-        assert_ne!(one, optional, "the role is a change to save");
-        assert_eq!(mailing(&one, &optional), Mailing::default());
-        assert_eq!(question(Asking { mailing: Some(mailing(&one, &optional)), ..asking(Doing::Change, false, true, 1) }, "Design review"), None);
+        // Made optional: saved, and no one is mailed.
+        let optional = EventFields { attendees: vec![Invitee { optional: true, ..Invitee::new("anna@example.org") }, Invitee::new("bo@proton.me")], ..before.clone() };
+        assert_ne!(before, optional, "the role is a change to save");
+        assert_eq!(mailing(&before, &optional), Mailing::default());
     }
 
     /// The toast names who was told, as the change mails them: the update to those kept when what the invitation says

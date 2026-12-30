@@ -534,6 +534,11 @@ impl ContactsWindow {
         self.inner().toasts.add_toast(adw::Toast::new(text));
     }
 
+    /// Shows `toast`, one with a button.
+    pub fn add_toast(&self, toast: &adw::Toast) {
+        self.inner().toasts.add_toast(toast.clone());
+    }
+
     /// The window's parts: the groups, the list with its search field, the card, and the breakpoints.
     fn build(&self) {
         let inner = self.inner();

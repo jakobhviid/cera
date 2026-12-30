@@ -57,7 +57,7 @@ fn menu_key(key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
 
 /// The menu's model for `item`: the core's groups as sections.
 pub(super) fn model(item: &Item) -> gio::Menu {
-    let asks_first = item.occurrence.recurring || item.occurrence.changed_occurrence;
+    let asks_first = (item.occurrence.recurring || item.occurrence.changed_occurrence) && item.occurrence.attendees.is_empty();
     let model = gio::Menu::new();
     for group in cera_core::one_list::event_menu(super::goto::item_facts(item), asks_first) {
         let section = gio::Menu::new();
@@ -106,7 +106,7 @@ fn show(window: &CalendarWindow, widget: &gtk::Widget, item: &Item, at: Option<(
 }
 
 /// The entries the event's card shows itself, which its menu leaves out: Open (it is open), Edit… (its button), Join
-/// Meeting (its meeting line), Delete and Remove from Calendar… (the delete button of its header, the maintainer's
+/// Meeting (its meeting line), Delete and Remove from Calendar (the delete button of its header, the maintainer's
 /// "I need delete often. The others stay in the menu", 2026-12-30), and the answers while they show at its top.
 fn on_the_card(id: &str, answers_shown: bool) -> bool {
     matches!(id, "open-event" | "edit" | "join" | "delete" | "remove") || (answers_shown && matches!(id, "accept" | "maybe" | "decline"))
@@ -115,7 +115,7 @@ fn on_the_card(id: &str, answers_shown: bool) -> bool {
 /// The event card's menu on `button` (DESIGN.md, "The event's card"): the same list as the right click's, in its order
 /// (Duplicate and Copy; Show Invitation in Mail, Show Message, Email Attendees…), without what the card shows itself. Each closes the card, then does what the right click's does.
 pub(super) fn card_menu(window: &CalendarWindow, item: &Item, button: &gtk::MenuButton, answers_shown: bool) {
-    let asks_first = item.occurrence.recurring || item.occurrence.changed_occurrence;
+    let asks_first = (item.occurrence.recurring || item.occurrence.changed_occurrence) && item.occurrence.attendees.is_empty();
     let model = gio::Menu::new();
     let actions = gio::SimpleActionGroup::new();
     for group in cera_core::one_list::event_menu(super::goto::item_facts(item), asks_first) {

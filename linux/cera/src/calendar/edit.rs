@@ -1,7 +1,8 @@
-//! The Calendar window's changes to events (DESIGN.md, "Making and changing events"): each through the core at once
-//! (`cera_core::calendar::changes`), asking first what the core's question says (which of a repeating event's
-//! occurrences, and that invitees are mailed, both in one alert), said in a toast with Undo and undone with Ctrl+Z,
-//! the last change first. A new event goes to the account's default calendar (Proton's, else the first of the
+//! The Calendar window's changes to events (DESIGN.md, "Making and changing events"): each through the core
+//! (`cera_core::calendar::changes`), said in a toast with Undo and undone with Ctrl+Z, the last change first. Only which
+//! of a repeating event's occurrences is asked, in a small popover on the event (`series`); a change that tells people
+//! asks nothing, its toast naming them and the wait, and it waits the account's Undo Send delay before it goes, Undo
+//! inside the wait sending nothing (DESIGN.md, "Telling people, with Undo"; `cera_core::calendar::telling`). A new event goes to the account's default calendar (Proton's, else the first of the
 //! person's own that shows), its popover opening on the title. Copy and Paste, Duplicate, Delete, the empty time the
 //! keys choose and the keys that move an event are here too; what each means in time is the core's
 //! (`cera_calendar::editing`).
@@ -18,7 +19,7 @@ use cera_calendar::editing;
 use cera_calendar::layout::{MINUTES_PER_DAY, Minutes};
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
-use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, Occurrences, Question, Target, Told, Undo, copied, default_calendar, mailing, newly_invited, question, question_told};
+use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, HeldTimes, Occurrences, Shown, Target, Telling, Undo, copied, default_calendar, mailing, newly_invited, occurrences_for, series_question};
 use cera_core::core::OpenAccount;
 use cera_core::drag::{CalendarOnto, Carry, EventDragged, Modifier, Outcome, event_done_words, event_onto};
 use cera_core::mail::MailError;
@@ -32,7 +33,16 @@ use crate::tasks;
 pub struct Undoable {
     pub account: Arc<OpenAccount>,
     pub what: &'static str,
-    pub undo: Undo,
+    pub undo: Taking,
+}
+
+/// How Ctrl+Z puts a change back.
+pub enum Taking {
+    /// Made: what writes it back.
+    Done(Box<Undo>),
+    /// Still waiting to tell people (`cera_core::calendar::telling`): taken back, nothing is sent. `title` as the toast
+    /// names it.
+    Held { id: u64, title: String },
 }
 
 /// The event Ctrl+C copied: its account and calendar, what it says, and its title.
@@ -111,49 +121,6 @@ pub(super) fn next() {
     }
 }
 
-/// Asks `question`, if there is one, then calls `then` with the occurrences the answer changes; with none, at once
-/// for all (a one-off event, which Undo puts back). Cancel, Escape or closing the alert gives none.
-pub fn ask(window: &CalendarWindow, question: Option<Question>, then: impl FnOnce(Option<Occurrences>) + 'static) {
-    let Some(question) = question else {
-        then(Some(Occurrences::All));
-        return;
-    };
-    let dialog = adw::AlertDialog::new(Some(&question.heading), Some(&question.body));
-    dialog.add_response("cancel", "_Cancel");
-    // The choices from the narrowest: Only This Event first, All Events last. A stack of buttons shows the responses
-    // last added first, so several are added the other way round.
-    let order: Vec<usize> = if question.answers.len() > 1 { (0..question.answers.len()).rev().collect() } else { vec![0] };
-    for at in order {
-        if let Some((_, words)) = question.answers.get(at) {
-            dialog.add_response(&at.to_string(), words);
-        }
-    }
-    let deleting = question.heading.starts_with("Delete") || question.heading.starts_with("Remove");
-    if !question.answers.is_empty() {
-        let last = question.answers.len() - 1;
-        if deleting {
-            // All Events is the one that cannot be put back by choosing again.
-            dialog.set_response_appearance(&last.to_string(), adw::ResponseAppearance::Destructive);
-        } else {
-            dialog.set_response_appearance("0", adw::ResponseAppearance::Suggested);
-        }
-    }
-    // What Return does is what the alert reads first: the narrowest change, or Send. A delete that notifies people
-    // leaves it on Cancel.
-    let notifying = deleting && question.answers.len() == 1;
-    dialog.set_default_response(Some(if question.answers.is_empty() || notifying { "cancel" } else { "0" }));
-    dialog.set_close_response("cancel");
-    let then = Rc::new(RefCell::new(Some(then)));
-    let answers: Vec<Occurrences> = question.answers.iter().map(|(which, _)| *which).collect();
-    dialog.connect_response(None, move |_, response| {
-        let which = response.parse::<usize>().ok().and_then(|at| answers.get(at).copied());
-        if let Some(then) = then.borrow_mut().take() {
-            then(which);
-        }
-    });
-    dialog.present(Some(window.window()));
-}
-
 thread_local! {
     /// The toast offering Undo for the change last made: Ctrl+Z (or its button) takes it away, as what it offered is done.
     static UNDO_TOAST: RefCell<Option<adw::Toast>> = const { RefCell::new(None) };
@@ -162,9 +129,10 @@ thread_local! {
 /// Runs `change` for `open`'s account; once made, keeps its Undo (named `what`) and says `said` in a toast with Undo.
 /// The window's watch reads the change (it is written to the store before Proton answers, and again with Proton's
 /// answer), so it reads nothing more itself; Proton refusing it says why and reads again. The next change waiting
-/// starts after it.
-fn run<F>(window: &CalendarWindow, open: &Arc<OpenAccount>, (what, named): (&'static str, &str), said: String, change: F, after: impl FnOnce(&Done) + 'static)
+/// starts after it. `change` makes the change, once more for the refusal's Try Again.
+fn run<G, F>(window: &CalendarWindow, open: &Arc<OpenAccount>, (what, named): (&'static str, &str), said: String, change: G, after: impl FnOnce(&Done) + 'static)
 where
+    G: Fn() -> F + 'static,
     F: Future<Output = Result<Done, MailError>> + Send + 'static,
 {
     run_showing(window, open, (what, named), said, change, after, None);
@@ -180,25 +148,35 @@ fn refusal_words(what: &str, named: &str, problem: &MailError) -> String {
     }
 }
 
+/// Says that Proton refused a change, `said`, in a toast with Try Again, which does `again` (the change once more, in
+/// its turn after any change on its way).
+fn refused(window: &CalendarWindow, said: &str, again: impl FnOnce() + 'static) {
+    let again = Cell::new(Some(again));
+    let toast = adw::Toast::builder().title(said).button_label("Try Again").build();
+    toast.connect_button_clicked(move |_| {
+        if let Some(again) = again.take() {
+            queued(again);
+        }
+    });
+    window.add_toast(toast);
+    window.announce(said);
+}
+
 /// [`run`] for an event made on `away`, a day the period shown does not hold: its toast offers Show, which takes the
 /// grid there, and Ctrl+Z (or Go To's Undo) undoes it.
-fn run_showing<F>(
-    window: &CalendarWindow,
-    open: &Arc<OpenAccount>,
-    (what, named): (&'static str, &str),
-    said: String,
-    change: F,
-    after: impl FnOnce(&Done) + 'static,
-    away: Option<jiff::civil::Date>,
-) where
+fn run_showing<G, F, A>(window: &CalendarWindow, open: &Arc<OpenAccount>, (what, named): (&'static str, &str), said: String, change: G, after: A, away: Option<jiff::civil::Date>)
+where
+    G: Fn() -> F + 'static,
     F: Future<Output = Result<Done, MailError>> + Send + 'static,
+    A: FnOnce(&Done) + 'static,
 {
     let (window, open, named) = (window.clone(), Arc::clone(open), named.to_owned());
-    tasks::run(change, move |done| match done {
+    let (making, again_said) = (change(), said.clone());
+    tasks::run(making, move |done| match done {
         Ok(done) => {
             match done.undo.clone() {
                 Some(undo) => {
-                    window.undo_stack().borrow_mut().push(Undoable { account: open, what, undo });
+                    window.undo_stack().borrow_mut().push(Undoable { account: open, what, undo: Taking::Done(Box::new(undo)) });
                     let toast = match away {
                         Some(day) => {
                             let toast = adw::Toast::builder().title(&said).button_label("Show").build();
@@ -220,14 +198,106 @@ fn run_showing<F>(
             next();
         }
         Err(problem) => {
-            let said = refusal_words(what, &named, &problem);
-            window.toast(&said);
-            window.announce(&said);
+            let words = refusal_words(what, &named, &problem);
+            let (this, again_open, again_named) = (window.clone(), Arc::clone(&open), named.clone());
+            refused(&window, &words, move || run_showing(&this, &again_open, (what, &again_named), again_said, change, after, away));
             super::drag::release_ghost(&window);
             window.read();
             next();
         }
     });
+}
+
+/// Holds a change that tells people (`told`, by name), or one nothing could put back once made, `shown` meanwhile in
+/// every view, and says it at once in a toast naming who is told and when, with Undo (Ctrl+Z too), which takes it back
+/// with nothing sent (DESIGN.md, "Telling people, with Undo"). Once the wait is over `change` goes as it always went,
+/// and `after` hears it made. The next change waiting starts as soon as this one waits: one to the same event sends
+/// this one first (`asking`).
+#[allow(clippy::too_many_arguments, reason = "one change's parts, each given once by its caller")]
+fn run_held<G, F, A>(window: &CalendarWindow, open: &Arc<OpenAccount>, (what, named): (&'static str, &str), said: String, told: Vec<String>, shown: Shown, change: G, after: A)
+where
+    G: Fn() -> F + 'static,
+    F: Future<Output = Result<Done, MailError>> + Send + 'static,
+    A: FnOnce(&Done) + 'static,
+{
+    let (window, open, named) = (window.clone(), Arc::clone(open), named.to_owned());
+    let holding = Arc::clone(&open);
+    let again = (said.clone(), told.clone(), shown.clone());
+    tasks::run(async move { holding.hold(shown).await }, move |hold| {
+        let hold = match hold {
+            Ok(hold) => hold,
+            Err(problem) => {
+                let said = refusal_words(what, &named, &problem);
+                window.toast(&said);
+                window.announce(&said);
+                super::drag::release_ghost(&window);
+                window.read();
+                next();
+                return;
+            }
+        };
+        let words = cera_core::calendar::said_told(&said, cera_core::calendar::told_in(&told, hold.seconds).as_deref());
+        let title = named.trim_start_matches('“').trim_end_matches('”').to_owned();
+        window.undo_stack().borrow_mut().push(Undoable { account: Arc::clone(&open), what, undo: Taking::Held { id: hold.id, title } });
+        // In front at once, never queued behind another toast while its wait runs out unseen.
+        let toast = adw::Toast::builder().title(&words).button_label("Undo").action_name("win.undo").timeout(hold.seconds).priority(adw::ToastPriority::High).build();
+        UNDO_TOAST.with(|last| last.replace(Some(toast.clone())));
+        window.add_toast(toast.clone());
+        window.announce(&words);
+        next();
+        let (sending, making) = (Arc::clone(&open), change());
+        tasks::run(async move { sending.after_hold(hold, making).await }, move |ended| match ended {
+            Ok(Telling::Sent(done)) => {
+                // Gone: its "told in 10 s" no longer holds (a pointer resting on it stops its timeout).
+                gone_toast(&toast);
+                settled(&window, hold.id, done.undo.clone());
+                after(&done);
+            }
+            Ok(Telling::Undone | Telling::Replaced) => {}
+            Err(problem) => {
+                gone_toast(&toast);
+                settled(&window, hold.id, None);
+                let words = refusal_words(what, &named, &problem);
+                let (this, again_open, again_named) = (window.clone(), Arc::clone(&open), named.clone());
+                let (said, told, shown) = again;
+                // Tried again, it waits again: those it tells may still take it back.
+                refused(&window, &words, move || run_held(&this, &again_open, (what, &again_named), said, told, shown, change, after));
+                super::drag::release_ghost(&window);
+                window.read();
+            }
+        });
+    });
+}
+
+/// Takes away `toast`, a waiting change's, once the change has gone, and forgets it as the toast Ctrl+Z takes away.
+fn gone_toast(toast: &adw::Toast) {
+    UNDO_TOAST.with(|last| {
+        if last.borrow().as_ref() == Some(toast) {
+            last.replace(None);
+        }
+    });
+    toast.dismiss();
+}
+
+/// The change held as `id` has gone: Ctrl+Z puts it back as any change made (`undo`), or, with nothing to put it back,
+/// it leaves the stack.
+fn settled(window: &CalendarWindow, id: u64, undo: Option<Undo>) {
+    let mut stack = window.undo_stack().borrow_mut();
+    let Some(at) = stack.iter().position(|undoable| matches!(undoable.undo, Taking::Held { id: held, .. } if held == id)) else { return };
+    match undo {
+        Some(undo) => stack[at].undo = Taking::Done(Box::new(undo)),
+        None => {
+            stack.remove(at);
+        }
+    }
+}
+
+/// How a change's occurrences are chosen and where it is asked: `scope` chosen already (the pane's), else asked in the
+/// series' popover on `at` (a button pressed), else on the change's ghost or the event's tile.
+#[derive(Default)]
+pub struct Asked {
+    pub scope: Option<Occurrences>,
+    pub at: Option<gtk::Widget>,
 }
 
 /// Changes `item`'s event as `change` says, asking first what the core's question says; `what` names it for Undo
@@ -246,7 +316,7 @@ pub fn change_then(
     change: impl FnOnce(&mut EventFields) + 'static,
     after: impl FnOnce(&Done) + 'static,
 ) {
-    change_with(window, item, (what, said), new_rule, change, after, None);
+    change_with(window, item, (what, said), new_rule, change, after, None, Asked::default());
 }
 
 /// [`change_then`] with a Proton Meet link made for it (`add_meet`: asked for, or the first people given where Proton's
@@ -260,7 +330,13 @@ pub fn change_then_with_meet(
     after: impl FnOnce(&Done) + 'static,
     add_meet: bool,
 ) {
-    change_with(window, item, ("Change", said), new_rule, change, after, add_meet.then(MeetLink::default));
+    change_with(window, item, ("Change", said), new_rule, change, after, add_meet.then(MeetLink::default), Asked::default());
+}
+
+/// [`change_then_with_meet`] from the card or the pane leaving the event, its occurrences chosen in the pane already
+/// (`asked.scope`) or asked on the button pressed (`asked.at`).
+pub fn change_held(window: &CalendarWindow, item: &Item, said: String, new_rule: bool, change: impl FnOnce(&mut EventFields) + 'static, add_meet: bool, asked: Asked) {
+    change_with(window, item, ("Change", said), new_rule, change, |_| {}, add_meet.then(MeetLink::default), asked);
 }
 
 /// What the popover's Add Proton Meet Link hears of its change (`add_meet_link`).
@@ -310,9 +386,10 @@ pub fn add_meet_link(window: &CalendarWindow, item: &Item, heard: MeetHeard) {
         let conference = made.lock().ok().and_then(|mut made| made.take());
         ending.made(conference);
     };
-    change_with(window, item, ("Add Meet Link", "Added a Proton Meet link".to_owned()), false, |_| {}, after, Some(link));
+    change_with(window, item, ("Add Meet Link", "Added a Proton Meet link".to_owned()), false, |_| {}, after, Some(link), Asked::default());
 }
 
+#[allow(clippy::too_many_arguments, reason = "one change's parts, each given once by its caller")]
 fn change_with(
     window: &CalendarWindow,
     item: &Item,
@@ -321,6 +398,7 @@ fn change_with(
     change: impl FnOnce(&mut EventFields) + 'static,
     after: impl FnOnce(&Done) + 'static,
     meet: Option<MeetLink>,
+    asked: Asked,
 ) {
     let add_meet = meet.is_some();
     let (made, meet_asking) = match meet {
@@ -336,7 +414,7 @@ fn change_with(
         super::drag::release_ghost(window);
         return;
     };
-    let (target, title, user_id) = (target(item), title_of(item), item.user_id.clone());
+    let (target, title, user_id, key) = (target(item), title_of(item), item.user_id.clone(), item.key());
     let window = window.clone();
     queued(move || {
         let reading = (Arc::clone(&open), target.clone());
@@ -349,66 +427,80 @@ fn change_with(
             Ok((asking, mut fields)) => {
                 let before = fields.clone();
                 change(&mut fields);
-                // What the change mails decides what is asked: nothing for a change nobody needs to hear.
-                // A link made after the question is a change the invitees hear of, as any other link added.
-                let mut told = fields.clone();
-                if add_meet && told.conference.is_none() {
-                    told.conference = Some(cera_core::calendar::Conference::proton_meet("", "", ""));
+                // What the change mails decides who is told: a link made with it is a change the invitees hear of, as
+                // any other link added.
+                let mut told_fields = fields.clone();
+                if add_meet && told_fields.conference.is_none() {
+                    told_fields.conference = Some(cera_core::calendar::Conference::proton_meet("", "", ""));
                 }
-                let asking = Asking { mailing: Some(mailing(&before, &told)), ..asking };
-                // The title as the change leaves it, which the alert names.
+                let asking = Asking { mailing: Some(mailing(&before, &told_fields)), ..asking };
+                // The title as the change leaves it, which the toast names.
                 let named = if fields.title.trim().is_empty() { title.clone() } else { fields.title.trim().to_owned() };
-                let zone = window.zone_of();
-                let told = Told {
-                    who: newly_invited(&before, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)),
-                    when: when_words(&fields.when.clone().into(), &zone),
-                };
-                let asked = question_told(asking, &named, &told);
-                // A link made with it is said before anyone is mailed.
-                let asked = cera_core::calendar::with_meet_said(asked, add_meet && before.conference.is_none());
-                // The toast says who was told once Proton has the change (R11 of the flow's review B).
-                let mailed = {
-                    let mut after = fields.clone();
-                    if add_meet && after.conference.is_none() {
-                        after.conference = Some(cera_core::calendar::Conference::proton_meet("", "", ""));
-                    }
-                    cera_core::calendar::told(&before, &after, |email| crate::card_names::get().name(Some(&user_id), "", email))
-                };
+                let told = cera_core::calendar::told(&before, &told_fields, |email| crate::card_names::get().name(Some(&user_id), "", email));
                 let with_people = !before.attendees.is_empty() || !fields.attendees.is_empty();
-                let said = cera_core::calendar::said_told(&said, cera_core::calendar::told_words(&mailed, with_people).as_deref());
-                if asked.is_some()
-                    && let Some(giving_way) = meet_asking
-                {
+                // Where its occurrences show while it waits: a series moved as the one changed was.
+                let times = match (asking.repeats, asking.new_rule) {
+                    (false, _) => HeldTimes::Own,
+                    (true, true) => HeldTimes::Kept,
+                    (true, false) => HeldTimes::Moved { was: before.when.clone() },
+                };
+                let shown = Shown::Changed { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), fields: fields.clone(), times };
+                let this = window.clone();
+                let quoted_name = quoted(&named);
+                let go = move |which: Occurrences| {
+                    super::drag::answered(&this);
+                    let writing = Arc::clone(&open);
+                    let changing = move || {
+                        let (writing, target, mut fields, made) = (Arc::clone(&writing), target.clone(), fields.clone(), made.clone());
+                        async move {
+                            if add_meet && fields.conference.is_none() {
+                                fields.conference = Some(writing.create_meet_link(&target.calendar_id, &fields.title).await?);
+                            }
+                            let done = writing.change(&target, which, &fields).await?;
+                            // The link the event has now, for the popover that asked for it.
+                            if let Some(made) = made
+                                && let Ok(mut made) = made.lock()
+                            {
+                                made.clone_from(&fields.conference);
+                            }
+                            Ok(done)
+                        }
+                    };
+                    if told.is_empty() {
+                        let said = cera_core::calendar::said_told(&said, cera_core::calendar::told_words(&told, with_people).as_deref());
+                        run(&this, &open, (what, &quoted_name), said, changing, after);
+                    } else {
+                        run_held(&this, &open, (what, &quoted_name), said, told, shown, changing, after);
+                    }
+                };
+                let verb = if what == "Move" { "Move" } else { "Change" };
+                let question = match asked.scope.or_else(|| occurrences_for(asking)) {
+                    // One occurrence takes no new rule: the series' question then asks the rest.
+                    Some(Occurrences::This) if asking.new_rule => series_question(asking, &named, verb),
+                    Some(which) => {
+                        go(which);
+                        return;
+                    }
+                    None => series_question(asking, &named, verb),
+                };
+                let Some(question) = question else {
+                    go(Occurrences::All);
+                    return;
+                };
+                if let Some(giving_way) = meet_asking {
                     giving_way();
                 }
-                if asked.is_some() {
-                    super::drag::asking();
-                }
+                super::drag::asking();
+                // A click elsewhere keeps what the grid shows: the narrowest choice, which a move's tile already is.
+                let elsewhere = question.choices.first().map(|(which, _)| *which);
                 let this = window.clone();
-                ask(&window, asked, move |which| {
-                    let Some(which) = which else {
+                super::series::ask(&window, question, asked.at, Some(&key), elsewhere, move |which| match which {
+                    Some(which) => go(which),
+                    None => {
                         super::drag::release_ghost(&this);
                         this.read();
                         next();
-                        return;
-                    };
-                    super::drag::answered(&this);
-                    let writing = Arc::clone(&open);
-                    let changing = async move {
-                        let mut fields = fields;
-                        if add_meet && fields.conference.is_none() {
-                            fields.conference = Some(writing.create_meet_link(&target.calendar_id, &fields.title).await?);
-                        }
-                        let done = writing.change(&target, which, &fields).await?;
-                        // The link the event has now, for the popover that asked for it.
-                        if let Some(made) = made
-                            && let Ok(mut made) = made.lock()
-                        {
-                            made.clone_from(&fields.conference);
-                        }
-                        Ok(done)
-                    };
-                    run(&this, &open, (what, &quoted(&named)), said, changing, after);
+                    }
                 });
             }
         });
@@ -452,7 +544,11 @@ fn copy_into(window: &CalendarWindow, item: &Item, when: Times, user_id: &str, c
                 let copy = EventFields { when: when.into(), ..copied(&fields) };
                 let named = quoted(&copy.title);
                 let writing = Arc::clone(&into);
-                run(&window, &into, ("Copy", &named), said, async move { writing.make(&calendar_id, &copy).await }, |_| {});
+                let making = move || {
+                    let (writing, calendar_id, copy) = (Arc::clone(&writing), calendar_id.clone(), copy.clone());
+                    async move { writing.make(&calendar_id, &copy).await }
+                };
+                run(&window, &into, ("Copy", &named), said, making, |_| {});
             }
         });
     });
@@ -465,17 +561,6 @@ fn day_and_time(when: &Times, zone: &jiff::tz::TimeZone) -> String {
         Times::Timed { start, .. } => {
             let here = start.with_time_zone(zone.clone());
             format!("{}, {}", here.strftime("%A %-d %B"), super::views::clock(here.time()))
-        }
-    }
-}
-
-/// When an event is, as an alert says it: "Wednesday 30 December at 10:00", a whole day "Wednesday 30 December".
-fn when_words(when: &Times, zone: &jiff::tz::TimeZone) -> String {
-    match when {
-        Times::AllDay { first, .. } => first.strftime("%A %-d %B").to_string(),
-        Times::Timed { start, .. } => {
-            let here = start.with_time_zone(zone.clone());
-            format!("{} at {}", here.strftime("%A %-d %B"), super::views::clock(here.time()))
         }
     }
 }
@@ -541,7 +626,10 @@ pub fn make_draft(window: &CalendarWindow, user_id: String, draft: Draft) {
     let window = window.clone();
     queued(move || {
         let writing = Arc::clone(&open);
-        let change = async move { writing.make_draft(&draft).await?.ok_or(MailError::Unsupported("making an event nobody named")) };
+        let change = move || {
+            let (writing, draft) = (Arc::clone(&writing), draft.clone());
+            async move { writing.make_draft(&draft).await?.ok_or(MailError::Unsupported("making an event nobody named")) }
+        };
         let this = window.clone();
         let away = away_day(&window, &fields);
         let named = quoted(&fields.title);
@@ -610,47 +698,30 @@ pub enum Meet {
 }
 
 /// Makes the event `fields` say in `calendar_id` of `user_id`'s account, through the core with its Undo, a Proton
-/// Meet link made for it first as `meet` says. Where `asks`, one that invites people asks first, as saving any change
-/// that mails them does (DESIGN.md, "Invitees told first"): `again` is called where the person cancels the question,
-/// so what was typed can be shown again. The new event's card asks nothing, its default button having named who is
-/// told ("Add and Invite John"); the toast names them after.
-pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, again: impl FnOnce() + 'static, meet: Meet, asks: bool) {
+/// Meet link made for it first as `meet` says. Nothing is asked: the new event's card named who is told on its default
+/// button ("Add and Invite John"). One that invites people shows at once and waits the account's Undo Send delay, its
+/// toast naming them, with Undo, which leaves nothing at Proton, a meeting included (DESIGN.md, "Telling people, with
+/// Undo").
+pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, meet: Meet) {
     let Some(open) = account(window, &user_id) else {
         super::drag::release_ghost(window);
         return;
     };
     // What making it mails: the invitation to each person invited, named in the toast.
     let nobody = EventFields { attendees: Vec::new(), ..fields.clone() };
-    let said = cera_core::calendar::said_told(
-        &made_said(window, &fields),
-        cera_core::calendar::told_words(&newly_invited(&nobody, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)), false).as_deref(),
-    );
-    let told = Told {
-        who: newly_invited(&nobody, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)),
-        when: when_words(&fields.when.clone().into(), &window.zone_of()),
-    };
-    let asked = question_told(
-        Asking { doing: Doing::Change, repeats: false, first: true, new_rule: false, invitees: 0, mailing: Some(mailing(&nobody, &fields)) },
-        &fields.title,
-        &told,
-    )
-    .filter(|_| asks);
+    let invited = newly_invited(&nobody, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email));
+    let said = made_said(window, &fields);
     let window = window.clone();
-    ask(&window.clone(), asked, move |which| {
-        if which.is_none() {
-            super::drag::release_ghost(&window);
-            again();
-            return;
-        }
+    queued(move || {
         let this = window.clone();
         let writing = Arc::clone(&open);
         let calendar = calendar_id.clone();
         let linked = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let told = Arc::clone(&linked);
-        queued(move || {
-            let made = fields.clone();
-            let making = async move {
-                let mut fields = fields;
+        let made = fields.clone();
+        let making = move || {
+            let (writing, calendar, mut fields, linked) = (Arc::clone(&writing), calendar.clone(), fields.clone(), Arc::clone(&linked));
+            async move {
                 let asked = match meet {
                     Meet::No => false,
                     Meet::Add => fields.conference.is_none(),
@@ -661,20 +732,26 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
                     linked.store(meet == Meet::IfAsked, std::sync::atomic::Ordering::Relaxed);
                 }
                 writing.make(&calendar, &fields).await
-            };
-            let open_now = Arc::clone(&open);
-            let away = away_day(&window, &made);
-            let named = quoted(&made.title);
-            run_showing(&window, &open, ("New Event", &named), said, making, move |done| {
-                if told.load(std::sync::atomic::Ordering::Relaxed) {
-                    let toast = adw::Toast::builder().title("Added a Proton Meet link automatically").button_label("Turn Off").build();
-                    let (window, open) = (this.clone(), open_now);
-                    toast.connect_button_clicked(move |_| super::meet::turn_off_automatic(&window, Arc::clone(&open)));
-                    this.add_toast(toast);
-                }
-                shown(&this, &user_id, &calendar_id, &made, done);
-            }, away);
-        });
+            }
+        };
+        let open_now = Arc::clone(&open);
+        let away = away_day(&window, &made);
+        let named = quoted(&made.title);
+        let shown_made = Shown::Made { calendar_id: calendar_id.clone(), fields: made.clone() };
+        let after = move |done: &Done| {
+            if told.load(std::sync::atomic::Ordering::Relaxed) {
+                let toast = adw::Toast::builder().title("Added a Proton Meet link automatically").button_label("Turn Off").build();
+                let (window, open) = (this.clone(), open_now);
+                toast.connect_button_clicked(move |_| super::meet::turn_off_automatic(&window, Arc::clone(&open)));
+                this.add_toast(toast);
+            }
+            shown(&this, &user_id, &calendar_id, &made, done);
+        };
+        if invited.is_empty() {
+            run_showing(&window, &open, ("New Event", &named), said, making, after, away);
+        } else {
+            run_held(&window, &open, ("New Event", &named), said, invited, shown_made, making, after);
+        }
     });
 }
 
@@ -705,14 +782,17 @@ pub fn chosen_time(window: &CalendarWindow) -> Option<cera_calendar::quick::Chos
     }
 }
 
-/// Deletes `item`'s event, asking first for one that repeats or has invitees; a one-off is undone instead.
+/// Deletes `item`'s event: a one-off at once with Undo; which occurrences asked first for a series with no one invited,
+/// in the popover on the event; one whose people are told, or a series deleted whole, which nothing could put back once
+/// made, shown gone at once and waiting the account's Undo Send delay, its toast naming those told, with Undo (DESIGN.md,
+/// "Telling people, with Undo").
 pub fn delete(window: &CalendarWindow, item: &Item) {
     if let Err(why) = editable(item) {
         window.toast(why);
         return;
     }
     let Some(open) = account(window, &item.user_id) else { return };
-    let (target, title) = (target(item), title_of(item));
+    let (target, title, key) = (target(item), title_of(item), item.key());
     // Those invited are each sent a cancellation.
     let people: Vec<String> = item.occurrence.attendees.iter().map(|attendee| super::popover::shown_name(&item.user_id, &attendee.person)).collect();
     let window = window.clone();
@@ -724,27 +804,41 @@ pub fn delete(window: &CalendarWindow, item: &Item) {
                 next();
             }
             Ok((asking, _)) => {
-                let asked = question(asking, &title);
                 let this = window.clone();
-                ask(&window, asked, move |which| {
-                    let Some(which) = which else {
-                        next();
-                        return;
-                    };
+                let named = quoted(&title);
+                let go = move |which: Occurrences| {
                     let writing = Arc::clone(&open);
-                    let said = format!("Deleted {}", quoted(&title));
-                    let said = cera_core::calendar::said_told(&said, cera_core::calendar::told_words(&people, !people.is_empty()).as_deref());
+                    let said = format!("Deleted {named}");
                     this.select(None);
-                    run(&this, &open, ("Delete", &quoted(&title)), said, async move { writing.remove(&target, which).await }, |_| {});
+                    let shown = Shown::Deleted { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), from: target.moment, which };
+                    let removing = move || {
+                        let (writing, target) = (Arc::clone(&writing), target.clone());
+                        async move { writing.remove(&target, which).await }
+                    };
+                    if !people.is_empty() || (asking.repeats && which == Occurrences::All) {
+                        run_held(&this, &open, ("Delete", &named), said, people, shown, removing, |_| {});
+                    } else {
+                        run(&this, &open, ("Delete", &named), said, removing, |_| {});
+                    }
+                };
+                let Some(question) = series_question(asking, &title, "Delete") else {
+                    go(occurrences_for(asking).unwrap_or(Occurrences::All));
+                    return;
+                };
+                // A click elsewhere deletes nothing.
+                super::series::ask(&window, question, None, Some(&key), None, move |which| match which {
+                    Some(which) => go(which),
+                    None => next(),
                 });
             }
         });
     });
 }
 
-/// Takes the invitation `item` shows off the person's calendar, after asking (Remove from Calendar…): the whole
-/// series where it repeats, the organiser told that the person declines where they had said yes or maybe
-/// (`cera_core::calendar::removal_question`). There is nothing to undo, so the toast says so.
+/// Takes the invitation `item` shows off the person's calendar (Remove from Calendar), the whole series where it
+/// repeats: gone at once, and waiting the account's Undo Send delay, with Undo, before it goes, the organiser told that
+/// the person declines where they had said yes or maybe and it was not cancelled. Nothing is asked: the toast says who
+/// is told, and Undo inside the wait sends nothing.
 pub fn remove_invitation(window: &CalendarWindow, item: &Item) {
     if let Err(why) = removable(item) {
         window.toast(why);
@@ -753,23 +847,19 @@ pub fn remove_invitation(window: &CalendarWindow, item: &Item) {
     let Some(open) = account(window, &item.user_id) else { return };
     let (target, title) = (target(item), title_of(item));
     let answer = item.occurrence.invited.and_then(|invited| invited.answer);
-    let asked = cera_core::calendar::removal_question(answer, item.occurrence.cancelled, &title);
-    // The organiser is told where the person had said yes or maybe to it, as the question says.
     let tells = !item.occurrence.cancelled && matches!(answer, Some(cera_core::invitations::Answer::Yes | cera_core::invitations::Answer::Maybe));
     let organiser: Vec<String> = item.occurrence.organizer.iter().filter(|_| tells).map(|person| super::popover::shown_name(&item.user_id, person)).collect();
     let this = window.clone();
     queued(move || {
-        ask(&this.clone(), Some(asked), move |which| {
-            if which.is_none() {
-                next();
-                return;
-            }
-            let writing = Arc::clone(&open);
-            let said = format!("Removed {} from your calendar", quoted(&title));
-            let said = cera_core::calendar::said_told(&said, cera_core::calendar::told_words(&organiser, true).as_deref());
-            this.select(None);
-            run(&this, &open, ("Remove from Calendar", &quoted(&title)), said, async move { writing.remove_from_calendar(&target).await }, |_| {});
-        });
+        let writing = Arc::clone(&open);
+        let said = format!("Removed {} from your calendar", quoted(&title));
+        this.select(None);
+        let shown = Shown::Deleted { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), from: None, which: Occurrences::All };
+        let removing = move || {
+            let (writing, target) = (Arc::clone(&writing), target.clone());
+            async move { writing.remove_from_calendar(&target).await }
+        };
+        run_held(&this, &open, ("Remove from Calendar", &quoted(&title)), said, organiser, shown, removing, |_| {});
     });
 }
 
@@ -785,7 +875,11 @@ pub fn move_to_calendar(window: &CalendarWindow, item: &Item, to: &str, name: &s
     let said = format!("Moved {named} to {name}");
     let writing = Arc::clone(&open);
     let window = window.clone();
-    queued(move || run(&window, &open, ("Calendar Change", &named), said, async move { writing.move_to(&target, &to).await }, |_| {}));
+    let moving = move || {
+        let (writing, target, to) = (Arc::clone(&writing), target.clone(), to.clone());
+        async move { writing.move_to(&target, &to).await }
+    };
+    queued(move || run(&window, &open, ("Calendar Change", &named), said, moving, |_| {}));
 }
 
 /// What `item`'s event dropped on the calendar `calendar_id` of `user_id`'s account does with `modifier` held, or why
@@ -911,11 +1005,15 @@ pub fn paste(window: &CalendarWindow) {
     let writing = Arc::clone(&open);
     let window = window.clone();
     let named = quoted(&title);
-    queued(move || run(&window, &open, ("Paste", &named), said, async move { writing.make(&calendar_id, &pasted).await }, |_| {}));
+    let making = move || {
+        let (writing, calendar_id, pasted) = (Arc::clone(&writing), calendar_id.clone(), pasted.clone());
+        async move { writing.make(&calendar_id, &pasted).await }
+    };
+    queued(move || run(&window, &open, ("Paste", &named), said, making, |_| {}));
 }
 
-/// Ctrl+Z: puts the last change back, once the changes on their way are done; one that would mail invitees again
-/// asks first.
+/// Ctrl+Z: puts the last change back, once the changes on their way are done. One still waiting to tell people is
+/// taken back with nothing sent; one made that told people tells them again, waiting as any such change does.
 pub fn undo(window: &CalendarWindow) {
     let window = window.clone();
     queued(move || undo_last(&window));
@@ -927,36 +1025,73 @@ fn undo_last(window: &CalendarWindow) {
         next();
         return;
     };
-    let invitees = last.undo.invitees();
-    let asked = (invitees > 0).then(|| Question {
-        heading: format!("Send Update to {}?", if invitees == 1 { "1 Invitee".to_owned() } else { format!("{invitees} Invitees") }),
-        body: "Undoing the change sends those invited the event as it was, by mail.".to_owned(),
-        answers: vec![(Occurrences::All, "Undo and Send".to_owned())],
-    });
-    let this = window.clone();
-    ask(window, asked, move |which| {
-        if which.is_none() {
-            this.undo_stack().borrow_mut().push(last);
+    if let Some(toast) = UNDO_TOAST.with(|last| last.borrow_mut().take()) {
+        toast.dismiss();
+    }
+    let Undoable { account, what, undo } = last;
+    let undo = match undo {
+        Taking::Held { id, title } => {
+            if account.undo_hold(id) {
+                let said = cera_core::calendar::put_back(&title);
+                window.toast(&said);
+                window.announce(&said);
+                super::drag::release_ghost(window);
+            } else {
+                // On its way already: once Proton has it, Ctrl+Z puts it back as any change made.
+                window.undo_stack().borrow_mut().push(Undoable { account, what, undo: Taking::Held { id, title } });
+                window.toast("On its way already: undo it again in a moment");
+            }
             next();
             return;
         }
-        let Undoable { account, what, undo } = last;
-        if let Some(toast) = UNDO_TOAST.with(|last| last.borrow_mut().take()) {
-            toast.dismiss();
-        }
-        let window = this.clone();
-        tasks::run(async move { account.undo(&undo).await }, move |done| {
-            // Undone, the store rings and the window reads it; refused, it reads again.
-            match done {
-                Ok(()) => window.toast(&format!("Undid {what}")),
-                Err(problem) => {
-                    window.toast(&format!("Proton did not take the undo: {problem}"));
-                    window.read();
-                }
+        Taking::Done(undo) => *undo,
+    };
+    if undo.invitees() > 0 {
+        // Putting it back tells those invited again: it waits for Undo as the change did.
+        let (shown, told, (calendar_id, event_id)) = undo_told(&undo, &account.user_id);
+        let named = match &undo {
+            Undo::Rewrite { fields, .. } | Undo::Remake { fields, .. } => quoted(&fields.title),
+            _ => "The event".to_owned(),
+        };
+        let writing = Arc::clone(&account);
+        let putting = move || {
+            let (writing, undo, calendar_id, event_id) = (Arc::clone(&writing), undo.clone(), calendar_id.clone(), event_id.clone());
+            async move { writing.undo(&undo).await.map(|()| Done { calendar_id, event_id, undo: None }) }
+        };
+        run_held(window, &account, (what, &named), format!("Undid {what}"), told, shown, putting, |_| {});
+        return;
+    }
+    let window = window.clone();
+    tasks::run(async move { account.undo(&undo).await }, move |done| {
+        // Undone, the store rings and the window reads it; refused, it reads again.
+        match done {
+            Ok(()) => window.toast(&format!("Undid {what}")),
+            Err(problem) => {
+                window.toast(&format!("Proton did not take the undo: {problem}"));
+                window.read();
             }
-            next();
-        });
+        }
+        next();
     });
+}
+
+/// What putting back `undo` shows while it waits, who it tells (by name, for `user_id`'s account), and the event it
+/// names.
+fn undo_told(undo: &Undo, user_id: &str) -> (Shown, Vec<String>, (String, String)) {
+    let names = |fields: &EventFields| fields.attendees.iter().map(|invitee| {
+        let name = crate::card_names::get().name(Some(user_id), "", &invitee.email);
+        if name.trim().is_empty() { invitee.email.clone() } else { name }
+    }).collect::<Vec<_>>();
+    match undo {
+        Undo::Rewrite { calendar_id, event_id, fields } => {
+            let times = if fields.repeat.is_some() { HeldTimes::Kept } else { HeldTimes::Own };
+            (Shown::Changed { calendar_id: calendar_id.clone(), event_id: event_id.clone(), fields: fields.clone(), times }, names(fields), (calendar_id.clone(), event_id.clone()))
+        }
+        Undo::Remake { calendar_id, fields } => (Shown::Made { calendar_id: calendar_id.clone(), fields: fields.clone() }, names(fields), (calendar_id.clone(), String::new())),
+        Undo::Restore { calendar_id, edit, .. } => (Shown::Nothing, edit.as_ref().map(&names).unwrap_or_default(), (calendar_id.clone(), String::new())),
+        Undo::Delete { calendar_id, event_id } | Undo::MoveBack { calendar_id, event_id, .. } => (Shown::Nothing, Vec::new(), (calendar_id.clone(), event_id.clone())),
+        Undo::Rejoin { calendar_id, .. } => (Shown::Nothing, Vec::new(), (calendar_id.clone(), String::new())),
+    }
 }
 
 /// How the keys move an event.
@@ -1283,46 +1418,6 @@ mod arrow_tests {
             },
             laid: event_of(&when, &zone),
         }
-    }
-
-    /// The alert's default is what it reads first (the narrowest change, or Send), All Events is the destructive one of
-    /// a delete, and a delete that tells people leaves the default on Cancel (V7).
-    #[test]
-    fn an_alert_defaults_to_its_first_choice() {
-        crate::gtk_test::run("an_alert_defaults_to_its_first_choice", || {
-            let _animations = crate::gtk_test::Animations::set(false);
-            let app = adw::Application::builder().application_id("dk.hviid.cera.test.calendar.alerts").build();
-            let _ = app.register(gio::Cancellable::NONE);
-            let window = CalendarWindow::new(&app);
-            window.present();
-            spin();
-            let asked = |question: Question| {
-                ask(&window, Some(question), |_| {});
-                spin();
-                let dialog = window.window().visible_dialog().and_downcast::<adw::AlertDialog>().expect("the alert");
-                window.window().visible_dialog().expect("shown").force_close();
-                spin();
-                dialog
-            };
-            let series = |heading: &str| Question {
-                heading: heading.to_owned(),
-                body: String::new(),
-                answers: vec![(Occurrences::This, "Only This Event".to_owned()), (Occurrences::ThisAndFollowing, "All Future Events".to_owned()), (Occurrences::All, "All Events".to_owned())],
-            };
-            let delete = asked(series("Delete a Repeating Event?"));
-            assert_eq!(delete.default_response().as_deref(), Some("0"), "Only This Event");
-            assert_eq!(delete.response_appearance("2"), adw::ResponseAppearance::Destructive, "All Events is the red one");
-            assert_eq!(delete.response_appearance("0"), adw::ResponseAppearance::Default);
-            assert_eq!(delete.response_label("0").as_str(), "Only This Event");
-            let change = asked(series("Change a Repeating Event?"));
-            assert_eq!(change.default_response().as_deref(), Some("0"));
-            assert_eq!(change.response_appearance("0"), adw::ResponseAppearance::Suggested);
-            let send = asked(Question { heading: "Send Invitation to Jane Doe?".into(), body: String::new(), answers: vec![(Occurrences::All, "Send".to_owned())] });
-            assert_eq!(send.default_response().as_deref(), Some("0"), "Send is what Return does");
-            let notify = asked(Question { heading: "Delete and Notify 2 Invitees?".into(), body: String::new(), answers: vec![(Occurrences::All, "Delete and Notify".to_owned())] });
-            assert_eq!(notify.default_response().as_deref(), Some("cancel"));
-            window.window().destroy();
-        });
     }
 
     /// The arrows go from an empty time onto an event and off it again, and Return (the button's own) opens it; an

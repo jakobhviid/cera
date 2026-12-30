@@ -229,8 +229,9 @@ pub fn event_actions(facts: EventFacts) -> Vec<Row> {
 /// Edit…, Duplicate and Copy where the calendar takes them (Copy always: what is copied is pasted elsewhere); an
 /// invitation's answers, each but the one given; the mail about it (Show Invitation in Mail, Show Message, Email
 /// Attendees…); Delete last in a group of its own, "Delete…" where it asks which occurrences first (`asks_first`: the
-/// event repeats), as the popover's; for an invitation the person may take off their calendar, Remove from Calendar…
-/// takes its place, alone at the end (`act:remove`, always asked first). Each entry is its ID (the one list's `act:` IDs, and `act:edit`, `act:copy`,
+/// event repeats and has no one invited), as the popover's; for an invitation the person may take off their calendar,
+/// Remove from Calendar takes its place, alone at the end (`act:remove`: at once, its organiser's word waiting for
+/// Undo where they are told). Each entry is its ID (the one list's `act:` IDs, and `act:edit`, `act:copy`,
 /// `act:delete`) and its title.
 pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, String)>> {
     const GROUPS: &[&[&str]] = &[
@@ -246,7 +247,7 @@ pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, Strin
         entries.push(("act:delete".to_owned(), if asks_first { "Delete…" } else { "Delete" }.to_owned()));
     }
     if facts.can_remove && !facts.can_change {
-        entries.push(("act:remove".to_owned(), "Remove from Calendar…".to_owned()));
+        entries.push(("act:remove".to_owned(), "Remove from Calendar".to_owned()));
     }
     entries.push(("act:copy".to_owned(), "Copy".to_owned()));
     GROUPS
@@ -259,7 +260,7 @@ pub fn event_menu(facts: EventFacts, asks_first: bool) -> Vec<Vec<(String, Strin
 /// The key beside an event's menu entry `id` ([`event_menu`]'s IDs), on `platform`: the Calendar window's key that
 /// does exactly the entry on the event the menu is open on, which opening the menu selects ("Across the flow" C of
 /// the events flow review: every menu shows its items' keys, as GNOME's and the Mac's menus do). Open is Return; Join
-/// Meeting, Edit…, Duplicate, Copy and Delete the window's table's; the answers and Remove from Calendar… have none (the
+/// Meeting, Edit…, Duplicate, Copy and Delete the window's table's; the answers and Remove from Calendar have none (the
 /// Delete key on an invitation does not remove it). On GNOME it is an accelerator ("<Control>d") for the menu model's
 /// `accel` attribute, on the Mac the symbols.
 pub fn event_menu_key(id: &str, platform: Platform) -> Option<String> {
@@ -1065,14 +1066,14 @@ mod tests {
             [vec!["Open", "Join Meeting"], vec!["Copy"], vec!["Maybe", "Decline"], vec!["Show Invitation in Mail", "Email Attendees…"]],
             "an invitation: its answers but the one given, no Edit… or Delete, which only the organiser has"
         );
-        // An invitee may take the invitation off their calendar: Remove from Calendar… alone at the end, where Delete
+        // An invitee may take the invitation off their calendar: Remove from Calendar alone at the end, where Delete
         // is the organiser's; never both, and never where the calendar is read-only.
         let removable = EventFacts { can_remove: true, ..invited };
         assert_eq!(
             titles(removable, false),
-            [vec!["Open", "Join Meeting"], vec!["Copy"], vec!["Maybe", "Decline"], vec!["Show Invitation in Mail", "Email Attendees…"], vec!["Remove from Calendar…"]]
+            [vec!["Open", "Join Meeting"], vec!["Copy"], vec!["Maybe", "Decline"], vec!["Show Invitation in Mail", "Email Attendees…"], vec!["Remove from Calendar"]]
         );
-        assert_eq!(titles(removable, true).last(), Some(&vec!["Remove from Calendar…".to_owned()]), "asked first, repeating or not");
+        assert_eq!(titles(removable, true).last(), Some(&vec!["Remove from Calendar".to_owned()]), "never asked first, repeating or not");
         assert!(!event_menu(EventFacts { can_change: true, can_remove: true, ..invited }, false).iter().flatten().any(|(id, _)| id == "act:remove"), "the organiser deletes");
         // Every action of the one list is in the menu.
         let all = EventFacts { link: true, invited: Some(None), cancelled: false, can_change: true, can_remove: false, attendees: true, from_message: true };

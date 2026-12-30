@@ -44,11 +44,12 @@ mod setup;
 mod sharing;
 pub mod shown;
 mod store;
+mod telling;
 mod user_settings;
 mod warm;
 mod whole;
 pub use adding::{HolidaysCalendar, holidays_in_language, holidays_of_country, subscription_refusal, suggested_holidays};
-pub use changes::{Asking, Doing, Done, Mailing, Question, Target, Told, Undo, copied, mailing, newly_invited, question, question_told, removal_question, said_told, told, told_words, with_meet_said};
+pub use changes::{Asking, Doing, Done, Mailing, SeriesQuestion, Target, Undo, copied, mailing, newly_invited, occurrences_for, said_told, series_question, told, told_words};
 pub use draft::{Draft, UNNAMED};
 pub use edit::{Answered, EventFields, Invitee, OfflineChange, Occurrences, RefusedChange, Reminder, Reply, ReplyState, Split, When};
 pub use background::{BRING_IN_AT_MOST, BRING_IN_GAP, Background, HeldBack, LOOK_AGAIN, Rounds, Wants};
@@ -62,6 +63,8 @@ pub use warm::{FILL_MONTHS_AHEAD, FILL_MONTHS_BACK, FILL_PART_GAP};
 pub use whole::Filled;
 pub use reminders::{DueReminder, LOOK_AHEAD};
 pub use setup::{CALENDAR_COLOURS, FIRST_CALENDAR_NAME};
+pub(crate) use telling::Holds;
+pub use telling::{HeldTimes, Hold, LEAST_WAIT_SECONDS, Shown, Telling, answer_taken_back, answered_words, not_sent, put_back, told_in};
 pub use user_settings::{CalendarSetting, CalendarSettings, default_calendar};
 pub(crate) use user_settings::Answer as CalendarUserSettingsAnswer;
 pub(crate) use meet::Meetings;
@@ -862,7 +865,8 @@ impl OpenAccount {
                 });
             }
         }
-        found.sort_by_key(|found| found.occurrence.moment);
+        // The changes waiting to tell people, shown as they will be (`telling`).
+        self.holds().show(calendar_id, &mut found, from, to);
         Ok(found)
     }
 

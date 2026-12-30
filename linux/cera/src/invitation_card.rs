@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_calendar::recurrence::When as Times;
-use cera_core::calendar::ReplyState;
+use cera_core::calendar::{ReplyState, Shown, Telling};
 use cera_core::core::OpenAccount;
 use cera_core::invitations::{Answer, InMessage, Invitation, InvitationState, Progress, Unanswerable, When};
 use gtk::{gio, glib};
@@ -184,34 +184,61 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
             if held.borrow().your_answer() == Some(chosen) {
                 return;
             }
-            group.set_sensitive(false);
+            // Shown at once, waiting the account's Undo Send delay before it goes, with Undo (DESIGN.md, "Telling
+            // people, with Undo"); a second answer meanwhile takes the first one's place.
             let mut answering = held.borrow().clone();
-            let writing = Arc::clone(&account);
-            let (account, frame, held, title) = (Arc::clone(&account), frame.clone(), Rc::clone(&held), title.clone());
-            // After the calendar's other changes, as the Calendar window's answers go (`calendar::answers::in_turn`).
-            crate::calendar::answers::in_turn(move |finished| {
+            let given = answering.your_answer();
+            let shown = match answering.calendar_event() {
+                Some((calendar_id, event_id)) => Shown::Answered { calendar_id, event_id, answer: chosen },
+                None => Shown::Nothing,
+            };
+            let (account, frame, held, title, organizer, group) = (Arc::clone(&account), frame.clone(), Rc::clone(&held), title.clone(), organizer.clone(), group.downgrade());
+            let holding = Arc::clone(&account);
+            tasks::run(async move { holding.hold(shown).await }, move |hold| {
+                let hold = match hold {
+                    Ok(hold) => hold,
+                    Err(problem) => {
+                        toast(&format!("The answer was not sent: {problem}"));
+                        fill(&account, &frame, &held);
+                        return;
+                    }
+                };
+                let said = cera_core::calendar::said_told(&cera_core::calendar::answered_words(chosen, &title), cera_core::calendar::told_in(std::slice::from_ref(&organizer), hold.seconds).as_deref());
+                // In front at once, never queued behind another toast while its wait runs out unseen.
+                let undo = adw::Toast::builder().title(&said).button_label("Undo").timeout(hold.seconds).priority(adw::ToastPriority::High).build();
+                {
+                    let (account, title, group) = (Arc::clone(&account), title.clone(), group.clone());
+                    undo.connect_button_clicked(move |_| {
+                        if account.undo_hold(hold.id) {
+                            toast(&cera_core::calendar::answer_taken_back(&title));
+                            // The buttons back at the answer given before: the same as the card's, so nothing is sent.
+                            if let Some(group) = group.upgrade() {
+                                group.set_active_name(given.map(name_of));
+                            }
+                        }
+                    });
+                }
+                crate::application::toast_in_front_with(undo.clone());
+                let (sending, writing) = (Arc::clone(&account), Arc::clone(&account));
                 tasks::run(
                     async move {
-                        let done = writing.answer_invitation(&mut answering, chosen).await;
+                        let done = sending.after_hold(hold, async { writing.answer_invitation(&mut answering, chosen).await }).await;
                         (answering, done)
                     },
                     move |(answered, done)| {
+                        // Gone or taken back: its "told in 10 s" no longer holds.
+                        undo.dismiss();
                         match done {
-                            Ok(()) => {
+                            Ok(Telling::Sent(())) => {
                                 held.replace(answered);
-                                toast(&match chosen {
-                                    Answer::Yes => format!("Accepted “{title}”"),
-                                    Answer::Maybe => format!("Answered Maybe to “{title}”"),
-                                    Answer::No => format!("Declined “{title}”"),
-                                });
                             }
+                            Ok(Telling::Undone | Telling::Replaced) => return,
                             Err(problem) => toast(&format!("The answer was not sent: {problem}")),
                         }
                         fill(&account, &frame, &held);
                         if let Some(window) = crate::calendar::open_window() {
                             window.read();
                         }
-                        finished();
                     },
                 );
             });

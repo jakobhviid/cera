@@ -3,7 +3,7 @@
 //! a dialog over it. Every word, order and rule it says is here, so GNOME's pane and the Mac's inspector (10E) say the
 //! same: its groups in order ([`Group`], [`ORDER`]), Repeat's line for one event of a series changed alone
 //! ([`repeat_line`]), the people as rows with their answers ([`PersonRow`]), the line that says what waits to be sent
-//! ([`held_words`]), the delete button of the card's header, the pane's too ([`delete_button`]), when the pane shows
+//! and who it tells ([`held_words`], [`held_under`]), the delete button of the card's header, the pane's too ([`delete_button`]), when the pane shows
 //! by itself ([`shown_by_default`]) and what it shows with no event chosen ([`up_next`]).
 //!
 //! The pane asks Proton nothing to open: what it says is the store's, as the card's is (`tests/core/guard.rs`).
@@ -187,26 +187,69 @@ pub fn held_words(changed: &[&str], invites: bool) -> String {
     format!("{state}: {list}")
 }
 
-/// Under [`held_words`] in the pane: what lets the change go and what sends it.
-pub const HELD_IN_PANE: &str = "Discard lets it go; leaving this event asks to send it";
-/// Under [`held_words`] in the card.
-pub const HELD_IN_CARD: &str = "Escape lets it go; leaving the card asks to send it";
+/// What [`held_words`] names for a change of the people ("the people"), which tells only those added and taken off.
+pub const PEOPLE_CHANGED: &str = "the people";
+/// What [`held_words`] names for a change of the reminders, the person's own, which tells no one.
+pub const REMINDERS_CHANGED: &str = "the reminders";
+
+/// Names in words, as a toast or the held line says who is told: "John Smith", "Jane Doe and John Smith", "Jane Doe,
+/// John Smith and Bo", "Jane Doe and 3 others" from four on. None for none.
+pub fn people_named(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [one] => Some(one.clone()),
+        [first, rest @ ..] if rest.len() > 2 => Some(format!("{first} and {} others", rest.len())),
+        [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+    }
+}
+
+/// The addresses a held change tells as it goes, for the held line to name beforehand: `changed` as [`held_words`]
+/// has it; `before` the event's people; `after` its people once changed, where they were. The update goes to everyone
+/// still invited when anything but the people and the reminders changed, the invitation to those added and the
+/// cancellation to those taken off (`cera_core::calendar::told` says the same of the change made, by Proton's rules).
+pub fn held_told(changed: &[&str], before: &[String], after: Option<&[String]>) -> Vec<String> {
+    let after = after.unwrap_or(before);
+    let held = |list: &[String], email: &str| list.iter().any(|other| other.eq_ignore_ascii_case(email));
+    let updates = changed.iter().any(|what| *what != PEOPLE_CHANGED && *what != REMINDERS_CHANGED);
+    let mut told: Vec<String> = after.iter().filter(|email| updates || !held(before, email)).cloned().collect();
+    told.extend(before.iter().filter(|email| !held(after, email)).cloned());
+    told
+}
+
+/// Under [`held_words`], in the pane (`pane`) or the card: who is told and when, so the person reads it before
+/// anything goes ("John Smith is told when you leave this event"; "…, with a Proton Meet link added, …" where one is
+/// made with it, `meet`), or, telling no one, when it is saved.
+pub fn held_under(told: &[String], meet: bool, pane: bool) -> String {
+    let when = if pane { "when you leave this event" } else { "when the card closes" };
+    match people_named(told) {
+        Some(names) => {
+            let verb = if told.len() == 1 { "is" } else { "are" };
+            let meet = if meet { ", with a Proton Meet link added," } else { "" };
+            format!("{names} {verb} told{meet} {when}")
+        }
+        None => format!("Saved {when}"),
+    }
+}
+
 /// The held line's button that lets the change go.
 pub const DISCARD: &str = "Discard";
 
-/// The held line's button that sends what waits now, asking as any change to such an event does.
-pub fn held_button(invites: bool) -> &'static str {
-    if invites { "Send Update…" } else { "Save…" }
+/// The held line's button that sends what waits now, rather than on leaving: "Send Now" where people are told, "Save
+/// Now" where no one is.
+pub fn held_button(tells: bool) -> &'static str {
+    if tells { "Send Now" } else { "Save Now" }
 }
 
 /// What deleting an event from its card or pane does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deleting {
-    /// Deleted at once, with Undo: a one-off with no one invited.
+    /// Deleted at once: a one-off with Undo, a meeting with its cancellations waiting for Undo (DESIGN.md, "Telling
+    /// people, with Undo"), a series with people whole, as Proton deletes it.
     Delete,
-    /// Asked first: which occurrences, for one that repeats; who is told, for one with invitees.
+    /// A series with no one invited: which occurrences is asked first, in a popover on the event.
     DeleteAsking,
-    /// An invitation the person did not organise, taken off their calendar (asked first).
+    /// An invitation the person did not organise, taken off their calendar at once, its organiser's word waiting for
+    /// Undo where they are told.
     Remove,
 }
 
@@ -226,10 +269,10 @@ pub struct DeleteButton {
 /// `invites`, people are invited to it, who are told. None for an event that cannot be changed or removed.
 pub fn delete_button(can_change: bool, removable: bool, repeats: bool, invites: bool) -> Option<DeleteButton> {
     let (act, words) = if removable {
-        (Deleting::Remove, "Remove from Calendar…")
+        (Deleting::Remove, "Remove from Calendar")
     } else if !can_change {
         return None;
-    } else if repeats || invites {
+    } else if repeats && !invites {
         (Deleting::DeleteAsking, "Delete…")
     } else {
         (Deleting::Delete, "Delete")
@@ -298,19 +341,40 @@ mod tests {
         assert_eq!(held_words(&["the time", "the place", "the time"], true), "Not sent yet: the time and the place");
         assert_eq!(held_words(&["the title"], false), "Not saved yet: the title");
         assert_eq!(held_words(&["the title", "the place", "the notes"], false), "Not saved yet: the title, the place and the notes");
-        assert_eq!(held_button(true), "Send Update…");
-        assert_eq!(held_button(false), "Save…");
+        assert_eq!(held_button(true), "Send Now");
+        assert_eq!(held_button(false), "Save Now");
     }
 
-    /// The delete button follows the event (ROADMAP's EV3a line): at once for a one-off, asking for a series or a
-    /// meeting, Remove from Calendar… for an invitation, none for one that cannot be changed.
+    /// The held line names who is told before anything goes (the flow's review A, B: "John Smith is told when you
+    /// leave this event"), by the change: everyone for new words or times, the added and the removed for people alone,
+    /// no one for reminders.
+    #[test]
+    fn the_held_line_names_who_is_told_and_when() {
+        let list = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+        let (before, after) = (list(&["anna@x.org", "bo@x.org"]), list(&["anna@x.org", "cy@x.org"]));
+        assert_eq!(held_told(&["the time"], &before, None), before);
+        assert_eq!(held_told(&[PEOPLE_CHANGED], &before, Some(&after)), list(&["cy@x.org", "bo@x.org"]), "only the added and the removed");
+        assert_eq!(held_told(&["the place", PEOPLE_CHANGED], &before, Some(&after)), list(&["anna@x.org", "cy@x.org", "bo@x.org"]));
+        assert!(held_told(&[REMINDERS_CHANGED], &before, None).is_empty(), "a reminder is the person's own");
+        assert_eq!(held_under(&list(&["John Smith"]), false, true), "John Smith is told when you leave this event");
+        assert_eq!(held_under(&list(&["Jane Doe", "John Smith"]), true, false), "Jane Doe and John Smith are told, with a Proton Meet link added, when the card closes");
+        assert_eq!(held_under(&[], false, true), "Saved when you leave this event");
+        assert_eq!(people_named(&list(&["A", "B", "C"])).as_deref(), Some("A, B and C"));
+        assert_eq!(people_named(&list(&["A", "B", "C", "D"])).as_deref(), Some("A and 3 others"));
+        assert_eq!(people_named(&[]), None);
+    }
+
+    /// The delete button follows the event: at once for a one-off and a meeting (whose cancellations wait for Undo),
+    /// asking which occurrences only for a series with no one invited, Remove from Calendar for an invitation, none for
+    /// one that cannot be changed.
     #[test]
     fn the_delete_button_follows_the_event() {
         let act = |can, removable, repeats, invites| delete_button(can, removable, repeats, invites).map(|button| (button.act, button.words));
         assert_eq!(act(true, false, false, false), Some((Deleting::Delete, "Delete")));
         assert_eq!(act(true, false, true, false), Some((Deleting::DeleteAsking, "Delete…")));
-        assert_eq!(act(true, false, false, true), Some((Deleting::DeleteAsking, "Delete…")));
-        assert_eq!(act(false, true, false, false), Some((Deleting::Remove, "Remove from Calendar…")));
+        assert_eq!(act(true, false, false, true), Some((Deleting::Delete, "Delete")), "a meeting's cancellations wait for Undo");
+        assert_eq!(act(true, false, true, true), Some((Deleting::Delete, "Delete")), "Proton deletes a series with people whole");
+        assert_eq!(act(false, true, false, false), Some((Deleting::Remove, "Remove from Calendar")));
         assert_eq!(act(false, false, false, false), None);
         assert_eq!(delete_button(true, false, false, false).map(|button| button.command), Some("delete-event"));
     }

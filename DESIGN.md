@@ -1768,22 +1768,52 @@ dragging mail in.
   orchestrator, 2026-12-30), its tooltip and screen reader saying "not yet at Proton" and its card "Not yet at Proton:
   shown as it will be once Proton has it". A meeting's change goes with the same mails as before, but the event shows
   first, then the invitees are mailed, then Proton is given the change, so a meeting moved never jumps back while its
-  mails go; the order is the core's, the Mac's too. A drop that asks first (whom to tell, which occurrences) keeps
-  its ghost where it was dropped while the question is open. Refused, the event is back as Proton keeps it and a toast says why,
-  naming it: "“Design review” is back as it was: Proton did not take the change (…)", "“…” is back: Proton did not
-  take its removal (…)", "“…” was not made: Proton refused it (…)", "“…” is as it was: the answer was not sent (…)".
-  The toasts name the event and who was told: "Moved “Design review”, Friday 2 January, 14:00. Anna Berg was told",
-  "Anna Berg and Bo Lund were told", "Anna Berg and 3 others were told", "No one was told" (a change that mails no
-  one), an answer "Accepted “Design review”. Jane Doe was told" (the organiser); Undo where the change has it. The
+  mails go; the order is the core's, the Mac's too. A change that tells people waits first, shown all the while
+  ("Telling people, with Undo", below). A drop that asks which occurrences keeps its ghost where it was dropped while
+  the question is open. Refused, the event is back as Proton keeps it and a toast says why, naming it, with **Try
+  Again** (the change once more; one that tells people waits again): "“Design review” is back as it was: Proton did
+  not take the change (…)", "“…” is back: Proton did not take its removal (…)", "“…” was not made: Proton refused it
+  (…)", "“…” is as it was: Proton did not take it (…)" (an answer). The toasts name the event and who is told:
+  "Moved “Design review”, Friday 2 January, 14:00. Anna Berg is told in 10 s", "Anna Berg and Bo Lund are told in
+  10 s", "Anna Berg and 3 others are told in 10 s", "No one was told" (a change that mails no one), an answer
+  "Accepted “Design review”. Jane Doe is told in 10 s" (the organiser, from the card, Go To and a notification
+  alike); Undo where the change has it. The
   grid goes on being drawn while a card is open: the card follows its event where its tile goes, the tile outlined in
   the accent while its card is open, the focus staying in the card. A change the card keeps (one that repeats or has
-  invitees, asked about once as the card closes) is said at its foot, "Not sent yet: the time and the place" ("Not
-  saved yet: …" for a repeating event with no invitees) over "Escape lets it go; leaving the card asks to send it",
-  with Send Update… (Save…) at its end; a time kept shows on the grid, dashed, where it puts the event ("Not sent yet"
-  under the title). Escape closes the card and lets what it keeps go ("“Design review” is as it was: the change was
-  let go"); any other way of leaving it (a click outside, Send Update…, Edit…) asks to send it. A card in the bottom
+  invitees, sent as one change as the card closes) is said at its foot, "Not sent yet: the time and the place" ("Not
+  saved yet: …" for a repeating event with no invitees) over who is told and when ("Anna Berg and Bo Lund are told
+  when the card closes", "Saved when the card closes"; ", with a Proton Meet link added," where one is made with it),
+  with **Send Now** (Save Now) at its end, which sends it now and keeps the card open; a time kept shows on the grid,
+  dashed, where it puts the event ("Not sent yet" under the title). Escape closes the card and lets what it keeps go
+  ("“Design review” is as it was: the change was let go"); any other way of leaving it (a click outside, Send Now,
+  Edit…) sends it, waiting for Undo where it tells people, and a series with no one invited asks which of its events
+  first, in a popover at Send Now where it was pressed, else on the event. A card in the bottom
   sheet, or opened from the agenda, has the view wait while it is open. **Requests:** the same writes as before, shown
   earlier; a refused change costs one (`tests/core/guard.rs`, "at once").
+- **Telling people, with Undo** (the events flow's reviews, EV3b, approved by the maintainer 2026-12-30; built on
+  GNOME 2026-12-30): mail to an event's people waits instead of asking. A change that tells anyone (an invitation, an
+  update, a cancellation, an answer, Remove from Calendar where the organiser is told) shows at once as it will be,
+  outlined dashed as on its way, and waits the account's Undo Send delay (Proton's setting, at least 5 s where it is
+  off), its toast naming who is told and when, "Moved “Design review”, Friday 2 January, 14:00. Anna Berg is told in
+  10 s", with **Undo** for as long as it waits (the toast in front at once, never queued behind another while the
+  wait runs out unseen, and gone once the change has gone, found on the VM 2026-12-30); a card or pane open on the
+  event shows the change as it will be and leaves it waiting; Undo (or Ctrl+Z) inside the wait puts it back with nothing sent,
+  "Put back “Design review”. No one was told" ("Took back your answer to “Design review”. No one was told" for an
+  answer). Once the wait is over it goes as it always went, and Ctrl+Z then puts it back as any change made, which
+  tells them again and waits again. The card, the pane and the new event's card say beforehand who will be told (the
+  held line, "Add and Invite John"), so nothing asks: the alerts "Send Update to 3 Invitees?", "Delete and Notify",
+  "Send Invitation?" and "Remove from Calendar?" went. A second answer while the first waits takes its place, so the
+  organiser gets one reply. A series deleted whole waits too, though it tells no one, since nothing could put it back
+  once Proton has it. A change to an event whose earlier change still waits sends that one first, so the second is
+  made on what Proton will have; quitting sends what waits (for up to 15 s) rather than losing it; a crash loses a
+  change still waiting, which never reached Proton (decided by the agent, 2026-12-30). There is no Don't Send: Cera's
+  changes mail what changed (ARCHITECTURE.md, "Invitations"). **Which events of a series:** a change to a series
+  with no one invited asks in a small popover on the event (at the ghost of a drag, at Send Now where it was
+  pressed), "Move “Standup”:" ("Change", "Delete") with Only This Event (selected, what Return does), All Future
+  Events (not from its first event) and All Events, Escape changing nothing; a series with people is changed or
+  deleted whole without a question, as Proton changes such a series (`cera_core::calendar::series_question`, so the
+  Mac asks the same). **Requests:** an undone change asks Proton nothing; one sent after the wait asks exactly what it
+  asked before the wait existed (`tests/core/guard.rs`, "held"). Flatpak impact: none.
 - **Year, built on GNOME (2026-12-27):** the year's twelve months as mini months in a flow of two to four columns (a
   month's weeks from the person's week start, week numbers beside them where Show Week Numbers is on, the days of
   other months left blank), January first, a year with this month in it opening scrolled to it. A day is shaded by how
@@ -1825,7 +1855,7 @@ dragging mail in.
     where the other windows have Search Mail. The rows are the same as in every other window otherwise.
   - **Every menu shows its keys** (the events flow review's "Across the flow" C): an event's right click and the
     card's menu show each entry's key dimmed at its end, as GNOME's menus show an accelerator: Open Return, Join Meeting
-    Ctrl+J, Edit… Ctrl+E, Duplicate Ctrl+D, Copy Ctrl+C, Delete Delete; the answers and Remove from Calendar… have
+    Ctrl+J, Edit… Ctrl+E, Duplicate Ctrl+D, Copy Ctrl+C, Delete Delete; the answers and Remove from Calendar have
     none (`cera_core::one_list::event_menu_key`, a key the window's and acting on the event the menu selects). The main
     menu's entries show theirs as before.
   - **The card's focus ring is the keyboard's:** a card opened by a click shows no ring on its title's line; one
@@ -1933,20 +1963,21 @@ dragging mail in.
   top end: **Delete** as an icon (a trash, grey, red on hover and on the keyboard's focus as the composer's Discard),
   then **Edit…** (the event's pane, Ctrl+E) and the event's menu (maintainer, 2026-12-30: "I need delete often. The
   others stay in the menu"). The icon follows the event (`cera_calendar::pane::delete_button`): "Delete (Delete)" for
-  a one-off, deleted at once with Undo; "Delete… (Delete)" for one that repeats or invites anyone, which asks which
-  occurrences or tells the invitees as Delete does everywhere; "Remove from Calendar… (Delete)" for an invitation the
-  person did not organise; none for an event that cannot be changed. The menu is the right click's list without what
-  the card shows (Open, Edit…, Join Meeting, the answers while they show, and Delete or Remove from Calendar…, which
+  a one-off or one with people, deleted at once with Undo (the cancellations waiting for it, "Telling people, with
+  Undo"); "Delete… (Delete)" for a series with no one invited, which asks which of its events in a popover on the
+  event; "Remove from Calendar (Delete)" for an invitation the person did not organise; none for an event that
+  cannot be changed. The menu is the right click's list without what
+  the card shows (Open, Edit…, Join Meeting, the answers while they show, and Delete or Remove from Calendar, which
   are the icon): Duplicate, Copy; Show Invitation in Mail, Show Message, Email Attendees…. One that cannot be changed
   has the same lines, read only (the place and notes whole, to be selected and copied), and says why at its foot.
   **Its keys:** the arrows from line to line, Return or Space presses one, Tab goes to the header's buttons (Shift+Tab
   to the menu), Escape closes a line's field and then the card, the focus going back to the event in the grid; with
   no field open the event's keys act on it as in the grid (Delete, Ctrl+D, Ctrl+C, Ctrl+J, Ctrl+E). Each change is
   saved as its line closes: a one-off at once with Undo; one that repeats or has invitees keeps its changes until the
-  card closes and asks once, said at the card's foot ("Not sent yet: the time and the place") with **Send Update…**
-  (Save… for one with no invitees), which asks now and keeps the card open, hidden while the question shows; Escape
-  lets them go ("Changes show at once"). A confirmation the card opens (Delete…, a meeting's question) closes the card
-  first. **Requests:** opening and reading it asks Proton nothing; the repeat in words, the event's reminders and the
+  card closes and sends them as one change, said at the card's foot ("Not sent yet: the time and the place", who is
+  told and when) with **Send Now** (Save Now for one with no invitees), which sends now and keeps the card open;
+  Escape lets them go ("Changes show at once"). Delete… of a series closes the card first for its popover.
+  **Requests:** opening and reading it asks Proton nothing; the repeat in words, the event's reminders and the
   calendar's own are read from the store (`tests/core/guard.rs`, "an event's popover read"). Where Cera differs from
   GNOME Calendar: its preview popover reads only and opens the editor for any change; Cera's edits the simple lines in
   place, as Calendar.app's does.
@@ -1955,9 +1986,9 @@ dragging mail in.
   the menus' rule (the frequent first, Delete last in a group of its own): Open (its popover), Join Meeting where it
   has a link; Edit…, Duplicate and Copy (Edit… and Duplicate where the calendar takes them, Copy always); for an
   invitation Accept, Maybe and Decline, each but the answer given; Show Invitation in Mail, Show Message (for one made
-  from a message), Email Attendees… (where it invites anyone); Delete, or "Delete…" for a repeating event, which asks
-  which occurrences as the popover's does (where the person may change the event); for an invitation the person may
-  take off their calendar (one they did not organise, in a calendar they can write to), **Remove from Calendar…**
+  from a message), Email Attendees… (where it invites anyone); Delete, or "Delete…" for a series with no one invited,
+  which asks which occurrences as the card's does (where the person may change the event); for an invitation the
+  person may take off their calendar (one they did not organise, in a calendar they can write to), **Remove from Calendar**
   in Delete's place, alone at the end (below). The event's one list
   ("One list, everywhere") with the window's Edit…, Copy and Delete (`cera_core::one_list::event_menu`); each does what
   the popover's, Go To's or the key's does, and asks Proton nothing more.
@@ -1993,12 +2024,17 @@ dragging mail in.
   Required, Remove), and **Add People** under them is the composer's recipients field, completed from the account's
   contacts; contacts dropped from Contacts onto Add People are invited. An invitee's note with their answer is EV3c's.
   **Changes** are kept as each line is left, as the card's are: a one-off at once with Undo; one that repeats or has
-  invitees holds them, said in the bar at the pane's foot ("Not sent yet: the time and the place", "Discard lets it
-  go; leaving this event asks to send it") with **Discard** and **Send Update…** (Save… with no invitees), and sends
-  them as one change, asking once, when the pane leaves the event (another shown, the pane hidden, the window closed).
-  The header's Delete icon is the card's, in the pane's header too, rather than a button at its foot (decided by the
-  agent, 2026-12-30: one place for it on both). Choosing which occurrences before changing a series (the review's
-  scope-first control) is EV3b's. A new event's card moved here by More… keeps its sentence and its fields, Return
+  invitees holds them, said in the bar at the pane's foot ("Not sent yet: the time and the place", "Anna Berg is told
+  when you leave this event") with **Discard** and **Send Now** (Save Now with no invitees), and sends them as one
+  change when the pane leaves the event (another shown, the pane hidden, the window closed), waiting for Undo where
+  it tells people ("Telling people, with Undo"). The header's Delete icon is the card's, in the pane's header too,
+  rather than a button at its foot (decided by the agent, 2026-12-30: one place for it on both). **A series with no
+  one invited** has the scope first, at the pane's top (the reviews' scope-first control): **This Event | All
+  Events**, This Event chosen as the pane opens, since the occurrence shown is what was opened, and the changes held
+  then go to the events chosen with no question; All Future Events is not among them, staying in the popover on the
+  event, which a change of Repeat asks with This Event chosen (decided by the agent, 2026-12-30: a two-way switch reads
+  at a glance, as Calendar.app's and Fantastical's do, and from-here-on is the rarer choice). A series with people
+  has no switch: it changes whole. A new event's card moved here by More… keeps its sentence and its fields, Return
   making the event, which the pane then shows for what the card leaves out. **Requests:** the pane reads the store
   only, as the card does: opening it, its sub-pages and Up next ask Proton nothing (`tests/core/guard.rs`). Flatpak
   impact: none.
@@ -2042,24 +2078,22 @@ dragging mail in.
   The picker is a function of a row that holds a zone (`crate::zones::ZoneRow`) and gives the zone chosen to whatever
   asked, the event's pane's Time Zone page among them. On the Mac the picker is Go To's list on the same
   rows (M3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
-- **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each).
-- **Invitees told first:** a change that mails them asks "Send Update to 3 Invitees?" with Send and Cancel (the new
-  event's card excepted: its default button names who is told, "Add and Invite John", and Return asks nothing more); deleting
-  says "Delete and Notify". There is no Don't Send: Cera's changes mail what changed (ARCHITECTURE.md, "Invitations").
+- **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each), in a
+  popover on the event, and **people are told with Undo**, never asked ("Telling people, with Undo").
 - **Join Meeting** from 10 minutes before until the end, in the popover, the notification and the tray, for Proton
   Meet and links the core recognises. Ctrl+J and Go To's "Join “Standup”" join the event selected where it has a
   link, else the soonest shown whose Join is on offer now; with neither, a toast says there is no meeting to join
   (built on GNOME, 2026-12-28).
 - **Proton Meet links,** made as the web calendar makes them (maintainer, 2026-12-27: "it is nothing new, so port
   it"). Add Proton Meet Link, the meeting's line in the card and the pane of an event the person organises with none,
-  makes the meeting at once, as the person asked for it (with the change itself, after "Send Update?" where invitees
-  are told, so a question cancelled makes none), and puts its link into the event, and the card stays open, saying "Adding a Proton Meet link…", then shows the meeting's line, named "Proton Meet" and never by
-  its link (maintainer's report, 2026-12-29: it closed instead); a change that asks first ("Send Update?", an event with
-  invitees or one that repeats) closes it for the question, and one cancelled or refused offers Add Proton Meet Link
+  makes the meeting at once, as the person asked for it (with the change itself, once its wait is over where
+  invitees are told, so a change undone makes none), and puts its link into the event, and the card stays open, saying "Adding a Proton Meet link…", then shows the meeting's line, named "Proton Meet" and never by
+  its link (maintainer's report, 2026-12-29: it closed instead); a series with no one invited closes it for the
+  popover asking which of its events, and one cancelled or refused offers Add Proton Meet Link
   again. Where Proton's Add Proton Meet Links Automatically is on, an event given its first people in the pane gets
-  its link **as the change is sent**, not as the first person is typed: the question that asks before anyone is
-  invited says "A Proton Meet link is added to it" (`cera_core::calendar::with_meet_said`), so the person reads it
-  before invitations go out, and a question cancelled leaves nothing at Proton, a spare meeting included (maintainer,
+  its link **as the change is sent**, not as the first person is typed: the held line says who is told ", with a
+  Proton Meet link added," (`cera_calendar::pane::held_under`), so the person reads it before invitations go out,
+  and a change let go or undone leaves nothing at Proton, a spare meeting included (maintainer,
   2026-12-27); Remove Meet Link takes it out after, and the setting is Calendar Settings' (the form's Turn Off and
   Don't Add went with the form, decided by the agent, 2026-12-30). An event made from the new event's card with invitees gets its link as it is made, the card's Proton Meet
   line saying so before Return ("Added as the event is made, as your Proton setting asks", with × to leave it out) ("…then adds it with a Proton Meet link") and a toast after with Turn Off; "on Meet" in its
@@ -2108,12 +2142,11 @@ dragging mail in.
   once"), the pane showing it again as the store has it where nothing in it is being edited or held.
   The pane's Tab goes only to what one edits: the All Day row and its switch are one stop, and a When row none (its
   date, time and lists are). A change to a repeating
-  event asks "Delete a Repeating Event?" or "Change a Repeating Event?" with Only This Event (what Return does),
-  All Future Events (not from its first event) and All Events (red in a delete; one giving it a new rule not for one
-  event), the narrowest first and Cancel last; one with invitees "Send Update
-  to 3 Invitees?" (Send) or "Delete and Notify 3 Invitees?"; a repeating one with invitees both in one alert, changing
-  or deleting all its events together, as Proton changes such a series as a whole. A one-off with no invitees asks
-  nothing: Undo puts it back. Each change goes through the core at once, one after another (a second waits for the
+  event with no one invited asks which of its events in a popover on the event ("Delete “Standup”:", "Move
+  “Standup”:") with Only This Event (what Return does), All Future Events (not from its first event) and All Events
+  (one giving it a new rule not for one event), the narrowest first, Escape changing nothing; one with invitees asks
+  nothing and tells them with Undo ("Telling people, with Undo"), a repeating one changing or deleting all its events
+  together, as Proton changes such a series as a whole. A one-off with no invitees asks nothing: Undo puts it back. Each change goes through the core at once, one after another (a second waits for the
   first, so two quick ones never cross), and a toast says it with Undo ("Moved “Lunch”, Friday 5 February, 14:15");
   Ctrl+Z undoes the last (and takes that toast away, as what it offered is done), the window's after a text field's own: an event made is deleted, a change written back, a
   deleted one made again, an occurrence deleted alone put back, a change to an event and those after it, or their
@@ -2218,9 +2251,10 @@ dragging mail in.
   after it the whole of it ("Adds the event with a Proton Meet link and sends John Smith the invitation"); off while
   nothing is changed or read, when Return does nothing. **More…** at the foot's start. **Return** in the field, or the
   button, makes the event, with a toast "Added “Lunch”, Friday 5 February, 12:30" and Undo, as any change, naming
-  those told ("… John Smith was told"); **no question follows** (the old "Send Invitation?" alert went): the button
+  those told ("… John Smith is told in 10 s", Undo inside the wait sending nothing); **no question follows** (the old "Send Invitation?" alert went): the button
   said who is told before Return, which is Go To's test (DESIGN.md, "What Go To is for, and its rules"). Go To's New
-  Event row and the pane still ask, as they name no one before Enter. The foot's sentences went with the button
+  Event row asks nothing either: one that invites anyone waits for Undo, its toast naming them ("Telling people, with
+  Undo"). The foot's sentences went with the button
   ("Return: …", "Escape: nothing is added"). **Escape** with no line's field open closes the card, adding nothing; **a
   press elsewhere in the window** closes it too and adds nothing, and does what it does there (a drag on empty time
   makes a new placeholder; a press on an event opens its card), and where something was typed a toast says "“Lunch”
@@ -2257,25 +2291,25 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   event in the grid with its popover. **The popover** of an invitation reads only ("Only the organiser can change
   this event") and has the person's answer in words, Accept, Maybe and Decline as one toggle group with the answer
   given chosen (choosing another sends it and closes the popover), and Show Invitation in Mail, then alone at its end
-  **Remove from Calendar…** (decided 2026-12-29, as Proton's web calendar lets an invitee delete their own copy).
-  It always asks first ("Remove from Calendar?"), whether or not the event repeats: an invitee cannot take out
-  one occurrence of the organiser's series, so the whole series goes with its changed occurrences. Where they had said
-  yes or maybe (and it was not cancelled) the alert says that the organiser is told by mail that they decline, and
-  Remove declines first as the web calendar does (the reply mailed, the answer put at Proton) and then deletes in the
-  one sync; otherwise it says no one is told and only deletes. There is no Undo, which the toast says
-  ("Removed “Lunch” from your calendar. This change cannot be undone"). Each answer goes to
-  Proton at once and is said in a toast ("Answered Maybe to “Lunch”"); the organiser gets Proton's reply mail, as the
-  web calendar sends it; the answer given already sends nothing. An event's "›" list in Go To has Accept, Maybe and
+  **Remove from Calendar** (decided 2026-12-29, as Proton's web calendar lets an invitee delete their own copy).
+  It asks nothing and waits for Undo ("Telling people, with Undo"), whether or not the event repeats: an invitee
+  cannot take out one occurrence of the organiser's series, so the whole series goes with its changed occurrences,
+  which nothing could put back once Proton has it. Where they had said yes or maybe (and it was not cancelled) the
+  toast names the organiser, "Removed “Lunch” from your calendar. Jane Doe is told in 10 s", and once the wait is over
+  it declines first as the web calendar does (the reply mailed, the answer put at Proton) and then deletes in the one
+  sync; otherwise it tells no one and only deletes. Undo inside the wait puts it back with nothing sent; after it,
+  there is no Undo. Each answer shows at once, waits for Undo the same way and is said in a toast naming the organiser
+  ("Accepted “Lunch”. Jane Doe is told in 10 s"; the Mail card's buttons too, Undo choosing the answer before); the
+  organiser gets Proton's reply mail, as the web calendar sends it; the answer given already sends nothing. An event's "›" list in Go To has Accept, Maybe and
   Decline but the answer given, and Show Invitation in Mail; with an invitation selected in the window, Go To has
   "Accept “Lunch”" and the others (rule 4), with no keys. **The organiser** sees each attendee and their answer in the
   popover ("Anna: going"; counted past six), and "Invite Attendees…" or "Edit Attendees…" there opens the event's pane at its people, in view and
   focused (maintainer's report, 2026-12-29: it opened at the top). **The pane's People** are rows ("The event's
   pane"), Add People a field completed from the account's contacts as the composer's recipients are (rule 6).
-  Sending asks what the change mails, as the core works it out: an invitation alone "Send Invitation to Jane Doe?" over
-  "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail." (two named, more counted), with Send
-  what Return does; otherwise "Send Update to 3
-  Invitees?", "Send Cancellation to 1 Invitee?", or "Send Mail to 4 Invitees?" with each counted; a change only to the
-  reminders asks nothing and mails no one; a repeating event with invitees asks once, changing all its events. Checked
+  Sending mails only those the change concerns, as the core works it out (`cera_core::calendar::told`): those newly
+  invited get the invitation, the others an update, those taken off a cancellation, and the toast names them all
+  (two named, more counted); a change only to the reminders mails no one; a repeating event with invitees changes
+  all its events. Checked
   on the GNOME VM with lab accounts A and B (2026-12-27): A invited B, B saw it hatched, in Invitations
   and as a card in his mail (Proton filed that mail as spam), answered Maybe in the popover, Accept on the card and
   Maybe from Go To's "›" list, A saw each answer, and A took B off, B's copy then showing cancelled. Left: a note with

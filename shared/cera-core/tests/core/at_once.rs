@@ -110,7 +110,7 @@ pub(crate) async fn a_meeting_shown(fake: &FakeProton, account: &OpenAccount) ->
 }
 
 /// The hour each occurrence of the week starts at, and whether a change to it is on its way.
-async fn shown(account: &OpenAccount) -> Vec<(i8, bool)> {
+pub(crate) async fn shown(account: &OpenAccount) -> Vec<(i8, bool)> {
     let (from, to) = week();
     account.occurrences(CALENDAR, &from, &to).await.expect("read").iter().map(|found| (start_hour(found), found.sending)).collect()
 }
@@ -122,11 +122,11 @@ fn start_hour(found: &EventOccurrence) -> i8 {
     }
 }
 
-async fn mails(fake: &FakeProton) -> usize {
+pub(crate) async fn mails(fake: &FakeProton) -> usize {
     fake.requests("POST", "/mail/v4/messages/send/direct").await.len()
 }
 
-async fn syncs(fake: &FakeProton) -> usize {
+pub(crate) async fn syncs(fake: &FakeProton) -> usize {
     fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await.len()
 }
 

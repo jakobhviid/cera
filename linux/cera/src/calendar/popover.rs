@@ -13,7 +13,7 @@
 //! grid where it puts the event, and Escape closes the card letting it all go; any other way of leaving it asks to send
 //! it.
 //!
-//! At its top end the delete button (`cera_calendar::pane::delete_button`: Delete, Delete… or Remove from Calendar…,
+//! At its top end the delete button (`cera_calendar::pane::delete_button`: Delete, Delete… or Remove from Calendar,
 //! an icon grey until hovered or focused, then red), Edit… (the event's pane, `pane`) and the event's menu
 //! (`event_menu::card_menu`: the right click's list without what the card shows). For an invitation the answer comes
 //! first, under the title, as Accept, Maybe and Decline, and the lines read only; one that cannot be changed says why
@@ -32,7 +32,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_calendar::recurrence::When;
-use cera_core::calendar::EventFields;
+use cera_core::calendar::{EventFields, Occurrences};
 use cera_core::invitations::Answer;
 use gtk::glib;
 
@@ -248,10 +248,6 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
     let finish = {
         let (window, item, pending, lines, at) = (window.clone(), item.clone(), Rc::clone(&pending), card.lines.clone(), at.downgrade());
         move || {
-            if pending.asking.get() {
-                // Hidden for Send Update…'s question: it comes back once the question is answered.
-                return;
-            }
             lines.close_editors();
             let tile = following::stop(&window);
             window.card_closed();
@@ -327,22 +323,33 @@ fn side(left: f64, right: f64) -> gtk::PositionType {
 type Change = Box<dyn FnOnce(&mut EventFields)>;
 pub(super) type Pending = Rc<Held>;
 
-/// What the card keeps of an event that repeats or has invitees until it closes and asks once: the changes, each with
-/// what it changes ("the time"), and the line at the card's foot saying so.
+/// What the card keeps of an event that repeats or has invitees until it closes and sends it as one change: the
+/// changes, each with what it changes ("the time"), and the line at the card's foot saying so and who is told.
 #[derive(Default)]
 pub(super) struct Held {
     changes: RefCell<Vec<(&'static str, Change)>>,
     /// Escape closed the card: what it keeps goes.
     discard: Cell<bool>,
-    /// One of the changes gives the event another rule (Repeat): the question leaves out Only This Event.
+    /// One of the changes gives the event another rule (Repeat): Only This Event cannot take it.
     pub(super) new_rule: Cell<bool>,
     /// The people changed from none to some where Proton's Add Proton Meet Links Automatically is on: a link is made
-    /// with the change, once its question is answered.
+    /// with the change, once it goes.
     pub(super) adds_meet: Cell<bool>,
-    /// Send Update… is asking: the popover hid for the question and comes back after it.
-    asking: Cell<bool>,
-    /// The line at the card's foot, and its words.
-    line: RefCell<Option<(gtk::Box, gtk::Label)>>,
+    /// The people's addresses as the change leaves them, where it changes them (`people`): who the line names.
+    pub(super) people_after: RefCell<Option<Vec<String>>>,
+    /// Which occurrences of a series the pane's changes are for, chosen first at its top; none asks as it goes.
+    pub(super) scope: Cell<Option<Occurrences>>,
+    /// The line at the card's foot.
+    line: RefCell<Option<HeldLine>>,
+}
+
+/// The held line's parts: the line, what waits, who is told and when, and its Send Now (or Save Now).
+struct HeldLine {
+    line: gtk::Box,
+    words: gtk::Label,
+    under: gtk::Label,
+    send: gtk::Button,
+    pane: bool,
 }
 
 impl Held {
@@ -352,21 +359,18 @@ impl Held {
     }
 }
 
-/// An event's change waits for the card or the pane to leave it: one that repeats or has invitees, which asks once.
+/// An event's change waits for the card or the pane to leave it: one that repeats or has invitees, which goes as one.
 pub(super) fn asks(item: &Item) -> bool {
     item.occurrence.recurring || item.occurrence.changed_occurrence || !item.occurrence.attendees.is_empty()
 }
 
 /// Saves `change` (of `what`, "the time") now, for a one-off event with no invitees; else keeps it for the card's
-/// close, saying so at its foot. True where it is kept.
+/// close, saying so at its foot with who is told. True where it is kept.
 pub(super) fn save(window: &CalendarWindow, item: &Item, pending: &Pending, what: &'static str, said: String, change: impl FnOnce(&mut EventFields) + 'static) -> bool {
     let asks = asks(item);
     if asks {
         pending.changes.borrow_mut().push((what, Box::new(change)));
-        if let Some((line, words)) = pending.line.borrow().as_ref() {
-            words.set_label(&held_words(item, &pending.changes.borrow()));
-            line.set_visible(true);
-        }
+        say_held(item, pending);
     } else {
         let (new_rule, adds_meet) = (pending.new_rule.replace(false), pending.adds_meet.replace(false));
         edit::change_then_with_meet(window, item, said, new_rule, change, |_| {}, adds_meet);
@@ -374,26 +378,37 @@ pub(super) fn save(window: &CalendarWindow, item: &Item, pending: &Pending, what
     asks
 }
 
-/// What the held line says: "Not sent yet: the time and the place" for an event with invitees, "Not saved yet: the
-/// title" for one that repeats (`cera_calendar::pane::held_words`).
-fn held_words(item: &Item, changes: &[(&'static str, Change)]) -> String {
-    let named: Vec<&str> = changes.iter().map(|(what, _)| *what).collect();
-    cera_calendar::pane::held_words(&named, !item.occurrence.attendees.is_empty())
+/// The held line said again: "Not sent yet: the time and the place" over "John Smith is told when you leave this event"
+/// (`cera_calendar::pane::held_words`, `held_told`, `held_under`), Send Now where anyone is told, else Save Now.
+fn say_held(item: &Item, pending: &Pending) {
+    let held = pending.line.borrow();
+    let Some(held) = held.as_ref() else { return };
+    let changed: Vec<&str> = pending.changes.borrow().iter().map(|(what, _)| *what).collect();
+    let before: Vec<String> = item.occurrence.attendees.iter().map(|attendee| attendee.person.email.clone()).collect();
+    let after = pending.people_after.borrow();
+    let told: Vec<String> = cera_calendar::pane::held_told(&changed, &before, after.as_deref())
+        .iter()
+        .map(|email| match item.occurrence.attendees.iter().find(|attendee| attendee.person.email.eq_ignore_ascii_case(email)) {
+            Some(attendee) => shown_name(&item.user_id, &attendee.person),
+            None => shown_name(&item.user_id, &cera_core::invitations::Person { name: None, email: email.clone() }),
+        })
+        .collect();
+    held.words.set_label(&cera_calendar::pane::held_words(&changed, !told.is_empty()));
+    held.under.set_label(&cera_calendar::pane::held_under(&told, pending.adds_meet.get() && !told.is_empty(), held.pane));
+    held.send.set_label(cera_calendar::pane::held_button(!told.is_empty()));
+    held.line.set_visible(!changed.is_empty());
 }
 
-/// The line at the foot of the card (or the pane, `place`), hidden until it keeps a change: what it keeps, how it is
-/// let go, and Send Update… (Save… for an event with no invitees), which asks now; the card stays open. The pane adds
+/// The line at the foot of the card (or the pane, `place`), hidden until it keeps a change: what it keeps, who is told
+/// and when, and Send Now (Save Now where no one is told), which sends it now; the card stays open. The pane adds
 /// Discard, which lets it go.
 fn held_line(window: &CalendarWindow, item: &Item, pending: &Pending, place: Place) -> gtk::Box {
     let line = gtk::Box::builder().spacing(8).margin_start(8).margin_end(4).margin_top(2).margin_bottom(4).visible(false).css_classes(["cera-held"]).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
     let words = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["heading"]).build();
     texts.append(&words);
-    let under = match place {
-        Place::Popover => cera_calendar::pane::HELD_IN_CARD,
-        Place::Pane => cera_calendar::pane::HELD_IN_PANE,
-    };
-    texts.append(&gtk::Label::builder().label(under).xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build());
+    let under = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build();
+    texts.append(&under);
     line.append(&texts);
     if place == Place::Pane {
         let discard = gtk::Button::builder().label(cera_calendar::pane::DISCARD).valign(gtk::Align::Center).build();
@@ -406,70 +421,38 @@ fn held_line(window: &CalendarWindow, item: &Item, pending: &Pending, place: Pla
         });
         line.append(&discard);
     }
-    let send = gtk::Button::builder().label(cera_calendar::pane::held_button(!item.occurrence.attendees.is_empty())).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+    let send = gtk::Button::builder().label(cera_calendar::pane::held_button(true)).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
     {
         let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(pending));
-        send.connect_clicked(move |send| send_now(&window, &item, &pending, send));
+        send.connect_clicked(move |send| leave_at(&window, &item, &pending, Some(send.clone().upcast())));
     }
     line.append(&send);
     line.update_property(&[gtk::accessible::Property::Label("Changes not sent yet")]);
-    pending.line.replace(Some((line.clone(), words)));
+    pending.line.replace(Some(HeldLine { line: line.clone(), words, under, send, pane: place == Place::Pane }));
     line
 }
 
-/// Send Update… (or Save…): what the card keeps is sent now, asking as any change to such an event does, and the card
-/// stays (the E2 finding: it closed as the question opened). A popover, which would lie over the question, hides while
-/// it is asked and comes back after; a bottom sheet and the pane stay under it.
-fn send_now(window: &CalendarWindow, item: &Item, pending: &Pending, from: &gtk::Button) {
-    let popover = from.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>();
-    if let Some(popover) = &popover {
-        pending.asking.set(true);
-        popover.popdown();
-    }
-    leave(window, item, pending);
-    let Some(popover) = popover else { return };
-    // The card comes back once no question is showing: at once where nothing was asked, else as it is answered.
-    let (popover, pending, root) = (popover.downgrade(), Rc::clone(pending), window.window().clone());
-    let back = move || {
-        pending.asking.set(false);
-        if let Some(popover) = popover.upgrade() {
-            popover.popup();
-        }
-    };
-    if root.visible_dialog().is_none() {
-        back();
-        return;
-    }
-    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
-    let kept = Rc::clone(&handler);
-    let back = RefCell::new(Some(back));
-    let id = root.connect_visible_dialog_notify(move |root| {
-        if root.visible_dialog().is_some() {
-            return;
-        }
-        if let Some(id) = kept.borrow_mut().take() {
-            root.disconnect(id);
-        }
-        if let Some(back) = back.borrow_mut().take() {
-            back();
-        }
-    });
-    handler.replace(Some(id));
+/// The card or the pane leaves its event: what it keeps is sent, as one change, or, where Escape let it go, said to be
+/// as it was.
+pub(super) fn leave(window: &CalendarWindow, item: &Item, pending: &Pending) {
+    leave_at(window, item, pending, None);
 }
 
-/// The card or the pane leaves its event: what it keeps is sent, as one change (asking once), or, where Escape let it
-/// go, said to be as it was.
-pub(super) fn leave(window: &CalendarWindow, item: &Item, pending: &Pending) {
+/// [`leave`] from Send Now (`at`, where the series' question is asked if the pane has not chosen already): what waits
+/// goes now, waiting for Undo where it tells people, and the card stays open.
+fn leave_at(window: &CalendarWindow, item: &Item, pending: &Pending, at: Option<gtk::Widget>) {
     let held = pending.holds();
     let (new_rule, adds_meet) = (pending.new_rule.replace(false), pending.adds_meet.replace(false));
+    pending.people_after.replace(None);
     match to_commit(pending) {
         Some(changes) => {
             let said = format!("Changed “{}”", title_of(item));
-            edit::change_then_with_meet(window, item, said, new_rule, move |fields| {
+            let asked = edit::Asked { scope: pending.scope.get(), at };
+            edit::change_held(window, item, said, new_rule, move |fields| {
                 for change in changes {
                     change(fields);
                 }
-            }, |_| {}, adds_meet);
+            }, adds_meet, asked);
         }
         None if held => window.toast(&format!("“{}” is as it was: the change was let go", title_of(item))),
         None => {}
@@ -481,9 +464,10 @@ pub(super) fn leave(window: &CalendarWindow, item: &Item, pending: &Pending) {
 fn take_changes(pending: &Pending) -> usize {
     pending.new_rule.set(false);
     pending.adds_meet.set(false);
+    pending.people_after.replace(None);
     let taken = pending.changes.borrow_mut().drain(..).count();
-    if let Some((line, _)) = pending.line.borrow().as_ref() {
-        line.set_visible(false);
+    if let Some(held) = pending.line.borrow().as_ref() {
+        held.line.set_visible(false);
     }
     taken
 }
@@ -500,10 +484,28 @@ fn escape_lets_go(pending: &Pending, key: gtk::gdk::Key) -> glib::Propagation {
 /// The changes the card kept, to be sent as it closes; none where Escape closed it.
 fn to_commit(pending: &Pending) -> Option<Vec<Change>> {
     let changes: Vec<Change> = pending.changes.borrow_mut().drain(..).map(|(_, change)| change).collect();
-    if let Some((line, _)) = pending.line.borrow().as_ref() {
-        line.set_visible(false);
+    if let Some(held) = pending.line.borrow().as_ref() {
+        held.line.set_visible(false);
     }
     (!changes.is_empty() && !pending.discard.get()).then_some(changes)
+}
+
+/// The pane's first control for a series with no one invited (the flow's reviews, "the scope at the inspector's top",
+/// decided 2026-12-30): which of its events the pane's changes are for, This Event or All Events, chosen before
+/// changing anything; This Event first, as the occurrence shown is what was opened.
+fn scope_line(pending: &Pending) -> adw::ToggleGroup {
+    let group = adw::ToggleGroup::builder().margin_start(8).margin_end(8).margin_top(4).margin_bottom(2).css_classes(["round"]).build();
+    for (name, words) in [("this", "This Event"), ("all", "All Events")] {
+        group.add(adw::Toggle::builder().name(name).label(words).build());
+    }
+    group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Changes apply to")]);
+    group.set_active_name(Some("this"));
+    pending.scope.set(Some(Occurrences::This));
+    let pending = Rc::clone(pending);
+    group.connect_active_name_notify(move |group| {
+        pending.scope.set(Some(if group.active_name().as_deref() == Some("all") { Occurrences::All } else { Occurrences::This }));
+    });
+    group
 }
 
 /// The event's keys the card takes while no field is open, from the core's table, as the grid takes them.
@@ -859,6 +861,11 @@ impl Card {
         let overlay = gtk::Overlay::builder().child(lines.widget()).build();
         overlay.add_overlay(&head);
         let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        // A series with no one invited: which of its events the pane's changes are for, chosen first. One with people
+        // changes whole, as Proton changes it.
+        if pane && can && (occurrence.recurring || occurrence.changed_occurrence) && occurrence.attendees.is_empty() {
+            card.append(&scope_line(pending));
+        }
         card.append(&overlay);
         card.append(&held_line(window, item, pending, place));
         if let Err(why) = editable {
@@ -907,8 +914,8 @@ fn hold_time(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc
 }
 
 /// The delete button of the card's header (`cera_calendar::pane::delete_button`): grey, red on hover and focus as the
-/// composer's Discard, its words and act the event's (Delete at once with Undo, Delete… asking, Remove from
-/// Calendar… for an invitation); none for an event that cannot be changed.
+/// composer's Discard, its words and act the event's (Delete at once with Undo, Delete… asking which of a
+/// series without people, Remove from Calendar for an invitation); none for an event that cannot be changed.
 fn delete_button(window: &CalendarWindow, item: &Item, pending: &Pending) -> Option<gtk::Button> {
     let repeats = item.occurrence.recurring || item.occurrence.changed_occurrence;
     let button = cera_calendar::pane::delete_button(edit::editable(item).is_ok(), edit::removable(item).is_ok(), repeats, !item.occurrence.attendees.is_empty())?;
@@ -1551,16 +1558,18 @@ mod tests {
             let item = meeting(false);
             let pending: Pending = Rc::default();
             let _card = Card::new(&window, &item, &pending, Place::Popover, None);
-            let (line, words) = pending.line.borrow().clone().expect("the held line");
-            assert!(!line.is_visible(), "hidden while nothing waits");
+            let line = |pending: &Pending| pending.line.borrow().as_ref().map(|held| (held.line.clone(), held.words.label().to_string(), held.under.label().to_string(), held.send.label().map(|label| label.to_string()))).expect("the held line");
+            assert!(!line(&pending).0.is_visible(), "hidden while nothing waits");
             for what in ["the time", "the place", "the time"] {
                 assert!(save(&window, &item, &pending, what, String::new(), |_| {}), "a meeting's change waits");
             }
-            assert!(line.is_visible());
-            assert_eq!(words.label(), "Not sent yet: the time and the place");
-            assert!(all::<gtk::Button>(&line).iter().any(|button| button.label().as_deref() == Some("Send Update…")));
+            let (shown_line, words, under, send) = line(&pending);
+            assert!(shown_line.is_visible());
+            assert_eq!(words, "Not sent yet: the time and the place");
+            assert_eq!(under, "Anna Berg and Bo Lund are told when the card closes", "who is told, and when");
+            assert_eq!(send.as_deref(), Some("Send Now"));
             assert_eq!(to_commit(&pending).map(|changes| changes.len()), Some(3), "leaving the card sends what waits");
-            assert!(!line.is_visible());
+            assert!(!shown_line.is_visible());
 
             assert!(save(&window, &item, &pending, "the notes", String::new(), |_| {}));
             assert_eq!(escape_lets_go(&pending, gtk::gdk::Key::Escape), glib::Propagation::Proceed, "the card's own Escape closes it");
@@ -1572,9 +1581,10 @@ mod tests {
             let pending: Pending = Rc::default();
             let _card = Card::new(&window, &repeating, &pending, Place::Popover, None);
             assert!(save(&window, &repeating, &pending, "the title", String::new(), |_| {}));
-            let (line, words) = pending.line.borrow().clone().expect("the held line");
-            assert_eq!(words.label(), "Not saved yet: the title");
-            assert!(all::<gtk::Button>(&line).iter().any(|button| button.label().as_deref() == Some("Save…")));
+            let (_, words, under, send) = line(&pending);
+            assert_eq!(words, "Not saved yet: the title");
+            assert_eq!(under, "Saved when the card closes", "no one is told");
+            assert_eq!(send.as_deref(), Some("Save Now"));
             window.window().close();
         });
     }
@@ -1609,10 +1619,10 @@ mod tests {
             assert!(head.iter().any(|widget| widget.downcast_ref::<gtk::Button>().is_some_and(|button| button.label().as_deref() == Some("Edit…"))));
             shown.destroy();
             let (shown, card) = open_card(&window, &meeting(false));
-            assert_eq!(trash(&card)[0].tooltip_text().as_deref(), Some("Delete… (Delete)"), "a meeting asks first");
+            assert_eq!(trash(&card)[0].tooltip_text().as_deref(), Some("Delete (Delete)"), "a meeting goes at once, its people told with Undo");
             shown.destroy();
             let (shown, card) = open_card(&window, &meeting(true));
-            assert_eq!(trash(&card)[0].tooltip_text().as_deref(), Some("Remove from Calendar… (Delete)"), "an invitation is removed");
+            assert_eq!(trash(&card)[0].tooltip_text().as_deref(), Some("Remove from Calendar (Delete)"), "an invitation is removed, its organiser told with Undo");
             shown.destroy();
             window.window().close();
         });

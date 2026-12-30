@@ -1466,12 +1466,8 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
                     let when: Times = fields.when.clone().into();
                     drag::show_made(&window, &when, &title, &colour_of_fields(&calendars, &start.calendar));
                     if extras {
-                        let again = {
-                            let (window, user_id, first, start) = (window.clone(), user_id.clone(), first.clone(), start.clone());
-                            move || open_card(&window, user_id, first, start)
-                        };
-                        // The button named who is told: no question follows.
-                        edit::make_event(&window, user_id.clone(), start.calendar.clone(), fields, again, meet, false);
+                        // The button named who is told: no question follows, and the toast offers Undo.
+                        edit::make_event(&window, user_id.clone(), start.calendar.clone(), fields, meet);
                     } else {
                         edit::make_draft(&window, user_id.clone(), draft);
                     }

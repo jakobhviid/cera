@@ -38,6 +38,7 @@ mod properties;
 mod quick;
 mod repeat;
 mod search;
+mod series;
 mod share;
 mod sidebar;
 mod step_title;

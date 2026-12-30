@@ -162,7 +162,7 @@ const POPOVER_READ: Budget = Budget { first: 0, again: 0 };
 /// Remove from Calendar on a cancelled invitation the grid shows: the one sync that deletes it, no mail, no answer;
 /// asked for an event the person organises (`again`), refused before anything is asked.
 const CANCELLED_REMOVED: Budget = Budget { first: 1, again: 0 };
-/// Remove from Calendar… on an invitation the person said yes to, in the Calendar window: what the web calendar's Delete
+/// Remove from Calendar on an invitation the person said yes to, in the Calendar window: what the web calendar's Delete
 /// asks for an attendee (`getDeleteEventActions`): the reply to the organiser (the organiser's keys, one send), the
 /// attendee's answer put (`PUT .../attendees/ID`) and the one sync that deletes the event, run together. `again`: one
 /// not yet answered, which has no one to tell and asks only the sync.
@@ -4292,7 +4292,7 @@ async fn removing_a_cancelled_invitation_is_one_request_and_mails_no_one() {
     within("a cancelled invitation removed", &CANCELLED_REMOVED, removed, refused);
 }
 
-/// Remove from Calendar… on an invitation takes it off the person's calendar as the web calendar's Delete does for an
+/// Remove from Calendar on an invitation takes it off the person's calendar as the web calendar's Delete does for an
 /// attendee: an invitation answered yes or maybe is declined first (the reply mailed to the organiser, the answer put
 /// at Proton), then deleted in the one sync; one not yet answered is only deleted, mailing no one and answering
 /// nothing. An event the person organises is refused, asking nothing.
@@ -8955,6 +8955,96 @@ async fn an_answer_shown_at_once_costs_what_it_did() {
         asked.push(settled_count(&fake).await - before);
     }
     within("an answer shown at once", &ANSWERED_AT_ONCE, asked[0], asked[1]);
+}
+
+/// Telling people, with Undo (DESIGN.md, "Telling people, with Undo"): a change or an answer that tells people waits in
+/// Cera, and one undone inside the wait asks Proton nothing at all, the toast's names and the wait read from the store.
+/// One sent after the wait asks exactly what the same change shown at once asked ([`MEETING_MOVED_AT_ONCE`],
+/// [`ANSWERED_AT_ONCE`]): the wait adds no request.
+const HELD_AND_UNDONE: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_held_and_undone_asks_proton_nothing() {
+    use crate::at_once::{Switches, a_meeting_shown, an_invitation_shown, taking};
+    use cera_core::calendar::{EventFields, HeldTimes, Shown, Telling};
+    use cera_core::invitations::Answer;
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    a_meeting_shown(&fake, &account).await;
+    let mut asked = Vec::new();
+    for start in [12, 14] {
+        let now = account.event(CALENDAR, "ev1").await.expect("read");
+        let before = settled_count(&fake).await;
+        let moved = EventFields { when: fields("", start, start + 1).when, ..now };
+        let shown = Shown::Changed { calendar_id: CALENDAR.into(), event_id: "ev1".into(), fields: moved.clone(), times: HeldTimes::Own };
+        let hold = account.hold(shown).await.expect("held");
+        assert!(account.undo_hold(hold.id));
+        let ended = account.after_hold(hold, account.update_event(CALENDAR, "ev1", &moved)).await.expect("ended");
+        assert_eq!(ended, Telling::Undone);
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("a meeting's change held and undone", &HELD_AND_UNDONE, asked[0], asked[1]);
+
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let (info, _) = an_invitation_shown(&fake, &account).await;
+    let mut asked = Vec::new();
+    for answer in [Answer::Maybe, Answer::Yes] {
+        let before = settled_count(&fake).await;
+        assert!(account.invitation_organiser(&info, "ev1").await.is_some(), "the toast names the organiser");
+        let hold = account.hold(Shown::Answered { calendar_id: CALENDAR.into(), event_id: "ev1".into(), answer }).await.expect("held");
+        assert!(account.undo_hold(hold.id));
+        let ended = account.after_hold(hold, account.answer_event(&info, "ev1", answer)).await.expect("ended");
+        assert!(matches!(ended, Telling::Undone));
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an answer held and undone", &HELD_AND_UNDONE, asked[0], asked[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_held_then_sent_costs_what_it_did() {
+    use crate::at_once::{Switches, a_meeting_shown, an_invitation_shown, taking};
+    use cera_core::calendar::{EventFields, HeldTimes, Shown, Telling};
+    use cera_core::invitations::Answer;
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    a_meeting_shown(&fake, &account).await;
+    let mut asked = Vec::new();
+    for start in [12, 14] {
+        let now = account.event(CALENDAR, "ev1").await.expect("read");
+        let before = settled_count(&fake).await;
+        let moved = EventFields { when: fields("", start, start + 1).when, ..now };
+        let shown = Shown::Changed { calendar_id: CALENDAR.into(), event_id: "ev1".into(), fields: moved.clone(), times: HeldTimes::Own };
+        let hold = account.hold(shown).await.expect("held");
+        account.send_held_now();
+        let ended = account.after_hold(hold, account.update_event(CALENDAR, "ev1", &moved)).await.expect("sent");
+        assert!(matches!(ended, Telling::Sent(())));
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("a meeting moved after the wait", &MEETING_MOVED_AT_ONCE, asked[0], asked[1]);
+
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let (info, _) = an_invitation_shown(&fake, &account).await;
+    let mut asked = Vec::new();
+    for answer in [Answer::Maybe, Answer::Yes] {
+        let before = settled_count(&fake).await;
+        assert!(account.invitation_organiser(&info, "ev1").await.is_some());
+        let hold = account.hold(Shown::Answered { calendar_id: CALENDAR.into(), event_id: "ev1".into(), answer }).await.expect("held");
+        account.send_held_now();
+        let ended = account.after_hold(hold, account.answer_event(&info, "ev1", answer)).await.expect("sent");
+        assert!(matches!(ended, Telling::Sent(_)));
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an answer sent after the wait", &ANSWERED_AT_ONCE, asked[0], asked[1]);
 }
 
 /// A hundred and twenty messages kept in the inbox, an app's slice open in a core process.

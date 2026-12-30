@@ -99,6 +99,8 @@ pub struct OpenAccount {
     calendar_unlocked: crate::calendar::Unlocked,
     /// The keys of the Proton Meet meetings made or opened, for renaming them with their events (`calendar::meet`).
     meetings: crate::calendar::Meetings,
+    /// The changes that tell an event's people, waiting the account's Undo Send delay (`calendar::telling`).
+    holds: crate::calendar::Holds,
     /// The account's booking pages, kept a few minutes (`booking`).
     bookings: crate::booking::Kept,
     /// The account's content-search fill as this run holds it: paused or not (`content_search`).
@@ -202,6 +204,10 @@ impl OpenAccount {
 
     pub(crate) fn bookings(&self) -> &crate::booking::Kept {
         &self.bookings
+    }
+
+    pub(crate) fn holds(&self) -> &crate::calendar::Holds {
+        &self.holds
     }
 
     pub(crate) fn calendar_unlocked(&self) -> &crate::calendar::Unlocked {
@@ -609,6 +615,7 @@ impl Core {
             edit_lock: Default::default(),
             calendar_unlocked: Default::default(),
             meetings: Default::default(),
+            holds: Default::default(),
             bookings: Default::default(),
             content: Default::default(),
             standing: Default::default(),

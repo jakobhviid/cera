@@ -235,7 +235,8 @@ impl People {
             inner.pending.adds_meet.set(true);
         }
         let said = format!("Changed the people of “{}”", title_of(&inner.item));
-        popover::save(&inner.window, &inner.item, &inner.pending, "the people", said, move |fields| fields.attendees = now);
+        inner.pending.people_after.replace(Some(now.iter().map(|invitee| invitee.email.clone()).collect()));
+        popover::save(&inner.window, &inner.item, &inner.pending, cera_calendar::pane::PEOPLE_CHANGED, said, move |fields| fields.attendees = now);
         self.show();
     }
 
@@ -386,7 +387,7 @@ impl Reminders {
             return;
         }
         let said = format!("Changed the reminders of “{}”", title_of(&inner.item));
-        popover::save(&inner.window, &inner.item, &inner.pending, "the reminders", said, move |fields| fields.reminders = now);
+        popover::save(&inner.window, &inner.item, &inner.pending, cera_calendar::pane::REMINDERS_CHANGED, said, move |fields| fields.reminders = now);
         self.show();
     }
 
