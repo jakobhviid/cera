@@ -523,7 +523,7 @@ app opened by itself is translocated alone, apart from its tree, so each app che
 path under `AppTranslocation`, or a read-only volume). The page (8B) says how to move it and offers Quit, and Show in
 Finder for a tree elsewhere on the disk; Cera moves nothing itself, since a sandboxed app cannot write to Applications.
 
-**The disk image:** `Cera-<version>-<build>.dmg`, one signed and notarised image holding Cera Mail.app and a link to
+**The disk image:** `cera-<version>-<build>-arm64.dmg` (as the Linux files, `cera-<version>-<build>-x86_64.*`), one signed and notarised image holding Cera Mail.app and a link to
 Applications, as Vox Nubis's. Signed inside out, each bundle with its own entitlements and profile (Xcode's archive
 does the order), notarised once, stapled.
 

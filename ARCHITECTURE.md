@@ -2976,10 +2976,17 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   applies; a Debug build's identities are `dev.hviid.Cera.Dev.*`, its display names end in " Dev", and its outer bundle
   is `Cera Mail Dev.app`. `mac/dev-app.sh` makes the signed Dev build (through `mac/dev-app.command` in the build Mac's
   session, where signing reaches the login keychain; Xcode provisions through the App Store Connect API key),
-  `mac/release.sh` the Developer ID one, notarised, in `Cera-VERSION-BUILD.dmg`. Xcode cannot make a Developer ID
+  `mac/release.sh` the Developer ID one, notarised, in `cera-VERSION-BUILD-arm64.dmg` (8E). Xcode cannot make a Developer ID
   profile with the team's API key ("cloud-managed distribution certificates"), so the core's is made through the API by
-  `mac/release-profile.py` and the release is signed by hand with it; the apps' one group is team-prefixed and needs no
-  profile. `mac/check.py` holds the entitlements and Info.plists to the design (only the core with a Keychain group,
+  `mac/release-profile.py` (its App ID with App Groups and the two notification capabilities) and the release is signed
+  by hand with it; the apps' one group is team-prefixed and needs no profile. `mac/release.sh` holds a release to what it
+  must be before anything goes to Apple: four bundles by identifier, the version and the build number, arm64 alone, the
+  hardened runtime on each, section 6's entitlements read from the signatures (`check.py --entitlements`), the core's
+  own executable linking `cera-bridge` (a release has no debug dylib beside a stub, and, its symbols stripped, is read by
+  the crate's and the generated Swift's source paths that it still holds), and the core's embedded profile granting what the core claims
+  (`release-profile.py verify`: its Keychain group, the App Group, the communication and time-sensitive notification
+  entitlements, the expiry); then the tree is notarised and stapled, the disk image made from it, signed, notarised and
+  stapled, and Gatekeeper asked about both. `mac/check.py` holds the entitlements and Info.plists to the design (only the core with a Keychain group,
   no network entitlement in Calendar and Contacts, the notice in each) and runs
   the frame's Swift checks (the tree's places, the socket's long addresses, the peer requirement). The core process's
   socket is `cera_core::remote`'s and the apps speak it through `cera-client` (`CeraClientBridge`, the generated Swift
@@ -3123,9 +3130,13 @@ app's to keep.
 
 Vox Nubis's three stages (internal, beta from `develop`, stable from `main`) and its versioning from tags, but built
 locally: `ci/release.sh` builds the Linux tarball in the toolbox and the Flatpak bundle with `flatpak-builder` in a
-container (both in the build's manifest of hashes), `ci/mac.sh` builds, signs and
-notarizes the Mac's disk image on the Mac, and both upload to the tag's GitHub release with `gh`, then move the
-Homebrew casks. Nothing runs on GitHub's runners.
+container (both in the build's manifest of hashes), `ci/mac.sh release` builds, signs and
+notarizes the Mac's disk image on the build Mac, beside them, in a checkout of its own there (`cera-release`, never the
+everyday one), and `ci/release.sh build` copies it back, holds its sha256 to the Mac's and puts it in the manifest; and
+both upload to the tag's GitHub release with `gh`, then move the Homebrew casks. The build Mac is a laptop that may be
+away: a build with no answer from it (or with `--no-mac`) is Linux's files alone and says so, in its output and in its
+manifest's `mac`, and a Mac build that fails keeps its log; neither fails the Linux build, which is the release that was
+asked for. Nothing runs on GitHub's runners.
 
 ## Proton's code, and what Cera builds on
 

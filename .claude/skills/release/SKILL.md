@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use to build or publish a release of Cera, or when the maintainer asks to "make a build", "make a beta", "make a stable release" or "build the tarball" - build once with ci/release.sh build (the gate and Linux's tarball in the toolbox, the Flatpak bundle in a container, one manifest), then publish the same files with ci/release.sh publish BUILD beta|stable (the signed tag, the GitHub release, the Homebrew casks in jakobhviid/homebrew-tap). The naming (a version and a build number, no channel), what each step checks, and the traps. AGENTS.md, "Versioning", has the rules; this is the procedure. Vox Nubis's release skill is the fuller original (the Mac, Sparkle), for when Cera gets those.
+description: Use to build or publish a release of Cera, or when the maintainer asks to "make a build", "make a beta", "make a stable release" or "build the tarball" - build once with ci/release.sh build (the gate and Linux's tarball in the toolbox, the Flatpak bundle in a container, one manifest), then publish the same files with ci/release.sh publish BUILD beta|stable (the signed tag, the GitHub release, the Homebrew casks in jakobhviid/homebrew-tap). The naming (a version and a build number, no channel), what each step checks, and the traps. AGENTS.md, "Versioning", has the rules; this is the procedure. Vox Nubis's release skill is the fuller original (the Mac, Sparkle); Sparkle is Cera's with 11A.
 ---
 
 # Releasing Cera
@@ -11,7 +11,7 @@ release.
 
 | The maintainer asks | Command | What it does |
 |---|---|---|
-| "make a build", "try it in the VM" | `ci/release.sh build [REF] [--vm]` | A candidate in `target/builds/VERSION-BUILD/` |
+| "make a build", "try it in the VM" | `ci/release.sh build [REF] [--vm] [--no-mac]` | A candidate in `target/builds/VERSION-BUILD/`: Linux's files, and the Mac's disk image when the build Mac answers |
 | "make a beta" | `ci/release.sh publish BUILD beta` | That build's files as a pre-release, the `cera@beta` cask |
 | "make a stable release" | `ci/release.sh publish BUILD stable` | The same files as the release (Latest), both casks, `main` |
 | "what is the next version" | `ci/release.sh` | The version from the tags |
@@ -19,18 +19,38 @@ release.
 
 `BUILD` is a build number, a build's folder name or `latest`; `ci/release.sh builds` lists them.
 
-**`build [REF] [--version X.Y.Z] [--vm] [--no-gate]`** (default `develop`): a clean worktree of the commit
+**`build [REF] [--version X.Y.Z] [--vm] [--no-mac] [--no-gate]`** (default `develop`): a clean worktree of the commit
 (`~/.cache/cera-release/cera`), the version from `ci/version.sh` there (or `--version`; the first release has no tag
 to count from and needs it), the build number `date -u +%Y%m%d%H%M`, then, each step's log in `logs/`: the gate in
 the toolbox `cera`; the AppStream `<releases>` written into the worktree; `linux/packaging/cera-tarball.sh`, which
 holds `bin/cera --version` to "Cera VERSION (build BUILD)" and every library to the toolbox's; the Flatpak bundle
 from the same worktree (`linux/flatpak/source-archive.sh` in the toolbox vendors the crates and writes the version
 in, then `linux/flatpak/build.sh --from` runs `flatpak-builder` in the podman image `localhost/cera-flatpak-builder`,
-the manifest holding `cera --version` to the same line; `logs/flatpak.log`); `SHA256SUMS` of both; `manifest.json`,
+the manifest holding `cera --version` to the same line; `logs/flatpak.log`); `SHA256SUMS` of every file; `manifest.json`,
 which `publish` uploads every file of. The Rust caches stay in `target/release-cache` (the first build takes long: the SDK twice, the gate's
 debug build and the release build), the Flatpak's runtime, SDK and downloads in `~/.cache/cera-flatpak`
 (`CERA_FLATPAK_HOME`; the first build fetches GNOME 51's SDK from Flathub). `--vm` unpacks it into tester's `~/.local/opt/cera` in the GNOME lab VM (also
 `ci/release.sh vm [BUILD]`); run it there with `lab/gnome-vm/run-in-session.sh -d /home/tester/.local/opt/cera/bin/cera`.
+
+**The Mac's part** runs beside those from the start (`logs/mac.log`): the worktree is copied to a checkout of its own on
+the build Mac (`Developer/Private/cera-release`, `CERA_MAC_CHECKOUT`; never the everyday one), the signing team
+(`mac/Config/Local.xcconfig`) and the App Store Connect key's IDs (`mac/.env.local`) are copied there on the Mac from a
+checkout that has them, never through the workstation, and `ci/mac.sh release VERSION BUILD` runs `mac/release.sh` in a
+Terminal window of the maintainer's session (signing reaches the login keychain only there; Terminal's profile closes
+the window when the script ends clean, and `release.command` always does). It builds the core's Rust in release, the
+four bundles, signs inside out with Developer ID and the hardened runtime, checks the tree (identifiers, version,
+arm64, the core linking `cera-bridge`, section 6's entitlements, the core's profile granting its Keychain group and
+notifications: `mac/release-profile.py verify`), notarises and staples the tree, then the disk image, and asks
+Gatekeeper about both; `build` copies `cera-VERSION-BUILD-arm64.dmg` back, holds its sha256 to the Mac's, and puts it in
+`SHA256SUMS` and the manifest, whose `mac` holds the state (`built`, `skipped: why`, `failed: why`), the toolchain and
+the signing lines. **The Mac may be away:** with no `MAC_HOST` (`ci/.env.local`), no answer, or `--no-mac`, the build is
+Linux's alone and says in capitals that the Mac's part was skipped; a Mac build that fails says so, with `logs/mac.log`
+and `logs/mac-release.log`. Neither fails the Linux build. Look at the line before publishing: a build that skipped the
+Mac has no disk image. Until 11B the casks and the release's text have no Mac part, so a published build's `.dmg`
+is only uploaded, not offered. The core's Developer ID profile: `mac/release-profile.py check` shows what the team has,
+`make` registers the App ID (App Groups, communication and time-sensitive notifications) and makes the profile; a
+release fetches the active one by itself when none is saved or the saved one has expired. A capability turned on after a
+profile was made needs a new profile (delete the old in the developer portal, `make`).
 
 **Before beta:** the build on the GNOME VM: it starts, About says its version, the icon shows, an account opens or
 the sign-in page shows. The Flatpak too, when the package touched it: `flatpak install --user` the bundle as tester
@@ -59,10 +79,13 @@ first: `site/build-latest.sh [--placeholders] OUT` and open `OUT/index.html`.
 | What | Beta | Stable |
 |---|---|---|
 | The app (About, `--version`) | 0.1.0 (build 202612261800) | the same |
-| The files | `cera-0.1.0-202612261800-x86_64.tar.gz`, `cera-0.1.0-202612261800-x86_64.flatpak`, `SHA256SUMS` | the same files |
+| The files | `cera-0.1.0-202612261800-x86_64.tar.gz`, `cera-0.1.0-202612261800-x86_64.flatpak`, `cera-0.1.0-202612261800-arm64.dmg`, `SHA256SUMS` | the same files |
 | The tag | `v0.1.0-build.202612261800` | `v0.1.0`, the same commit |
 | The release | "Cera 0.1.0 (build 202612261800)", a pre-release | "Cera 0.1.0", Latest |
 | The casks | `cera@beta`: `version "0.1.0,202612261800"` | both |
+
+**The Mac, before beta:** the disk image installed on a test VM (the `mac-test-vm` skill, "A release from its disk
+image"): signed in once, the core's request count watched, Quit Cera, Open at Login off.
 
 ## The tap
 

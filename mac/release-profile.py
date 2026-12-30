@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """The core's App ID and Developer ID provisioning profile, through the App Store Connect API, in place of the
 developer portal's pages (docs/design/mac-process-model.md, section 6). A release is signed with Developer ID, and of
-the four bundles only the core needs a profile: its Keychain access group (the core's own, dev.hviid.Cera.Core) is an
-entitlement only a profile grants, with App Groups on so the profile grants the team-prefixed group too. The three apps
-carry no profile. Standard library and openssl only, so it runs on the Mac as it is. From Vox Nubis's.
+the four bundles only the core needs a profile: its Keychain access group (the core's own, dev.hviid.Cera.Core), and
+its communication and time-sensitive notification entitlements, are entitlements only a profile grants, with App Groups
+on so the profile grants the team-prefixed group too. The three apps carry no profile. Standard library and openssl only, so it runs on the Mac as it is. From Vox Nubis's.
 
     mac/release-profile.py check    what the team has: the App ID, its capabilities and Developer ID profiles, the
                                     Developer ID Application certificates; reads, changes nothing
     mac/release-profile.py make     registers the App ID where it is missing, and makes a Developer ID profile for it
                                     with the team's Developer ID Application certificates, saved in
                                     mac/build/release-profile/ and installed for Xcode
+    mac/release-profile.py verify APP
+                                    holds the core's embedded profile in a signed Cera Mail.app to what the signed core
+                                    claims: its Keychain group, its App Group and each restricted entitlement, the
+                                    profile's expiry and the App ID; exits 1 on any that the profile does not grant
+                                    (mac/release.sh runs it)
     mac/release-profile.py fetch    saves the App ID's active Developer ID profile in mac/build/release-profile/,
                                     prints the entitlements it grants, and installs it for Xcode
 
@@ -37,7 +42,7 @@ SAVED = MAC / "build/release-profile"
 # The one signed piece of the release that needs a profile: its bundle identifier, the App ID's name and capabilities,
 # the profile's name, the file it is saved as and the variable mac/release.sh names it by.
 PIECES = (
-    {"identifier": "dev.hviid.Cera.Core", "name": "Cera Core", "capabilities": ("APP_GROUPS",),
+    {"identifier": "dev.hviid.Cera.Core", "name": "Cera Core", "capabilities": ("APP_GROUPS", "USERNOTIFICATIONS_COMMUNICATION", "USERNOTIFICATIONS_TIMESENSITIVE"),
      "profile": "Cera Core Developer ID", "file": "CeraCore.provisionprofile", "variable": "CORE_PROFILE"},
 )
 CERTIFICATE_TYPES = ("DEVELOPER_ID_APPLICATION", "DEVELOPER_ID_APPLICATION_G2")
@@ -256,9 +261,78 @@ def fetch():
     return 0
 
 
+def decoded(path):
+    """A signed profile's plist: `security cms -D` on the Mac."""
+    import plistlib
+    result = subprocess.run(["security", "cms", "-D", "-i", str(path)], capture_output=True, check=False)
+    if result.returncode != 0:
+        sys.exit(f"{path} is not a readable provisioning profile")
+    return plistlib.loads(result.stdout)
+
+
+def granted_by(patterns, wanted):
+    """Whether a profile's list grants one group: the group itself, or a pattern ending in * that it starts with."""
+    return any(item == wanted or (item.endswith("*") and wanted.startswith(item[:-1])) for item in patterns)
+
+
+def verify(app):
+    """The core of a signed Cera Mail.app held to its embedded profile (mac/release.sh's check that a release still
+    carries what only a profile grants: the Keychain group, the notifications). The team's prefix is not printed."""
+    import datetime
+    import plistlib
+    core = Path(app) / "Contents/Helpers/Cera.app"
+    embedded = core / "Contents/embedded.provisionprofile"
+    if not embedded.is_file():
+        sys.exit(f"the core has no embedded profile at {embedded}")
+    profile = decoded(embedded)
+    granted = profile.get("Entitlements", {})
+    team = (profile.get("TeamIdentifier") or [""])[0]
+    shown = lambda text: str(text).replace(team, "TEAM") if team else str(text)
+    claimed = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(core)], capture_output=True, check=False)
+    if claimed.returncode != 0 or not claimed.stdout.strip():
+        sys.exit(f"the core's signed entitlements cannot be read: {claimed.stderr.decode(errors='replace').strip()}")
+    signed = plistlib.loads(claimed.stdout)
+    problems, checked = [], []
+    expires = profile.get("ExpirationDate")
+    if expires is not None and expires <= datetime.datetime.now(expires.tzinfo):
+        problems.append(f"the profile expired {expires}")
+    identifier = signed.get("com.apple.application-identifier")
+    if identifier is not None and identifier != granted.get("com.apple.application-identifier"):
+        problems.append(f"the core is signed as {shown(identifier)}, the profile is for "
+                        f"{shown(granted.get('com.apple.application-identifier'))}")
+    for key, value in sorted(signed.items()):
+        if key in ("com.apple.application-identifier", "com.apple.developer.team-identifier"):
+            continue
+        restricted = key in ("keychain-access-groups", "com.apple.security.application-groups") or \
+            key.startswith("com.apple.developer.")
+        if not restricted:
+            continue
+        have = granted.get(key)
+        if isinstance(value, list):
+            missing = [item for item in value if not granted_by(have or [], item)]
+            if missing:
+                problems.append(f"{key}: {', '.join(shown(item) for item in missing)} not granted by the profile")
+            else:
+                checked.append(f"{key} ({', '.join(shown(item) for item in value)})")
+        elif have != value:
+            problems.append(f"{key} is {value!r} in the core and {have!r} in the profile")
+        else:
+            checked.append(key)
+    if "keychain-access-groups" not in signed:
+        problems.append("the core is signed with no keychain-access-groups: its secrets would have no home")
+    if problems:
+        for problem in problems:
+            print(f"mac/release-profile.py: {problem}", file=sys.stderr)
+        return 1
+    print(f"the core's profile \"{profile.get('Name')}\" ({profile.get('UUID')}) covers: " + "; ".join(checked))
+    return 0
+
+
 if __name__ == "__main__":
-    command = sys.argv[1] if len(sys.argv) == 2 else ""
-    if command not in ("check", "make", "fetch"):
+    command = sys.argv[1] if len(sys.argv) >= 2 else ""
+    if command == "verify" and len(sys.argv) == 3:
+        sys.exit(verify(sys.argv[2]))
+    if command not in ("check", "make", "fetch") or len(sys.argv) != 2:
         sys.exit(__doc__)
     try:
         sys.exit({"check": check, "make": make, "fetch": fetch}[command]())

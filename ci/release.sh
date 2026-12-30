@@ -3,7 +3,7 @@
 # a commit, and the same files are published to beta and later to stable. Nothing on GitHub builds a release.
 #
 #   ci/release.sh                              the next version (ci/version.sh)
-#   ci/release.sh build [REF] [--version X.Y.Z] [--no-gate] [--vm]
+#   ci/release.sh build [REF] [--version X.Y.Z] [--no-gate] [--no-mac] [--vm]
 #                                              a candidate in target/builds/VERSION-BUILD/ (REF: develop)
 #   ci/release.sh builds                       the builds made here
 #   ci/release.sh vm [BUILD]                   a build's tarball unpacked as tester would, in the GNOME lab VM
@@ -22,7 +22,15 @@
 # whose manifest holds `cera --version` to the same line); SHA256SUMS; and manifest.json (the commit, the version, the
 # build number, whether the gate ran, the toolchain, each file's sha256 and size). The Rust caches are kept in
 # target/release-cache and the Flatpak's runtime, SDK and state in ~/.cache/cera-flatpak (CERA_FLATPAK_HOME), so a
-# build after another takes minutes. The Mac's disk image comes with its packaging (ROADMAP.md).
+# build after another takes minutes.
+#
+# The Mac's disk image is made beside the others, on the build Mac: the worktree is copied to a checkout of its own
+# there (CERA_MAC_CHECKOUT, default Developer/Private/cera-release, never the everyday one), mac/release.sh runs in a
+# Terminal window of the maintainer's session (`ci/mac.sh release`: Developer ID, notarised, stapled), and
+# cera-VERSION-BUILD-arm64.dmg is copied back with its sha256 held to the Mac's, into the build and its manifest. The
+# Mac may be away: with no MAC_HOST (ci/.env.local), no answer, or --no-mac, the build is the Linux files alone and
+# says the Mac's part was skipped, and a Mac build that fails says so and keeps its log (logs/mac.log); neither fails
+# the Linux build. The manifest's "mac" says which. Nothing of the Mac's is published until its cask part (11B).
 #
 # Publishing a beta holds each file to the manifest; tags the commit `vVERSION-build.BUILD` (signed by the SSH agent's
 # key; the commit must be on origin/develop) and pushes the tag; makes the release as a draft titled
@@ -67,12 +75,68 @@ build_dir() {
 
 manifest() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1/manifest.json" "$2"; }
 
+# The Mac's settings, from ci/.env.local: MAC_HOST and MAC_SSH_OPTIONS, and the build's own checkout there.
+mac_environment() {
+  if [ -z "${MAC_HOST:-}" ] && [ -f "$root/ci/.env.local" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$root/ci/.env.local"
+    set +a
+  fi
+  [ -n "${MAC_HOST:-}" ] || return 1
+  export MAC_HOST MAC_SSH_OPTIONS="${MAC_SSH_OPTIONS:-}" MAC_CHECKOUT=${CERA_MAC_CHECKOUT:-Developer/Private/cera-release}
+}
+
+# The Mac's disk image of the worktree WORK as VERSION and BUILD, into OUT (run in the background by `build`; its output
+# is logs/mac.log, and OUT/logs/mac.status says built, "skipped: why" or "failed: why"; it exits 0 unless it failed).
+# The worktree is copied to the build's own checkout on the Mac, the signing team and the API key's IDs are copied
+# there on the Mac from a checkout that has them (Verso's: the mac-dev skill; never through here), mac/release.sh runs in
+# a Terminal window (ci/mac.sh release), and the disk image is copied back with its sha256 held to the Mac's.
+mac_disk_image() {
+  local work=$1 version=$2 build=$3 out=$4 image there here
+  image=cera-$version-$build-arm64.dmg
+  mac_environment || { echo "skipped: MAC_HOST is not set (ci/.env.local)" > "$out/logs/mac.status"; return 0; }
+  "$root/ci/mac.sh" reach || { echo "skipped: the Mac does not answer (asleep or away)" > "$out/logs/mac.status"; return 0; }
+  # Each step checks itself: `set -e` does not hold inside a list that is tested.
+  if (
+    echo "The Mac's checkout: $MAC_CHECKOUT"
+    MAC_SYNC_SOURCE=$work "$root/ci/mac.sh" sync || exit 1
+    "$root/ci/mac.sh" sh 'mkdir -p mac/Config
+      for there in cera verso; do
+        [ -f mac/.env.local ] || { [ ! -f ~/Developer/Private/$there/mac/.env.local ] || cp ~/Developer/Private/$there/mac/.env.local mac/.env.local; }
+        [ -f mac/Config/Local.xcconfig ] || { [ ! -f ~/Developer/Private/$there/mac/Config/Local.xcconfig ] ||
+          cp ~/Developer/Private/$there/mac/Config/Local.xcconfig mac/Config/Local.xcconfig; }
+      done
+      [ -f mac/.env.local ] && [ -f mac/Config/Local.xcconfig ]' || { echo "the build Mac has no signing settings to copy (the mac-dev skill)"; exit 1; }
+    "$root/ci/mac.sh" sh 'echo "macOS $(sw_vers -productVersion)"; DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -version | head -n 1
+      PATH="$(brew --prefix rustup 2>/dev/null)/bin:$PATH" rustc --version' > "$out/logs/mac-toolchain.txt" || exit 1
+    status=0
+    MAC_RUN_MINUTES=${MAC_RUN_MINUTES:-90} "$root/ci/mac.sh" release "$version" "$build" || status=$?
+    if "$root/ci/mac.sh" get mac/build/release.log "$TMPDIR" >/dev/null; then mv "$TMPDIR/release.log" "$out/logs/mac-release.log"; fi
+    [ "$status" = 0 ] || { echo "mac/release.sh ended with $status"; exit 1; }
+    "$root/ci/mac.sh" get "mac/build/release/$image" "$out" >/dev/null || exit 1
+    there=$("$root/ci/mac.sh" sh "shasum -a 256 mac/build/release/$image" | cut -d' ' -f1) || exit 1
+    here=$(sha256sum "$out/$image" | cut -d' ' -f1)
+    [ "$there" = "$here" ] || { echo "the disk image copied back is not the Mac's ($here, there $there)"; exit 1; }
+    grep -q 'built .* (signed and notarised)$' "$out/logs/mac-release.log" || { echo "the Mac's log does not say signed and notarised"; exit 1; }
+    echo "$here  $image" > "$out/$image.sha256"
+    echo "$image, signed and notarised: $here"
+  ); then
+    echo built > "$out/logs/mac.status"
+  else
+    echo "failed: see logs/mac.log" > "$out/logs/mac.status"
+    rm -f "$out/$image"
+  fi
+  return 0
+}
+
 cmd_build() {
-  local ref=develop version="" gate=1 vm=0
+  local ref=develop version="" gate=1 vm=0 mac=1
   while [ $# -gt 0 ]; do
     case $1 in
       --version) version=${2:?}; shift 2 ;;
       --no-gate) gate=0; shift ;;
+      --no-mac) mac=0; shift ;;
       --vm) vm=1; shift ;;
       -*) die "build: unknown option $1" ;;
       *) ref=$1; shift ;;
@@ -101,6 +165,17 @@ cmd_build() {
   out=$builds/$version-$build
   mkdir -p "$out/logs"
   echo "Cera $version (build $build) from $commit into $out"
+
+  # The Mac's part runs beside the Linux steps, from the start; it never fails the build (see the header).
+  mac_pid=""
+  if [ "$mac" = 1 ]; then
+    trap '[ -z "${mac_pid:-}" ] || kill "$mac_pid" 2>/dev/null || true' EXIT
+    mac_disk_image "$worktree" "$version" "$build" "$out" > "$out/logs/mac.log" 2>&1 &
+    mac_pid=$!
+    echo "the Mac's disk image, beside the others: logs/mac.log"
+  else
+    echo "skipped: --no-mac" > "$out/logs/mac.status"
+  fi
 
   if [ "$gate" = 1 ]; then
     step "gate"
@@ -146,7 +221,24 @@ PY
   local bundle=cera-$version-$build-x86_64.flatpak
   mv "$out/stage/cera-x86_64.flatpak" "$out/$bundle"
   rm -rf "$out/stage" "$out/flatpak-source"
-  (cd "$out" && sha256sum "$tarball" "$bundle" > SHA256SUMS)
+  step "the Mac's part"
+  if [ -n "$mac_pid" ]; then
+    wait "$mac_pid" || true
+    mac_pid=""
+  fi
+  local dmg=cera-$version-$build-arm64.dmg mac_state
+  mac_state=$(cat "$out/logs/mac.status" 2>/dev/null || echo "failed: no result")
+  case $mac_state in
+    built) echo "$dmg: $(cut -d' ' -f1 "$out/$dmg.sha256" 2>/dev/null)" ;;
+    skipped*) echo "THE MAC'S PART WAS SKIPPED (${mac_state#skipped: }): the build has Linux's files alone" >&2 ;;
+    *) echo "THE MAC'S PART FAILED (${mac_state#failed: }): the build has Linux's files alone; logs/mac.log, logs/mac-release.log" >&2 ;;
+  esac
+  rm -f "$out/$dmg.sha256"
+  if [ "$mac_state" = built ]; then
+    (cd "$out" && sha256sum "$tarball" "$bundle" "$dmg" > SHA256SUMS)
+  else
+    (cd "$out" && sha256sum "$tarball" "$bundle" > SHA256SUMS)
+  fi
 
   step "manifest"
   local rustc
@@ -159,8 +251,21 @@ for name in sorted(os.listdir(out)):
     path = os.path.join(out, name)
     if os.path.isfile(path) and name != "manifest.json":
         files[name] = {"sha256": hashlib.sha256(open(path, "rb").read()).hexdigest(), "size": os.path.getsize(path)}
-json.dump({"commit": commit, "version": version, "build": build, "gate": gate == "1", "rustc": rustc, "files": files},
-          open(os.path.join(out, "manifest.json"), "w"), indent=2)
+# The Mac's part: whether it was made, why not, and what the build Mac's signing and notarisation said (the log's lines).
+mac = {"state": "failed: no result"}
+status = os.path.join(out, "logs", "mac.status")
+if os.path.isfile(status):
+    mac["state"] = open(status).read().strip()
+for name, key in (("mac-toolchain.txt", "toolchain"), ("mac-release.log", "signing")):
+    path = os.path.join(out, "logs", name)
+    if os.path.isfile(path):
+        lines = [line.strip() for line in open(path, errors="replace").read().splitlines() if line.strip()]
+        if key == "signing":
+            lines = [line for line in lines if line.startswith(("notarization of", "built ", "Cera Mail.app ", "the core's profile"))
+                     or "source=Notarized" in line or ": accepted" in line]
+        mac[key] = lines
+json.dump({"commit": commit, "version": version, "build": build, "gate": gate == "1", "rustc": rustc, "mac": mac,
+           "files": files}, open(os.path.join(out, "manifest.json"), "w"), indent=2)
 PY
   echo "Cera $version (build $build): $out ($(( $(date +%s) - started ))s)"
   ls -la "$out" | sed -n '2,$p'

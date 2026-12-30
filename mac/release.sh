@@ -5,8 +5,8 @@
 # profile, which its Keychain group and notification entitlements need; notarised with an App Store Connect API key and
 # stapled, in a disk image signed, notarised and stapled in turn, and judged as Gatekeeper will judge a downloaded
 # copy. Run on the build Mac in a Terminal window of the maintainer's session (mac/release.command), where signing
-# reaches the login keychain (Vox Nubis's mac-dev skill). Adapted from Vox Nubis's. `ci/release.sh build` calls it with
-# 8E; Sparkle joins it with 11A.
+# reaches the login keychain (Vox Nubis's mac-dev skill). Adapted from Vox Nubis's. `ci/release.sh build` runs it on
+# the build Mac through `ci/mac.sh release`; Sparkle joins it with 11A.
 #
 #   mac/release.sh [--unsigned | --not-notarized]
 #
@@ -17,14 +17,15 @@
 # Signed, it reads from the environment, each with a default on the build Mac:
 #   TEAM_ID         the Apple Developer Program team; default Config/Local.xcconfig's DEVELOPMENT_TEAM
 #   CORE_PROFILE    the UUID of the core's Developer ID provisioning profile, installed; default the one
-#                   mac/release-profile.py saved in build/release-profile/ (`make`, or `fetch` on another Mac). Xcode
+#                   mac/release-profile.py saved in build/release-profile/ (`make`; `fetch` is run here where there is
+#                   none saved, or the one saved has expired, and only reads what the team has). Xcode
 #                   cannot make a Developer ID profile itself with the team's API key ("cloud-managed distribution
 #                   certificates"), so a release needs one. The three apps carry no profile: their one group is
 #                   team-prefixed, which needs none.
 #   ASC_KEY_ID, ASC_ISSUER_ID   the App Store Connect API key, for provisioning and the notary service; default the
 #                   git-ignored mac/.env.local's, the key in ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
 #
-# The result: mac/build/release/Cera-VERSION-BUILD.dmg
+# The result: mac/build/release/cera-VERSION-BUILD-arm64.dmg, as the Linux files are cera-VERSION-BUILD-x86_64.*
 set -euo pipefail
 cd "$(dirname "$0")"
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
@@ -55,7 +56,7 @@ pieces=(
   "Contents/Applications/Cera Contacts.app|dev.hviid.Cera.Contacts"
   "Contents/Helpers/Cera.app|dev.hviid.Cera.Core"
 )
-dmg="$out/Cera-$version-$build.dmg"
+dmg="$out/cera-$version-$build-arm64.dmg"
 saved_profile=build/release-profile/CeraCore.provisionprofile
 rm -rf "$out"
 mkdir -p "$out"
@@ -82,8 +83,19 @@ if [ "$signed" = yes ]; then
   [ -n "$identity" ] || { echo "no Developer ID Application certificate of team $TEAM_ID in the keychain" >&2; exit 1; }
 fi
 if [ "$signed" = yes ] && [ -z "${CORE_PROFILE:-}" ]; then
-  [ -f "$saved_profile" ] || { echo "no Developer ID profile for the core: mac/release-profile.py make" >&2; exit 1; }
+  # The saved profile, if it is there and still valid; else the team's active one, fetched (reads, makes nothing).
+  profile_valid() {
+    [ -f "$saved_profile" ] || return 1
+    local expires
+    expires=$(security cms -D -i "$saved_profile" 2>/dev/null | plutil -extract ExpirationDate raw -o - - 2>/dev/null) || return 1
+    [[ $expires > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]]
+  }
+  profile_valid || python3 release-profile.py fetch >/dev/null || true
+  profile_valid || { echo "no valid Developer ID profile for the core: mac/release-profile.py make" >&2; exit 1; }
   CORE_PROFILE=$(security cms -D -i "$saved_profile" | plutil -extract UUID raw -o - -)
+  # The profile has to be where Xcode reads it, which `fetch` does and a copy of a saved file does not.
+  [ -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$CORE_PROFILE.provisionprofile" ] ||
+    cp "$saved_profile" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$CORE_PROFILE.provisionprofile"
 fi
 if [ "$notarized" = yes ]; then
   [ ${#authentication[@]} -gt 0 ] || { echo "notarising needs ASC_KEY_ID and ASC_ISSUER_ID (mac/.env.local)" >&2; exit 1; }
@@ -164,7 +176,19 @@ for piece in "${pieces[@]}"; do
   architectures=$(lipo -archs "$bundle/Contents/MacOS/$(info "$bundle" CFBundleExecutable)")
   [ "$architectures" = arm64 ] || { echo "$path is built for $architectures, not arm64 alone" >&2; exit 1; }
 done
-echo "$app_name $version (build $build), four bundles, arm64"
+# The core links the bridge whole, in the release build itself (no debug dylib beside a stub). A release strips the
+# symbols, so the link is read from what the binary says of itself: the Rust crate's source paths in its panic and log
+# messages, and the generated Swift's (CeraCoreBridge/cera_bridge.swift, whose conformances the core needs). A link that
+# left either out would start and fail at its first call.
+core="$app/Contents/Helpers/Cera.app"
+core_executable="$core/Contents/MacOS/$(info "$core" CFBundleExecutable)"
+extras=$(find "$core/Contents/MacOS" -type f ! -name "$(basename "$core_executable")" | wc -l | tr -d ' ')
+[ "$extras" = 0 ] || { echo "the core carries $extras other file(s) in MacOS (a debug dylib?): not a release build" >&2; exit 1; }
+for marker in "shared/cera-bridge/src/lib.rs" "CeraCoreBridge/cera_bridge.swift"; do
+  found=$(strings -a "$core_executable" | grep -c -F "$marker" || true)
+  [ "${found:-0}" -gt 0 ] || { echo "the core does not link cera-bridge: nothing of $marker in $core_executable" >&2; exit 1; }
+done
+echo "$app_name $version (build $build), four bundles, arm64, the core linking the bridge"
 
 if [ "$signed" = yes ]; then
   codesign --verify --deep --strict --verbose=2 "$app"
@@ -178,6 +202,9 @@ if [ "$signed" = yes ]; then
     esac
   done
   python3 check.py --entitlements "$app"
+  # What only the profile grants (the core's Keychain group, its communication and time-sensitive notifications) is still
+  # granted by the profile the core carries: a release that lost one would be killed at launch, or refused its Keychain.
+  python3 release-profile.py verify "$app"
   embedded=$(security cms -D -i "$app/Contents/Helpers/Cera.app/Contents/embedded.provisionprofile" 2>/dev/null |
     plutil -extract UUID raw -o - - 2>/dev/null || true)
   [ "$embedded" = "$CORE_PROFILE" ] || { echo "the core carries the profile ${embedded:-none}, not $CORE_PROFILE" >&2; exit 1; }
