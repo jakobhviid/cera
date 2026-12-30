@@ -3130,11 +3130,12 @@ app's to keep.
 
 Vox Nubis's three stages (internal, beta from `develop`, stable from `main`) and its versioning from tags, but built
 locally: `ci/release.sh` builds the Linux tarball in the toolbox and the Flatpak bundle with `flatpak-builder` in a
-container (both in the build's manifest of hashes), `ci/mac.sh release` builds, signs and
-notarizes the Mac's disk image on the build Mac, beside them, in a checkout of its own there (`cera-release`, never the
-everyday one), and `ci/release.sh build` copies it back, holds its sha256 to the Mac's and puts it in the manifest; and
-both upload to the tag's GitHub release with `gh`, then move the Homebrew casks. The build Mac is a laptop that may be
-away: a build with no answer from it (or with `--no-mac`) is Linux's files alone and says so, in its output and in its
+container (both in the build's manifest of hashes), with `build --mac` (only then, while the Mac app is not
+released: before 11B a build is the Linux files alone) `ci/mac.sh release` builds, signs and notarizes the Mac's disk
+image on the build Mac, beside them, in a checkout of its own there (`cera-release`, never the everyday one), and
+`ci/release.sh build` copies it back, holds its sha256 to the Mac's and puts it in the manifest; `publish` refuses a
+build holding the image unless given `--mac`; and both upload to the tag's GitHub release with `gh`, then move the Homebrew casks. The build Mac is a laptop that may be
+away: a `--mac` build with no answer from it is Linux's files alone and says so, in its output and in its
 manifest's `mac`, and a Mac build that fails keeps its log; neither fails the Linux build, which is the release that was
 asked for. Nothing runs on GitHub's runners.
 

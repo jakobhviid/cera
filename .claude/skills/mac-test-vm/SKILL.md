@@ -97,7 +97,7 @@ again with `-allowProvisioningUpdates`.
 
 A release build is `dev.hviid.Cera` and its siblings, apart from a Dev build's `dev.hviid.Cera.Dev`: its own containers,
 App Group and Keychain items, so a lab account is signed in once more on it, with the Dev build's session untouched.
-`ci/release.sh build` makes `target/builds/VERSION-BUILD/cera-VERSION-BUILD-arm64.dmg`; on the VM (`ssh verso-mac-vm1`,
+`ci/release.sh build --mac` makes `target/builds/VERSION-BUILD/cera-VERSION-BUILD-arm64.dmg` (a build without `--mac` has no Mac part); on the VM (`ssh verso-mac-vm1`,
 `verso-mac-vm2`; `cliclick` is `/opt/homebrew/bin/cliclick`, not on the SSH PATH):
 - **Copy and judge it as a download:** `scp` it to `/tmp`, `xattr -w com.apple.quarantine "0083;$(printf %x $(date
   +%s));Safari;" FILE.dmg`, then `spctl --assess --type open --context context:primary-signature -v FILE.dmg` and

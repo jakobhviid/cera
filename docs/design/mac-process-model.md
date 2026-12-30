@@ -723,7 +723,7 @@ the calendar was refused by Proton (2011, "The time zone is not supported"): the
 Proton does not take, which Cera sends as the system names it (ROADMAP.md).
 
 **What 8E showed** (2026-12-30; macOS 27.2.1 on test VM 1; Cera Mail 2.4.0, the wave 8 frame signed with Developer ID,
-notarised, from `cera-2.4.0-202612300559-arm64.dmg`, which `ci/release.sh build` made). The app and the disk image were
+notarised, from `cera-2.4.0-202612300559-arm64.dmg`, which `ci/release.sh build --mac` made). The app and the disk image were
 each accepted by the notary service and stapled, and `spctl` said "Notarized Developer ID" of both. On the VM the image
 marked as a download passed Gatekeeper; its copy in `/Applications` marked the same way was run translocated and
 started no core (row 11), and without the mark the core started, passed Cera Mail's check of its signature and the
