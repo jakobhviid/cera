@@ -211,10 +211,11 @@ def drawing(glyph, ground, wax="red", frame="gnome", body="tone", extra="", squa
     return b + extra, defs
 
 
-def icon(glyph, ground, wax="red", frame="gnome", body="tone"):
+def icon(glyph, ground, wax="red", frame="gnome", body="tone", square=FULL_SQUARE):
     """A launcher's look as SVG. `body` is Contacts': "tone" (a tone of the ground, approved) or "wax" (the whole
-    person in the dot's wax, kept and not offered)."""
-    return svg(*drawing(glyph, ground, wax, frame, body, square=FULL_SQUARE))
+    person in the dot's wax, kept and not offered). `square` is the rounded square's: Linux's whole square by default;
+    `mac/make-icons.py` passes APPLE, Apple's grid with its shadow."""
+    return svg(*drawing(glyph, ground, wax, frame, body, square=square))
 
 
 def look_name(ground, wax, frame):

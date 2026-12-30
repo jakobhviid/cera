@@ -204,12 +204,12 @@ def app(name, glyph, out):
         build = "AppIconDev" if dev else "AppIcon"
         wax = "dev" if dev else "red"
         document(glyph, dev, folder / f"{build}.icon")
-        appiconset(catalog / f"{build}.appiconset", draw.icon(glyph, "ivory", wax, "mac"))
+        appiconset(catalog / f"{build}.appiconset", draw.icon(glyph, "ivory", wax, "mac", square=draw.APPLE))
     for ground, wax in draw.LOOKS:
         look = draw.look_name(ground, wax, "gnome")
-        imageset(catalog / f"AppIconImage-{look}.imageset", draw.icon(glyph, ground, wax, "mac"), IMAGE_PIXELS)
+        imageset(catalog / f"AppIconImage-{look}.imageset", draw.icon(glyph, ground, wax, "mac", square=draw.APPLE), IMAGE_PIXELS)
     for ground in DEV_GROUNDS:
-        imageset(catalog / f"AppIconImageDev-{ground}.imageset", draw.icon(glyph, ground, "dev", "mac"), IMAGE_PIXELS)
+        imageset(catalog / f"AppIconImageDev-{ground}.imageset", draw.icon(glyph, ground, "dev", "mac", square=draw.APPLE), IMAGE_PIXELS)
 
 
 # ------------------------------------------------------------------------------------------- the menu bar's images
@@ -286,7 +286,7 @@ def core(out):
     for dev in (False, True):
         build = "AppIconDev" if dev else "AppIcon"
         document("mail", dev, folder / f"{build}.icon")
-        appiconset(catalog / f"{build}.appiconset", draw.icon("mail", "ivory", "dev" if dev else "red", "mac"))
+        appiconset(catalog / f"{build}.appiconset", draw.icon("mail", "ivory", "dev" if dev else "red", "mac", square=draw.APPLE))
     for name, state in MENU_STATES.items():
         folder = catalog / f"{name}.imageset"
         clean(folder)
