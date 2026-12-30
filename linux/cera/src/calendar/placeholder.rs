@@ -19,8 +19,11 @@
 //! `new_card::add_words`), so the screen says it and no question follows: Return in the field, or the button, makes it
 //! at Proton once something is changed or read (nothing changed: the button is off, Return does nothing). **Escape** or
 //! a click elsewhere adds nothing: a click elsewhere with something typed says so in a toast with Reopen. **More…**
-//! hands what the card says to the full form, whose Cancel brings the card back as it was. Typing asks Proton nothing
-//! (the account's contacts are read from the store), `tests/core/guard.rs`.
+//! moves the card, as it is, into the event's pane beside the grid (`pane::put_new`), its Meet line and all; once
+//! made, the event shows there, for what the card leaves out (the time zone, a repeat of its own, the reminders). A
+//! card filled from a message (New Event from Message, New Event With…) opens with its readings taken back, so the
+//! subject's words stay the title. Typing asks Proton nothing (the account's contacts are read from the store),
+//! `tests/core/guard.rs`.
 //!
 //! The placeholder can be dragged and resized in the grid while the card is open (`drag`, [`grab_at`]): the card asks
 //! for no pointer grab, so a press on the placeholder reaches the grid, and closes itself at a press anywhere else in
@@ -41,7 +44,7 @@ use gtk::{gdk, gio, glib};
 use jiff::tz::TimeZone;
 
 use super::fields::{self, Choice};
-use super::form::{self, WhenEditor};
+use super::when::WhenEditor;
 use super::line::{Does, Editor, Icon, Line, Lines, WIDTH};
 use super::views::{AreaKind, clock, first_day, title_of};
 use super::{CalendarWindow, drag, edit, quick};
@@ -159,7 +162,7 @@ impl State {
         self.changed().then(|| self.form_fields())
     }
 
-    /// What the full form starts from (More…), changed or not.
+    /// The fields as the card says them, changed or not.
     fn form_fields(&self) -> EventFields {
         let mut fields = self.draft.form_fields();
         if self.changed() {
@@ -310,7 +313,7 @@ impl Card {
             backs.push((kind, button));
         }
 
-        let more = gtk::Button::builder().label(new_card::MORE).valign(gtk::Align::Center).tooltip_text("Everything about the event, in the full form").build();
+        let more = gtk::Button::builder().label(new_card::MORE).valign(gtk::Align::Center).tooltip_text("The card in the event's pane, beside the grid").build();
         let add = gtk::Button::builder().label("Add").valign(gtk::Align::Center).hexpand(true).halign(gtk::Align::End).css_classes(["suggested-action"]).build();
         if let Some(label) = add.child().and_downcast::<gtk::Label>() {
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -421,6 +424,11 @@ impl Card {
     /// Closes a line's field open, keeping what was typed.
     pub fn close_editors(&self) {
         self.0.lines.close_editors();
+    }
+
+    /// More… shows where the card can move to the pane (not in a sheet, not in the pane).
+    fn offer_more(&self, offered: bool) {
+        self.0.more.set_visible(offered);
     }
 
     fn downgrade(&self) -> Weak<Inner> {
@@ -948,11 +956,13 @@ impl Card {
     }
 }
 
-/// What holds the card: a popover beside the placeholder, or under 600sp a bottom sheet (as the event's card is).
+/// What holds the card: a popover beside the placeholder, under 600sp a bottom sheet (as the event's card is), or the
+/// event's pane, More… having moved it there (holding what closes it there).
 #[derive(Clone)]
 enum Holder {
     Popover(glib::WeakRef<gtk::Popover>),
     Sheet(glib::WeakRef<adw::Dialog>),
+    Pane(Rc<dyn Fn()>),
 }
 
 impl Holder {
@@ -969,6 +979,7 @@ impl Holder {
                     sheet.close();
                 }
             }
+            Holder::Pane(close) => close(),
         }
     }
 }
@@ -1157,7 +1168,7 @@ thread_local! {
 pub fn grab_at(x: f64, y: f64) -> Option<(Times, String, String, gtk::Widget)> {
     let (ghost, _) = PLACED.with(|placed| placed.borrow().clone())?;
     let ghost = ghost.upgrade()?;
-    if !ghost.holds(x, y) || !matches!(ghost.popover.borrow().as_ref(), Some(Holder::Popover(_))) {
+    if !ghost.holds(x, y) || matches!(ghost.popover.borrow().as_ref(), Some(Holder::Sheet(_)) | None) {
         return None;
     }
     let when = ghost.when.borrow().clone()?;
@@ -1187,6 +1198,32 @@ pub fn focus_card() {
 pub fn open(window: &CalendarWindow, user_id: String, draft: Draft, text: &str) {
     let start = Start::new(&draft, text);
     open_card(window, user_id, draft, start);
+}
+
+/// The new event's card filled from `fields` in `calendar_id` of `user_id`'s account (New Event from Message, New
+/// Event With…), `people` naming those invited: its title is the fields' and reads nothing (every reading of its words
+/// taken back), its time, place, notes and people as given.
+pub fn open_filled(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &EventFields, people: &[Contact]) {
+    let when: Times = fields.when.clone().into();
+    let draft = Draft::new(calendar_id.to_owned(), fields.when.clone());
+    let mut start = Start::new(&draft, &fields.title);
+    let chosen = chosen_of(&when);
+    let first = quick::read_for(window, user_id, &fields.title, Some(&chosen), &[]);
+    start.dismissed = first.chips(&fields.title, &clock).into_iter().flat_map(|chip| chip.dismiss).collect();
+    let reading = quick::read_for(window, user_id, &fields.title, Some(&chosen), &start.dismissed);
+    start.when_set = Some((when, reading.reads_when.then(|| reading.when.clone())));
+    if !fields.location.trim().is_empty() {
+        start.place_set = Some((fields.location.clone(), reading.place.clone()));
+    }
+    start.notes.clone_from(&fields.description);
+    for invitee in &fields.attendees {
+        let name = people.iter().find(|person| person.email.eq_ignore_ascii_case(&invitee.email)).map(|person| person.name.clone()).unwrap_or_default();
+        start.added.add(&reading, Contact { name, email: invitee.email.clone() });
+        if invitee.optional {
+            start.added.set_optional(&invitee.email, true);
+        }
+    }
+    open_card(window, user_id.to_owned(), draft, start);
 }
 
 /// What the person's own events over the period shown overlap `when` with, in words: from the store, no request.
@@ -1226,6 +1263,9 @@ fn away(window: &CalendarWindow, when: &Times) -> Option<&'static str> {
     })
 }
 
+/// What settles a new event's card as it leaves the pane: made, or not added.
+type Settle = Rc<dyn Fn()>;
+
 /// Shows the card over `first` (the time and calendar it opened on) saying `start`.
 fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Start) {
     // One at a time: another is settled first, as its card closing does.
@@ -1246,6 +1286,10 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
         })
     };
     let card_of: Rc<RefCell<Option<Card>>> = Rc::default();
+    // More… moving the card into the pane (its popover closing then settles nothing), and what settles it as it
+    // leaves the pane.
+    let moving = Rc::new(Cell::new(false));
+    let settle_of: Rc<RefCell<Option<Settle>>> = Rc::default();
     let hooks = Hooks {
         read: {
             let (window, user_id) = (window.clone(), user_id.clone());
@@ -1284,26 +1328,26 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             })
         },
         on_details: {
-            let (window, user_id, handed, close, card_of, first) = (window.clone(), user_id.clone(), Rc::clone(&handed), Rc::clone(&close), Rc::clone(&card_of), first.clone());
+            let (window, moving, popover_of, card_of, settle_of, ghost) = (window.clone(), Rc::clone(&moving), Rc::clone(&popover_of), Rc::clone(&card_of), Rc::clone(&settle_of), Rc::clone(&ghost));
             Rc::new(move || {
                 let Some(card) = card_of.borrow().clone() else { return };
+                let Some(settle) = settle_of.borrow().clone() else { return };
                 card.close_editors();
-                handed.set(true);
-                close();
-                let (fields, people, start, meet) = {
-                    let state = card.state();
-                    let people: Vec<Contact> = state.people().into_iter().map(|person| Contact { name: person.name, email: person.email }).collect();
-                    (state.form_fields(), people, state.start.clone(), matches!(state.meet(), Meet::Asked { .. }))
-                };
-                let calendar = window.accounts().into_iter().filter(|calendars| calendars.account.user_id == user_id).flat_map(|calendars| calendars.calendars).find(|calendar| calendar.id == start.calendar);
-                if let Some(calendar) = calendar {
-                    // Cancel in the form brings the card back as it was, its sentence and what was taken back.
-                    let back = {
-                        let (window, user_id, first) = (window.clone(), user_id.clone(), first.clone());
-                        Rc::new(move || open_card(&window, user_id.clone(), first.clone(), start.clone())) as Rc<dyn Fn()>
-                    };
-                    form::show_new_or(&window, &user_id, &calendar, fields, &people, Some(back), meet);
+                // Out of its popover, into the pane, as it is.
+                moving.set(true);
+                if let Some(Holder::Popover(popover)) = popover_of.borrow().as_ref()
+                    && let Some(popover) = popover.upgrade()
+                {
+                    popover.set_child(None::<&gtk::Widget>);
+                    popover.popdown();
                 }
+                let close = super::pane::put_new(&window, card.widget(), Box::new(move || settle()));
+                let holder = Holder::Pane(close);
+                popover_of.replace(Some(holder.clone()));
+                ghost.popover.replace(Some(holder.clone()));
+                OPEN.with(|open| open.replace(Some(holder)));
+                card.offer_more(false);
+                card.focus_title();
             })
         },
     };
@@ -1333,11 +1377,6 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
         (None, Some(popover)) => Holder::Popover(popover.downgrade()),
         (None, None) => unreachable!("a sheet or a popover"),
     };
-    let holder_widget: gtk::Widget = match (&sheet, &popover) {
-        (Some(sheet), _) => sheet.clone().upcast(),
-        (None, Some(popover)) => popover.clone().upcast(),
-        (None, None) => unreachable!("a sheet or a popover"),
-    };
     ghost.popover.replace(Some(holder.clone()));
     if let Some((area, start, end)) = ghost.at.get() {
         point(window, Some(&holder), area, start, end);
@@ -1348,12 +1387,12 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     // Escape with no field open closes the card: nothing is added, and nothing is said.
     let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
     {
-        let (escaped, card, close, sheet) = (Rc::clone(&escaped), card.downgrade(), Rc::clone(&close), sheet.is_some());
+        let (escaped, card, close, sheet, moving) = (Rc::clone(&escaped), card.downgrade(), Rc::clone(&close), sheet.is_some(), Rc::clone(&moving));
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape && card.upgrade().is_some_and(|inner| !Card(inner).editing()) {
                 escaped.set(true);
-                // A bottom sheet closes itself at Escape; the popover, asking for no grab, is closed here.
-                if !sheet {
+                // A bottom sheet closes itself at Escape; the popover, asking for no grab, and the pane are closed here.
+                if !sheet || moving.get() {
                     close();
                     return glib::Propagation::Stop;
                 }
@@ -1361,13 +1400,21 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             glib::Propagation::Proceed
         });
     }
-    holder_widget.add_controller(keys);
+    // On the card itself, so it goes with it into the pane.
+    card.widget().add_controller(keys);
+    if sheet.is_some() {
+        card.offer_more(false);
+    }
     // A press in the window outside the card and its placeholder closes it, as a click elsewhere does; one in a popover
     // of the card's own (the calendars' list, the people's completions, a person's menu) is the card's.
     let outside = popover.as_ref().map(|_| {
         let outside = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).button(0).build();
-        let (window_of, close) = (window.clone(), Rc::clone(&close));
+        let (window_of, close, moving) = (window.clone(), Rc::clone(&close), Rc::clone(&moving));
         outside.connect_pressed(move |gesture, _, x, y| {
+            // In the pane the card stays as the grid is used.
+            if moving.get() {
+                return;
+            }
             let surface = gesture.current_event().and_then(|event| event.surface());
             let own = window_of.window().surface();
             if surface.is_none() || surface != own {
@@ -1390,15 +1437,19 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
         window.editing_for(&user_id, move || close());
     }
     {
-        let (window, card) = (window.clone(), card.clone());
+        let (window, card, outside_of) = (window.clone(), card.clone(), outside.clone());
+        let settled = Rc::new(Cell::new(false));
         let closed = move |popover: Option<gtk::Popover>| {
+            if settled.replace(true) {
+                return;
+            }
             card.close_editors();
             quick::on_contacts(None);
             window.set_editing(false);
             ghost.remove();
             card_of.replace(None);
             PLACED.with(|placed| placed.take());
-            if let Some(outside) = &outside {
+            if let Some(outside) = &outside_of {
                 window.window().remove_controller(outside);
             }
             drop(popover);
@@ -1435,12 +1486,23 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
                 _ => {}
             }
         };
+        let closed = Rc::new(closed);
+        {
+            let closed = Rc::clone(&closed);
+            settle_of.replace(Some(Rc::new(move || closed(None))));
+        }
         match (&sheet, &popover) {
             (Some(sheet), _) => {
                 sheet.connect_closed(move |_| closed(None));
             }
             (None, Some(popover)) => {
-                popover.connect_closed(move |popover| closed(Some(popover.clone())));
+                let moving = Rc::clone(&moving);
+                popover.connect_closed(move |popover| {
+                    // Moved into the pane: it settles as it leaves there.
+                    if !moving.get() {
+                        closed(Some(popover.clone()));
+                    }
+                });
                 crate::popovers::unparent_when_closed(popover);
             }
             (None, None) => {}

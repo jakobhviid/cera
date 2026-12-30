@@ -3,7 +3,7 @@
 //! a dialog over it. Every word, order and rule it says is here, so GNOME's pane and the Mac's inspector (10E) say the
 //! same: its groups in order ([`Group`], [`ORDER`]), Repeat's line for one event of a series changed alone
 //! ([`repeat_line`]), the people as rows with their answers ([`PersonRow`]), the line that says what waits to be sent
-//! ([`held_words`]), the delete button of the card's header and the pane's foot ([`delete_button`]), when the pane shows
+//! ([`held_words`]), the delete button of the card's header, the pane's too ([`delete_button`]), when the pane shows
 //! by itself ([`shown_by_default`]) and what it shows with no event chosen ([`up_next`]).
 //!
 //! The pane asks Proton nothing to open: what it says is the store's, as the card's is (`tests/core/guard.rs`).
@@ -13,7 +13,7 @@ use crate::view::View;
 
 /// The pane's groups, in the order it shows them (the first review's wireframe 1, which is the card's order with the
 /// groups the card leaves out): what the event is and when, then where and in which calendar, then who, then the
-/// reminders and the notes; Delete at the foot.
+/// reminders and the notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     /// The title, which edits in place.
@@ -36,12 +36,10 @@ pub enum Group {
     Reminders,
     /// The notes, whole.
     Notes,
-    /// Delete, Delete… or Remove from Calendar…, at the foot.
-    Delete,
 }
 
-/// The pane's groups in order.
-pub const ORDER: [Group; 12] = [
+/// The pane's groups in order. Delete is no group: it is the header's icon, as on the card ([`delete_button`]).
+pub const ORDER: [Group; 11] = [
     Group::Title,
     Group::Answer,
     Group::When,
@@ -53,7 +51,6 @@ pub const ORDER: [Group; 12] = [
     Group::People,
     Group::Reminders,
     Group::Notes,
-    Group::Delete,
 ];
 
 /// The window's button that shows and hides the pane, and the pane's name to a screen reader.
@@ -210,13 +207,12 @@ pub enum Deleting {
     Remove,
 }
 
-/// The delete button of an event's card header and its pane's foot (the maintainer, 2026-12-30: "I need delete often.
+/// The delete button of an event's card header, the pane's too (the maintainer, 2026-12-30: "I need delete often.
 /// The others stay in the menu").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeleteButton {
     pub act: Deleting,
-    /// Its words: the pane's foot says them, the card's icon has them as its tooltip with the key after them
-    /// ("Delete (Delete)").
+    /// Its words: the icon's tooltip, with the key after them ("Delete (Delete)"), and its name to a screen reader.
     pub words: &'static str,
     /// The command whose key it shares (`cera_core::calendar_commands`).
     pub command: &'static str,
@@ -321,6 +317,6 @@ mod tests {
         let at = |group| ORDER.iter().position(|each| *each == group).expect("in the order");
         assert!(at(Group::Title) < at(Group::When) && at(Group::When) < at(Group::Repeat));
         assert!(at(Group::Calendar) < at(Group::People) && at(Group::People) < at(Group::Reminders));
-        assert_eq!(ORDER.last(), Some(&Group::Delete));
+        assert_eq!(ORDER.last(), Some(&Group::Notes));
     }
 }

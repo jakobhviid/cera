@@ -1,19 +1,20 @@
 //! Between mail and events, both ways (DESIGN.md, "Moving between the windows", 3, and "What an event made from a
 //! message keeps"), on the core's `cera_core::calendar::messages`:
-//! - **New Event from Message…** (the conversation's menu, Go To with a conversation shown): the full form for a new
-//!   event in the message's account, titled by its subject, its people invited (the sender, To and Cc, never the
-//!   person or a blind copy), a plain line in its notes naming the message, and the time the subject says or the
-//!   next whole hour. Nothing is made until Save, which asks before it mails the invitations, as any new event's form.
+//! - **New Event from Message…** (the conversation's menu, Go To with a conversation shown): the new event's card for
+//!   an event in the message's account, titled by its subject (its words read as nothing else), its people invited
+//!   (the sender, To and Cc, never the person or a blind copy), a plain line in its notes naming the message, and the
+//!   time the subject says or the next whole hour. Nothing is made until its default button, which names who is
+//!   invited ("Add and Invite John").
 //! - **New Event With…** on a person (Go To's person list, the person popover, a contact's card and Go To row): the
-//!   same form with them invited.
-//! - **Email Attendees…** on an event (the popover, the form's Attendees, Go To's event row): a composer to the
-//!   organiser and every attendee, never the person, the event's title as its subject.
+//!   same card with them invited.
+//! - **Email Attendees…** on an event (the right click, Go To's event row): a composer to the organiser and every
+//!   attendee, never the person, the event's title as its subject.
 //! - **Show Message** on an event made from a message: the message its line names, opened in Mail.
 //! - **Contacts dragged** from the Contacts window (`docs/design/drag-and-drop.md`, section 4): onto the grid, the same
-//!   form at the time dropped on with them invited, a ghost showing that time while the drag is over the grid; onto
-//!   the form's Attendees, each becomes an attendee as typing them would.
+//!   card at the time dropped on with them invited, a ghost showing that time while the drag is over the grid; onto
+//!   the pane's Add People, each is invited as typing them there would.
 //!
-//! Each reads the store only; the form's Save costs what any event made costs, and the composer what any new message
+//! Each reads the store only; the card's Add costs what any event made costs, and the composer what any new message
 //! costs. Flatpak impact: none (no new file, portal or service).
 
 use std::cell::RefCell;
@@ -50,10 +51,10 @@ fn next_hour(window: &CalendarWindow) -> When {
     When::Timed { start, end }
 }
 
-/// Opens the form for a new event in `user_id`'s calendar, filled with `fields`, `people` naming the invitees' tokens.
+/// Opens the new event's card in `user_id`'s calendar, filled with `fields`, `people` naming those invited.
 fn open_form(window: &CalendarWindow, user_id: &str, fields: EventFields, people: &[cera_calendar::quick::Contact]) {
     match calendar_of(window, user_id) {
-        Some(calendar) => super::form::show_new(window, user_id, &calendar, fields, people),
+        Some(calendar) => super::placeholder::open_filled(window, user_id, &calendar.id, &fields, people),
         None => window.toast("This account has no calendar that can take new events"),
     }
 }
@@ -122,7 +123,7 @@ fn account_for(window: &CalendarWindow, user_id: Option<String>) -> Option<Strin
     user_id.filter(|user_id| calendar_of(window, user_id).is_some()).or_else(|| super::edit::new_event_calendar(window).map(|(user_id, _)| user_id))
 }
 
-/// People to invite as the form's tokens name them: an address once, a name only where it is not an address.
+/// People to invite as the card's people name them: an address once, a name only where it is not an address.
 fn invitees(people: Vec<(String, String)>) -> Vec<cera_calendar::quick::Contact> {
     let mut found: Vec<cera_calendar::quick::Contact> = Vec::new();
     for (name, address) in people {
@@ -156,8 +157,8 @@ fn contacts_dragged() -> Option<crate::contacts::Dragged> {
 
 /// The grid takes contacts dragged from the Contacts window (`docs/design/drag-and-drop.md`, "A contact onto the
 /// grid"): while over it, a ghost in the calendar's colour shows the time their event would take ("With Anna Berg",
-/// "14:30 to 15:30"); dropped, the full form for a new event at that time opens with them invited, in their account's
-/// calendar where it takes new events. Nothing is made or sent until Save, which asks before it mails anyone. Only
+/// "14:30 to 15:30"); dropped, the new event's card at that time opens with them invited, in their account's
+/// calendar where it takes new events. Nothing is made or sent until its Add, which names who is invited. Only
 /// that drag is taken, and only with someone with an address in it: an `.ics` from outside is the import's
 /// (`import::take_drops`, which refuses Cera's own drags), and other text shows no drop.
 pub fn take_contacts_on_grid(window: &CalendarWindow) {
@@ -232,17 +233,16 @@ fn with_whom(people: &[(String, String)]) -> String {
     }
 }
 
-/// An event's Attendees take contacts dragged from the Contacts window anywhere over them, not only over the field:
-/// each becomes an attendee as typing them would (`recipients`, whose own field takes address text too).
-pub fn take_contacts(widget: &gtk::Widget, attendees: &crate::composer::recipients::Recipients) {
+/// An event's people take contacts dragged from the Contacts window anywhere over `widget` (the pane's people): each
+/// is given to `took` as one picked in Add People would be.
+pub fn take_contacts(widget: &gtk::Widget, took: impl Fn(Vec<cera_core::recipients::Address>) + 'static) {
     let target = gtk::DropTarget::new(String::static_type(), gdk::DragAction::COPY);
     target.connect_accept(|_, drop| drop.drag().is_some() && contacts_dragged().is_some());
-    let attendees = attendees.clone();
     target.connect_drop(move |_, _, _, _| {
         let Some(dragged) = contacts_dragged() else { return false };
         let people: Vec<cera_core::recipients::Address> =
             invitees(dragged.people).into_iter().map(|person| cera_core::recipients::Address { name: person.name, email: person.email }).collect();
-        attendees.add_people(&people);
+        took(people);
         true
     });
     widget.add_controller(target);

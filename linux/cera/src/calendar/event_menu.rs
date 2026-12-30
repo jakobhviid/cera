@@ -9,7 +9,7 @@ use adw::prelude::*;
 use cera_core::invitations::Answer;
 use gtk::{gdk, gio, glib};
 
-use super::{CalendarWindow, Item, answers, edit, form, with_mail};
+use super::{CalendarWindow, Item, answers, edit, with_mail};
 
 /// Every action the menu can hold, by the name after `act:`.
 const ACTIONS: &[&str] =
@@ -106,14 +106,14 @@ fn show(window: &CalendarWindow, widget: &gtk::Widget, item: &Item, at: Option<(
 }
 
 /// The entries the event's card shows itself, which its menu leaves out: Open (it is open), Edit… (its button), Join
-/// Meeting (its meeting line), and the answers while they show at its top.
+/// Meeting (its meeting line), Delete and Remove from Calendar… (the delete button of its header, the maintainer's
+/// "I need delete often. The others stay in the menu", 2026-12-30), and the answers while they show at its top.
 fn on_the_card(id: &str, answers_shown: bool) -> bool {
-    matches!(id, "open-event" | "edit" | "join") || (answers_shown && matches!(id, "accept" | "maybe" | "decline"))
+    matches!(id, "open-event" | "edit" | "join" | "delete" | "remove") || (answers_shown && matches!(id, "accept" | "maybe" | "decline"))
 }
 
-/// The event card's menu on `button` (DESIGN.md, "The event line"): the same list as the right click's, in its order
-/// (Duplicate and Copy; Show Invitation in Mail, Show Message, Email Attendees…; Delete or Remove from Calendar… last,
-/// alone), without what the card shows itself. Each closes the card, then does what the right click's does.
+/// The event card's menu on `button` (DESIGN.md, "The event's card"): the same list as the right click's, in its order
+/// (Duplicate and Copy; Show Invitation in Mail, Show Message, Email Attendees…), without what the card shows itself. Each closes the card, then does what the right click's does.
 pub(super) fn card_menu(window: &CalendarWindow, item: &Item, button: &gtk::MenuButton, answers_shown: bool) {
     let asks_first = item.occurrence.recurring || item.occurrence.changed_occurrence;
     let model = gio::Menu::new();
@@ -161,7 +161,7 @@ fn run(window: &CalendarWindow, item: &Item, name: &str, widget: Option<gtk::Wid
                 gtk::UriLauncher::new(link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {});
             }
         }
-        "edit" => form::show(window, item),
+        "edit" => super::pane::open_at(window, item, None),
         "duplicate" => edit::duplicate(window, item),
         "copy" => edit::copy(window, item),
         "accept" => window.answer_item(item, Answer::Yes),
@@ -206,16 +206,16 @@ mod tests {
         assert!(!menu_key(gdk::Key::F10, gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK));
     }
 
-    /// The card's menu leaves out what the card shows itself (Open, Edit…, Join Meeting, the answers while they show at
-    /// its top), and keeps the rest of the right click's list.
+    /// The card's menu leaves out what the card shows itself (Open, Edit…, Join Meeting, Delete and Remove from
+    /// Calendar…, the answers while they show at its top), and keeps the rest of the right click's list.
     #[test]
     fn the_cards_menu_leaves_out_what_the_card_shows() {
-        for shown in ["open-event", "edit", "join"] {
+        for shown in ["open-event", "edit", "join", "delete", "remove"] {
             assert!(on_the_card(shown, false), "{shown}");
         }
         assert!(on_the_card("accept", true) && on_the_card("decline", true));
         assert!(!on_the_card("accept", false), "without the answers at its top, the menu keeps them");
-        for kept in ["duplicate", "copy", "show-invitation", "show-message", "email-attendees", "delete", "remove"] {
+        for kept in ["duplicate", "copy", "show-invitation", "show-message", "email-attendees"] {
             assert!(!on_the_card(kept, true), "{kept}");
         }
     }

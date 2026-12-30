@@ -497,6 +497,21 @@ pub fn question_told(asking: Asking, title: &str, told: &Told) -> Option<Questio
     })
 }
 
+/// The question as it says that a Proton Meet link is made with the change (`adds_meet`: the person asked for one,
+/// or Proton's Add Proton Meet Links Automatically gives an event its first invitees), so the person reads it before
+/// anyone is mailed (DESIGN.md, "Proton Meet links").
+pub fn with_meet_said(asked: Option<Question>, adds_meet: bool) -> Option<Question> {
+    asked.map(|mut question| {
+        if adds_meet {
+            question.body = format!("{} {MEET_ADDED}", question.body.trim_end());
+        }
+        question
+    })
+}
+
+/// What a question adds where the change makes a Proton Meet link.
+pub const MEET_ADDED: &str = "A Proton Meet link is added to it.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,6 +634,10 @@ mod tests {
         let asked = ask(&nobody, &one);
         assert_eq!(asked.heading, "Send Invitation to Jane Doe?");
         assert_eq!(asked.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail.");
+        let with_meet = with_meet_said(Some(asked.clone()), true).expect("asked");
+        assert_eq!(with_meet.body, "“Design review”, Wednesday 30 December at 10:00. Jane Doe gets it by mail. A Proton Meet link is added to it.");
+        assert_eq!(with_meet_said(Some(asked.clone()), false), Some(asked.clone()));
+        assert_eq!(with_meet_said(None, true), None, "nothing asked, nothing said");
         assert_eq!(asked.answers, [(Occurrences::All, "Send".to_owned())]);
 
         let three = EventFields { attendees: vec![Invitee::new("jane@example.org"), Invitee::new("bo@example.org"), Invitee::new("cy@example.org")], ..nobody.clone() };

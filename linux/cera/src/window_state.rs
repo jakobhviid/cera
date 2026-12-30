@@ -111,6 +111,11 @@ pub fn keep_sidebar(kind: Kind, shown: bool) {
     change(|windows| windows.set_sidebar(kind, shown));
 }
 
+/// The person showed or hid the Calendar window's event pane, in Day (`day`) or the other views.
+pub fn keep_pane(day: bool, shown: bool) {
+    change(|windows| windows.set_pane(Kind::Calendar, day, shown));
+}
+
 /// The person dragged the list of `kind`'s window to `width` (within its divider's limits).
 pub fn keep_list_width(kind: Kind, width: u16) {
     change(|windows| windows.set_list_width(kind, width));

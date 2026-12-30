@@ -4,7 +4,7 @@
 //! the core's: the period and its title, the layout, the month's "3 more", the agenda's days (`cera_calendar::view`),
 //! the events read from each account's store (`OpenAccount::period`), which calendars show (`calendar::shown`), and
 //! the timer that keeps them current (each account's `calendar::Background`, `keep_current`). Events are made and
-//! changed in the grid (`drag`), the popover and the form (`popover`, `form`), each change through the core at once and
+//! changed in the grid (`drag`), the card and the event's pane (`popover`, `pane`), each change through the core at once and
 //! undone with Ctrl+Z (`edit`).
 
 pub mod answers;
@@ -18,7 +18,6 @@ mod export;
 mod fields;
 mod following;
 mod import;
-mod form;
 #[cfg(test)]
 mod header_tests;
 #[cfg(test)]
@@ -31,6 +30,8 @@ mod line;
 pub mod manage;
 mod marks;
 mod meet;
+mod pane;
+mod people;
 mod placeholder;
 mod popover;
 mod properties;
@@ -42,6 +43,7 @@ mod sidebar;
 mod step_title;
 mod style;
 mod views;
+mod when;
 pub mod with_mail;
 mod year;
 
@@ -119,7 +121,7 @@ pub struct CalendarWindow(Rc<Inner>);
 /// some calendar showed only what the store holds (`true` for being offline).
 type Answer = (Vec<Item>, Vec<String>, Option<(String, String)>, Option<bool>);
 
-/// Closes a popover or the form.
+/// Closes a popover or the card that edits.
 type Closer = Box<dyn Fn()>;
 
 pub struct Inner {
@@ -151,9 +153,13 @@ pub struct Inner {
     selected: RefCell<Option<String>>,
     /// The empty time chosen by a click or the keys, in the views' minutes (in Month a day's start for both).
     slot: Rc<Cell<Option<(i64, i64)>>>,
-    /// A popover or the form is editing an event: the view is drawn again once it closes, so it stays.
+    /// A popover is editing an event: the view is drawn again once it closes, so it stays.
     editing: Cell<bool>,
-    /// The account of the event a popover or the form edits, and how to close it: closed with its account.
+    /// The event cards open (a popover, a sheet): a restart for an update waits for them.
+    cards: Cell<u32>,
+    /// The event's pane at the content's end (`pane`).
+    pane: pane::Pane,
+    /// The account of the event a popover or the pane edits, and how to close it: closed with its account.
     editing_for: RefCell<Option<(String, Closer)>>,
     render_waiting: Cell<bool>,
     /// The view shown, replaced as the period or the events change.
@@ -399,6 +405,8 @@ impl CalendarWindow {
             selected: RefCell::default(),
             slot: Rc::default(),
             editing: Cell::new(false),
+            cards: Cell::new(0),
+            pane: pane::Pane::new(),
             editing_for: RefCell::default(),
             render_waiting: Cell::new(false),
             shown_view: RefCell::default(),
@@ -461,12 +469,26 @@ impl CalendarWindow {
             inner.sidebar.set_month(&mini, &this.period(), today, inner.week_numbers.get());
         }
         this.render();
+        // The pane as the person left it in the view it opens on, once the window has its width (the breakpoints say
+        // whether it would lie over the grid).
+        {
+            let weak = this.downgrade();
+            this.0.window.connect_map(move |_| {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(this) = CalendarWindow::upgrade(&weak) {
+                        pane::view_changed(&this);
+                    }
+                });
+            });
+        }
         OPEN.with(|open| open.replace(Some(this.clone())));
         {
             let this = this.clone();
             this.0.window.clone().connect_close_request(move |_| {
                 // When it was left, so a window opened again within the hour lands where it was.
                 this.keep_place();
+                pane::closing(&this);
                 this.stop_following();
                 OPEN.with(|open| open.replace(None));
                 glib::Propagation::Proceed
@@ -613,6 +635,8 @@ impl CalendarWindow {
         crate::refresh::show_in(&inner.updating);
         inner.header.set_title_widget(Some(&inner.step_title));
         inner.header.pack_end(&slots.next_end);
+        // The pane's Details toggle, between the views and the main menu.
+        inner.header.pack_end(inner.pane.toggle());
         inner.header.pack_end(&inner.toggle);
         inner.toggle.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("View")]);
         self.fill_toggle();
@@ -648,7 +672,8 @@ impl CalendarWindow {
         let none = crate::states::page("x-office-calendar-symbolic", "No Accounts", Some("Sign in to a Proton account from the Mail window."));
         inner.body.add_named(&inner.host, Some("grid"));
         inner.body.add_named(&none, Some("none"));
-        inner.content.set_content(Some(&inner.body));
+        pane::attach(self, &inner.body);
+        inner.content.set_content(Some(inner.pane.split()));
         drag::attach(self);
         inner.split.set_content(Some(&inner.content));
         inner.toasts.set_child(Some(&inner.split));
@@ -698,19 +723,38 @@ impl CalendarWindow {
         inner.content.add_controller(keys);
         inner.window.add_controller(after_focus);
 
-        // Each breakpoint says the whole of its state (the last that matches is the one applied): folded at 1000sp, narrow
-        // at 700sp, tight at 500sp.
-        for (condition, narrow, folded, tight) in
-            [("max-width: 1000sp", false, true, false), ("max-width: 700sp", true, true, false), ("max-width: 500sp", true, true, true)]
-        {
-            let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
-            for (signal, now) in [("apply", (narrow, folded, tight)), ("unapply", (false, false, false))] {
+        // Each breakpoint says the whole of its state (the last that matches is the one applied): crowded below 1360sp
+        // (the sidebar folds while the pane shows), folded at 1000sp, narrow at 700sp, the pane a sheet under 600sp, tight
+        // at 500sp (`cera_calendar::pane` holds the pane's widths).
+        let below = |width: f64| format!("max-width: {}sp", width - 1.0);
+        let at_most = |width: f64| format!("max-width: {width}sp");
+        // Narrow, folded, tight, crowded, the pane a sheet.
+        type Fold = (bool, bool, bool, bool, bool);
+        let steps: [(String, Fold); 5] = [
+            (below(cera_calendar::pane::FOLDS_SIDEBAR_BELOW), (false, false, false, true, false)),
+            (at_most(cera_calendar::pane::OVERLAYS_BELOW), (false, true, false, true, false)),
+            ("max-width: 700sp".to_owned(), (true, true, false, true, false)),
+            (below(cera_calendar::pane::SHEET_BELOW), (true, true, false, true, true)),
+            ("max-width: 500sp".to_owned(), (true, true, true, true, true)),
+        ];
+        for (condition, state) in steps {
+            let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(&condition).expect("a condition"));
+            {
                 let this = self.clone();
-                breakpoint.connect_local(signal, false, move |_| {
-                    this.fold(now.0, now.1, now.2);
-                    None
-                });
+                breakpoint.connect_apply(move |_| this.fold_to(state));
             }
+            // From one breakpoint to the next the first is unapplied before the next applies: the window unfolds only
+            // where none applies after it, so a step between two never passes through the wide state (which made the
+            // views' group again twice).
+            let this = self.clone();
+            breakpoint.connect_unapply(move |_| {
+                let this = this.clone();
+                glib::idle_add_local_once(move || {
+                    if this.window().current_breakpoint().is_none() {
+                        this.fold_to((false, false, false, false, false));
+                    }
+                });
+            });
             inner.window.add_breakpoint(breakpoint);
         }
         // Back in use after a while: the calendars listed again (one made or deleted elsewhere), as reopening would.
@@ -797,6 +841,45 @@ impl CalendarWindow {
         }
     }
 
+    /// The sidebar folded where the window is (`folded`, at most 1000sp), or where it is crowded (below 1360sp) and the
+    /// pane shows, so the grid keeps its room between them.
+    fn arrange_sidebar_folded(&self, folded: bool) {
+        let inner = self.inner();
+        let collapsed = folded || pane::crowds(self);
+        if inner.split.is_collapsed() != collapsed {
+            inner.split.set_collapsed(collapsed);
+        }
+    }
+
+    /// The sidebar folded or not, now the pane shows or hides.
+    pub fn arrange_sidebar(&self) {
+        self.arrange_sidebar_folded(self.inner().folded.get());
+    }
+
+    /// The pane's state and widgets.
+    pub fn pane(&self) -> &pane::Pane {
+        &self.inner().pane
+    }
+
+    /// The occurrence selected, where it shows.
+    pub fn selected_item(&self) -> Option<Item> {
+        let inner = self.inner();
+        let key = inner.selected.borrow().clone()?;
+        inner.items.borrow().iter().find(|item| item.key() == key).cloned()
+    }
+
+    /// An event's card opened (a popover or a sheet), and closed: a restart for an update waits while one is open.
+    pub fn card_opened(&self) {
+        let cards = &self.inner().cards;
+        cards.set(cards.get() + 1);
+    }
+
+    pub fn card_closed(&self) {
+        let cards = &self.inner().cards;
+        cards.set(cards.get().saturating_sub(1));
+        crate::restart::changed();
+    }
+
     /// Shows or hides the sidebar as the window decides, which is not the person's choice and is not kept.
     fn place_sidebar(&self, shown: bool) {
         let inner = self.inner();
@@ -811,11 +894,18 @@ impl CalendarWindow {
         self.place_sidebar(!inner.split.is_collapsed() && crate::window_state::get().layout(cera_core::windows::Kind::Calendar).sidebar);
     }
 
+    /// The window folded as a breakpoint says: narrow, folded, tight, crowded and the pane a sheet.
+    fn fold_to(&self, (narrow, folded, tight, crowded, sheet): (bool, bool, bool, bool, bool)) {
+        pane::fold(self, folded, crowded, sheet);
+        self.fold(narrow, folded, tight);
+    }
+
     /// Folds the window as its breakpoints say: narrow, the agenda in Week's and Month's place; folded, the sidebar
     /// over the grid and the toggle group in a bottom bar; tight, the previous, Today and next in it too (`place_controls`).
     fn fold(&self, narrow: bool, folded: bool, tight: bool) {
         let inner = self.inner();
-        inner.split.set_collapsed(folded);
+        pane::set_folded(self, folded);
+        self.arrange_sidebar_folded(folded);
         let moved = inner.folded.replace(folded) != folded;
         let tightened = inner.tight.replace(tight) != tight;
         if moved || tightened {
@@ -891,6 +981,8 @@ impl CalendarWindow {
             self.fill_toggle();
             self.read();
         }
+        // The pane as the person left it in Day, or in the other views.
+        pane::view_changed(self);
     }
 
     /// Shows the day `date`, in the view shown; the mini month follows.
@@ -1063,11 +1155,15 @@ impl CalendarWindow {
         plain("go-to-date", CalendarWindow::open_date_mode);
         plain("search-messages", |this| crate::message_mode::open(&this.inner().window));
         plain("undo", edit::undo);
-        plain("edit-event", |this| this.with_selected(|this, item| form::show(this, &item)));
+        plain("edit-event", |this| this.with_selected(|this, item| pane::open_at(this, &item, None)));
+        plain("pane", |this| pane::set_shown(this, !pane::is_shown(this), true));
         plain("duplicate-event", |this| this.with_selected(|this, item| edit::duplicate(this, &item)));
         plain("copy-event", |this| this.with_selected(|this, item| edit::copy(this, &item)));
         plain("paste-event", edit::paste);
-        plain("delete-event", |this| this.with_selected(|this, item| edit::delete(this, &item)));
+        // An invitation the person did not organise is removed from their calendar, as the card's button says.
+        plain("delete-event", |this| {
+            this.with_selected(|this, item| if edit::removable(&item).is_ok() { edit::remove_invitation(this, &item) } else { edit::delete(this, &item) });
+        });
         plain("event-earlier", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Minutes(-15))));
         plain("event-later", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Minutes(15))));
         plain("event-day-earlier", |this| this.with_selected(|this, item| edit::nudge(this, &item, edit::Nudge::Days(-1))));
@@ -1838,7 +1934,7 @@ impl CalendarWindow {
         enable("show-all-calendars", self.hidden() > 0);
     }
 
-    /// Draws the period with the events read; while a popover or the form edits an event, once it closes.
+    /// Draws the period with the events read; while a popover or the pane edits an event, once it closes.
     fn render(&self) {
         let inner = self.inner();
         if inner.editing.get() {
@@ -1906,8 +2002,9 @@ impl CalendarWindow {
         self.follow_today();
         // A dropped or nudged change's ghost goes once the event shows where it went.
         drag::landed(self, &period, &inner.items.borrow());
-        // An open card goes to its event where the grid now shows it.
+        // An open card goes to its event where the grid now shows it, and the pane follows the store.
         following::follow(self);
+        pane::follow(self);
         // Go To's Open and a notification's click, once the period asked for is read: the occurrence's popover, or in
         // Month, where it may be among a day's "3 more", its day. It stays asked until the popover shows: the view
         // drawn again before the button is on screen (a second read's answer as the window opens) makes a new button,
@@ -2073,7 +2170,7 @@ impl CalendarWindow {
         self.shown_view().as_ref().is_some_and(|view| view.focus_grid())
     }
 
-    /// A popover or the form edits an event, or stopped: the view waits to be drawn again until it stops.
+    /// A popover or the pane edits an event, or stopped: the view waits to be drawn again until it stops.
     pub fn set_editing(&self, editing: bool) {
         let inner = self.inner();
         inner.editing.set(editing);
@@ -2089,10 +2186,10 @@ impl CalendarWindow {
         }
     }
 
-    /// A popover or the form is editing an event now, or a card following its event is open: what a restart for an
+    /// A popover or the pane is editing an event now, or a card following its event is open: what a restart for an
     /// update waits for.
     pub fn is_editing(&self) -> bool {
-        self.inner().editing.get() || following::card_open()
+        self.inner().editing.get() || self.inner().cards.get() > 0 || pane::holds(self)
     }
 
     /// The popover or form just opened edits an event of `user_id`'s account; `close` closes it, should the account
@@ -2266,6 +2363,7 @@ impl CalendarWindow {
             narrow: inner.narrow.get(),
             today_shown: self.period().contains(today(&inner.zone())),
             sidebar: inner.split.shows_sidebar(),
+            pane: pane::is_shown(self),
             hidden: self.hidden(),
             selected: selected_title.as_deref(),
             selected_repeats: selected.as_ref().is_some_and(|item| item.occurrence.recurring || item.occurrence.changed_occurrence),

@@ -138,6 +138,12 @@ pub struct Layout {
     /// The list's width in logical pixels, as dragged; none until dragged.
     #[serde(default)]
     pub list_width: Option<u16>,
+    /// The Calendar window's event pane, as the person last left it: in Day (shown until hidden there, the calendar
+    /// review's finding 8), and in the other views (hidden until shown). None until they show or hide it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_pane: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<bool>,
 }
 
 const fn shown() -> bool {
@@ -146,7 +152,7 @@ const fn shown() -> bool {
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { sidebar: true, list_width: None }
+        Layout { sidebar: true, list_width: None, day_pane: None, pane: None }
     }
 }
 
@@ -382,6 +388,16 @@ impl Windows {
     /// The person showed or hid the sidebar of `kind`'s window.
     pub fn set_sidebar(&mut self, kind: Kind, shown: bool) {
         self.layouts.entry(kind).or_default().sidebar = shown;
+    }
+
+    /// The person showed or hid the event pane of `kind`'s window, in Day (`day`) or the other views.
+    pub fn set_pane(&mut self, kind: Kind, day: bool, shown: bool) {
+        let layout = self.layouts.entry(kind).or_default();
+        if day {
+            layout.day_pane = Some(shown);
+        } else {
+            layout.pane = Some(shown);
+        }
     }
 
     /// The person dragged the list of `kind`'s window to `width`, which is kept within its column's limits; nothing

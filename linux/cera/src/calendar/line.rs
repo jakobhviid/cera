@@ -3,7 +3,7 @@
 //! column of its own (or a calendar's dot, or nothing for the title); a primary line of text and, where needed, a dimmed
 //! secondary one under it, both starting at one edge; and at its end what pressing it does, by Go To's rule 2: no mark
 //! where it edits in place or does its act now (a pencil shows on hover only, for the first), "›" where it opens more
-//! (the full form at that group), nothing where it only reads. Hover and focus are libadwaita's own, the activatable
+//! (the event's pane at that group), nothing where it only reads. Hover and focus are libadwaita's own, the activatable
 //! background with rounded corners of a navigation sidebar's rows (`navigation-sidebar`), so it sits beside GNOME's
 //! apps; the text is plain text until the line is pressed (a click, Return or Space), and only then does its editor
 //! take its place, in the standard entry look, so a field always means "you are typing here".
@@ -37,7 +37,7 @@ pub enum Does {
     Edits,
     /// It does its act now (Add Proton Meet Link): no mark.
     Acts,
-    /// It opens more of the event (the full form at that group, a list in place): "›".
+    /// It opens more of the event (the event's pane at that group, a list in place): "›".
     Opens,
 }
 
@@ -199,7 +199,6 @@ impl Line {
     }
 
     /// The dimmed line under the words.
-    #[cfg(test)]
     pub fn secondary_text(&self) -> String {
         self.0.secondary.label().to_string()
     }

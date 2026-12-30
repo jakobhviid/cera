@@ -187,12 +187,6 @@ impl Recipients {
         this
     }
 
-    /// Marks `emails` as the attendees who are optional, as the event holds them.
-    pub fn set_optional(&self, emails: &[String]) {
-        self.inner.optional.replace(emails.iter().map(|email| email.to_lowercase()).collect());
-        self.show_tokens();
-    }
-
     /// Whether the attendee at `email` is optional.
     pub fn is_optional(&self, email: &str) -> bool {
         self.inner.optional.borrow().contains(&email.to_lowercase())
@@ -210,20 +204,6 @@ impl Recipients {
             }
         }
         self.show_tokens();
-        self.emit();
-    }
-
-    /// Adds `address` as a token the event invites when it is saved: one the one-line field read from its line.
-    pub fn add_attendee(&self, address: Address) {
-        self.insert(Wanted::Person(address), Protection::NotChecked, Vec::new());
-    }
-
-    /// Adds `people` as tokens, as typing each would (one the field holds already is left out), and says the field
-    /// changed: contacts dropped beside the field (an event's Attendees).
-    pub fn add_people(&self, people: &[Address]) {
-        for person in people {
-            self.add(Wanted::Person(person.clone()));
-        }
         self.emit();
     }
 
@@ -1131,9 +1111,6 @@ mod tests {
             assert_eq!(changes.get(), 1);
             field.make_optional("anna@example.com", false);
             assert!(!field.is_optional("anna@example.com") && said(&token).ends_with("Going"));
-            // As the event holds them.
-            field.set_optional(&["Anna@Example.com".to_owned()]);
-            assert!(said(&token).ends_with("Going, optional"));
         });
     }
 
@@ -1144,8 +1121,8 @@ mod tests {
     fn a_person_s_token_opens_their_popover() {
         crate::gtk_test::run("a_person_s_token_opens_their_popover", || {
             use adw::prelude::*;
-            let field = super::Recipients::attendees("Attendees", &[]);
-            field.add_attendee(cera_core::recipients::Address { name: "Anna Berg".to_owned(), email: "anna@example.com".to_owned() });
+            let anna = cera_core::recipients::Address { name: "Anna Berg".to_owned(), email: "anna@example.com".to_owned() };
+            let field = super::Recipients::attendees("Attendees", &[(anna, String::new())]);
             let window = gtk::Window::builder().child(field.widget()).build();
             window.present();
             let token = field.inner.tokens.borrow()[0].widget.clone();

@@ -3,8 +3,8 @@
 //! placeholder. **No change means no event** (maintainer, 2026-12-27): it becomes a real event at Proton
 //! ([`OpenAccount::make_draft`], one request, with Undo as any event made) once the person changes anything about it,
 //! a title, a note, a place, its calendar or its times after they were first chosen; one left as it was is dropped,
-//! and Proton never hears of it. A Proton Meet link and invitees are added in the full form, which makes the event
-//! itself when it is saved.
+//! and Proton never hears of it. A Proton Meet link and invitees are added in the new event's card, which makes the
+//! event with them.
 
 use super::changes::Done;
 use super::edit::{EventFields, When};
@@ -107,8 +107,7 @@ impl Draft {
         })
     }
 
-    /// What the full form starts from (Add Details…): everything it says now, changed or not, as the form makes the event
-    /// itself when it is saved.
+    /// What the new event's card makes, moved into the event's pane or not: everything it says now, changed or not.
     pub fn form_fields(&self) -> EventFields {
         EventFields {
             title: self.now.title.clone(),
@@ -118,8 +117,8 @@ impl Draft {
             repeat: None,
             reminders: None,
             attendees: Vec::new(),
-            // A Proton Meet link is the form's to add: by hand, or as Proton's setting asks when it is saved with
-            // invitees.
+            // A Proton Meet link is the card's to add: by its Meet line, or as Proton's setting asks when it is made
+            // with invitees.
             conference: None,
         }
     }

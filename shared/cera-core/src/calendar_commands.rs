@@ -19,6 +19,8 @@ pub struct Context<'a> {
     pub today_shown: bool,
     /// The sidebar is shown.
     pub sidebar: bool,
+    /// The event's pane is shown (DESIGN.md, "The event's pane").
+    pub pane: bool,
     /// How many calendars are hidden.
     pub hidden: usize,
     /// The title of the event selected, which the event's commands act on, if it can be changed.
@@ -96,6 +98,7 @@ impl Definition {
             "view-month" => "Month View",
             "view-year" => "Year View",
             "sidebar" => "Show or Hide Sidebar",
+            "pane" => "Show or Hide Details",
             "join-meeting" => "Join Meeting",
             "zoom-in" => "Zoom In (Fewer Hours)",
             "zoom-out" => "Zoom Out (More Hours)",
@@ -417,6 +420,13 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["F9"],
         mac: Some("⌃⌘S"),
         title: |context| plain(if context.sidebar { "Hide Sidebar" } else { "Show Sidebar" }),
+    },
+    Definition {
+        name: "pane",
+        aliases: &["details", "inspector", "event pane", "info"],
+        linux: &["<Control><Alt>i"],
+        mac: Some("⌥⌘I"),
+        title: |context| plain(if context.pane { "Hide Details" } else { "Show Details" }),
     },
     Definition {
         name: "show-all-calendars",

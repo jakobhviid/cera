@@ -5,24 +5,27 @@
 //! place, the calendar, the invitees ("Jane Doe, John Smith and 3 others", their answers counted), the reminders in
 //! words, the notes, and the marks of a booked or waiting event. Nothing is selected and nothing is a field until a
 //! line is pressed: the focus starts on the heading, so a key typed to do something else replaces nothing. A line with
-//! no mark edits in place (the title, when, the place, the calendar, the notes), a line ending in "›" opens the full
-//! form at that group (the invitees, the reminders; for an invitation the invitees open their list in the card). Each
+//! no mark edits in place (the title, when, the place, the calendar, the notes), a line ending in "›" opens the event's
+//! pane at that group (the invitees, the reminders; for an invitation the invitees open their list in the card). Each
 //! change is saved as its line closes, through the core (a one-off at once, with Undo); one that repeats or has
 //! invitees keeps its changes until the card closes and asks once. What it keeps is said at its foot ("Not sent yet:
-//! the time and the place", with Send Update…), the time kept shows on the grid where it puts the event, and Escape
-//! closes the card letting it all go; any other way of leaving it asks to send it.
+//! the time and the place", with Send Update…, which asks now and leaves the card open), the time kept shows on the
+//! grid where it puts the event, and Escape closes the card letting it all go; any other way of leaving it asks to send
+//! it.
 //!
-//! At its top end Edit… (the full form) and the event's menu (`event_menu::card_menu`: the right click's list without
-//! what the card shows). For an invitation the answer comes first, under the title, as Accept, Maybe and Decline, and
-//! the lines read only; one that cannot be changed says why at its foot. The arrows go from line to line, Tab to Edit…
-//! and the menu, Escape closes a line's field and then the card, the focus going back to the event in the grid; with
-//! no field open, the event's keys act on it as in the grid (Delete, Ctrl+D, Ctrl+C, Ctrl+J, Ctrl+E). Opening and
-//! reading it asks Proton nothing: what it says beyond the grid's occurrence (the repeat in words, the reminders) is
-//! read from the store, and the calendar's own reminders only where the core keeps them (`tests/core/guard.rs`).
+//! At its top end the delete button (`cera_calendar::pane::delete_button`: Delete, Delete… or Remove from Calendar…,
+//! an icon grey until hovered or focused, then red), Edit… (the event's pane, `pane`) and the event's menu
+//! (`event_menu::card_menu`: the right click's list without what the card shows). For an invitation the answer comes
+//! first, under the title, as Accept, Maybe and Decline, and the lines read only; one that cannot be changed says why
+//! at its foot. The arrows go from line to line, Tab to the header's buttons, Escape closes a line's field and then the
+//! card, the focus going back to the event in the grid; with no field open, the event's keys act on it as in the grid
+//! (Delete, Ctrl+D, Ctrl+C, Ctrl+J, Ctrl+E). Opening and reading it asks Proton nothing: what it says beyond the grid's
+//! occurrence (the repeat in words, the reminders, who is optional) is read from the store, and the calendar's own
+//! reminders from what the core keeps with the calendar (`tests/core/guard.rs`).
 //!
+//! The same card, grown, is the event's pane ([`Place::Pane`]): its lines with the groups the card leaves out (`pane`).
 //! While it is open the grid goes on being drawn, so a change shows on it at once, and the card follows its event
-//! there (`following`). A card opened at something other than the event's tile in the grid (an agenda's row, the
-//! bottom sheet) has the view wait to be drawn again instead (`CalendarWindow::set_editing`).
+//! there (`following`), as a bottom sheet and an agenda's card do too.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -33,17 +36,19 @@ use cera_core::calendar::EventFields;
 use cera_core::invitations::Answer;
 use gtk::glib;
 
+use cera_calendar::pane::Group;
+
 use super::answers::ANSWERS;
-use super::form::WhenEditor;
 use super::line::{Does, Editor, Icon, Line, Lines, WIDTH};
 use super::views::{clock, short_day, title_of};
+use super::when::WhenEditor;
 use super::{CalendarWindow, Item, answers, edit, following};
 use crate::tasks;
 
 /// Under this width (in sp) the card is a bottom sheet, as a popover would not fit.
 const SHEET_BELOW: f64 = 600.0;
-/// The room the heading leaves at its end for Edit… and the menu.
-const HEAD_BUTTONS: i32 = 112;
+/// The room the heading leaves at its end for the delete button, Edit… and the menu.
+const HEAD_BUTTONS: i32 = 150;
 /// The notes read in the card are cut at this many lines; pressed, they show whole in their field.
 const NOTES_LINES: i32 = 4;
 
@@ -82,16 +87,6 @@ fn when_words(item: &Item, when: &When, zone: &jiff::tz::TimeZone, repeat: Optio
 pub(super) fn shown_name(user_id: &str, person: &cera_core::invitations::Person) -> String {
     let name = crate::card_names::get().name(Some(user_id), person.name.as_deref().unwrap_or_default(), &person.email);
     if name.is_empty() { person.email.clone() } else { name }
-}
-
-/// "Organised by Anna", the name a flat button opening the organiser's popover; none for an event with no organiser.
-/// The event's form says it so.
-pub(super) fn organised_by(window: &CalendarWindow, item: &Item) -> Option<gtk::Box> {
-    let organizer = item.occurrence.organizer.as_ref()?;
-    let by = gtk::Box::builder().spacing(6).build();
-    by.append(&gtk::Label::builder().label("Organised by").xalign(0.0).build());
-    by.append(&person_button(&crate::person_popover::Host::calendar(window), item, organizer, &shown_name(&item.user_id, organizer), None));
-    Some(by)
 }
 
 /// A flat button saying `words` (and `answer` dimmed after them) that opens `person`'s popover, met in `item`'s
@@ -228,13 +223,24 @@ pub(super) fn narrow(window: &CalendarWindow) -> bool {
 }
 
 fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) -> Option<gtk::Popover> {
+    // Under 600sp the card is the pane's bottom sheet; with the pane open, the pane shows the event.
+    if narrow(window) {
+        super::pane::sheet(window, item, None);
+        return None;
+    }
+    if super::pane::shows(window, item) {
+        return None;
+    }
     window.select(Some(item.key()));
     let pending: Pending = Rc::default();
-    let card = Card::new(window, item, &pending);
-    let sheet = narrow(window);
-    // A card on the event's tile follows it as the grid is drawn; any other waits for the grid.
-    let follows = !sheet && window.inner_button(&item.key()).as_ref() == Some(at);
+    let card = Card::new(window, item, &pending, Place::Popover, None);
+    // Every card follows its event as the grid is drawn (an agenda's row and the bottom sheet too, decided by the
+    // orchestrator 2026-12-30): the grid never waits for it.
+    let follows = window.inner_button(&item.key()).as_ref() == Some(at);
+    window.card_opened();
     if !follows {
+        // Opened at something other than a tile the grid draws (a day's list of "3 more"): the view waits for it,
+        // as its widget would go with a drawing.
         window.set_editing(true);
     }
     // Leaving the card: a field still open keeps what was typed, what waited goes as one change (or, left with Escape,
@@ -242,46 +248,24 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
     let finish = {
         let (window, item, pending, lines, at) = (window.clone(), item.clone(), Rc::clone(&pending), card.lines.clone(), at.downgrade());
         move || {
-            lines.close_editors();
-            let held = !pending.changes.borrow().is_empty();
-            let changes = to_commit(&pending);
-            let tile = following::stop(&window);
-            window.set_editing(false);
-            match changes {
-                Some(changes) => {
-                    let said = format!("Changed “{}”", title_of(&item));
-                    edit::change(&window, &item, "Change", said, false, move |fields| {
-                        for change in changes {
-                            change(fields);
-                        }
-                    });
-                }
-                None if held => window.toast(&format!("“{}” is as it was: the change was let go", title_of(&item))),
-                None => {}
+            if pending.asking.get() {
+                // Hidden for Send Update…'s question: it comes back once the question is answered.
+                return;
             }
+            lines.close_editors();
+            let tile = following::stop(&window);
+            window.card_closed();
+            if !follows {
+                window.set_editing(false);
+            }
+            leave(&window, &item, &pending);
             let (window, key, at) = (window.clone(), item.key(), tile.or_else(|| at.upgrade()));
             glib::idle_add_local_once(move || give_back_focus(&window, &key, at));
         }
     };
-    if sheet {
-        let sheet = adw::Dialog::builder().child(&sheet_content(&card.content)).title(title_of(item)).presentation_mode(adw::DialogPresentationMode::BottomSheet).build();
-        {
-            let sheet = sheet.downgrade();
-            window.editing_for(&item.user_id, move || {
-                if let Some(sheet) = sheet.upgrade() {
-                    sheet.close();
-                }
-            });
-        }
-        sheet.connect_closed(move |_| finish());
-        sheet.present(Some(window.window()));
-        card.focus_start();
-        window.focus_without_ring_after_pointer();
-        return None;
-    }
     let popover = gtk::Popover::builder().child(&card.content).position(side_of(window, at)).autohide(autohide).css_classes(["cera-card"]).build();
     if follows {
-        popover.set_parent(&following::start(window, item, at, &popover));
+        popover.set_parent(&following::start(window, item, at, Some(&popover), true));
     } else {
         popover.set_parent(at);
     }
@@ -304,7 +288,7 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
 /// The focus back on the event `key` in the grid once its card has closed (the view may have been drawn again with a
 /// new button for it), else on `at`, the widget it was opened at; never left on a day's header.
 fn give_back_focus(window: &CalendarWindow, key: &str, at: Option<gtk::Widget>) {
-    // A dialog the card's act opened (the form, a question) keeps the focus.
+    // A dialog the card's act opened (a question) keeps the focus.
     let elsewhere = gtk::Window::list_toplevels().into_iter().filter_map(|toplevel| toplevel.downcast::<gtk::Window>().ok()).any(|toplevel| toplevel.is_active() && toplevel != *window.window().upcast_ref::<gtk::Window>());
     if elsewhere || window.window().visible_dialog().is_some() {
         return;
@@ -341,23 +325,42 @@ fn side(left: f64, right: f64) -> gtk::PositionType {
 
 /// A change to an event's fields, waiting for the card to close.
 type Change = Box<dyn FnOnce(&mut EventFields)>;
-type Pending = Rc<Held>;
+pub(super) type Pending = Rc<Held>;
 
 /// What the card keeps of an event that repeats or has invitees until it closes and asks once: the changes, each with
 /// what it changes ("the time"), and the line at the card's foot saying so.
 #[derive(Default)]
-struct Held {
+pub(super) struct Held {
     changes: RefCell<Vec<(&'static str, Change)>>,
     /// Escape closed the card: what it keeps goes.
     discard: Cell<bool>,
+    /// One of the changes gives the event another rule (Repeat): the question leaves out Only This Event.
+    pub(super) new_rule: Cell<bool>,
+    /// The people changed from none to some where Proton's Add Proton Meet Links Automatically is on: a link is made
+    /// with the change, once its question is answered.
+    pub(super) adds_meet: Cell<bool>,
+    /// Send Update… is asking: the popover hid for the question and comes back after it.
+    asking: Cell<bool>,
     /// The line at the card's foot, and its words.
     line: RefCell<Option<(gtk::Box, gtk::Label)>>,
 }
 
+impl Held {
+    /// Something waits to be sent.
+    pub(super) fn holds(&self) -> bool {
+        !self.changes.borrow().is_empty()
+    }
+}
+
+/// An event's change waits for the card or the pane to leave it: one that repeats or has invitees, which asks once.
+pub(super) fn asks(item: &Item) -> bool {
+    item.occurrence.recurring || item.occurrence.changed_occurrence || !item.occurrence.attendees.is_empty()
+}
+
 /// Saves `change` (of `what`, "the time") now, for a one-off event with no invitees; else keeps it for the card's
 /// close, saying so at its foot. True where it is kept.
-fn save(window: &CalendarWindow, item: &Item, pending: &Pending, what: &'static str, said: String, change: impl FnOnce(&mut EventFields) + 'static) -> bool {
-    let asks = item.occurrence.recurring || item.occurrence.changed_occurrence || !item.occurrence.attendees.is_empty();
+pub(super) fn save(window: &CalendarWindow, item: &Item, pending: &Pending, what: &'static str, said: String, change: impl FnOnce(&mut EventFields) + 'static) -> bool {
+    let asks = asks(item);
     if asks {
         pending.changes.borrow_mut().push((what, Box::new(change)));
         if let Some((line, words)) = pending.line.borrow().as_ref() {
@@ -365,44 +368,124 @@ fn save(window: &CalendarWindow, item: &Item, pending: &Pending, what: &'static 
             line.set_visible(true);
         }
     } else {
-        edit::change(window, item, "Change", said, false, change);
+        let (new_rule, adds_meet) = (pending.new_rule.replace(false), pending.adds_meet.replace(false));
+        edit::change_then_with_meet(window, item, said, new_rule, change, |_| {}, adds_meet);
     }
     asks
 }
 
 /// What the held line says: "Not sent yet: the time and the place" for an event with invitees, "Not saved yet: the
-/// title" for one that repeats.
+/// title" for one that repeats (`cera_calendar::pane::held_words`).
 fn held_words(item: &Item, changes: &[(&'static str, Change)]) -> String {
-    let mut named: Vec<&str> = Vec::new();
-    for (what, _) in changes {
-        if !named.contains(what) {
-            named.push(what);
-        }
-    }
-    let list = match named.as_slice() {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    let state = if item.occurrence.attendees.is_empty() { "Not saved yet" } else { "Not sent yet" };
-    format!("{state}: {list}")
+    let named: Vec<&str> = changes.iter().map(|(what, _)| *what).collect();
+    cera_calendar::pane::held_words(&named, !item.occurrence.attendees.is_empty())
 }
 
-/// The line at the card's foot, hidden until the card keeps a change: what it keeps, that Escape lets it go, and Send
-/// Update… (Save… for an event with no invitees), which closes the card and so asks to send it.
-fn held_line(item: &Item, pending: &Pending) -> gtk::Box {
+/// The line at the foot of the card (or the pane, `place`), hidden until it keeps a change: what it keeps, how it is
+/// let go, and Send Update… (Save… for an event with no invitees), which asks now; the card stays open. The pane adds
+/// Discard, which lets it go.
+fn held_line(window: &CalendarWindow, item: &Item, pending: &Pending, place: Place) -> gtk::Box {
     let line = gtk::Box::builder().spacing(8).margin_start(8).margin_end(4).margin_top(2).margin_bottom(4).visible(false).css_classes(["cera-held"]).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
     let words = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["heading"]).build();
     texts.append(&words);
-    texts.append(&gtk::Label::builder().label("Escape lets it go; leaving the card asks to send it").xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build());
+    let under = match place {
+        Place::Popover => cera_calendar::pane::HELD_IN_CARD,
+        Place::Pane => cera_calendar::pane::HELD_IN_PANE,
+    };
+    texts.append(&gtk::Label::builder().label(under).xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build());
     line.append(&texts);
-    let send = gtk::Button::builder().label(if item.occurrence.attendees.is_empty() { "Save…" } else { "Send Update…" }).valign(gtk::Align::Center).build();
-    send.connect_clicked(close_popover);
+    if place == Place::Pane {
+        let discard = gtk::Button::builder().label(cera_calendar::pane::DISCARD).valign(gtk::Align::Center).build();
+        let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(pending));
+        discard.connect_clicked(move |_| {
+            let _ = take_changes(&pending);
+            window.toast(&format!("“{}” is as it was: the change was let go", title_of(&item)));
+            // The pane shows the event as it is.
+            super::pane::again(&window);
+        });
+        line.append(&discard);
+    }
+    let send = gtk::Button::builder().label(cera_calendar::pane::held_button(!item.occurrence.attendees.is_empty())).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+    {
+        let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(pending));
+        send.connect_clicked(move |send| send_now(&window, &item, &pending, send));
+    }
     line.append(&send);
     line.update_property(&[gtk::accessible::Property::Label("Changes not sent yet")]);
     pending.line.replace(Some((line.clone(), words)));
     line
+}
+
+/// Send Update… (or Save…): what the card keeps is sent now, asking as any change to such an event does, and the card
+/// stays (the E2 finding: it closed as the question opened). A popover, which would lie over the question, hides while
+/// it is asked and comes back after; a bottom sheet and the pane stay under it.
+fn send_now(window: &CalendarWindow, item: &Item, pending: &Pending, from: &gtk::Button) {
+    let popover = from.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>();
+    if let Some(popover) = &popover {
+        pending.asking.set(true);
+        popover.popdown();
+    }
+    leave(window, item, pending);
+    let Some(popover) = popover else { return };
+    // The card comes back once no question is showing: at once where nothing was asked, else as it is answered.
+    let (popover, pending, root) = (popover.downgrade(), Rc::clone(pending), window.window().clone());
+    let back = move || {
+        pending.asking.set(false);
+        if let Some(popover) = popover.upgrade() {
+            popover.popup();
+        }
+    };
+    if root.visible_dialog().is_none() {
+        back();
+        return;
+    }
+    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+    let kept = Rc::clone(&handler);
+    let back = RefCell::new(Some(back));
+    let id = root.connect_visible_dialog_notify(move |root| {
+        if root.visible_dialog().is_some() {
+            return;
+        }
+        if let Some(id) = kept.borrow_mut().take() {
+            root.disconnect(id);
+        }
+        if let Some(back) = back.borrow_mut().take() {
+            back();
+        }
+    });
+    handler.replace(Some(id));
+}
+
+/// The card or the pane leaves its event: what it keeps is sent, as one change (asking once), or, where Escape let it
+/// go, said to be as it was.
+pub(super) fn leave(window: &CalendarWindow, item: &Item, pending: &Pending) {
+    let held = pending.holds();
+    let (new_rule, adds_meet) = (pending.new_rule.replace(false), pending.adds_meet.replace(false));
+    match to_commit(pending) {
+        Some(changes) => {
+            let said = format!("Changed “{}”", title_of(item));
+            edit::change_then_with_meet(window, item, said, new_rule, move |fields| {
+                for change in changes {
+                    change(fields);
+                }
+            }, |_| {}, adds_meet);
+        }
+        None if held => window.toast(&format!("“{}” is as it was: the change was let go", title_of(item))),
+        None => {}
+    }
+    following::hold(window, None);
+}
+
+/// Takes what the card keeps without sending it: Discard.
+fn take_changes(pending: &Pending) -> usize {
+    pending.new_rule.set(false);
+    pending.adds_meet.set(false);
+    let taken = pending.changes.borrow_mut().drain(..).count();
+    if let Some((line, _)) = pending.line.borrow().as_ref() {
+        line.set_visible(false);
+    }
+    taken
 }
 
 /// Escape reached the card, no field open: it closes, letting what it keeps go.
@@ -426,26 +509,70 @@ fn to_commit(pending: &Pending) -> Option<Vec<Change>> {
 /// The event's keys the card takes while no field is open, from the core's table, as the grid takes them.
 const CARD_KEYS: &[&str] = &["delete-event", "duplicate-event", "copy-event", "join-meeting", "edit-event"];
 
-/// The card: its content, its lines and its heading.
-struct Card {
-    content: gtk::Box,
-    lines: Lines,
+/// Where the card is: a popover beside its event (or under 600sp its sheet), or the event's pane, which adds the
+/// groups the popover leaves out (`pane`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    Popover,
+    Pane,
+}
+
+/// The card: its content, its lines and its heading, and each group's line, for the pane opened at one.
+pub(super) struct Card {
+    pub(super) content: gtk::Box,
+    pub(super) lines: Lines,
     heading: Line,
+    groups: Vec<(Group, gtk::Widget)>,
+}
+
+/// What the card reads of the event from the store once it shows: its rule, its reminders and its people as kept.
+#[derive(Default)]
+struct Read {
+    /// The event's rule, once read.
+    rule: RefCell<Option<String>>,
+    /// The event's own reminders (none: the calendar's), and the calendar's.
+    reminders: RefCell<Option<Option<Vec<cera_core::calendar::Reminder>>>>,
+    calendars: RefCell<Option<cera_core::calendar::CalendarDetails>>,
+    /// The people as the event keeps them, each optional or not.
+    people: RefCell<Option<Vec<cera_core::calendar::Invitee>>>,
+    /// Says Repeat again (the pane's line), once the rule is read.
+    says_repeat: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl Card {
     /// Where the focus starts: the title's line, never in a field, so a key typed to do something else replaces
     /// nothing.
-    fn focus_start(&self) {
+    pub(super) fn focus_start(&self) {
         self.heading.row().grab_focus();
     }
 
-    fn new(window: &CalendarWindow, item: &Item, pending: &Pending) -> Self {
+    /// The focus on `group`'s line once the card is laid out (the pane opened at it), else on the title's.
+    pub(super) fn focus_at(&self, group: Option<Group>) {
+        let target = group.and_then(|group| self.groups.iter().find(|(each, _)| *each == group)).map(|(_, widget)| widget.clone());
+        let heading = self.heading.row().clone();
+        let target = target.unwrap_or_else(|| heading.upcast());
+        target.grab_focus();
+        // Before its first frame a pane has no size to scroll in: the line is focused again once it has.
+        let frames = Cell::new(0);
+        target.clone().add_tick_callback(move |widget, _| {
+            frames.set(frames.get() + 1);
+            if widget.height() > 0 || frames.get() > 20 {
+                widget.grab_focus();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    pub(super) fn new(window: &CalendarWindow, item: &Item, pending: &Pending, place: Place, _group: Option<Group>) -> Self {
         let editable = edit::editable(item);
         let can = editable.is_ok();
         let zone = window.zone_of();
         let occurrence = &item.occurrence;
         let lines = Lines::new("Event");
+        let pane = place == Place::Pane;
+        let mut groups: Vec<(Group, gtk::Widget)> = Vec::new();
+        let read: Rc<Read> = Rc::default();
         // The title as it now is, for what the toasts say.
         let named = Rc::new(RefCell::new(title_of(item)));
 
@@ -453,7 +580,8 @@ impl Card {
         let heading = Line::new(Icon::None, &title_of(item), None, if can { Does::Edits } else { Does::Reads });
         heading.row().add_css_class("cera-line-heading");
         heading.primary().add_css_class("title-2");
-        heading.primary().set_margin_end(HEAD_BUTTONS);
+        let head_room = if pane { HEAD_BUTTONS - 44 } else { HEAD_BUTTONS };
+        heading.primary().set_margin_end(head_room);
         if occurrence.cancelled {
             heading.primary().add_css_class("dimmed");
         }
@@ -462,7 +590,7 @@ impl Card {
             heading.edits_with(move |line| {
                 let entry = gtk::Entry::builder().text(named.borrow().as_str()).placeholder_text("Title").hexpand(true).css_classes(["cera-new-title"]).build();
                 entry.update_property(&[gtk::accessible::Property::Label("Title")]);
-                entry.set_margin_end(HEAD_BUTTONS - 8);
+                entry.set_margin_end(head_room - 8);
                 line.closes_on_return(&entry);
                 let (window, item, pending, named, line, typed) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&named), line.clone(), entry.clone());
                 Editor {
@@ -482,11 +610,14 @@ impl Card {
             });
         }
         lines.append(&heading);
+        groups.push((Group::Title, heading.row().clone().upcast()));
 
         // An invitation's answer first, under the title.
         let answering = occurrence.invited.filter(|_| !occurrence.cancelled);
         if let Some(invited) = answering {
-            lines.append_widget(&answer_buttons(window, item, invited.answer));
+            let answers = answer_buttons(window, item, invited.answer);
+            lines.append_widget(&answers);
+            groups.push((Group::Answer, answers.upcast()));
         }
         if occurrence.cancelled {
             lines.append(&Line::new(Icon::Named("dialog-information-symbolic", "Cancelled"), "Cancelled by the organiser", None, Does::Reads));
@@ -497,27 +628,38 @@ impl Card {
         let repeat_words: Rc<RefCell<Option<String>>> = Rc::default();
         let (day, times) = when_words(item, &when_now.borrow(), &zone, None);
         let when_line = Line::new(Icon::Named("preferences-system-time-symbolic", "When"), &day, Some(&times), if can { Does::Edits } else { Does::Reads });
+        // The zone's line in the pane, said again as the times change.
+        let zone_line: Rc<RefCell<Option<Line>>> = Rc::default();
+        let said_when: Rc<dyn Fn()> = {
+            let (window, item, when_line, when_now, repeat_words, zone_line) = (window.clone(), item.clone(), when_line.downgrade(), Rc::clone(&when_now), Rc::clone(&repeat_words), Rc::clone(&zone_line));
+            Rc::new(move || {
+                if let Some(line) = when_line.upgrade()
+                    && !line.is_editing()
+                {
+                    let (day, times) = when_words(&item, &when_now.borrow(), &window.zone_of(), repeat_words.borrow().as_deref());
+                    line.set_text(&day, &times);
+                }
+                if let (Some(line), Some((words, under))) = (zone_line.borrow().as_ref(), super::pane::zone_words(&when_now.borrow())) {
+                    line.set_text(&words, &under);
+                }
+            })
+        };
         if can {
-            let (window, item, pending, named, when_now, repeat_words) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named), Rc::clone(&when_now), Rc::clone(&repeat_words));
+            let (window, item, pending, named, when_now, said_when) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named), Rc::clone(&when_now), Rc::clone(&said_when));
             when_line.edits_with(move |line| {
                 let editor = WhenEditor::new(&when_now.borrow(), &window.zone_of()).compact();
                 {
                     let (window, item, pending, named, when_now) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&named), Rc::clone(&when_now));
                     editor.on_changed(move |when| {
                         when_now.replace(when.clone());
-                        let when = when.clone();
-                        let said = format!("Moved “{}”", named.borrow());
-                        let shown = when.clone();
-                        if save(&window, &item, &pending, "the time", said, move |fields| fields.when = when.into()) {
-                            following::hold(&window, Some((shown, named.borrow().clone(), item.calendar.color.clone())));
-                        }
+                        hold_time(&window, &item, &pending, &named, when.clone(), "the time");
                     });
                 }
                 for entry in [&editor.start_time, &editor.end_time] {
                     line.closes_on_return(entry);
                 }
                 let fields = when_editor(&editor);
-                let (window, item, when_now, repeat_words, line, editor) = (window.clone(), item.clone(), Rc::clone(&when_now), Rc::clone(&repeat_words), line.clone(), editor.clone());
+                let (said_when, editor) = (Rc::clone(&said_when), editor.clone());
                 Editor {
                     widget: fields.upcast(),
                     focus: editor.start_time.clone().upcast(),
@@ -528,25 +670,54 @@ impl Card {
                                 entry.emit_by_name::<()>("activate", &[]);
                             }
                         }
-                        let (day, times) = when_words(&item, &when_now.borrow(), &window.zone_of(), repeat_words.borrow().as_deref());
-                        line.set_text(&day, &times);
+                        let said_when = Rc::clone(&said_when);
+                        glib::idle_add_local_once(move || said_when());
                     }),
                 }
             });
         }
         lines.append(&when_line);
+        groups.push((Group::When, when_line.row().clone().upcast()));
+
+        // In the pane: the time zone, then Repeat.
+        if pane {
+            if let Some((words, under)) = super::pane::zone_words(&when_now.borrow()) {
+                let line = Line::new(Icon::Named("globe-symbolic", cera_calendar::pane::TIME_ZONE), &words, Some(&under), if can { Does::Opens } else { Does::Reads });
+                if can {
+                    let (window, item, pending, named, when_now, said_when) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named), Rc::clone(&when_now), Rc::clone(&said_when));
+                    line.on_press(move |line| {
+                        let changed: Rc<dyn Fn(When)> = {
+                            let (window, item, pending, named, when_now, said_when) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&named), Rc::clone(&when_now), Rc::clone(&said_when));
+                            Rc::new(move |when: When| {
+                                when_now.replace(when.clone());
+                                hold_time(&window, &item, &pending, &named, when, "the time zone");
+                                said_when();
+                            })
+                        };
+                        super::pane::push(line.row(), cera_calendar::pane::TIME_ZONE, &super::pane::zone_page(&when_now.borrow(), changed));
+                    });
+                }
+                lines.append(&line);
+                groups.push((Group::Zone, line.row().clone().upcast()));
+                zone_line.replace(Some(line));
+            }
+            let repeat = repeat_line(window, item, pending, &read, &when_now, &repeat_words, &said_when, can);
+            lines.append(&repeat);
+            groups.push((Group::Repeat, repeat.row().clone().upcast()));
+        }
 
         // The meeting, right under when.
         if let Some(meeting) = super::meet::card_line(window, item, can && occurrence.invited.is_none()) {
             lines.append(&meeting);
+            groups.push((Group::Meeting, meeting.row().clone().upcast()));
         }
 
         // The place.
-        let place = occurrence.location.as_deref().map(str::trim).filter(|place| !place.is_empty()).map(str::to_owned);
+        let place_now = occurrence.location.as_deref().map(str::trim).filter(|place| !place.is_empty()).map(str::to_owned);
         if can {
-            let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), place.as_deref().unwrap_or("Add Place"), None, Does::Edits);
-            line.set_hint(place.is_none());
-            let place_now = Rc::new(RefCell::new(place.unwrap_or_default()));
+            let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), place_now.as_deref().unwrap_or("Add Place"), None, Does::Edits);
+            line.set_hint(place_now.is_none());
+            let place_now = Rc::new(RefCell::new(place_now.unwrap_or_default()));
             let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named));
             line.edits_with(move |line| {
                 let entry = gtk::Entry::builder().text(place_now.borrow().as_str()).placeholder_text("Add Place").hexpand(true).build();
@@ -570,36 +741,59 @@ impl Card {
                 }
             });
             lines.append(&line);
-        } else if let Some(place) = place {
+            groups.push((Group::Place, line.row().clone().upcast()));
+        } else if let Some(place) = place_now {
             let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), &place, None, Does::Reads);
             line.set_selectable(true);
             lines.append(&line);
+            groups.push((Group::Place, line.row().clone().upcast()));
         }
 
         // The calendar, with its dot, and its account with two or more; another of the account's that can be written
         // chosen in place.
-        lines.append(&calendar_line(window, item, can));
+        let calendar = calendar_line(window, item, can);
+        lines.append(&calendar);
+        groups.push((Group::Calendar, calendar.row().clone().upcast()));
 
-        // The invitees.
-        if let Some(line) = people_line(window, item, can && occurrence.invited.is_none()) {
-            lines.append(&line);
-        }
+        // The invitees: in the card summarised, in the pane as rows.
+        let organizing = can && occurrence.invited.is_none();
+        let (people_summary, people_rows) = if pane {
+            let people = super::people::People::new(window, item, pending, organizing, &lines);
+            if let Some(people) = &people {
+                groups.push((Group::People, people.first()));
+            }
+            (None, people)
+        } else {
+            (
+                people_line(window, item, organizing).inspect(|line| {
+                    lines.append(line);
+                    groups.push((Group::People, line.row().clone().upcast()));
+                }),
+                None,
+            )
+        };
 
-        // The reminders, for an event the person may change: in words once read, "›" to the form.
+        // The reminders, for an event the person may change: in words once read; in the card "›" to the pane, in the
+        // pane each one, Add Reminder and Use the Calendar's.
         let reminders = can.then(|| {
-            let line = Line::new(Icon::Named("alarm-symbolic", "Reminders"), "Reminders", None, Does::Opens);
-            let (window, item) = (window.clone(), item.clone());
-            line.on_press(move |line| {
-                close_popover(line.row());
-                super::form::show(&window, &item);
-            });
+            let line = Line::new(Icon::Named("alarm-symbolic", cera_calendar::pane::REMINDERS), cera_calendar::pane::REMINDERS, None, if pane { Does::Reads } else { Does::Opens });
+            if !pane {
+                let (window, item) = (window.clone(), item.clone());
+                line.on_press(move |line| {
+                    close_popover(line.row());
+                    super::pane::open_at(&window, &item, Some(Group::Reminders));
+                });
+            }
             lines.append(&line);
+            groups.push((Group::Reminders, line.row().clone().upcast()));
             line
         });
+        let reminder_rows = reminders.as_ref().filter(|_| pane).map(|line| super::people::Reminders::new(window, item, pending, &lines, line));
 
-        // The notes.
-        if let Some(line) = notes_line(window, item, pending, &named, can) {
+        // The notes: cut at a few lines in the card, whole in the pane.
+        if let Some(line) = notes_line(window, item, pending, &named, can, pane) {
             lines.append(&line);
+            groups.push((Group::Notes, line.row().clone().upcast()));
         }
 
         // What marks the event: booked through a page, waiting to be sent or refused.
@@ -607,17 +801,48 @@ impl Card {
             lines.append(&line);
         }
 
-        // The repeat in words and the reminders, read from the store once the card shows: nothing asked of Proton.
-        fill_from_store(window, item, &when_line, &when_now, &repeat_words, reminders.as_ref());
+        // The repeat in words, the reminders and who is optional, read from the store once the card shows: nothing
+        // asked of Proton.
+        let filled: Rc<dyn Fn()> = {
+            let (said_when, reminders, people_summary, reminder_rows, people_rows, read, item) =
+                (Rc::clone(&said_when), reminders.as_ref().map(Line::downgrade), people_summary.as_ref().map(Line::downgrade), reminder_rows.clone(), people_rows.clone(), Rc::clone(&read), item.clone());
+            Rc::new(move || {
+                said_when();
+                let says = read.says_repeat.borrow().clone();
+                if let Some(says) = says {
+                    says();
+                }
+                if let Some(line) = reminders.as_ref().and_then(super::line::WeakLine::upgrade).filter(|_| reminder_rows.is_none()) {
+                    let all_day = matches!(item.occurrence.occurrence.when, When::AllDay { .. });
+                    let (words, under) = reminders_said(&read, all_day);
+                    line.set_text(&words, &under);
+                }
+                if let Some(line) = people_summary.as_ref().and_then(super::line::WeakLine::upgrade) {
+                    say_optional(&item, &line, &read);
+                }
+                let own = read.reminders.borrow().clone();
+                if let (Some(rows), Some(own)) = (&reminder_rows, own) {
+                    rows.fill(own, read.calendars.borrow().clone());
+                }
+                if let (Some(rows), Some(people)) = (&people_rows, read.people.borrow().as_ref()) {
+                    rows.fill(people);
+                }
+            })
+        };
+        fill_from_store(window, item, &read, &repeat_words, filled);
 
-        // Edit… and the event's menu at the top end, over the heading's room.
+        // The delete button, Edit… (the card's) and the event's menu at the top end, over the heading's room.
         let head = gtk::Box::builder().spacing(6).halign(gtk::Align::End).valign(gtk::Align::Start).margin_top(4).margin_end(4).build();
-        let edit_button = can.then(|| {
-            let button = gtk::Button::builder().label("Edit…").valign(gtk::Align::Center).tooltip_text("All of the event, in the full form (Ctrl+E)").build();
+        let delete = delete_button(window, item, pending);
+        if let Some(delete) = &delete {
+            head.append(delete);
+        }
+        let edit_button = (can && !pane).then(|| {
+            let button = gtk::Button::builder().label("Edit…").valign(gtk::Align::Center).tooltip_text(crate::tooltips::calendar("edit-event", "All of the event, in its pane")).build();
             let (window, item) = (window.clone(), item.clone());
             button.connect_clicked(move |button| {
                 close_popover(button);
-                super::form::show(&window, &item);
+                super::pane::open_at(&window, &item, Some(Group::Title));
             });
             head.append(&button);
             button
@@ -626,7 +851,8 @@ impl Card {
         super::event_menu::card_menu(window, item, &menu, answering.is_some());
         head.append(&menu);
         {
-            let (first, last) = (edit_button.clone().map(|button| button.upcast::<gtk::Widget>()).unwrap_or_else(|| menu.clone().upcast()), menu.clone());
+            let first: gtk::Widget = delete.clone().map(|button| button.upcast()).or_else(|| edit_button.clone().map(|button| button.upcast())).unwrap_or_else(|| menu.clone().upcast());
+            let last = menu.clone();
             lines.tab_out(move || first.grab_focus(), move || last.grab_focus());
         }
 
@@ -634,33 +860,203 @@ impl Card {
         overlay.add_overlay(&head);
         let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         card.append(&overlay);
-        card.append(&held_line(item, pending));
+        card.append(&held_line(window, item, pending, place));
         if let Err(why) = editable {
             card.append(&gtk::Label::builder().label(why).xalign(0.0).wrap(true).margin_start(8).margin_end(8).margin_top(2).margin_bottom(4).css_classes(["dimmed", "caption"]).build());
         }
         let pages = gtk::Stack::builder().vhomogeneous(false).hhomogeneous(false).interpolate_size(true).transition_type(gtk::StackTransitionType::SlideLeftRight).build();
         pages.add_named(&card, Some("card"));
-        let scrolled = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(560)
-            .child(&pages)
-            .build();
-        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(WIDTH).margin_start(4).margin_end(4).margin_top(4).margin_bottom(4).build();
+        let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&pages).build();
+        if pane {
+            scrolled.set_vexpand(true);
+        } else {
+            scrolled.set_propagate_natural_height(true);
+            scrolled.set_max_content_height(560);
+        }
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(4).margin_end(4).margin_top(4).margin_bottom(4).build();
+        if !pane {
+            content.set_width_request(WIDTH);
+        }
         content.append(&scrolled);
         content.add_controller(card_keys(window, item));
-        let escape = gtk::EventControllerKey::new();
-        {
+        if !pane {
+            let escape = gtk::EventControllerKey::new();
             let pending = Rc::clone(pending);
             escape.connect_key_pressed(move |_, key, _, _| escape_lets_go(&pending, key));
+            content.add_controller(escape);
         }
-        content.add_controller(escape);
-        Card { content, lines, heading }
+        Card { content, lines, heading, groups }
     }
 }
 
-/// The When editor's fields in its line: the start's day; the start's time, "to", the end's day where it differs and its
-/// time; All Day with its switch. The zone and the rest are the full form's.
+/// A change of the event's times (`what`: "the time", "the time zone"): saved, or held and shown on the grid where it
+/// puts the event.
+fn hold_time(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc<RefCell<String>>, when: When, what: &'static str) {
+    let said = format!("Moved “{}”", named.borrow());
+    let shown = when.clone();
+    if save(window, item, pending, what, said, move |fields| fields.when = when.into()) {
+        following::hold(window, Some((shown, named.borrow().clone(), item.calendar.color.clone())));
+    }
+}
+
+/// The delete button of the card's header (`cera_calendar::pane::delete_button`): grey, red on hover and focus as the
+/// composer's Discard, its words and act the event's (Delete at once with Undo, Delete… asking, Remove from
+/// Calendar… for an invitation); none for an event that cannot be changed.
+fn delete_button(window: &CalendarWindow, item: &Item, pending: &Pending) -> Option<gtk::Button> {
+    let repeats = item.occurrence.recurring || item.occurrence.changed_occurrence;
+    let button = cera_calendar::pane::delete_button(edit::editable(item).is_ok(), edit::removable(item).is_ok(), repeats, !item.occurrence.attendees.is_empty())?;
+    let delete = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat", "cera-discard"])
+        .tooltip_text(crate::tooltips::calendar(button.command, button.words))
+        .build();
+    delete.update_property(&[gtk::accessible::Property::Label(button.words)]);
+    let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(pending));
+    delete.connect_clicked(move |delete| {
+        // What the card held goes with the event.
+        let _ = take_changes(&pending);
+        close_popover(delete);
+        let (window, item) = (window.clone(), item.clone());
+        glib::idle_add_local_once(move || act(&window, &item, "delete-event"));
+    });
+    Some(delete)
+}
+
+/// The Repeat line of the pane: the rule in words, pressed its named choices in place (`Preset::offered_in`, by the
+/// week's start), Custom… a sub-page; one event of a series changed alone says so and reads only.
+#[allow(clippy::too_many_arguments, reason = "the card's parts it reads and says")]
+fn repeat_line(window: &CalendarWindow, item: &Item, pending: &Pending, read: &Rc<Read>, when_now: &Rc<RefCell<When>>, repeat_words: &Rc<RefCell<Option<String>>>, said_when: &Rc<dyn Fn()>, can: bool) -> Line {
+    use cera_calendar::custom::{Custom, Preset};
+    let alone = item.occurrence.changed_occurrence;
+    let repeats = item.occurrence.recurring;
+    let words = cera_calendar::pane::repeat_line(None, alone);
+    let shown = if repeats && !alone { "Repeats".to_owned() } else { words };
+    let line = Line::new(Icon::Named("media-playlist-repeat-symbolic", "Repeat"), &shown, None, if can && !alone { Does::Edits } else { Does::Reads });
+    // Said again once the rule is read or chosen: the line and the When line's repeat.
+    let says: Rc<dyn Fn()> = {
+        let (line, repeat_words, said_when) = (line.downgrade(), Rc::clone(repeat_words), Rc::clone(said_when));
+        Rc::new(move || {
+            said_when();
+            if let Some(line) = line.upgrade()
+                && !line.is_editing()
+            {
+                line.set_text(&cera_calendar::pane::repeat_line(repeat_words.borrow().as_deref(), alone), "");
+            }
+        })
+    };
+    read.says_repeat.replace(Some(Rc::clone(&says)));
+    if !can || alone {
+        return line;
+    }
+    let (window, item, pending, read, when_now, repeat_words) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(read), Rc::clone(when_now), Rc::clone(repeat_words));
+    line.edits_with(move |line| {
+        let says = Rc::clone(&says);
+        let zone = window.zone_of();
+        let week_start = window.week_start();
+        let start = super::views::first_day(&when_now.borrow(), &zone);
+        let all_day = matches!(*when_now.borrow(), When::AllDay { .. });
+        let rule = read.rule.borrow().clone();
+        let custom_now = rule.as_deref().and_then(|rule| Custom::from_rule(rule, start, &zone));
+        let presets = Preset::offered_in(start, week_start);
+        let mut choices = vec![cera_calendar::custom::DOES_NOT_REPEAT.to_owned()];
+        choices.extend(presets.iter().map(|preset| preset.title_in(start, week_start)));
+        let custom_words = custom_now.as_ref().filter(|custom| Preset::of_in(custom, start, week_start).is_none()).map(|custom| custom.words_in(start, week_start));
+        choices.push(custom_words.clone().map_or_else(|| "Custom…".to_owned(), |words| format!("{words}…")));
+        let at = match (&rule, &custom_now) {
+            (None, _) => 0,
+            (Some(_), Some(custom)) => Preset::of_in(custom, start, week_start).and_then(|preset| presets.iter().position(|each| *each == preset)).map_or(choices.len() - 1, |at| at + 1),
+            (Some(_), None) => choices.len() - 1,
+        };
+        let menu = gtk::DropDown::from_strings(&choices.iter().map(String::as_str).collect::<Vec<_>>());
+        menu.set_selected(at as u32);
+        menu.update_property(&[gtk::accessible::Property::Label("Repeat")]);
+        let give: Rc<dyn Fn(Option<String>, Option<String>)> = {
+            let (window, item, pending, read, repeat_words, says) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&read), Rc::clone(&repeat_words), Rc::clone(&says));
+            Rc::new(move |rule: Option<String>, words: Option<String>| {
+                if rule == *read.rule.borrow() {
+                    return;
+                }
+                read.rule.replace(rule.clone());
+                repeat_words.replace(words);
+                pending.new_rule.set(true);
+                let said = format!("Changed the repeat of “{}”", title_of(&item));
+                save(&window, &item, &pending, "the repeat", said, move |fields| fields.repeat = rule);
+                says();
+            })
+        };
+        let custom_at = choices.len() - 1;
+        {
+            let (give, line) = (Rc::clone(&give), line.clone());
+            menu.connect_selected_notify(move |menu| {
+                let chosen = menu.selected() as usize;
+                let zone = jiff::tz::TimeZone::system();
+                if chosen == 0 {
+                    give(None, None);
+                } else if let Some(preset) = chosen.checked_sub(1).and_then(|at| presets.get(at)).filter(|_| chosen != custom_at) {
+                    let custom = preset.custom_in(start, week_start);
+                    give(Some(custom.rule(start, all_day, &zone)), Some(custom.words_in(start, week_start)));
+                } else {
+                    // Custom…: a sub-page, its rule given as it is left.
+                    let custom = custom_now.clone().unwrap_or_else(|| Custom::new(start));
+                    let give = Rc::clone(&give);
+                    let page = super::repeat::page(start, custom, move |custom| {
+                        give(Some(custom.rule(start, all_day, &zone)), Some(custom.words_in(start, week_start)));
+                    });
+                    super::pane::push_page(line.row(), &page);
+                }
+            });
+        }
+        Editor { widget: menu.clone().upcast(), focus: menu.upcast(), commit: Box::new(|| {}) }
+    });
+    line
+}
+
+/// The reminders' words for the card's line: each in words, "From the calendar" under the calendar's.
+fn reminders_said(read: &Read, all_day: bool) -> (String, String) {
+    let said = |reminders: &[cera_core::calendar::Reminder]| {
+        reminders
+            .iter()
+            .map(|reminder| {
+                let words = cera_calendar::editing::reminder_words(reminder.minutes_before, all_day, clock);
+                if reminder.by_email { format!("{words} by email") } else { words }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let none = cera_calendar::pane::NO_REMINDERS.to_owned();
+    match (&*read.reminders.borrow(), &*read.calendars.borrow()) {
+        (Some(Some(own)), _) if own.is_empty() => (none, String::new()),
+        (Some(Some(own)), _) => (said(own), String::new()),
+        (Some(None), Some(calendar)) => {
+            let theirs = if all_day { &calendar.all_day_reminders } else { &calendar.timed_reminders };
+            (if theirs.is_empty() { none } else { said(theirs) }, cera_calendar::pane::FROM_CALENDAR.to_owned())
+        }
+        _ => ("Reminders from the calendar".to_owned(), String::new()),
+    }
+}
+
+/// The card's people line again, those optional named so ("Bo Lund (optional)"), once the event is read.
+fn say_optional(item: &Item, line: &Line, read: &Read) {
+    let Some(people) = read.people.borrow().clone() else { return };
+    if item.occurrence.attendees.is_empty() || !people.iter().any(|invitee| invitee.optional) {
+        return;
+    }
+    let names: Vec<String> = item
+        .occurrence
+        .attendees
+        .iter()
+        .map(|attendee| {
+            let optional = people.iter().any(|invitee| invitee.optional && invitee.email.eq_ignore_ascii_case(&attendee.person.email));
+            cera_calendar::card::invitee_name(&shown_name(&item.user_id, &attendee.person), optional)
+        })
+        .collect();
+    let secondary = line.secondary_text();
+    line.set_text(&cera_core::calendar::invitees_summary(&names), &secondary);
+}
+
+/// The When editor's fields in its line: the start's day; the start's time, "to", the end's day where it differs, its
+/// time and the length; All Day with its switch. The zone is the pane's own line.
 pub(super) fn when_editor(editor: &WhenEditor) -> gtk::Grid {
     let grid = gtk::Grid::builder().column_spacing(8).row_spacing(8).build();
     editor.start_date.set_halign(gtk::Align::Start);
@@ -669,6 +1065,8 @@ pub(super) fn when_editor(editor: &WhenEditor) -> gtk::Grid {
     grid.attach(&gtk::Label::builder().label("to").css_classes(["dimmed"]).build(), 1, 1, 1, 1);
     grid.attach(&editor.end_date, 2, 1, 1, 1);
     grid.attach(&editor.end_time, 3, 1, 1, 1);
+    // The length the reading line said stays in sight while it is edited (the first review's step 4).
+    grid.attach(&editor.length, 4, 1, 1, 1);
     for entry in [&editor.start_time, &editor.end_time] {
         entry.set_width_chars(6);
         entry.set_hexpand(false);
@@ -724,7 +1122,7 @@ fn calendar_line(window: &CalendarWindow, item: &Item, can: bool) -> Line {
     line
 }
 
-/// The invitees' line: their names summarised and their answers counted. For the organiser, "›" opens the full form at
+/// The invitees' line: their names summarised and their answers counted. For the organiser, "›" opens the pane at
 /// them, and with none invited yet it says "Add Attendees"; for an invitation it opens their list in the card, the
 /// organiser first, each name opening the person's popover.
 fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option<Line> {
@@ -737,7 +1135,7 @@ fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option
             let (window, item) = (window.clone(), item.clone());
             line.on_press(move |line| {
                 close_popover(line.row());
-                super::form::show_at_attendees(&window, &item);
+                super::pane::open_at(&window, &item, Some(Group::People));
             });
             return Some(line);
         }
@@ -759,7 +1157,7 @@ fn people_line(window: &CalendarWindow, item: &Item, organizing: bool) -> Option
     line.on_press(move |line| {
         if organizing {
             close_popover(line.row());
-            super::form::show_at_attendees(&window, &item);
+            super::pane::open_at(&window, &item, Some(Group::People));
         } else {
             show_people(&window, &item, line);
         }
@@ -820,9 +1218,9 @@ fn show_people(window: &CalendarWindow, item: &Item, line: &Line) {
     page.add_controller(keys);
 }
 
-/// The notes' line: their words, cut at a few lines, pressed to edit them whole; "Add Notes" while there are none. One
-/// that cannot be changed shows them whole, to be selected and copied.
-fn notes_line(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc<RefCell<String>>, can: bool) -> Option<Line> {
+/// The notes' line: their words, cut at a few lines in the card (whole in the pane, `whole`), pressed to edit them
+/// whole; "Add Notes" while there are none. One that cannot be changed shows them whole, to be selected and copied.
+fn notes_line(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc<RefCell<String>>, can: bool, whole: bool) -> Option<Line> {
     let notes = item.occurrence.description.as_deref().map(str::trim).filter(|notes| !notes.is_empty()).map(str::to_owned);
     let icon = Icon::Named("document-edit-symbolic", "Notes");
     if !can {
@@ -832,7 +1230,9 @@ fn notes_line(window: &CalendarWindow, item: &Item, pending: &Pending, named: &R
     }
     let line = Line::new(icon, notes.as_deref().unwrap_or("Add Notes"), None, Does::Edits);
     line.set_hint(notes.is_none());
-    cut(&line);
+    if !whole {
+        cut(&line);
+    }
     let notes_now = Rc::new(RefCell::new(notes.unwrap_or_default()));
     let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(named));
     line.edits_with(move |line| {
@@ -865,62 +1265,33 @@ fn cut(line: &Line) {
     words.set_ellipsize(gtk::pango::EllipsizeMode::End);
 }
 
-/// Reads what the card says beyond the grid's occurrence from the store (the repeat's rule, the event's reminders) and
-/// the calendar's own reminders from what the core keeps, asking Proton nothing (`OpenAccount::read_target`,
-/// `OpenAccount::kept_calendar_details`), and puts them in the When and Reminders lines; with nothing read, those
-/// lines keep their plain words ("repeats", "Reminders").
-fn fill_from_store(window: &CalendarWindow, item: &Item, when_line: &Line, when_now: &Rc<RefCell<When>>, repeat_words: &Rc<RefCell<Option<String>>>, reminders: Option<&Line>) {
-    let repeats = item.occurrence.recurring || item.occurrence.changed_occurrence;
-    if !repeats && reminders.is_none() {
-        return;
-    }
+/// Reads what the card says beyond the grid's occurrence from the store (the repeat's rule, the event's reminders,
+/// who is optional) and the calendar's own reminders from what the core keeps with the calendar, asking Proton nothing
+/// (`OpenAccount::read_target`, `OpenAccount::kept_calendar_details`), into `read`, then calls `filled`; with nothing
+/// read, the lines keep their plain words ("Repeats", "Reminders").
+fn fill_from_store(window: &CalendarWindow, item: &Item, read: &Rc<Read>, repeat_words: &Rc<RefCell<Option<String>>>, filled: Rc<dyn Fn()>) {
     let Some(open) = edit::account(window, &item.user_id) else { return };
     let (target, calendar_id) = (edit::target(item), item.calendar.id.clone());
-    let (window, item, when_line, when_now, repeat_words, reminders) =
-        (window.clone(), item.clone(), when_line.downgrade(), Rc::clone(when_now), Rc::clone(repeat_words), reminders.map(Line::downgrade));
+    let (window, item, read, repeat_words) = (window.clone(), item.clone(), Rc::clone(read), Rc::clone(repeat_words));
     tasks::run(
         async move {
             let fields = open.read_target(&target).await.ok();
-            let kept = match &fields {
-                Some(fields) if fields.reminders.is_none() => open.kept_calendar_details(&calendar_id).await,
-                _ => None,
-            };
+            let kept = open.kept_calendar_details(&calendar_id).await;
             (fields, kept)
         },
         move |(fields, kept)| {
             let Some(fields) = fields else { return };
             let zone = window.zone_of();
-            let all_day = matches!(item.occurrence.occurrence.when, When::AllDay { .. });
-            if let (Some(rule), Some(when_line)) = (fields.repeat.as_deref(), when_line.upgrade()) {
+            if let Some(rule) = fields.repeat.as_deref() {
                 let start = super::views::first_day(&item.occurrence.occurrence.when, &zone);
-                let words = cera_calendar::custom::Custom::from_rule(rule, start, &zone).map(|custom| custom.words(start));
+                let words = cera_calendar::custom::Custom::from_rule(rule, start, &zone).map(|custom| custom.words_in(start, window.week_start()));
                 repeat_words.replace(words);
-                if !when_line.is_editing() {
-                    let (day, times) = when_words(&item, &when_now.borrow(), &zone, repeat_words.borrow().as_deref());
-                    when_line.set_text(&day, &times);
-                }
             }
-            if let Some(line) = reminders.and_then(|line| line.upgrade()) {
-                let said = |reminders: &[cera_core::calendar::Reminder]| {
-                    reminders
-                        .iter()
-                        .map(|reminder| {
-                            let words = cera_calendar::editing::reminder_words(reminder.minutes_before, all_day, clock);
-                            if reminder.by_email { format!("{words} by email") } else { words }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                match (&fields.reminders, kept) {
-                    (Some(own), _) if own.is_empty() => line.set_text("No reminders", ""),
-                    (Some(own), _) => line.set_text(&said(own), ""),
-                    (None, Some(calendar)) => {
-                        let theirs = if all_day { calendar.all_day_reminders } else { calendar.timed_reminders };
-                        if theirs.is_empty() { line.set_text("No reminders", "From the calendar") } else { line.set_text(&said(&theirs), "From the calendar") }
-                    }
-                    (None, None) => line.set_text("Reminders from the calendar", ""),
-                }
-            }
+            read.rule.replace(fields.repeat.clone());
+            read.reminders.replace(Some(fields.reminders.clone()));
+            read.calendars.replace(kept);
+            read.people.replace(Some(fields.attendees.clone()));
+            filled();
         },
     );
 }
@@ -970,7 +1341,7 @@ fn act(window: &CalendarWindow, item: &Item, name: &str) {
             Some(link) => gtk::UriLauncher::new(link).launch(Some(window.window()), gtk::gio::Cancellable::NONE, |_| {}),
             None => window.toast("This event has no meeting to join"),
         },
-        "edit-event" => super::form::show(window, item),
+        "edit-event" => super::pane::open_at(window, item, None),
         _ => {}
     }
 }
@@ -1091,8 +1462,12 @@ mod tests {
     /// `item`'s card in a window of its own, its focus where opening it puts it: the card itself, as a popover that
     /// pops up with no input on the test's display closes at once.
     fn open_card(window: &CalendarWindow, item: &Item) -> (gtk::Window, gtk::Box) {
+        open_in(window, item, Place::Popover)
+    }
+
+    fn open_in(window: &CalendarWindow, item: &Item, place: Place) -> (gtk::Window, gtk::Box) {
         let pending: Pending = Rc::default();
-        let card = Card::new(window, item, &pending);
+        let card = Card::new(window, item, &pending, place, None);
         let shown = gtk::Window::builder().child(&card.content).build();
         shown.present();
         card.focus_start();
@@ -1118,13 +1493,13 @@ mod tests {
             assert!(words.iter().any(|words| words == "Cera test: design review"), "the title: {words:?}");
             assert!(words.iter().any(|words| words == "Anna Berg and Bo Lund"), "the invitees summarised: {words:?}");
             assert!(words.iter().any(|words| words == "1 going · 1 not answered"), "and their answers counted: {words:?}");
-            let prominent: Vec<gtk::Button> = all::<gtk::Button>(&card).into_iter().filter(|button| button.has_css_class("suggested-action")).collect();
+            let prominent: Vec<gtk::Button> = all::<gtk::Button>(&card).into_iter().filter(|button| button.has_css_class("suggested-action") && button.is_mapped()).collect();
             assert_eq!(prominent.len(), 1, "one prominent button");
             assert_eq!(prominent[0].label().as_deref(), Some("Join Proton Meet"));
             let rows = all::<gtk::ListBoxRow>(&card);
             let with = |class: &str| rows.iter().filter(|row| !all::<gtk::Image>(*row).iter().all(|image| !image.has_css_class(class))).count();
             assert!(with("cera-line-pencil") >= 3, "the title, when and the place edit in place");
-            assert_eq!(with("cera-line-opens"), 2, "the invitees and the reminders open the form there");
+            assert_eq!(with("cera-line-opens"), 2, "the invitees and the reminders open the pane there");
             assert!(all::<gtk::Button>(&card).iter().any(|button| button.label().as_deref() == Some("Edit…")), "Edit… at its top");
             shown.destroy();
             window.window().close();
@@ -1140,7 +1515,7 @@ mod tests {
             let window = window("held");
             let item = meeting(false);
             let pending: Pending = Rc::default();
-            let _card = Card::new(&window, &item, &pending);
+            let _card = Card::new(&window, &item, &pending, Place::Popover, None);
             let (line, words) = pending.line.borrow().clone().expect("the held line");
             assert!(!line.is_visible(), "hidden while nothing waits");
             for what in ["the time", "the place", "the time"] {
@@ -1160,11 +1535,71 @@ mod tests {
             repeating.occurrence.attendees.clear();
             repeating.occurrence.recurring = true;
             let pending: Pending = Rc::default();
-            let _card = Card::new(&window, &repeating, &pending);
+            let _card = Card::new(&window, &repeating, &pending, Place::Popover, None);
             assert!(save(&window, &repeating, &pending, "the title", String::new(), |_| {}));
             let (line, words) = pending.line.borrow().clone().expect("the held line");
             assert_eq!(words.label(), "Not saved yet: the title");
             assert!(all::<gtk::Button>(&line).iter().any(|button| button.label().as_deref() == Some("Save…")));
+            window.window().close();
+        });
+    }
+
+    /// The card's header deletes (the maintainer, 2026-12-30: "I need delete often"): a trash button before Edit… and
+    /// the menu, grey until hovered or focused, its words the event's; an invitation's removes it from the person's
+    /// calendar. The words for each kind of event, and none for one that cannot be changed, are the core's
+    /// (`cera_calendar::pane::delete_button`).
+    #[test]
+    fn the_cards_header_deletes_in_the_events_words() {
+        crate::gtk_test::run("the_cards_header_deletes_in_the_events_words", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("delete");
+            let trash = |card: &gtk::Box| all::<gtk::Button>(card).into_iter().filter(|button| button.icon_name().as_deref() == Some("user-trash-symbolic") && button.has_css_class("cera-discard")).collect::<Vec<_>>();
+            let mut alone = meeting(false);
+            alone.occurrence.attendees.clear();
+            alone.occurrence.organizer = None;
+            let (shown, card) = open_card(&window, &alone);
+            let found = trash(&card);
+            assert_eq!(found.len(), 1, "one delete button");
+            assert_eq!(found[0].tooltip_text().as_deref(), Some("Delete (Delete)"), "a one-off goes at once, with Undo");
+            let head: Vec<gtk::Widget> = found[0].parent().map(|head| {
+                let mut children = Vec::new();
+                let mut child = head.first_child();
+                while let Some(now) = child {
+                    child = now.next_sibling();
+                    children.push(now);
+                }
+                children
+            }).unwrap_or_default();
+            assert_eq!(head.first(), Some(&found[0].clone().upcast::<gtk::Widget>()), "before Edit… and the menu");
+            assert!(head.iter().any(|widget| widget.downcast_ref::<gtk::Button>().is_some_and(|button| button.label().as_deref() == Some("Edit…"))));
+            shown.destroy();
+            let (shown, card) = open_card(&window, &meeting(false));
+            assert_eq!(trash(&card)[0].tooltip_text().as_deref(), Some("Delete… (Delete)"), "a meeting asks first");
+            shown.destroy();
+            let (shown, card) = open_card(&window, &meeting(true));
+            assert_eq!(trash(&card)[0].tooltip_text().as_deref(), Some("Remove from Calendar… (Delete)"), "an invitation is removed");
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
+    /// The pane is the card grown: the same lines with the groups the popover leaves out (the time zone, Repeat, the
+    /// people as rows, the reminders), no Edit…, the notes whole, and the delete button in its header too.
+    #[test]
+    fn the_pane_grows_the_card() {
+        crate::gtk_test::run("the_pane_grows_the_card", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("pane");
+            let (shown, card) = open_in(&window, &meeting(false), Place::Pane);
+            let words: Vec<String> = all::<gtk::Label>(&card).iter().map(|label| label.label().to_string()).collect();
+            assert!(words.iter().any(|words| words == "Time Zone"), "the zone's line: {words:?}");
+            assert!(words.iter().any(|words| words == "Does Not Repeat"), "Repeat: {words:?}");
+            assert!(words.iter().any(|words| words == "Anna Berg"), "each person a row: {words:?}");
+            assert!(words.iter().any(|words| words == "Going") && words.iter().any(|words| words == "Not answered yet"), "with their answers: {words:?}");
+            assert!(words.iter().any(|words| words == "Add People") && words.iter().any(|words| words == "Add Reminder"), "{words:?}");
+            assert!(all::<gtk::Button>(&card).iter().all(|button| button.label().as_deref() != Some("Edit…")), "no Edit… in the pane");
+            assert!(all::<gtk::Button>(&card).iter().any(|button| button.icon_name().as_deref() == Some("user-trash-symbolic")), "the delete button");
+            shown.destroy();
             window.window().close();
         });
     }

@@ -130,7 +130,8 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | Drag | Does | Refused when | Key or menu |
 |---|---|---|---|
 | A message onto the Calendar grid | An event made at once at the drop time, titled by the subject, the default length, the message's account's default calendar, with DESIGN.md's line naming the message; the popover opens on it; no one is invited | Read-only calendars only in that account | New Event from Message… (Go To) |
-| A contact onto the grid | A new event at the drop time, filled in with them as invitee, not yet made: Add Event sends the invitation after "Send Invitation to Anna?"; Escape discards | No address | New Event With… (card, popover, Go To) |
+| A contact onto the grid | The new event's card at the drop time, with them invited, not yet made: its Add ("Add and Invite Anna") sends the invitation; Escape discards | No address | New Event With… (card, popover, Go To) |
+| A contact onto the event pane's Add People | Invites them as Add People does: the change asks "Send Invitation to Anna?" before anyone is mailed, and for an event that repeats or has invitees it is held with the pane's other changes and sent as the pane leaves it (built on GNOME, 2026-12-30) | Not the organiser; an event that cannot be changed; already invited | Add People in the pane |
 | A contact onto an existing event | Adds them as invitee, after "Send Invitation to Anna?" | Not the organiser; a read-only calendar | Edit Event ⌘E, Ctrl+E, Invitees |
 | A contact or group onto New Message | A new message to them | | New Message on the card; Go To |
 | An event onto a composer | Section 3 | | Email Event… *new* |

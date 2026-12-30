@@ -1,0 +1,474 @@
+//! The pane's people and reminders (DESIGN.md, "The event's pane"), made of event lines in the card's list: each
+//! person a row, the organiser first, saying their answer ("Optional · Maybe", "Not answered yet", `cera_calendar::pane::
+//! PersonRow`) with a menu (Make Optional or Required, Remove) for the organiser, and Add People after them, completed
+//! from the account's contacts as the new event's card's is; each reminder a row in words, pressed to change its time or
+//! kind, with Remove, then Add Reminder and Use the Calendar's. Each change is kept as it is made, or held where the
+//! event has invitees or repeats (`popover::save`).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use cera_calendar::editing::{ALL_DAY_REMINDERS, TIMED_REMINDERS, reminder_words};
+use cera_calendar::pane::{self as words, PersonRow};
+use cera_calendar::recurrence::When;
+use cera_core::calendar::{CalendarDetails, Invitee, Reminder};
+use gtk::{gio, glib};
+
+use super::line::{Does, Editor, Icon, Line, Lines};
+use super::popover::{self, Pending};
+use super::views::{clock, title_of};
+use super::{CalendarWindow, Item};
+
+/// What a person's menu does.
+#[derive(Clone, Copy)]
+enum Act {
+    Optional,
+    Required,
+    Remove,
+}
+
+struct PeopleInner {
+    window: CalendarWindow,
+    item: Item,
+    pending: Pending,
+    lines: Lines,
+    organizing: bool,
+    /// The people as the event has them now, the changes made in the pane included.
+    people: RefCell<Vec<Invitee>>,
+    /// Their names, by address in lower case, from the event and those added.
+    names: RefCell<HashMap<String, String>>,
+    /// Each row, with its person's address.
+    rows: RefCell<Vec<(String, Line)>>,
+    /// Add People, after the rows; hidden for an invitation.
+    add: Line,
+}
+
+/// The people's rows in the pane.
+#[derive(Clone)]
+pub struct People(Rc<PeopleInner>);
+
+/// The account's own address, for "(you)".
+fn own_address(window: &CalendarWindow, user_id: &str) -> Option<String> {
+    window.accounts().into_iter().find(|calendars| calendars.account.user_id == user_id).and_then(|calendars| calendars.account.address)
+}
+
+fn answer_of(answer: Option<cera_core::invitations::Answer>) -> Option<words::Answer> {
+    match answer? {
+        cera_core::invitations::Answer::Yes => Some(words::Answer::Going),
+        cera_core::invitations::Answer::Maybe => Some(words::Answer::Maybe),
+        cera_core::invitations::Answer::No => Some(words::Answer::NotGoing),
+    }
+}
+
+impl People {
+    /// The rows of `item`'s people, appended to `lines`; `organizing`: the person organises it and may change them.
+    /// None for an event with no one and nothing to add.
+    pub fn new(window: &CalendarWindow, item: &Item, pending: &Pending, organizing: bool, lines: &Lines) -> Option<Self> {
+        let occurrence = &item.occurrence;
+        if occurrence.attendees.is_empty() && occurrence.organizer.is_none() && (!organizing || occurrence.cancelled) {
+            return None;
+        }
+        let names: HashMap<String, String> = occurrence
+            .attendees
+            .iter()
+            .map(|attendee| &attendee.person)
+            .chain(occurrence.organizer.as_ref())
+            .map(|person| (person.email.to_lowercase(), popover::shown_name(&item.user_id, person)))
+            .collect();
+        let people: Vec<Invitee> = occurrence.attendees.iter().map(|attendee| Invitee { answer: attendee.answer, ..Invitee::new(attendee.person.email.clone()) }).collect();
+        let add = Line::new(Icon::Named("list-add-symbolic", "Add People"), cera_calendar::new_card::ADD_PEOPLE, None, Does::Edits);
+        add.set_hint(true);
+        add.row().set_visible(organizing && !occurrence.cancelled);
+        lines.append(&add);
+        let this = People(Rc::new(PeopleInner {
+            window: window.clone(),
+            item: item.clone(),
+            pending: Rc::clone(pending),
+            lines: lines.clone(),
+            organizing,
+            people: RefCell::new(people),
+            names: RefCell::new(names),
+            rows: RefCell::default(),
+            add,
+        }));
+        this.show();
+        this.add_editor();
+        Some(this)
+    }
+
+    /// The first row, for the pane opened at its people.
+    pub fn first(&self) -> gtk::Widget {
+        let inner = &self.0;
+        inner.rows.borrow().first().map_or_else(|| inner.add.row().clone().upcast(), |(_, line)| line.row().clone().upcast())
+    }
+
+    /// The people as the store keeps them (each optional or not), once read.
+    pub fn fill(&self, people: &[Invitee]) {
+        let inner = &self.0;
+        if inner.pending.holds() {
+            return;
+        }
+        let same = inner.people.borrow().iter().map(|invitee| (&invitee.email, invitee.optional)).eq(people.iter().map(|invitee| (&invitee.email, invitee.optional)));
+        if !same {
+            inner.people.replace(people.to_vec());
+            self.show();
+        }
+    }
+
+    /// The rows made again for the people as they are now.
+    fn show(&self) {
+        let inner = &self.0;
+        for (_, line) in inner.rows.take() {
+            inner.lines.remove(&line);
+        }
+        let own = own_address(&inner.window, &inner.item.user_id).map(|address| address.to_lowercase());
+        let names = inner.names.borrow().clone();
+        let name_of = |email: &str| names.get(&email.to_lowercase()).cloned().filter(|name| !name.eq_ignore_ascii_case(email)).unwrap_or_default();
+        let mut rows: Vec<PersonRow> = Vec::new();
+        if let Some(organizer) = &inner.item.occurrence.organizer {
+            rows.push(PersonRow {
+                name: name_of(&organizer.email),
+                email: organizer.email.clone(),
+                answer: None,
+                optional: false,
+                organiser: true,
+                you: own.as_deref() == Some(organizer.email.to_lowercase().as_str()),
+            });
+        }
+        for invitee in inner.people.borrow().iter() {
+            rows.push(PersonRow {
+                name: name_of(&invitee.email),
+                email: invitee.email.clone(),
+                answer: answer_of(invitee.answer),
+                optional: invitee.optional,
+                organiser: false,
+                you: own.as_deref() == Some(invitee.email.to_lowercase().as_str()),
+            });
+        }
+        words::people_order(&mut rows);
+        let mut made = Vec::new();
+        for row in &rows {
+            let line = self.row(row);
+            inner.lines.insert_before(&line, &inner.add);
+            made.push((row.email.clone(), line));
+        }
+        inner.rows.replace(made);
+    }
+
+    /// A person's row: their name, their answer under it, and for the organiser a menu (Make Optional or Required,
+    /// Remove), which pressing the row opens too.
+    fn row(&self, person: &PersonRow) -> Line {
+        let (primary, secondary) = person.words();
+        let icon = if person.organiser { Icon::Named("avatar-default-symbolic", "Organiser") } else { Icon::Named("avatar-default-symbolic", "Invited") };
+        let changes = self.0.organizing && !person.organiser;
+        let line = Line::new(icon, &primary, Some(&secondary), if changes { Does::Acts } else { Does::Reads });
+        line.row().update_property(&[gtk::accessible::Property::Label(&format!("{primary}, {secondary}"))]);
+        if !changes {
+            return line;
+        }
+        let menu = gio::Menu::new();
+        let actions = gio::SimpleActionGroup::new();
+        let choices: [(Act, &str, &str); 2] = [
+            if person.optional { (Act::Required, "required", "Make Required") } else { (Act::Optional, "optional", "Make Optional") },
+            (Act::Remove, "remove", "Remove"),
+        ];
+        for (act, name, words) in choices {
+            menu.append(Some(words), Some(&format!("person.{name}")));
+            let action = gio::SimpleAction::new(name, None);
+            let (weak, email) = (Rc::downgrade(&self.0), person.email.clone());
+            action.connect_activate(move |_, _| {
+                let (weak, email) = (weak.clone(), email.clone());
+                // Once the menu has closed: the row it hangs off is made again.
+                glib::idle_add_local_once(move || {
+                    if let Some(inner) = weak.upgrade() {
+                        People(inner).act(&email, act);
+                    }
+                });
+            });
+            actions.add_action(&action);
+        }
+        line.row().insert_action_group("person", Some(&actions));
+        let button = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Make Optional or Required, Remove").build();
+        button.update_property(&[gtk::accessible::Property::Label(&format!("{primary}: options"))]);
+        line.add_menu(&button);
+        line.on_press(move |_| button.popup());
+        line
+    }
+
+    fn act(&self, email: &str, act: Act) {
+        let mut now = self.0.people.borrow().clone();
+        match act {
+            Act::Optional | Act::Required => {
+                for invitee in &mut now {
+                    if invitee.email.eq_ignore_ascii_case(email) {
+                        invitee.optional = matches!(act, Act::Optional);
+                    }
+                }
+            }
+            Act::Remove => now.retain(|invitee| !invitee.email.eq_ignore_ascii_case(email)),
+        }
+        self.change(now);
+        let row = self.0.rows.borrow().iter().find(|(each, _)| each.eq_ignore_ascii_case(email)).map(|(_, line)| line.row().clone());
+        match row {
+            Some(row) => {
+                row.grab_focus();
+            }
+            None => {
+                self.0.add.row().grab_focus();
+            }
+        }
+    }
+
+    /// The people changed to `now`: kept or held, the rows said again. The first people added to an event with none,
+    /// where Proton's Add Proton Meet Links Automatically is on, give it a link with the change.
+    fn change(&self, now: Vec<Invitee>) {
+        let inner = &self.0;
+        let before = inner.people.replace(now.clone());
+        if before == now {
+            return;
+        }
+        let automatic = inner.window.calendar_settings_of(&inner.item.user_id).is_some_and(|settings| settings.meet_links_automatically);
+        let has_link = inner.item.occurrence.conference || inner.item.occurrence.link.is_some();
+        if before.is_empty() && !now.is_empty() && automatic && !has_link {
+            inner.pending.adds_meet.set(true);
+        }
+        let said = format!("Changed the people of “{}”", title_of(&inner.item));
+        popover::save(&inner.window, &inner.item, &inner.pending, "the people", said, move |fields| fields.attendees = now);
+        self.show();
+    }
+
+    /// People picked in Add People or dragged from Contacts: each invited, unless the event invites them already.
+    fn add_people(&self, picked: Vec<cera_core::recipients::Address>) {
+        let inner = &self.0;
+        let mut now = inner.people.borrow().clone();
+        for address in picked {
+            if now.iter().any(|invitee| invitee.email.eq_ignore_ascii_case(&address.email)) {
+                continue;
+            }
+            if !address.name.is_empty() {
+                inner.names.borrow_mut().insert(address.email.to_lowercase(), address.name.clone());
+            }
+            now.push(Invitee::new(address.email));
+        }
+        self.change(now);
+    }
+
+    /// Add People: a field in the line's place, completed from the account's contacts; each person picked is added and
+    /// the field waits for the next. Contacts dragged from the Contacts window onto the people are added as well.
+    fn add_editor(&self) {
+        if self.0.organizing {
+            let weak = Rc::downgrade(&self.0);
+            super::with_mail::take_contacts(self.0.add.row().upcast_ref(), move |picked| {
+                if let Some(inner) = weak.upgrade() {
+                    People(inner).add_people(picked);
+                }
+            });
+        }
+        let weak = Rc::downgrade(&self.0);
+        self.0.add.edits_with(move |line| {
+            let inner = weak.upgrade().expect("the pane is open");
+            let field = crate::composer::recipients::Recipients::attendees(cera_calendar::new_card::ADD_PEOPLE, &[]);
+            field.set_account(&inner.item.user_id);
+            field.set_suggestions(super::quick::suggestions_for(&inner.item.user_id));
+            {
+                let weak = Rc::downgrade(&inner);
+                field.hand_on(move |picked| {
+                    if let Some(inner) = weak.upgrade() {
+                        People(inner).add_people(picked);
+                    }
+                });
+            }
+            line.closes_on_return(field.entry());
+            let focus: gtk::Widget = field.entry().clone().upcast();
+            let widget = field.widget().clone();
+            Editor { widget, focus, commit: Box::new(move || field.finish()) }
+        });
+        super::quick::load_contacts(&self.0.window);
+    }
+}
+
+struct RemindersInner {
+    window: CalendarWindow,
+    item: Item,
+    pending: Pending,
+    lines: Lines,
+    /// The Reminders line above the rows: "From the calendar" under it while they are the calendar's.
+    head: Line,
+    all_day: bool,
+    /// The event's own (none: the calendar's), and the calendar's.
+    own: RefCell<Option<Vec<Reminder>>>,
+    calendars: RefCell<Option<CalendarDetails>>,
+    rows: RefCell<Vec<Line>>,
+    add: Line,
+    use_calendars: Line,
+}
+
+/// The reminders' rows in the pane.
+#[derive(Clone)]
+pub struct Reminders(Rc<RemindersInner>);
+
+impl Reminders {
+    /// The rows of `item`'s reminders under `head`, appended to `lines`, filled once read (`fill`).
+    pub fn new(window: &CalendarWindow, item: &Item, pending: &Pending, lines: &Lines, head: &Line) -> Self {
+        let add = Line::new(Icon::Named("list-add-symbolic", words::ADD_REMINDER), words::ADD_REMINDER, None, Does::Acts);
+        add.set_hint(true);
+        lines.append(&add);
+        let use_calendars = Line::new(Icon::Named("edit-undo-symbolic", words::USE_CALENDARS), words::USE_CALENDARS, None, Does::Acts);
+        use_calendars.set_hint(true);
+        use_calendars.row().set_visible(false);
+        lines.append(&use_calendars);
+        let this = Reminders(Rc::new(RemindersInner {
+            window: window.clone(),
+            item: item.clone(),
+            pending: Rc::clone(pending),
+            lines: lines.clone(),
+            head: head.clone(),
+            all_day: matches!(item.occurrence.occurrence.when, When::AllDay { .. }),
+            own: RefCell::default(),
+            calendars: RefCell::default(),
+            rows: RefCell::default(),
+            add,
+            use_calendars,
+        }));
+        {
+            let weak = Rc::downgrade(&this.0);
+            this.0.add.on_press(move |_| {
+                let Some(inner) = weak.upgrade() else { return };
+                let this = Reminders(inner);
+                let mut now = this.shown();
+                // The first of the choices, as the form had it: ten minutes before, or the day before at nine.
+                now.push(Reminder { minutes_before: if this.0.all_day { ALL_DAY_REMINDERS[1] } else { 10 }, by_email: false });
+                this.change(Some(now));
+                if let Some(line) = this.0.rows.borrow().last() {
+                    line.press();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(&this.0);
+            this.0.use_calendars.on_press(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    let this = Reminders(inner);
+                    this.change(None);
+                    this.0.add.row().grab_focus();
+                }
+            });
+        }
+        this.show();
+        this
+    }
+
+    /// The event's own reminders (none: the calendar's) and the calendar's, once read.
+    pub fn fill(&self, own: Option<Vec<Reminder>>, calendars: Option<CalendarDetails>) {
+        if self.0.pending.holds() {
+            return;
+        }
+        self.0.own.replace(own);
+        self.0.calendars.replace(calendars);
+        self.show();
+    }
+
+    /// The reminders shown: the event's own, else the calendar's.
+    fn shown(&self) -> Vec<Reminder> {
+        let inner = &self.0;
+        match &*inner.own.borrow() {
+            Some(own) => own.clone(),
+            None => inner.calendars.borrow().as_ref().map(|calendar| if inner.all_day { calendar.all_day_reminders.clone() } else { calendar.timed_reminders.clone() }).unwrap_or_default(),
+        }
+    }
+
+    fn change(&self, now: Option<Vec<Reminder>>) {
+        let inner = &self.0;
+        let before = inner.own.replace(now.clone());
+        if before == now {
+            return;
+        }
+        let said = format!("Changed the reminders of “{}”", title_of(&inner.item));
+        popover::save(&inner.window, &inner.item, &inner.pending, "the reminders", said, move |fields| fields.reminders = now);
+        self.show();
+    }
+
+    fn show(&self) {
+        let inner = &self.0;
+        for line in inner.rows.take() {
+            inner.lines.remove(&line);
+        }
+        let own = inner.own.borrow().is_some();
+        let shown = self.shown();
+        inner.head.set_text(if shown.is_empty() { words::NO_REMINDERS } else { words::REMINDERS }, if own { "" } else { words::FROM_CALENDAR });
+        let mut made = Vec::new();
+        for (at, reminder) in shown.iter().enumerate() {
+            let line = self.row(at, *reminder);
+            inner.lines.insert_before(&line, &inner.add);
+            made.push(line);
+        }
+        inner.rows.replace(made);
+        inner.use_calendars.row().set_visible(own);
+    }
+
+    /// A reminder's row: in words, pressed its time and kind as two menus, with Remove at its end.
+    fn row(&self, at: usize, reminder: Reminder) -> Line {
+        let all_day = self.0.all_day;
+        let said = reminder_words(reminder.minutes_before, all_day, clock);
+        let line = Line::new(Icon::None, &said, Some(if reminder.by_email { "By email" } else { "Notification" }), Does::Edits);
+        let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat", "cera-discard"]).tooltip_text("Remove").build();
+        remove.update_property(&[gtk::accessible::Property::Label("Remove Reminder")]);
+        {
+            let weak = Rc::downgrade(&self.0);
+            remove.connect_clicked(move |_| {
+                let Some(inner) = weak.upgrade() else { return };
+                let this = Reminders(inner);
+                let mut now = this.shown();
+                if at < now.len() {
+                    now.remove(at);
+                }
+                // Once the click is done: its row goes.
+                glib::idle_add_local_once(move || {
+                    this.change(Some(now));
+                    this.0.add.row().grab_focus();
+                });
+            });
+        }
+        line.add_end(&remove);
+        let weak = Rc::downgrade(&self.0);
+        line.edits_with(move |line| {
+            let mut choices: Vec<i64> = if all_day { ALL_DAY_REMINDERS.to_vec() } else { TIMED_REMINDERS.to_vec() };
+            if !choices.contains(&reminder.minutes_before) {
+                choices.push(reminder.minutes_before);
+                choices.sort_unstable();
+            }
+            let named: Vec<String> = choices.iter().map(|minutes| reminder_words(*minutes, all_day, clock)).collect();
+            let choice = gtk::DropDown::from_strings(&named.iter().map(String::as_str).collect::<Vec<_>>());
+            choice.set_selected(choices.iter().position(|minutes| *minutes == reminder.minutes_before).unwrap_or(0) as u32);
+            choice.update_property(&[gtk::accessible::Property::Label("When")]);
+            let kind = gtk::DropDown::from_strings(&["Notification", "By email"]);
+            kind.set_selected(u32::from(reminder.by_email));
+            kind.update_property(&[gtk::accessible::Property::Label("How")]);
+            let fields = gtk::Box::builder().spacing(6).build();
+            fields.append(&choice);
+            fields.append(&kind);
+            let (weak, line, typed_choice, typed_kind) = (weak.clone(), line.clone(), choice.clone(), kind.clone());
+            Editor {
+                widget: fields.upcast(),
+                focus: choice.upcast(),
+                commit: Box::new(move || {
+                    let chosen = Reminder { minutes_before: choices.get(typed_choice.selected() as usize).copied().unwrap_or(0), by_email: typed_kind.selected() == 1 };
+                    line.set_text(&reminder_words(chosen.minutes_before, all_day, clock), if chosen.by_email { "By email" } else { "Notification" });
+                    if chosen == reminder {
+                        return;
+                    }
+                    let Some(inner) = weak.upgrade() else { return };
+                    let this = Reminders(inner);
+                    let mut now = this.shown();
+                    if let Some(kept) = now.get_mut(at) {
+                        *kept = chosen;
+                    }
+                    glib::idle_add_local_once(move || this.change(Some(now)));
+                }),
+            }
+        });
+        line
+    }
+}

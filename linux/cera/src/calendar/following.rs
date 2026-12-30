@@ -1,7 +1,8 @@
 //! The event's card following its event on the grid (DESIGN.md, "Changes show at once"). The grid is drawn again while
 //! a card is open, as the card's changes and Proton's answers come back, so a change made in the card moves its tile at
 //! once. The card therefore hangs off a small anchor in the ghost layer, over the event's tile, and the anchor goes to
-//! the tile showing the event after each drawing and scroll. A change the card holds (the time of an event that
+//! the tile showing the event after each drawing and scroll. A bottom sheet and the event's pane follow it too, with no
+//! popover to move: the tile stays outlined as the one they show. A change the card holds (the time of an event that
 //! repeats or has invitees, asked about as the card closes) shows on the grid where it puts the event, dashed, as held,
 //! until the card closes.
 
@@ -32,6 +33,8 @@ struct Following {
     ghost: RefCell<Option<gtk::Label>>,
     scroll: RefCell<Option<(gtk::Adjustment, glib::SignalHandlerId)>>,
     popover: glib::WeakRef<gtk::Popover>,
+    /// A card (a popover or a sheet) rather than the pane: the grid leaves the focus in it.
+    card: bool,
 }
 
 thread_local! {
@@ -39,8 +42,9 @@ thread_local! {
 }
 
 /// An anchor over `at`, the tile of `item` the card opens on, which the card hangs off and which follows the event from
-/// now until [`stop`]; `popover` is the card, presented again where the anchor goes.
-pub fn start(window: &CalendarWindow, item: &Item, at: &gtk::Widget, popover: &gtk::Popover) -> gtk::Widget {
+/// now until [`stop`]; `popover` is the card, presented again where the anchor goes (none for a sheet or the pane);
+/// `card`: a popover or a sheet, not the pane.
+pub fn start(window: &CalendarWindow, item: &Item, at: &gtk::Widget, popover: Option<&gtk::Popover>, card: bool) -> gtk::Widget {
     stop(window);
     let anchor = gtk::Box::builder().can_target(false).build();
     window.ghost_layer().put(&anchor, 0.0, 0.0);
@@ -57,7 +61,8 @@ pub fn start(window: &CalendarWindow, item: &Item, at: &gtk::Widget, popover: &g
         held: RefCell::default(),
         ghost: RefCell::default(),
         scroll: RefCell::default(),
-        popover: popover.downgrade(),
+        popover: popover.map_or_else(glib::WeakRef::new, ObjectExt::downgrade),
+        card,
     });
     FOLLOWING.with(|kept| kept.replace(Some(Rc::clone(&following))));
     watch_scroll(window, &following);
@@ -97,7 +102,7 @@ pub fn stop(window: &CalendarWindow) -> Option<gtk::Widget> {
 
 /// Whether a card follows its event now: the grid is drawn while it is open, but leaves the focus in it.
 pub fn card_open() -> bool {
-    FOLLOWING.with(|kept| kept.borrow().is_some())
+    FOLLOWING.with(|kept| kept.borrow().as_ref().is_some_and(|following| following.card))
 }
 
 /// After a drawing: the anchor to the tile showing the event (the occurrence nearest the one followed), the held time's

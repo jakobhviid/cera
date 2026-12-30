@@ -17,7 +17,7 @@ use cera_core::calendar::{
 };
 use gtk::glib;
 
-use super::form::ReminderRow;
+use super::when::ReminderRow;
 use super::{CalendarWindow, edit};
 use crate::tasks;
 

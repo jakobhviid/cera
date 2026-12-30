@@ -1,7 +1,7 @@
 //! The time zone picker on GNOME (DESIGN.md, "Time zones"): Go To's list (`crate::goto`) over the core's rows
 //! (`cera_core::zone_picker`), under Go To's rules. It is a list a person opens from a row that holds a zone ([`ZoneRow`])
-//! and gives the zone chosen to whatever asked (a form, a setting), so the same picker serves the event's form, the
-//! secondary time zone and the auto-reply's, and a pane that replaces the form later takes it as it is.
+//! and gives the zone chosen to whatever asked (the event's pane, a setting), so the same picker serves the event's
+//! zones, the secondary time zone and the auto-reply's.
 //!
 //! Each row is a place on the clock: its city, then the time there now, its offset and its country; typing finds any
 //! word of the city, the country, the offset ("utc+2") or the abbreviation ("cet"). Enter chooses the row and closes;

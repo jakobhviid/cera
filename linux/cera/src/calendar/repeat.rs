@@ -1,8 +1,9 @@
-//! Repeat's Custom… (DESIGN.md, "Making and changing events"), opened from the full form's Repeat: an `AdwDialog`
-//! over the form with the web calendar's custom choices (`cera_calendar::custom`): Every so many days, weeks,
-//! months or years; a week's days (the start's always one); a month's day, the start's weekday and its place, or
-//! the last such weekday; Ends Never, After so many times, or On a day. The rule in words under it as it is chosen.
-//! Done gives the rule to the form, which writes it when saved; Cancel and Escape leave Repeat as it was.
+//! Repeat's Custom… (DESIGN.md, "The event's pane"), opened from the pane's Repeat: a sub-page of the pane with the web
+//! calendar's custom choices (`cera_calendar::custom`): Every so many days, weeks, months or years; a week's days (the
+//! start's always one, drawn on in the accent and locked); a month's day, the start's weekday and its place, or the
+//! last such weekday; Ends Never, After so many times, or On a day. The rule in words under it as it is chosen. Leaving
+//! the page (its back arrow, Escape) keeps the rule chosen, as every line of the pane keeps its value as it is left;
+//! one left as it was changes nothing.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,10 +11,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cera_calendar::custom::{Custom, Ends, Frequency, LAST_DAY, MonthlyOn, last_in_month, ordinal, place_in_month, weekday_name};
 use cera_calendar::rules::COUNT_MAX;
-use gtk::glib;
 use jiff::civil::{Date, Weekday};
 
-use super::form::{date_button, show_date};
+use super::when::{date_button, show_date};
 
 /// What reads the choices again, set once it is made (a date chosen calls it).
 type Refresh = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -22,18 +22,29 @@ type Refresh = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 const WEEK: [Weekday; 7] =
     [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday, Weekday::Saturday, Weekday::Sunday];
 
-/// Opens Custom… over `parent` for an event starting on `start`, from `custom`; `done` is given the rule chosen,
-/// `cancelled` is called when the person leaves it as it was.
-pub fn show(parent: &impl IsA<gtk::Widget>, start: Date, custom: Custom, done: impl Fn(Custom) + 'static, cancelled: impl Fn() + 'static) {
-    let (dialog, interval) = build(start, custom, done, cancelled);
-    dialog.present(Some(parent));
-    glib::idle_add_local_once(move || {
+/// Custom… as a sub-page for an event starting on `start`, from `custom`; `done` is given the rule chosen as the page
+/// is left, where it differs from `custom`.
+pub fn page(start: Date, custom: Custom, done: impl Fn(Custom) + 'static) -> adw::NavigationPage {
+    let (content, interval, chosen) = build(start, custom.clone());
+    let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).css_classes(["flat"]).build();
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&content));
+    let page = adw::NavigationPage::builder().title("Custom Repeat").child(&toolbar).build();
+    page.connect_shown(move |_| {
         interval.grab_focus();
     });
+    page.connect_hidden(move |_| {
+        let now = chosen.borrow().clone();
+        if now != custom {
+            done(now);
+        }
+    });
+    page
 }
 
-/// The dialog [`show`] presents, and its first field.
-fn build(start: Date, custom: Custom, done: impl Fn(Custom) + 'static, cancelled: impl Fn() + 'static) -> (adw::Dialog, gtk::SpinButton) {
+/// The page's choices, its first field, and the rule they say as they change.
+fn build(start: Date, custom: Custom) -> (adw::PreferencesPage, gtk::SpinButton, Rc<RefCell<Custom>>) {
     let chosen = Rc::new(RefCell::new(custom.clone()));
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
@@ -201,38 +212,7 @@ fn build(start: Date, custom: Custom, done: impl Fn(Custom) + 'static, cancelled
         toggle.connect_toggled(move |_| read());
     }
 
-    let cancel = gtk::Button::with_mnemonic("_Cancel");
-    let save = gtk::Button::builder().label("Done").css_classes(["suggested-action"]).build();
-    let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
-    header.pack_start(&cancel);
-    header.pack_end(&save);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&page));
-    let dialog = adw::Dialog::builder().title("Custom Repeat").content_width(460).content_height(520).child(&toolbar).build();
-    // Done or not, the dialog says once which it was.
-    let answered = Rc::new(std::cell::Cell::new(false));
-    {
-        let dialog = dialog.clone();
-        cancel.connect_clicked(move |_| {
-            dialog.close();
-        });
-    }
-    {
-        let (dialog, answered, chosen) = (dialog.clone(), Rc::clone(&answered), Rc::clone(&chosen));
-        save.connect_clicked(move |_| {
-            answered.set(true);
-            dialog.close();
-            done(chosen.borrow().clone());
-        });
-    }
-    dialog.connect_closed(move |_| {
-        if !answered.get() {
-            cancelled();
-        }
-    });
-    dialog.set_default_widget(Some(&save));
-    (dialog, interval)
+    (page, interval, chosen)
 }
 
 fn capitalised(word: &str) -> String {
@@ -250,7 +230,7 @@ mod tests {
     fn the_start_day_is_on_and_locked_not_dimmed() {
         crate::gtk_test::run("the_start_day_is_on_and_locked_not_dimmed", || {
             let start = jiff::civil::date(2027, 2, 3); // A Wednesday.
-            let (dialog, _) = build(start, Custom::new(start), |_| {}, || {});
+            let (page, _, _) = build(start, Custom::new(start));
             fn toggles(widget: &gtk::Widget, found: &mut Vec<gtk::ToggleButton>) {
                 if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
                     found.push(toggle.clone());
@@ -262,7 +242,7 @@ mod tests {
                 }
             }
             let mut found = Vec::new();
-            toggles(dialog.child().expect("content").upcast_ref(), &mut found);
+            toggles(page.upcast_ref(), &mut found);
             let week: Vec<&gtk::ToggleButton> = found.iter().filter(|toggle| toggle.label().is_some_and(|label| label.len() == 2)).collect();
             assert_eq!(week.len(), 7, "the week's seven days");
             let wednesday = week.iter().find(|toggle| toggle.label().as_deref() == Some("We")).expect("Wednesday");
@@ -285,11 +265,11 @@ mod tests {
             let start = jiff::civil::date(2027, 2, 2);
             for ends in [Ends::Never, Ends::After(5), Ends::On(jiff::civil::date(2027, 6, 1))] {
                 let custom = Custom { ends, ..Custom::new(start) };
-                let given = Rc::new(RefCell::new(None));
+                let given: Rc<RefCell<Option<Custom>>> = Rc::new(RefCell::new(None));
                 let keep = Rc::clone(&given);
-                let (dialog, _) = build(start, custom.clone(), move |chosen| *keep.borrow_mut() = Some(chosen), || {});
-                assert_eq!(dialog.title(), "Custom Repeat");
-                assert!(given.borrow().is_none(), "nothing given before Done");
+                let page = page(start, custom.clone(), move |chosen| *keep.borrow_mut() = Some(chosen));
+                assert_eq!(page.title(), "Custom Repeat");
+                assert!(given.borrow().is_none(), "nothing given while it is open");
             }
         });
     }

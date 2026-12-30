@@ -2,7 +2,7 @@
 //! message keeps"): an event made from a message, its people invited, with a plain line in its notes naming the
 //! message, which Show Message finds the message by again; and Email Attendees…, a message to everyone an event
 //! invites. Each reads the store only: what the message says, the account's addresses, the message a line names.
-//! Making the event is the form's Save, which costs what any event made costs.
+//! Making the event is the new event's card's Add, which costs what any event made costs.
 
 use jiff::tz::TimeZone;
 use mail_common::datatypes::LocalMessageId;
@@ -26,7 +26,7 @@ const MESSAGE_ID: &str = "Message-ID: <";
 /// The words a line naming a message starts with.
 const FROM_THE_MESSAGE: &str = "From the message";
 
-/// What an event made from a message starts as, before the form shows it.
+/// What an event made from a message starts as, before the new event's card shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageEvent {
     /// The subject, without "Re:" and its kin: the event's title.

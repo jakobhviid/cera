@@ -27,8 +27,8 @@ pub fn short_day(date: Date, today: Date) -> (String, String) {
     }
 }
 
-/// An invitee's name as the card's people line says it: "Bo Lund (optional)" for one optional rather than required,
-/// as the form's token said ", optional" (decided by the orchestrator, 2026-12-30).
+/// An invitee's name as the card's people line says it: "Bo Lund (optional)" for one optional rather than
+/// required (decided by the orchestrator, 2026-12-30).
 pub fn invitee_name(name: &str, optional: bool) -> String {
     if optional { format!("{name} (optional)") } else { name.to_owned() }
 }

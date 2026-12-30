@@ -1,4 +1,4 @@
-//! Repeat's Custom… (DESIGN.md, "Making and changing events": the full form's Repeat with Custom…), as Proton's web
+//! Repeat's Custom… (DESIGN.md, "The pane's Repeat": Repeat with Custom…), as Proton's web
 //! calendar's custom frequency form models it (WebClients, GPL-3.0: `propertiesToFrequencyModel.tsx`,
 //! `modelToFrequencyProperties.ts`, `getFrequencyModelChange.ts`, `packages/calendar/recurrence/rrule.ts`): every so
 //! many days, weeks (on some weekdays), months (on the start's date, its weekday's place in the month, or its last

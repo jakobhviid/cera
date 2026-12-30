@@ -249,8 +249,8 @@ pub fn change_then(
     change_with(window, item, (what, said), new_rule, change, after, None);
 }
 
-/// [`change_then`] from the form, which said a Proton Meet link will be added (`add_meet`): made once the person
-/// has answered the change's question, then saved with it.
+/// [`change_then`] with a Proton Meet link made for it (`add_meet`: asked for, or the first people given where Proton's
+/// setting asks), said in the change's question and made once the person has answered it, then saved with it.
 pub fn change_then_with_meet(
     window: &CalendarWindow,
     item: &Item,
@@ -364,6 +364,8 @@ fn change_with(
                     when: when_words(&fields.when.clone().into(), &zone),
                 };
                 let asked = question_told(asking, &named, &told);
+                // A link made with it is said before anyone is mailed.
+                let asked = cera_core::calendar::with_meet_said(asked, add_meet && before.conference.is_none());
                 // The toast says who was told once Proton has the change (R11 of the flow's review B).
                 let mailed = {
                     let mut after = fields.clone();
@@ -568,6 +570,12 @@ fn shown(window: &CalendarWindow, user_id: &str, calendar_id: &str, fields: &Eve
     let key = format!("{user_id}/{calendar_id}/{}/{}", done.event_id, event_of(&when, &zone).start);
     window.select(Some(key.clone()));
     focus_made(window, &key);
+    // The pane open shows the event made, once the grid has it.
+    let (window, tries) = (window.clone(), Rc::new(Cell::new(0)));
+    glib::timeout_add_local(Duration::from_millis(60), move || {
+        tries.set(tries.get() + 1);
+        if super::pane::made(&window, &key) || tries.get() >= 30 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+    });
 }
 
 /// The focus on an event just made, once the grid is drawn with it, unless the person has put it somewhere of their own:
@@ -597,8 +605,7 @@ pub enum Meet {
     /// Where it invites people and the setting asks (`OpenAccount::adds_meet_link`): an event made straight from the
     /// new event's card, whose foot says so first and a toast after, with Turn Off.
     IfAsked,
-    /// The form said it would be added (a new event's form, the card's Details… included), or the sentence asked for
-    /// one ("on Meet").
+    /// The card's Meet line asked for it, or the sentence did ("on Meet").
     Add,
 }
 
@@ -1151,21 +1158,6 @@ fn timed_at(window: &CalendarWindow, at: Minutes) -> Option<Item> {
         .into_iter()
         .filter(|item| !item.laid.all_day && !item.laid.all_part_day && item.laid.start <= at && at < item.laid.end.max(item.laid.start + 1))
         .min_by_key(|item| item.laid.start)
-}
-
-/// The focus back on the event `key` in the grid once a form or an alert over it has closed: the window draws the grid
-/// again when editing stops, so the button is looked for after that, a few times, and left alone if the event is gone
-/// (deleted) or the person has moved the focus themselves.
-pub fn focus_back(window: &CalendarWindow, key: &str) {
-    let (window, key, tries) = (window.clone(), key.to_owned(), Rc::new(Cell::new(0)));
-    glib::timeout_add_local(Duration::from_millis(60), move || {
-        tries.set(tries.get() + 1);
-        if let Some(button) = window.inner_button(&key) {
-            button.grab_focus();
-            return glib::ControlFlow::Break;
-        }
-        if tries.get() >= 8 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
-    });
 }
 
 /// Gives `item`'s button the focus (it selects the event and shows it), and says what it is.

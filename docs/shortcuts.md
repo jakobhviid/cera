@@ -205,21 +205,21 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Previous, next period | Alt+Left, Alt+Right; Page Up, Page Down | ⌘←, ⌘→ | GNOME Calendar and the HIG's navigation; Calendar.app. Page Up and Down are the grid's, after a field's or list's own | verified (GNOME on the VM, 2026-12-27) |
 | Move between days and events | Arrows | Tab, ⇧Tab; arrows | Calendar.app on the Mac. On GNOME (maintainer, 2026-12-29) the arrows only, Tab going between the areas: in a time grid an arrow onto a time that comes over an event stops on the event (Down from an event goes to the time at its end, Up to half an hour before it, Left and Right to the same time a day away); in Month Down from a day goes through its events, then to the next week | Mac verified; GNOME verified (VM, 2026-12-29: Week and Month) |
 | Open the event's popover | Return | Return | DESIGN.md: each event a button, reached by the arrows | GNOME verified (VM, 2026-12-29) |
-| In the event's card: the next or previous line; press a line (edit it in place, or open what "›" names); to Edit… and the menu; close a line's field, then the card | Down, Up; Return, Space; Tab, Shift+Tab; Escape | the popover's own | DESIGN.md, "The event line": the lines are one list (GTK's list box), so the card is one Tab stop; Escape keeps what was typed, as Tab would, and the focus goes back to the event in the grid | GNOME built (2026-12-30) |
+| In the event's card and pane: the next or previous line; press a line (edit it in place, or open what "›" names); to the header's buttons (Delete, Edit…, the menu); close a line's field, then the card | Down, Up; Return, Space; Tab, Shift+Tab; Escape | the popover's own | DESIGN.md, "The event line": the lines are one list (GTK's list box), so the card is one Tab stop; Escape keeps what was typed, as Tab would, and the focus goes back to the event in the grid | GNOME built (2026-12-30) |
 | In the event's card with no field open: Delete Event…, Duplicate, Copy, Join Meeting, Edit Event | Delete, Ctrl+D, Ctrl+C, Ctrl+J, Ctrl+E | ⌫, ⌘D, ⌘C, ⌘J, ⌘E | the grid's keys for the event, from the same table, acting on the event the card shows (Copy leaves the card open; the others close it first); in a field the field keeps its own | GNOME built (2026-12-30) |
 | An event's menu (Open, Edit…, Duplicate, Copy, the answers, the mail about it, Delete last) | Menu, Shift+F10, right click | Control-click, right click | GNOME HIG's context menu keys, as the list's rows have them; on the event with the focus, which it selects. On GNOME the menu, and the card's, shows each entry's key at its end (`one_list::event_menu_key`) | GNOME built (2026-12-29; the keys shown 2026-12-30) |
-| Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's. Opens the form for the event selected | verified (GNOME on the VM, 2026-12-27) |
+| Edit Event | Ctrl+E | ⌘E | Calendar.app; GNOME the Mac's. Opens the event's pane at the event selected (DESIGN.md, "The event's pane") | verified (GNOME on the VM, 2026-12-27) |
 | Get Info (event or calendar) | Alt+Return | ⌘I | GNOME HIG "properties"; Calendar.app. On GNOME an event's popover opens on Return and a calendar's Calendar Settings… from its row's menu; no one command does both yet | Mac verified; GNOME not built |
-| Event inspector | none: the form is a dialog (Ctrl+E) | ⌥⌘I | Calendar.app | Mac verified |
-| Save the form; cancel | Ctrl+S or Ctrl+Return; Escape | saves as made; Return or Escape closes | GNOME Calendar's Save, GNOME Contacts' Ctrl+Return; Calendar.app | verified (GNOME's Ctrl+S on the VM, 2026-12-27) |
+| Show or hide the event's pane (Details) | Ctrl+Alt+I | ⌥⌘I | Calendar.app's inspector; GNOME the Mac's, as Mail's person pane. On GNOME also the header's Details toggle and Go To's Show Details or Hide Details, remembered per window apart for Day and the other views; the pane saves as each line is left, so it has no Save key | Mac verified; GNOME built (2026-12-30) |
+| Save Calendar Settings or a booking page; cancel | Ctrl+S or Ctrl+Return; Escape | ⌘S; Escape | GNOME Calendar's Save, GNOME Contacts' Ctrl+Return. The event's pane has none: it saves as each line is left | verified (GNOME's Ctrl+S on the VM, 2026-12-27) |
 | Duplicate | Ctrl+D | ⌘D | Finder's ⌘D, Calendar.app's Edit menu. On GNOME the window's, after a text field's own | GNOME built (2026-12-27; the popover menu's Duplicate checked on the VM) |
 | Copy, Paste an event (at the focused slot) | Ctrl+C, Ctrl+V | ⌘C, ⌘V | Calendar.app's; `docs/design/drag-and-drop.md`. On GNOME the window's, after a text field's own; Paste at the empty time chosen, else at the event's own time on the day shown | GNOME verified (VM, 2026-12-27) |
 | Choose an empty time in the grid; lengthen or shorten it; an event over it | arrows (Up and Down half an hour, Left and Right a day; in Month a day or a week); Shift+Up, Shift+Down; Return | arrows; ⇧↑, ⇧↓; Return | new; the keyboard's drag across empty time. A click on empty time chooses an hour there. In the new event's popover (a placeholder, made only once something is changed) the title takes Up and Down (half an hour), Shift+Up and Shift+Down (15 minutes shorter, longer), and Alt+Shift with the arrows moves it 15 minutes or a day | GNOME verified (VM, 2026-12-27) |
-| Delete Event… | Delete | ⌫ | the Delete idea. On GNOME the grid's (never from the sidebar); asks first for a repeating event or one with invitees, else Undo puts it back | GNOME verified (VM, 2026-12-27) |
+| Delete Event… | Delete | ⌫ | the Delete idea. On GNOME the grid's (never from the sidebar); asks first for a repeating event or one with invitees, else Undo puts it back; for an invitation the person did not organise it is Remove from Calendar…, which asks (as the card's header icon says) | GNOME verified (VM, 2026-12-27) |
 | Move event 15 minutes earlier, later | Alt+Shift+Up, Alt+Shift+Down | ⌃⌥↑, ⌃⌥↓ | Calendar.app; GNOME's Ctrl+Alt+arrows switch workspaces. A burst of presses goes to Proton as one change once the keys rest | Mac verified; GNOME built (2026-12-27) |
 | Move event a day earlier, later | Alt+Shift+Left, Alt+Shift+Right | ⌃⌥←, ⌃⌥→ | as above | verified (GNOME on the VM, 2026-12-27) |
 | Accept, Maybe, Decline; Show Invitation in Mail | none: Go To's "Accept “Lunch”" (with an invitation selected) and the event's "›" list, the popover, the Invitations row and the card in Mail | none | open question 10 below | GNOME built (2026-12-27; each answered on the VM) |
-| Show Message; Email Attendees… | none: the event's popover and "›" list in Go To, Email Attendees… also in the form | none | rare acts on one event | GNOME built (VM, 2026-12-28) |
+| Show Message; Email Attendees… | none: the event's popover and "›" list in Go To, Email Attendees… also in the card's menu | none | rare acts on one event | GNOME built (VM, 2026-12-28) |
 | Join Meeting | Ctrl+J | ⌘J | new; the HIG's ⌘J (scroll to selection) has no use in a grid. The event selected where it has a link, else the soonest shown whose Join is on offer now (from ten minutes before) | GNOME verified (VM, 2026-12-28) |
 | New Calendar… | Ctrl+Shift+N | ⇧⌘N | the container rule; Calendar.app's New Calendar Group key. Add Holidays… has none (the main menu's Add Calendar, Go To) | GNOME built (2026-12-28) |
 | Subscribe to Calendar… | Ctrl+Alt+S | ⌥⌘S | Calendar.app; GNOME the Mac's | Mac verified; GNOME built (2026-12-28) |
@@ -332,7 +332,7 @@ Plasma's sources, and Apple's pages; links at the end.
 | Geary's Ctrl+Shift+N (new window) against the container rule | New Folder… on Ctrl+Shift+N; new viewer window Ctrl+Alt+N, Mail's ⌥⌘N |
 | Vox Nubis's unlisted Ctrl+Shift+F (message mode) against Forward | Forward wins in Cera, the Mac's ⇧⌘F; message mode is Ctrl+Shift+K |
 | Vox Nubis's ⌘L (go to the composer) against Mail's verified ⌘L (filter) | Mail's; the reply is area 4 |
-| Vox Nubis's F9 (details) against GNOME Calendar's F9 (sidebar) | F9 is the sidebar in all three windows; the person pane is Ctrl+Alt+I |
+| Vox Nubis's F9 (details) against GNOME Calendar's F9 (sidebar) | F9 is the sidebar in all three windows; the person pane is Ctrl+Alt+I, and in Calendar the event's pane |
 | Contacts.app's ⇧⌘M (My Card) against Move to… | Proton has no "my card"; ⇧⌘M is Move to… in Mail only |
 | Mac ⇧⌘L is Star in Mail and Merge in Contacts; GNOME Ctrl+Shift+L is Merge | Different windows; Mail on GNOME leaves Ctrl+Shift+L free, so it never stars by habit |
 | Vox Nubis's ⌃Tab (next conversation) against the Mac's Show Next Tab, as Mail's viewer windows tab | Next and previous message on ⌃⌘↓, ⌃⌘↑; next unread keeps Vox Nubis's ⌥⌘↓, ⌥⌘↑ |
@@ -423,8 +423,9 @@ Plasma's sources, and Apple's pages; links at the end.
 8. **The Ctrl+Alt letters** were checked against GNOME's and Plasma's defaults, not against distributions' extras
    (Ubuntu adds Ctrl+Alt+T). Plasma's are checked on the Plasma lab VM (6.8.4, 2026-12-28: no clash); the Fedora
    GNOME VM's check stays.
-9. **GNOME Calendar's Ctrl+S** for Save in its editor is in DESIGN.md but not in its shortcuts dialog. Recommend:
-   keep Ctrl+S and Ctrl+Return in both of Cera's forms regardless.
+9. **GNOME Calendar's Ctrl+S** for Save in its editor: Cera's event form is gone (the event's pane saves each line
+   as it is left, 2026-12-30), so an event has no Save key; Calendar Settings, a booking page's dialog and Contacts' form keep Ctrl+S and
+   Ctrl+Return.
 10. **Accept, Maybe, Decline** have no keys; invitations are answered through Go To (the event's "›" list, and the
     commands with an invitation selected), the popover, the Invitations row and the card in Mail. Recommend:
     leave them so until use shows they are frequent.
