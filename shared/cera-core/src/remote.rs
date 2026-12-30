@@ -32,6 +32,7 @@ mod views;
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -164,6 +165,10 @@ pub(crate) struct Inner {
     next: AtomicU64,
     /// How many apps are connected, for the end once the last has quit.
     connected: watch::Sender<usize>,
+    /// How each connected app's windows stand, by connection, as it said (none: not said yet, counted as in use).
+    windows_said: Mutex<HashMap<u64, Option<crate::calendar::Windows>>>,
+    /// The most in use of them all: what paces the event loop, the calendars' checks and the content fill.
+    windows: watch::Sender<crate::calendar::Windows>,
     /// Held while a command reaches the store, one at a time: three apps marking the same messages at once find them
     /// read after the first, and ask Proton once.
     commands: tokio::sync::Mutex<()>,
@@ -271,6 +276,27 @@ impl Inner {
     fn left(&self, connection: u64) {
         self.routes().open.retain(|(id, _, _)| *id != connection);
         self.looks.left(connection);
+        self.windows_of(connection, None, false);
+    }
+
+    /// The connection `connection`'s windows: `said` where it has said how they stand, `there` while it is connected.
+    /// The most in use of every connection's is sent on where it changed.
+    fn windows_of(&self, connection: u64, said: Option<crate::calendar::Windows>, there: bool) {
+        use crate::calendar::Windows;
+        let mut all = self.windows_said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if there {
+            all.insert(connection, said);
+        } else {
+            all.remove(&connection);
+        }
+        let rank = |windows: Windows| match windows {
+            Windows::Closed => 0,
+            Windows::Behind => 1,
+            Windows::InUse => 2,
+        };
+        let most = all.values().map(|said| said.unwrap_or(Windows::InUse)).max_by_key(|windows| rank(*windows)).unwrap_or(Windows::Closed);
+        drop(all);
+        self.windows.send_if_modified(|now| std::mem::replace(now, most) != most);
     }
 }
 
@@ -293,6 +319,8 @@ impl Service {
             routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
             next: AtomicU64::new(1),
             connected: watch::channel(0).0,
+            windows_said: Mutex::default(),
+            windows: watch::channel(crate::calendar::Windows::Closed).0,
             commands: tokio::sync::Mutex::new(()),
             core: OnceLock::new(),
             signing: Mutex::new(None),
@@ -369,6 +397,11 @@ impl Service {
     /// How many apps are connected, as it changes.
     pub fn apps(&self) -> watch::Receiver<usize> {
         self.inner.connected.subscribe()
+    }
+
+    /// How the apps' windows stand, the most in use of them (none connected: closed), as it changes.
+    pub fn windows(&self) -> watch::Receiver<crate::calendar::Windows> {
+        self.inner.windows.subscribe()
     }
 
     /// Asks every app connected to quit (Quit Cera, an update's restart), and waits for each to close its connection,
@@ -598,7 +631,7 @@ impl Process {
             self.background = Some(Background::start(
                 Arc::clone(&core),
                 self.service.inner.accounts.subscribe(),
-                self.service.apps(),
+                self.service.windows(),
                 Arc::clone(conditions),
                 (opening.paths.data.clone(), opening.notices.clone().map(|notices| (notices, Arc::clone(&opening.clock)))),
                 *pacing,
@@ -676,6 +709,8 @@ impl Process {
             routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
             next: AtomicU64::new(1),
             connected: watch::channel(0).0,
+            windows_said: Mutex::default(),
+            windows: watch::channel(crate::calendar::Windows::Closed).0,
             commands: tokio::sync::Mutex::new(()),
             core: OnceLock::new(),
             signing: Mutex::new(None),

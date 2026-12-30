@@ -72,6 +72,18 @@ impl Core {
         }
         every
     }
+
+    /// Paces every account's event loop by how Cera's windows stand (ARCHITECTURE.md, "The event loop slows when no
+    /// window is open"): [`Core::poll_interval_for`] with one in use or not, set where it differs from the interval
+    /// now, so a loop's next poll is not put off by the same interval set again. Gives the interval.
+    pub async fn follow_windows(&self, windows: crate::calendar::Windows, accounts: &[&OpenAccount]) -> Duration {
+        let every = self.poll_interval_for(windows == crate::calendar::Windows::InUse, accounts).await;
+        if self.poll_interval() != Some(every) {
+            tracing::debug!(?windows, seconds = every.as_secs(), "the event loop's pace follows the windows");
+            self.set_poll_interval(every);
+        }
+        every
+    }
 }
 
 #[cfg(test)]

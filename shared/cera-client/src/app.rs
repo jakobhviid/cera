@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsRequest, Drawn, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window};
+use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsRequest, Drawn, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
@@ -264,6 +264,13 @@ pub struct Command {
     pub rows: Vec<String>,
     pub view: Option<u64>,
     pub to: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Windows {
+    InUse,
+    Behind,
+    Closed,
 }
 
 #[uniffi::remote(Enum)]
@@ -640,6 +647,8 @@ struct State {
     views: HashMap<u64, Watched>,
     /// When each recent connection's welcome came, for those that end at once.
     welcomes: VecDeque<Instant>,
+    /// How this app's windows stand, as it last said: said again on each connection.
+    windows: Option<Windows>,
 }
 
 struct Inner {
@@ -787,6 +796,23 @@ impl AppClient {
             Ok(Ok((_, Outcome::Refused { words }))) => Answer::Refused { words },
             Ok(Err(Lost)) | Err(_) => lost(),
         }
+    }
+
+    /// How this app's windows stand now: one on screen in the app in front, shown but behind, or none. Kept, and said
+    /// to the core now and on each connection, which paces Proton's event loop by every app's.
+    pub fn windows(&self, windows: Windows) {
+        let client = {
+            let mut state = locked(&self.inner.state);
+            if state.windows == Some(windows) {
+                return;
+            }
+            state.windows = Some(windows);
+            state.client.clone()
+        };
+        let Some(client) = client else { return };
+        self.runtime.spawn(async move {
+            let _ = client.windows(windows).await;
+        });
     }
 
     /// Carries `route` to the app `to` (Go To's way to another app; the app in front opens it and yields to it).
@@ -1164,6 +1190,13 @@ impl Inner {
             }
             state.views.keys().copied().collect()
         };
+        let said = locked(&this.state).windows;
+        if let Some(windows) = said {
+            let client = Arc::clone(&client);
+            this.runtime.spawn(async move {
+                let _ = client.windows(windows).await;
+            });
+        }
         this.host.note(format!("connected to the core, which welcomed {}", this.name));
         this.host.connection(Connection::Connected);
         for id in ids {

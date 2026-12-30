@@ -72,6 +72,7 @@ final class ClientModel {
         note("\(tree.name(of: tree.kind)) \(tree.version) (build \(tree.build)) from \(tree.root.path)")
         self.host = host
         views = [ViewKind.accounts, .pages, .menus, .preferences].map { client.open(what: $0, listener: host) }
+        WindowsShown.follow(client)
         client.start()
     }
 

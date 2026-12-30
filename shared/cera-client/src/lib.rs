@@ -253,6 +253,11 @@ impl Client {
         answered.await.map_err(|_| Lost)
     }
 
+    /// How this app's windows stand now ([`ToCore::Windows`]).
+    pub async fn windows(&self, windows: cera_wire::messages::Windows) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Windows { windows }).await
+    }
+
     pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
         self.shared.send(&ToCore::Route { to, route }).await
     }

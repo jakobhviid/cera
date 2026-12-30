@@ -148,6 +148,15 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                     mailbox.more();
                 }
             }
+            ToCore::Windows { windows } => {
+                use cera_wire::messages::Windows as Said;
+                let windows = match windows {
+                    Said::InUse => crate::calendar::Windows::InUse,
+                    Said::Behind => crate::calendar::Windows::Behind,
+                    Said::Closed => crate::calendar::Windows::Closed,
+                };
+                inner.windows_of(open.connection, Some(windows), true);
+            }
             ToCore::Select { view, rows } => {
                 let Some(mailbox) = open.mailboxes.get(&view) else { continue };
                 let state = Arc::clone(&mailbox.current.borrow());
@@ -229,6 +238,7 @@ struct Open {
 impl Open {
     fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
         inner.connected.send_modify(|connected| *connected += 1);
+        inner.windows_of(connection, None, true);
         Self { inner, connection, writer, views: HashMap::new(), mailboxes: HashMap::new(), selections: HashMap::new(), go_to: None }
     }
 }

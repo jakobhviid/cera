@@ -8489,3 +8489,67 @@ async fn a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page(
     let after = settled_count(&fake).await - before - more;
     within("more of a mailbox", &MAILBOX_MORE, more, after);
 }
+
+/// The event loop's pace by the apps' windows (ARCHITECTURE.md, "The event loop slows when no window is open"): every
+/// account's loop at 30 s while a window is in use and 60 s behind or with none, as the apps say; their windows switched
+/// back and forth ask Proton nothing, each switch only setting the loop's next poll.
+const WINDOWS_SWITCHED: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_core_processs_event_loop_follows_the_apps_windows() {
+    use cera_core::core::EVENT_INTERVAL;
+    use cera_core::pace::BACKGROUND_INTERVAL;
+    use cera_wire::hello::App;
+    use cera_wire::messages::Windows;
+    let fake = five_messages().await;
+    let opening = cera_core::remote::Opening {
+        background: Some((std::sync::Arc::new(Held(true)) as std::sync::Arc<dyn cera_core::remote::Conditions>, QUICK)),
+        ..remote::opening(&fake)
+    };
+    let process = cera_core::remote::Process::start(opening).await.expect("started");
+    let core = std::sync::Arc::clone(process.core().expect("open"));
+    fake.watch_guard(core.guard());
+    let paced = |every: Duration, what: &str| {
+        let core = std::sync::Arc::clone(&core);
+        let what = what.to_owned();
+        async move {
+            tokio::time::timeout(WAIT, async {
+                while core.poll_interval() != Some(every) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{what}: the loop at {every:?}, not {:?}", core.poll_interval()));
+        }
+    };
+    paced(BACKGROUND_INTERVAL, "no app").await;
+
+    // An app that has not said counts as in use; then as it says.
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    paced(EVENT_INTERVAL, "an app connected").await;
+    mail.windows(Windows::Behind).await.expect("said");
+    paced(BACKGROUND_INTERVAL, "its windows behind").await;
+    let (calendar, _) = remote::app(&process, App::Calendar).await;
+    calendar.windows(Windows::Closed).await.expect("said");
+    mail.windows(Windows::InUse).await.expect("said");
+    paced(EVENT_INTERVAL, "one app's window in use, the other's closed").await;
+
+    // Switched back and forth: Proton asked nothing.
+    let before = settled_count(&fake).await;
+    for _ in 0..10 {
+        mail.windows(Windows::Behind).await.expect("said");
+        paced(BACKGROUND_INTERVAL, "behind").await;
+        mail.windows(Windows::InUse).await.expect("said");
+        paced(EVENT_INTERVAL, "in use").await;
+    }
+    let switched = settled_count(&fake).await - before;
+
+    // The app in use quits: the other's are closed, and the loop slows.
+    drop(mail);
+    paced(BACKGROUND_INTERVAL, "the app in use gone").await;
+    drop(calendar);
+    paced(BACKGROUND_INTERVAL, "no app").await;
+    let again = settled_count(&fake).await - before - switched;
+    within("the apps' windows switched", &WINDOWS_SWITCHED, switched, again);
+    process.quit();
+}

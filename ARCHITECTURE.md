@@ -2286,8 +2286,12 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),
   and never sooner than Proton asks its web app to (the `EventLoopInterval` flag's foreground and background, read
-  from the flags the SDK keeps as the web app reads them; `cera_core::pace`, `Core::poll_interval_for`). Proton set
-  none for Cera's client when first looked at (2026-12-26).
+  from the flags the SDK keeps as the web app reads them; `cera_core::pace`, `Core::poll_interval_for`,
+  `Core::follow_windows`). Proton set none for Cera's client when first looked at (2026-12-26). The Mac's core
+  process follows the apps' windows (`ToCore::Windows`, the most in use of its apps': on screen, behind, or none; an
+  app that has not said counts as in use), which also pace the calendars' checks and the content fill
+  (`the_core_processs_event_loop_follows_the_apps_windows`). GNOME's app paces the calendars' checks and the content
+  fill by its windows but does not set the event loop's interval yet, so its loop stays at 30 s (ROADMAP.md).
   The SDK fixes its interval when the session is made and runs one timer per account, so Cera carries a patch that
   lets the interval change while it runs (keeping the automatic loop, which also rolls back failed actions and cleans
   up deleted items). The accounts' timers start together, so they wake together.
@@ -2942,6 +2946,10 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   marks only what the store has unread at that moment, all in one request (`read_as_opened`), or a conversation's
   messages in its place (`triage::act`, as GNOME's windows), its words `triage`'s. A command is never sent twice: `cera-client` answers one whose connection
   ended `Lost`, and the app reads its views again (rule 7).
+- **How an app's windows stand** (`ToCore::Windows`: `in-use`, one on screen; `behind`, each minimized or covered;
+  `closed`, none), said when it changes and again on each connection: the core process paces Proton's event loop,
+  the calendars' checks and the content fill by the most in use of its apps' ("The event loop slows when no window is
+  open"). Asks nothing.
 - **Routes** (`ToCore::Route`, `FromCore::Routed`): a link to an app's window, carried to every connection of that
   app or kept, sixteen at most, until its hello. `present` (bring the window forward) and `quit` (Quit Cera: the app
   quits before the core does, since an app whose core went away starts it again); and the places the menu bar item's

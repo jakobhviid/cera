@@ -54,6 +54,20 @@ pub enum ToCore {
     /// The rows selected in the mailbox `view`, by their keys, each time they change: the core answers with what the
     /// selection's commands are ([`FromCore::Selected`]), and Go To acts on it. Asks nothing.
     Select { view: ViewId, rows: Vec<String> },
+    /// How this app's windows stand, each time that changes and again on each connection: the core process paces
+    /// Proton's event loop, the calendars' checks and the content fill by the most in use of its apps' (ARCHITECTURE.md,
+    /// "The event loop slows when no window is open"). An app that has not said counts as in use.
+    Windows { windows: Windows },
+}
+
+/// How an app's windows stand: one on screen in the app in front (`in-use`), shown but behind another app or covered
+/// (`behind`), or none shown (`closed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Windows {
+    InUse,
+    Behind,
+    Closed,
 }
 
 /// From the core to an app.

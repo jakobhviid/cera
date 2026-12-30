@@ -10,8 +10,9 @@
 //! [`super::menu_bar`]'s (9B).
 //!
 //! Not run here until their packages bring them to the Mac: the system's calendars and contacts, the local CalDAV and
-//! CardDAV server, the desktop's search and the AI agents' server (8C). Whether "a window is in use" is, until the apps say
-//! which of their windows show (8B), whether an app is connected.
+//! CardDAV server, the desktop's search and the AI agents' server (8C). Whether a window is in use is what the apps say
+//! of theirs (`ToCore::Windows`), the most in use of them: it paces Proton's event loop (`Core::follow_windows`), the
+//! calendars' checks and the content fill, as GNOME's windows do.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -145,18 +146,14 @@ fn open_of(served: &[Served]) -> Vec<(String, Arc<OpenAccount>)> {
     served.iter().filter_map(|served| Some((served.account.user_id.clone(), Arc::clone(served.open.as_ref()?)))).collect()
 }
 
-fn windows(apps: usize) -> Windows {
-    if apps > 0 { Windows::InUse } else { Windows::Closed }
-}
-
 impl Background {
     /// Starts the steps for the accounts `served` gives, now and as they change, on the runtime it is called on.
-    /// `apps` is how many apps are connected; `notices`, where the platform posts notifications, with the person's
+    /// `windows` is how the apps' windows stand, the most in use of them; `notices`, where the platform posts notifications, with the person's
     /// clock for their words.
     pub fn start(
         core: Arc<Core>,
         mut served: watch::Receiver<Arc<Vec<Served>>>,
-        mut apps: watch::Receiver<usize>,
+        mut windows: watch::Receiver<Windows>,
         conditions: Arc<dyn Conditions>,
         (data, notices): (PathBuf, Option<Posting>),
         pacing: Pacing,
@@ -183,12 +180,13 @@ impl Background {
 
         // The content index's pace: held back as the platform says, and while no app is connected.
         core.content_pace().set_held_back(Arc::clone(&held_back), Arc::clone(&guard));
-        core.content_pace().set_in_use(*apps.borrow() > 0);
+        core.content_pace().set_in_use(*windows.borrow() == Windows::InUse);
 
         let first = open_of(&served.borrow_and_update());
         let accounts = |open: &[(String, Arc<OpenAccount>)]| open.iter().map(|(_, open)| Arc::clone(open)).collect::<Vec<_>>();
 
-        // Each account's calendars kept current, and followed as accounts come and go and apps connect.
+        // Each account's calendars kept current, and the event loop's pace, followed as accounts come and go and the
+        // apps' windows change.
         {
             let (shared, guard, held_back) = (shared.clone(), Arc::clone(&guard), Arc::clone(&held_back));
             let keep_held: HeldBack = Arc::new(move || !guard.stops_made().is_empty() || held_back());
@@ -200,8 +198,10 @@ impl Background {
                     let mut known: Option<Vec<String>> = None;
                     loop {
                         let open = open_of(&served.borrow_and_update());
-                        let now = windows(*apps.borrow_and_update());
+                        let now = *windows.borrow_and_update();
                         shared.core.content_pace().set_in_use(now == Windows::InUse);
+                        let opened: Vec<&OpenAccount> = open.iter().map(|(_, open)| open.as_ref()).collect();
+                        shared.core.follow_windows(now, &opened).await;
                         current.retain(|(user_id, _)| open.iter().any(|(id, _)| id == user_id));
                         for (user_id, account) in &open {
                             if !current.iter().any(|(id, _)| id == user_id) {
@@ -230,7 +230,7 @@ impl Background {
                         known = Some(open.iter().map(|(id, _)| id.clone()).collect());
                         tokio::select! {
                             changed = served.changed() => if changed.is_err() { return },
-                            changed = apps.changed() => if changed.is_err() { return },
+                            changed = windows.changed() => if changed.is_err() { return },
                         }
                     }
                 })
