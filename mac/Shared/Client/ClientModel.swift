@@ -81,8 +81,8 @@ final class ClientModel {
         case .present: present()
         case .quit: NSApp.terminate(nil)
         default:
-            // A place in a window (the menu bar item's rows, a notification's click): this app comes forward, and the
-            // window that draws the place (10A to 10F) takes it from `place`.
+            // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
+            // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.
             place = route
             present()
         }
@@ -177,6 +177,10 @@ final class ClientModel {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(notes.joined(separator: "\n"), forType: .string)
         case "reveal": NSWorkspace.shared.activateFileViewerSelecting([tree.root])
+        case "go-to": GoToModel.shared.toggle()
+        case "keyboard-shortcuts":
+            NSApp.activate()
+            openWindow?("shortcuts")
         case "quit": NSApp.terminate(nil)
         default: note("an act this build does not know: \(act)")
         }
@@ -188,11 +192,11 @@ final class ClientModel {
         openWindow?("main")
     }
 
-    /// Another app of Cera's (section 4): this app yields its activation and opens it, the core carrying the
-    /// present; this one's own window brought forward.
-    func show(_ kind: Kind) {
+    /// Another app of Cera's (section 4): this app yields its activation and opens it, the core carrying `route`
+    /// (the present, or what Go To chose there); this one's own window brought forward, or `route` done here.
+    func show(_ kind: Kind, route: Route = .present) {
         guard kind != tree.kind else {
-            present()
+            routed(route)
             return
         }
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: tree.identifier(of: kind))
@@ -201,7 +205,7 @@ final class ClientModel {
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, _ in }
         let to: AppKind = kind == .calendar ? .calendar : kind == .contacts ? .contacts : .mail
-        client?.route(to: to, route: .present)
+        client?.route(to: to, route: route)
     }
 
     // MARK: Asking and saying

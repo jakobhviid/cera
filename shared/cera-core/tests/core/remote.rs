@@ -65,6 +65,11 @@ pub(crate) async fn app(process: &Process, kind: App) -> (Client, UnboundedRecei
 pub(crate) async fn kept_inbox(subjects: &[&str]) -> (FakeProton, HashMap<String, u64>) {
     let messages: Vec<_> =
         subjects.iter().enumerate().map(|(at, subject)| inbox_message(subject, subject, 1_700_000_400 - at as u64 * 100, true)).collect();
+    kept(messages).await
+}
+
+/// A fake Proton whose account holds `messages`, signed in once and kept, as [`kept_inbox`].
+pub(crate) async fn kept(messages: Vec<mail_api::services::proton::response_data::MessageMetadata>) -> (FakeProton, HashMap<String, u64>) {
     let fake = inbox_with(messages).await;
     let (core, account) = fake.sign_in().await;
     let rows = account.inbox(10, WAIT).await.expect("the inbox");
@@ -218,7 +223,7 @@ async fn an_account_signed_out_is_named_by_the_pages_and_the_dock_at_once() {
     let rows = until(&mut menus, |_| true).await;
     let Rows::Menus(rows) = &rows else { panic!("the menus") };
     let keys: Vec<&str> = rows.iter().map(|menu| menu.key.as_str()).collect();
-    assert_eq!(keys, ["app", "file", "view", "event", "window", "dock"], "Cera Calendar's menus, then its Dock menu");
+    assert_eq!(keys, ["app", "file", "view", "event", "window", "help", "dock"], "Cera Calendar's menus, then its Dock menu");
 
     process.service().signed_out(TEST_USER_ID);
     let rows = until(&mut pages, |rows| matches!(rows, Rows::Pages(rows) if rows.len() == 2)).await;
@@ -412,4 +417,92 @@ async fn a_route_reaches_its_app_and_waits_for_one_not_running() {
     drop(service);
     assert_eq!(tokio::time::timeout(WAIT, mail_heard.recv()).await.expect("in time"), Some(Event::Ended));
     assert!(mail.open(View::Places).await.is_err(), "ended: nothing is sent again");
+}
+
+/// Go To's rows of a Listed answer, by title, and the answer's text.
+pub(crate) fn listed(answer: &cera_wire::messages::GoToAnswer) -> (Vec<&str>, &str, u32) {
+    match answer {
+        cera_wire::messages::GoToAnswer::Listed { rows, text, level } => (rows.iter().map(|row| row.title.as_str()).collect(), text.as_str(), level.depth),
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
+/// Go To in one app's window over the wire (docs/design/mac-process-model.md, 4): the core's rows, ranked and learned
+/// as GNOME's, a person's actions in place, Escape back, Enter acting on the rows of the text in the field (rule 7),
+/// the other apps reached by a route, a pick known in every app, and Forget What Go To Has Learned.
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
+    use cera_wire::messages::{GoTo, GoToAnswer, GoToThen};
+    // In All Mail too, where Go To finds the people who wrote (`OpenAccount::gather`).
+    let mut message = inbox_message("m-0", "m-0", 1_700_000_400, true);
+    {
+        use mail_common::datatypes::SystemLabelId as _;
+        message.label_ids.extend([mail_core_api::services::proton::LabelId::all_mail(), mail_core_api::services::proton::LabelId::almost_all_mail()]);
+    }
+    let (fake, _) = kept(vec![message]).await;
+    let process = process(&fake).await;
+    let (mail, _events) = app(&process, App::Mail).await;
+    let go = async |client: &Client, go: GoTo| tokio::time::timeout(WAIT, client.go_to(go)).await.expect("in time").expect("answered");
+
+    let top = go(&mail, GoTo::Open { here: "mail".into(), text: String::new() }).await;
+    let (titles, text, depth) = listed(&top);
+    assert_eq!((text, depth), ("", 0));
+    assert!(titles.contains(&"Go to Inbox"), "the places: {titles:?}");
+    assert!(!titles.contains(&"Go to Mail"), "not the window it is in");
+    // What waits for a window not built on the Mac is left out, never dimmed (rule 10).
+    assert!(!titles.contains(&"New Message") && !titles.iter().any(|title| title.starts_with("Search Mail")), "{titles:?}");
+    let GoToAnswer::Listed { rows, .. } = &top else { unreachable!() };
+    assert!(rows.iter().all(|row| !row.held), "nothing dimmed");
+
+    // Typed, ranked as GNOME ranks; the key that does the same, as the Mac's menus draw it.
+    let typed = go(&mail, GoTo::Type { text: "calendar".into() }).await;
+    let GoToAnswer::Listed { rows, .. } = &typed else { panic!("{typed:?}") };
+    assert_eq!((rows[0].title.as_str(), rows[0].key.as_deref(), rows[0].kind.as_str()), ("Go to Calendar", Some("⌥⌘2"), "Command"));
+    let done = go(&mail, GoTo::Enter { text: "calendar".into(), shown_for: "calendar".into(), at: 0 }).await;
+    assert_eq!(
+        done,
+        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::Present }) },
+        "Cera Calendar comes forward, the app in front yielding to it"
+    );
+
+    // A person (the sender of the mail on this computer) opens their actions in place; Escape goes back.
+    go(&mail, GoTo::Open { here: "mail".into(), text: String::new() }).await;
+    let person = go(&mail, GoTo::Type { text: "a@example.com".into() }).await;
+    let GoToAnswer::Listed { rows, .. } = &person else { panic!("{person:?}") };
+    assert_eq!((rows[0].title.as_str(), rows[0].opens, rows[0].initials.as_deref()), ("A", true, Some("A")), "{rows:?}");
+    let level = go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
+    let GoToAnswer::Listed { level: head, rows, text } = &level else { panic!("{level:?}") };
+    assert_eq!((head.depth, head.header.clone(), text.as_str()), (1, Some(("A".to_owned(), "a@example.com".to_owned())), ""));
+    let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(actions, ["Copy Address"], "what the Mac does for a person now");
+    let back = go(&mail, GoTo::Back).await;
+    assert_eq!(listed(&back).1, "a@example.com", "the level below, with its text");
+    assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "at the top, Escape closes");
+    go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
+    go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
+    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await;
+    assert_eq!(
+        copied,
+        GoToAnswer::Done { then: Some(GoToThen::Act { act: "copy".into(), value: "a@example.com".into(), said: Some("Address copied".into()) }) }
+    );
+
+    // Return pressed before the rows of the text came: the text's first row, never the empty field's.
+    go(&mail, GoTo::Open { here: "mail".into(), text: String::new() }).await;
+    let quick = go(&mail, GoTo::Enter { text: "go to contacts".into(), shown_for: String::new(), at: 2 }).await;
+    assert_eq!(quick, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Contacts, route: Route::Present }) });
+
+    // What one app learns the others have: the core keeps it once.
+    let (calendar, _) = app(&process, App::Calendar).await;
+    let opened = go(&calendar, GoTo::Open { here: "calendar".into(), text: String::new() }).await;
+    assert_eq!(listed(&opened).0[..2], ["A", "Go to Contacts"], "used most, in another app");
+    let place = go(&calendar, GoTo::Enter { text: "inbox".into(), shown_for: String::new(), at: 0 }).await;
+    assert_eq!(place, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::ShowPlace { key: "all:inbox".into() } }) });
+
+    // Forget What Go To Has Learned: every app's lists in the first run's order again.
+    let (_, forgot) = calendar.command(Command { name: "forget-go-to".into(), ..Command::default() }).await.expect("answered");
+    assert_eq!(forgot, Outcome::Done { changed: vec![] });
+    let fresh = go(&mail, GoTo::Open { here: "mail".into(), text: String::new() }).await;
+    assert_eq!(listed(&fresh).0[0], "Go to Inbox", "the places first, as on a first run");
+    assert_eq!(go(&mail, GoTo::Close).await, GoToAnswer::Closed);
+    assert!(matches!(go(&mail, GoTo::Type { text: "x".into() }).await, GoToAnswer::Refused { .. }), "closed: nothing to list");
 }

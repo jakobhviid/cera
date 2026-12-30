@@ -3529,6 +3529,19 @@ Ctrl+Z and the toast's Undo as any triage:
   (while its toast shows).
 - The keyboard areas (sidebar, list, message, composer) as Vox Nubis's: one key each, the focus always visible.
 
+### Go To on the Mac
+
+**A glass card over the top centre of the app's window on ⌘K,** as Spotlight's and Vox Nubis's: the field at its top,
+the rows under it in the same glass, the highlighted row on a quiet rounded fill, a person's or an event's name and
+details above its level's rows. Go To… is in Mail's Mailbox menu and first in Calendar's and Contacts' View menus;
+⌘K again, or a click outside the card, closes it. The arrows, Page Up and Page Down move the highlight, Return or a
+click does the row's one thing, Escape goes back a level and then closes, and Delete in the empty field goes back a
+level; Tab stays in the field. The rules above hold word for word, and the rows are GNOME's, from the same core: what
+the Mac cannot do yet, because its window is not built, is left out, never dimmed (rule 10), and joins with that
+window (New Message and a message's actions with Mail's, a contact's with Contacts', an event's answers and New Event
+with Calendar's). A row of another app's brings that app forward, the app in front yielding to it; what one app
+learns the other two have at once. Help ▸ Keyboard Shortcuts lists the app's menus' keys, read from the menus.
+
 ### The family's apps in Go To (maintainer, 2026-12-29)
 
 Not built. docs/design/goto-apps.md has the reasons, the channel and what was not chosen; Vox Nubis's

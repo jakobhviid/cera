@@ -86,6 +86,9 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
         }
     });
     let mut open = Open::new(Arc::clone(&inner), connection, writer.abort_handle());
+    // Go To's asks, answered in the order they come on a task of their own, so the app's other frames go on meanwhile.
+    let (go_to, going) = mpsc::unbounded_channel();
+    open.go_to = Some(tokio::spawn(super::goto::session(Arc::clone(&inner), hello.app, going, out.clone())).abort_handle());
     if let Some(page) = inner.serving.page.clone()
         && let Ok(frame) = Frame::of(&FromCore::Holding { page })
     {
@@ -142,6 +145,9 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::Drawn { ask, drawn } => {
                 inner.looks.answered(connection, ask, super::looks::Looked::Drawn(drawn, std::mem::take(&mut frame.tail)));
             }
+            ToCore::GoTo { ask, go } => {
+                let _ = go_to.send((ask, go));
+            }
         }
     }
     // Its views close with it (`Open`'s drop).
@@ -156,18 +162,20 @@ struct Open {
     connection: u64,
     writer: tokio::task::AbortHandle,
     views: HashMap<u64, tokio::task::AbortHandle>,
+    /// Its Go To.
+    go_to: Option<tokio::task::AbortHandle>,
 }
 
 impl Open {
     fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
         inner.connected.send_modify(|connected| *connected += 1);
-        Self { inner, connection, writer, views: HashMap::new() }
+        Self { inner, connection, writer, views: HashMap::new(), go_to: None }
     }
 }
 
 impl Drop for Open {
     fn drop(&mut self) {
-        for task in self.views.values() {
+        for task in self.views.values().chain(&self.go_to) {
             task.abort();
         }
         self.writer.abort();

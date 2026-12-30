@@ -7,6 +7,9 @@
 //! **The test** for every row: from what is on the screen, can the person tell exactly what Enter will do, without
 //! remembering anything done earlier in the list?
 
+pub mod learned;
+pub mod order;
+
 use quickpick::{Entry, Kind as EntryKind};
 
 use crate::commands::{Platform, definition};

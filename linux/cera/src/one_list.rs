@@ -21,11 +21,8 @@ use cera_core::one_list::people::{self, People, Shared};
 use cera_core::one_list::{self, Here, Parts, PersonFacts};
 use gtk::{gdk, gio};
 
-use crate::goto::{Before, Learned, Level};
+use crate::goto::{Learned, Level};
 
-/// What shows before anything is typed, in every window: the rows used most lately, of any kind, then in the list's
-/// order (the places first on a first run), at most this many; the thing in view's few come before them.
-pub const BEFORE: Before = Before::With(people::BEFORE_KINDS, people::BEFORE_MOST);
 
 pub use cera_core::one_list::people::Known;
 
@@ -181,8 +178,7 @@ pub fn person_level(known: Known, learned: &Rc<Learned>) -> Level {
 /// A person's actions as Go To's level, met on `met` (the message in view, from them, with its account): its picture
 /// is the card's, and Add to Contacts… fills the new contact from the signature in it.
 pub fn person_level_met(known: Known, met: Option<(Arc<OpenAccount>, cera_core::mail::MessageRow)>, learned: &Rc<Learned>) -> Level {
-    let words = people::person_words(&known);
-    let rows = one_list::person_actions(facts_of(&known));
+    let list = people::person_level(&known, facts_of(&known));
     let learned_too = Rc::clone(learned);
     // The person popover's card, for a person with an address (a card without one keeps the two lines).
     let person_card: Option<Rc<dyn Fn() -> gtk::Widget>> = known.address.clone().map(|address| {
@@ -195,27 +191,15 @@ pub fn person_level_met(known: Known, met: Option<(Arc<OpenAccount>, cera_core::
             card.widget.upcast()
         }) as Rc<dyn Fn() -> gtk::Widget>
     });
-    Level {
-        title: words.title,
-        placeholder: words.placeholder,
-        header: words.header,
-        person_card,
-        rows,
-        before: Before::All,
-        create: None,
-        reads: None,
-        search: None,
-        suggest: false,
-        learned: Rc::clone(learned),
-        act: Rc::new(move |row, _| match &met {
-            Some(met) if row.id == "act:add-contact" => {
-                let address = known.address.clone().unwrap_or_default();
-                crate::person_card::add_from_message(met, &known.name, &address, known.user_id.as_deref());
-                None
-            }
-            _ => act_on_person(&known, &row.id, &learned_too),
-        }),
-    }
+    let act: crate::goto::Act = Rc::new(move |row, _| match &met {
+        Some(met) if row.id == "act:add-contact" => {
+            let address = known.address.clone().unwrap_or_default();
+            crate::person_card::add_from_message(met, &known.name, &address, known.user_id.as_deref());
+            None
+        }
+        _ => act_on_person(&known, &row.id, &learned_too),
+    });
+    Level { person_card, ..Level::of(list, learned, act) }
 }
 
 /// What a row of a person's actions does, from any window: through the application, the window it needs coming
@@ -262,28 +246,18 @@ fn contact_entries() -> Vec<cera_core::contacts::Entry> {
 /// its addresses under it. Enter on the row lit opens that contact's form in the Contacts window with the address
 /// added as one more email, for the person to save as any edit; nothing is asked of Proton to show the list.
 pub fn existing_contact_level(name: &str, address: &str, learned: &Rc<Learned>) -> Level {
-    let rows = one_list::existing_contact_rows(&contact_entries());
-    let words = people::existing_contact_words(name, address);
+    let list = people::existing_contact_level(name, address, &contact_entries());
     let address = address.to_owned();
-    Level {
-        title: words.title,
-        placeholder: words.placeholder,
-        header: words.header,
-        person_card: None,
-        rows,
-        before: Before::All,
-        create: None,
-        reads: None,
-        search: None,
-        suggest: false,
-        learned: Rc::clone(learned),
-        act: Rc::new(move |row, _| {
+    Level::of(
+        list,
+        learned,
+        Rc::new(move |row, _| {
             if let Some(key) = one_list::existing_contact_key(&row.id) {
                 crate::contacts::add_address_to(key, &address);
             }
             None
         }),
-    }
+    )
 }
 
 /// Shows (or edits) the card `card` in the Contacts window, raised.
@@ -299,21 +273,12 @@ fn with_contacts(card: &str, edit: bool) {
 /// The events with a person (as organiser or attendee) that Go To found, each opening its actions.
 fn events_level(name: &str, address: &str, learned: &Rc<Learned>) -> Level {
     let learned_too = Rc::clone(learned);
-    let words = people::events_with_words(name, address);
-    Level {
-        title: words.title,
-        placeholder: words.placeholder,
-        header: words.header,
-        person_card: None,
-        rows: crate::calendar::goto::events_with(address),
-        before: Before::All,
-        create: None,
-        reads: None,
-        search: None,
-        suggest: false,
-        learned: Rc::clone(learned),
-        act: Rc::new(move |row, _| row.id.strip_prefix("event:").and_then(|key| crate::calendar::goto::event_level(key, &learned_too))),
-    }
+    let list = people::events_with_level(name, address, crate::calendar::goto::events_with(address));
+    Level::of(
+        list,
+        learned,
+        Rc::new(move |row, _| row.id.strip_prefix("event:").and_then(|key| crate::calendar::goto::event_level(key, &learned_too))),
+    )
 }
 
 /// What every window gathers alike: the places (the Mail window's, unless it is the Mail window, which adds its own),
@@ -339,22 +304,7 @@ pub fn gather(here: Here) -> Parts {
 
 /// The list's top level in `here`, from `parts`: the core's one list, with the search row last and what shows first.
 pub fn top_level(here: Here, parts: Parts, learned: &Rc<Learned>, act: crate::goto::Act) -> Level {
-    let search_key = one_list::key_in(here, "search-messages", Platform::Linux);
-    let words = people::top_words();
-    Level {
-        title: words.title,
-        placeholder: words.placeholder,
-        header: words.header,
-        person_card: None,
-        rows: one_list::list(here, Platform::Linux, parts),
-        before: BEFORE,
-        create: None,
-        reads: None,
-        search: Some(search_key),
-        suggest: false,
-        learned: Rc::clone(learned),
-        act,
-    }
+    Level::of(one_list::top(here, Platform::Linux, parts), learned, act)
 }
 
 /// What Enter on one of the rows every window shares does.

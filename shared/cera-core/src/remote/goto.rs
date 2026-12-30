@@ -1,0 +1,505 @@
+//! **Go To served to the Mac's apps** (docs/design/mac-process-model.md, 4; DESIGN.md, "What Go To is for, and its
+//! rules", "One list, everywhere"): each app's card sends the text typed and the window it is over, and the core
+//! answers with the rows, ranked and learned as GNOME's are (`goto::order`, `goto::learned`), so Cera Mail's, Cera
+//! Calendar's and Cera Contacts' lists are one list, and the same as GNOME's. What is learned is kept by the core
+//! once (`goto.json` in its data folder), so a pick in one app is known in the others.
+//!
+//! **The test** every list must pass: from what is on the screen, can the person tell exactly what Enter will do,
+//! without remembering anything done earlier in the list? So a row is offered only where the Mac can do it now
+//! (`mac_menus::go_to_serves`), and a person or an event only where its level holds a row.
+//!
+//! **What is searched is read from the store alone,** never from Proton: opening, typing, a level and Enter ask Proton
+//! nothing (`tests/core/guard.rs`, `GO_TO_ON_THE_MAC`). Everyone known and the events are read as Go To opens the first
+//! time, then kept for every app and read again in the background at most once a minute, so the next opening finds
+//! what a read brings (rule 7). One Go To per connection, its asks answered in the order they came.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cera_wire::frame::Frame;
+use cera_wire::hello::App;
+use cera_wire::messages::{Ask, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, Route};
+use cera_wire::views::PlaceRow;
+use tokio::sync::mpsc;
+
+use super::{Inner, Served};
+use crate::calendar::found::{self, Kept, Paced};
+use crate::calendar::shown::{FILE as SHOWN_FILE, Shown as ShownCalendars};
+use crate::commands::Platform;
+use crate::goto::learned::{GO_TO, Learned};
+use crate::goto::order::{List, Order, Shown};
+use crate::goto::{Row, RowKind, event_row, place_row};
+use crate::one_list::people::{self, Known, People, Shared};
+use crate::one_list::{self, EventFacts, Here, Parts, PersonFacts};
+
+/// What every app's Go To reads, kept for the whole core process: everyone known, read again as Go To opens, and the
+/// events found, read again at most once a minute (`calendar::found`), as GNOME reads them.
+#[derive(Default)]
+pub(super) struct Caches {
+    people: Mutex<Option<Arc<People>>>,
+    events: Mutex<Option<Arc<Kept<Event>>>>,
+    events_read: Paced,
+}
+
+/// An event as Go To shows it on the Mac.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Event {
+    title: String,
+    when: String,
+    calendar: String,
+    link: Option<String>,
+    user_id: String,
+    /// The organiser, shown only for an event the person was invited to (else it is the person), and the attendees,
+    /// as `(name, address)`.
+    organiser: Option<(String, String)>,
+    attendees: Vec<(String, String)>,
+    /// The account's own address, left out of the people.
+    own: Vec<String>,
+}
+
+impl Event {
+    fn people(&self) -> Vec<Row> {
+        let organiser = self.organiser.as_ref().map(|(name, address)| (name.as_str(), address.as_str()));
+        let attendees: Vec<(&str, &str)> = self.attendees.iter().map(|(name, address)| (name.as_str(), address.as_str())).collect();
+        one_list::event_people(organiser, &attendees, &self.own)
+    }
+
+    fn is_on(&self, address: &str) -> bool {
+        let address = address.trim();
+        self.organiser.iter().chain(&self.attendees).any(|(_, email)| email.eq_ignore_ascii_case(address))
+    }
+
+    /// What its actions are decided over. Only Join Meeting is done on the Mac now (`mac_menus::go_to_serves`), so
+    /// the rest of the facts wait for the Calendar's window.
+    fn facts(&self) -> EventFacts {
+        EventFacts { link: self.link.is_some(), ..EventFacts::default() }
+    }
+
+    fn level(&self) -> List {
+        let mut level = one_list::event_level(&self.title, &self.when, &self.calendar, self.facts(), self.people());
+        level.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id));
+        level
+    }
+}
+
+/// What a level is about, for what Enter on its rows does.
+#[derive(Clone, Debug)]
+enum About {
+    Top,
+    Person(Known),
+    Event(String),
+    EventsWith,
+}
+
+struct Level {
+    list: List,
+    order: Order,
+    about: About,
+    /// What was typed in it when the next level opened over it.
+    typed: String,
+}
+
+impl Level {
+    fn new(list: List, about: About) -> Self {
+        Level { order: Order::new(&list.rows), list, about, typed: String::new() }
+    }
+}
+
+/// One connection's Go To: its levels, the top one last.
+struct Session {
+    inner: Arc<Inner>,
+    here: Here,
+    levels: Vec<Level>,
+    learned: Arc<Learned>,
+}
+
+/// Serves the Go To asks of one connection of `app`, in the order they come, until the connection closes.
+pub(super) async fn session(inner: Arc<Inner>, app: App, mut asked: mpsc::UnboundedReceiver<(Ask, GoTo)>, out: mpsc::Sender<Frame>) {
+    let learned = Learned::of(inner.serving.data.as_deref(), GO_TO);
+    let mut session = Session { inner, here: here_of(app, None), levels: Vec::new(), learned };
+    while let Some((ask, go)) = asked.recv().await {
+        let answer = session.answer(go).await;
+        let Ok(frame) = Frame::of(&FromCore::GoTo { ask, answer }) else { continue };
+        if out.send(frame).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// The window Go To is over: the one `here` names, else the app's own.
+fn here_of(app: App, here: Option<&str>) -> Here {
+    match (here, app) {
+        (Some("calendar"), _) | (None, App::Calendar) => Here::Calendar,
+        (Some("contacts"), _) | (None, App::Contacts) => Here::Contacts,
+        _ => Here::Mail,
+    }
+}
+
+impl Session {
+    async fn answer(&mut self, go: GoTo) -> GoToAnswer {
+        match go {
+            GoTo::Open { here, text } => {
+                self.here = here_of(App::Mail, Some(&here));
+                let top = self.top().await;
+                self.levels = vec![Level::new(top, About::Top)];
+                self.listed(&text)
+            }
+            GoTo::Type { text } => self.listed(&text),
+            GoTo::Enter { text, shown_for, at } => self.enter(&text, &shown_for, at).await,
+            GoTo::Back => {
+                self.levels.pop();
+                match self.levels.last() {
+                    Some(level) => {
+                        let typed = level.typed.clone();
+                        self.listed(&typed)
+                    }
+                    None => GoToAnswer::Closed,
+                }
+            }
+            GoTo::Close => {
+                self.levels.clear();
+                GoToAnswer::Closed
+            }
+        }
+    }
+
+    fn shown(&self, text: &str) -> Vec<Shown> {
+        let Some(level) = self.levels.last() else { return Vec::new() };
+        level.order.rows(level.list.of(&self.learned), text)
+    }
+
+    fn listed(&self, text: &str) -> GoToAnswer {
+        let Some(level) = self.levels.last() else { return GoToAnswer::Refused { words: "Go To is not open.".to_owned() } };
+        let depth = u32::try_from(self.levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        let head = GoToLevel { title: level.list.title.clone(), placeholder: level.list.placeholder.clone(), header: level.list.header.clone(), depth };
+        GoToAnswer::Listed { level: head, text: text.to_owned(), rows: self.shown(text).iter().map(wire_row).collect() }
+    }
+
+    async fn enter(&mut self, text: &str, shown_for: &str, at: u32) -> GoToAnswer {
+        // Rule 7: the rows of the text in the field, never of the text before it.
+        let rows = self.shown(text);
+        let at = if text == shown_for { usize::try_from(at).unwrap_or(usize::MAX) } else { 0 };
+        let Some(shown) = rows.get(at) else { return self.listed(text) };
+        let row = shown.row.clone();
+        if row.is_held() {
+            return self.listed(text);
+        }
+        if let Err(error) = self.learned.learn(&row.id, text) {
+            tracing::warn!(%error, "Go To could not keep what it learned");
+        }
+        let Some(level) = self.levels.last_mut() else { return GoToAnswer::Closed };
+        level.typed = text.to_owned();
+        let about = level.about.clone();
+        match self.picked(&about, &row) {
+            Picked::Level(level) => {
+                let (list, about) = *level;
+                self.levels.push(Level::new(list, about));
+                self.listed("")
+            }
+            Picked::Done(then) => {
+                self.levels.clear();
+                GoToAnswer::Done { then }
+            }
+            Picked::Gone => GoToAnswer::Refused { words: "That is no longer here.".to_owned() },
+        }
+    }
+
+    /// What Enter on `row` of a level about `about` does.
+    fn picked(&self, about: &About, row: &Row) -> Picked {
+        let show = |app: App, route: Route| Picked::Done(Some(GoToThen::Show { app, route }));
+        match about {
+            About::Person(known) => {
+                let address = known.address.clone().unwrap_or_default();
+                return match row.id.as_str() {
+                    "act:copy-address" => {
+                        Picked::Done(Some(GoToThen::Act { act: "copy".to_owned(), value: address, said: Some("Address copied".to_owned()) }))
+                    }
+                    "act:events-with" => Picked::Level(Box::new((people::events_with_level(&known.name, &address, self.events_with(&address)), About::EventsWith))),
+                    _ => Picked::Gone,
+                };
+            }
+            About::Event(key) => {
+                if row.id == "act:join" {
+                    let link = self.event(key).and_then(|event| event.link);
+                    return link.map_or(Picked::Gone, |link| Picked::Done(Some(GoToThen::Act { act: "open-link".to_owned(), value: link, said: None })));
+                }
+                if let Some(address) = one_list::person_address(&row.id) {
+                    let user_id = self.event(key).map(|event| event.user_id);
+                    let known = self.people().person(&row.title, address, user_id.as_deref());
+                    return self.person(known);
+                }
+                return Picked::Gone;
+            }
+            About::Top | About::EventsWith => {}
+        }
+        if let Some(key) = row.id.strip_prefix("place:") {
+            return show(App::Mail, Route::ShowPlace { key: key.to_owned() });
+        }
+        match people::shared(self.here, &row.id) {
+            Shared::Person => self.people().known_of(row).map_or(Picked::Gone, |known| self.person(known)),
+            Shared::Event(key) => match self.event(key) {
+                Some(event) => Picked::Level(Box::new((event.level(), About::Event(key.to_owned())))),
+                None => Picked::Gone,
+            },
+            Shared::App("mail") => show(App::Mail, Route::Present),
+            Shared::App("calendar") => show(App::Calendar, Route::Present),
+            Shared::App("contacts") => show(App::Contacts, Route::Present),
+            Shared::App("preferences") => Picked::Done(Some(GoToThen::Act { act: "settings".to_owned(), value: String::new(), said: None })),
+            Shared::Setting => Picked::Done(Some(GoToThen::Act { act: "settings".to_owned(), value: row.id.clone(), said: None })),
+            Shared::App(_) | Shared::Search | Shared::Place(_) | Shared::Calendar | Shared::Not => Picked::Gone,
+        }
+    }
+
+    fn person(&self, known: Known) -> Picked {
+        let list = person_level(&self.people(), &known, |address| self.events_with(address).len());
+        Picked::Level(Box::new((list, About::Person(known))))
+    }
+
+    fn people(&self) -> Arc<People> {
+        self.inner.go_to.people.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+    }
+
+    fn events(&self) -> Arc<Kept<Event>> {
+        self.inner.go_to.events.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+    }
+
+    fn event(&self, key: &str) -> Option<Event> {
+        self.events().get(key).cloned()
+    }
+
+    /// The events found with `address` on them, soonest first, each opening its actions; those whose level would be
+    /// empty left out.
+    fn events_with(&self, address: &str) -> Vec<Row> {
+        self.events()
+            .soonest_first()
+            .into_iter()
+            .filter(|(_, event)| event.is_on(address) && !event.level().rows.is_empty())
+            .map(|(key, event)| event_row(&key, &event.title, &event.when, &event.calendar))
+            .collect()
+    }
+
+    /// Go To's top level over the window `here`: the places, everyone known, the events found, the app's commands and
+    /// the settings, each where the Mac does it now.
+    async fn top(&self) -> List {
+        let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
+        let open: Vec<&Served> = served.iter().filter(|served| served.open.is_some()).collect();
+        self.read(&open).await;
+        let places = place_rows(&super::views::places_now(&served).await, open.len() > 1);
+        let people = self.people();
+        let events = self.events();
+        let accounts: Vec<(String, String)> = open.iter().map(|served| (served.account.user_id.clone(), served.label.clone())).collect();
+        let parts = Parts {
+            places,
+            people: people
+                .all()
+                .iter()
+                .filter(|known| known.address.is_some())
+                .map(|known| one_list::person_row(&known.name, known.address.as_deref(), known.card.as_deref(), known.whose.as_deref()))
+                .collect(),
+            events: events
+                .soonest_first()
+                .into_iter()
+                .filter(|(_, event)| !event.level().rows.is_empty())
+                .map(|(key, event)| event_row(&key, &event.title, &event.when, &event.calendar))
+                .collect(),
+            settings: crate::settings_rows::goto_rows_for(Platform::Mac, &accounts),
+            ..Parts::default()
+        };
+        let mut top = one_list::top(self.here, Platform::Mac, parts);
+        top.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id));
+        if !crate::mac_menus::go_to_serves("search:") {
+            top.search = None;
+        }
+        top
+    }
+
+    /// Reads everyone known and the events from the stores of the `open` accounts: at once the first time, then in
+    /// the background for the next opening (rule 7), the events at most once a minute. With no account open yet
+    /// nothing is kept, so the first opening after one opens reads at once. No request.
+    async fn read(&self, open: &[&Served]) {
+        if open.is_empty() {
+            return;
+        }
+        let several = open.len() > 1;
+        let labelled: Vec<people::Labelled> = open
+            .iter()
+            .filter_map(|served| Some((served.account.user_id.clone(), several.then(|| served.label.clone()), Arc::clone(served.open.as_ref()?))))
+            .collect();
+        let events_of: Vec<(Served, bool)> = open.iter().map(|served| ((*served).clone(), several)).collect();
+        let data = self.inner.serving.data.clone();
+        let clock = self.inner.serving.clock.clone();
+        let caches = &self.inner.go_to;
+        let first_people = caches.people.lock().unwrap_or_else(PoisonError::into_inner).is_none();
+        {
+            let inner = Arc::clone(&self.inner);
+            let reading = async move {
+                let people = Arc::new(People::new(people::gather(labelled).await));
+                *inner.go_to.people.lock().unwrap_or_else(PoisonError::into_inner) = Some(people);
+            };
+            if first_people { reading.await } else { drop(tokio::spawn(reading)) }
+        }
+        let first_events = caches.events.lock().unwrap_or_else(PoisonError::into_inner).is_none();
+        if caches.events_read.due() || first_events {
+            let inner = Arc::clone(&self.inner);
+            let reading = async move {
+                let events = Arc::new(read_events(events_of, data, clock).await);
+                *inner.go_to.events.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
+            };
+            if first_events { reading.await } else { drop(tokio::spawn(reading)) }
+        }
+    }
+}
+
+enum Picked {
+    Level(Box<(List, About)>),
+    Done(Option<GoToThen>),
+    /// What the row was for is gone (an event no longer found): nothing done.
+    Gone,
+}
+
+/// A person's actions on the Mac: those it does now.
+fn person_level(people: &People, known: &Known, events: impl FnOnce(&str) -> usize) -> List {
+    let facts: PersonFacts = people.facts_of(known, events);
+    let mut level = people::person_level(known, facts);
+    level.rows.retain(|row| crate::mac_menus::go_to_serves(&row.id));
+    level
+}
+
+/// The events around today in the shown calendars of each account, from the store alone (`found::read`, held), one
+/// occurrence each (the next, else the last).
+async fn read_events(accounts: Vec<(Served, bool)>, data: Option<std::path::PathBuf>, clock: super::Clock) -> Kept<Event> {
+    let zone = jiff::tz::TimeZone::system();
+    let today = jiff::Zoned::now().with_time_zone(zone.clone()).date();
+    let mut kept = Kept::default();
+    let Some((from, to)) = found::span(today, &zone) else { return kept };
+    let shown = data.map(|data| ShownCalendars::load(&data.join(SHOWN_FILE))).unwrap_or_default();
+    let now = cera_calendar::view::minutes_of(jiff::Zoned::now().with_time_zone(zone.clone()).datetime());
+    let at = |time: jiff::civil::Time| {
+        today.to_datetime(time).to_zoned(zone.clone()).map(|zoned| clock(&zoned)).unwrap_or_else(|_| time.strftime("%H:%M").to_string())
+    };
+    for (served, several) in accounts {
+        let Some(open) = served.open.as_ref() else { continue };
+        let user_id = &served.account.user_id;
+        let whose = several.then_some(served.label.as_str());
+        for (calendar, occurrence) in found::read(open, user_id, &shown, &from, &to, true).await {
+            let when = &occurrence.occurrence.when;
+            let laid = cera_calendar::view::event_of(when, &zone);
+            let person = |person: &crate::invitations::Person| (person.name.clone().unwrap_or_default(), person.email.clone());
+            let event = Event {
+                title: found::title_words(&occurrence.summary),
+                when: found::when_words(when, &zone, &at),
+                calendar: found::calendar_words(&calendar.name, whose),
+                link: occurrence.link.clone(),
+                user_id: user_id.clone(),
+                organiser: occurrence.organizer.as_ref().filter(|_| occurrence.invited.is_some()).map(person),
+                attendees: occurrence.attendees.iter().map(|attendee| person(&attendee.person)).collect(),
+                own: served.account.address.clone().into_iter().collect(),
+            };
+            kept.keep(found::event_key(user_id, &occurrence), (laid.start, laid.end), event, now);
+        }
+    }
+    kept
+}
+
+/// Go To's place rows from the sidebar's (`View::Places`): every row that lists something, as GNOME's sidebar gives
+/// them (a place merged across accounts says "All Accounts" with two or more, an account's row under it its label, a
+/// folder or label its account's label with two or more).
+fn place_rows(rows: &[PlaceRow], several: bool) -> Vec<Row> {
+    use crate::places::Kind as PlaceKind;
+    rows.iter()
+        .filter(|row| row.kind != "account")
+        .map(|row| {
+            let kind = match row.kind.as_str() {
+                "folder" => Some(PlaceKind::Folder),
+                "label" => Some(PlaceKind::Label),
+                _ => None,
+            };
+            let parent = row.parent.as_deref().and_then(|parent| rows.iter().find(|other| other.key == parent));
+            match parent {
+                // An account's row under a merged place: the place's name, the account's under it.
+                Some(parent) if parent.key.starts_with("all:") => place_row(&row.key, &parent.name, kind, Some(&row.name)),
+                _ if row.key.starts_with("all:") => place_row(&row.key, &row.name, kind, several.then_some("All Accounts")),
+                _ => {
+                    let whose = several.then(|| row.account.as_deref().and_then(|account| rows.iter().find(|other| other.key == format!("account:{account}"))).map(|section| section.name.clone())).flatten();
+                    place_row(&row.key, &row.name, kind, whose.as_deref())
+                }
+            }
+        })
+        .collect()
+}
+
+/// A row as the card draws it.
+fn wire_row(shown: &Shown) -> GoToRow {
+    let row = &shown.row;
+    let initials = (row.kind == RowKind::Person).then(|| crate::initials::initials(&row.title)).filter(|initials| !initials.is_empty());
+    GoToRow {
+        id: row.id.clone(),
+        title: row.title.clone(),
+        detail: row.detail.clone(),
+        kind: shown.kind.to_owned(),
+        key: row.key.clone(),
+        opens: row.opens,
+        note: row.note.as_ref().map(|note| note.words.clone()),
+        held: row.is_held(),
+        initials,
+        spoken: row.spoken(row.key.as_deref()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(key: &str, parent: Option<&str>, kind: &str, name: &str, account: Option<&str>) -> PlaceRow {
+        PlaceRow {
+            key: key.into(),
+            parent: parent.map(str::to_owned),
+            kind: kind.into(),
+            name: name.into(),
+            count: 0,
+            account: account.map(str::to_owned),
+            id: None,
+            colour: None,
+        }
+    }
+
+    #[test]
+    fn places_read_as_the_sidebar_names_them() {
+        let rows = [
+            place("all:inbox", None, "inbox", "Inbox", None),
+            place("all:inbox:u1", Some("all:inbox"), "inbox", "Jane", Some("u1")),
+            place("account:u1", None, "account", "Jane", Some("u1")),
+            place("place:u1:7", Some("account:u1"), "folder", "Receipts", Some("u1")),
+        ];
+        let shown: Vec<(String, Option<String>, RowKind)> =
+            place_rows(&rows, true).into_iter().map(|row| (row.title, row.detail, row.kind)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("Go to Inbox".to_owned(), Some("All Accounts".to_owned()), RowKind::Mailbox),
+                ("Go to Inbox".to_owned(), Some("Jane".to_owned()), RowKind::Mailbox),
+                ("Go to Receipts".to_owned(), Some("Jane".to_owned()), RowKind::Folder),
+            ]
+        );
+        assert_eq!(place_rows(&rows[..1], false)[0].detail, None, "one account: no second line");
+        assert_eq!(place_rows(&rows, true)[0].id, "place:all:inbox");
+    }
+
+    #[test]
+    fn an_event_with_nothing_the_mac_does_yet_has_an_empty_level() {
+        let event = Event {
+            title: "Lunch".into(),
+            when: "Fri 8 Jan, 12:30 to 13:30".into(),
+            calendar: "Work".into(),
+            link: None,
+            user_id: "u1".into(),
+            organiser: None,
+            attendees: Vec::new(),
+            own: Vec::new(),
+        };
+        assert!(event.level().rows.is_empty(), "left out of Go To");
+        let meeting = Event { link: Some("https://meet.example.org/a".into()), attendees: vec![("Anna".into(), "anna@example.org".into())], ..event };
+        let titles: Vec<String> = meeting.level().rows.into_iter().map(|row| row.title).collect();
+        assert_eq!(titles, ["Join Meeting", "Anna"]);
+        assert_eq!(meeting.level().header, Some(("Lunch".to_owned(), "Fri 8 Jan, 12:30 to 13:30 · Work".to_owned())));
+    }
+}

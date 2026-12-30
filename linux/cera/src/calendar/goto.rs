@@ -7,34 +7,27 @@
 //!
 //! What is searched is gathered before the list opens (rule 7): the events the Calendar window last read, and the
 //! weeks around today in every shown calendar, read in the background when Go To opens (from the store; Proton asked
-//! only for weeks not kept), so the next opening finds them, as people are.
+//! only for weeks not kept), so the next opening finds them, as people are. The span, the pace, the read and which
+//! occurrence shows are the core's (`cera_core::calendar::found`); here they are kept with what GNOME's window acts on.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use cera_calendar::view::event_of;
+use cera_core::calendar::found::{self, Kept};
 use cera_core::calendar::shown::{FILE as SHOWN_FILE, Shown};
 use cera_core::goto::{Row, event_row};
 use cera_core::one_list::{self, EventFacts, Here, event_actions, event_people};
 use cera_core::invitations::Answer;
 use gtk::gio;
-use jiff::ToSpan as _;
 use jiff::civil::Date;
 
-use super::views::{first_day, short_day, title_of, when_text};
+use super::views::{first_day, title_of};
 use super::{Item, today, zone};
-use crate::goto::{Before, Learned, Level};
+use crate::goto::{Learned, Level};
 use crate::model::{Model, label};
 use crate::tasks;
-
-/// How far back and ahead Go To's events are read.
-const BACK_DAYS: i64 = 28;
-const AHEAD_DAYS: i64 = 84;
-/// The background read is done again at most this often.
-const AGAIN: Duration = Duration::from_secs(60);
 
 /// An event as Go To shows it.
 #[derive(Clone)]
@@ -64,8 +57,8 @@ struct Found {
 }
 
 thread_local! {
-    static FOUND: RefCell<HashMap<String, Found>> = RefCell::new(HashMap::new());
-    static READ_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    static FOUND: RefCell<Kept<Found>> = RefCell::new(Kept::default());
+    static READ_AT: found::Paced = found::Paced::default();
 }
 
 /// Now in the layout's minutes.
@@ -78,16 +71,8 @@ fn found_of(item: &Item) -> Found {
     let when = &item.occurrence.occurrence.when;
     let day = first_day(when, &zone);
     // A day and its time, or the days an event over several takes.
-    let said = when_text(when, &zone);
-    let time = match when {
-        cera_calendar::recurrence::When::AllDay { first, last } if first == last => format!("{}, all day", short_day(day)),
-        _ if said.contains(&short_day(day)) => said,
-        _ => format!("{}, {said}", short_day(day)),
-    };
-    let calendar = match &item.whose {
-        Some(whose) => format!("{} · {whose}", item.calendar.name),
-        None => item.calendar.name.clone(),
-    };
+    let time = found::when_words(when, &zone, &super::views::clock);
+    let calendar = found::calendar_words(&item.calendar.name, item.whose.as_deref());
     Found {
         occurrence: item.key(),
         title: title_of(item),
@@ -109,16 +94,11 @@ fn found_of(item: &Item) -> Found {
     }
 }
 
-fn keep(found: &mut HashMap<String, Found>, items: &[Item]) {
+fn keep(found: &mut Kept<Found>, items: &[Item]) {
     let now = now_minutes();
     for item in items {
         let new = found_of(item);
-        match found.get(&item.event_key()) {
-            Some(kept) if !cera_calendar::view::shows_instead((kept.start, kept.end), (new.start, new.end), now) => {}
-            _ => {
-                found.insert(item.event_key(), new);
-            }
-        }
+        found.keep(item.event_key(), (new.start, new.end), new, now);
     }
 }
 
@@ -140,66 +120,27 @@ pub fn refresh_held(model: &Rc<Model>) {
 }
 
 fn read(model: &Rc<Model>, held: bool) {
-    if READ_AT.with(Cell::get).is_some_and(|at| at.elapsed() < AGAIN) {
+    if !READ_AT.with(found::Paced::due) {
         return;
     }
-    READ_AT.with(|at| at.set(Some(Instant::now())));
     let accounts = model.open_accounts();
     let several = accounts.len() > 1;
     let shown = cera_linux::paths::paths().map(|paths| Shown::load(&paths.data.join(SHOWN_FILE))).unwrap_or_default();
     let zone = zone();
-    let today = today(&zone);
-    let (Ok(from), Ok(to)) = (
-        today.checked_sub(BACK_DAYS.days()).unwrap_or(today).to_zoned(zone.clone()),
-        today.checked_add(AHEAD_DAYS.days()).unwrap_or(today).to_zoned(zone.clone()),
-    ) else {
-        return;
-    };
+    let Some((from, to)) = found::span(today(&zone), &zone) else { return };
     tasks::run(
         async move {
             let mut items = Vec::new();
             for (account, open) in accounts {
-                let found = if held {
-                    open.held_events(&from, &to).await.map(|(calendars, found)| {
-                        let visible: Vec<_> = calendars.into_iter().filter(|calendar| shown.is_shown(&account.user_id, calendar)).collect();
-                        let found = found.into_iter().filter(|occurrence| visible.iter().any(|calendar| calendar.id == occurrence.calendar_id)).collect::<Vec<_>>();
-                        (visible, found)
-                    })
-                } else {
-                    match open.calendars().await {
-                        Ok(calendars) => {
-                            let visible: Vec<_> = calendars.into_iter().filter(|calendar| shown.is_shown(&account.user_id, calendar)).collect();
-                            if visible.is_empty() {
-                                continue;
-                            }
-                            open.period(&visible, &from, &to).await.map(|found| (visible, found))
-                        }
-                        Err(problem) => Err(problem),
-                    }
-                };
-                let Ok((visible, found)) = found else { continue };
-                for occurrence in found {
-                    let Some(calendar) = visible.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
-                    let declined = occurrence
-                        .invited
-                        .is_some_and(|invited| invited.answer == Some(cera_core::invitations::Answer::No));
-                    if declined {
-                        continue;
-                    }
+                for (calendar, occurrence) in found::read(&open, &account.user_id, &shown, &from, &to, held).await {
                     let laid = event_of(&occurrence.occurrence.when, &zone);
-                    items.push(Item {
-                        user_id: account.user_id.clone(),
-                        calendar,
-                        whose: several.then(|| label(&account)),
-                        occurrence,
-                        laid,
-                    });
+                    items.push(Item { user_id: account.user_id.clone(), calendar, whose: several.then(|| label(&account)), occurrence, laid });
                 }
             }
             items
         },
         |items: Vec<Item>| {
-            let mut found = HashMap::new();
+            let mut found = Kept::default();
             keep(&mut found, &items);
             FOUND.with(|kept| kept.replace(found));
         },
@@ -208,8 +149,7 @@ fn read(model: &Rc<Model>, held: bool) {
 
 /// Go To's event rows, soonest first.
 pub fn event_rows() -> Vec<Row> {
-    let mut found: Vec<(String, Found)> = FOUND.with(|found| found.borrow().iter().map(|(key, found)| (key.clone(), found.clone())).collect());
-    found.sort_by_key(|(_, found)| found.start);
+    let found: Vec<(String, Found)> = FOUND.with(|found| found.borrow().soonest_first());
     found.iter().map(|(key, found)| event_row(key, &found.title, &found.when, &found.calendar)).collect()
 }
 
@@ -260,9 +200,8 @@ fn is_on(found: &Found, address: &str) -> bool {
 
 /// The events found with `address` on them, soonest first, each opening its actions (a person's Events).
 pub fn events_with(address: &str) -> Vec<Row> {
-    let mut found: Vec<(String, Found)> =
-        FOUND.with(|found| found.borrow().iter().filter(|(_, found)| is_on(found, address)).map(|(key, found)| (key.clone(), found.clone())).collect());
-    found.sort_by_key(|(_, found)| found.start);
+    let found: Vec<(String, Found)> =
+        FOUND.with(|found| found.borrow().soonest_first().into_iter().filter(|(_, found)| is_on(found, address)).collect());
     found.iter().map(|(key, found)| event_row(key, &found.title, &found.when, &found.calendar)).collect()
 }
 
@@ -288,24 +227,9 @@ pub fn act_on_item(item: &Item, id: &str, learned: &Rc<Learned>) -> Option<Level
 /// An event's actions (rule 3), the event at the top: the core's one list, then the people on it, from every window.
 pub fn event_level(key: &str, learned: &Rc<Learned>) -> Option<Level> {
     let found = FOUND.with(|found| found.borrow().get(key).cloned())?;
-    let header = (found.title.clone(), format!("{} · {}", found.when, found.calendar));
-    let mut rows = event_actions(facts_of(&found));
-    rows.extend(people_of(&found));
+    let list = one_list::event_level(&found.title, &found.when, &found.calendar, facts_of(&found), people_of(&found));
     let learned_too = Rc::clone(learned);
-    Some(Level {
-        title: found.title.clone(),
-        placeholder: format!("Actions for {}", found.title),
-        header: Some(header),
-        person_card: None,
-        rows,
-        before: Before::All,
-        create: None,
-        reads: None,
-        search: None,
-        suggest: false,
-        learned: Rc::clone(learned),
-        act: Rc::new(move |row, _| act(&found, &row.id, Some(&row.title), &learned_too)),
-    })
+    Some(Level::of(list, learned, Rc::new(move |row, _| act(&found, &row.id, Some(&row.title), &learned_too))))
 }
 
 /// What a row of an event's actions does; a person on it (`title` their name) opens their actions in place.

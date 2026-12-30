@@ -36,6 +36,9 @@ pub enum ToCore {
     /// The answer to [`FromCore::Look`] of [`Look::Picture`]: whether the window was drawn, and where it was, the
     /// PNG itself the frame's tail.
     Drawn { ask: Ask, drawn: Drawn },
+    /// Go To in this app's window (docs/design/mac-process-model.md, 4): served by the core from the store alone, one
+    /// [`FromCore::GoTo`] answering each, in the order asked. One Go To per connection.
+    GoTo { ask: Ask, go: GoTo },
 }
 
 /// From the core to an app.
@@ -63,6 +66,102 @@ pub enum FromCore {
     /// An AI agent looks at Cera (the MCP server's Interface tools, `cera_core::mcp`): the app answers with
     /// [`ToCore::Shown`] or [`ToCore::Drawn`] for this `ask`, at once, never replaying it.
     Look { ask: Ask, look: Look },
+    /// The answer to [`ToCore::GoTo`] `ask`.
+    GoTo { ask: Ask, answer: GoToAnswer },
+}
+
+/// What an app asks of Go To (DESIGN.md, "What Go To is for, and its rules"). The rows, their words, their order and
+/// what Enter does are the core's; the app draws the card, moves the highlight and sends Enter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "go", rename_all = "kebab-case")]
+pub enum GoTo {
+    /// Opens Go To's top level over the app's window `here` (`mail`, `calendar`, `contacts`), `text` in its field:
+    /// what it searches is gathered now (rule 7), from the store alone.
+    Open { here: String, text: String },
+    /// The text in the field now: the level's rows for it.
+    Type { text: String },
+    /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `text`. Where the two
+    /// differ (typed faster than the rows came), the rows are brought up to `text` first and its first row is the one
+    /// acted on, never a row of the text before (rule 7).
+    Enter { text: String, shown_for: String, at: u32 },
+    /// Escape, or Backspace in the empty field: the level below with its text, or closed at the top.
+    Back,
+    /// Closed: ⌘K again, a click outside the card, the window gone.
+    Close,
+}
+
+/// The core's answer to a [`GoTo`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "kebab-case")]
+pub enum GoToAnswer {
+    /// A level's rows for `text`, the first highlighted (rule 7).
+    Listed { level: GoToLevel, text: String, rows: Vec<GoToRow> },
+    /// Enter was done: the card closes, the focus going back where it was, and the app does `then`.
+    Done { then: Option<GoToThen> },
+    /// Back past the top, or closed: the card closes.
+    Closed,
+    /// Nothing was done, in the core's words (a row gone since, Go To not open).
+    Refused { words: String },
+}
+
+/// A level: what it is, and which one it is about, shown at its top (rule 3: a person's name and address).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoToLevel {
+    /// What it is, for a screen reader: "Go To", a person's name.
+    pub title: String,
+    pub placeholder: String,
+    /// The two lines at its top: a person's name and address, an event's title and time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<(String, String)>,
+    /// How many levels are under it: none at Go To's top.
+    pub depth: u32,
+}
+
+/// One row (`cera_core::goto::Row`), as the card draws it. A row has one act, Enter's; there is no check, toggle or
+/// selection on it (rules 1, 2 and 6).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoToRow {
+    pub id: String,
+    /// What Enter does: "Go to Inbox", "Copy Address", "Settings…".
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Its kind's word, dim at its end ("Mailbox", "Person"), or "Suggested".
+    pub kind: String,
+    /// The key that does the same in this window, as the Mac's menus draw it ("⌥⌘2"); only one that does exactly it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Enter opens a list in the card's place, marked "›" (rule 2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
+    /// The words dim at its end before its kind: what else Enter does, or why it does nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Enter does nothing while it waits: drawn dimmed, `note` saying why (rule 10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    /// A person's initials, for the picture a person's row shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initials: Option<String>,
+    /// What a screen reader says for it: "Anna Berg, anna@example.org, Person, opens a list".
+    pub spoken: String,
+}
+
+/// What the app does once Enter was done in the core.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "then", rename_all = "kebab-case")]
+pub enum GoToThen {
+    /// The window of the app `app` (this one or another): the app in front opens it and yields its activation to it
+    /// (docs/design/mac-process-model.md, 4), and `route` is carried to it.
+    Show { app: App, route: Route },
+    /// The app's own act, by its name: `copy` (`value` put on the pasteboard, `said` shown), `open-link` (`value`
+    /// opened in the browser), `settings` (Settings opened at the row `value`, `cera_core::settings_rows`).
+    Act {
+        act: String,
+        value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
 }
 
 /// What the core asks of an app's windows for an AI agent.
@@ -199,6 +298,8 @@ pub enum Outcome {
 pub enum Route {
     /// Bring your window forward, opening one if none is open (the menu bar item's "Mail", the Window menu's ⌥⌘1).
     Present,
+    /// Bring your window forward at the place `key` (`cera_wire::views::PlaceRow::key`): Go To's "Go to Inbox".
+    ShowPlace { key: String },
     /// Quit Cera: the app quits (a composer saves its draft as closing does), before the core does, since an app
     /// whose core went away starts it again (docs/design/mac-process-model.md, 5).
     Quit,

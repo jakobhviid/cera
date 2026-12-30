@@ -52,10 +52,25 @@ pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
     let _one_at_a_time = inner.commands.lock().await;
     match command.name.as_str() {
         "mark-read" => mark_read(inner, command).await,
+        FORGET_GO_TO => forget_go_to(inner),
         name => match crate::commands::definition(name) {
             Some(definition) => refused(format!("{} is not served to the apps yet.", definition.title)),
             None => refused(format!("Cera has no command {name}.")),
         },
+    }
+}
+
+/// Forget What Go To Has Learned (Settings, Privacy and Security: `settings_rows`' `forget-go-to`), by the same name.
+pub(super) const FORGET_GO_TO: &str = "forget-go-to";
+
+/// Forgets what Go To and the pickers learned, for every app at once: the core keeps it once (`goto::learned`).
+fn forget_go_to(inner: &Inner) -> Ran {
+    match crate::goto::learned::forget_everything(inner.serving.data.as_deref()) {
+        Ok(()) => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None },
+        Err(error) => {
+            tracing::warn!(%error, "what Go To learned could not be forgotten");
+            refused("Cera could not forget what Go To has learned.")
+        }
     }
 }
 

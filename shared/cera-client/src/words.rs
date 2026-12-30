@@ -17,6 +17,12 @@ pub const RESTARTING: &str = "Cera was updated; this app restarts.";
 /// A command whose connection ended before the core answered: never sent again (rule 7).
 pub const LOST: &str = "Cera’s background part stopped before it answered. What was done shows once it is back.";
 
+/// The Keyboard Shortcuts window's search field, empty (Help ▸ Keyboard Shortcuts, read from the menus).
+pub const SEARCH_SHORTCUTS: &str = "Search Shortcuts";
+
+/// The space bar, as a key in the Keyboard Shortcuts window.
+pub const SPACE: &str = "Space";
+
 /// The app's own acts on these pages, by their names (`Offer::act`), beside the core's.
 pub mod act {
     pub const TRY_AGAIN: &str = "try-again";

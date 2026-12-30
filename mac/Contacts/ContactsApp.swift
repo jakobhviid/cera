@@ -10,11 +10,12 @@ struct ContactsApp: App {
     init() { ClientModel.shared.start() }
 
     var body: some Scene {
-        SwiftUI.Window(Tree.current.name(of: .contacts), id: "main") { AccountsWindow(model: model) }
+        SwiftUI.Window(Tree.current.name(of: .contacts), id: "main") { AccountsWindow(model: model).goToCard() }
             .commands {
                 CoreMenus(model: model)
                 CoreMenu(model: model, key: "card")
             }
         SignInWindow(model: model)
+        KeyboardShortcutsWindow(model: model)
     }
 }

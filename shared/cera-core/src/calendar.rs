@@ -30,6 +30,7 @@ mod day;
 mod draft;
 mod edit;
 mod exporting;
+pub mod found;
 pub mod from_system;
 mod importing;
 mod meet;

@@ -64,7 +64,7 @@ means no key on purpose.
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer | GNOME verified (VM, 2026-12-26) |
+| Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer. On the Mac Go To… in Mail's Mailbox menu and at the top of Calendar's and Contacts' View menus (`cera_core::mac_menus`); ⌘K again closes the card | GNOME verified (VM, 2026-12-26); Mac bound in each app (9D), seen opening and closing the card on the test VM (2026-12-30) |
 | Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it shows the window's search field (the window's top-left search button does the same) and focuses it, and the field shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field; Calendar's, VM 2026-12-28: the window opens, Return lists the results in Mail, Enter on a message opens it there) |
 | Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's. On GNOME in Mail it shows the field if it is hidden | Mac verified |
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
@@ -72,7 +72,7 @@ means no key on purpose.
 | Refresh | Ctrl+Alt+R | ⌥⌘R | maintainer, 2026-12-29: one key in Mail, Calendar and Contacts alike, never Ctrl+R (Reply) or Ctrl+Shift+R (Reply All), and no F-key (GNOME Calendar's F5); on the Mac ⌥ as the windows' ⌥⌘ keys, since Calendar.app's ⌘R is Reply in Mail. Asks each open account's next event poll and each shown calendar's change log now (DESIGN.md, "Refresh"); each main menu has it, and Go To finds it by "fetch", "sync", "reload" and "check for new mail" | GNOME built (2026-12-29); the Mac not built |
 | Mail window | none | ⌘0 | Mail; GNOME's Ctrl+0 is the HIG's zoom reset | Mac verified |
 | Settings, Preferences | Ctrl+, | ⌘, | both HIGs. On GNOME the application's key in every window (each main menu has Preferences…), and a line of the shortcuts dialog's General | verified (GNOME on the VM, 2026-12-27) |
-| Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu. On GNOME the dialog is made from the command tables for the keyboard's layout (section 7), every keyed command once, with Go To, Preferences and the composer's list keys | GNOME built (not yet VM-checked) |
+| Keyboard shortcuts | Ctrl+? | Help ▸ Keyboard Shortcuts | GNOME HIG; Apple's ⌘? opens the Help menu. On GNOME the dialog is made from the command tables for the keyboard's layout (section 7), every keyed command once, with Go To, Preferences and the composer's list keys; on the Mac a window read from the app's menus as it opens (Vox Nubis's), the menus being the core's | GNOME built (not yet VM-checked); Mac built in each app's Help menu (9D), seen on the test VM (2026-12-30) |
 | Main menu | F10 | the menu bar | GNOME HIG | GNOME verified |
 | Close window; close all | Ctrl+W; none | ⌘W; ⌥⌘W | HIGs; Mail | verified |
 | Quit | Ctrl+Q | ⌘Q | both HIGs | verified |

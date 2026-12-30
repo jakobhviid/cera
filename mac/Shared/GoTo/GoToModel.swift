@@ -1,0 +1,215 @@
+// Go To on the Mac (DESIGN.md, "Go To and the keyboard", "What Go To is for, and its rules"; docs/design/mac.md,
+// "Go To"): the card on ⌘K over each app's window, one list across Mail, Calendar and Contacts. The rows, their
+// order, their words, the ranking, what is learned and what Enter does are the core's (cera_core::remote, Go To,
+// through cera-client's GoToCard); this model keeps what the core last listed and the row highlighted, sends the text
+// as it changes and Enter, and does what only the Mac can once Enter was done: bring another app forward, yielding
+// its activation to it, copy, open a link. Nothing here decides.
+#if !CERA_CORE
+import AppKit
+import CeraClientBridge
+import Observation
+import SwiftUI
+
+@MainActor
+@Observable
+final class GoToModel {
+    static let shared = GoToModel()
+
+    /// Whether the card shows.
+    private(set) var shown = false
+    /// The level the card shows, as the core last listed it; none until its first rows.
+    private(set) var head: GoToHead?
+    /// Its rows, for `shownFor`.
+    private(set) var rows: [GoToRow] = []
+    /// The text the rows are for, which may be older than the field's while the core answers.
+    private(set) var shownFor = ""
+    /// The text in the field.
+    private(set) var text = ""
+    /// The highlighted row: the first that can be done, moved by the arrows.
+    var selected: Int?
+    /// Changed each time the card shows, so the field takes the focus every time.
+    private(set) var focusSerial = 0
+
+    private var card: GoToCard?
+    /// The window and the view that had the focus before the card showed, given it back when it closes.
+    private weak var window: NSWindow?
+    private weak var responder: NSResponder?
+    /// The next rows listed are of a level opened by Enter or shown again by Escape: the field takes their text.
+    private var moving = false
+    /// Closes sent whose answer has not come: what comes before it is the closed card's, never the one shown since.
+    private var closing = 0
+
+    var selectedRow: GoToRow? {
+        guard let selected, rows.indices.contains(selected) else { return nil }
+        return rows[selected]
+    }
+
+    /// ⌘K: shows the card over this app's window, or closes it where it shows (Spotlight's way).
+    func toggle() {
+        if shown { close() } else { open() }
+    }
+
+    func open(text: String = "") {
+        guard let client = ClientModel.shared.client else { return }
+        if card == nil { card = client.goTo(listener: GoToReceiver()) }
+        ClientModel.shared.present()
+        window = NSApp.keyWindow
+        responder = NSApp.keyWindow?.firstResponder
+        head = nil
+        rows = []
+        self.text = text
+        shownFor = text
+        selected = nil
+        moving = false
+        shown = true
+        focusSerial += 1
+        card?.open(here: here, text: text)
+    }
+
+    /// The field's text changed by the person.
+    func edited(_ text: String) {
+        guard text != self.text else { return }
+        self.text = text
+        card?.typed(text: text)
+    }
+
+    func move(by step: Int) {
+        let enabled = rows.indices.filter { !rows[$0].held }
+        guard !enabled.isEmpty else { return }
+        guard let selected, let at = enabled.firstIndex(of: selected) else {
+            self.selected = step > 0 ? enabled.first : enabled.last
+            return
+        }
+        self.selected = enabled[max(0, min(enabled.count - 1, at + step))]
+    }
+
+    /// Return, or a click on a row: the core does the row's one thing, on the rows of the field's text (rule 7).
+    func enter(at index: Int? = nil) {
+        let at = index ?? selected ?? 0
+        if rows.indices.contains(at), rows[at].held { return }
+        moving = true
+        card?.enter(at: UInt32(at), shownFor: shownFor)
+    }
+
+    /// Escape: back a level, closed at the top.
+    func escape() {
+        moving = true
+        card?.back()
+    }
+
+    /// Delete in the empty field goes back a level, as Escape does; at the top it does nothing.
+    func deleteAtStart() -> Bool {
+        guard shown, text.isEmpty, let head, head.depth > 0 else { return false }
+        escape()
+        return true
+    }
+
+    /// Closed without Enter: ⌘K again, a click outside the card.
+    func close() {
+        guard shown else { return }
+        closing += 1
+        card?.close()
+        hide()
+    }
+
+    // MARK: What the core says
+
+    func listed(_ level: GoToHead, text listedFor: String, rows: [GoToRow]) {
+        guard shown, closing == 0 else { return }
+        // A level opened, or the one below shown again, comes with its own text; rows for an older text keep the
+        // field as the person has it.
+        if moving {
+            text = listedFor
+            moving = false
+        }
+        head = level
+        shownFor = listedFor
+        self.rows = rows
+        selected = rows.firstIndex { !$0.held }
+    }
+
+    func done(_ then: GoToDone?) {
+        guard closing == 0 else { return }
+        hide()
+        guard let then else { return }
+        switch then {
+        case .show(let app, let route):
+            ClientModel.shared.show(Self.kind(app), route: route)
+        case .act(let act, let value, let said):
+            perform(act, value)
+            if let said { AccessibilityNotification.Announcement(said).post() }
+        }
+    }
+
+    func closed() {
+        if closing > 0 {
+            closing -= 1
+            return
+        }
+        hide()
+    }
+
+    func refused(_ words: String) {
+        ClientModel.shared.note("Go To: \(words)")
+        if closing == 0 { hide() }
+    }
+
+    // MARK: The Mac's part
+
+    private var here: String {
+        switch ClientModel.shared.tree.kind {
+        case .calendar: "calendar"
+        case .contacts: "contacts"
+        default: "mail"
+        }
+    }
+
+    private static func kind(_ app: AppKind) -> Kind {
+        switch app {
+        case .calendar: .calendar
+        case .contacts: .contacts
+        default: .mail
+        }
+    }
+
+    /// The acts Go To's rows name (cera_core::remote, Go To): `copy`, `open-link`, `settings`.
+    private func perform(_ act: String, _ value: String) {
+        switch act {
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+        case "open-link":
+            if let url = URL(string: value) { NSWorkspace.shared.open(url) }
+        case "settings":
+            ClientModel.shared.note("Go To: settings \(value)")
+            NSApp.activate()
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        default:
+            ClientModel.shared.note("an act of Go To's this build does not know: \(act)")
+        }
+    }
+
+    private func hide() {
+        guard shown else { return }
+        shown = false
+        head = nil
+        rows = []
+        selected = nil
+        moving = false
+        if let window, let responder, window.isVisible { window.makeFirstResponder(responder) }
+        window = nil
+        responder = nil
+    }
+}
+
+/// What cera-client tells Go To's model, taken to the main actor in the order it came.
+final class GoToReceiver: GoToListener {
+    func listed(level: GoToHead, text: String, rows: [GoToRow]) {
+        onMain { GoToModel.shared.listed(level, text: text, rows: rows) }
+    }
+
+    func done(then: GoToDone?) { onMain { GoToModel.shared.done(then) } }
+    func closed() { onMain { GoToModel.shared.closed() } }
+    func refused(words: String) { onMain { GoToModel.shared.refused(words) } }
+}
+#endif

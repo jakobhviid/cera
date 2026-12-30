@@ -7997,3 +7997,40 @@ async fn an_agent_looking_at_the_apps_windows_asks_nothing() {
     within("an agent looking", &AGENT_LOOKING, asked[0], asked[1] - asked[0]);
     process.quit();
 }
+
+/// Go To in the Mac's apps (`cera_core::remote`, Go To): opening it in two apps, typing twenty keystrokes, a person's
+/// actions and back, Enter on an app's row, from the store alone: nothing, the first time and every time after (the
+/// people and the events read from the store as it opens, `GO_TO_FROM_ANYWHERE`'s reads).
+const GO_TO_ON_THE_MAC: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_on_the_mac_asks_proton_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::GoTo;
+    let (fake, _) = remote::kept_inbox(&["m-0", "m-1"]).await;
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let (calendar, _) = remote::app(&process, App::Calendar).await;
+    let before = settled_count(&fake).await;
+    let round = async || {
+        for (client, here) in [(&mail, "mail"), (&calendar, "calendar")] {
+            client.go_to(GoTo::Open { here: here.into(), text: String::new() }).await.expect("answered");
+            let mut text = String::new();
+            for letter in "a@example.com go to inb".chars().take(20) {
+                text.push(letter);
+                client.go_to(GoTo::Type { text: text.clone() }).await.expect("answered");
+            }
+            client.go_to(GoTo::Type { text: "a@example.com".into() }).await.expect("answered");
+            client.go_to(GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await.expect("a level");
+            client.go_to(GoTo::Back).await.expect("back");
+            client.go_to(GoTo::Enter { text: "go to contacts".into(), shown_for: String::new(), at: 0 }).await.expect("done");
+        }
+    };
+    round().await;
+    let first = settled_count(&fake).await - before;
+    for _ in 0..3 {
+        round().await;
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("Go To on the Mac", &GO_TO_ON_THE_MAC, first, again);
+}

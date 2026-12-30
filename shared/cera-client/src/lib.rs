@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
-use cera_wire::messages::{Ask, Command, Drawn, FromCore, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
+use cera_wire::messages::{Ask, Command, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -67,6 +67,7 @@ pub enum Event {
 struct State {
     views: HashMap<ViewId, watch::Sender<Option<Rows>>>,
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
+    goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     ended: bool,
 }
@@ -148,7 +149,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), sign_ins: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), sign_ins: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -189,6 +190,21 @@ impl Client {
     }
 
     /// Carries `route` to the app `to`.
+    /// Asks Go To (`cera_wire::messages::GoTo`), and gives the core's answer.
+    pub async fn go_to(&self, go: GoTo) -> Result<GoToAnswer, Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.goes.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::GoTo { ask, go }).await?;
+        answered.await.map_err(|_| Lost)
+    }
+
     pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
         self.shared.send(&ToCore::Route { to, route }).await
     }
@@ -320,6 +336,11 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answer.send(outcome);
                 }
             }
+            FromCore::GoTo { ask, answer } => {
+                if let Some(answered) = shared.state().goes.remove(&ask) {
+                    let _ = answered.send(answer);
+                }
+            }
             FromCore::Failed { ask, words } => {
                 let _ = events.send(Event::Failed { ask, words });
             }
@@ -350,6 +371,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.ended = true;
         state.views.clear();
         state.asks.clear();
+        state.goes.clear();
         state.sign_ins.clear();
     }
     let _ = events.send(Event::Ended);

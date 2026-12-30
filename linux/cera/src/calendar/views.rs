@@ -387,24 +387,13 @@ pub fn clock(time: Time) -> String {
 
 /// A day, short: "Mon 28 Dec".
 pub fn short_day(date: Date) -> String {
-    date.strftime("%a %-d %b").to_string()
+    cera_core::calendar::found::short_day(date)
 }
 
 /// When an occurrence is, in `zone`: "10:00 to 11:00", "All Day", "Thu 24 Dec to Sat 26 Dec", "Mon 28 Dec, 22:00 to
 /// Tue 29 Dec, 01:00".
 pub fn when_text(when: &When, zone: &TimeZone) -> String {
-    match when {
-        When::AllDay { first, last } if first == last => "All Day".to_owned(),
-        When::AllDay { first, last } => format!("{} to {}", short_day(*first), short_day(*last)),
-        When::Timed { start, end } => {
-            let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone()));
-            if start.date() == end.date() || (end.time() == Time::midnight() && end.date() == start.date().tomorrow().unwrap_or(end.date())) {
-                format!("{} to {}", clock(start.time()), clock(end.time()))
-            } else {
-                format!("{}, {} to {}, {}", short_day(start.date()), clock(start.time()), short_day(end.date()), clock(end.time()))
-            }
-        }
-    }
+    cera_core::calendar::found::when_text(when, zone, &clock)
 }
 
 /// Whether two zones are the same as Proton names them (`Etc/UTC`, a system's with none chosen, is Proton's UTC).
@@ -415,10 +404,7 @@ pub fn same_zone(first: &TimeZone, second: &TimeZone) -> bool {
 
 /// The day an occurrence starts on, in `zone`.
 pub fn first_day(when: &When, zone: &TimeZone) -> Date {
-    match when {
-        When::AllDay { first, .. } => *first,
-        When::Timed { start, .. } => start.with_time_zone(zone.clone()).date(),
-    }
+    cera_core::calendar::found::first_day(when, zone)
 }
 
 /// What a screen reader says for an event: "Lunch, 12:30 to 13:30, Work, invitation not answered".

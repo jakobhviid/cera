@@ -64,8 +64,8 @@ struct MenuEntries: View {
 }
 
 /// The menus every app has, in the places the system keeps for them: the app menu's About, Settings and Add
-/// Account… and Quit Cera after the app's own Quit, File's items for New, View's above the toolbar's, and the
-/// Window menu's apps above the open windows.
+/// Account… and Quit Cera after the app's own Quit, File's items for New, View's above the toolbar's, the Window
+/// menu's apps above the open windows, and Help's.
 struct CoreMenus: Commands {
     let model: ClientModel
 
@@ -80,6 +80,9 @@ struct CoreMenus: Commands {
             MenuEntries(items: model.menus["window"]?.items ?? [])
             Divider()
         }
+        // Help: the core's items (Keyboard Shortcuts) in place of the system's Help item, which has no Help Book to
+        // open; the system's search stays.
+        CommandGroup(replacing: .help) { MenuEntries(items: model.menus["help"]?.items ?? []) }
     }
 }
 

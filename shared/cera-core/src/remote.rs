@@ -17,6 +17,7 @@ pub mod agents;
 mod background;
 mod commands;
 mod connection;
+mod goto;
 pub mod lock;
 mod looks;
 pub mod menu_bar;
@@ -155,6 +156,8 @@ pub(crate) struct Inner {
     signing: Mutex<Option<sign_in::Waiting>>,
     /// What an AI agent's looks at the apps' windows wait for.
     looks: looks::Looks,
+    /// What every app's Go To reads, kept once for all of them.
+    go_to: goto::Caches,
 }
 
 impl Inner {
@@ -249,6 +252,7 @@ impl Service {
             core: OnceLock::new(),
             signing: Mutex::new(None),
             looks: looks::Looks::default(),
+            go_to: goto::Caches::default(),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -591,6 +595,7 @@ impl Process {
             core: OnceLock::new(),
             signing: Mutex::new(None),
             looks: looks::Looks::default(),
+            go_to: goto::Caches::default(),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }

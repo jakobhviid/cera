@@ -2756,8 +2756,8 @@ it; the gate tests it on Linux over a real socket, the real core and the fake Pr
 budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` drive it with no Mac. It grows one window
 at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
 accounts and their standing, the sidebar's places with their counts, and Mark as Read; the core process's page while
-it is not open and its own commands; signing an account in; an AI agent's look at the apps' windows; and each app's
-window-level pages and menus.
+it is not open and its own commands; signing an account in; an AI agent's look at the apps' windows; each app's
+window-level pages and menus; and Go To.
 
 - **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
   head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; so far a window's picture for an AI agent). A head past 16 MB or a tail past
@@ -2815,9 +2815,27 @@ window-level pages and menus.
   quits before the core does, since an app whose core went away starts it again); and the places the menu bar item's
   rows carry (protocol 5): `inbox`, `message` (an account and a message), `event` (where it is kept, when it starts,
   all day or not), `tomorrow`, `invitations`, `new-message`, `new-event`, `new-contact`, `sign-in` (an account) and
-  `settings`. An app that receives a place comes forward and keeps it (`ClientModel.place`) for the window that draws
+  `settings`; and `show-place` (protocol 6), a place Go To chose in another app, by its sidebar key, which Mail's
+  window shows once it has its mailboxes (10A). An app that receives a place comes forward and keeps it (`ClientModel.place`) for the window that draws
   it, which comes with that window's package (10A to 10F, 9A); the rest of mac-process-model.md's list comes with the
   windows that take them.
+- **Go To** (`ToCore::GoTo`, `FromCore::GoTo`; `remote::goto`; DESIGN.md, "What Go To is for, and its rules"): one
+  session per connection, whose asks are answered in the order they came: `open` over a window (`mail`, `calendar`,
+  `contacts`) with the text in the field, `type`, `enter` (the row at a place of the rows shown for a text, and the
+  text in the field now: where they differ, the core acts on the field's text's first row, rule 7), `back` and
+  `close`. The answer is `listed` (the level's title, placeholder, header and depth, the text, and its rows, each
+  with what it says, its kind, the key that does the same as the Mac's menus draw it, "opens", a note, the initials
+  of a person and what a screen reader says), `done` with what the app does then (`show` an app with a route, the
+  app in front yielding its activation to it, or an act of its own by name: `copy`, `open-link`, `settings`),
+  `closed`, or `refused`. The rows, their order, their words, the ranking and the learning are GNOME's own: the same
+  `cera_core::one_list` (`top`, `person_level`, `event_level`, `events_with_level`), `goto::order::Order` (GNOME's
+  `Open::rows`, moved) and `goto::learned::Learned` (GNOME's files and their rule, one copy per file per process, so
+  what Mail learns Calendar and Contacts have at once). What waits for a window not built yet is left out, never
+  dimmed (rule 10, `mac_menus::go_to_serves`). Everyone known and the events found are read from the stores the
+  first time a session opens and in the background for the next opening, the events at most once a minute over 28
+  days back and 84 ahead (`calendar::found`, as GNOME's); opening and typing ask Proton nothing
+  (`GO_TO_ON_THE_MAC`). `cera-client`'s `GoToCard` sends only the newest text where keystrokes came while the core
+  answered, and `forget-go-to`, a core command, forgets both files for every app.
 - **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
   in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
   in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble
@@ -2882,7 +2900,8 @@ window-level pages and menus.
   on an account with five messages, what GNOME's start asks in the background (4: the calendar's first look, the
   auto-reply, a page of All Mail and a batch of bodies for the content index), running on with apps coming and going
   nothing, started again the first look and the auto-reply alone (2, as each GNOME start), and held back the same two
-  and nothing of the fills.
+  and nothing of the fills; Go To in two apps, opened, typed in, a person's level, back and Enter, three times
+  over, nothing (`GO_TO_ON_THE_MAC`).
 
 - **The apps' model** (`cera_client::app::AppClient`, through UniFFI; the Swift is `mac/Shared/Client/`): every rule of
   an app's connection, so Swift only does what only the Mac can (open the core through Launch Services, check its

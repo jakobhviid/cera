@@ -21,6 +21,10 @@ pub mod act {
     pub const SHOW_CALENDAR: &str = "show-calendar";
     pub const SHOW_CONTACTS: &str = "show-contacts";
     pub const SIGN_IN_AGAIN: &str = "sign-in-again";
+    /// Go To's card over the app's window (⌘K).
+    pub const GO_TO: &str = "go-to";
+    /// Help ▸ Keyboard Shortcuts, read from the menu bar.
+    pub const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
 }
 
 /// Which table a command is read from.
@@ -44,7 +48,28 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
 
 /// The commands the apps can do now, through the wire, with no window giving them rows: none yet. Each window's
 /// package adds those it serves (ROADMAP.md, M3).
-const SERVED: &[&str] = &[];
+pub const SERVED: &[&str] = &[];
+
+/// The actions of a person's and an event's level that the Mac does now with no window of the core's (the address put
+/// on the pasteboard, the events found with them in place, a meeting's link in the browser).
+const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join"];
+
+/// Whether Go To on the Mac offers the row `id` now: the places (Cera Mail at the place), people and events (their
+/// levels in place), the three apps, and what their levels do with no window; a command, a setting (Settings, at
+/// `preferences`), the search row (Mail's search field, at `search-messages`) and a thing's other actions once
+/// [`SERVED`] has their command. A row whose window is missing is left out, never dimmed (rule 10: a row is dimmed only
+/// while it waits).
+pub fn go_to_serves(id: &str) -> bool {
+    let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
+    match kind {
+        "place" | "person" | "contact" | "event" => true,
+        "cmd" => matches!(rest, "mail-window" | "calendar-window" | "contacts-window") || SERVED.contains(&rest),
+        "set" => SERVED.contains(&"preferences"),
+        "search" => SERVED.contains(&"search-messages"),
+        "act" => GO_TO_OWN.contains(&id) || SERVED.contains(&rest),
+        _ => false,
+    }
+}
 
 fn command(table: Table, name: &str) -> MenuItem {
     command_titled(table, name, None)
@@ -103,6 +128,17 @@ fn apps(but: Option<App>) -> Vec<MenuItem> {
     .filter(|(app, ..)| Some(*app) != but)
     .map(|(_, act, title, key)| own(act, title, but.is_none().then_some(key)))
     .collect()
+}
+
+/// Go To… (⌘K), the app's own act: Go To's card over its window (DESIGN.md, "What Go To is for, and its rules"). In
+/// Mail's Mailbox menu (docs/design/mac.md, "The menu bar"), and at the top of Calendar's and Contacts' View menus.
+fn go_to() -> MenuItem {
+    own(act::GO_TO, "Go To…", Some("⌘K"))
+}
+
+/// The Help menu's own items, after the system's search: Keyboard Shortcuts, read from the menu bar (Vox Nubis's).
+fn help() -> MenuRow {
+    menu("help", "Help", vec![own(act::KEYBOARD_SHORTCUTS, "Keyboard Shortcuts", None)])
 }
 
 /// The app's own menu, after the system's name for it: About Cera, Settings…, Add Account…, and Quit Cera with no
@@ -171,6 +207,8 @@ fn mail_menus() -> Vec<MenuRow> {
             "mailbox",
             "Mailbox",
             vec![
+                go_to(),
+                separator(),
                 command(Table::Mail, "refresh"),
                 separator(),
                 command(Table::Mail, "mark-all-read"),
@@ -184,6 +222,7 @@ fn mail_menus() -> Vec<MenuRow> {
         ),
         menu("message", "Message", message),
         menu("window", "Window", apps(None)),
+        help(),
     ]
 }
 
@@ -200,6 +239,8 @@ fn calendar_menus() -> Vec<MenuRow> {
             "view",
             "View",
             vec![
+                go_to(),
+                separator(),
                 c("view-day"),
                 c("view-week"),
                 c("view-month"),
@@ -241,6 +282,7 @@ fn calendar_menus() -> Vec<MenuRow> {
             ],
         ),
         menu("window", "Window", apps(None)),
+        help(),
     ]
 }
 
@@ -257,6 +299,8 @@ fn contacts_menus() -> Vec<MenuRow> {
             "view",
             "View",
             vec![
+                go_to(),
+                separator(),
                 c("sidebar"),
                 separator(),
                 c("sort-first-name"),
@@ -286,6 +330,7 @@ fn contacts_menus() -> Vec<MenuRow> {
             ],
         ),
         menu("window", "Window", apps(None)),
+        help(),
     ]
 }
 
@@ -370,6 +415,31 @@ mod tests {
         for item in items(App::Contacts) {
             assert_eq!(item.served, item.act.is_some(), "{}", item.title);
         }
+    }
+
+    #[test]
+    fn every_app_has_go_to_on_command_k_and_the_keyboard_shortcuts_in_help() {
+        for app in [App::Mail, App::Calendar, App::Contacts] {
+            let menus = menus(app, &[]);
+            let go_to: Vec<&MenuItem> = menus.iter().flat_map(|menu| &menu.items).filter(|item| item.act.as_deref() == Some(act::GO_TO)).collect();
+            assert_eq!(go_to.len(), 1, "{app:?}: one Go To…");
+            assert_eq!((go_to[0].title.as_str(), go_to[0].key.as_deref(), go_to[0].served), ("Go To…", Some("⌘K"), true));
+            let help = menus.iter().find(|menu| menu.key == "help").expect("Help");
+            assert!(help.items.iter().any(|item| item.act.as_deref() == Some(act::KEYBOARD_SHORTCUTS)));
+        }
+        let mailbox = menus(App::Mail, &[]).into_iter().find(|menu| menu.key == "mailbox").expect("Mailbox");
+        assert_eq!(mailbox.items[0].act.as_deref(), Some(act::GO_TO), "Mail's Mailbox menu, as docs/design/mac.md has it");
+    }
+
+    #[test]
+    fn go_to_on_the_mac_offers_what_it_can_do_and_leaves_out_what_waits_for_a_window() {
+        for served in ["place:all:inbox", "person:anna@example.org", "contact:u/1", "event:u/c/e", "cmd:calendar-window", "act:copy-address", "act:events-with", "act:join"] {
+            assert!(go_to_serves(served), "{served}");
+        }
+        for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
+            assert!(!go_to_serves(waiting), "{waiting}: its window is not built");
+        }
+        assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");
     }
 
     #[test]

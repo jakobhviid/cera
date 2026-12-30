@@ -10,12 +10,13 @@ struct MailApp: App {
     init() { ClientModel.shared.start() }
 
     var body: some Scene {
-        SwiftUI.Window(Tree.current.name(of: .mail), id: "main") { AccountsWindow(model: model) }
+        SwiftUI.Window(Tree.current.name(of: .mail), id: "main") { AccountsWindow(model: model).goToCard() }
             .commands {
                 CoreMenus(model: model)
                 CoreMenu(model: model, key: "mailbox")
                 CoreMenu(model: model, key: "message")
             }
         SignInWindow(model: model)
+        KeyboardShortcutsWindow(model: model)
     }
 }

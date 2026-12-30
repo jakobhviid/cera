@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Command, Drawn, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Window};
+use cera_wire::messages::{Command, Drawn, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Window};
 use cera_wire::tree::Placement;
 use cera_wire::views::{AccountRow, MenuItem, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, Standing, View};
 use tokio::sync::Notify;
@@ -138,6 +138,7 @@ pub struct Command {
 #[uniffi::remote(Enum)]
 pub enum Route {
     Present,
+    ShowPlace { key: String },
     Quit,
     Inbox,
     Message { account: String, id: u64 },
@@ -149,6 +150,20 @@ pub enum Route {
     NewContact,
     SignIn { account: String },
     Settings,
+}
+
+#[uniffi::remote(Record)]
+pub struct GoToRow {
+    pub id: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub kind: String,
+    pub key: Option<String>,
+    pub opens: bool,
+    pub note: Option<String>,
+    pub held: bool,
+    pub initials: Option<String>,
+    pub spoken: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -519,6 +534,160 @@ impl AppClient {
     /// Whether the app is connected now.
     pub fn connected(&self) -> bool {
         locked(&self.inner.state).client.is_some()
+    }
+
+    /// Go To's card over this app's windows: what the core answers comes to `listener`, in the order asked.
+    pub fn go_to(&self, listener: Arc<dyn GoToListener>) -> Arc<GoToCard> {
+        let (asks, mut asked) = tokio::sync::mpsc::unbounded_channel::<Asked>();
+        let typed = Arc::new(Mutex::new(String::new()));
+        let card = Arc::new(GoToCard { asks, typed: Arc::clone(&typed) });
+        let inner = Arc::downgrade(&self.inner);
+        self.runtime.spawn(async move {
+            while let Some(mut next) = asked.recv().await {
+                // Keystrokes that came while the last was answered: only the newest text's rows are asked for.
+                while let Asked::Go(GoTo::Type { .. }) = next {
+                    match asked.try_recv() {
+                        Ok(later) => next = later,
+                        Err(_) => break,
+                    }
+                }
+                let Asked::Go(go) = next;
+                // A level opened by Enter, or the one below shown again: its field holds the text the core lists it
+                // for. Opening keeps what was typed since, which the card sent after it.
+                let moves = matches!(go, GoTo::Enter { .. } | GoTo::Back);
+                let Some(client) = inner.upgrade().and_then(|inner| locked(&inner.state).client.clone()) else {
+                    listener.closed();
+                    continue;
+                };
+                match client.go_to(go).await {
+                    Ok(GoToAnswer::Listed { level, text, rows }) => {
+                        if moves {
+                            locked(&typed).clone_from(&text);
+                        }
+                        listener.listed(GoToHead::from(level), text, rows);
+                    }
+                    Ok(GoToAnswer::Done { then }) => listener.done(then.map(GoToDone::from)),
+                    Ok(GoToAnswer::Closed) | Err(Lost) => listener.closed(),
+                    Ok(GoToAnswer::Refused { words }) => listener.refused(words),
+                }
+            }
+        });
+        card
+    }
+}
+
+/// The words of Help ▸ Keyboard Shortcuts the menus do not hold: its search field's, and the space bar's name.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ShortcutsWords {
+    pub search: String,
+    pub space: String,
+}
+
+#[uniffi::export]
+pub fn shortcuts_words() -> ShortcutsWords {
+    ShortcutsWords { search: crate::words::SEARCH_SHORTCUTS.to_owned(), space: crate::words::SPACE.to_owned() }
+}
+
+/// A level of Go To as the card draws it (`cera_wire::messages::GoToLevel`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GoToHead {
+    pub title: String,
+    pub placeholder: String,
+    /// The two lines at its top (a person's name and address), where it is about one.
+    pub header_title: Option<String>,
+    pub header_detail: Option<String>,
+    /// How many levels are under it: none at the top, where Escape closes the card.
+    pub depth: u32,
+}
+
+impl From<cera_wire::messages::GoToLevel> for GoToHead {
+    fn from(level: cera_wire::messages::GoToLevel) -> Self {
+        let (header_title, header_detail) = level.header.map_or((None, None), |(title, detail)| (Some(title), Some(detail)));
+        GoToHead { title: level.title, placeholder: level.placeholder, header_title, header_detail, depth: level.depth }
+    }
+}
+
+/// What the app does once Enter was done (`cera_wire::messages::GoToThen`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum GoToDone {
+    /// The window of `app`: this app's own, or another's, which this app opens and yields its activation to, the core
+    /// carrying `route` to it (docs/design/mac-process-model.md, 4).
+    Show { app: AppKind, route: Route },
+    /// The app's own act, by its name: `copy`, `open-link`, `settings`.
+    Act { act: String, value: String, said: Option<String> },
+}
+
+impl From<GoToThen> for GoToDone {
+    fn from(then: GoToThen) -> Self {
+        match then {
+            GoToThen::Show { app, route } => {
+                let app = match app {
+                    App::Calendar => AppKind::Calendar,
+                    App::Contacts => AppKind::Contacts,
+                    App::Mail | App::Tool => AppKind::Mail,
+                };
+                GoToDone::Show { app, route }
+            }
+            GoToThen::Act { act, value, said } => GoToDone::Act { act, value, said },
+        }
+    }
+}
+
+/// What Go To's card is told, on the model's threads.
+#[uniffi::export(with_foreign)]
+pub trait GoToListener: Send + Sync {
+    /// A level's rows for `text`, the first highlighted.
+    fn listed(&self, level: GoToHead, text: String, rows: Vec<GoToRow>);
+    /// Enter was done: the card closes, the focus going back where it was, and the app does `then`.
+    fn done(&self, then: Option<GoToDone>);
+    /// The card closes: Escape at the top, or the connection lost.
+    fn closed(&self);
+    /// Nothing was done, in the core's words.
+    fn refused(&self, words: String);
+}
+
+enum Asked {
+    Go(GoTo),
+}
+
+/// Go To's card: the text typed, sent as it changes; Enter, Escape and closing, sent in the order they came. The rows,
+/// their order and what Enter does are the core's (`cera_core::remote`, Go To).
+#[derive(uniffi::Object)]
+pub struct GoToCard {
+    asks: tokio::sync::mpsc::UnboundedSender<Asked>,
+    /// The text in the field, as last typed or as a level opened with it.
+    typed: Arc<Mutex<String>>,
+}
+
+#[uniffi::export]
+impl GoToCard {
+    /// Opens Go To's top level over the window `here` (`mail`, `calendar`, `contacts`), `text` in its field.
+    pub fn open(&self, here: String, text: String) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::Open { here, text }));
+    }
+
+    /// The text in the field now.
+    pub fn typed(&self, text: String) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::Type { text }));
+    }
+
+    /// Enter, or a click, on row `at` of the rows the card shows, which are those of `shown_for`. Where the field holds
+    /// newer text, the core acts on that text's first row (rule 7).
+    pub fn enter(&self, at: u32, shown_for: String) {
+        let text = locked(&self.typed).clone();
+        let _ = self.asks.send(Asked::Go(GoTo::Enter { text, shown_for, at }));
+    }
+
+    /// Escape, or Backspace in the empty field: back a level, or closed at the top.
+    pub fn back(&self) {
+        let _ = self.asks.send(Asked::Go(GoTo::Back));
+    }
+
+    /// Closed without Enter: ⌘K again, a click outside.
+    pub fn close(&self) {
+        let _ = self.asks.send(Asked::Go(GoTo::Close));
     }
 }
 

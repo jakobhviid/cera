@@ -560,7 +560,9 @@ pub fn app_rows(here: Here, platform: Platform) -> Vec<Row> {
         .iter()
         .filter(|(name, _, _)| *name != own)
         .map(|(name, title, aliases)| {
-            Row::new(format!("cmd:{name}"), RowKind::Command, *title).aliases(aliases.iter().copied()).key(key_in(here, name, platform))
+            // The Mac's name for Preferences (docs/design/mac.md, "Settings").
+            let title = if platform == Platform::Mac && *name == "preferences" { "Settings…" } else { title };
+            Row::new(format!("cmd:{name}"), RowKind::Command, title).aliases(aliases.iter().copied()).key(key_in(here, name, platform))
         })
         .collect()
 }
@@ -701,6 +703,33 @@ pub fn list(here: Here, platform: Platform, parts: Parts) -> Vec<Row> {
         .chain(settings)
         .filter(|row| seen.insert(row.id.clone()))
         .collect()
+}
+
+/// What shows before anything is typed at Go To's top level, in every window: the rows used most lately, of any kind,
+/// then in the list's order (the places first on a first run), at most [`people::BEFORE_MOST`]; the thing in view's
+/// few come before them.
+pub const BEFORE: crate::goto::order::Before = crate::goto::order::Before::With(people::BEFORE_KINDS, people::BEFORE_MOST);
+
+/// **Go To's top level in `here`**, from what the window gathered (`parts`): the one list ([`list`]), the search row
+/// last with the search field's key, and what shows first ([`BEFORE`]).
+pub fn top(here: Here, platform: Platform, parts: Parts) -> crate::goto::order::List {
+    let mut level = crate::goto::order::List::new(people::top_words(), list(here, platform, parts));
+    level.before = BEFORE;
+    level.search = Some(key_in(here, "search-messages", platform));
+    level
+}
+
+/// **An event's actions as a level** (rule 3), the event at the top (its title, its time and calendar): its actions
+/// ([`event_actions`]) and then the people on it ([`event_people`]), from every window.
+pub fn event_level(title: &str, when: &str, calendar: &str, facts: EventFacts, people: Vec<Row>) -> crate::goto::order::List {
+    let mut rows = event_actions(facts);
+    rows.extend(people);
+    let words = people::LevelWords {
+        title: title.to_owned(),
+        placeholder: format!("Actions for {title}"),
+        header: Some((title.to_owned(), format!("{when} · {calendar}"))),
+    };
+    crate::goto::order::List::new(words, rows)
 }
 
 /// How many of the thing in view's rows show before anything is typed, ahead of what shows there otherwise.

@@ -14,18 +14,17 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::sync::Arc;
 
 use adw::prelude::*;
-use cera_core::goto::{Creates, Note, Row, RowKind, creation, search_row};
+use cera_core::goto::{Note, Row, RowKind};
 use gtk::{gdk, gio, glib};
-use quickpick::{Candidate, FileStore, Hit, Query, Ranker};
 
-/// What is learned of one family of lists, in one file of the data folder.
+/// What is learned of one family of lists, in one file of the data folder: the core's (`cera_core::goto::learned`,
+/// its files and its rule), held here for GNOME's windows.
 pub struct Learned {
-    store: RefCell<Option<FileStore>>,
+    store: Arc<cera_core::goto::learned::Learned>,
 }
 
 thread_local! {
@@ -39,8 +38,8 @@ impl Learned {
     pub fn open(file: &str) -> Rc<Self> {
         SHARED.with_borrow_mut(|shared| {
             Rc::clone(shared.entry(file.to_owned()).or_insert_with(|| {
-                let path: Option<PathBuf> = cera_linux::paths::paths().map(|paths| paths.data.join(file));
-                Rc::new(Self { store: RefCell::new(path.map(FileStore::open)) })
+                let data = cera_linux::paths::paths().map(|paths| paths.data);
+                Rc::new(Self { store: cera_core::goto::learned::Learned::of(data.as_deref(), file) })
             }))
         })
     }
@@ -48,51 +47,29 @@ impl Learned {
     /// Nothing learned and nothing kept, for a test.
     #[cfg(test)]
     pub fn none() -> Rc<Self> {
-        Rc::new(Self { store: RefCell::new(None) })
+        Rc::new(Self { store: cera_core::goto::learned::Learned::none() })
     }
 
     /// `id` picked for `typed`.
     pub fn learn(&self, id: &str, typed: &str) {
-        let mut store = self.store.borrow_mut();
-        let Some(store) = store.as_mut() else { return };
-        let key = Query::parse(typed).key();
-        let now = SystemTime::now();
-        store.change(|learned| if key.is_empty() { learned.used(id, now) } else { learned.picked(id, &key, now) });
-        if let Err(error) = store.save() {
+        if let Err(error) = self.store.learn(id, typed) {
             glib::g_warning!("cera", "Go To could not keep what it learned: {error}");
         }
     }
 
     /// Forgets everything learned (Preferences, Privacy and Security): the lists show the first run's order again.
     pub fn forget_all(&self) {
-        let mut store = self.store.borrow_mut();
-        let Some(store) = store.as_mut() else { return };
-        store.change(quickpick::Store::forget_all);
-        if let Err(error) = store.save() {
+        if let Err(error) = self.store.forget_all() {
             glib::g_warning!("cera", "Go To could not forget what it learned: {error}");
         }
     }
 
-    fn used(&self, id: &str) -> bool {
-        self.store.borrow().as_ref().is_some_and(|store| store.store().last_used(id).is_some())
-    }
-
-    fn with<T>(&self, read: impl FnOnce(&quickpick::Store) -> T) -> T {
-        let store = self.store.borrow();
-        let empty = quickpick::Store::new();
-        read(store.as_ref().map_or(&empty, FileStore::store))
+    fn core(&self) -> &cera_core::goto::learned::Learned {
+        &self.store
     }
 }
 
-/// What shows before anything is typed.
-#[derive(Clone, Copy)]
-pub enum Before {
-    /// A picker's or a person's: every row, those used most lately first.
-    All,
-    /// The Contacts window's: the rows whose IDs start with one of these, those used most lately first, then in the
-    /// order given, at most this many (a contacts list has thousands, so it is never what shows first).
-    With(&'static [&'static str], usize),
-}
+pub use cera_core::goto::order::{Before, Create, Shown};
 
 /// What Enter on a row does, told the row and the text typed: for a row that opens a list ("›"), the list. For any
 /// other row it is called once the dialog has closed, and gives none.
@@ -126,33 +103,11 @@ pub struct Level {
     pub act: Act,
 }
 
-/// The creation row a level offers (rule 9): what it makes, the names it must not match, and its note where Enter
-/// would do nothing (an account the selection touches at its plan's limit).
-pub struct Create {
-    pub creates: Creates,
-    pub names: Vec<String>,
-    pub note: Option<Note>,
-}
-
-impl Create {
-    pub fn new(creates: Creates, names: Vec<String>) -> Self {
-        Create { creates, names, note: None }
-    }
-}
-
-/// A row as shown: the row, the word at its end (its kind's, or "Suggested"), and for a message the search field
-/// found, where it was found ("Found on this computer", `cera_core::searching::Origin`), in its tooltip and spoken
-/// with it: no mark on the row, since a row's marks say what Enter does (rule 2).
-#[derive(Clone)]
-pub struct Shown {
-    pub row: Row,
-    pub kind: &'static str,
-    pub found: Option<&'static str>,
-}
-
-impl Shown {
-    pub fn of(row: Row) -> Self {
-        Shown { kind: row.kind.word(), row, found: None }
+impl Level {
+    /// The core's level (`cera_core::one_list`), with what is learned in `learned` and what Enter does here.
+    pub fn of(list: cera_core::goto::order::List, learned: &Rc<Learned>, act: Act) -> Self {
+        let cera_core::goto::order::List { title, placeholder, header, rows, before, create, search, suggest } = list;
+        Level { title, placeholder, header, person_card: None, rows, before, create, reads: None, search, suggest, learned: Rc::clone(learned), act }
     }
 }
 
@@ -311,80 +266,30 @@ impl RowList {
 /// A level opened, with what was typed in it when the next one opened over it.
 struct Open {
     level: Level,
-    candidates: Vec<Candidate>,
-    index: HashMap<String, usize>,
+    order: cera_core::goto::order::Order,
     typed: String,
 }
 
 impl Open {
     fn new(level: Level) -> Self {
-        let candidates = level.rows.iter().map(|row| Candidate::new(row.entry())).collect();
-        let index = level.rows.iter().enumerate().map(|(at, row)| (row.id.clone(), at)).collect();
-        Open { level, candidates, index, typed: String::new() }
+        let order = cera_core::goto::order::Order::new(&level.rows);
+        Open { level, order, typed: String::new() }
     }
 
-    /// The rows for `text`: before anything is typed what `before` says, else the ranked matches; then the creation
-    /// row, then Go To's search row.
+    /// The rows for `text`: Go To's order, the core's (`cera_core::goto::order`).
     fn rows(&self, text: &str) -> Vec<Shown> {
         let level = &self.level;
-        let query = Query::parse(text);
-        let in_view = |id: &str| self.index.get(id).is_some_and(|&at| level.rows[at].in_view);
-        let hits: Vec<Hit> = level.learned.with(|store| {
-            let ranker = Ranker::new(store, SystemTime::now());
-            // The thing in view's few first, before anything is typed (`cera_core::one_list`); typed, its rows come
-            // first within their match's tier.
-            let first: Vec<Hit> = if query.is_empty() {
-                let near: Vec<Candidate> = self.candidates.iter().filter(|candidate| in_view(candidate.id())).cloned().collect();
-                ranker.initial(&near, cera_core::one_list::IN_VIEW_FIRST)
-            } else {
-                Vec::new()
-            };
-            let rest = match (query.is_empty(), level.before) {
-                (false, _) => cera_core::one_list::context_first(ranker.rank(&query, &self.candidates), in_view),
-                (true, Before::All) => ranker.initial(&self.candidates, usize::MAX),
-                (true, Before::With(prefixes, limit)) => {
-                    let shown: Vec<Candidate> = self
-                        .candidates
-                        .iter()
-                        .filter(|candidate| prefixes.iter().any(|prefix| candidate.id().starts_with(prefix)))
-                        .cloned()
-                        .collect();
-                    ranker.initial(&shown, limit)
-                }
-            };
-            let shown: Vec<String> = first.iter().map(|hit| hit.id().to_owned()).collect();
-            first.into_iter().chain(rest.into_iter().filter(|hit| !shown.iter().any(|id| id == hit.id()))).collect()
-        });
-        let mut shown: Vec<Shown> = hits
-            .iter()
-            .filter_map(|hit| self.index.get(hit.id()))
-            .map(|&at| Shown::of(level.rows[at].clone()))
-            .collect();
-        if level.suggest
-            && text.trim().is_empty()
-            && let Some(first) = shown.first_mut()
-            && level.learned.used(&first.row.id)
-        {
-            first.kind = "Suggested";
-        }
-        if let Some(create) = &level.create
-            && let Some(row) = creation(text, create.names.iter().map(String::as_str), create.creates)
-        {
-            shown.push(Shown::of(row.note(create.note.clone())));
-        }
-        if let Some(reads) = &level.reads
-            && !query.commands_only
-            && let Some(row) = reads(text)
-        {
-            shown.push(Shown::of(row));
-        }
-        if let Some(key) = &level.search
-            && !query.commands_only
-            && let Some(row) = search_row(text, key.clone())
-        {
-            shown.push(Shown::of(row));
-        }
-        shown
+        let reads = level.reads.as_deref().map(|reads| reads as &dyn Fn(&str) -> Option<Row>);
+        let of = cera_core::goto::order::Of {
+            rows: &level.rows,
+            before: level.before,
+            create: level.create.as_ref(),
+            reads,
+            search: level.search.as_ref(),
+            suggest: level.suggest,
+            learned: level.learned.core(),
+        };
+        self.order.rows(of, text)
     }
 }
 
@@ -1066,12 +971,12 @@ mod tests {
             Row::new("cmd:archive", RowKind::Command, "Archive").in_view(),
             Row::new("person:arch@example.org", RowKind::Person, "Archie").opens(),
         ];
-        let open = Open::new(level(rows, crate::one_list::BEFORE));
+        let open = Open::new(level(rows, cera_core::one_list::BEFORE));
         assert_eq!(ids(&open.rows("")), ["cmd:reply", "cmd:archive", "place:inbox", "place:archive", "person:arch@example.org"]);
         assert_eq!(ids(&open.rows("arch"))[0], "cmd:archive", "the message's Archive before the person and the place");
         assert_eq!(ids(&open.rows("go to arch"))[0], "place:archive", "a better match stays above");
         // Without anything in view, the list is as it always was.
-        let plain = Open::new(level(vec![Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"), Row::new("cmd:reply", RowKind::Command, "Reply")], crate::one_list::BEFORE));
+        let plain = Open::new(level(vec![Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"), Row::new("cmd:reply", RowKind::Command, "Reply")], cera_core::one_list::BEFORE));
         assert_eq!(ids(&plain.rows("")), ["place:inbox", "cmd:reply"]);
     }
 
@@ -1100,7 +1005,7 @@ mod tests {
                         Row::new("cmd:next", RowKind::Command, "Next Message"),
                         Row::new("place:inbox", RowKind::Mailbox, "Go to Inbox"),
                     ],
-                    crate::one_list::BEFORE,
+                    cera_core::one_list::BEFORE,
                 );
                 level.act = Rc::new(move |row, _| {
                     acted.borrow_mut().push(row.id.clone());

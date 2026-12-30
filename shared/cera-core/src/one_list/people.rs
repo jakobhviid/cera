@@ -248,6 +248,23 @@ pub fn events_with_words(name: &str, address: &str) -> LevelWords {
     LevelWords { title: format!("Events With {shown}"), placeholder: format!("Events with {shown}"), header: Some((shown.to_owned(), "Events".to_owned())) }
 }
 
+/// **A person's actions as a level** (rule 3), the person at the top: the one list's actions for them
+/// ([`super::person_actions`]), the same from every window.
+pub fn person_level(known: &Known, facts: PersonFacts) -> crate::goto::order::List {
+    crate::goto::order::List::new(person_words(known), super::person_actions(facts))
+}
+
+/// Add to Existing Contact… for `address` (met as `name`) as a level: the contacts (`entries`), each once with its
+/// addresses under it.
+pub fn existing_contact_level(name: &str, address: &str, entries: &[Entry]) -> crate::goto::order::List {
+    crate::goto::order::List::new(existing_contact_words(name, address), super::existing_contact_rows(entries))
+}
+
+/// A person's Events as a level: the events found with them (`events`, each an event's row).
+pub fn events_with_level(name: &str, address: &str, events: Vec<Row>) -> crate::goto::order::List {
+    crate::goto::order::List::new(events_with_words(name, address), events)
+}
+
 /// The name a new card made by Add to Contacts… is filled with: none where the name met is an address.
 pub fn new_card_name(name: &str) -> &str {
     if name.contains('@') { "" } else { name }

@@ -253,6 +253,20 @@ async fn keep_places(mut accounts: watch::Receiver<Arc<Vec<Served>>>, sender: wa
     }
 }
 
+/// The sidebar's rows now, read from the stores of the accounts `served` (no request): what Go To's places are made
+/// from as it opens.
+pub(super) async fn places_now(served: &[Served]) -> Vec<PlaceRow> {
+    let mut now = Vec::new();
+    for served in served {
+        let places = match &served.open {
+            Some(open) => open.places().await.ok(),
+            None => None,
+        };
+        now.push(AccountPlaces { key: served.account.user_id.clone(), label: served.label.clone(), places });
+    }
+    place_rows(&now)
+}
+
 fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Inbox => "inbox",
