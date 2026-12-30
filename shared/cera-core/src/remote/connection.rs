@@ -102,6 +102,14 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             let _ = out.send(frame).await;
         }
     }
+    // A Mail app is told what is on its way as it connects, for its sidebar's foot; with nothing, nothing.
+    let flights = inner.flying.rows();
+    if hello.app == cera_wire::hello::App::Mail
+        && !flights.is_empty()
+        && let Ok(frame) = Frame::of(&FromCore::Flights { flights })
+    {
+        let _ = out.send(frame).await;
+    }
 
     loop {
         let mut frame = match frame::read(&mut reading).await {
@@ -218,6 +226,19 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
             }
+            ToCore::Composer { ask, request } => {
+                // The request's kind alone: what is written is the person's.
+                tracing::debug!("an app's composer asked");
+                let (inner, sessions, out) = (Arc::clone(&inner), Arc::clone(&open.composers), out.clone());
+                let tail = std::mem::take(&mut frame.tail);
+                tokio::spawn(async move {
+                    let answer = super::composer::run(&inner, &sessions, &out, request, tail).await;
+                    if let Ok(frame) = Frame::of(&FromCore::Composer { ask, answer }) {
+                        let _ = out.send(frame).await;
+                    }
+                });
+            }
+            ToCore::ComposerTyped { composer } => open.composers.typed(composer),
         }
     }
     // Its views close with it (`Open`'s drop).
@@ -237,13 +258,15 @@ struct Open {
     selections: HashMap<u64, Vec<String>>,
     /// Its Go To.
     go_to: Option<tokio::task::AbortHandle>,
+    /// Its composers: closed with it, each as its window would close.
+    composers: Arc<super::composer::Sessions>,
 }
 
 impl Open {
     fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
         inner.connected.send_modify(|connected| *connected += 1);
         inner.windows_of(connection, None, true);
-        Self { inner, connection, writer, views: HashMap::new(), mailboxes: HashMap::new(), selections: HashMap::new(), go_to: None }
+        Self { inner, connection, writer, views: HashMap::new(), mailboxes: HashMap::new(), selections: HashMap::new(), go_to: None, composers: Arc::default() }
     }
 }
 

@@ -76,6 +76,7 @@ final class MailModel {
 
     /// A place carried here (`ClientModel.place`): Go To's place, the Inbox, a message's notification.
     func take(_ route: Route) -> Bool {
+        if Composers.shared.take(route) { return true }
         switch route {
         case .showPlace(let key):
             show(key)

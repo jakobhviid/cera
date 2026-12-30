@@ -392,7 +392,7 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "A message you begin, a reply and a forward too, starts with the signature of its From address, below the place to write",
         keywords: "reply signature, forward signature, sign off",
-        platforms: LINUX,
+        platforms: BOTH,
         ..row(SettingId::SignatureInReplies, Page::Mail, COMPOSING, "Signature in Replies and Forwards", Owner::Cera)
     },
     SettingRow {

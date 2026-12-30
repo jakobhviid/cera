@@ -211,6 +211,27 @@ fn portal_string(value: &glib::Variant) -> Option<String> {
     value.get::<String>()
 }
 
+/// A moment's time of day as the desktop's clock writes it, in this computer's zone: the core's words take it
+/// (`cera_core::composer::window`).
+pub fn clock_of_zoned(time: &jiff::Zoned) -> String {
+    let time = time.with_time_zone(jiff::tz::TimeZone::system());
+    glib::DateTime::from_local(
+        i32::from(time.year()),
+        i32::from(time.month()),
+        i32::from(time.day()),
+        i32::from(time.hour()),
+        i32::from(time.minute()),
+        0.0,
+    )
+    .map(|time| clock_of(&time))
+    .unwrap_or_default()
+}
+
+/// Now, in this computer's zone.
+pub fn now_zoned() -> jiff::Zoned {
+    jiff::Zoned::now()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -20,16 +20,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::time::SystemTime;
 
 use adw::prelude::*;
 use cera_core::card_names::CardNames;
-use cera_core::recipients::{self, Address, Field, Person, Protection, Suggestion, SuggestionKind, Token, Wanted};
+use cera_core::recipients::{self, Address, Field, Person, Protection, Suggestion, Token, Wanted};
 use gtk::{gdk, gio, glib};
-use quickpick::{Candidate, Entry, Kind, Query, Ranker};
 
-/// At most this many rows show under the field.
-const ROWS: usize = 8;
 
 /// A recipient field.
 #[derive(Clone)]
@@ -43,8 +39,7 @@ struct Inner {
     entry: gtk::Entry,
     tokens: RefCell<Vec<Shown>>,
     /// What can be completed, as gathered when the composer opened, and folded for the engine.
-    suggestions: RefCell<Rc<Vec<Suggestion>>>,
-    candidates: RefCell<Rc<Vec<Candidate>>>,
+    completion: RefCell<Rc<Completion>>,
     popover: gtk::Popover,
     list: gtk::ListBox,
     /// The rows shown, as `list` holds them.
@@ -98,13 +93,7 @@ struct Shown {
     widget: gtk::Box,
 }
 
-/// A row under the field.
-#[derive(Clone)]
-enum Choice {
-    Suggestion(Suggestion),
-    /// The text typed, read as this address.
-    Typed(Address),
-}
+use cera_core::recipients::typing::{Choice, Completion};
 
 impl Recipients {
     /// The field `field`, named for the screen reader ("To", "Cc", "Bcc").
@@ -152,8 +141,7 @@ impl Recipients {
             root,
             entry,
             tokens: RefCell::default(),
-            suggestions: RefCell::default(),
-            candidates: RefCell::default(),
+            completion: RefCell::default(),
             popover,
             list,
             choices: RefCell::default(),
@@ -327,22 +315,7 @@ impl Recipients {
 
     /// What can be completed: every open account's contacts and groups, gathered once.
     pub fn set_suggestions(&self, suggestions: Rc<Vec<Suggestion>>) {
-        let candidates = suggestions
-            .iter()
-            .enumerate()
-            .map(|(at, suggestion)| {
-                let entry = Entry::new(at.to_string(), Kind::Place, suggestion.name.clone());
-                let entry = match &suggestion.kind {
-                    SuggestionKind::Person { email, .. } => entry.detail(email.clone()).aliases([email.clone()]),
-                    SuggestionKind::Group { members } => {
-                        entry.detail(members_count(members.len())).terms(members.iter().map(|member| member.email.clone()))
-                    }
-                };
-                Candidate::new(entry)
-            })
-            .collect();
-        self.inner.candidates.replace(Rc::new(candidates));
-        self.inner.suggestions.replace(suggestions);
+        self.inner.completion.replace(Rc::new(Completion::new((*suggestions).clone())));
     }
 
     /// The account written from (or the event's), whose contacts' cards name the tokens first.
@@ -514,20 +487,12 @@ impl Recipients {
             return;
         }
         let text = inner.entry.text().to_string();
-        if let Some((head, tail)) = split_last(&text) {
-            let (found, rest) = recipients::addresses(head);
-            if !found.is_empty() {
-                for address in found {
-                    self.add(Wanted::Person(address));
-                }
-                let mut left = rest.join(", ");
-                if !left.is_empty() {
-                    left.push_str(", ");
-                }
-                left.push_str(tail.trim_start());
-                self.set_text(&left);
-                self.emit();
+        if let Some((found, left)) = recipients::typing::typed(&text) {
+            for address in found {
+                self.add(Wanted::Person(address));
             }
+            self.set_text(&left);
+            self.emit();
         }
         self.show_choices();
     }
@@ -553,14 +518,7 @@ impl Recipients {
     /// The rows for the text typed: the contacts and groups it matches, ranked by the engine, those already in the
     /// field left out; then, last, the address typed if no row is it.
     fn choices(&self, text: &str) -> Vec<Choice> {
-        let query = Query::parse(text);
-        if text.trim().is_empty() || query.commands_only {
-            return Vec::new();
-        }
-        let suggestions = Rc::clone(&self.inner.suggestions.borrow());
-        let candidates = Rc::clone(&self.inner.candidates.borrow());
-        let store = quickpick::Store::new();
-        let hits = Ranker::new(&store, SystemTime::now()).rank(&query, &candidates);
+        let completion = Rc::clone(&self.inner.completion.borrow());
         let held = self.addresses();
         let held_groups: Vec<String> = self
             .inner
@@ -572,27 +530,7 @@ impl Recipients {
                 Wanted::Person(_) => None,
             })
             .collect();
-        let mut rows: Vec<Choice> = hits
-            .iter()
-            .filter_map(|hit| hit.entry.id.parse::<usize>().ok().and_then(|at| suggestions.get(at)))
-            .filter(|suggestion| match &suggestion.kind {
-                SuggestionKind::Person { email, .. } => !held.iter().any(|known| known.eq_ignore_ascii_case(email)),
-                SuggestionKind::Group { .. } => !held_groups.contains(&suggestion.name),
-            })
-            .take(ROWS)
-            .cloned()
-            .map(Choice::Suggestion)
-            .collect();
-        if let Some(address) = recipients::address(text) {
-            let listed = rows.iter().any(|row| {
-                matches!(row, Choice::Suggestion(Suggestion { kind: SuggestionKind::Person { email, .. }, .. })
-                    if email.eq_ignore_ascii_case(&address.email))
-            });
-            if !listed && !held.iter().any(|known| known.eq_ignore_ascii_case(&address.email)) {
-                rows.push(Choice::Typed(address));
-            }
-        }
-        rows
+        completion.choices(text, &held, &held_groups)
     }
 
     fn show_choices(&self) {
@@ -643,19 +581,7 @@ impl Recipients {
     /// Takes the row at `at`: a token of it, the text cleared.
     fn take(&self, at: i32) {
         let Some(choice) = usize::try_from(at).ok().and_then(|at| self.inner.choices.borrow().get(at).cloned()) else { return };
-        let wanted = match choice {
-            Choice::Typed(address) => Wanted::Person(address),
-            Choice::Suggestion(suggestion) => match suggestion.kind {
-                SuggestionKind::Person { email, .. } => {
-                    let name = if suggestion.name.eq_ignore_ascii_case(&email) { String::new() } else { suggestion.name };
-                    Wanted::Person(Address { name, email })
-                }
-                SuggestionKind::Group { members } => {
-                    let total = members.len() as u64;
-                    Wanted::Group { name: suggestion.name, members, total }
-                }
-            },
-        };
+        let wanted = choice.wanted();
         self.add(wanted);
         self.set_text("");
         self.inner.popover.popdown();
@@ -665,13 +591,7 @@ impl Recipients {
 
     /// A new token, being checked, unless the field goes to every address of it already.
     fn add(&self, wanted: Wanted) {
-        let held = self.addresses();
-        let new = |email: &str| !held.iter().any(|known| known.eq_ignore_ascii_case(email));
-        let fresh = match &wanted {
-            Wanted::Person(address) => new(&address.email),
-            Wanted::Group { members, .. } => members.iter().any(|member| new(&member.email)),
-        };
-        if fresh {
+        if recipients::typing::adds(&wanted, &self.addresses()) {
             let members = match &wanted {
                 Wanted::Group { members, .. } => members
                     .iter()
@@ -1082,27 +1002,7 @@ fn copying(target: &gtk::DropTarget) -> bool {
 
 /// An address as one would type it: "Anna Berg <anna@example.com>", or the address alone.
 fn written(address: &Address) -> String {
-    if address.name.is_empty() { address.email.clone() } else { format!("{} <{}>", address.name, address.email) }
-}
-
-fn members_count(count: usize) -> String {
-    if count == 1 { "1 member".to_owned() } else { format!("{count} members") }
-}
-
-/// `text` split at its last comma, semicolon or line end outside quotes and angle brackets, if it has one.
-fn split_last(text: &str) -> Option<(&str, &str)> {
-    let (mut quoted, mut angled) = (false, false);
-    let mut last = None;
-    for (at, c) in text.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '<' if !quoted => angled = true,
-            '>' if !quoted => angled = false,
-            ',' | ';' | '\n' | '\r' if !quoted && !angled => last = Some(at),
-            _ => {}
-        }
-    }
-    last.map(|at| (&text[..at], &text[at + 1..]))
+    recipients::typing::written(address)
 }
 
 /// A token as it shows: the lock, the warning or the error at its start, or a spinner while being checked; the name
@@ -1131,63 +1031,38 @@ fn show_token(widget: &gtk::Box, wanted: &Wanted, protection: &Protection, membe
         widget.update_property(&[gtk::accessible::Property::Label(&format!("{title}, {note}"))]);
         return;
     }
-    let icon = match protection {
-        Protection::EndToEnd { .. } | Protection::PasswordProtected => Some(("channel-secure-symbolic", "lock")),
-        Protection::Problem(_) => Some(("dialog-warning-symbolic", "warning")),
-        Protection::Invalid(_) => Some(("dialog-error-symbolic", "error")),
-        Protection::Checking | Protection::NotChecked | Protection::Plain { .. } => None,
-    };
-    if *protection == Protection::Checking {
-        widget.append(&adw::Spinner::builder().width_request(12).height_request(12).build());
-    } else if let Some((name, class)) = icon {
-        let image = gtk::Image::from_icon_name(name);
-        image.add_css_class(class);
-        widget.append(&image);
-    }
-    let (title, detail) = match wanted {
-        Wanted::Person(address) if named(address).is_empty() => (address.email.clone(), address.email.clone()),
-        Wanted::Person(address) => (named(address), written(address)),
-        Wanted::Group { name, members: wanted, .. } => {
-            let detail = if members.is_empty() {
-                wanted.iter().map(written).collect::<Vec<_>>().join("\n")
-            } else {
-                members.iter().map(|member| format!("{}: {}", member.email, member.protection.words())).collect::<Vec<_>>().join("\n")
+    let words = recipients::typing::token_words(wanted, protection, members, &named);
+    match words.look {
+        "checking" => widget.append(&adw::Spinner::builder().width_request(12).height_request(12).build()),
+        "lock" | "warning" | "error" => {
+            let name = match words.look {
+                "lock" => "channel-secure-symbolic",
+                "warning" => "dialog-warning-symbolic",
+                _ => "dialog-error-symbolic",
             };
-            (format!("{name} ({})", wanted.len()), detail)
+            let image = gtk::Image::from_icon_name(name);
+            image.add_css_class(words.look);
+            widget.append(&image);
         }
-    };
-    widget.append(&gtk::Label::builder().label(&title).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(32).build());
-    let tooltip = match wanted {
-        Wanted::Group { .. } => detail,
-        Wanted::Person(_) => format!("{detail}\n{}", protection.words()),
-    };
-    widget.set_tooltip_text(Some(&tooltip));
+        _ => {}
+    }
+    widget.append(&gtk::Label::builder().label(&words.title).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(32).build());
+    widget.set_tooltip_text(Some(&words.tip));
     for name in ["waiting", "invalid"] {
         widget.remove_css_class(name);
     }
-    match protection {
-        Protection::Checking | Protection::NotChecked => widget.add_css_class("waiting"),
-        Protection::Invalid(_) => widget.add_css_class("invalid"),
+    match words.look {
+        "checking" | "unchecked" => widget.add_css_class("waiting"),
+        "error" => widget.add_css_class("invalid"),
         _ => {}
     }
-    let spoken = format!("{title}, {}", protection.words());
-    widget.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    widget.update_property(&[gtk::accessible::Property::Label(&words.spoken)]);
 }
 
 /// A row under the field: the name, the address under it, and its kind, dimly, at the end.
 fn choice_row(choice: &Choice) -> gtk::ListBoxRow {
-    let (title, detail, kind) = match choice {
-        Choice::Suggestion(suggestion) => match &suggestion.kind {
-            SuggestionKind::Person { email, .. } => {
-                let title = if suggestion.name.is_empty() { email.clone() } else { suggestion.name.clone() };
-                let detail = (!title.eq_ignore_ascii_case(email)).then(|| email.clone());
-                (title, detail, "Person")
-            }
-            SuggestionKind::Group { members } => (suggestion.name.clone(), Some(members_count(members.len())), "Group"),
-        },
-        Choice::Typed(address) if address.name.is_empty() => (address.email.clone(), None, "Address"),
-        Choice::Typed(address) => (address.name.clone(), Some(address.email.clone()), "Address"),
-    };
+    let words = choice.words();
+    let (title, detail, kind) = (words.title, words.detail, words.kind);
     let title_label = gtk::Label::builder().label(&title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
     texts.append(&title_label);
@@ -1204,25 +1079,13 @@ fn choice_row(choice: &Choice) -> gtk::ListBoxRow {
     row_box.append(&texts);
     row_box.append(&kind_label);
     let row = gtk::ListBoxRow::builder().child(&row_box).focusable(false).build();
-    let spoken = [Some(title.as_str()), detail.as_deref(), Some(kind)].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    row.update_property(&[gtk::accessible::Property::Label(&words.spoken)]);
     row
 }
 
 #[cfg(test)]
 mod tests {
-    use super::split_last;
 
-    #[test]
-    fn a_separator_inside_a_name_is_no_separator() {
-        assert_eq!(split_last("anna@example.com, bo"), Some(("anna@example.com", " bo")));
-        assert_eq!(split_last("\"Berg, Anna\" <anna@example.com>"), None);
-        assert_eq!(split_last("a@x.ch; b@x.ch\n"), Some(("a@x.ch; b@x.ch", "")));
-        assert_eq!(split_last("anna"), None);
-    }
-
-    /// An attendee is made optional or required again, as the web calendar's participant row does, and the token says
-    /// it; the field says it changed, which is what makes the form's Save find a change to write.
     #[test]
     fn an_attendee_is_made_optional_and_required_again() {
         crate::gtk_test::run("an_attendee_is_made_optional_and_required_again", || {

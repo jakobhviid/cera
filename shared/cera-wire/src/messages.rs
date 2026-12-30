@@ -58,6 +58,12 @@ pub enum ToCore {
     /// Proton's event loop, the calendars' checks and the content fill by the most in use of its apps' (ARCHITECTURE.md,
     /// "The event loop slows when no window is open"). An app that has not said counts as in use.
     Windows { windows: Windows },
+    /// A composer's session (`crate::composer`): one [`FromCore::Composer`] answers it; a file's bytes are the frame's
+    /// tail ([`crate::composer::ComposerRequest::Attach`]).
+    Composer { ask: Ask, request: crate::composer::ComposerRequest },
+    /// The person changed the text of the composer `composer` (a keystroke): the core's save pace counts it, and asks
+    /// for the document when a save is due ([`FromCore::ComposerWants`]). Never answered, and asks Proton nothing.
+    ComposerTyped { composer: crate::composer::ComposerId },
 }
 
 /// How an app's windows stand: one on screen in the app in front (`in-use`), shown but behind another app or covered
@@ -110,6 +116,15 @@ pub enum FromCore {
     /// After Archiving or Deleting says), or, where `select` is false, the one to give the keyboard's focus to with
     /// nothing selected (Back to the List).
     Follow { view: ViewId, key: String, select: bool },
+    /// The answer to [`ToCore::Composer`] `ask`.
+    Composer { ask: Ask, answer: crate::composer::ComposerAnswer },
+    /// How the composer `composer` stands now, whole: a token checked, a file uploaded, the draft saved.
+    ComposerState { composer: crate::composer::ComposerId, state: crate::composer::ComposerState },
+    /// The save pace asks for the composer's document: the app answers with [`crate::composer::ComposerRequest::Save`].
+    ComposerWants { composer: crate::composer::ComposerId },
+    /// The messages on their way and the drafts just discarded, said whole to every Mail app each time they change
+    /// and as it connects: the sidebar's foot shows them, with Undo.
+    Flights { flights: Vec<crate::composer::Flight> },
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
@@ -433,6 +448,8 @@ pub enum Route {
     NewContact,
     /// A new contact made of a name and an address (Add to Contacts… on a sender or a person), in Contacts' window.
     AddToContacts { name: String, address: String },
+    /// The draft `id` of `account` in a composer window: Undo of a send or a discard, Open Draft.
+    OpenDraft { account: String, id: u64 },
     /// The account that must sign in again, `account` its user ID: the app brings its page forward.
     SignIn { account: String },
     /// Settings, in the app last in front.

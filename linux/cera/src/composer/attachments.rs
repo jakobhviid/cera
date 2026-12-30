@@ -196,23 +196,20 @@ impl Files {
             chip.state.remove(&child);
         }
         chip.widget.remove_css_class("failed");
-        let said = match &file.state {
-            // The sender's key, or a message forwarded as an attachment, before the draft's first save: it goes up
-            // with that save, or with the send's.
-            FileState::Waiting if file.until_saved => "attached when the draft is saved".to_owned(),
+        let (said, look) = cera_core::composer::window::file_said(file);
+        match &file.state {
+            FileState::Waiting if file.until_saved => {}
             FileState::Waiting | FileState::Uploading => {
                 chip.state.append(&adw::Spinner::builder().width_request(14).height_request(14).build());
-                "uploading".to_owned()
             }
-            FileState::Uploaded => "attached".to_owned(),
+            FileState::Uploaded => {}
             FileState::Offline => {
                 let image = gtk::Image::from_icon_name("network-offline-symbolic");
                 image.add_css_class("dimmed");
                 chip.state.append(&image);
-                "waiting to be online".to_owned()
             }
-            FileState::Failed(why) => {
-                chip.widget.add_css_class("failed");
+            FileState::Failed(_) => {
+                chip.widget.add_css_class(look);
                 let image = gtk::Image::from_icon_name("dialog-warning-symbolic");
                 chip.state.append(&image);
                 let retry = gtk::Button::builder().label("Retry").valign(gtk::Align::Center).build();
@@ -224,19 +221,12 @@ impl Files {
                     }
                 });
                 chip.state.append(&retry);
-                format!("not uploaded: {why}")
             }
-        };
+        }
         let size = size_words(file.size);
-        chip.widget.set_tooltip_text(Some(&format!("{}, {size}\n{}", file.name, capitalized(&said))));
+        chip.widget.set_tooltip_text(Some(&cera_core::composer::window::file_tip(file)));
         chip.widget.update_property(&[gtk::accessible::Property::Label(&format!("{}, {size}, {said}", file.name))]);
     }
-}
-
-/// `text` with its first letter capital.
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// The desktop's content type for a MIME type, for its icon.

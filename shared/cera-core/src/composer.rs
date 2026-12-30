@@ -11,6 +11,7 @@
 
 pub mod lines;
 pub mod remembered;
+pub mod window;
 
 use kuchikiki::NodeRef;
 use kuchikiki::traits::TendrilSink;

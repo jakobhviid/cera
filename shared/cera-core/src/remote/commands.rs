@@ -30,7 +30,7 @@ pub(super) async fn change(inner: &Inner, change: cera_wire::messages::Change) -
     super::settings::change(inner, change).await
 }
 
-pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
+pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
     // The core process's own: its owner does them (`Process::asked`).
     let asked = match command.name.as_str() {
         super::asked::QUIT_CERA => Some(Asked::QuitCera),
@@ -63,6 +63,15 @@ pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
         name if !command.rows.is_empty() && super::mailbox::ON_ROWS.contains(&name) => on_rows(inner, command).await,
         "mark-read" => mark_read(inner, command).await,
         FORGET_GO_TO => forget_go_to(inner),
+        // A message on its way or a draft just discarded is taken back before anything else (Edit ▸ Undo Send).
+        "undo" if inner.flying.newest_undo().is_some() => {
+            let key = inner.flying.newest_undo().unwrap_or_default();
+            drop(_one_at_a_time);
+            match inner.flying.act(inner, key, "undo").await {
+                cera_wire::composer::ComposerAnswer::Refused { words } => refused(words),
+                _ => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() },
+            }
+        }
         "undo" => undo(inner).await,
         name => match crate::commands::definition(name) {
             Some(definition) => refused(format!("{} is not served to the apps yet.", definition.title)),

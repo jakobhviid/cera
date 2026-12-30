@@ -1294,8 +1294,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   discarded. The draft's state shows dim: "Saved", "Saving…"; a failure ("Not saved: offline") with a warning icon in
   the error colour, since not asking on close rests on the draft being safe. **Discard** (a trash button at the start
   of the footer, as far from Send as it can be, tooltip "Discard Draft", in a window and in the inline reply alike;
-  Discard Draft… in the "…" menu and Ctrl+Shift+Delete) asks only if the draft was ever saved to Proton ("Discard
-  Draft?", Cancel and Discard). The composer closes at once and the Mail window says "Draft discarded" with Undo; the
+  Discard Draft… in the "…" menu and Ctrl+Shift+Delete) never asks (maintainer, 2026-12-30; built on the Mac, while
+  GNOME still asks "Discard Draft?" of a draft saved to Proton until its next batch). The composer closes at once and the Mail window says "Draft discarded" with Undo; the
   draft goes, at Proton too, only once the toast has gone, so Undo opens it again in a window as it was, with what was
   written since the last save (maintainer, 2026-12-29). A new message with nothing written goes at once, with no toast.
   A discard Proton refuses says so in a toast.
@@ -1500,11 +1500,17 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   (2026-12-29); Ctrl+Z straight after takes the link off and leaves the text, and Link… edits or removes it as any
   link. A plain-text message stays plain text. Kept parts show as their text, dimmed, a quote with its bar; the signature
   undimmed; none can be edited. Spelling where the system has libspelling.
-- **On the Mac:** Mail's window and toolbar (Send with its menu; Attach, Format; Password, Expiration); Undo Send at
-  the sidebar's foot and on ⌘Z; the draft's state in the window's subtitle. The text view keeps spelling,
-  substitutions, Dictation, Services and Writing Tools (maintainer, 2026-12-26), which run only when asked. The
-  review's notes for the Mac (Send leading in the toolbar, labels right-aligned with colons, From perhaps below
-  Subject, the format bar under the toolbar) are weighed when the Mac's composer is built.
+- **On the Mac (built with 10C, 2026-12-30):** a window per message, Mail's toolbar: Attach and Password, Expiration,
+  a "…" menu of the core's offers, and Send at the end with Schedule Send's choices and Attach Public Key in its menu;
+  From, To, Cc (Bcc on ⌥⌘B) and Subject as labelled rows above the text. The bottom bar groups the trash and the
+  draft's state as `[trash  Saved]` at the far left, plain, set apart from the formatting tools at its end (B, I, U, S,
+  the lists, Outdent and Indent, Link…, Remove Formatting), which show in a rich message only; Discard Draft is in the
+  menu bar in the menu's destructive style (maintainer, 2026-12-30). Undo Send, a scheduled message's Undo, "Draft
+  saved" with Open and "Draft discarded" with Undo are rows at the Mail window sidebar's foot, the newest Undo on ⌘Z.
+  The text is an NSTextView over the core's lines (`mac/Mail/Composer/BodyText.swift`): kept parts refuse edits, list
+  markers are the core's, a paste is plain text. It keeps spelling, substitutions, Dictation, Services and Writing
+  Tools (maintainer, 2026-12-26), which run only when asked. Not yet: the inline reply (the same view, hosted by the
+  conversation), Insert, the person popover on tokens, dragging tokens, linking an address as it is typed.
 
 ## The Calendar window
 

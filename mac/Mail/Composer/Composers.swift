@@ -1,0 +1,178 @@
+// Cera Mail's composers (docs/design/mac.md, 3.2): a window each, opened on a new message, a reply or a draft, its
+// session in the core process (`cera_core::remote::composer`), which holds the draft and says every word of it. This
+// file keeps the windows' models by their key, opens a window for a route the core carries (New Message, Reply, a
+// draft taken back by Undo), and shows at the foot of every Mail window's sidebar what is on its way, with Undo.
+#if CERA_MAIL
+import CeraClientBridge
+import SwiftUI
+
+/// What a composer window opens on, and its own token, so two New Message windows are two windows.
+struct ComposerKey: Codable, Hashable {
+    enum How: Codable, Hashable {
+        case new(to: [String], subject: String)
+        case reply(account: String, id: UInt64, how: String)
+        case draft(account: String, id: UInt64)
+    }
+
+    var token = UUID()
+    let how: How
+
+    var opening: ComposerOpening {
+        switch how {
+        case .new(let to, let subject): .new(account: nil, to: to, subject: subject)
+        case .reply(let account, let id, let how): .reply(account: account, id: id, how: how)
+        case .draft(let account, let id): .draft(account: account, id: id)
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class Composers {
+    static let shared = Composers()
+
+    /// What is on its way and the drafts just discarded or kept, as the core last said them, newest last.
+    private(set) var flights: [Flight] = []
+    /// Opens a composer window: SwiftUI's `openWindow(id:value:)`, given by the Mail window.
+    var openWindow: ((ComposerKey) -> Void)?
+    private var models: [UUID: ComposerModel] = [:]
+    private var listening = false
+
+    /// Every Mail window's foot follows the flights from the first window on.
+    func follow() {
+        guard !listening, let client = ClientModel.shared.client else { return }
+        listening = true
+        client.listenFlights(listener: FlightsHeard())
+    }
+
+    /// A composer window for `how`.
+    func open(_ how: ComposerKey.How) {
+        ClientModel.shared.note("a composer opens")
+        openWindow?(ComposerKey(how: how))
+    }
+
+    /// A route the core carried that opens a composer; false for any other.
+    func take(_ route: Route) -> Bool {
+        switch route {
+        case .newMessage: open(.new(to: [], subject: ""))
+        case .reply(let account, let id): open(.reply(account: account, id: id, how: "reply"))
+        case .openDraft(let account, let id): open(.draft(account: account, id: id))
+        default: return false
+        }
+        return true
+    }
+
+    func model(for key: ComposerKey) -> ComposerModel {
+        if let model = models[key.token] { return model }
+        let model = ComposerModel(key: key)
+        models[key.token] = model
+        return model
+    }
+
+    func model(_ token: UUID) -> ComposerModel? { models[token] }
+
+    func gone(_ token: UUID) { models[token] = nil }
+
+    /// The commands of the menus a composer does (New Message; Reply, Reply All and Forward on a message selected in
+    /// the list, the conversation's own being the conversation view's): on, where the selection says.
+    private static let composing = ["new-message", "reply", "reply-all", "forward"]
+
+    func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
+        guard let command = item.command, Self.composing.contains(command) else { return nil }
+        if command == "new-message" { return (true, ClientModel.shared.client != nil) }
+        return (true, replying(command) != nil)
+    }
+
+    func choose(_ command: String) -> Bool {
+        guard Self.composing.contains(command) else { return false }
+        if command == "new-message" {
+            open(.new(to: [], subject: ""))
+            return true
+        }
+        guard let line = replying(command) else { return false }
+        open(.reply(account: line.account, id: line.id, how: command))
+        return true
+    }
+
+    /// The message selected in the list that `command` answers: one message's row, where the core says it is on.
+    private func replying(_ command: String) -> MessageLine? {
+        let mail = MailModel.shared
+        guard mail.selection?.on.contains(command) == true, mail.selected.count == 1,
+              let line = mail.messages.first(where: { $0.key == mail.selected[0] }), !line.conversation else { return nil }
+        return line
+    }
+
+    /// The newest flight's Undo, for ⌘Z in the Mail window.
+    var undoable: Flight? { flights.last(where: { $0.offers.contains(where: { $0.act == "undo" }) }) }
+
+    fileprivate func told(_ flights: [Flight]) { self.flights = flights }
+
+    /// An offer of a flight: Undo, Open Draft, Retry, Dismiss, each the core's.
+    func act(_ flight: Flight, _ act: String) {
+        guard let client = ClientModel.shared.client else { return }
+        ClientModel.shared.note("asked: \(act) on a message on its way")
+        Task {
+            if case .refused(let words) = await client.composer(request: .flight(key: flight.key, act: act)) {
+                ClientModel.shared.note("\(act): \(words)")
+                ClientModel.shared.say(words)
+            }
+        }
+    }
+}
+
+private final class FlightsHeard: FlightsListener {
+    func flights(flights: [Flight]) { onMain { Composers.shared.told(flights) } }
+}
+
+/// Opens composer windows from the window it is on (SwiftUI gives `openWindow` to views only).
+struct ComposerOpener: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            let open = openWindow
+            Composers.shared.openWindow = { open(id: "composer", value: $0) }
+            Composers.shared.follow()
+        }
+    }
+}
+
+extension View {
+    func composerOpener() -> some View { modifier(ComposerOpener()) }
+}
+
+/// The foot of a Mail window's sidebar: each message on its way, scheduled, not sent, and each draft just discarded
+/// or kept, in the core's words, with its offers; ⌘Z takes the newest Undo.
+struct FlightsFoot: View {
+    @State private var composers = Composers.shared
+
+    var body: some View {
+        if !composers.flights.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(composers.flights, id: \.key) { flight in
+                    HStack(spacing: 6) {
+                        if flight.problem {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                .accessibilityHidden(true)
+                        }
+                        Text(flight.words).lineLimit(2).font(.callout)
+                        Spacer(minLength: 4)
+                        ForEach(flight.offers, id: \.act) { offer in
+                            let button = Button(offer.title) { composers.act(flight, offer.act) }
+                                .buttonStyle(.link)
+                            if offer.act == "undo", composers.undoable?.key == flight.key {
+                                button.keyboardShortcut("z", modifiers: .command)
+                            } else {
+                                button
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+            .padding(10)
+            .background(.bar)
+        }
+    }
+}
+#endif

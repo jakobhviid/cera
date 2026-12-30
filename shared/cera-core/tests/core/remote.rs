@@ -913,3 +913,68 @@ async fn the_contacts_app_shares_a_card_as_a_code() {
     let ContactsAnswer::Pictures { found } = contacts.contacts(ContactsRequest::Pictures { keys: vec![key] }).await.expect("answer") else { panic!("pictures") };
     assert!(found.is_empty(), "a contact with no picture is not listed");
 }
+
+/// The Mac's composer over the wire: addresses typed become tokens the core words and checks, Send is allowed only
+/// with one, the list's markers and a link's address are the core's, and a new message closed with nothing written
+/// is thrown away with nothing sent to Proton.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing_saved() {
+    use cera_client::ComposerHeard;
+    use cera_wire::composer::{ComposerAnswer, ComposerOpening, ComposerRequest, RecipientField, TextLine, Written};
+
+    let (fake, _) = kept_inbox(&[]).await;
+    fake.proton.core_test_context().mock_get_keys_all(crate::mail::OUTSIDE, crate::mail::no_keys()).await;
+    let process = process(&fake).await;
+    let (mail, _events) = app(&process, App::Mail).await;
+    let ask = |request: ComposerRequest| {
+        let mail = &mail;
+        async move { tokio::time::timeout(WAIT, mail.composer(request, Vec::new())).await.expect("in time").expect("answered") }
+    };
+
+    let (opened, heard) = ask(ComposerRequest::Open { how: ComposerOpening::New { account: None, to: Vec::new(), subject: String::new() } }).await;
+    let ComposerAnswer::Opened { composer, state, .. } = opened else { panic!("not opened: {opened:?}") };
+    let mut heard = heard.expect("its events");
+    assert_eq!(state.title, "New Message");
+    assert!(!state.can_send && !state.send_tip.is_empty(), "no recipient, no send: {state:?}");
+    assert!(state.senders.is_empty(), "one account with one address: no From to choose");
+
+    // An address and a comma: a token, the rest kept as typed.
+    let text = format!("{}, an", crate::mail::OUTSIDE);
+    let (typed, _) = ask(ComposerRequest::Type { composer, field: RecipientField::To, text }).await;
+    assert!(matches!(&typed, ComposerAnswer::Typed { text: Some(rest), .. } if rest == "an"), "{typed:?}");
+    let state = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(ComposerHeard::State(state)) = heard.next().await
+                && state.can_send
+            {
+                return state;
+            }
+        }
+    })
+    .await
+    .expect("the token checked");
+    let to = &state.fields.iter().find(|field| field.field == RecipientField::To).expect("To").tokens;
+    assert_eq!(to.len(), 1);
+    assert_eq!(to[0].email.as_deref(), Some(crate::mail::OUTSIDE));
+    assert!(!to[0].spoken.is_empty() && !to[0].look.is_empty(), "{:?}", to[0]);
+
+    // Taken off again: Send is held once more.
+    let (removed, _) = ask(ComposerRequest::Remove { composer, field: RecipientField::To, at: 0, edit: false }).await;
+    assert!(matches!(removed, ComposerAnswer::Typed { text: None, .. }), "nothing given back to edit: {removed:?}");
+
+    // A numbered list counts, a bulleted one marks by depth; a link typed is a web address.
+    let item = |ordered: bool, depth: u8| TextLine { kind: "item".into(), ordered, depth, ..TextLine::default() };
+    let (markers, _) = ask(ComposerRequest::Markers { lines: vec![item(true, 0), item(true, 0), item(false, 1)] }).await;
+    assert_eq!(markers, ComposerAnswer::Markers { markers: vec![Some("1.".into()), Some("2.".into()), Some("◦".into())] });
+    let (link, _) = ask(ComposerRequest::Link { typed: "example.com".into() }).await;
+    assert_eq!(link, ComposerAnswer::Link { address: Some("https://example.com".into()) });
+
+    // Closed with nothing written: gone, and Proton never had a draft.
+    let (closed, _) = ask(ComposerRequest::Close { composer, written: Written::default() }).await;
+    assert_eq!(closed, ComposerAnswer::Gone);
+    let (again, _) = ask(ComposerRequest::Remove { composer, field: RecipientField::To, at: 0, edit: false }).await;
+    assert!(matches!(again, ComposerAnswer::Refused { .. }), "the session is gone: {again:?}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(fake.requests("POST", "/mail/v4/messages").await.is_empty(), "nothing saved");
+    process.quit();
+}

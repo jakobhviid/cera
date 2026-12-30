@@ -16,6 +16,7 @@
 pub mod agents;
 mod background;
 mod commands;
+mod composer;
 mod connection;
 mod contacts;
 mod contacts_files;
@@ -192,6 +193,8 @@ pub(crate) struct Inner {
     mailboxes: mailbox::Mailboxes,
     /// The imports of contacts read and waiting for a yes, or under way (`contacts_files`).
     imports: Mutex<contacts_files::Imports>,
+    /// The messages on their way from the apps' composers and the drafts just discarded, with their Undo.
+    flying: composer::Flying,
 }
 
 impl Inner {
@@ -335,6 +338,7 @@ impl Service {
             contact_undos: Mutex::new(Vec::new()),
             mailboxes: mailbox::Mailboxes::default(),
             imports: Mutex::new(contacts_files::Imports::default()),
+            flying: composer::Flying::default(),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -726,6 +730,7 @@ impl Process {
             contact_undos: Mutex::new(Vec::new()),
             mailboxes: mailbox::Mailboxes::default(),
             imports: Mutex::new(contacts_files::Imports::default()),
+            flying: composer::Flying::default(),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }

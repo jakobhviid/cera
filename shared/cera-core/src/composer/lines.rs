@@ -132,6 +132,45 @@ fn blocks_of(lines: &[Line], level: u8) -> Vec<Block> {
     blocks
 }
 
+/// The items' markers by line, as a text view draws them in the margin: "•", "◦", "▪" by depth, or the number within
+/// its list ("1."), counted as [`Document::from_lines`] groups them: items following one another at one quote level,
+/// of one kind. Each line is given as its list (`Some((ordered, depth))` for an item, none for anything else) and its
+/// quote level.
+pub fn markers(lines: impl IntoIterator<Item = (Option<(bool, u8)>, u8)>) -> Vec<Option<String>> {
+    let mut numbers: Vec<usize> = Vec::new();
+    let mut before: Option<(bool, u8)> = None;
+    lines
+        .into_iter()
+        .map(|(item, quote)| match item {
+            Some((ordered, depth)) => {
+                if before != Some((ordered, quote)) {
+                    numbers.clear();
+                }
+                before = Some((ordered, quote));
+                let depth = usize::from(depth);
+                numbers.resize(depth + 1, 0);
+                numbers[depth] += 1;
+                Some(if ordered { format!("{}.", numbers[depth]) } else { ["•", "◦", "▪"][depth % 3].to_owned() })
+            }
+            None => {
+                before = None;
+                numbers.clear();
+                None
+            }
+        })
+        .collect()
+}
+
+impl Line {
+    /// The line's list and quote level, as [`markers`] takes them.
+    pub fn shape(&self) -> (Option<(bool, u8)>, u8) {
+        match self.kind {
+            LineKind::Item { ordered, depth } => (Some((ordered, depth)), self.quote),
+            _ => (None, self.quote),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +271,13 @@ mod tests {
         let document = Document::from_lines(&lines);
         assert_eq!(document.to_html(), "<div><b>bold</b> <s>gone</s><br><a href=\"https://proton.me\">here</a></div>");
         assert_eq!(Document::from_html(&document.to_html()).lines(), lines);
+    }
+
+    #[test]
+    fn markers_count_within_each_list() {
+        let item = |depth| (Some((true, depth)), 0);
+        let markers = super::markers([item(0), item(1), item(1), item(0), (None, 0), item(0), (Some((false, 0)), 0), (Some((false, 1)), 1)]);
+        let markers: Vec<Option<&str>> = markers.iter().map(|marker| marker.as_deref()).collect();
+        assert_eq!(markers, [Some("1."), Some("1."), Some("2."), Some("2."), None, Some("1."), Some("•"), Some("◦")]);
     }
 }

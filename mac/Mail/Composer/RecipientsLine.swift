@@ -1,0 +1,215 @@
+// A recipient field of the composer (docs/design/mac.md, 3.2): the field's tokens as the core words them (the name,
+// the lock or the problem, the tooltip, what VoiceOver says), and the text being typed, which the core turns into
+// tokens at a comma or a semicolon and answers with the list under the field, Go To's rules (DESIGN.md, "What Go To is
+// for, and its rules"): the first row highlighted, ↑ and ↓ move, Return takes it, Escape closes the list. ⌫ at the
+// field's start gives the last token back to edit. A token's menu: Copy Address, Move to To, Cc or Bcc, Remove.
+#if CERA_MAIL
+import AppKit
+import CeraClientBridge
+import SwiftUI
+
+struct RecipientsLine: View {
+    @Bindable var model: ComposerModel
+    let field: RecipientField
+    @FocusState private var focused: Bool
+    @State private var highlighted = 0
+
+    private var rows: [RecipientRow] { model.rows[field] ?? [] }
+
+    private var text: Binding<String> {
+        Binding(get: { model.typing[field] ?? "" }, set: { typed in
+            guard typed != (model.typing[field] ?? "") else { return }
+            highlighted = 0
+            model.type(field, typed)
+        })
+    }
+
+    var body: some View {
+        Flow(spacing: 4) {
+            ForEach(Array(model.tokens(field).enumerated()), id: \.offset) { at, token in
+                Token(token: token)
+                    .contextMenu { menu(token, at: at) }
+            }
+            TextField("", text: text)
+                .textFieldStyle(.plain)
+                .frame(minWidth: 120)
+                .focused($focused)
+                .accessibilityLabel(label)
+                .onSubmit { submit() }
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.escape) {
+                    guard !rows.isEmpty else { return .ignored }
+                    model.closeList(field)
+                    return .handled
+                }
+                .onKeyPress(.delete) {
+                    let tokens = model.tokens(field)
+                    guard (model.typing[field] ?? "").isEmpty, !tokens.isEmpty else { return .ignored }
+                    model.remove(field, at: tokens.count - 1, edit: true)
+                    return .handled
+                }
+                .onChange(of: focused) { _, now in if !now { model.finish(field) } }
+        }
+        .overlay(alignment: .topLeading) {
+            if focused, !rows.isEmpty { list.offset(y: 26) }
+        }
+    }
+
+    private var label: String {
+        switch field {
+        case .to: "To"
+        case .cc: "Cc"
+        case .bcc: "Bcc"
+        }
+    }
+
+    private func submit() {
+        if rows.isEmpty {
+            model.finish(field)
+        } else {
+            model.take(field, at: min(highlighted, rows.count - 1))
+        }
+        highlighted = 0
+    }
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .ignored }
+        highlighted = max(0, min(rows.count - 1, highlighted + by))
+        return .handled
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { at, row in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).lineLimit(1)
+                    if let detail = row.detail {
+                        Text(detail).font(.caption).foregroundStyle(at == highlighted ? .white.opacity(0.85) : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(at == highlighted ? .white : .primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(at == highlighted ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+                .onTapGesture { model.take(field, at: at) }
+                .accessibilityLabel(row.spoken)
+                .accessibilityAddTraits(at == highlighted ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(4)
+        .frame(width: 320)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .shadow(radius: 6, y: 2)
+    }
+
+    @ViewBuilder
+    private func menu(_ token: RecipientToken, at: Int) -> some View {
+        if let email = token.email {
+            Button("Copy Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(email, forType: .string)
+            }
+        }
+        Button("Edit") { model.remove(field, at: at, edit: true) }
+        Divider()
+        ForEach([RecipientField.to, .cc, .bcc].filter { $0 != field }, id: \.self) { to in
+            Button("Move to \(to == .to ? "To" : to == .cc ? "Cc" : "Bcc")") { model.move(field, at: at, to: to) }
+        }
+        Divider()
+        Button("Remove", role: .destructive) { model.remove(field, at: at, edit: false) }
+    }
+}
+
+/// One token: its name with the lock or the problem the core says, its tooltip, what VoiceOver reads.
+private struct Token: View {
+    let token: RecipientToken
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol).imageScale(.small).foregroundStyle(colour) }
+            Text(token.title).lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(fill))
+        .help(token.tip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(token.spoken)
+    }
+
+    private var symbol: String? {
+        switch token.look {
+        case "lock": "lock.fill"
+        case "warning": "exclamationmark.triangle.fill"
+        case "error": "xmark.octagon.fill"
+        case "checking": "ellipsis"
+        default: nil
+        }
+    }
+
+    private var colour: Color {
+        switch token.look {
+        case "lock": .blue
+        case "warning": .orange
+        case "error": .red
+        default: .secondary
+        }
+    }
+
+    private var fill: Color {
+        switch token.look {
+        case "warning": .orange.opacity(0.18)
+        case "error": .red.opacity(0.18)
+        default: Color.accentColor.opacity(0.15)
+        }
+    }
+}
+
+/// Views laid out in rows, wrapping where a row is full.
+struct Flow: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var line: CGFloat = 0
+        var widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                y += line + spacing
+                x = 0
+                line = 0
+            }
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + line)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var line: CGFloat = 0
+        for (at, view) in subviews.enumerated() {
+            var size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                y += line + spacing
+                x = bounds.minX
+                line = 0
+            }
+            // The text being typed takes what is left of its row.
+            if at == subviews.count - 1 { size.width = max(size.width, bounds.maxX - x) }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: size.width, height: size.height))
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
+    }
+}
+#endif

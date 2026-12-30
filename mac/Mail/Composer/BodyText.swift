@@ -1,0 +1,602 @@
+// The composer's text (docs/design/mac.md, 3.2; ARCHITECTURE.md, "The Mac"): an NSTextView over the core's document
+// model, the lines of `cera_core::composer::lines` as the wire carries them (`TextLine`). Each paragraph is a line: a
+// paragraph, a list item at a depth with the marker the core counted ("1.", "•") drawn before it, or a kept block (the
+// quoted original, the signature) shown as its text and never edited, named by its number in the session. The text
+// view keeps the system's features (spelling, substitutions, Writing Tools, Dictation); what crosses back to the core
+// is only the lines, never HTML made here.
+#if CERA_MAIL
+import AppKit
+import CeraClientBridge
+import SwiftUI
+
+/// The shape of a line, kept on every character of its paragraph; never changed once made.
+final class LineShape: NSObject, @unchecked Sendable {
+    let kind: String
+    let ordered: Bool
+    let depth: UInt8
+    let quote: UInt8
+    let style: String?
+
+    init(kind: String, ordered: Bool = false, depth: UInt8 = 0, quote: UInt8 = 0, style: String? = nil) {
+        self.kind = kind
+        self.ordered = ordered
+        self.depth = depth
+        self.quote = quote
+        self.style = style
+    }
+
+    static let paragraph = LineShape(kind: "paragraph")
+
+    func with(kind: String? = nil, ordered: Bool? = nil, depth: UInt8? = nil) -> LineShape {
+        LineShape(kind: kind ?? self.kind, ordered: ordered ?? self.ordered, depth: depth ?? self.depth, quote: quote,
+                  style: style)
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? LineShape else { return false }
+        return kind == other.kind && ordered == other.ordered && depth == other.depth && quote == other.quote
+            && style == other.style
+    }
+
+    override var hash: Int { kind.hashValue ^ Int(depth) ^ (Int(quote) << 8) ^ (ordered ? 1 << 16 : 0) }
+}
+
+extension NSAttributedString.Key {
+    /// The line's shape (LineShape), on every character of its paragraph.
+    static let ceraLine = NSAttributedString.Key("ceraLine")
+    /// A kept block's number in the session (NSNumber), on all its text: never edited.
+    static let ceraKept = NSAttributedString.Key("ceraKept")
+    /// A list item's marker, drawn before it: not the person's text.
+    static let ceraMarker = NSAttributedString.Key("ceraMarker")
+    /// A picture in the text, by its content ID.
+    static let ceraPicture = NSAttributedString.Key("ceraPicture")
+}
+
+@MainActor
+final class BodyText: NSTextView {
+    /// A keystroke changed the text.
+    var typed: (@MainActor () -> Void)?
+    /// A list changed: its markers are the core's to count again.
+    var listsChanged: (@MainActor () -> Void)?
+    /// Link… (⌘K), with what is selected.
+    var askLink: (@MainActor () -> Void)?
+    /// Files or a picture dropped or pasted.
+    var dropped: (@MainActor ([URL], Bool) -> Void)?
+
+    static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
+    static let indent: CGFloat = 26
+
+    init() {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layout.addTextContainer(container)
+        super.init(frame: .zero, textContainer: container)
+        isRichText = true
+        allowsUndo = true
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = true
+        isAutomaticLinkDetectionEnabled = false
+        usesFindBar = true
+        isVerticallyResizable = true
+        autoresizingMask = [.width]
+        textContainerInset = NSSize(width: 12, height: 10)
+        font = Self.font
+        typingAttributes = Self.attributes(.paragraph)
+        registerForDraggedTypes([.fileURL])
+        setAccessibilityLabel("Message")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+    override init(frame: NSRect, textContainer: NSTextContainer?) { super.init(frame: frame, textContainer: textContainer) }
+
+    // MARK: Lines in, lines out
+
+    /// Shows `lines`, the core's, as the text, its undo forgotten.
+    func show(_ lines: [TextLine], plain: Bool) {
+        isRichText = !plain
+        let text = NSMutableAttributedString()
+        for (at, line) in lines.enumerated() {
+            if at > 0 { text.append(NSAttributedString(string: "\n", attributes: separator(after: line, in: text))) }
+            text.append(Self.attributed(line))
+        }
+        if lines.isEmpty { text.append(NSAttributedString(string: "", attributes: Self.attributes(.paragraph))) }
+        textStorage?.setAttributedString(text)
+        undoManager?.removeAllActions()
+        typingAttributes = Self.attributes(.paragraph)
+        setSelectedRange(NSRange(location: 0, length: 0))
+    }
+
+    private func separator(after line: TextLine, in text: NSAttributedString) -> [NSAttributedString.Key: Any] {
+        guard text.length > 0 else { return Self.attributes(.paragraph) }
+        var kept = text.attributes(at: text.length - 1, effectiveRange: nil)
+        kept[.ceraMarker] = nil
+        kept[.ceraPicture] = nil
+        kept[.attachment] = nil
+        return kept
+    }
+
+    static func attributes(_ shape: LineShape) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        let level = CGFloat(shape.quote) * 14 + (shape.kind == "item" ? CGFloat(shape.depth + 1) * indent : 0)
+        paragraph.headIndent = level
+        paragraph.firstLineHeadIndent = shape.kind == "item" ? level - indent : level
+        paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: level)]
+        paragraph.paragraphSpacing = 2
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: NSColor.textColor, .paragraphStyle: paragraph, .ceraLine: shape,
+        ]
+        if shape.quote > 0 { attributes[.foregroundColor] = NSColor.secondaryLabelColor }
+        return attributes
+    }
+
+    private static func attributed(_ line: TextLine) -> NSAttributedString {
+        let shape = LineShape(kind: line.kind, ordered: line.ordered, depth: line.depth, quote: line.quote,
+                              style: line.style)
+        let base = attributes(shape)
+        if line.kind == "kept", let kept = line.kept {
+            var attributes = base
+            attributes[.ceraKept] = NSNumber(value: kept)
+            attributes[.foregroundColor] = NSColor.secondaryLabelColor
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.headIndent = line.keptKind == "quote" ? 14 : 0
+            paragraph.firstLineHeadIndent = paragraph.headIndent
+            attributes[.paragraphStyle] = paragraph
+            return NSAttributedString(string: line.keptText.isEmpty ? " " : line.keptText, attributes: attributes)
+        }
+        let text = NSMutableAttributedString()
+        if line.kind == "item" {
+            text.append(marker(line.marker ?? (line.ordered ? "1." : "•"), base))
+        }
+        for run in line.runs { text.append(attributed(run, base)) }
+        if text.length == 0 { text.append(NSAttributedString(string: "", attributes: base)) }
+        return text
+    }
+
+    private static func marker(_ said: String, _ base: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        var attributes = base
+        attributes[.ceraMarker] = true
+        attributes[.foregroundColor] = NSColor.secondaryLabelColor
+        return NSAttributedString(string: "\(said)\t", attributes: attributes)
+    }
+
+    private static func attributed(_ run: TextRun, _ base: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        if run.brk { return NSAttributedString(string: "\u{2028}", attributes: base) }
+        var attributes = base
+        if let picture = run.picture {
+            attributes[.ceraPicture] = picture
+            let attachment = NSTextAttachment()
+            attachment.image = NSImage(systemSymbolName: "photo", accessibilityDescription: "Picture")
+            attributes[.attachment] = attachment
+            return NSAttributedString(string: "\u{FFFC}", attributes: attributes)
+        }
+        var traits: NSFontDescriptor.SymbolicTraits = []
+        if run.bold { traits.insert(.bold) }
+        if run.italic { traits.insert(.italic) }
+        if !traits.isEmpty { attributes[.font] = Self.font(font, with: traits, on: true) }
+        if run.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if run.strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if let link = run.link { attributes[.link] = link }
+        return NSAttributedString(string: run.text, attributes: attributes)
+    }
+
+    /// The text as the core's lines.
+    func lines() -> [TextLine] {
+        guard let storage = textStorage else { return [] }
+        let string = storage.string as NSString
+        var lines: [TextLine] = []
+        var lastKept: UInt32?
+        string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: [.byParagraphs]) {
+            _, range, _, _ in
+            let shape = (range.length > 0 ? storage.attribute(.ceraLine, at: range.location, effectiveRange: nil) : nil)
+                as? LineShape ?? self.shape(atParagraph: range.location)
+            if range.length > 0, let kept = storage.attribute(.ceraKept, at: range.location, effectiveRange: nil)
+                as? NSNumber {
+                // A kept block of several paragraphs is one line.
+                if lastKept != kept.uint32Value {
+                    lines.append(TextLine(kind: "kept", ordered: false, depth: 0, quote: 0, style: nil,
+                                          kept: kept.uint32Value, keptKind: nil, keptText: "", runs: [], marker: nil))
+                }
+                lastKept = kept.uint32Value
+                return
+            }
+            lastKept = nil
+            lines.append(TextLine(kind: shape.kind == "kept" ? "paragraph" : shape.kind, ordered: shape.ordered,
+                                  depth: shape.depth, quote: shape.quote, style: shape.style, kept: nil, keptKind: nil,
+                                  keptText: "", runs: Self.runs(storage, range), marker: nil))
+        }
+        return lines
+    }
+
+    private func shape(atParagraph location: Int) -> LineShape {
+        guard let storage = textStorage, storage.length > 0 else { return .paragraph }
+        let at = min(location, storage.length - 1)
+        return storage.attribute(.ceraLine, at: at, effectiveRange: nil) as? LineShape ?? .paragraph
+    }
+
+    private static func runs(_ storage: NSTextStorage, _ range: NSRange) -> [TextRun] {
+        var runs: [TextRun] = []
+        storage.enumerateAttributes(in: range) { attributes, part, _ in
+            if attributes[.ceraMarker] != nil { return }
+            if let picture = attributes[.ceraPicture] as? String {
+                runs.append(TextRun(text: "", bold: false, italic: false, underline: false, strike: false, link: nil,
+                                    brk: false, picture: picture))
+                return
+            }
+            let font = attributes[.font] as? NSFont ?? Self.font
+            let traits = font.fontDescriptor.symbolicTraits
+            let link: String? = switch attributes[.link] {
+            case let url as URL: url.absoluteString
+            case let string as String: string
+            default: nil
+            }
+            let run = { (text: String) in
+                TextRun(text: text, bold: traits.contains(.bold), italic: traits.contains(.italic),
+                        underline: (attributes[.underlineStyle] as? Int ?? 0) != 0,
+                        strike: (attributes[.strikethroughStyle] as? Int ?? 0) != 0, link: link, brk: false,
+                        picture: nil)
+            }
+            let text = (storage.string as NSString).substring(with: part)
+            for (at, piece) in text.components(separatedBy: "\u{2028}").enumerated() {
+                if at > 0 {
+                    runs.append(TextRun(text: "", bold: false, italic: false, underline: false, strike: false,
+                                        link: nil, brk: true, picture: nil))
+                }
+                if !piece.isEmpty { runs.append(run(piece)) }
+            }
+        }
+        return runs
+    }
+
+    // MARK: Markers
+
+    /// The markers the core counted, one for each line, put before each item.
+    func mark(_ markers: [String?]) {
+        guard let storage = textStorage else { return }
+        let string = storage.string as NSString
+        var paragraphs: [NSRange] = []
+        var lastKept: NSNumber?
+        string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: [.byParagraphs]) {
+            _, range, _, _ in
+            let kept = range.length > 0 ? storage.attribute(.ceraKept, at: range.location, effectiveRange: nil)
+                as? NSNumber : nil
+            if let kept, kept == lastKept { return }
+            lastKept = kept
+            paragraphs.append(range)
+        }
+        guard paragraphs.count == markers.count else { return }
+        // From the end, so the ranges before stay where they were.
+        for (range, said) in zip(paragraphs, markers).reversed() {
+            let shape = shape(atParagraph: range.location)
+            let marked = markerRange(in: range)
+            guard shape.kind == "item", let said else {
+                if marked.length > 0 { replaceMarker(marked, with: NSAttributedString()) }
+                continue
+            }
+            if string.substring(with: marked) != "\(said)\t" {
+                replaceMarker(marked, with: Self.marker(said, Self.attributes(shape)))
+            }
+        }
+    }
+
+    /// The marker at the start of the paragraph `range`, or an empty range there.
+    private func markerRange(in range: NSRange) -> NSRange {
+        guard let storage = textStorage, range.length > 0, range.location < storage.length else {
+            return NSRange(location: range.location, length: 0)
+        }
+        var marked = NSRange()
+        guard storage.attribute(.ceraMarker, at: range.location, effectiveRange: &marked) != nil else {
+            return NSRange(location: range.location, length: 0)
+        }
+        return NSIntersectionRange(marked, range)
+    }
+
+    /// A marker put in or taken out as an edit of its own, so undo knows its length.
+    private var marking = false
+
+    private func replaceMarker(_ range: NSRange, with marker: NSAttributedString) {
+        guard let storage = textStorage else { return }
+        marking = true
+        defer { marking = false }
+        let selected = selectedRange()
+        guard shouldChangeText(in: range, replacementString: marker.string) else { return }
+        storage.replaceCharacters(in: range, with: marker)
+        super.didChangeText()
+        let moved = marker.length - range.length
+        if selected.location >= NSMaxRange(range) {
+            setSelectedRange(NSRange(location: max(0, selected.location + moved), length: selected.length))
+        }
+    }
+
+    // MARK: Editing
+
+    /// Kept blocks and markers are never edited: a change inside one, or one joining a paragraph to one, is refused;
+    /// typing at a kept block's edge is not.
+    override func shouldChangeText(in range: NSRange, replacementString: String?) -> Bool {
+        guard !marking, let storage = textStorage, storage.length > 0 else {
+            return super.shouldChangeText(in: range, replacementString: replacementString)
+        }
+        let string = storage.string as NSString
+        let kept = { (at: Int) in at >= 0 && at < storage.length && storage.attribute(.ceraKept, at: at, effectiveRange: nil) != nil }
+        if range.length > 0 {
+            var touches = false
+            storage.enumerateAttribute(.ceraKept, in: NSIntersectionRange(range, NSRange(location: 0, length: storage.length))) {
+                value, _, stop in
+                if value != nil {
+                    touches = true
+                    stop.pointee = true
+                }
+            }
+            let joins = kept(NSMaxRange(range)) && string.substring(with: range).hasSuffix("\n")
+            if touches || joins {
+                NSSound.beep()
+                return false
+            }
+            if storage.attribute(.ceraMarker, at: range.location, effectiveRange: nil) != nil,
+               (replacementString ?? "").isEmpty, replacementString != nil {
+                // ⌫ over an item's marker: the item becomes a paragraph.
+                endList(at: range.location)
+                return false
+            }
+        } else if kept(range.location - 1) && kept(range.location) {
+            NSSound.beep()
+            return false
+        }
+        return super.shouldChangeText(in: range, replacementString: replacementString)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        typed?()
+        if hasItems { listsChanged?() }
+    }
+
+    private var hasItems: Bool {
+        var found = false
+        textStorage?.enumerateAttribute(.ceraLine, in: NSRange(location: 0, length: textStorage?.length ?? 0)) {
+            value, _, stop in
+            if (value as? LineShape)?.kind == "item" {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// What is typed next has the shape of the line it is typed in, never a kept block's or a marker's.
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        var typing = typingAttributes
+        if typing[.ceraKept] != nil || typing[.ceraMarker] != nil || typing[.ceraPicture] != nil {
+            typing[.ceraKept] = nil
+            typing[.ceraMarker] = nil
+            typing[.ceraPicture] = nil
+            typing[.attachment] = nil
+            typing[.foregroundColor] = NSColor.textColor
+            typingAttributes = typing
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        switch (event.keyCode, flags) {
+        case (36, .shift): insertLineBreak(nil)  // ⇧Return: a line break within the paragraph
+        case (48, []) where currentShape.kind == "item": deeper(1)  // Tab in an item
+        case (48, .shift) where currentShape.kind == "item": deeper(-1)
+        case (36, []) where currentShape.kind == "item" && currentLineIsEmpty: endList(at: selectedRange().location)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func insertTab(_ sender: Any?) {
+        // Tab outside an item moves on, as in a form.
+        window?.selectNextKeyView(sender)
+    }
+
+    override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(sender) }
+
+    private var currentShape: LineShape {
+        guard let storage = textStorage, storage.length > 0 else { return .paragraph }
+        let at = min(selectedRange().location, storage.length - 1)
+        let range = (storage.string as NSString).paragraphRange(for: NSRange(location: at, length: 0))
+        return shape(atParagraph: range.location)
+    }
+
+    private var currentLineIsEmpty: Bool {
+        guard let storage = textStorage else { return true }
+        let range = (storage.string as NSString).paragraphRange(for: selectedRange())
+        var empty = true
+        storage.enumerateAttributes(in: range) { attributes, part, stop in
+            let text = (storage.string as NSString).substring(with: part).trimmingCharacters(in: .newlines)
+            if attributes[.ceraMarker] == nil, !text.isEmpty {
+                empty = false
+                stop.pointee = true
+            }
+        }
+        return empty
+    }
+
+    /// The paragraphs selected, each given `change` of its shape: their look as one edit, then each marker put in or
+    /// taken out as its own.
+    private func reshape(_ change: @escaping (LineShape) -> LineShape) {
+        guard let storage = textStorage else { return }
+        let string = storage.string as NSString
+        let range = string.paragraphRange(for: selectedRange())
+        var paragraphs: [(range: NSRange, was: LineShape, now: LineShape)] = []
+        string.enumerateSubstrings(in: range, options: [.byParagraphs, .substringNotRequired]) { _, paragraph, enclosing, _ in
+            let was = self.shape(atParagraph: paragraph.location)
+            paragraphs.append((enclosing.length > 0 ? enclosing : paragraph, was, change(was)))
+        }
+        if range.length > 0 {
+            guard shouldChangeText(in: range, replacementString: nil) else { return }
+            storage.beginEditing()
+            for paragraph in paragraphs where paragraph.range.length > 0 {
+                for (key, value) in Self.attributes(paragraph.now) where key != .font && key != .foregroundColor {
+                    storage.addAttribute(key, value: value, range: paragraph.range)
+                }
+            }
+            storage.endEditing()
+            super.didChangeText()
+        }
+        for paragraph in paragraphs.reversed() {
+            if paragraph.now.kind != "item", paragraph.was.kind == "item" {
+                let marked = markerRange(in: paragraph.range)
+                if marked.length > 0 { replaceMarker(marked, with: NSAttributedString()) }
+            } else if paragraph.now.kind == "item", paragraph.was.kind != "item" {
+                replaceMarker(NSRange(location: paragraph.range.location, length: 0),
+                              with: Self.marker(paragraph.now.ordered ? "1." : "•", Self.attributes(paragraph.now)))
+            }
+        }
+        typingAttributes = Self.attributes(currentShape)
+        didChangeText()
+    }
+
+    func list(ordered: Bool) {
+        let shape = currentShape
+        if shape.kind == "item", shape.ordered == ordered {
+            reshape { $0.with(kind: "paragraph", depth: 0) }
+        } else {
+            reshape { $0.with(kind: "item", ordered: ordered) }
+        }
+    }
+
+    func deeper(_ by: Int) {
+        reshape { shape in
+            guard shape.kind == "item" else { return shape }
+            return shape.with(depth: UInt8(max(0, min(5, Int(shape.depth) + by))))
+        }
+    }
+
+    private func endList(at location: Int) {
+        setSelectedRange(NSRange(location: location, length: 0))
+        reshape { $0.with(kind: "paragraph", depth: 0) }
+    }
+
+    /// Bold or Italic (a font's trait), Underline or Strikethrough (a line's style): on the selection, off where its
+    /// first character has it, or for what is typed next.
+    func toggleTrait(_ trait: NSFontDescriptor.SymbolicTraits) {
+        let range = selectedRange()
+        guard let storage = textStorage, range.length > 0 else {
+            let font = typingAttributes[.font] as? NSFont ?? Self.font
+            let on = font.fontDescriptor.symbolicTraits.contains(trait)
+            typingAttributes[.font] = Self.font(font, with: trait, on: !on)
+            return
+        }
+        let first = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? Self.font
+        let on = first.fontDescriptor.symbolicTraits.contains(trait)
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        storage.beginEditing()
+        storage.enumerateAttribute(.font, in: range) { value, part, _ in
+            let font = value as? NSFont ?? Self.font
+            storage.addAttribute(.font, value: Self.font(font, with: trait, on: !on), range: part)
+        }
+        storage.endEditing()
+        didChangeText()
+    }
+
+    /// `font` with `traits` put on or taken off, through its descriptor (NSFontManager's conversion leaves the system
+    /// font as it was).
+    static func font(_ font: NSFont, with traits: NSFontDescriptor.SymbolicTraits, on: Bool) -> NSFont {
+        var now = font.fontDescriptor.symbolicTraits
+        if on { now.formUnion(traits) } else { now.subtract(traits) }
+        return NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(now), size: font.pointSize) ?? font
+    }
+
+    func toggle(_ style: NSAttributedString.Key) {
+        let range = selectedRange()
+        guard let storage = textStorage, range.length > 0 else {
+            typingAttributes[style] = (typingAttributes[style] as? Int ?? 0) == 0 ? NSUnderlineStyle.single.rawValue : nil
+            return
+        }
+        let on = (storage.attribute(style, at: range.location, effectiveRange: nil) as? Int ?? 0) != 0
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        if on {
+            storage.removeAttribute(style, range: range)
+        } else {
+            storage.addAttribute(style, value: NSUnderlineStyle.single.rawValue, range: range)
+        }
+        didChangeText()
+    }
+
+    override func underline(_ sender: Any?) { toggle(.underlineStyle) }
+
+    /// Remove Formatting (⇧⌘Y): the selection's marks taken off, its lines kept.
+    func plainSelection() {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage, shouldChangeText(in: range, replacementString: nil)
+        else { return }
+        storage.addAttribute(.font, value: Self.font, range: range)
+        for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .link] {
+            storage.removeAttribute(key, range: range)
+        }
+        didChangeText()
+    }
+
+    /// The address the core made of a link typed, on the selection (or inserted as its own text).
+    func link(_ address: String) {
+        let range = selectedRange()
+        guard let storage = textStorage else { return }
+        if range.length == 0 {
+            var attributes = typingAttributes
+            attributes[.link] = address
+            insertText(NSAttributedString(string: address, attributes: attributes), replacementRange: range)
+            return
+        }
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        storage.addAttribute(.link, value: address, range: range)
+        didChangeText()
+    }
+
+    /// Runs the core gave to insert at the caret (a picture put in the text).
+    func insert(_ runs: [TextRun]) {
+        let text = NSMutableAttributedString()
+        for run in runs { text.append(Self.attributed(run, Self.attributes(currentShape))) }
+        insertText(text, replacementRange: selectedRange())
+    }
+
+    // MARK: Drops and pastes
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                         options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        dropped?(urls, urls.count == 1 && Self.isPicture(urls[0]))
+        return true
+    }
+
+    override func paste(_ sender: Any?) {
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
+                                                    options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard urls.isEmpty else {
+            dropped?(urls, urls.count == 1 && Self.isPicture(urls[0]))
+            return
+        }
+        // Text pasted takes the line's look; another app's formatting stays out (⌥⇧⌘V's, made the paste's).
+        pasteAsPlainText(sender)
+    }
+
+    private static func isPicture(_ url: URL) -> Bool {
+        ["png", "jpg", "jpeg", "gif", "heic", "webp"].contains(url.pathExtension.lowercased())
+    }
+}
+
+/// The text view in SwiftUI, in its scroll view; the view itself is the model's, so the text outlives a redraw.
+struct BodyTextView: NSViewRepresentable {
+    let text: BodyText
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.documentView = text
+        text.minSize = NSSize(width: 0, height: 0)
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        text.drawsBackground = false
+        return scroll
+    }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {}
+}
+#endif

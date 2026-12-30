@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
+use cera_wire::composer::{ComposerAnswer, ComposerId, ComposerRequest, ComposerState, Flight};
 use cera_wire::messages::{Ask, Change, Command, ContactsAnswer, ContactsRequest, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
@@ -66,8 +67,32 @@ pub enum Event {
     Selected { view: ViewId, selection: cera_wire::messages::Selection },
     /// The row to select in the mailbox `view` now that the rows selected left it.
     Follow { view: ViewId, key: String, select: bool },
+    /// The messages on their way and the drafts just discarded, whole (a Mail app's).
+    Flights(Vec<Flight>),
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
+}
+
+/// What the core says of one composer, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComposerHeard {
+    /// How it stands now, whole.
+    State(Box<ComposerState>),
+    /// The save pace asks for the document: answered with [`ComposerRequest::Save`].
+    Wants,
+}
+
+/// What the core says of a composer opened, kept in order from before its answer came.
+pub struct ComposerEvents {
+    pub composer: ComposerId,
+    heard: mpsc::UnboundedReceiver<ComposerHeard>,
+}
+
+impl ComposerEvents {
+    /// What it says next; none once the composer or the connection is gone.
+    pub async fn next(&mut self) -> Option<ComposerHeard> {
+        self.heard.recv().await
+    }
 }
 
 struct State {
@@ -76,7 +101,19 @@ struct State {
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
+    composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>)>>,
+    /// Each composer's events, and the end not yet claimed by its opening's answer (a state can come before it).
+    composer_events: HashMap<ComposerId, (mpsc::UnboundedSender<ComposerHeard>, Option<mpsc::UnboundedReceiver<ComposerHeard>>)>,
     ended: bool,
+}
+
+impl State {
+    fn composer(&mut self, composer: ComposerId) -> &mut (mpsc::UnboundedSender<ComposerHeard>, Option<mpsc::UnboundedReceiver<ComposerHeard>>) {
+        self.composer_events.entry(composer).or_insert_with(|| {
+            let (heard, hearing) = mpsc::unbounded_channel();
+            (heard, Some(hearing))
+        })
+    }
 }
 
 /// What a sign-in says, in turn: its page, then its end.
@@ -156,7 +193,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), contacts: HashMap::new(), sign_ins: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), contacts: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -261,6 +298,31 @@ impl Client {
             frame::write(&mut *writer, &frame).await.map_err(|_| Lost)?;
         }
         answered.await.map_err(|_| Lost)
+    }
+
+    /// Asks a composer's session (`cera_wire::composer`), `tail` a request's files, and gives the core's answer; never
+    /// sent again. An opening's answer brings what the core says of the composer from then on.
+    pub async fn composer(&self, request: ComposerRequest, tail: Vec<u8>) -> Result<(ComposerAnswer, Option<ComposerEvents>), Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.composers.insert(ask, answer);
+        }
+        let frame = Frame::with_tail(&ToCore::Composer { ask, request }, tail).map_err(|_| Lost)?;
+        {
+            let mut writer = self.shared.writer.lock().await;
+            frame::write(&mut *writer, &frame).await.map_err(|_| Lost)?;
+        }
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// The person changed the composer's text: counted by the core's save pace, never answered.
+    pub async fn composer_typed(&self, composer: ComposerId) -> Result<(), Lost> {
+        self.shared.send(&ToCore::ComposerTyped { composer }).await
     }
 
     /// How this app's windows stand now ([`ToCore::Windows`]).
@@ -440,6 +502,34 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = heard.send(SignInHeard::Page { page, code, spoken, shown });
                 }
             }
+            FromCore::Composer { ask, answer } => {
+                let mut state = shared.state();
+                let events = match &answer {
+                    ComposerAnswer::Opened { composer, .. } => {
+                        let composer = *composer;
+                        state.composer(composer).1.take().map(|heard| ComposerEvents { composer, heard })
+                    }
+                    _ => None,
+                };
+                if let Some(answered) = state.composers.remove(&ask) {
+                    let _ = answered.send((answer, events));
+                }
+            }
+            FromCore::ComposerState { composer, state: now } => {
+                let mut state = shared.state();
+                if state.composer(composer).0.send(ComposerHeard::State(Box::new(now))).is_err() {
+                    state.composer_events.remove(&composer);
+                }
+            }
+            FromCore::ComposerWants { composer } => {
+                let mut state = shared.state();
+                if state.composer(composer).0.send(ComposerHeard::Wants).is_err() {
+                    state.composer_events.remove(&composer);
+                }
+            }
+            FromCore::Flights { flights } => {
+                let _ = events.send(Event::Flights(flights));
+            }
             FromCore::SignInEnded { ask, end } => {
                 if let Some(heard) = shared.state().sign_ins.remove(&ask) {
                     let _ = heard.send(SignInHeard::Ended(end));
@@ -456,6 +546,8 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.goes.clear();
         state.contacts.clear();
         state.sign_ins.clear();
+        state.composers.clear();
+        state.composer_events.clear();
     }
     let _ = events.send(Event::Ended);
 }

@@ -9,18 +9,26 @@ struct MailApp: App {
 
     init() {
         ClientModel.shared.start()
-        MenuServing.stands = { MailModel.shared.stands($0) }
-        ClientModel.shared.windowCommand = { MailModel.shared.choose($0) }
+        MenuServing.stands = { Composers.shared.stands($0) ?? MailModel.shared.stands($0) }
+        ClientModel.shared.windowCommand = { Composers.shared.choose($0) || MailModel.shared.choose($0) }
         Looking.shows = { _, seen in MailModel.shared.shows(seen: seen) }
     }
 
     var body: some Scene {
-        SwiftUI.Window(Tree.current.name(of: .mail), id: "main") { MailWindow(model: model).goToCard() }
+        SwiftUI.Window(Tree.current.name(of: .mail), id: "main") { MailWindow(model: model).goToCard().composerOpener() }
             .commands {
                 CoreMenus(model: model)
+                // A Window scene shows no File menu of its own: the core's, with New Message (as Contacts').
+                CoreMenu(model: model, key: "file")
                 CoreMenu(model: model, key: "mailbox")
                 CoreMenu(model: model, key: "message")
             }
+        // A composer per message being written (mac/Mail/Composer/), never restored at launch: a draft is in Drafts.
+        WindowGroup("New Message", id: "composer", for: ComposerKey.self) { $key in
+            if let key { ComposerWindow(key: key) }
+        }
+        .restorationBehavior(.disabled)
+        .defaultSize(width: 720, height: 620)
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)
         SettingsWindow(model: model)

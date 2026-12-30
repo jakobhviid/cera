@@ -9067,3 +9067,163 @@ async fn an_idle_bond_and_its_runner_ask_proton_nothing() {
     within("an idle bond and its runner", &BOND_IDLE, first, again);
     drop(runner);
 }
+
+/// The Mac's composer over the wire (`cera_core::remote::composer`), typed into for a minute, sent, the send undone,
+/// and the draft opened again and scheduled. The app says each keystroke and the core's save pace asks for the text,
+/// so a minute of typing saves as GNOME's composer does (`PARAGRAPH_TYPED`): after a pause, at the latest every
+/// fifteen seconds of typing on, never two within five seconds, a keystroke never a request. The send is what GNOME's
+/// and Proton's own make: the draft saved as it stands, the recipient's keys for the package, and the send. Its undo,
+/// while Proton holds it, is the one request to take it back, and the draft opened again its one read; the schedule
+/// is its save, keys and send with the time, as the send at once.
+const COMPOSER_TYPED: Budget = Budget { first: 6, again: 0 };
+const COMPOSER_SENT: Budget = Budget { first: 3, again: 0 };
+const COMPOSER_UNDONE: Budget = Budget { first: 2, again: 0 };
+const COMPOSER_SCHEDULED: Budget = Budget { first: 3, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget() {
+    use cera_client::ComposerHeard;
+    use cera_wire::composer::{ComposerAnswer, ComposerOpening, ComposerRequest, TextLine, TextRun, Written};
+    use cera_wire::hello::App;
+    use cera_wire::messages::Route;
+    use mail_api::services::proton::response_data::MessageFlags;
+    use mail_api::services::proton::responses::PostCancelSendResponse;
+
+    use crate::mail::{OUTSIDE, mock_sent, no_keys, with_undo_send};
+
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs();
+    let fake = FakeProton::with(Params { mail_settings: Some(with_undo_send(30)), ..message_body_test_params() }).await;
+    {
+        let (core, account) = fake.sign_in().await;
+        settled_count(&fake).await;
+        drop(account);
+        drop(core);
+    }
+    fake.proton.core_test_context().mock_get_keys_all(OUTSIDE, no_keys()).await;
+    let draft = crate::drafts::proton_saves(&fake, "Cera test: notes").await;
+    // The scheduled send, its time in the body, mounted before the send at once, which takes any.
+    let at = cera_core::composer::window::Picking::Schedule.suggested(None, now() + 60);
+    let asked = mail_common::test_utils::messages::TestDraftSendRequest { delivery_time: Some(at), ..Default::default() };
+    crate::sending::mock_scheduled_asking(&fake, &draft, at, asked).await;
+    // Held for Undo well past the minute of typing before it.
+    mock_sent(&fake, &draft, now() + 600).await;
+    let mut back = draft.metadata.clone();
+    back.flags.set(MessageFlags::SENT, false);
+    fake.proton.mock_undo_send(draft.metadata.id.clone(), Ok(PostCancelSendResponse { message: back })).await;
+    // Opened again after the undo, the draft is read from Proton as the SDK opens any draft.
+    fake.proton.mock_get_message(&draft.metadata.id, draft.clone()).await;
+
+    // The event loop's polls are the process's own, every minute whatever the windows do: not the composer's.
+    let asked = || async {
+        settled_count(&fake).await;
+        fake.server().received_requests().await.expect("recorded").iter().filter(|request| !request.url.path().contains("/v6/events/")).count()
+    };
+    let process = remote::process(&fake).await;
+    let (mail, mut events) = remote::app(&process, App::Mail).await;
+    let written = |text: &str| Written {
+        subject: "Cera test: notes".into(),
+        lines: vec![TextLine { kind: "paragraph".into(), runs: vec![TextRun { text: text.to_owned(), ..TextRun::default() }], ..TextLine::default() }],
+    };
+    let ask = |request: ComposerRequest| {
+        let mail = &mail;
+        async move { tokio::time::timeout(WAIT, mail.composer(request, Vec::new())).await.expect("in time").expect("answered") }
+    };
+
+    let how = ComposerOpening::New { account: None, to: vec![OUTSIDE.into()], subject: "Cera test: notes".into() };
+    let (opened, heard) = ask(ComposerRequest::Open { how }).await;
+    let ComposerAnswer::Opened { composer, state, .. } = opened else { panic!("not opened: {opened:?}") };
+    let mut heard = heard.expect("the composer's events");
+    assert_eq!(state.title, "Cera test: notes");
+    let before = asked().await;
+
+    // Four hundred and eighty keys, one every 125 ms, with a pause of three seconds after every hundred and twenty;
+    // each save the core asks for answered with the text so far.
+    let sentence = "Dear Anna, thank you for the notes from Thursday; I have read them twice and have three questions. ";
+    let mut text = String::new();
+    let mut asked_at = Vec::new();
+    let started = tokio::time::Instant::now();
+    let mut next = started;
+    let mut keys = 0;
+    let answer = async |text: &str, asked_at: &mut Vec<Duration>| {
+        asked_at.push(started.elapsed());
+        let (saved, _) = ask(ComposerRequest::Save { composer, written: written(text) }).await;
+        assert_eq!(saved, ComposerAnswer::Done);
+    };
+    while keys < 480 {
+        tokio::select! {
+            () = tokio::time::sleep_until(next) => {
+                text.push(sentence.as_bytes()[keys % sentence.len()] as char);
+                mail.composer_typed(composer).await.expect("said");
+                keys += 1;
+                next += Duration::from_millis(if keys % 120 == 0 { 3000 } else { 125 });
+            }
+            said = heard.next() => match said.expect("the composer open") {
+                ComposerHeard::Wants => answer(&text, &mut asked_at).await,
+                ComposerHeard::State(_) => {}
+            },
+        }
+    }
+    // The last pause saves the rest.
+    let last = tokio::time::timeout(WAIT, async {
+        loop {
+            if heard.next().await.expect("the composer open") == ComposerHeard::Wants {
+                break;
+            }
+        }
+    });
+    last.await.expect("the last save asked for");
+    answer(&text, &mut asked_at).await;
+    for pair in asked_at.windows(2) {
+        assert!(pair[1] - pair[0] >= cera_core::save_pace::GAP, "two saves {:?} apart: {asked_at:?}", pair[1] - pair[0]);
+    }
+    let typed = asked().await - before;
+    within("a composer of the wire typed for a minute", &COMPOSER_TYPED, typed, 0);
+    let (made, changed) = crate::drafts::saves(&fake, &draft).await;
+    assert!(made + changed >= 4, "typing on for over a minute is kept in Proton on the way: {asked_at:?}");
+
+    // Send: the window goes, and every Mail app shows it on its way, with Undo.
+    let before = asked().await;
+    let (sent, _) = ask(ComposerRequest::Send { composer, schedule: None, written: written(&text), anyway: false }).await;
+    assert_eq!(sent, ComposerAnswer::Gone);
+    fake.waits_for("the send", |request| request.method.as_str() == "POST" && request.url.path().ends_with(&format!("/mail/v4/messages/{}", draft.metadata.id))).await;
+    let sent = asked().await - before;
+    within("a composer's send", &COMPOSER_SENT, sent, 0);
+    let flights = loop {
+        match tokio::time::timeout(WAIT, events.recv()).await.expect("in time").expect("an event") {
+            cera_client::Event::Flights(flights) if !flights.is_empty() => break flights,
+            _ => {}
+        }
+    };
+    let flight = &flights[0];
+    assert!(flight.offers.iter().any(|offer| offer.act == "undo"), "{flight:?}");
+
+    // Undo: taken back from Proton, and the draft routed to Mail to open again.
+    let before = asked().await;
+    let (undone, _) = ask(ComposerRequest::Flight { key: flight.key, act: "undo".into() }).await;
+    assert_eq!(undone, ComposerAnswer::Done);
+    let (account, id) = loop {
+        if let cera_client::Event::Routed(Route::OpenDraft { account, id }) = tokio::time::timeout(WAIT, events.recv()).await.expect("in time").expect("an event") {
+            break (account, id);
+        }
+    };
+    let (opened, _) = ask(ComposerRequest::Open { how: ComposerOpening::Draft { account, id } }).await;
+    let ComposerAnswer::Opened { composer, .. } = opened else { panic!("not opened: {opened:?}") };
+    let undone = asked().await - before;
+    within("a composer's send undone and its draft opened again", &COMPOSER_UNDONE, undone, 0);
+
+    // Scheduled through Custom…: the one send, with its time.
+    let before = asked().await;
+    let (picking, _) = ask(ComposerRequest::Send { composer, schedule: Some("custom".into()), written: written(&text), anyway: false }).await;
+    let ComposerAnswer::Picking { picking } = picking else { panic!("not asked for a time: {picking:?}") };
+    assert_eq!(picking.purpose, "schedule");
+    let (scheduled, _) = ask(ComposerRequest::Picked { composer, purpose: "schedule".into(), at, written: written(&text), anyway: false }).await;
+    assert_eq!(scheduled, ComposerAnswer::Gone);
+    fake.waits_for("the scheduled send", |request| {
+        request.method.as_str() == "POST" && request.url.path().ends_with(&format!("/mail/v4/messages/{}", draft.metadata.id)) && String::from_utf8_lossy(&request.body).contains(&at.to_string())
+    })
+    .await;
+    let scheduled = asked().await - before;
+    within("a composer's send scheduled", &COMPOSER_SCHEDULED, scheduled, 0);
+    drop(heard);
+    process.quit();
+}

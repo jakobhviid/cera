@@ -162,18 +162,18 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Send | Ctrl+Return, Ctrl+KP_Enter (the keypad's Enter; both taken before the body's own new line) | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified (GNOME on the VM, 2026-12-27) |
-| Undo Send, a scheduled message out of Scheduled | Ctrl+Z (the Mail window's, while the toast shows) | ⌘Z | Mail's Unsend; both HIGs' Undo | GNOME verified (VM, 2026-12-27) |
+| Send | Ctrl+Return, Ctrl+KP_Enter (the keypad's Enter; both taken before the body's own new line) | ⌘Return, ⇧⌘D | Geary; Mail's ⇧⌘D, Mimestream's ⌘Return; Ctrl+Shift+D is GTK's Inspector | verified (GNOME on the VM, 2026-12-27; Mac on test VM 2, 2026-12-30) |
+| Undo Send, a scheduled message out of Scheduled | Ctrl+Z (the Mail window's, while the toast shows) | ⌘Z | Mail's Unsend; both HIGs' Undo | verified (GNOME on the VM, 2026-12-27; Mac on test VM 2, 2026-12-30) |
 | Attach Files… | Ctrl+O, Ctrl+T | ⇧⌘A | Vox Nubis and the HIG's Open; Geary's Ctrl+T; Mail | GNOME verified (VM, 2026-12-27: the paper clip; Ctrl+O) |
 | Remove a focused file (a chip under the text) | Delete, BackSpace | ⌫, ⌦ | as a selected token; Escape keeps the composer's Escape order | GNOME verified (VM, 2026-12-27: Delete) |
 | Paste files, or a picture into the text | Ctrl+V | ⌘V | both platforms' Paste | GNOME verified (VM, 2026-12-27) |
 | Show Cc | Ctrl+Alt+C | none: Cc always shown, as Mail | Mail has no Cc key; ⌥⌘C is the HIG's Copy Style | GNOME verified (VM, 2026-12-26) |
 | Show Bcc | Ctrl+Alt+B | ⌥⌘B | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
-| Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified (GNOME on the VM, 2026-12-26) |
+| Bold, Italic, Underline | Ctrl+B, Ctrl+I, Ctrl+U | ⌘B, ⌘I, ⌘U | both HIGs | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30, ⌘B, ⌘I) |
 | Line break within a paragraph | Shift+Return | ⇧Return | both platforms' text views | GNOME verified (VM, 2026-12-26) |
 | List item deeper, out (Indent, Outdent) | Tab, Shift+Tab (in an item; elsewhere Tab moves on) | Tab, ⇧Tab | TextEdit, Pages, Proton's web composer; the format bar's Indent and Outdent show them | GNOME verified (VM, 2026-12-26) |
-| Numbered List, Bulleted List | Ctrl+Shift+7, Ctrl+Shift+8 | ⇧⌘7, ⇧⌘8 | Gmail's; on GNOME known by the key that types the digit (below, "Against text editing") | GNOME verified (VM, 2026-12-26) |
-| Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | GNOME verified (VM, 2026-12-26) |
+| Numbered List, Bulleted List | Ctrl+Shift+7, Ctrl+Shift+8 | ⇧⌘7, ⇧⌘8 | Gmail's; on GNOME known by the key that types the digit (below, "Against text editing") | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
+| Strikethrough | Ctrl+Shift+X | ⇧⌘X | Vox Nubis | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
 | Add Link… | Ctrl+K | ⌘K | Apple's system key "Add a web link"; GNOME follows (Geary's Ctrl+L) | verified (GNOME on the VM, 2026-12-26) |
 | Quote level more, less | Ctrl+', Ctrl+Alt+' (Ctrl+[, Ctrl+] too) | ⌘', ⌥⌘' | Mail; Geary's brackets need AltGr on Danish layouts, so a Danish keyboard has Ctrl+> and Ctrl+< in their place (section 7) | GNOME verified (VM, 2026-12-26) |
 | Remove Formatting | Ctrl+Shift+Y | ⇧⌘Y | Thunderbird's Remove All Text Styles (`accel, shift` and Y, on both); Gmail's Ctrl+\ needs AltGr on Danish and German layouts, Geary's Ctrl+Space switches input methods | GNOME verified (VM, 2026-12-26) |
@@ -181,14 +181,14 @@ After Archive, Move, Snooze, Trash or Spam the next message is selected (Setting
 | Plain text or rich | Ctrl+Shift+T | ⇧⌘T | Mail; GNOME the Mac's; the "…" menu's Rich Text and Plain Text show it | verified (GNOME on the VM, 2026-12-27) |
 | Save draft now | Ctrl+S | ⌘S | both HIGs (drafts also save as one types) | verified |
 | Pop out an inline reply | Ctrl+D (taken before the Mail window's Star) | none | Geary's Detach; ⌘D is Don't Save in Mac sheets | GNOME verified (VM, 2026-12-27) |
-| Discard Draft… (the footer's trash button too) | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | GNOME verified (VM, 2026-12-26) |
+| Discard Draft… (the footer's trash button too) | Ctrl+Shift+Delete | ⌘⌫ | new; Mail's Delete; taken before the text, whose views delete to the line's end on it | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30) |
 | In a recipient field: take the highlighted suggestion; make a token of an address typed | Return (a click too); a comma or a semicolon after an address | Return | Go To's rules (DESIGN.md, "What Go To is for, and its rules"); Mail, Geary | GNOME verified (VM, 2026-12-27) |
 | In a recipient field: move in the suggestions; close them | Up, Down, Page Up, Page Down; Escape (then the composer's Escape) | ↑, ↓; Escape | Go To's rules | GNOME verified (VM, 2026-12-27: Up, Down, Escape) |
 | Select the last token; remove a selected token | Backspace at the field's start; Backspace or Delete | ⌫; ⌫, ⌦ | Mail, Geary, Gmail | GNOME verified (VM, 2026-12-27: Backspace) |
 | Move between tokens | Left, Right | ←, → | Mail | GNOME unverified |
 | A token's menu (Edit, Copy Address, Move to To, Cc or Bcc, Remove) | Menu, Shift+F10, a secondary click | a secondary click | GNOME HIG's context menu keys | GNOME verified (VM, 2026-12-27: a secondary click; Move to Bcc) |
 | A person's token: open the person popover (the card and the person's actions; DESIGN.md, "Moving between the windows", 1) | Return, Space (a click too) | Return, Space | as a name's button in a message's head | GNOME verified (VM, 2026-12-29: Return and a click; a drag still moves the token) |
-| Close (the draft is kept) | Ctrl+W, Escape (after an open popover, then the format bar) | ⌘W | Geary; HIG; the review's Escape order (DESIGN.md, "The composer") | verified (GNOME on the VM, 2026-12-26) |
+| Close (the draft is kept) | Ctrl+W, Escape (after an open popover, then the format bar) | ⌘W | Geary; HIG; the review's Escape order (DESIGN.md, "The composer") | verified (GNOME on the VM, 2026-12-26; Mac on test VM 2, 2026-12-30, ⌘W) |
 | Leave an inline reply | Escape (after the format bar) | Escape | the focus goes to the conversation, draft kept | GNOME verified (VM, 2026-12-27) |
 | Emoji | Ctrl+. | ⌃⌘Space | GTK; macOS | Mac verified |
 

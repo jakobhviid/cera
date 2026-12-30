@@ -38,12 +38,13 @@ use adw::prelude::*;
 use cera_core::composer::Inline;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::drafts::{DraftFields, DraftFile, FileState, OpenDraft, SenderAddress};
-use cera_core::extras::{EXPIRY_LEAST, EXPIRY_MOST, Expiry, ExpiryReach};
+use cera_core::composer::window::{self, Picking, SaveState};
+use cera_core::extras::{Expiry, ExpiryReach};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
 use cera_core::save_pace::SavePace;
 use cera_core::update_restart::DraftRef;
-use cera_core::sending::{Reply, SCHEDULE_AHEAD, ScheduleTimes};
+use cera_core::sending::{Reply, ScheduleTimes};
 use gtk::{gdk, gio, glib};
 
 use self::attachments::{Files, picture_texture};
@@ -113,19 +114,6 @@ struct ExtrasView {
     password_text: gtk::Label,
     expiry_line: gtk::Box,
     expiry_text: gtk::Label,
-}
-
-/// What a time dialog asks for and allows (`Composer::pick_time`).
-struct Picking {
-    heading: &'static str,
-    accept: &'static str,
-    /// The least and most seconds from now a time may be.
-    earliest: u64,
-    latest: Option<u64>,
-    /// What a time allowed means, said under the clock.
-    said: fn(u64) -> String,
-    too_soon: &'static str,
-    too_late: &'static str,
 }
 
 /// The conversation an inline reply belongs to: the account's place among the Mail window's open accounts, the row's
@@ -294,7 +282,7 @@ impl Composer {
     pub fn new_message_about(mail: &MailWindow, account: usize, to: Vec<String>, subject: String) {
         let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
@@ -326,7 +314,7 @@ impl Composer {
     pub fn new_message_from_link(mail: &MailWindow, account: usize, link: cera_core::outside::Mailto) {
         let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
@@ -355,7 +343,7 @@ impl Composer {
             Reply::All => "Reply All",
             Reply::Sender => "Reply",
         });
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         // Preferences, Composing: Signature in Replies and Forwards, read as the reply begins.
         let signature = crate::settings::get().signature_in_replies;
@@ -383,7 +371,7 @@ impl Composer {
     pub fn reply_in_window(mail: &MailWindow, account: usize, message: u64, how: Reply) {
         let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         // Preferences, Composing: Signature in Replies and Forwards, read as the reply begins.
         let signature = crate::settings::get().signature_in_replies;
@@ -408,7 +396,7 @@ impl Composer {
     pub fn forward_as_attachment(mail: &MailWindow, account: usize, message: u64) {
         let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
@@ -438,7 +426,7 @@ impl Composer {
         let Some(this) = Self::build(mail, false) else { return };
         let Some((_, open)) = this.accounts.get(account).cloned() else { return };
         this.draft_id.set(Some(id));
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         tasks::run(
             async move {
@@ -464,7 +452,7 @@ impl Composer {
         this.in_pane.set(true);
         this.draft_id.set(Some(id));
         this.root.set_vexpand(true);
-        this.set_state("Opening…", false);
+        this.set_state(&SaveState::Opening);
         let weak = Rc::downgrade(&this);
         glib::timeout_add_local_once(PANE_SETTLE, move || {
             let Some(this) = weak.upgrade() else { return };
@@ -1002,7 +990,9 @@ impl Composer {
 
     /// The draft's state beside Send: dim while all is well ("Saved", "Saving…"), with a warning icon in the error
     /// colour when something failed, and never wider than the room left, the whole text in its tooltip.
-    fn set_state(&self, text: &str, problem: bool) {
+    fn set_state(&self, state: &SaveState) {
+        let (text, problem) = (state.words(), state.problem());
+        let text = text.as_str();
         self.status.set_label(text);
         self.status.set_tooltip_text(problem.then_some(text));
         self.status_icon.set_visible(problem);
@@ -1032,20 +1022,14 @@ impl Composer {
                 button.remove_css_class("cera-on");
             }
         }
-        view.password.set_tooltip_text(Some(if password { "Password Protected: Change or Remove…" } else { "Password…" }));
+        view.password.set_tooltip_text(Some(window::password_tip(password)));
         let any = password || expires.is_some();
         if any && self.narrow.get() {
             view.menu.add_css_class("cera-on");
         } else {
             view.menu.remove_css_class("cera-on");
         }
-        // Proton's page keeps a password-protected message for 28 days (Proton's apps say so as it is set).
-        let said = extras.password.as_ref().map(|hint| match hint {
-            Some(hint) => format!(
-                "Password protected: recipients outside Proton open it on Proton's page with the password (hint: “{hint}”), for 28 days."
-            ),
-            None => "Password protected: recipients outside Proton open it on Proton's page with the password, for 28 days.".to_owned(),
-        });
+        let said = extras.password.as_ref().map(|hint| window::password_row_words(hint.as_deref()));
         view.password_text.set_label(said.as_deref().unwrap_or_default());
         view.password_line.set_visible(password);
         view.expiry_text.set_label(extras.expiry.as_ref().map(|(_, said)| said.as_str()).unwrap_or_default());
@@ -1055,7 +1039,7 @@ impl Composer {
     }
 
     fn cannot_open(&self, problem: &str) {
-        self.set_state(&format!("Could not open: {problem}"), true);
+        self.set_state(&SaveState::CannotOpen(problem.to_owned()));
         self.closing.set(true);
     }
 
@@ -1083,7 +1067,7 @@ impl Composer {
                 for field in Field::ALL {
                     tokens.push(draft.tokens(field).await.map_err(|error| error.to_string())?);
                 }
-                let suggestions = merged_suggestions(&accounts, save_in.as_deref()).await;
+                let suggestions = cera_core::recipients::typing::merged_suggestions(&accounts, save_in.as_deref()).await;
                 let mut pictures = Vec::new();
                 for line in fields.body.lines() {
                     for inline in &line.content {
@@ -1151,7 +1135,7 @@ impl Composer {
         }
         self.show_extras(&Extras::default());
         self.fields_box.set_sensitive(true);
-        self.set_state(if new { "" } else { "Saved" }, false);
+        self.set_state(if new { &SaveState::Quiet } else { &SaveState::Saved });
         self.loading.set(false);
         self.show_send();
         self.show_title();
@@ -1204,15 +1188,9 @@ impl Composer {
     /// the account when several are open; the header bar does not, as From says it just below.
     fn show_title(&self) {
         let subject = self.subject.text();
-        let subject = subject.trim();
-        let title = if subject.is_empty() { "New Message".to_owned() } else { subject.to_owned() };
-        self.title.set_title(&title);
-        let mut window_title = title;
-        if self.accounts.len() > 1
-            && let Some(held) = &*self.held.borrow()
-        {
-            window_title = format!("{window_title}, {}", label(&self.accounts[held.account].0));
-        }
+        self.title.set_title(&window::title(&subject, None));
+        let account = (self.accounts.len() > 1).then(|| self.held.borrow().as_ref().map(|held| label(&self.accounts[held.account].0))).flatten();
+        let window_title = window::title(&subject, account.as_deref());
         if let Some(window) = &*self.window.borrow() {
             window.set_title(Some(&window_title));
         }
@@ -1221,11 +1199,7 @@ impl Composer {
     /// Whether nothing is written in a new message: it says nothing, or only what it began with, and has no files
     /// but those it began with (a forward's) and the sender's public key.
     fn nothing_written(&self, fields: &DraftFields) -> bool {
-        let initial = self.initial_files.borrow();
-        // The sender's key (the account's setting, or the menu's Attach Public Key) is nothing written.
-        self.attached.borrow().iter().all(|file| file.public_key || initial.contains(&file.id))
-            && self.attaching.get() == 0
-            && (fields.is_blank() || self.initial.borrow().as_ref().is_some_and(|initial| initial.says_the_same(fields)))
+        window::nothing_written(fields, self.initial.borrow().as_ref(), &self.attached.borrow(), &self.initial_files.borrow(), self.attaching.get())
     }
 
     fn fields(&self) -> DraftFields {
@@ -1308,7 +1282,7 @@ impl Composer {
         self.pace.borrow_mut().saved(now());
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
-        self.set_state("Saving…", false);
+        self.set_state(&SaveState::Saving);
         let (tell, told) = async_channel::unbounded::<Saving>();
         let (queued, take_queued) = tokio::sync::oneshot::channel();
         let saving = Arc::clone(&draft);
@@ -1353,9 +1327,9 @@ impl Composer {
                     continue;
                 }
                 match saving {
-                    Saving::Saved(_) => this.set_state("Saved", false),
-                    Saving::Offline => this.set_state("Not saved: offline", true),
-                    Saving::Failed(problem) => this.set_state(&format!("Not saved: {problem}"), true),
+                    Saving::Saved(_) => this.set_state(&SaveState::Saved),
+                    Saving::Offline => this.set_state(&SaveState::Offline),
+                    Saving::Failed(problem) => this.set_state(&SaveState::Failed(problem)),
                 }
             }
         });
@@ -1447,7 +1421,7 @@ impl Composer {
             });
         }
         let again = RefCell::new(Some(held));
-        self.mail.toast_with("Draft saved", "Open", move || {
+        self.mail.toast_with(window::DRAFT_SAVED, "Open", move || {
             if let Some(held) = again.borrow_mut().take() {
                 Composer::reopen(&mail, held.account, held.open, held.draft, held.began_here, id);
             }
@@ -1962,14 +1936,7 @@ impl Composer {
 
     /// What keeps Send from going for the files: one being attached, on its way, or failed.
     fn files_hold_send(&self) -> Option<String> {
-        if self.attaching.get() > 0 {
-            return Some("wait for the files to be attached".to_owned());
-        }
-        let files = self.attached.borrow();
-        if let Some(file) = files.iter().find(|file| matches!(file.state, FileState::Failed(_))) {
-            return Some(format!("{} did not upload; retry or remove it", file.name));
-        }
-        files.iter().find(|file| file.on_its_way()).map(|file| format!("wait for {} to upload", file.name))
+        window::files_hold_send(self.attaching.get(), &self.attached.borrow())
     }
 
     // --- Proton's extras.
@@ -2017,16 +1984,15 @@ impl Composer {
             return;
         }
         let loss = self.body.document().plain_loss();
-        // A new message with nothing written loses nothing of the person's (Proton's footer's link is the account's).
-        if !plain || loss.is_none() || self.nothing_written(&self.fields()) {
+        let Some(question) = window::plain_question(plain, &loss, self.nothing_written(&self.fields())) else {
             self.switch_format(plain);
             return;
-        }
+        };
         // Keep the mark where it is until the person agrees.
         self.show_format(false);
-        let dialog = adw::AlertDialog::builder().heading("Switch to Plain Text?").body(loss.words()).build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("plain", "Switch to Plain Text");
+        let dialog = adw::AlertDialog::builder().heading(&question.title).body(&question.words).build();
+        dialog.add_response("cancel", &question.cancel);
+        dialog.add_response("plain", &question.confirm);
         dialog.set_response_appearance("plain", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
@@ -2108,7 +2074,7 @@ impl Composer {
         title.add_css_class("heading");
         content.append(&title);
         let about = gtk::Label::builder()
-            .label("Recipients outside Proton get a link and open the message on Proton's page with this password, for 28 days. Tell them the password another way. Proton users get it as usual.")
+            .label(window::PASSWORD_ABOUT)
             .wrap(true)
             .xalign(0.0)
             .max_width_chars(44)
@@ -2147,16 +2113,9 @@ impl Composer {
         let check = {
             let (password, repeat, said, set) = (password.clone(), repeat.clone(), said.clone(), set.clone());
             move || {
-                let (typed, again) = (password.text(), repeat.text());
-                let problem = if typed.chars().count() < 8 {
-                    Some(if typed.is_empty() { "At least 8 characters" } else { "At least 8 characters: Proton wants no fewer" })
-                } else if again != typed {
-                    Some(if again.is_empty() { "Type it again in Repeat" } else { "The two passwords differ" })
-                } else {
-                    None
-                };
-                said.set_label(problem.unwrap_or("Set gives the message this password"));
-                set.set_sensitive(problem.is_none());
+                let (said_now, allowed) = window::password_said(&password.text(), &repeat.text());
+                said.set_label(said_now);
+                set.set_sensitive(allowed);
             }
         };
         check();
@@ -2239,14 +2198,7 @@ impl Composer {
     fn show_expiry(self: &Rc<Self>, expiry: Expiry, reach: ExpiryReach) {
         self.expiry.set(expiry);
         // The choice in force, marked in Expiration's menu.
-        let chosen = match expiry {
-            Expiry::Never => "",
-            Expiry::OneHour => "1h",
-            Expiry::OneDay => "1d",
-            Expiry::ThreeDays => "3d",
-            Expiry::At(at) if self.week.get() == Some(at) => "1w",
-            Expiry::At(_) => "custom",
-        };
+        let chosen = window::expiry_choice(expiry, self.week.get()).unwrap_or_default();
         if let Some(action) = self.actions.lookup_action("expire").and_downcast::<gio::SimpleAction>() {
             action.set_state(&chosen.to_variant());
         }
@@ -2277,32 +2229,20 @@ impl Composer {
     /// or a time of one's own.
     fn expire(self: &Rc<Self>, when: &str) {
         let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
-        match when {
-            "1h" => self.set_expiry(Expiry::OneHour),
-            "1d" => self.set_expiry(Expiry::OneDay),
-            "3d" => self.set_expiry(Expiry::ThreeDays),
-            "1w" => {
-                self.week.set(Some(now + 7 * 86400));
-                self.set_expiry(Expiry::At(now + 7 * 86400));
-            }
-            "custom" => {
-                let suggested = match self.expiry.get() {
-                    Expiry::At(at) if at > now + EXPIRY_LEAST => at,
-                    _ => now + 86400,
-                };
-                let picking = Picking {
-                    heading: "Expires At",
-                    accept: "Set",
-                    earliest: EXPIRY_LEAST,
-                    latest: Some(EXPIRY_MOST),
-                    said: |at| format!("Expires {}", schedule_words(at)),
-                    too_soon: "Choose a time at least 15 minutes from now",
-                    too_late: "Proton keeps an expiring message at most 28 days",
-                };
-                self.pick_time(suggested, picking, |this, at| this.set_expiry(Expiry::At(at)));
-            }
-            _ => {}
+        if when == "custom" {
+            let chosen = match self.expiry.get() {
+                Expiry::At(at) => Some(at),
+                _ => None,
+            };
+            let suggested = Picking::Expiry.suggested(chosen, now);
+            self.pick_time(suggested, Picking::Expiry, |this, at| this.set_expiry(Expiry::At(at)));
+            return;
         }
+        let Some(expiry) = window::expiry_of(when, now) else { return };
+        if let Expiry::At(at) = expiry {
+            self.week.set(Some(at));
+        }
+        self.set_expiry(expiry);
     }
 
     /// Change, on the expiry's line: Expiration's menu, from its button or, in a narrow window, the folded menu.
@@ -2352,19 +2292,13 @@ impl Composer {
     /// web app's "Send without expiration?"); Set Password… instead opens the password.
     fn confirm_unexpiring(self: &Rc<Self>, at: Option<u64>) -> bool {
         let unreached = self.reach.borrow().unreached.clone();
-        if self.expiry.get() == Expiry::Never || unreached.is_empty() {
-            return true;
+        let Some(question) = window::unexpiring_question(self.expiry.get(), &unreached) else { return true };
+        let dialog = adw::AlertDialog::builder().heading(&question.title).body(&question.words).build();
+        dialog.add_response("cancel", &question.cancel);
+        if let Some((act, words)) = &question.other {
+            dialog.add_response(act, words);
         }
-        let (who, them) = (names(&unreached), if unreached.len() == 1 { "1 Recipient" } else { "Some Recipients" });
-        let dialog = adw::AlertDialog::builder()
-            .heading(format!("Send Without Expiration to {them}?"))
-            .body(format!(
-                "{who} cannot receive an expiring message: outside Proton and without a password, it stays in their mailbox. It still expires for the rest."
-            ))
-            .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("password", "Set Password…");
-        dialog.add_response("send", "Send Anyway");
+        dialog.add_response("send", &question.confirm);
         dialog.set_response_appearance("send", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
@@ -2500,18 +2434,14 @@ impl Composer {
 
     /// Send, and Schedule Send's choices, once there is a recipient mail can go to; until then its tooltip says so.
     fn show_send(&self) {
-        let any = !self.loading.get() && self.recipient_fields().iter().any(|field| field.can_send());
-        let held = self.files_hold_send();
+        let any = self.recipient_fields().iter().any(|field| field.can_send());
+        let state = window::send_state(self.loading.get(), any, self.files_hold_send());
         for name in ["send", "schedule"] {
             if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-                action.set_enabled(any && held.is_none());
+                action.set_enabled(state.allowed);
             }
         }
-        let tip = match (any, held) {
-            (false, _) => "Send (Ctrl+Return): add a recipient mail can go to first".to_owned(),
-            (true, Some(why)) => format!("Send (Ctrl+Return): {why}"),
-            (true, None) => "Send (Ctrl+Return)".to_owned(),
-        };
+        let tip = window::send_tip("Ctrl+Return", &state);
         self.send_box.set_tooltip_text(Some(&tip));
         self.send_button.set_tooltip_text(Some(&tip));
     }
@@ -2522,16 +2452,9 @@ impl Composer {
         self.schedule_times.set(times);
         let menu = gio::Menu::new();
         if let Some(times) = times {
-            let mut each = vec![("tomorrow", format!("Tomorrow, {}", date_and_clock(times.tomorrow)))];
-            if let Some(monday) = times.monday {
-                each.push(("monday", format!("Monday, {}", date_and_clock(monday))));
-            }
-            if times.custom {
-                each.push(("custom", "Custom…".to_owned()));
-            }
-            for (when, words) in each {
-                let item = gio::MenuItem::new(Some(&words), None);
-                item.set_action_and_target_value(Some("composer.schedule"), Some(&when.to_variant()));
+            for choice in window::schedule_choices(&times, &crate::clock::now_zoned(), &crate::clock::clock_of_zoned) {
+                let item = gio::MenuItem::new(Some(&choice.words), None);
+                item.set_action_and_target_value(Some("composer.schedule"), Some(&choice.key.to_variant()));
                 menu.append_item(&item);
             }
         }
@@ -2612,16 +2535,7 @@ impl Composer {
     /// Custom…: a day and a time of day, in the desktop's clock format, the time it means said below before it is
     /// chosen (Go To's rule 8); Schedule only for a time far enough ahead.
     fn custom_schedule(self: &Rc<Self>, suggested: u64) {
-        let picking = Picking {
-            heading: "Schedule Send",
-            accept: "Schedule",
-            earliest: SCHEDULE_AHEAD,
-            latest: None,
-            said: |at| format!("Sends {}", schedule_words(at)),
-            too_soon: "Choose a time at least two minutes from now",
-            too_late: "",
-        };
-        self.pick_time(suggested, picking, |this, at| this.send(Some(at)));
+        self.pick_time(suggested, Picking::Schedule, |this, at| this.send(Some(at)));
     }
 
     /// A dialog for a day and a time of day, in the desktop's clock format, what the time chosen means said below
@@ -2656,10 +2570,10 @@ impl Composer {
         content.append(&calendar);
         content.append(&clock);
         content.append(&said);
-        let dialog = adw::AlertDialog::builder().heading(picking.heading).build();
+        let dialog = adw::AlertDialog::builder().heading(picking.heading()).build();
         dialog.set_extra_child(Some(&content));
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("accept", picking.accept);
+        dialog.add_response("accept", picking.accept());
         dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("accept"));
         dialog.set_close_response("cancel");
@@ -2677,12 +2591,10 @@ impl Composer {
                     .ok()
                     .map(|time| time.to_unix().max(0) as u64);
                 let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
-                let late = |at: u64| picking.latest.is_some_and(|latest| at > now + latest);
-                let fine = at.filter(|&at| at >= now + picking.earliest && !late(at));
+                let fine = at.filter(|&at| picking.check(at, now).is_ok());
                 said.set_label(&match (at, fine) {
-                    (_, Some(at)) => (picking.said)(at),
-                    (Some(at), None) if late(at) => picking.too_late.to_owned(),
-                    (Some(_), None) => picking.too_soon.to_owned(),
+                    (_, Some(at)) => picking.said(at, &crate::clock::now_zoned(), &crate::clock::clock_of_zoned),
+                    (Some(at), None) => picking.check(at, now).err().unwrap_or_default().to_owned(),
                     (None, None) => "That time does not exist here".to_owned(),
                 });
                 chosen.set(fine);
@@ -3020,16 +2932,13 @@ impl Composer {
     /// Discard Draft…: asks first only when Proton has the draft; then the window closes and the draft goes.
     fn delete_draft(self: &Rc<Self>) {
         let Some(draft) = self.held.borrow().as_ref().map(|held| Arc::clone(&held.draft)) else { return };
-        if !draft.at_proton() {
+        let Some(question) = window::discard_question(draft.at_proton()) else {
             self.discard_and_close();
             return;
-        }
-        let dialog = adw::AlertDialog::builder()
-            .heading("Discard Draft?")
-            .body("The draft will be removed from Drafts on all your devices.")
-            .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("delete", "Discard");
+        };
+        let dialog = adw::AlertDialog::builder().heading(&question.title).body(&question.words).build();
+        dialog.add_response("cancel", &question.cancel);
+        dialog.add_response("delete", &question.confirm);
         dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
@@ -3056,7 +2965,7 @@ impl Composer {
         }
         if let Some(held) = self.held.borrow_mut().take() {
             match fields {
-                Some(fields) if !(held.began_here && empty) => discard_later(&self.mail, held, self.draft_id.get(), fields),
+                Some(fields) if window::discard_waits(held.began_here, empty) => discard_later(&self.mail, held, self.draft_id.get(), fields),
                 _ => {
                     let draft = held.draft;
                     tasks::runtime().spawn(async move {
@@ -3100,7 +3009,7 @@ impl Composer {
                         this.refresh_files();
                         this.changed();
                     }
-                    Err(problem) => this.set_state(&format!("Not changed: {problem}"), true),
+                    Err(problem) => this.set_state(&SaveState::NotChanged(problem)),
                 }
             });
             return;
@@ -3151,7 +3060,7 @@ impl Composer {
                             this.changed();
                         }
                     }
-                    Err(problem) => this.set_state(&format!("Not moved: {problem}"), true),
+                    Err(problem) => this.set_state(&SaveState::NotMoved(problem)),
                 }
             },
         );
@@ -3163,25 +3072,7 @@ fn shown(address: &SenderAddress) -> String {
     if address.name.trim().is_empty() { address.email.clone() } else { format!("{} <{}>", address.name, address.email) }
 }
 
-/// The address a link may take, as typed: `http`, `https` and `mailto` as they are, an address with "@" as `mailto:`,
-/// anything else as a web address; the composer's document holds only these.
-fn link_address(typed: &str) -> Option<String> {
-    let typed = typed.trim();
-    if typed.is_empty() || typed.contains(char::is_whitespace) {
-        return None;
-    }
-    let lower = typed.to_ascii_lowercase();
-    if ["http://", "https://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme)) {
-        return (typed.len() > lower.find(':').unwrap_or(0) + 1).then(|| typed.to_owned());
-    }
-    if lower.contains("://") || lower.starts_with("javascript:") {
-        return None;
-    }
-    if !typed.contains('/') && typed.contains('@') {
-        return Some(format!("mailto:{typed}"));
-    }
-    typed.contains('.').then(|| format!("https://{typed}"))
-}
+use cera_core::composer::window::link_address;
 
 /// What a format bar button shows: an icon, or a letter in the look it gives (B, I, U, S).
 enum Face {
@@ -3242,9 +3133,7 @@ fn format_bar() -> adw::WrapBox {
     bar
 }
 
-/// How long the Mail window's "Draft discarded" toast offers Undo; the draft goes at the latest this long after, even
-/// if the toast has not been seen to go (its window closed first).
-const DISCARD_UNDO: Duration = Duration::from_secs(8);
+use cera_core::composer::window::DISCARD_UNDO;
 
 /// A draft discarded: "Draft discarded" with Undo in the Mail window, and the draft thrown away, at Proton too when it
 /// has it, only once the toast has gone. Undo opens it again in a window as it was: `fields`, what the composer held, are
@@ -3279,12 +3168,12 @@ fn discard_later(mail: &MailWindow, held: Held, id: Option<u64>, fields: DraftFi
                         },
                         move |done| match done {
                             Ok(()) | Err(MailError::Timeout(_)) => {}
-                            Err(problem) => mail.toast(&format!("The draft was not discarded: {problem}")),
+                            Err(problem) => mail.toast(&window::not_discarded_words(&problem.to_string())),
                         },
                     );
                 }
             };
-            let toast = mail.toast_with("Draft discarded", "Undo", undo);
+            let toast = mail.toast_with(window::DISCARDED, "Undo", undo);
             toast.set_timeout(DISCARD_UNDO.as_secs() as u32);
             let on_dismissed = gone.clone();
             toast.connect_dismissed(move |_| on_dismissed());
@@ -3293,139 +3182,64 @@ fn discard_later(mail: &MailWindow, held: Held, id: Option<u64>, fields: DraftFi
     );
 }
 
-/// The footer's menu: Attach Public Key, a check item showing the draft's state; Discard Draft, away from Send; folded
-/// in a narrow window, Password and Expiration first.
+/// The footer's menu (`cera_core::composer::window::menu_offers`): Attach Public Key, a check item showing the
+/// draft's state; Discard Draft, away from Send; folded in a narrow window, Password and Expiration first. Rich Text
+/// and Plain Text, a radio pair (GNOME's radio items in a menu: the mark is the draft's format), with the key that
+/// switches to the other.
 fn message_menu(narrow: bool, expiry: Expiry, bookings: &[cera_core::booking::BookingPage]) -> gio::Menu {
+    let pages: Vec<(String, String)> = bookings.iter().map(|page| (page.id.clone(), page.name().to_owned())).collect();
+    let choices = window::expiration_choices(&crate::clock::now_zoned(), &crate::clock::clock_of_zoned);
+    gio_menu(&window::menu_offers(narrow, expiry != Expiry::Never, &pages, &choices))
+}
+
+/// The core's sections of offers as GNOME's menu, each act the composer's action of its name.
+fn gio_menu(sections: &[Vec<window::Offer>]) -> gio::Menu {
     let menu = gio::Menu::new();
-    if narrow {
-        let extras = gio::Menu::new();
-        extras.append(Some("Password…"), Some("composer.password"));
-        extras.append_submenu(Some("Expiration"), &expiration_menu(expiry));
-        menu.append_section(None, &extras);
-    }
-    // Rich Text and Plain Text, a radio pair (GNOME's radio items in a menu: the mark is the draft's format); the key
-    // switches to the other.
-    let format = gio::Menu::new();
-    for (words, target) in [("Rich Text", "rich"), ("Plain Text", "plain")] {
-        let item = gio::MenuItem::new(Some(words), None);
-        item.set_action_and_target_value(Some("composer.format"), Some(&target.to_variant()));
-        item.set_attribute_value("accel", Some(&"<Control><Shift>t".to_variant()));
-        format.append_item(&item);
-    }
-    menu.append_section(None, &format);
-    let message = gio::Menu::new();
-    message.append(Some("Attach Public Key"), Some("composer.public-key"));
-    // Insert ▸ Booking Link, where the account has a page: each page by its name where there are several.
-    if !bookings.is_empty() {
-        let insert = gio::Menu::new();
-        for page in bookings {
-            let words = if bookings.len() == 1 { "Booking Link".to_owned() } else { format!("Booking Link: {}", page.name()) };
-            let item = gio::MenuItem::new(Some(&words), None);
-            item.set_action_and_target_value(Some("composer.booking-link"), Some(&page.id.to_variant()));
-            insert.append_item(&item);
+    for offers in sections {
+        let section = gio::Menu::new();
+        for offer in offers {
+            if !offer.submenu.is_empty() {
+                section.append_submenu(Some(&offer.words), &gio_menu(&offer.submenu));
+                continue;
+            }
+            let action = format!("composer.{}", offer.act);
+            let item = gio::MenuItem::new(Some(&offer.words), None);
+            match &offer.target {
+                Some(target) => item.set_action_and_target_value(Some(&action), Some(&target.to_variant())),
+                None => item.set_detailed_action(&action),
+            }
+            match offer.act {
+                "format" => item.set_attribute_value("accel", Some(&"<Control><Shift>t".to_variant())),
+                "delete-draft" => item.set_attribute_value("accel", Some(&"<Control><Shift>Delete".to_variant())),
+                _ => {}
+            }
+            section.append_item(&item);
         }
-        message.append_submenu(Some("Insert"), &insert);
+        menu.append_section(None, &section);
     }
-    menu.append_section(None, &message);
-    let draft = gio::Menu::new();
-    let delete = gio::MenuItem::new(Some("Discard Draft…"), Some("composer.delete-draft"));
-    delete.set_attribute_value("accel", Some(&"<Control><Shift>Delete".to_variant()));
-    draft.append_item(&delete);
-    menu.append_section(None, &draft);
-    let general = gio::Menu::new();
-    general.append(Some("Keyboard Shortcuts"), Some("composer.show-shortcuts"));
-    menu.append_section(None, &general);
     menu
 }
 
-/// Expiration's choices (DESIGN.md, "The composer"), each saying the time it means as the menu opens ("1 Day, until
-/// tomorrow at 14:05": Proton counts the first three from the send, so the time is the one a send now gives); Custom…;
-/// and Remove Expiration while there is one.
+/// Expiration's choices (`cera_core::composer::window::expiration_choices`), each saying the time it means as the menu
+/// opens; Custom…; and Remove Expiration while there is one.
 fn expiration_menu(expiry: Expiry) -> gio::Menu {
-    let menu = gio::Menu::new();
-    let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
-    let choices = gio::Menu::new();
-    for (words, after, target) in [("1 Hour", 3600, "1h"), ("1 Day", 86400, "1d"), ("3 Days", 3 * 86400, "3d"), ("1 Week", 7 * 86400, "1w")] {
-        let item = gio::MenuItem::new(Some(&format!("{words}, {}", until_words(now + after))), None);
-        item.set_action_and_target_value(Some("composer.expire"), Some(&target.to_variant()));
-        choices.append_item(&item);
-    }
-    let custom = gio::MenuItem::new(Some("Custom…"), None);
-    custom.set_action_and_target_value(Some("composer.expire"), Some(&"custom".to_variant()));
-    choices.append_item(&custom);
-    menu.append_section(None, &choices);
+    let choices = window::expiration_choices(&crate::clock::now_zoned(), &crate::clock::clock_of_zoned);
+    let mut sections = vec![choices.iter().map(|choice| window::Offer { words: choice.words.clone(), act: "expire", target: Some(choice.key.clone()), submenu: Vec::new() }).collect::<Vec<_>>()];
     if expiry != Expiry::Never {
-        let remove = gio::Menu::new();
-        remove.append(Some("Remove Expiration"), Some("composer.remove-expiry"));
-        menu.append_section(None, &remove);
+        sections.push(vec![window::Offer { words: window::REMOVE_EXPIRATION.to_owned(), act: "remove-expiry", target: None, submenu: Vec::new() }]);
     }
-    menu
+    gio_menu(&sections)
 }
 
-/// "until 15:04", "until tomorrow at 15:04", "until Sunday 3 January at 15:04", in the desktop's clock format.
-fn until_words(at: u64) -> String {
-    let (Ok(time), Ok(today)) = (glib::DateTime::from_unix_local(at as i64), glib::DateTime::now_local()) else { return String::new() };
-    let days = |time: &glib::DateTime| time.year() * 400 + time.day_of_year();
-    match days(&time) - days(&today) {
-        0 => format!("until {}", crate::clock::clock_of(&time)),
-        1 => format!("until tomorrow at {}", crate::clock::clock_of(&time)),
-        _ => format!("until {}", schedule_words(at)),
-    }
-}
-
-/// What an expiry's button says after "Expires": "in 1 day", or for a time, how long until it ("in 6 days").
+/// What an expiry's button says after "Expires", now.
 fn expiry_button_words(expiry: Expiry) -> Option<String> {
     let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
-    Some(match expiry {
-        Expiry::Never => return None,
-        Expiry::OneHour => "in 1 hour".to_owned(),
-        Expiry::OneDay => "in 1 day".to_owned(),
-        Expiry::ThreeDays => "in 3 days".to_owned(),
-        Expiry::At(at) => {
-            let left = at.saturating_sub(now);
-            match left {
-                _ if left >= 2 * 86400 - 1800 => format!("in {} days", (left + 43200) / 86400),
-                _ if left >= 2 * 3600 - 300 => format!("in {} hours", (left + 1800) / 3600),
-                _ if left >= 3600 - 60 => "in 1 hour".to_owned(),
-                _ => format!("in {} minutes", (left / 60).max(1)),
-            }
-        }
-    })
+    window::expiry_button_words(expiry, now)
 }
 
-/// "anna@example.com", "anna@example.com and bo@example.com", "a, b and c".
-fn names(addresses: &[String]) -> String {
-    match addresses {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// What the line above the body says of an expiry: when, and whom it does not reach and what to do about it.
+/// What the line above the body says of an expiry, in the desktop's clock format.
 fn expiry_row_words(expiry: Expiry, reach: &ExpiryReach) -> String {
-    let when = match expiry {
-        Expiry::Never => return String::new(),
-        Expiry::OneHour => "Expires 1 hour after it is sent".to_owned(),
-        Expiry::OneDay => "Expires 1 day after it is sent".to_owned(),
-        Expiry::ThreeDays => "Expires 3 days after it is sent".to_owned(),
-        Expiry::At(at) => format!("Expires {}", schedule_words(at)),
-    };
-    let mut said = if reach.unreached.is_empty() && reach.unchecked.is_empty() {
-        format!("{when}, for every recipient and in your Sent.")
-    } else {
-        format!("{when}.")
-    };
-    if !reach.unreached.is_empty() {
-        let (who, verb) = (names(&reach.unreached), if reach.unreached.len() == 1 { "is" } else { "are" });
-        said.push_str(&format!(
-            " {who} {verb} outside Proton and cannot receive an expiring message: it stays in their mailbox. Set a password to include them."
-        ));
-    }
-    if !reach.unchecked.is_empty() {
-        said.push_str(&format!(" Not known yet for {}: still being checked.", names(&reach.unchecked)));
-    }
-    said
+    window::expiry_row_words(expiry, reach, &crate::clock::now_zoned(), &crate::clock::clock_of_zoned)
 }
 
 /// The footer: at the start Discard (the trash, as far from Send as it can be, so it is never pressed for Send), "Aa",
@@ -3517,29 +3331,9 @@ fn footer() -> (gtk::CenterBox, gtk::ToggleButton, gtk::Label, gtk::Image, Extra
     (footer, format_toggle, status, status_icon, extras, send_box, send)
 }
 
-/// A day and time as Schedule Send's choices say it: "28 December at 08:00", in the desktop's clock format.
-fn date_and_clock(at: u64) -> String {
-    let Ok(time) = glib::DateTime::from_unix_local(at as i64) else { return String::new() };
-    let date = time.format("%-e %B").map(|date| date.to_string()).unwrap_or_default();
-    format!("{date} at {}", crate::clock::clock_of(&time))
-}
-
-/// When a scheduled message goes, as its toast says it: "Monday 28 December at 08:00".
+/// When a scheduled message goes, as its toast says it: "Monday 28 December at 08:00", in the desktop's clock format.
 pub fn schedule_words(at: u64) -> String {
-    let Ok(time) = glib::DateTime::from_unix_local(at as i64) else { return String::new() };
-    let day = time.format("%A").map(|day| day.to_string()).unwrap_or_default();
-    format!("{day} {}", date_and_clock(at))
-}
-
-/// What the recipient fields complete from: every open account's contacts and groups (the SDK's suggestions, from
-/// the store), an address once, a group's name once, the account chosen in Save Contacts In first, else the first
-/// account's (`cera_core::recipients::merge_suggestions`).
-async fn merged_suggestions(accounts: &[Arc<OpenAccount>], save_in: Option<&str>) -> Vec<Suggestion> {
-    let mut per_account = Vec::with_capacity(accounts.len());
-    for account in accounts {
-        per_account.push((account.user_id.clone(), account.recipient_suggestions().await.unwrap_or_default()));
-    }
-    cera_core::recipients::merge_suggestions(per_account, save_in)
+    window::schedule_words(at, &crate::clock::now_zoned(), &crate::clock::clock_of_zoned)
 }
 
 /// Whether the file at `path` is a picture that goes in the text when dropped there: one Proton's apps and the
@@ -3608,19 +3402,8 @@ fn detach(widget: &gtk::Widget) {
 
 #[cfg(test)]
 mod tests {
-    use super::{link_address, quiet_buttons};
+    use super::quiet_buttons;
     use gtk::prelude::*;
-
-    #[test]
-    fn links_take_only_what_the_document_holds() {
-        assert_eq!(link_address("https://proton.me").as_deref(), Some("https://proton.me"));
-        assert_eq!(link_address("proton.me/mail").as_deref(), Some("https://proton.me/mail"));
-        assert_eq!(link_address("anna@example.com").as_deref(), Some("mailto:anna@example.com"));
-        assert_eq!(link_address("MAILTO:anna@example.com").as_deref(), Some("MAILTO:anna@example.com"));
-        for refused in ["", "javascript:alert(1)", "ftp://example.com", "two words", "plain", "https:"] {
-            assert_eq!(link_address(refused), None, "{refused}");
-        }
-    }
 
     /// Tab goes To, Subject, the body, past the Cc and Bcc buttons, which stay buttons a click or their keys use; a
     /// field they show is in the order (maintainer, 2026-12-29).

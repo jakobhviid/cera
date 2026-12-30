@@ -1,0 +1,1513 @@
+//! The composer over the wire (docs/design/mac.md, 3.2; ARCHITECTURE.md, "The wire"): a session per composer window,
+//! kept by its connection, holding what GNOME's composer holds (the draft, its tokens, files, extras and save state)
+//! and deciding what it decides, through the same rules (`cera_core::composer::window`, `recipients::typing`,
+//! `save_pace`, `sending::flights`). The app's text view holds the live text: a keystroke is only said
+//! ([`ToCore::ComposerTyped`]), and the document crosses when the save pace asks for it, on Send and on closing.
+//!
+//! The messages on their way and the drafts just discarded are the core's ([`Flying`]), said whole to every Mail app
+//! (`FromCore::Flights`), each with its Undo; Undo opens the draft again in a composer through a route.
+//!
+//! What it asks of Proton is what GNOME's composer asks: opening a draft Proton has fetches it once, a save is the
+//! SDK's queued save (none for what was saved last, and paced), the recipients' checks are the SDK's, a send and an
+//! undo are one each (`tests/core/guard.rs`).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use cera_wire::composer::{
+    ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer,
+    RecipientField, RecipientRow, RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
+};
+use cera_wire::frame::Frame;
+use cera_wire::hello::App;
+use cera_wire::messages::{FromCore, Question, Route};
+use tokio::sync::mpsc;
+
+use super::Inner;
+use crate::composer::lines::{Line, LineKind};
+use crate::composer::window::{self, Picking, SaveState};
+use crate::composer::{Document, Inline, Kept, KeptKind, Marks, Picture, Text};
+use crate::core::OpenAccount;
+use crate::drafts::{DraftFields, DraftFile, OpenDraft};
+use crate::extras::{Expiry, ExpiryReach};
+use crate::recipients::typing::{self, Completion};
+use crate::recipients::{Address, Field, Token, Wanted};
+use crate::save_pace::SavePace;
+use crate::sending::flights::{self, Flights, Heard, Outgoing, Show, UndoNow};
+use crate::sending::{Reply, ScheduleTimes, TakenBack};
+
+/// How long a save is waited for before asking whether the account is offline (GNOME's composer's).
+const PATIENCE: Duration = Duration::from_secs(3);
+/// How long closing, discarding and the rest wait for the SDK's queue in the background.
+const QUEUE_WAIT: Duration = Duration::from_secs(60);
+/// How often the files are read again while one is on its way (GNOME's `FILES_EVERY`): the store, no request.
+const FILES_EVERY: Duration = Duration::from_millis(700);
+/// How long "Sent", and Undo's refusal, stay at the sidebar's foot.
+const SAID_FOR: Duration = Duration::from_secs(4);
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn field_of(field: RecipientField) -> Field {
+    match field {
+        RecipientField::To => Field::To,
+        RecipientField::Cc => Field::Cc,
+        RecipientField::Bcc => Field::Bcc,
+    }
+}
+
+fn slot(field: Field) -> usize {
+    match field {
+        Field::To => 0,
+        Field::Cc => 1,
+        Field::Bcc => 2,
+    }
+}
+
+/// A connection's composers, by their number; dropped with the connection, each closing as its window would (the
+/// draft kept as last saved, or thrown away when nothing is written).
+#[derive(Default)]
+pub(super) struct Sessions {
+    open: Mutex<HashMap<u64, Arc<Session>>>,
+}
+
+impl Sessions {
+    fn get(&self, composer: u64) -> Option<Arc<Session>> {
+        locked(&self.open).get(&composer).cloned()
+    }
+
+    fn take(&self, composer: u64) -> Option<Arc<Session>> {
+        locked(&self.open).remove(&composer)
+    }
+
+    /// The person typed in `composer`: the save pace counts it, and asks for the document once a save is due.
+    pub(super) fn typed(&self, composer: u64) {
+        if let Some(session) = self.get(composer) {
+            session.typed();
+        }
+    }
+}
+
+impl Drop for Sessions {
+    fn drop(&mut self) {
+        let open: Vec<Arc<Session>> = locked(&self.open).drain().map(|(_, session)| session).collect();
+        for session in open {
+            session.stop();
+            // The app went without closing its windows: the draft as last saved, or gone if nothing is written.
+            tokio::spawn(async move {
+                let mut held = session.held.lock().await;
+                let fields = held.fields();
+                held.close(fields, None).await;
+            });
+        }
+    }
+}
+
+/// One composer.
+struct Session {
+    id: u64,
+    out: mpsc::Sender<Frame>,
+    held: tokio::sync::Mutex<Held>,
+    pace: Mutex<Pacing>,
+    /// The recipients' watch and the files' reading, stopped when the window goes.
+    tasks: Mutex<Vec<tokio::task::AbortHandle>>,
+}
+
+struct Pacing {
+    pace: SavePace,
+    began: Instant,
+    timer: Option<tokio::task::AbortHandle>,
+}
+
+impl Session {
+    fn now(&self) -> Duration {
+        locked(&self.pace).began.elapsed()
+    }
+
+    fn typed(self: &Arc<Self>) {
+        let mut pacing = locked(&self.pace);
+        let now = pacing.began.elapsed();
+        let wait = pacing.pace.changed(now);
+        if let Some(timer) = pacing.timer.take() {
+            timer.abort();
+        }
+        let (out, composer) = (self.out.clone(), self.id);
+        pacing.timer = Some(
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                if let Ok(frame) = Frame::of(&FromCore::ComposerWants { composer }) {
+                    let _ = out.send(frame).await;
+                }
+            })
+            .abort_handle(),
+        );
+    }
+
+    fn stop(&self) {
+        if let Some(timer) = locked(&self.pace).timer.take() {
+            timer.abort();
+        }
+        for task in locked(&self.tasks).drain(..) {
+            task.abort();
+        }
+    }
+
+    async fn tell(&self, inner: &Inner) {
+        let state = self.held.lock().await.state(inner);
+        if let Ok(frame) = Frame::of(&FromCore::ComposerState { composer: self.id, state }) {
+            let _ = self.out.send(frame).await;
+        }
+    }
+}
+
+/// What a composer holds, as GNOME's `Composer` does.
+struct Held {
+    user_id: String,
+    open: Arc<OpenAccount>,
+    draft: Arc<OpenDraft>,
+    began_here: bool,
+    initial: Option<DraftFields>,
+    initial_files: Vec<u64>,
+    /// The kept blocks of the text as last given to the app, by the number its lines carry.
+    kept: Vec<Kept>,
+    wanted: [Vec<Wanted>; 3],
+    tokens: [Vec<Token>; 3],
+    subject: String,
+    body: Document,
+    files: Vec<DraftFile>,
+    attaching: usize,
+    save: SaveState,
+    generation: u64,
+    expiry: Expiry,
+    week: Option<u64>,
+    reach: ExpiryReach,
+    /// The password's hint, while there is a password.
+    password: Option<Option<String>>,
+    plain: bool,
+    public_key: bool,
+    schedule: Option<ScheduleTimes>,
+    sender: String,
+    /// From's addresses, every open account's, under its label where there are two or more; none where From is not
+    /// shown (one account with one address).
+    senders: Vec<SenderRow>,
+    completion: Arc<Completion>,
+    closed: bool,
+}
+
+impl Held {
+    fn addresses(&self, field: Field) -> Vec<String> {
+        self.wanted[slot(field)].iter().flat_map(|wanted| match wanted {
+            Wanted::Person(address) => vec![address.email.clone()],
+            Wanted::Group { members, .. } => members.iter().map(|member| member.email.clone()).collect(),
+        }).collect()
+    }
+
+    fn fields(&self) -> DraftFields {
+        DraftFields { to: self.addresses(Field::To), cc: self.addresses(Field::Cc), bcc: self.addresses(Field::Bcc), subject: self.subject.clone(), body: self.body.clone() }
+    }
+
+    fn nothing_written(&self, fields: &DraftFields) -> bool {
+        window::nothing_written(fields, self.initial.as_ref(), &self.files, &self.initial_files, self.attaching)
+    }
+
+    /// What the app wrote taken in: the subject, and the text from its lines (a kept line its block as given).
+    fn take(&mut self, written: &Written) {
+        self.subject = written.subject.clone();
+        self.body = Document::from_lines(&lines_from_wire(&written.lines, &self.kept));
+    }
+
+    fn can_send(&self) -> bool {
+        (0..3).any(|at| self.wanted[at].iter().any(|wanted| typing::sendable(wanted, typing::token_for(wanted, &self.tokens[at]))))
+    }
+
+    fn state(&self, inner: &Inner) -> ComposerState {
+        let now = flights::now();
+        let zoned = jiff::Zoned::now();
+        let clock = &*inner.serving.clock;
+        let accounts = inner.accounts.borrow();
+        let several = accounts.iter().filter(|served| served.open.is_some()).count() > 1;
+        let label = accounts.iter().find(|served| served.account.user_id == self.user_id).map(|served| served.label.clone());
+        let send = window::send_state(false, self.can_send(), window::files_hold_send(self.attaching, &self.files));
+        let names = crate::card_names::CardNames::default();
+        let fields = Field::ALL
+            .iter()
+            .map(|&field| FieldTokens {
+                field: match field {
+                    Field::To => RecipientField::To,
+                    Field::Cc => RecipientField::Cc,
+                    Field::Bcc => RecipientField::Bcc,
+                },
+                tokens: self.wanted[slot(field)].iter().map(|wanted| token_row(wanted, &self.tokens[slot(field)], &names, &self.user_id)).collect(),
+            })
+            .collect();
+        let schedule = self.schedule.map(|times| window::schedule_choices(&times, &zoned, clock)).unwrap_or_default();
+        let chosen = window::expiry_choice(self.expiry, self.week);
+        let mut expiration: Vec<ComposerOffer> = window::expiration_choices(&zoned, clock)
+            .into_iter()
+            .map(|choice| ComposerOffer { checked: chosen == Some(choice.key.as_str()), words: choice.words, act: "expire".into(), target: Some(choice.key), section: 0 })
+            .collect();
+        if self.expiry != Expiry::Never {
+            expiration.push(ComposerOffer { words: window::REMOVE_EXPIRATION.into(), act: "remove-expiry".into(), target: None, section: 1, checked: false });
+        }
+        let menu = window::menu_offers(false, self.expiry != Expiry::Never, &[], &[])
+            .into_iter()
+            .enumerate()
+            .flat_map(|(section, offers)| {
+                offers.into_iter().map(move |offer| (section, offer))
+            })
+            .filter(|(_, offer)| offer.act != "show-shortcuts")
+            .map(|(section, offer)| ComposerOffer {
+                checked: match offer.act {
+                    "format" => offer.target.as_deref() == Some(if self.plain { "plain" } else { "rich" }),
+                    "public-key" => self.public_key,
+                    _ => false,
+                },
+                // Discard never asks on the Mac (maintainer, 2026-12-30): no ellipsis.
+                words: if offer.act == "delete-draft" { "Discard Draft".to_owned() } else { offer.words },
+                act: offer.act.to_owned(),
+                target: offer.target,
+                section: u32::try_from(section).unwrap_or_default(),
+            })
+            .collect();
+        ComposerState {
+            title: window::title(&self.subject, None),
+            window_title: window::title(&self.subject, several.then_some(label.as_deref()).flatten()),
+            subject: self.subject.clone(),
+            account: self.user_id.clone(),
+            sender: self.sender.clone(),
+            senders: self.senders.clone(),
+            fields,
+            saved: self.save.words(),
+            problem: self.save.problem(),
+            can_send: send.allowed,
+            send_tip: window::send_tip("⌘Return", &send),
+            schedule: schedule.into_iter().map(|choice| ComposerOffer { words: choice.words, act: "schedule".into(), target: Some(choice.key), section: 0, checked: false }).collect(),
+            expiration,
+            expiry_button: window::expiry_button_words(self.expiry, now).map(|words| format!("Expires {words}")),
+            expiry_line: (self.expiry != Expiry::Never).then(|| window::expiry_row_words(self.expiry, &self.reach, &zoned, clock)),
+            password: self.password.is_some(),
+            password_line: self.password.as_ref().map(|hint| window::password_row_words(hint.as_deref())),
+            password_tip: window::password_tip(self.password.is_some()).to_owned(),
+            password_about: window::PASSWORD_ABOUT.to_owned(),
+            files: self.files.iter().filter(|file| !file.inline).map(file_row).collect(),
+            plain: self.plain,
+            menu,
+        }
+    }
+
+    /// Closing's work, as GNOME's: an address typed is a token already (the app said Finish); the draft saved and
+    /// kept, or thrown away when nothing is written in a draft begun here.
+    async fn close(&mut self, fields: DraftFields, told: Option<Arc<Inner>>) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        let draft = Arc::clone(&self.draft);
+        let user_id = self.user_id.clone();
+        if self.began_here && self.nothing_written(&fields) {
+            tokio::spawn(async move {
+                if let Ok(pending) = draft.discard().await {
+                    let _ = pending.done(QUEUE_WAIT).await;
+                }
+            });
+            return;
+        }
+        tokio::spawn(async move {
+            // Pictures deleted from the text leave the draft only now, so an undo could put one back until then.
+            if let Err(error) = draft.detach_pictures_not_in(&fields.body).await {
+                tracing::warn!(%error, "the pictures taken out of the text stayed on the draft");
+            }
+            if let Ok(pending) = draft.save(&fields).await {
+                let _ = pending.done(QUEUE_WAIT).await;
+            }
+            // Closed by the person: every Mail window says it was kept, with Open (maintainer, 2026-12-30).
+            if let Some(inner) = told
+                && let Ok(id) = draft.id().await
+            {
+                inner.flying.saved(&inner, user_id, id);
+            }
+        });
+    }
+}
+
+fn question(asked: window::Question) -> Question {
+    Question { title: asked.title, words: asked.words, confirm: asked.confirm, cancel: asked.cancel }
+}
+
+/// A question asked before going on, with its third way where it has one.
+fn asked(asked: window::Question) -> ComposerAnswer {
+    let (other_act, other) = asked.other.clone().map_or((None, None), |(act, words)| (Some(act), Some(words)));
+    ComposerAnswer::Asked { question: question(asked), other, other_act }
+}
+
+fn token_row(wanted: &Wanted, tokens: &[Token], names: &crate::card_names::CardNames, account: &str) -> RecipientToken {
+    let token = typing::token_for(wanted, tokens);
+    let protection = token.map_or(crate::recipients::Protection::Checking, Token::protection);
+    let members = match token {
+        Some(Token::Group { members, .. }) => members.clone(),
+        _ => Vec::new(),
+    };
+    let named = |address: &Address| names.name(Some(account), &address.name, &address.email);
+    let words = typing::token_words(wanted, &protection, &members, &named);
+    RecipientToken {
+        title: words.title,
+        tip: words.tip,
+        spoken: words.spoken,
+        look: words.look.to_owned(),
+        email: match wanted {
+            Wanted::Person(address) => Some(address.email.clone()),
+            Wanted::Group { .. } => None,
+        },
+    }
+}
+
+fn file_row(file: &DraftFile) -> ComposerFile {
+    let (_, look) = window::file_said(file);
+    ComposerFile {
+        id: file.id,
+        name: file.name.clone(),
+        size: crate::drafts::size_words(file.size),
+        look: look.to_owned(),
+        tip: Some(window::file_tip(file)),
+        public_key: file.public_key,
+    }
+}
+
+/// The text as the app's lines, each kept block numbered in `kept` (made afresh).
+fn lines_to_wire(body: &Document, kept: &mut Vec<Kept>) -> Vec<TextLine> {
+    kept.clear();
+    let lines = body.lines();
+    let markers = crate::composer::lines::markers(lines.iter().map(Line::shape));
+    lines
+        .into_iter()
+        .zip(markers)
+        .map(|(line, marker)| {
+            let mut wire = TextLine { quote: line.quote, marker, runs: runs_to_wire(&line.content), ..TextLine::default() };
+            match line.kind {
+                LineKind::Paragraph { style } => {
+                    wire.kind = "paragraph".into();
+                    wire.style = style;
+                }
+                LineKind::Item { ordered, depth } => {
+                    wire.kind = "item".into();
+                    wire.ordered = ordered;
+                    wire.depth = depth;
+                }
+                LineKind::Kept(block) => {
+                    wire.kind = "kept".into();
+                    wire.kept = u32::try_from(kept.len()).ok();
+                    wire.kept_kind = Some(
+                        match block.kind {
+                            KeptKind::Quote => "quote",
+                            KeptKind::Signature => "signature",
+                            KeptKind::Other => "other",
+                        }
+                        .into(),
+                    );
+                    wire.kept_text = block.text();
+                    kept.push(block);
+                }
+            }
+            wire
+        })
+        .collect()
+}
+
+fn runs_to_wire(content: &[Inline]) -> Vec<TextRun> {
+    content
+        .iter()
+        .map(|inline| match inline {
+            Inline::Text(text) => TextRun {
+                text: text.text.clone(),
+                bold: text.marks.bold,
+                italic: text.marks.italic,
+                underline: text.marks.underline,
+                strike: text.marks.strike,
+                link: text.link.clone(),
+                ..TextRun::default()
+            },
+            Inline::Break => TextRun { brk: true, ..TextRun::default() },
+            Inline::Picture(picture) => TextRun { picture: Some(picture.cid.clone()), ..TextRun::default() },
+        })
+        .collect()
+}
+
+/// The app's lines as the model's, a kept line its block as given (a number the session never gave is a paragraph).
+fn lines_from_wire(lines: &[TextLine], kept: &[Kept]) -> Vec<Line> {
+    lines
+        .iter()
+        .map(|line| {
+            let kind = match line.kind.as_str() {
+                "item" => LineKind::Item { ordered: line.ordered, depth: line.depth.min(8) },
+                "kept" => match line.kept.and_then(|at| kept.get(at as usize)) {
+                    Some(block) => LineKind::Kept(block.clone()),
+                    None => LineKind::PARAGRAPH,
+                },
+                _ => LineKind::Paragraph { style: line.style.clone() },
+            };
+            Line { kind, quote: line.quote.min(8), content: runs_from_wire(&line.runs) }
+        })
+        .collect()
+}
+
+fn runs_from_wire(runs: &[TextRun]) -> Vec<Inline> {
+    let mut content = Vec::new();
+    for run in runs {
+        if run.brk {
+            content.push(Inline::Break);
+        } else if let Some(cid) = &run.picture {
+            content.push(Inline::Picture(Picture { cid: cid.clone(), alt: None }));
+        } else if !run.text.is_empty() {
+            // A line's text has no breaks or tabs of its own: each is a break, a tab a space.
+            for (at, part) in run.text.split('\n').enumerate() {
+                if at > 0 {
+                    content.push(Inline::Break);
+                }
+                if !part.is_empty() {
+                    let marks = Marks { bold: run.bold, italic: run.italic, underline: run.underline, strike: run.strike };
+                    // Only the addresses the document holds (`window::link_address`).
+                    let link = run.link.as_deref().and_then(window::link_address);
+                    content.push(Inline::Text(Text { text: part.replace('\t', " "), marks, link }));
+                }
+            }
+        }
+    }
+    content
+}
+
+/// The open account `user_id`, or the words why there is none.
+fn open_account(inner: &Inner, user_id: Option<&str>) -> Result<(String, Arc<OpenAccount>), String> {
+    let accounts = inner.accounts.borrow();
+    let served = match user_id {
+        Some(user_id) => accounts.iter().find(|served| served.account.user_id == user_id),
+        None => accounts.iter().find(|served| served.open.is_some()),
+    };
+    match served {
+        Some(served) => served.open.clone().map(|open| (served.account.user_id.clone(), open)).ok_or_else(|| crate::tray::sign_in_words(&served.label)),
+        None => Err("Cera has no such account.".to_owned()),
+    }
+}
+
+fn preferences(inner: &Inner) -> crate::preferences::Preferences {
+    inner.serving.data.as_deref().map_or_else(crate::preferences::Preferences::default, |data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)))
+}
+
+fn refused(words: impl Into<String>) -> ComposerAnswer {
+    ComposerAnswer::Refused { words: words.into() }
+}
+
+/// Answers one request of a connection's composers; `tail` is an Attach's files.
+pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<Frame>, request: ComposerRequest, tail: Vec<u8>) -> ComposerAnswer {
+    use ComposerRequest as R;
+    let composer = match &request {
+        R::Open { how } => return open(inner, sessions, out, how.clone()).await,
+        R::Markers { lines } => {
+            let shapes = lines.iter().map(|line| ((line.kind == "item").then_some((line.ordered, line.depth)), line.quote));
+            return ComposerAnswer::Markers { markers: crate::composer::lines::markers(shapes) };
+        }
+        R::Link { typed } => return ComposerAnswer::Link { address: window::link_address(typed) },
+        R::Flight { key, act } => return inner.flying.act(inner, *key, act).await,
+        R::Save { composer, .. }
+        | R::Type { composer, .. }
+        | R::Take { composer, .. }
+        | R::Finish { composer, .. }
+        | R::Remove { composer, .. }
+        | R::Move { composer, .. }
+        | R::From { composer, .. }
+        | R::Password { composer, .. }
+        | R::RemovePassword { composer }
+        | R::Expire { composer, .. }
+        | R::RemoveExpiry { composer }
+        | R::Pick { composer, .. }
+        | R::Picked { composer, .. }
+        | R::Send { composer, .. }
+        | R::Discard { composer, .. }
+        | R::Close { composer, .. }
+        | R::Format { composer, .. }
+        | R::PublicKey { composer, .. }
+        | R::Attach { composer, .. }
+        | R::Detach { composer, .. }
+        | R::Retry { composer, .. }
+        | R::BookingLink { composer, .. } => *composer,
+    };
+    let Some(session) = sessions.get(composer) else { return refused("This message is no longer open.") };
+    let answer = act(inner, sessions, &session, request, tail).await;
+    if answer != ComposerAnswer::Gone {
+        session.tell(inner).await;
+    }
+    answer
+}
+
+async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<Frame>, how: ComposerOpening) -> ComposerAnswer {
+    let prefs = preferences(inner);
+    let (user_id, open, began) = match &how {
+        ComposerOpening::New { account, to, subject } => {
+            let (user_id, open) = match open_account(inner, account.as_deref()) {
+                Ok(found) => found,
+                Err(words) => return refused(words),
+            };
+            let draft = match open.new_draft().await {
+                Ok(draft) => draft,
+                Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
+            };
+            let people: Vec<Wanted> = to.iter().filter_map(|to| crate::recipients::address(to)).map(Wanted::Person).collect();
+            if !people.is_empty() {
+                let _ = draft.set_recipients(Field::To, &people).await;
+            }
+            if !subject.is_empty() {
+                let _ = draft.set_subject(subject).await;
+            }
+            (user_id, open, Some(draft))
+        }
+        ComposerOpening::Reply { account, id, how } => {
+            let (user_id, open) = match open_account(inner, Some(account)) {
+                Ok(found) => found,
+                Err(words) => return refused(words),
+            };
+            let how = match how.as_str() {
+                "reply-all" => Reply::All,
+                "forward" => Reply::Forward,
+                _ => Reply::Sender,
+            };
+            match open.reply_draft_with(*id, how, prefs.signature_in_replies).await {
+                Ok(draft) => (user_id, open, Some(draft)),
+                Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
+            }
+        }
+        ComposerOpening::Draft { account, .. } => match open_account(inner, Some(account)) {
+            Ok((user_id, open)) => (user_id, open, None),
+            Err(words) => return refused(words),
+        },
+    };
+    let began_here = began.is_some();
+    let draft = match began {
+        Some(draft) => draft,
+        None => {
+            let ComposerOpening::Draft { id, .. } = how else { unreachable!("only a draft is opened") };
+            match open.open_draft(id).await {
+                Ok(draft) => draft,
+                Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
+            }
+        }
+    };
+    let draft = Arc::new(draft);
+    let read = async {
+        let fields = draft.fields().await?;
+        let sender = draft.sender().await?;
+        let plain = draft.writes_plain().await.unwrap_or(false);
+        let mut tokens: [Vec<Token>; 3] = Default::default();
+        for field in Field::ALL {
+            tokens[slot(field)] = draft.tokens(field).await?;
+        }
+        let password = draft.password().await?;
+        let expiry = draft.expiry().await?;
+        Ok::<_, crate::mail::MailError>((fields, sender, plain, tokens, password, expiry))
+    };
+    let (fields, sender, plain, tokens, password, expiry) = match read.await {
+        Ok(read) => read,
+        Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
+    };
+    let served: Vec<(String, String, Arc<OpenAccount>)> =
+        inner.accounts.borrow().iter().filter_map(|served| Some((served.account.user_id.clone(), served.label.clone(), served.open.clone()?))).collect();
+    let mut senders = Vec::new();
+    for (account, label, open) in &served {
+        for address in open.sending_addresses().await.unwrap_or_default() {
+            let shown = if address.name.trim().is_empty() { address.email.clone() } else { format!("{} <{}>", address.name, address.email) };
+            senders.push(SenderRow { account: account.clone(), email: address.email, shown, group: (served.len() > 1).then(|| label.clone()) });
+        }
+    }
+    if served.len() < 2 && senders.len() < 2 {
+        senders.clear();
+    }
+    let accounts: Vec<Arc<OpenAccount>> = served.into_iter().map(|(_, _, open)| open).collect();
+    let suggestions = typing::merged_suggestions(&accounts, prefs.save_contacts_in.as_deref()).await;
+    let times = open.schedule_times().await.ok();
+    let files = draft.files().await.unwrap_or_default();
+    let reach = draft.expiry_reach().await.unwrap_or_default();
+    let public_key = files.iter().any(|file| file.is_public_key_of(&sender));
+    let wanted = [0, 1, 2].map(|at| tokens[at].iter().map(typing::wanted_of).collect());
+    let mut held = Held {
+        user_id,
+        open,
+        draft: Arc::clone(&draft),
+        began_here,
+        initial: began_here.then(|| fields.clone()),
+        initial_files: if began_here { files.iter().map(|file| file.id).collect() } else { Vec::new() },
+        kept: Vec::new(),
+        wanted,
+        tokens,
+        subject: fields.subject.clone(),
+        body: fields.body.clone(),
+        files,
+        attaching: 0,
+        save: if began_here { SaveState::Quiet } else { SaveState::Saved },
+        generation: 0,
+        expiry,
+        week: None,
+        reach,
+        password: password.map(|password| password.hint),
+        plain,
+        public_key,
+        schedule: times,
+        sender,
+        senders,
+        completion: Arc::new(Completion::new(suggestions)),
+        closed: false,
+    };
+    let lines = lines_to_wire(&held.body, &mut held.kept);
+    let state = held.state(inner);
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    let session = Arc::new(Session {
+        id,
+        out: out.clone(),
+        held: tokio::sync::Mutex::new(held),
+        pace: Mutex::new(Pacing { pace: SavePace::default(), began: Instant::now(), timer: None }),
+        tasks: Mutex::new(Vec::new()),
+    });
+    watch(inner, &session, &draft);
+    locked(&sessions.open).insert(id, session);
+    ComposerAnswer::Opened { composer: id, state, lines }
+}
+
+/// Follows the SDK's checks of the draft's recipients, and its files while one is on its way, telling the app each
+/// change; until the window goes.
+fn watch(inner: &Arc<Inner>, session: &Arc<Session>, draft: &Arc<OpenDraft>) {
+    let (weak, watched, serving) = (Arc::downgrade(session), Arc::clone(draft), Arc::downgrade(inner));
+    let recipients = tokio::spawn(async move {
+        let mut watch = watched.watch_recipients();
+        while let Some(change) = watch.next().await {
+            let (Some(session), Some(inner)) = (weak.upgrade(), serving.upgrade()) else { break };
+            {
+                let mut held = session.held.lock().await;
+                if !Arc::ptr_eq(&held.draft, &watched) {
+                    break;
+                }
+                for (field, tokens) in change {
+                    held.tokens[slot(field)] = tokens;
+                }
+                if held.expiry != Expiry::Never {
+                    held.reach = held.draft.expiry_reach().await.unwrap_or_default();
+                }
+            }
+            session.tell(&inner).await;
+        }
+    });
+    let (weak, serving) = (Arc::downgrade(session), Arc::downgrade(inner));
+    let files = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(FILES_EVERY).await;
+            let (Some(session), Some(inner)) = (weak.upgrade(), serving.upgrade()) else { break };
+            let changed = {
+                let mut held = session.held.lock().await;
+                if !held.files.iter().any(|file| file.state.in_flight()) {
+                    continue;
+                }
+                let files = held.draft.files().await.unwrap_or_default();
+                let changed = files != held.files;
+                held.files = files;
+                changed
+            };
+            if changed {
+                session.tell(&inner).await;
+            }
+        }
+    });
+    locked(&session.tasks).extend([recipients.abort_handle(), files.abort_handle()]);
+}
+
+async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session>, request: ComposerRequest, tail: Vec<u8>) -> ComposerAnswer {
+    use ComposerRequest as R;
+    match request {
+        R::Save { written, .. } => {
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            save(inner, session, &mut held);
+            ComposerAnswer::Done
+        }
+        R::Type { field, text, .. } => {
+            let mut held = session.held.lock().await;
+            let field = field_of(field);
+            let mut left = None;
+            if let Some((found, rest)) = typing::typed(&text) {
+                for address in found {
+                    add(&mut held, field, Wanted::Person(address));
+                }
+                put_recipients(&held, field).await;
+                left = Some(rest);
+                drop(held);
+                session.typed();
+                held = session.held.lock().await;
+            }
+            let rows = choices(&held, field, left.as_deref().unwrap_or(&text));
+            ComposerAnswer::Typed { text: left, rows }
+        }
+        R::Take { field, text, at, .. } => {
+            let mut held = session.held.lock().await;
+            let field = field_of(field);
+            let rows = held.completion.choices(&text, &held.addresses(field), &groups(&held, field));
+            let Some(choice) = rows.get(at as usize) else { return refused("That row is no longer listed.") };
+            add(&mut held, field, choice.wanted());
+            put_recipients(&held, field).await;
+            drop(held);
+            session.typed();
+            ComposerAnswer::Typed { text: Some(String::new()), rows: Vec::new() }
+        }
+        R::Finish { field, text, .. } => {
+            let mut held = session.held.lock().await;
+            let field = field_of(field);
+            let Some(address) = crate::recipients::address(&text) else { return ComposerAnswer::Typed { text: None, rows: Vec::new() } };
+            add(&mut held, field, Wanted::Person(address));
+            put_recipients(&held, field).await;
+            drop(held);
+            session.typed();
+            ComposerAnswer::Typed { text: Some(String::new()), rows: Vec::new() }
+        }
+        R::Remove { field, at, edit, .. } => {
+            let mut held = session.held.lock().await;
+            let field = field_of(field);
+            if (at as usize) >= held.wanted[slot(field)].len() {
+                return refused("That recipient is no longer there.");
+            }
+            let gone = held.wanted[slot(field)].remove(at as usize);
+            put_recipients(&held, field).await;
+            drop(held);
+            session.typed();
+            let text = match (&gone, edit) {
+                (Wanted::Person(address), true) => Some(typing::written(address)),
+                _ => None,
+            };
+            ComposerAnswer::Typed { text, rows: Vec::new() }
+        }
+        R::Move { field, at, to, .. } => {
+            let mut held = session.held.lock().await;
+            let (field, to) = (field_of(field), field_of(to));
+            if field == to || (at as usize) >= held.wanted[slot(field)].len() {
+                return ComposerAnswer::Done;
+            }
+            let moving = held.wanted[slot(field)].remove(at as usize);
+            if typing::adds(&moving, &held.addresses(to)) {
+                held.wanted[slot(to)].push(moving);
+            }
+            put_recipients(&held, field).await;
+            put_recipients(&held, to).await;
+            drop(held);
+            session.typed();
+            ComposerAnswer::Done
+        }
+        R::From { account, email, written, .. } => {
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            let fields = held.fields();
+            if account == held.user_id {
+                match held.draft.change_sender(&email, &fields).await {
+                    Ok(body) => {
+                        let untouched = held.nothing_written(&fields);
+                        held.body = body;
+                        held.sender = email;
+                        if untouched {
+                            held.initial = Some(held.fields());
+                        }
+                        held.files = held.draft.files().await.unwrap_or_default();
+                        let lines = lines_to_wire(&held.body.clone(), &mut held.kept);
+                        drop(held);
+                        session.typed();
+                        ComposerAnswer::Body { lines }
+                    }
+                    Err(error) => {
+                        held.save = SaveState::NotChanged(error.to_string());
+                        ComposerAnswer::Done
+                    }
+                }
+            } else {
+                // Another account's address: a new draft there with what is written, the old one thrown away.
+                let (user_id, open) = match open_account(inner, Some(&account)) {
+                    Ok(found) => found,
+                    Err(words) => return refused(words),
+                };
+                match open.new_draft_with(&email, &fields, held.plain).await {
+                    Ok((draft, body)) => {
+                        let old = std::mem::replace(&mut held.draft, Arc::new(draft));
+                        tokio::spawn(async move {
+                            if let Ok(pending) = old.discard().await {
+                                let _ = pending.done(QUEUE_WAIT).await;
+                            }
+                        });
+                        held.user_id = user_id;
+                        held.open = open;
+                        held.body = body;
+                        held.sender = email;
+                        held.began_here = true;
+                        held.initial = None;
+                        held.save = SaveState::Quiet;
+                        for field in Field::ALL {
+                            put_recipients(&held, field).await;
+                        }
+                        held.files = held.draft.files().await.unwrap_or_default();
+                        held.schedule = held.open.schedule_times().await.ok();
+                        let lines = lines_to_wire(&held.body.clone(), &mut held.kept);
+                        let draft = Arc::clone(&held.draft);
+                        drop(held);
+                        for task in locked(&session.tasks).drain(..) {
+                            task.abort();
+                        }
+                        watch(inner, session, &draft);
+                        session.typed();
+                        ComposerAnswer::Body { lines }
+                    }
+                    Err(error) => {
+                        held.save = SaveState::NotMoved(error.to_string());
+                        ComposerAnswer::Done
+                    }
+                }
+            }
+        }
+        R::Password { password, again, hint, set, .. } => {
+            let (said, allowed) = window::password_said(&password, &again);
+            if !set || !allowed {
+                return ComposerAnswer::Said { words: said.to_owned(), allowed };
+            }
+            let mut held = session.held.lock().await;
+            let hint = Some(hint.trim().to_owned()).filter(|hint| !hint.is_empty());
+            if let Err(error) = held.draft.set_password(&password, hint.as_deref()).await {
+                return refused(error.to_string());
+            }
+            held.password = Some(hint);
+            refresh_tokens(&mut held).await;
+            drop(held);
+            session.typed();
+            ComposerAnswer::Done
+        }
+        R::RemovePassword { .. } => {
+            let mut held = session.held.lock().await;
+            if let Err(error) = held.draft.remove_password().await {
+                return refused(error.to_string());
+            }
+            held.password = None;
+            refresh_tokens(&mut held).await;
+            drop(held);
+            session.typed();
+            ComposerAnswer::Done
+        }
+        R::Expire { key, .. } => {
+            let now = flights::now();
+            if key == "custom" {
+                let held = session.held.lock().await;
+                let chosen = match held.expiry {
+                    Expiry::At(at) => Some(at),
+                    _ => None,
+                };
+                return picking(Picking::Expiry, Picking::Expiry.suggested(chosen, now));
+            }
+            let Some(expiry) = window::expiry_of(&key, now) else { return refused("Cera has no such expiration.") };
+            let mut held = session.held.lock().await;
+            if let Expiry::At(at) = expiry {
+                held.week = Some(at);
+            }
+            set_expiry(&mut held, expiry).await
+        }
+        R::RemoveExpiry { .. } => {
+            let mut held = session.held.lock().await;
+            set_expiry(&mut held, Expiry::Never).await
+        }
+        R::Pick { purpose, at, .. } => {
+            let Some(picking) = purpose_of(&purpose) else { return refused("Cera has no such time to choose.") };
+            let zoned = jiff::Zoned::now();
+            match picking.check(at, flights::now()) {
+                Ok(()) => ComposerAnswer::Said { words: picking.said(at, &zoned, &*inner.serving.clock), allowed: true },
+                Err(why) => ComposerAnswer::Said { words: why.to_owned(), allowed: false },
+            }
+        }
+        R::Picked { purpose, at, written, anyway, .. } => {
+            let Some(picking) = purpose_of(&purpose) else { return refused("Cera has no such time to choose.") };
+            if let Err(why) = picking.check(at, flights::now()) {
+                return refused(why);
+            }
+            match picking {
+                Picking::Expiry => {
+                    let mut held = session.held.lock().await;
+                    held.take(&written);
+                    set_expiry(&mut held, Expiry::At(at)).await
+                }
+                Picking::Schedule => send(inner, sessions, session, Some(at), written, anyway).await,
+            }
+        }
+        R::Send { schedule, written, anyway, .. } => {
+            let at = match schedule.as_deref() {
+                None => None,
+                Some(key) => {
+                    let times = session.held.lock().await.schedule;
+                    let Some(times) = times else { return refused("Proton's times to schedule at are not known yet.") };
+                    match key {
+                        "tomorrow" => Some(times.tomorrow),
+                        "monday" => match times.monday {
+                            Some(monday) => Some(monday),
+                            None => return refused("Cera has no such time to schedule at."),
+                        },
+                        "custom" if times.custom => return picking(Picking::Schedule, Picking::Schedule.suggested(None, flights::now())),
+                        _ => return refused("Cera has no such time to schedule at."),
+                    }
+                }
+            };
+            send(inner, sessions, session, at, written, anyway).await
+        }
+        R::Discard { written, .. } => {
+            let Some(session) = sessions.take(session.id) else { return ComposerAnswer::Gone };
+            session.stop();
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            let fields = held.fields();
+            let empty = held.nothing_written(&fields);
+            held.closed = true;
+            let draft = Arc::clone(&held.draft);
+            if window::discard_shows_undo(draft.at_proton(), held.began_here, empty) {
+                if let Err(error) = draft.write_fields_unsaved(&fields).await {
+                    tracing::warn!(%error, "what was written since the last save was not kept for Undo");
+                }
+                let id = draft.id().await.ok();
+                inner.flying.discarded(inner, held.user_id.clone(), draft, id);
+            } else {
+                tokio::spawn(async move {
+                    if let Ok(pending) = draft.discard().await {
+                        let _ = pending.done(QUEUE_WAIT).await;
+                    }
+                });
+            }
+            ComposerAnswer::Gone
+        }
+        R::Close { written, .. } => {
+            let Some(session) = sessions.take(session.id) else { return ComposerAnswer::Gone };
+            session.stop();
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            let fields = held.fields();
+            held.close(fields, Some(Arc::clone(inner))).await;
+            ComposerAnswer::Gone
+        }
+        R::Format { plain, written, anyway, .. } => {
+            let mut held = session.held.lock().await;
+            held.take(&written);
+            if plain == held.plain {
+                return ComposerAnswer::Done;
+            }
+            let fields = held.fields();
+            let untouched = held.nothing_written(&fields);
+            if !anyway && let Some(asked) = window::plain_question(plain, &held.body.plain_loss(), untouched) {
+                return self::asked(asked);
+            }
+            match held.draft.set_plain(plain, &fields).await {
+                Ok(body) => {
+                    held.body = body;
+                    held.plain = plain;
+                    if untouched {
+                        held.initial = Some(held.fields());
+                    }
+                    held.files = held.draft.files().await.unwrap_or_default();
+                    let lines = lines_to_wire(&held.body.clone(), &mut held.kept);
+                    drop(held);
+                    session.typed();
+                    ComposerAnswer::Body { lines }
+                }
+                Err(error) => refused(error.to_string()),
+            }
+        }
+        R::PublicKey { on, .. } => {
+            let mut held = session.held.lock().await;
+            if let Err(error) = held.draft.set_public_key(on).await {
+                return refused(error.to_string());
+            }
+            held.public_key = on;
+            held.files = held.draft.files().await.unwrap_or_default();
+            ComposerAnswer::Done
+        }
+        R::Attach { names, sizes, inline, .. } => attach(session, names, sizes, inline, tail).await,
+        R::Detach { file, .. } => {
+            let mut held = session.held.lock().await;
+            let was_key = held.files.iter().any(|known| known.id == file && known.is_public_key_of(&held.sender));
+            if was_key {
+                let _ = held.draft.set_public_key(false).await;
+                held.public_key = false;
+            } else if let Err(error) = held.draft.detach(file).await {
+                return refused(error.to_string());
+            }
+            held.files = held.draft.files().await.unwrap_or_default();
+            drop(held);
+            session.typed();
+            ComposerAnswer::Done
+        }
+        R::Retry { file, .. } => {
+            let mut held = session.held.lock().await;
+            if let Err(error) = held.draft.retry(file).await {
+                return refused(error.to_string());
+            }
+            held.files = held.draft.files().await.unwrap_or_default();
+            ComposerAnswer::Done
+        }
+        R::BookingLink { .. } => refused("Booking pages are not offered on this Mac yet."),
+        R::Open { .. } | R::Markers { .. } | R::Link { .. } | R::Flight { .. } => ComposerAnswer::Done,
+    }
+}
+
+fn purpose_of(purpose: &str) -> Option<Picking> {
+    match purpose {
+        "schedule" => Some(Picking::Schedule),
+        "expiry" => Some(Picking::Expiry),
+        _ => None,
+    }
+}
+
+fn picking(picking: Picking, suggested: u64) -> ComposerAnswer {
+    ComposerAnswer::Picking {
+        picking: TimePicking {
+            purpose: match picking {
+                Picking::Schedule => "schedule",
+                Picking::Expiry => "expiry",
+            }
+            .into(),
+            heading: picking.heading().into(),
+            accept: picking.accept().into(),
+            suggested,
+        },
+    }
+}
+
+fn groups(held: &Held, field: Field) -> Vec<String> {
+    held.wanted[slot(field)]
+        .iter()
+        .filter_map(|wanted| match wanted {
+            Wanted::Group { name, .. } => Some(name.clone()),
+            Wanted::Person(_) => None,
+        })
+        .collect()
+}
+
+fn choices(held: &Held, field: Field, text: &str) -> Vec<RecipientRow> {
+    held.completion
+        .choices(text, &held.addresses(field), &groups(held, field))
+        .iter()
+        .map(|choice| {
+            let words = choice.words();
+            RecipientRow { title: words.title, detail: words.detail, kind: words.kind.to_owned(), spoken: words.spoken }
+        })
+        .collect()
+}
+
+fn add(held: &mut Held, field: Field, wanted: Wanted) {
+    if typing::adds(&wanted, &held.addresses(field)) {
+        held.wanted[slot(field)].push(wanted);
+    }
+}
+
+/// The field's tokens on the draft, at once and with no request: the SDK checks a new address in the background.
+async fn put_recipients(held: &Held, field: Field) {
+    if let Err(error) = held.draft.set_recipients(field, &held.wanted[slot(field)]).await {
+        tracing::warn!(%error, "the recipients could not be put on the draft");
+    }
+}
+
+/// Every token as the draft has it now: a password set or taken off changes what outside recipients get.
+async fn refresh_tokens(held: &mut Held) {
+    for field in Field::ALL {
+        if let Ok(tokens) = held.draft.tokens(field).await {
+            held.tokens[slot(field)] = tokens;
+        }
+    }
+    if held.expiry != Expiry::Never {
+        held.reach = held.draft.expiry_reach().await.unwrap_or_default();
+    }
+}
+
+async fn set_expiry(held: &mut Held, expiry: Expiry) -> ComposerAnswer {
+    if let Err(error) = held.draft.set_expiry(expiry).await {
+        return refused(error.to_string());
+    }
+    held.expiry = expiry;
+    held.reach = if expiry == Expiry::Never { ExpiryReach::default() } else { held.draft.expiry_reach().await.unwrap_or_default() };
+    ComposerAnswer::Done
+}
+
+/// A save now, through the SDK's queue, its state told as it goes: a draft begun here with nothing written is not
+/// saved, and a save of what was saved last asks nothing (`OpenDraft::save`).
+fn save(inner: &Arc<Inner>, session: &Arc<Session>, held: &mut Held) {
+    let fields = held.fields();
+    if held.began_here && !held.draft.at_proton() && held.nothing_written(&fields) {
+        return;
+    }
+    let now = session.now();
+    locked(&session.pace).pace.saved(now);
+    held.generation += 1;
+    let generation = held.generation;
+    held.save = SaveState::Saving;
+    let (draft, weak, serving) = (Arc::clone(&held.draft), Arc::downgrade(session), Arc::downgrade(inner));
+    tokio::spawn(async move {
+        let said = match draft.save(&fields).await {
+            Err(error) => SaveState::Failed(error.to_string()),
+            Ok(mut pending) => loop {
+                match pending.settled(PATIENCE).await {
+                    Some(Ok(())) => break SaveState::Saved,
+                    Some(Err(error)) => {
+                        // Tried again at the next change.
+                        draft.forget_saved();
+                        break SaveState::Failed(error.to_string());
+                    }
+                    None if !draft.online() => {
+                        if let (Some(session), Some(inner)) = (weak.upgrade(), serving.upgrade()) {
+                            let mut held = session.held.lock().await;
+                            if held.generation == generation {
+                                held.save = SaveState::Offline;
+                                drop(held);
+                                session.tell(&inner).await;
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            },
+        };
+        let (Some(session), Some(inner)) = (weak.upgrade(), serving.upgrade()) else { return };
+        let mut held = session.held.lock().await;
+        if held.generation == generation {
+            held.save = said;
+            drop(held);
+            session.tell(&inner).await;
+        }
+    });
+}
+
+async fn send(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session>, at: Option<u64>, written: Written, anyway: bool) -> ComposerAnswer {
+    let mut held = session.held.lock().await;
+    held.take(&written);
+    let state = window::send_state(false, held.can_send(), window::files_hold_send(held.attaching, &held.files));
+    if !state.allowed {
+        return refused(window::send_tip("⌘Return", &state));
+    }
+    if !anyway && let Some(asked) = window::unexpiring_question(held.expiry, &held.reach.unreached) {
+        return self::asked(asked);
+    }
+    if anyway {
+        held.draft.accept_unexpiring(&held.reach.unreached);
+    }
+    let fields = held.fields();
+    held.closed = true;
+    let outgoing = Outgoing { user_id: held.user_id.clone(), open: Arc::clone(&held.open), draft: Arc::clone(&held.draft), subject: fields.subject.clone() };
+    let draft = Arc::clone(&held.draft);
+    drop(held);
+    sessions.take(session.id);
+    session.stop();
+    let queued = async move {
+        match at {
+            Some(at) => draft.schedule(&fields, at).await,
+            None => draft.send_now(&fields).await,
+        }
+    };
+    inner.flying.start(inner, outgoing, at, queued);
+    ComposerAnswer::Gone
+}
+
+async fn attach(session: &Arc<Session>, names: Vec<String>, sizes: Vec<u64>, inline: bool, tail: Vec<u8>) -> ComposerAnswer {
+    if names.len() != sizes.len() || sizes.iter().sum::<u64>() != tail.len() as u64 {
+        return refused("The files did not come whole.");
+    }
+    let mut held = session.held.lock().await;
+    let adding: Vec<(String, u64)> = names.iter().cloned().zip(sizes.iter().copied()).collect();
+    if let Err(refusal) = crate::drafts::room_for(&held.files, &adding) {
+        return refused(refusal.to_string());
+    }
+    let folder = std::env::temp_dir().join(format!("cera-attaching-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+    if let Err(error) = std::fs::create_dir_all(&folder) {
+        return refused(format!("The files could not be read: {error}"));
+    }
+    held.attaching += names.len();
+    let mut at = 0usize;
+    let mut answer = ComposerAnswer::Done;
+    for (name, size) in names.iter().zip(sizes) {
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
+        let bytes = &tail[at..at + size];
+        at += size;
+        // Its own name, never a path.
+        let name = std::path::Path::new(name).file_name().map_or_else(|| "file".into(), |name| name.to_string_lossy().into_owned());
+        let path = folder.join(&name);
+        let attached = match std::fs::write(&path, bytes) {
+            Err(error) => Err(error.to_string()),
+            Ok(()) if inline && names.len() == 1 => held.draft.attach_picture(&path).await.map(|(cid, _)| Some(cid)).map_err(|error| error.to_string()),
+            Ok(()) => held.draft.attach(&path).await.map(|_| None).map_err(|error| error.to_string()),
+        };
+        held.attaching -= 1;
+        match attached {
+            Ok(Some(cid)) => answer = ComposerAnswer::Insert { runs: vec![TextRun { picture: Some(cid), ..TextRun::default() }] },
+            Ok(None) => {}
+            Err(problem) => answer = refused(format!("{name} was not attached: {problem}")),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    held.files = held.draft.files().await.unwrap_or_default();
+    drop(held);
+    session.typed();
+    answer
+}
+
+/// The messages on their way and the drafts just discarded, kept once for every Mail app.
+#[derive(Default)]
+pub(super) struct Flying {
+    flights: Mutex<Flights<Outgoing>>,
+    rows: Mutex<BTreeMap<u64, Flight>>,
+    discards: Mutex<HashMap<u64, Discarded>>,
+    /// The draft each row opens, by its key: a send Proton refused, a draft closed and kept.
+    drafts: Mutex<HashMap<u64, (String, u64)>>,
+}
+
+/// A draft discarded, held for [`window::DISCARD_UNDO`] before it goes.
+struct Discarded {
+    user_id: String,
+    draft: Arc<OpenDraft>,
+    id: Option<u64>,
+}
+
+/// Discards' keys, above any flight's.
+const DISCARD_KEYS: u64 = 1 << 40;
+
+impl Flying {
+    /// What every Mail app is told, now.
+    pub(super) fn rows(&self) -> Vec<Flight> {
+        locked(&self.rows).values().cloned().collect()
+    }
+
+    fn show(&self, inner: &Inner, key: u64, row: Option<Flight>) {
+        {
+            let mut rows = locked(&self.rows);
+            match row {
+                Some(row) => rows.insert(key, row),
+                None => rows.remove(&key),
+            };
+        }
+        let Ok(frame) = Frame::of(&FromCore::Flights { flights: self.rows() }) else { return };
+        let open: Vec<mpsc::Sender<Frame>> = inner.routes().open.iter().filter(|(_, app, _)| *app == App::Mail).map(|(_, _, sender)| sender.clone()).collect();
+        for sender in open {
+            let frame = frame.clone();
+            tokio::spawn(async move {
+                let _ = sender.send(frame).await;
+            });
+        }
+    }
+
+    /// Whether a flight or a discard offers Undo now: ⌘Z takes it back before anything else.
+    pub(super) fn newest_undo(&self) -> Option<u64> {
+        locked(&self.rows).iter().rev().find(|(_, row)| row.offers.iter().any(|offer| offer.act == "undo")).map(|(key, _)| *key)
+    }
+
+    fn start(&self, inner: &Arc<Inner>, outgoing: Outgoing, at: Option<u64>, queued: impl std::future::Future<Output = Result<crate::sending::Sending, crate::mail::MailError>> + Send + 'static) {
+        let (key, stopped) = locked(&self.flights).start(outgoing, at);
+        self.sending(inner, key, false);
+        let (tell, mut told) = mpsc::unbounded_channel::<Heard>();
+        tokio::spawn(flights::follow(queued, stopped, move |heard| {
+            let _ = tell.send(heard);
+        }));
+        let serving = Arc::downgrade(inner);
+        tokio::spawn(async move {
+            while let Some(heard) = told.recv().await {
+                let Some(inner) = serving.upgrade() else { break };
+                inner.flying.heard(&inner, key, heard);
+            }
+        });
+    }
+
+    fn sending(&self, inner: &Inner, key: u64, offline: bool) {
+        let scheduled = locked(&self.flights).get(key).map(|flight| flight.at.is_some());
+        let Some(scheduled) = scheduled else { return };
+        let words = flights::sending_title(offline, scheduled).to_owned();
+        self.show(inner, key, Some(Flight { key, words, problem: false, offers: vec![FlightOffer { title: "Undo".into(), act: "undo".into() }] }));
+    }
+
+    fn heard(&self, inner: &Arc<Inner>, key: u64, heard: Heard) {
+        let shown = locked(&self.flights).heard(key, heard, flights::now());
+        match shown {
+            Show::Nothing | Show::Queued { undo: false, .. } => {}
+            Show::Queued { undo: true, .. } => {
+                let (inner, key) = (Arc::clone(inner), key);
+                tokio::spawn(async move { inner.flying.undo(&inner, key).await });
+            }
+            Show::Sending { offline } => self.sending(inner, key, offline),
+            Show::Scheduled { at } => {
+                let when = window::schedule_words(at, &jiff::Zoned::now(), &*inner.serving.clock);
+                self.show(inner, key, Some(Flight { key, words: flights::scheduled_title(&when), problem: false, offers: vec![FlightOffer { title: "Undo".into(), act: "undo".into() }] }));
+                let serving = Arc::downgrade(inner);
+                tokio::spawn(async move {
+                    tokio::time::sleep(flights::SCHEDULED_SHOWN).await;
+                    if let Some(inner) = serving.upgrade() {
+                        inner.flying.land(&inner, key);
+                    }
+                });
+            }
+            Show::Sent { left } => {
+                let serving = Arc::downgrade(inner);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(left)).await;
+                    let Some(inner) = serving.upgrade() else { return };
+                    if locked(&inner.flying.flights).land(key).is_none() {
+                        return;
+                    }
+                    inner.flying.say_for_a_while(&inner, key, flights::SENT.to_owned(), false);
+                });
+            }
+            Show::Failed { why, retry, draft, .. } => {
+                let mut offers = Vec::new();
+                if draft.is_some() {
+                    offers.push(FlightOffer { title: "Open Draft".into(), act: "open-draft".into() });
+                }
+                if retry && draft.is_some() {
+                    offers.push(FlightOffer { title: "Retry".into(), act: "retry".into() });
+                }
+                offers.push(FlightOffer { title: "Dismiss".into(), act: "dismiss".into() });
+                self.show(inner, key, Some(Flight { key, words: flights::not_sent_words(&why), problem: true, offers }));
+                if let Some(draft) = draft {
+                    locked(&self.drafts).insert(key, draft);
+                }
+            }
+        }
+    }
+
+    fn land(&self, inner: &Inner, key: u64) {
+        locked(&self.flights).land(key);
+        self.show(inner, key, None);
+    }
+
+    fn say_for_a_while(&self, inner: &Arc<Inner>, key: u64, words: String, problem: bool) {
+        self.show(inner, key, Some(Flight { key, words, problem, offers: Vec::new() }));
+        let serving = Arc::downgrade(inner);
+        tokio::spawn(async move {
+            tokio::time::sleep(SAID_FOR).await;
+            if let Some(inner) = serving.upgrade() {
+                let still = locked(&inner.flying.rows).get(&key).is_some_and(|row| row.offers.is_empty());
+                if still {
+                    inner.flying.show(&inner, key, None);
+                }
+            }
+        });
+    }
+
+    /// A draft closed with something written: "Draft saved" with Open, for a while.
+    fn saved(&self, inner: &Arc<Inner>, user_id: String, id: u64) {
+        let key = DISCARD_KEYS + NEXT.fetch_add(1, Ordering::SeqCst);
+        locked(&self.drafts).insert(key, (user_id, id));
+        self.show(inner, key, Some(Flight { key, words: window::DRAFT_SAVED.into(), problem: false, offers: vec![FlightOffer { title: "Open".into(), act: "open-draft".into() }] }));
+        let serving = Arc::downgrade(inner);
+        tokio::spawn(async move {
+            tokio::time::sleep(SAID_FOR).await;
+            let Some(inner) = serving.upgrade() else { return };
+            if locked(&inner.flying.drafts).remove(&key).is_some() {
+                inner.flying.show(&inner, key, None);
+            }
+        });
+    }
+
+    /// Undo of the flight `key`: the message taken back and opened in a composer as it was.
+    async fn undo(&self, inner: &Arc<Inner>, key: u64) -> ComposerAnswer {
+        let flight = match locked(&self.flights).undo(key) {
+            UndoNow::Gone => return refused("Too late to undo."),
+            UndoNow::Later => return ComposerAnswer::Done,
+            UndoNow::TakeBack(flight) => flight,
+        };
+        self.show(inner, key, None);
+        let (Some(id), at, undo_until) = (flight.id, flight.at, flight.undo_until) else { return ComposerAnswer::Done };
+        let Outgoing { user_id, open, .. } = flight.outgoing;
+        match flights::take_back(&open, id, at, undo_until).await {
+            Ok(TakenBack::BeforeSending | TakenBack::FromProton) => {
+                inner.route(App::Mail, Route::OpenDraft { account: user_id, id });
+                ComposerAnswer::Done
+            }
+            Err(error) => {
+                let words = flights::undo_failed_words(&error, at.is_some());
+                self.say_for_a_while(inner, key, words.clone(), true);
+                refused(words)
+            }
+        }
+    }
+
+    fn discarded(&self, inner: &Arc<Inner>, user_id: String, draft: Arc<OpenDraft>, id: Option<u64>) {
+        let key = DISCARD_KEYS + NEXT.fetch_add(1, Ordering::SeqCst);
+        locked(&self.discards).insert(key, Discarded { user_id, draft, id });
+        self.show(inner, key, Some(Flight { key, words: window::DISCARDED.into(), problem: false, offers: vec![FlightOffer { title: "Undo".into(), act: "undo".into() }] }));
+        let serving = Arc::downgrade(inner);
+        tokio::spawn(async move {
+            tokio::time::sleep(window::DISCARD_UNDO).await;
+            let Some(inner) = serving.upgrade() else { return };
+            let Some(gone) = locked(&inner.flying.discards).remove(&key) else { return };
+            inner.flying.show(&inner, key, None);
+            match gone.draft.discard().await {
+                Ok(pending) => match pending.done(QUEUE_WAIT).await {
+                    Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
+                    Err(problem) => inner.flying.say_for_a_while(&inner, key, window::not_discarded_words(&problem.to_string()), true),
+                },
+                Err(problem) => inner.flying.say_for_a_while(&inner, key, window::not_discarded_words(&problem.to_string()), true),
+            }
+        });
+    }
+
+    /// An act on a row: `undo`, `open-draft`, `retry`, `dismiss`.
+    pub(super) async fn act(&self, inner: &Arc<Inner>, key: u64, act: &str) -> ComposerAnswer {
+        match act {
+            "undo" if key >= DISCARD_KEYS => {
+                let Some(back) = locked(&self.discards).remove(&key) else { return refused("Too late to undo.") };
+                self.show(inner, key, None);
+                match back.id {
+                    Some(id) => {
+                        // What was written since the last save is saved now, so the draft opens as it was.
+                        if let Ok(fields) = back.draft.fields().await
+                            && let Ok(pending) = back.draft.save(&fields).await
+                        {
+                            let _ = pending.done(QUEUE_WAIT).await;
+                        }
+                        inner.route(App::Mail, Route::OpenDraft { account: back.user_id, id });
+                    }
+                    None => {
+                        // Never saved: saved now, so a composer can open it.
+                        let fields = back.draft.fields().await.unwrap_or_default();
+                        match back.draft.save(&fields).await {
+                            Ok(pending) => {
+                                let _ = pending.done(QUEUE_WAIT).await;
+                                if let Ok(id) = back.draft.id().await {
+                                    inner.route(App::Mail, Route::OpenDraft { account: back.user_id, id });
+                                }
+                            }
+                            Err(error) => return refused(error.to_string()),
+                        }
+                    }
+                }
+                ComposerAnswer::Done
+            }
+            "undo" => self.undo(inner, key).await,
+            "open-draft" | "retry" => {
+                let Some((user_id, id)) = locked(&self.drafts).remove(&key) else { return refused("That message is no longer here.") };
+                self.show(inner, key, None);
+                if act == "open-draft" {
+                    inner.route(App::Mail, Route::OpenDraft { account: user_id, id });
+                    return ComposerAnswer::Done;
+                }
+                let open = match open_account(inner, Some(&user_id)) {
+                    Ok((_, open)) => open,
+                    Err(words) => return refused(words),
+                };
+                match flights::reopen(&open, id).await {
+                    Ok((reopened, fields)) => {
+                        let sending = Arc::clone(&reopened);
+                        let subject = fields.subject.clone();
+                        let outgoing = Outgoing { user_id, open, draft: reopened, subject };
+                        self.start(inner, outgoing, None, async move { sending.send_now(&fields).await });
+                        ComposerAnswer::Done
+                    }
+                    Err(error) => refused(flights::retry_failed_words(&error)),
+                }
+            }
+            "dismiss" => {
+                locked(&self.drafts).remove(&key);
+                self.show(inner, key, None);
+                ComposerAnswer::Done
+            }
+            _ => refused("Cera has no such act."),
+        }
+    }
+}

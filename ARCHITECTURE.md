@@ -3067,10 +3067,34 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   each a `command` act the window performs as its menu does. Save Contacts In is `Preferences::save_contacts_in`, a Settings
   row on the Mac too. Budgets: an import of N contacts costs the contacts' creations and one read of the store, a merge
   one update and the deletes (`tests/core/guard.rs`); the views and pictures ask nothing.
-- **Undo** is the command `undo`: the last mark the core did put back (`triage::Undo::Marks`), or the last move
-  taken back to where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo"
-  otherwise; ten minutes at most, as GNOME's. The Mac has no toasts, so ⌘Z is its only way (Edit ▸ Undo with the
-  list in front); labels and sends come with their windows.
+- **The composer** (10C; wire protocol 13; `remote::composer`, `cera_wire::composer`). A composer window has a session
+  in the core process, kept by its connection: `ComposerRequest::Open` (a new message, a reply, Reply All or Forward
+  through `reply_draft_with` and Signature in Replies and Forwards, or a draft) answers `Opened` with the session's
+  number, its `ComposerState` and the text as the core's lines (`TextLine`: a paragraph, a list item with the marker the
+  core counted, or a kept block named by its number, its text shown and never edited; the blocks stay in the core).
+  The app's `NSTextView` holds the live text. Each keystroke is `ToCore::ComposerTyped`, which asks Proton nothing: the
+  core runs GNOME's save pace (`save_pace`) and says `FromCore::ComposerWants` when a save is due, and the app answers
+  `Save` with what is written, so a draft saves at GNOME's pace whatever the app does. The state is said whole on each
+  change (`FromCore::ComposerState`): the tokens in the core's words (`recipients::typing::token_words`), From's
+  addresses of every account under their labels, the save's state, whether Send is allowed and why not
+  (`composer::window::send_state`), Schedule Send's and Expiration's choices, the password's and expiry's lines, the
+  files and the menu. Typing in a field is `Type`, answered with the text it keeps and the list under it
+  (`recipients::typing::Completion`, Go To's rules); `Take`, `Finish`, `Remove`, `Move`. Send, Schedule Send's choice
+  and Custom… (`Picking`, then `Pick` and `Picked`), Format and From answer `Asked` where GNOME asks first (a send
+  without expiration to someone it cannot reach, Plain Text losing formatting), sent again with `anyway`. Files ride
+  the frame's tail (`Attach`). The messages on their way, the drafts just discarded and those just closed and kept are
+  `FromCore::Flights`, said whole to every Mail app, which shows them at its sidebar's foot with their offers
+  (`Flight { key, act }`: Undo, Open Draft, Retry, Dismiss); Undo of a send or a discard opens the draft again through
+  `Route::OpenDraft`, and the command `undo` takes the newest flight's Undo before anything else. Discard never asks
+  (maintainer, 2026-12-30, `window::discard_shows_undo`): a draft Proton has is held eight seconds with Undo, one with
+  nothing written or never saved goes at once; Close keeps the draft and says "Draft saved" with Open. A connection's
+  end closes its sessions as their windows would. Budget: a minute of typing, a send, its undo and a schedule
+  (`a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget`). Flatpak: no change.
+- **Undo** is the command `undo`: a message on its way or a draft just discarded taken back first (the composer's
+  flights, above), else the last mark the core did put back (`triage::Undo::Marks`), or the last move taken back to
+  where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo" otherwise; ten
+  minutes at most, as GNOME's. The Mac has no toasts: ⌘Z (the sidebar foot's Undo while one shows, Edit ▸ Undo with
+  the list in front) is its way; labels come with their window.
 - **What the core says once** (`FromCore::Said`): a kind of request the request guard stopped
   (`guard::Stop::words`, the words GNOME's toast says) goes to every connected app, which shows it over its window
   until dismissed.

@@ -99,35 +99,12 @@ impl Table {
         self.lines.resize(count, Shape::PARAGRAPH);
     }
 
-    /// The items' markers by line: "•", "◦", "▪" by depth, or the number within its list ("1."), counted as
-    /// `cera_core::composer::lines` groups them: items following one another at one quote level, one kind.
+    /// The items' markers by line, as the core counts them (`cera_core::composer::lines::markers`).
     pub fn markers(&self) -> Vec<Option<String>> {
-        let mut numbers: Vec<usize> = Vec::new();
-        let mut before: Option<(bool, u8)> = None;
-        self.lines
-            .iter()
-            .map(|shape| match shape.kind {
-                Kind::Item { ordered, depth } => {
-                    if before != Some((ordered, shape.quote)) {
-                        numbers.clear();
-                    }
-                    before = Some((ordered, shape.quote));
-                    let depth = usize::from(depth);
-                    numbers.resize(depth + 1, 0);
-                    numbers[depth] += 1;
-                    Some(if ordered {
-                        format!("{}.", numbers[depth])
-                    } else {
-                        ["•", "◦", "▪"][depth % 3].to_owned()
-                    })
-                }
-                _ => {
-                    before = None;
-                    numbers.clear();
-                    None
-                }
-            })
-            .collect()
+        cera_core::composer::lines::markers(self.lines.iter().map(|shape| match shape.kind {
+            Kind::Item { ordered, depth } => (Some((ordered, depth)), shape.quote),
+            _ => (None, shape.quote),
+        }))
     }
 }
 

@@ -33,6 +33,8 @@ use mail_crypto_inbox::proton_crypto_account::errors::EncryptionPreferencesError
 use non_empty_string::NonEmptyString;
 use tokio::sync::broadcast;
 
+pub mod typing;
+
 use crate::core::OpenAccount;
 use crate::mail::{MailError, sdk};
 use crate::problem::Problem;

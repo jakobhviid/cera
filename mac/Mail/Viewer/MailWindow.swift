@@ -74,7 +74,10 @@ private struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let notice = ClientModel.shared.pages["notice"] { NoticeLine(page: notice) }
+            VStack(spacing: 0) {
+                FlightsFoot()
+                if let notice = ClientModel.shared.pages["notice"] { NoticeLine(page: notice) }
+            }
         }
     }
 }

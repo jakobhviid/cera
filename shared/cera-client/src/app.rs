@@ -20,13 +20,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use cera_wire::composer::{
+    ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
+    RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
+};
 use cera_wire::hello::{App, Refusal};
 use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
-use crate::{Client, ConnectError, Event, Lost, SignInHeard, words};
+use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
 
 /// How often an unanswered socket is tried again, and for how long once the core was opened.
 pub const TRY_EVERY: Duration = Duration::from_millis(200);
@@ -490,8 +494,201 @@ pub enum Route {
     NewEvent,
     NewContact,
     AddToContacts { name: String, address: String },
+    OpenDraft { account: String, id: u64 },
     SignIn { account: String },
     Settings,
+}
+
+// The composer's (cera_wire::composer).
+
+#[uniffi::remote(Enum)]
+pub enum ComposerOpening {
+    New { account: Option<String>, to: Vec<String>, subject: String },
+    Reply { account: String, id: u64, how: String },
+    Draft { account: String, id: u64 },
+}
+
+#[uniffi::remote(Enum)]
+pub enum RecipientField {
+    To,
+    Cc,
+    Bcc,
+}
+
+#[uniffi::remote(Record)]
+pub struct TextRun {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub link: Option<String>,
+    pub brk: bool,
+    pub picture: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct TextLine {
+    pub kind: String,
+    pub ordered: bool,
+    pub depth: u8,
+    pub quote: u8,
+    pub style: Option<String>,
+    pub kept: Option<u32>,
+    pub kept_kind: Option<String>,
+    pub kept_text: String,
+    pub runs: Vec<TextRun>,
+    pub marker: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Written {
+    pub subject: String,
+    pub lines: Vec<TextLine>,
+}
+
+#[uniffi::remote(Record)]
+pub struct RecipientToken {
+    pub title: String,
+    pub tip: String,
+    pub spoken: String,
+    pub look: String,
+    pub email: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct FieldTokens {
+    pub field: RecipientField,
+    pub tokens: Vec<RecipientToken>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SenderRow {
+    pub account: String,
+    pub email: String,
+    pub shown: String,
+    pub group: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ComposerFile {
+    pub id: u64,
+    pub name: String,
+    pub size: String,
+    pub look: String,
+    pub tip: Option<String>,
+    pub public_key: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ComposerOffer {
+    pub words: String,
+    pub act: String,
+    pub target: Option<String>,
+    pub section: u32,
+    pub checked: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ComposerState {
+    pub title: String,
+    pub window_title: String,
+    pub subject: String,
+    pub account: String,
+    pub sender: String,
+    pub senders: Vec<SenderRow>,
+    pub fields: Vec<FieldTokens>,
+    pub saved: String,
+    pub problem: bool,
+    pub can_send: bool,
+    pub send_tip: String,
+    pub schedule: Vec<ComposerOffer>,
+    pub expiration: Vec<ComposerOffer>,
+    pub expiry_button: Option<String>,
+    pub expiry_line: Option<String>,
+    pub password: bool,
+    pub password_line: Option<String>,
+    pub password_tip: String,
+    pub password_about: String,
+    pub files: Vec<ComposerFile>,
+    pub plain: bool,
+    pub menu: Vec<ComposerOffer>,
+}
+
+#[uniffi::remote(Record)]
+pub struct RecipientRow {
+    pub title: String,
+    pub detail: Option<String>,
+    pub kind: String,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct TimePicking {
+    pub purpose: String,
+    pub heading: String,
+    pub accept: String,
+    pub suggested: u64,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ComposerRequest {
+    Open { how: ComposerOpening },
+    Save { composer: u64, written: Written },
+    Type { composer: u64, field: RecipientField, text: String },
+    Take { composer: u64, field: RecipientField, text: String, at: u32 },
+    Finish { composer: u64, field: RecipientField, text: String },
+    Remove { composer: u64, field: RecipientField, at: u32, edit: bool },
+    Move { composer: u64, field: RecipientField, at: u32, to: RecipientField },
+    From { composer: u64, account: String, email: String, written: Written },
+    Password { composer: u64, password: String, again: String, hint: String, set: bool },
+    RemovePassword { composer: u64 },
+    Expire { composer: u64, key: String },
+    RemoveExpiry { composer: u64 },
+    Pick { composer: u64, purpose: String, at: u64 },
+    Picked { composer: u64, purpose: String, at: u64, written: Written, anyway: bool },
+    Send { composer: u64, schedule: Option<String>, written: Written, anyway: bool },
+    Discard { composer: u64, written: Written },
+    Close { composer: u64, written: Written },
+    Format { composer: u64, plain: bool, written: Written, anyway: bool },
+    PublicKey { composer: u64, on: bool },
+    Attach { composer: u64, names: Vec<String>, sizes: Vec<u64>, inline: bool },
+    Detach { composer: u64, file: u64 },
+    Retry { composer: u64, file: u64 },
+    BookingLink { composer: u64, page: String },
+    Markers { lines: Vec<TextLine> },
+    Link { typed: String },
+    Flight { key: u64, act: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ComposerAnswer {
+    Opened { composer: u64, state: ComposerState, lines: Vec<TextLine> },
+    Done,
+    Gone,
+    Refused { words: String },
+    Typed { text: Option<String>, rows: Vec<RecipientRow> },
+    Body { lines: Vec<TextLine> },
+    Asked { question: Question, other: Option<String>, other_act: Option<String> },
+    Picking { picking: TimePicking },
+    Said { words: String, allowed: bool },
+    Markers { markers: Vec<Option<String>> },
+    Link { address: Option<String> },
+    Insert { runs: Vec<TextRun> },
+}
+
+#[uniffi::remote(Record)]
+pub struct Flight {
+    pub key: u64,
+    pub words: String,
+    pub problem: bool,
+    pub offers: Vec<FlightOffer>,
+}
+
+#[uniffi::remote(Record)]
+pub struct FlightOffer {
+    pub title: String,
+    pub act: String,
 }
 
 #[uniffi::remote(Record)]
@@ -700,6 +897,23 @@ pub trait SignInListener: Send + Sync {
     fn lost(&self);
 }
 
+/// A composer window's listener: what the core says of its session, in order.
+#[uniffi::export(with_foreign)]
+pub trait ComposerListener: Send + Sync {
+    /// How the composer stands now, whole.
+    fn state(&self, state: ComposerState);
+    /// The save pace asks for the document: answered with [`ComposerRequest::Save`].
+    fn wants(&self);
+    /// The connection ended: the session is gone with it, and the window says so.
+    fn lost(&self);
+}
+
+/// What every Mail window's sidebar foot shows of the messages on their way and the drafts just discarded.
+#[uniffi::export(with_foreign)]
+pub trait FlightsListener: Send + Sync {
+    fn flights(&self, flights: Vec<Flight>);
+}
+
 /// What a command came to.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Answer {
@@ -733,6 +947,9 @@ struct State {
     welcomes: VecDeque<Instant>,
     /// How this app's windows stand, as it last said: said again on each connection.
     windows: Option<Windows>,
+    /// The flights as the core last said them, and who shows them.
+    flights: Vec<Flight>,
+    flights_listener: Option<Arc<dyn FlightsListener>>,
 }
 
 struct Inner {
@@ -891,6 +1108,63 @@ impl AppClient {
             Ok(Ok((_, Outcome::Refused { words }))) => Answer::Refused { words },
             Ok(Err(Lost)) | Err(_) => lost(),
         }
+    }
+
+    /// Opens a composer on `how`: its state and the save pace's asks come to `listener` until it is gone or the
+    /// connection ends. Never sent again; a lost connection is a refusal.
+    pub async fn open_composer(&self, how: ComposerOpening, listener: Arc<dyn ComposerListener>) -> ComposerAnswer {
+        let lost = || ComposerAnswer::Refused { words: words::LOST.to_owned() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.composer(ComposerRequest::Open { how }, Vec::new()).await }).await {
+            Ok(Ok((answer, events))) => {
+                if let Some(mut events) = events {
+                    self.runtime.spawn(async move {
+                        while let Some(heard) = events.next().await {
+                            match heard {
+                                ComposerHeard::State(state) => listener.state(*state),
+                                ComposerHeard::Wants => listener.wants(),
+                            }
+                        }
+                        listener.lost();
+                    });
+                }
+                answer
+            }
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// Asks a composer's session, and gives the core's answer; never sent again.
+    pub async fn composer(&self, request: ComposerRequest) -> ComposerAnswer {
+        self.composer_files(request, Vec::new()).await
+    }
+
+    /// [`AppClient::composer`] with files, `tail` their bytes one after another ([`ComposerRequest::Attach`]).
+    pub async fn composer_files(&self, request: ComposerRequest, tail: Vec<u8>) -> ComposerAnswer {
+        let lost = || ComposerAnswer::Refused { words: words::LOST.to_owned() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.composer(request, tail).await }).await {
+            Ok(Ok((answer, _))) => answer,
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// The person changed the composer's text (each keystroke): the core's save pace counts it.
+    pub fn composer_typed(&self, composer: u64) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        self.runtime.spawn(async move {
+            let _ = client.composer_typed(composer).await;
+        });
+    }
+
+    /// Who shows the flights (a Mail app's sidebar foot): given them now and each time they change.
+    pub fn listen_flights(&self, listener: Arc<dyn FlightsListener>) {
+        let now = {
+            let mut state = locked(&self.inner.state);
+            state.flights_listener = Some(Arc::clone(&listener));
+            state.flights.clone()
+        };
+        listener.flights(now);
     }
 
     /// How this app's windows stand now: one on screen in the app in front, shown but behind, or none. Kept, and said
@@ -1339,6 +1613,16 @@ impl Inner {
                     Event::Follow { view, key, select } => {
                         if let Some(listener) = inner.listener_of(&client, view) {
                             listener.follow(key, select);
+                        }
+                    }
+                    Event::Flights(flights) => {
+                        let listener = {
+                            let mut state = locked(&inner.state);
+                            state.flights.clone_from(&flights);
+                            state.flights_listener.clone()
+                        };
+                        if let Some(listener) = listener {
+                            listener.flights(flights);
                         }
                     }
                     Event::Ended => break,
