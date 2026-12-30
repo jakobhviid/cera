@@ -1645,7 +1645,8 @@ dragging mail in.
   of them. Times in the desktop's clock format and the system's zone, followed while the window is open (a change of
   zone shows within a few minutes, every time moved into it). An event is its calendar's
   light fill and strong edge with its title and time; one invited to and not answered hatched and outlined, a declined
-  one hidden, one waiting offline with a clock (its popover: "Waiting to be sent"), one whose change made offline
+  one hidden, one whose change Proton does not have yet outlined dashed ("Changes show at once", below), one waiting
+  offline with a clock (its popover: "Waiting to be sent"), one whose change made offline
   Proton refused once back put back as Proton keeps it and marked with an exclamation in the warning colour, its
   tooltip and popover saying Proton's reason with Dismiss (which takes the mark off and asks Proton nothing; a later
   change Proton takes does too), the refusal said once in a toast as the window hears of it ("Proton refused a
@@ -1658,6 +1659,28 @@ dragging mail in.
   and one shared with the person, the shared one's rows say "Shared by Anna Berg" on the second line, after the account
   where several are open, the name the card gives the owner's address, from the store), the events by title (rule 3, below), and the window's commands; settings are found from Mail's Go To,
   where Preferences belongs for now.
+- **Changes show at once** (the events plan, EV1a, approved by the maintainer 2026-12-30; built on GNOME
+  2026-12-30): every change to an event (a move or a resize, a line of its card, an answer, Delete, Remove from
+  Calendar) shows on the grid and in its card as it is made, before Proton has it, and its tile is outlined dashed in
+  its calendar's colour until Proton has it (Soft: the edge's colour; Vivid: the text's, the left edge the edge's; the
+  same in light and dark), its tooltip and screen reader saying "not yet at Proton" and its card "Not yet at Proton:
+  shown as it will be once Proton has it". A meeting's change goes with the same mails as before, but the event shows
+  first, then the invitees are mailed, then Proton is given the change, so a meeting moved never jumps back while its
+  mails go; the order is the core's, the Mac's too. Refused, the event is back as Proton keeps it and a toast says why,
+  naming it: "“Design review” is back as it was: Proton did not take the change (…)", "“…” is back: Proton did not
+  take its removal (…)", "“…” was not made: Proton refused it (…)", "“…” is as it was: the answer was not sent (…)".
+  The toasts name the event and who was told: "Moved “Design review”, Friday 2 January, 14:00. Anna Berg was told",
+  "Anna Berg and Bo Lund were told", "Anna Berg and 3 others were told", "No one was told" (a change that mails no
+  one), an answer "Accepted “Design review”. Jane Doe was told" (the organiser); Undo where the change has it. The
+  grid goes on being drawn while a card is open: the card follows its event where its tile goes, the tile outlined in
+  the accent while its card is open, the focus staying in the card. A change the card keeps (one that repeats or has
+  invitees, asked about once as the card closes) is said at its foot, "Not sent yet: the time and the place" ("Not
+  saved yet: …" for a repeating event with no invitees) over "Escape lets it go; leaving the card asks to send it",
+  with Send Update… (Save…) at its end; a time kept shows on the grid, dashed, where it puts the event ("Not sent yet"
+  under the title). Escape closes the card and lets what it keeps go ("“Design review” is as it was: the change was
+  let go"); any other way of leaving it (a click outside, Send Update…, Edit…) asks to send it. A card in the bottom
+  sheet, or opened from the agenda, has the view wait while it is open. **Requests:** the same writes as before, shown
+  earlier; a refused change costs one (`tests/core/guard.rs`, "at once").
 - **Year, built on GNOME (2026-12-27):** the year's twelve months as mini months in a flow of two to four columns (a
   month's weeks from the person's week start, week numbers beside them where Show Week Numbers is on, the days of
   other months left blank), January first, a year with this month in it opening scrolled to it. A day is shaded by how
@@ -1775,7 +1798,8 @@ dragging mail in.
   Edit… and the menu (Shift+Tab to the menu), Escape closes a line's field and then the card, the focus going back to
   the event in the grid; with no field open the event's keys act on it as in the grid (Delete, Ctrl+D, Ctrl+C, Ctrl+J,
   Ctrl+E). Each change is saved as its line closes: a one-off at once with Undo; one that repeats or has invitees keeps
-  its changes until the card closes and asks once. **Requests:** opening and reading it asks Proton nothing; the repeat
+  its changes until the card closes and asks once, said at the card's foot, Escape letting them go ("Changes show at
+  once"). **Requests:** opening and reading it asks Proton nothing; the repeat
   in words and the event's reminders are read from the store, and the calendar's own reminders only from what Cera
   holds already (`tests/core/guard.rs`, "an event's popover read"). Where Cera differs from GNOME Calendar: its
   preview popover reads only and opens the editor for any change; Cera's edits the simple lines in place, as
@@ -1879,7 +1903,8 @@ dragging mail in.
   Escape cancels it. One invited to (Only the organiser can change it), in a subscribed, holiday or see-only shared
   calendar does not drag: its click opens its popover, which reads only and says why. A press that does not move
   is a click, opening the popover, beside the event where there is room and below it (above near the window's foot) where the event spans the grid, as one does in Day. The popover reads first, as "The event's card" above says.
-  The view behind waits while a card or the form is open, so the card stays on its event.
+  The view behind goes on being drawn while a card is open, the card following its event ("Changes show at once");
+  it waits while the form is open.
   The form (Edit…, Ctrl+E) is an `AdwDialog`: Title and Place; All Day, Starts and Ends; Time Zone (shown where the
   event's differs from this computer's, else Set Time Zone…; the times then shown in it, the same on the clock
   there; only the zones Proton keeps, chosen in **the time zone picker** ("Time zones", below)), and a zone per end: Start Time Zone and End Time Zone where the event ends in

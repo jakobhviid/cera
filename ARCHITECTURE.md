@@ -1245,7 +1245,14 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   itself when a view reads it. Cera's own changes are kept from Proton's answer, which holds the event as Proton
   keeps it. A watch on the kept events tells a window to read its range again (once a burst of rings is quiet, DESIGN.md, "One read per change"), and a window reads nothing more after a change of its own, whose writes ring it. A change goes into the store
   before Proton answers (`edit::ahead`): a new event under an ID of Cera's own (`cera-pending-…`) until Proton
-  gives it one, Proton's answer taking its place and a refusal putting back what was there. Offline, an event made,
+  gives it one, Proton's answer taking its place and a refusal putting back what was there. Every change goes so,
+  one with invitees too: the store has it first, then the invitees' mails go, then the change, and mails refused put
+  back what was there with no change sent; an answer is written into the store's copy of the invitation before
+  Proton is asked, and put back if refused (DESIGN.md, "Changes show at once"). The same writes as before, shown
+  earlier, which `tests/core/guard.rs` holds ("at once"). While Proton is asked the event is marked in the store's
+  `cera_calendar_sending` (`EventOccurrence::sending`, the window's watch following it), counted per event so two
+  changes at once keep it until both are answered; each row carries this run of Cera's token, so a mark left by a
+  run that stopped mid-change is never read and goes at the next one's first mark. Offline, an event made,
   changed or deleted by itself waits in the calendar's outbox, sealed, and goes first at the next change or poll,
   in order (the last change wins, as at Proton); a change to an event still waiting is folded into the one that
   makes it, and an ID of Cera's own is read as Proton's once Proton made the event. One Proton refuses once back
