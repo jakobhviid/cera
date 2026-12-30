@@ -83,9 +83,6 @@ Defects found in use or review are written here first, each with where it is and
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
-- **Day pressed from Agenda in a narrow window hangs the app** (600 or 360 wide: "Not Responding", about 190% CPU,
-  memory growing about 50 MB a second; seen twice on `ind-cera-gnome-1`; Day reached wide and then narrowed works).
-  Package C0, first and alone.
 - **A short event covers the next event's title** with most of the day shown: the layout counts 15 minutes, the tile
   is drawn at least 20 pixels. C1.
 - **The Calendar window opens with focus on the period's first event,** drawn as selected; and search rows do not
