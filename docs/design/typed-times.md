@@ -120,7 +120,8 @@ read typed plainly too (ø as o or oe, å as a or aa, æ as ae), as Go To reads 
 | Parts of the calendar | next week, weekend, next month, next year, March | næste uge, weekenden, i weekenden, næste måned, næste år, marts |
 | A clock time | 14:00, 14.00, 1400, 2pm, 2 pm, 2:30pm, at 2, noon, midnight | kl. 14, kl 14.30, klokken 14, midnat |
 | A spoken clock time | half past 2, quarter past 3, quarter to 4, ten past 3, twenty to 4 | halv 3, halv tre, kvart over 3, kvart i 4, ti over 3, tyve i 4 |
-| A part of the day | morning, afternoon, evening, tonight; 7 in the evening | morgen, formiddag, eftermiddag, aften, i aften; kl. 7 om aftenen |
+| ISO 8601 (maintainer, 2026-12-30) | 2027-01-01, 2027-01-01 14:00, 2027-01-01T14:00, 2027-01-01T14:00:00, 20270101, 2027-W02, 2027-W02-5, 2027-01-01 14 | the same: ISO is read whatever the language |
+| A part of the day | morning, noon, lunch, afternoon, evening, tonight, night; 7 in the evening | morgen, formiddag, middag, frokost, eftermiddag, aften, i aften, nat, i nat; kl. 7 om aftenen |
 | A span from now | 2 hours, in 2 hours, 5 days, 1 week, 3 months, 90 min, 2h, 5d, 1w, 1h30, an hour, half an hour, a couple of days, two hours | 2 timer, om 2 timer, 5 dage, 1 uge, 3 måneder, 3 mdr, 2t, en time, en halv time, halvanden time, et kvarter, et døgn, et par dage, to timer |
 
 - **A day and a time go together in either order** (`fredag 14`, `14:00 friday`, `kl. 9 på mandag`, `tomorrow
@@ -132,7 +133,20 @@ read typed plainly too (ø as o or oe, å as a or aa, æ as ae), as Go To reads 
   or years** moves the date and keeps the calendar: a month on from the 31st is the next month's last day.
 - **Where a text says no hour** (a day alone, a week, a span of days), the hour is the field's own: 09:00 for Snooze,
   as Proton's times are, and 08:00 for Schedule Send, as Proton's are there. Morning is the same hour, afternoon
-  13:00, evening and tonight 19:00 (the sentence reader's hour for "tonight").
+  13:00, evening and tonight 19:00 (the sentence reader's hour for "tonight"). Decided by the orchestrator
+  (2026-12-30, reversible; the maintainer asked for the Danish words): formiddag 10:00, middag, noon, lunch and
+  frokost 12:00, nat, night and i nat 22:00. Danish "middag" is also the evening meal ("til middag"): it reads 12:00
+  first and 18:00 second, as two rows.
+- **A span of days and a time go together too, with leeway** (maintainer, 2026-12-30: "i can also say 3 days at 10,
+  or 3 days, 10 etc. so some leeway must exist"): `3 days at 10`, `3 days, 10`, `3 days 10`, `10 in 3 days`,
+  `in 3 days at 10am`, `om 3 dage kl. 10`, `3 dage, 10`, `3 dage kl 10`, `kl. 10 om 3 dage`. A span and a weekday together
+  (`1 week friday`) name two days and give no row. A comma, "at", "kl." and "klokken" between them mean nothing. The
+  time is read by the clock rules (`10` is 10:00 first and 22:00 second), and the rows show each reading below the
+  field, as every typed text does.
+- **An ISO date and time is read exactly** (maintainer, 2026-12-30: "iso formatting must also be supported"): the
+  date, the date with a time after a space or a `T`, seconds dropped, the compact `20270101`, the week `2027-W02`
+  (its Monday at the field's hour) and the week day `2027-W02-5`. An ISO text has one reading only, so it gives one
+  row; a time zone or offset (`Z`, `+01:00`) is not read, as with every time zone.
 - **The rules the sentence reader already has stay the rules,** since they are the one place they live
   (`cera_calendar::quick`, the module's header): a bare weekday is the next such day, today included while its time
   is ahead; a time with no day is today while ahead, else tomorrow; a date with no year is the next one not passed; a
@@ -183,7 +197,7 @@ Each gives no row, and where the reason can be said, the line under the field sa
 
 - A date that does not exist (`31/2`), a weekday that is not the date beside it (`thursday 1 january 2027`), a clock
   time that is none (`25:00`, `13pm`).
-- A range or a length (`12-13`, `friday 9 for 2 hours`), a repeat, anything with a word left over (`lunch friday`):
+- A range or a length (`12-13`, `friday 9 for 2 hours`), a repeat, anything with a word left over (`call friday`):
   those are an event's, and the sentence's to read.
 - Time zones (`9am EST`): times are the computer's, as everywhere in Mail.
 - Holidays (`jul`, `påske`, `christmas`): a table per country and year, and Easter moves. Later, if asked for.
@@ -272,7 +286,7 @@ At the moment given above, in Snooze's level, on a paid plan. Each cell under "R
 | `today 08:00` | `i dag kl. 08.00` | dimmed: Snooze Until Wed 30 December, 08:00 · has passed | read, and cannot be done |
 | `2026-12-01`, `yesterday` | `i går` | dimmed: Snooze Until Tue 1 December, 09:00 · has passed (for yesterday, Tue 29 December) | |
 | `31/2` | `31. februar` | no row; "31 February is not a date." | |
-| `friday 25:00`, `lunch friday` | `fredag med Anna` | no row; "Not read as a time. Try …" | never a guess |
+| `friday 25:00`, `call friday` | `fredag med Anna` | no row; "Not read as a time. Try …" | never a guess |
 | `custom` | | Snooze Until Custom… | opens the dialog |
 
 On a free plan, the same texts:
@@ -430,32 +444,27 @@ Go To's "Snooze…  ›", on GNOME and the Mac.
 
 ## Packages
 
-In this order; each runs the gate, and the docs it touches are listed with it.
+The maintainer (2026-12-30): "this seems like very small tasks that dont deserve an entire LLM run each". So two
+packages, one for the core and one for GNOME; the Mac's part rides on the Mac's pickers package already on
+ROADMAP.md.
 
 | | What | Touches | Model |
 |---|---|---|---|
-| T1 | The reader: `quick/lexicon.rs` moved out with no change, `cera_calendar::typed` with the tables above as tests, `date_alone` as a thin call | `shared/cera-calendar` only | Opus: two languages, many rules, the properties |
-| T2 | The rows and the level in the core: `cera_core::times`, `snoozing::level`, the order's read rows first, the guard test, the wire's level; ARCHITECTURE.md, "Commands, Go To and typed times" | `shared/cera-core` (`snoozing.rs`, `goto/order.rs`, `remote/goto.rs`, `tests/core/guard.rs`) | Opus or Sonnet; after T1 |
-| T3 | GNOME: `snooze.rs` draws the core's level, the dim line in `RowList`, the field's words; seen on the lab VM; DESIGN.md, docs/parity.md and docs/shortcuts.md's rows | `linux/cera/src/snooze.rs`, `goto.rs` | Sonnet; after T2 |
-| T4 | `cera-dev typed` | `tools/cera-dev` | the local model, if its trial is good: small and plain; after T2 |
-| T5 | The Custom… dialogs' field (Snooze, Schedule Send, Expiration), `Picking` folded into `Purpose`, Schedule Send's 90 days | `composer/window.rs`, GNOME's `pick_time`, the Mac's sheet | Sonnet; after T2, apart from T3 |
-| T6 | The Calendar's date mode as a time field | `calendar_commands.rs`, GNOME's calendar | Sonnet; after T1 |
-| T7 | Go To's top level, `snooze fri 14`, if question 3 is yes | `one_list.rs` | Sonnet; after T3 |
+| TT1 | **The reader and Snooze's level, in the core:** `quick/lexicon.rs` moved out with no change; `cera_calendar::typed` with this doc's tables as tests (ISO, the Danish parts of the day, a span and a time with leeway included); `date_alone` as a thin call; `cera_core::times` and `snoozing::level` (the level's rows, typed rows first, Proton's below, the dimmed row, free plans to Proton's times); `tomorrow` on a paid plan shown once; the wire's level; the guard test; `cera-dev typed`; ARCHITECTURE.md, "Commands, Go To and typed times" | `shared/cera-calendar`, `shared/cera-core` (`snoozing.rs`, `goto/order.rs`, `remote/goto.rs`, `tests/core/guard.rs`), `tools/cera-dev` | Opus: two languages, many rules |
+| TT2 | **Typed times on GNOME, everywhere a time is asked:** `snooze.rs` drawing the core's level and the field's words; the Custom… dialogs' typed field (Snooze, Schedule Send, Expiration) with Schedule Send's 90 days; the Calendar's date mode on the reader; `snooze fri 14` at Go To's top level (question 3); seen on the lab VM; DESIGN.md, docs/parity.md and docs/shortcuts.md | `linux/cera/src/snooze.rs`, `goto.rs`, `composer/window.rs`, `pick_time`, `calendar_commands.rs`, `one_list.rs` | Sonnet; after TT1 |
 
-T1 and nothing else touches `quick.rs`, so no other package that edits the sentence reader runs beside it. The Mac's
-Snooze picker is its own package on ROADMAP.md already (the Mac's pickers); with T2 its rows are ready for it, and
-until then PRINCIPLES.md, 11, is met by that line.
+TT1 alone touches `quick.rs`, so no package that edits the sentence reader runs beside it.
 
-## Open questions, for the maintainer
+## Decided (maintainer, 2026-12-30)
 
-1. **A time read that cannot be done** (the plan has no custom times, the time has passed): a dimmed row saying why,
-   or no row? It stretches rule 10, which dims a row only while it waits. *Recommended: the dimmed row, one at most.*
-   Without it, `fri 14` on a free plan looks like the reader failed.
-2. **On a free plan, only Proton's own times, also when typed?** The request would take any time; the gate is in
-   Proton's clients. *Recommended: yes, Proton's times only,* reached by any words that mean them.
-3. **`snooze fri 14` typed whole at Go To's top level** giving the same rows, with no stop at the level?
-   *Recommended: yes, as a later package.* A bare `fri 14` there stays unread.
-4. **The hours words mean:** a day alone 09:00 for Snooze (Proton's) and 08:00 for Schedule Send (Proton's), morning
-   the same, afternoon 13:00, evening and tonight 19:00. *Recommended: as written.*
-5. **`5 days` and `1 uge`:** the day at 09:00 first and the hour it is now second, or the other way round?
-   *Recommended: 09:00 first,* as mail snoozed for days is wanted in the morning; hours and minutes stay exact.
+1. **A typed time that cannot be done** (the plan has no custom times, or the time has passed) is one dimmed row
+   saying why, one at most.
+2. **On a free plan, Proton's own times only,** also when typed, reached by any words that mean them.
+3. **`snooze fri 14` typed whole at Go To's top level** gives the same rows ("sure, its an extra feature"); a bare
+   `fri 14` there stays unread. In TT2.
+4. **The hours words** as written: a day alone 09:00 for Snooze and 08:00 for Schedule Send, morning the same,
+   afternoon 13:00, evening and tonight 19:00, with the Danish words for the parts of the day (aften, middag and the
+   rest, "What it reads").
+5. **`5 days` and `1 uge`** give the day at 09:00 first and the hour it is now second; and a span and a time go
+   together with leeway (`3 days at 10`, `3 days, 10`), each reading a row below the field.
+6. **ISO 8601 is read** (`YYYY-MM-DD`, with a time, the compact form and the week forms).
