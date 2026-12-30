@@ -418,15 +418,27 @@ pub(crate) async fn slow_inbox_with(messages: Vec<MessageMetadata>, delay: Durat
     fake
 }
 
-/// Two accounts' merged inbox as a window feeds it, until it shows `count` rows: each take applied, more asked while
+/// Two accounts' merged inbox as a window feeds it, until it shows every row they hold, `listed` (Jane's and John's):
+/// each take applied, more asked while
 /// it is not full. Gives the window, when it first showed a row, which accounts the list named late then, and
 /// whether a row once shown ever left.
-pub(crate) async fn fed_until(jane: &FakeProton, john: &FakeProton, count: usize) -> (Window, Duration, Vec<usize>, bool) {
+///
+/// Jane is quick by this function's own terms: her first rows are waited for before the feed starts, so the first
+/// paint's deadline (`FIRST_PAINT`, a real clock that starts with the feed) is not spent on her start-up, which a
+/// loaded machine can stretch past it. John is waited for too unless `slow_john`, whose answer comes after the
+/// deadline on purpose. The time given is from the feed's start.
+pub(crate) async fn fed_until(jane: &FakeProton, john: &FakeProton, listed: (usize, usize), slow_john: bool) -> (Window, Duration, Vec<usize>, bool) {
     use cera_core::views::feed::Feed;
     let (_jane_core, jane_account) = jane.sign_in().await;
     let (_john_core, john_account) = john.sign_in().await;
+    let mut jane_view = inbox_view(&jane_account).await;
+    let mut john_view = inbox_view(&john_account).await;
+    settled(&mut jane_view, 1).await;
+    if !slow_john {
+        settled(&mut john_view, 1).await;
+    }
     let started = std::time::Instant::now();
-    let merged = MergedView::new(vec![inbox_view(&jane_account).await, inbox_view(&john_account).await]);
+    let merged = MergedView::new(vec![jane_view, john_view]);
     let (woken, mut wakes) = tokio::sync::mpsc::unbounded_channel();
     let feed = Feed::new(merged, move || {
         let _ = woken.send(());
@@ -435,6 +447,7 @@ pub(crate) async fn fed_until(jane: &FakeProton, john: &FakeProton, count: usize
     let mut painted = None;
     let mut shown: Vec<(usize, u64)> = Vec::new();
     let mut kept = true;
+    let count = listed.0 + listed.1;
     tokio::time::timeout(WAIT, async {
         while window.rows.len() < count {
             wakes.recv().await.expect("woken");
@@ -453,6 +466,14 @@ pub(crate) async fn fed_until(jane: &FakeProton, john: &FakeProton, count: usize
     .await
     .expect("the rows in time");
     let (painted, late) = painted.expect("painted");
+    // What the SDK goes on to ask after the rows are shown (the next page, in the background, and the body of each
+    // message listed, one after another) is waited for while the accounts are open: they close when this returns, and
+    // the requests not made by then are never made, so a count of what was asked taken after it would depend on how
+    // far the SDK had come.
+    for (fake, rows) in [(jane, listed.0), (john, listed.1)] {
+        pages_asked(fake, 2).await;
+        bodies_asked(fake, rows).await;
+    }
     (window, painted, late, kept)
 }
 
@@ -473,6 +494,26 @@ pub(crate) async fn asked(fake: &FakeProton) -> (usize, usize) {
     (before, fake.requests("GET", "/mail/v4/messages").await.len())
 }
 
+/// Waits until Proton has been asked for `pages` pages of the inbox. The SDK asks for the next page in the background
+/// once the last of the rows it holds is read, and under load that request can come seconds after the rows are shown.
+pub(crate) async fn pages_asked(fake: &FakeProton, pages: usize) {
+    let started = std::time::Instant::now();
+    while fake.requests("GET", "/mail/v4/messages").await.len() < pages {
+        assert!(started.elapsed() < WAIT, "the SDK never asked for {pages} pages");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Waits until the SDK's prefetch has asked for `count` bodies: it takes each message listed in turn through its action
+/// queue, and under load two of its requests can be seconds apart, which [`asked`]'s two quiet seconds took for the end.
+pub(crate) async fn bodies_asked(fake: &FakeProton, count: usize) {
+    let started = std::time::Instant::now();
+    while fake.server().received_requests().await.expect("requests are recorded").iter().filter(|request| crate::files::body_fetched(request)).count() < count {
+        assert!(started.elapsed() < WAIT, "the SDK never prefetched {count} bodies");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// The first paint's deadline (review-mail-robustness.md, P2): with one account slow, the merged inbox shows the
 /// other's rows once `FIRST_PAINT` has passed and names the slow one late; its rows come in where they belong when
 /// they come, its second page asked because its first stops above the rows shown; no row shown leaves; and Proton is
@@ -484,13 +525,13 @@ async fn a_slow_account_holds_the_first_paint_back_no_longer_than_its_deadline()
     let john_messages =
         || (0..15).map(|n| inbox_message(&format!("o-{n}"), &format!("John {n}"), 1_700_000_290 - 10 * n, false)).collect::<Vec<_>>();
     let quick = (inbox_with(jane_messages()).await, inbox_with(john_messages()).await);
-    let (window, quick_paint, quick_late, _) = fed_until(&quick.0, &quick.1, 17).await;
+    let (window, quick_paint, quick_late, _) = fed_until(&quick.0, &quick.1, (2, 15), false).await;
     let quick_asked = (asked(&quick.0).await, asked(&quick.1).await);
     let full: Vec<(usize, String)> = window.rows.iter().map(|row| (row.0, row.2.clone())).collect();
     assert!(quick_late.is_empty() && quick_paint < FIRST_PAINT, "both quick: painted at {quick_paint:?}, late {quick_late:?}");
 
     let slow = (inbox_with(jane_messages()).await, slow_inbox_with(john_messages(), Duration::from_secs(4)).await);
-    let (window, painted, late, kept) = fed_until(&slow.0, &slow.1, 17).await;
+    let (window, painted, late, kept) = fed_until(&slow.0, &slow.1, (2, 15), true).await;
     let slow_asked = (asked(&slow.0).await, asked(&slow.1).await);
     assert!(painted >= FIRST_PAINT && painted < FIRST_PAINT + Duration::from_secs(1), "painted at {painted:?}");
     assert_eq!(late, [1], "John's mail is still loading at the first paint");

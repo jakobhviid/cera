@@ -5134,7 +5134,7 @@ async fn a_late_account_in_the_merged_inbox_keeps_to_its_budget() {
     let jane = inbox_with(vec![inbox_message("j-3", "Jane new", 1_700_000_300, false), inbox_message("j-1", "Jane old", 1_700_000_100, false)]).await;
     let john_messages = (0..15).map(|n| inbox_message(&format!("o-{n}"), &format!("John {n}"), 1_700_000_290 - 10 * n, false)).collect();
     let john = crate::views::slow_inbox_with(john_messages, Duration::from_secs(4)).await;
-    let (window, _painted, late, _kept) = crate::views::fed_until(&jane, &john, 17).await;
+    let (window, _painted, late, _kept) = crate::views::fed_until(&jane, &john, (2, 15), true).await;
     assert_eq!((window.rows.len(), late), (17, vec![1]));
     let (jane_asked, john_asked) = (crate::views::asked(&jane).await.0, crate::views::asked(&john).await.0);
     // What signing in asked is the account's opening's, counted by `ACCOUNT_OPENED`.
@@ -6731,6 +6731,9 @@ async fn an_agents_read_of_text_not_held_costs_one_click_and_one_request() {
     let mut view = inbox_view(&account).await;
     settled(&mut view, 1).await;
     drop(view);
+    // The store's own prefetch of the listed message asks for its body after the list, and gets no answer: it is waited
+    // for, so that it cannot come after the mock below and hold the text before the agent reads (a gate, 2026-12-30).
+    fake.waits_for("the listing's prefetch", crate::files::body_fetched).await;
     let seen = agent_sees(account);
     let gate = std::sync::Mutex::new(cera_core::agents::Gate::new(cera_core::agents::Budget { burst: 1, per_minute: 1, per_day: 100 }));
     let listed = agent_calls("list_messages", json!({}), &seen, &gate).await.expect("the inbox");

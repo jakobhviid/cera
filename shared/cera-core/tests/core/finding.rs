@@ -207,6 +207,16 @@ async fn the_suggestions_find_mail_already_on_this_computer() {
     let inbox = inbox_id(&account).await;
     let mut view = account.open_place(inbox, 10).await.expect("the inbox");
     shows(&mut view, &["Budget for 2027"]).await;
+    // The SDK lists a small label's next page in the background once the first is in (`sync_next_page`, and the body's
+    // prefetch after it): the row shows after the first, so both are waited for, or the second page would come after
+    // the count and be taken for a request the suggestions made (a gate, 2026-12-29).
+    let started = std::time::Instant::now();
+    while fake.requests("GET", "/mail/v4/messages").await.len() < 2 {
+        assert!(started.elapsed() < WAIT, "the SDK never listed the label's next page");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
+    fake.settled_count().await;
     let before = fake.requests("GET", "/mail/v4/messages").await.len();
 
     let gathered: Gathered = account.gather(Some(inbox)).await.expect("gathered");

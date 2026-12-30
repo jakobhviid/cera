@@ -852,9 +852,17 @@ async fn a_change_shows_at_once_and_waits_while_offline() {
         .mount(fake.server())
         .await;
     let review = fields("Lab review", 10, 11);
+    // The event is stored, and shown, before its request goes, and the request then takes 600 ms to be answered: it is
+    // looked for until it shows, not after a fixed time, which under load came before the store had it (a gate).
     let (made, early) = tokio::join!(account.create_event(CALENDAR, &review), async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        shown().await
+        let started = std::time::Instant::now();
+        loop {
+            let read = shown().await;
+            if !read.is_empty() || started.elapsed() > std::time::Duration::from_secs(5) {
+                return read;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     });
     assert_eq!(made.expect("made"), "ev1");
     assert_eq!(early.len(), 1);
