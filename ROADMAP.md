@@ -107,11 +107,14 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   `Asia/Kolkata`): show the current name only, found by either (the orchestrator, 2026-12-30). Small; with EV2c.
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
-- **The fake Protons share one user id** (`TEST_USER_ID`), so no core test can show Save Contacts In's chosen
-  account winning over the account met (unit tests cover the order): give each fake its own id.
+- **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
+  order); `FakeProton::with_user` (S1) now gives each fake its own user id, so one can be written.
 - **GNOME does not pace the event loop by its windows** (found with 10A): `Core::follow_windows` exists and
   `calendar::windows_changed` could call it; GNOME's loop stays at 30 s while behind or closed, where the design says
   60 s. Small; with EV2c or the next Linux batch.
+- **A flaky test:** `mac_settings::an_account_proton_signed_out_is_removed_here_and_one_signed_in_cannot_be`
+  (`mac_settings.rs:236`) takes the accounts view's next rows after the sign-out instead of waiting for Signed Out
+  (found with S1, which fixed two races beside it in `remote/settings.rs` and `remote/connection.rs`).
 - **Flaky under load on the Mac:** `public_key::a_from_change_keeps_the_drafts_choice` failed once in
   `mac/build-rust.sh test` and passes alone (3 of 3).
 - **From EV1a (changes shown at once, merged 2026-12-30):** answers from Go To and from a notification do not name
@@ -808,13 +811,15 @@ and wants the others to have them as well, for the web interface used now and th
   explaining itself, the rows still there to change one by one. Whether guided or plain is decided with a design
   pass in S3, shown to the maintainer first. Only this page is so; the rest of Preferences stays as it is.
 
-**Size (the orchestrator's estimate):** three packages, about one wave. *S1* (Opus): the core: the bond, the links,
-the preview, the backup with photos and Restore, the paced copy queue and its resume, a follower's own contacts
-brought in or deleted, what is added outside Cera, the budget tests; on `contacts/edit.rs`'s create, update and delete
-and the vCard export. *S2* (Opus, after S1): the one area: the person card, sender pictures, the suggestions, Go To's
+**The packages.** *S1*, the core, merged 2026-12-30 (`cera_core::contacts::bond`, ARCHITECTURE.md "Contacts across
+accounts: the bond"; `cera-dev bond-*`). *S2* (Opus): the one area: the person card, sender pictures, the suggestions, Go To's
 people and the Contacts window reading the area, not each account. *S3* (Sonnet, beside S2): Preferences, Sync, its
 preview and progress, and moving the system calendar's and the DAV server's rows there; DESIGN.md and docs/parity.md.
-The Mac's Settings row comes with the Mac's Settings follow-ups.
+The Mac's Settings row comes with the Mac's Settings follow-ups, the bond's page through the bridge. Left from S1
+for S2 and S3: a runner per follower calling `bond::run` when the main account's contacts ring (`watch_contacts`)
+and again at `Ran::next`, resumed at the start from `standing`; the Sync page checking that the recorded main account
+is still Save Contacts In's, offering to turn the follower off when it is not. Groups copied by name are tested on
+the fake Proton only (the lab accounts are free): for the maintainer's live check.
 
 ## Cera for AI agents (MCP)
 
