@@ -2862,6 +2862,30 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   allowed of it (`AgentAccounts::forget`). An account Proton had signed out is removed from this computer alone,
   asking Proton nothing. Open at Login is the platform's (`SMAppService` on the Mac, behind the bridge's `Platform`),
   as is Keep Running in the Background, the core's own setting.
+- **The Contacts app** (10F; wire protocols 9 and 10; `remote::contacts`, `remote::contacts_write`). Three views, each
+  from the stores of the open accounts and nothing else: `View::ContactsSidebar` (the lines of `contacts::sidebar`:
+  All Contacts, an account's heading with two accounts, each group with its count, New Group…, the free plan's one
+  line), `View::Contacts { place, find, order, style }` (the rows under their letters, one note row in the words of an
+  empty list, a group's members by the group's key) and `View::Card { key }` (the sections of `contacts::page`, the
+  groups, the notes, "Signed", a notice with Try Again where the card is not whole). The stores are read once for
+  every window and again, a moment after a change (50 ms), for the account whose store rang; a card the store lacks is
+  fetched once when the selection has rested (`Reads::SETTLE`, as GNOME's window), never by a store ring, and follows
+  its contact by Proton's ID where a refresh numbers the contacts anew. A change is `ToCore::Contacts { ask, request }`
+  answered by `FromCore::Contacts` (`ContactsRequest`: `Form`, `Save`, `Delete`, `SetGroup`, `GroupForm`,
+  `SaveGroup`, `DeleteGroup`, `Undo`), the contacts and groups named by the keys the views carry. The form is the
+  core's (`contacts::form`: `of` fills a `ContactForm` from the card, `read_back` reads what was typed against the
+  fields it was filled from, so a name's parts, a birthday's year and several notes left alone survive); a save is
+  `update_contact` (the three-way merge against Proton's fresh copy) or `create_contact`, and says "Contact saved"
+  or "Contact added". A delete is asked first, in the words of `contacts::undo::delete_words`, and answered once
+  Proton has it or is said to be waiting. The core keeps what Undo takes back (`contacts::undo`: ten changes for ten
+  minutes, an account no longer open taking its changes with it, "Undo anyway?" where another device changed what the
+  change set), one list for every window, since the Mac's windows come and go. GNOME's Contacts window uses the same
+  module and the same `read_back`. Nothing asks Proton more than the same change through the core's calls does
+  (`the_contacts_apps_changes_ask_proton_what_the_changes_need`); the views ask nothing
+  (`the_contacts_apps_views_read_the_stores_and_a_card_is_fetched_once`). Menu items the Contacts app serves itself
+  (`mac_menus::CONTACTS_IN_THE_MENUS`: New Contact, New Group, Edit Contact, Delete Contacts, the sidebar, the sort
+  and the name order) are enabled in its menus but not offered by Go To, which waits for the same commands on a
+  selection (`SERVED`). Flatpak: no change.
 - **Undo** is the command `undo`: the last Mark as Read the core did (`triage::Undo::Marks`, kept in the core, the
   apps' alone for a window's life) marked unread, refused with "Nothing to undo" otherwise; ten minutes at most, as
   GNOME's. The Mac has no toasts, so ⌘Z is its only way; moves, labels and sends come with their windows.

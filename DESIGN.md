@@ -2204,6 +2204,13 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   Duplicates" row atop All Contacts (GNOME Contacts' link suggestions). Share as QR Code in the card's menu.
 - **On the Mac:** Contacts.app's three columns and Edit button at the card's foot; the action buttons as Contacts.app
   draws them; the system's picture picker; Share (a `.vcf`) through the system's sharing.
+- **Built on the Mac (10F, 2026-12-30):** `NavigationSplitView` with the sidebar, the list under its letters and the
+  card; the search field and a plus (New Contact) in the toolbar. Every row and word is the core's views and answers
+  (ARCHITECTURE.md, "The Contacts app"). New Contact and Edit Contact open a **sheet** over the window (not the card in
+  place, as GNOME does): the photo, the name with its parts folded away, then one section for each of Email, Phone,
+  Address, Work, Dates, Website, Other and Notes, each list with its own Add row. Cancel is Escape, Save Return. Delete
+  asks first, naming the contact; Undo is the Edit menu's, ⌘Z, and asks again where another device changed what it
+  set. Saved, deleted and undone are said in a line at the window's foot for six seconds.
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,
   raised when asked for again. Every open account's contacts merged, each row an avatar (the contact's own picture
