@@ -244,7 +244,8 @@ maintainer says; each with where it is and how it shows):
   the chosen account is signed out, today's rule holds until it is back. In the core (`cera_core::preferences`, the
   person card's and the suggestions' lookup), a budget test showing no new request; DESIGN.md's account rules and
   docs/parity.md's rows; the Mac's Settings row with 9A's follow-ups. Answers the open item below on Add to Existing
-  Contact…'s list.
+  Contact…'s list. It stands on its own, with no bond (maintainer, 2026-12-30); the bond ("Contacts across
+  accounts") builds on it, its main account the one chosen here, and the setting moves to the Sync page with S3.
 - **The hover buttons overlap the row's time and labels** (maintainer's screenshot, 2026-12-30: the envelope, archive
   and bin drawn over "Private 05:14", both readable through the gaps). DESIGN.md asks for an overlay with a short fade
   over the text behind; the bar (`list_row.rs`, `.cera-hover`, `row_hover.rs`) has no background. Fix, decided with
@@ -735,6 +736,60 @@ attachments are cleared when the core opens and closes.
   errors and dropped connections, each within the request's retry policy. Cera adds only the agents' budget (below),
   and fixes waste where it is seen (AGENTS.md: guard every trap). When the retries run out, the window says Proton
   asked to slow down ("Errors the windows can act on").
+
+## Contacts across accounts: one area, and the Sync page (approved 2026-12-30, high priority, not critical)
+
+The maintainer keeps every contact in one account (their private one, which syncs better and serves their work too)
+and wants the others to have them as well, for the web interface used now and then. Approved as designed together on
+2026-12-30; to be planned into a wave when it fits. Every account count below works for two accounts or more
+(Private to Private 2 to Work).
+
+- **The main account is Save Contacts In,** built first and on its own in "The next batch" (it holds with no bond):
+  new contacts saved in the account chosen, details read from it first, the others as a fallback. The bond's main
+  account is the one chosen there.
+- **The bond: one direction only.** The main account may copy its contacts to others, a switch per account (**Copy
+  Contacts To**). The main account and its followers are then **one contacts area**: Cera shows one list, one card per
+  person, one row in Go To and in the suggestions; each follower holds a copy of everything, for its web interface.
+  Never two-way. A change in the main account (new, edited, deleted, its photo, its groups by name) reaches every
+  follower; editing a person in Cera edits the main account's card. Cera knows its copies by a link kept in its store
+  and written into the card, so a reinstall finds them.
+- **Making the bond asks first, and nothing happens before the person confirms.** A preview from the store alone (no
+  request): how many are copied, how many already there by address, and the direction in words ("Private → Work. Cera's
+  copies follow Private"). Taking the side with few contacts as the main one over a side with many is called out
+  ("Private has 20 contacts and Work has 400. Did you mean Work as the main account?"). **A follower's own contacts**
+  (those it held before the bond): **Bring Them Into Private** (the default: copied into the main account, matched by
+  address so no one is there twice, then back to the follower as copies) or **Delete Them from Work** (the follower
+  then holds exactly what the main account gives it), the count said plainly, after the backup. No third choice: a
+  contact the area neither shows nor lets the person edit is not kept.
+- **A backup first, of every account in the bond,** before anything is written: vCard files with every property Proton
+  keeps (groups, notes, custom fields, keys and their trust) and **the photos embedded in the file, never a link**; a
+  photo Cera does not hold yet is fetched once for it, paced, its count shown. Kept until the person removes it, with
+  Restore beside it, and its place said.
+- **Afterwards.** A contact added in a follower outside Cera (its web interface) is said on the Sync page ("1 contact
+  added in Work outside Cera"), with **Move to Private** and **Delete**; an option, off by default, does one of them
+  by itself (the default is to ask). An edit made to a copy outside Cera is replaced by the main account's version at
+  that person's next change, and the Sync page says so. Turning a follower off asks whether Cera's copies are removed
+  or kept as ordinary cards.
+- **Encryption keys:** **Copy Encryption Keys Too**, a switch, off by default; without it a copy carries the card's
+  ordinary details only, so a follower's keys and trust are never set by Cera unasked.
+- **Pacing: eventually consistent.** The first copy goes a few cards a minute, nearest first, resumes after a restart,
+  and is shown on the Sync page ("Copied 120 of 400"); after it, one write per change. The window reads the main
+  account, so the pace is never seen in Cera. Budget tests on the fake Proton (`tests/core/guard.rs`) for the first
+  copy's pace, a change's one write, the preview's and the backup's (none, but the photos not held).
+- **Privacy:** copying private contacts into a company account is the person's choice and responsibility; the preview
+  says where they go, plainly, and nothing more.
+- **The Sync page** gathers everything that moves data between places, by direction: **Between Your Accounts** (Main
+  Contacts Account, Copy Contacts To and its switches) and **With Other Apps on This Computer** (Show Events in the
+  System Calendar, the contacts' counterpart, the CardDAV and CalDAV server), each group shown only where it applies.
+  AI Agents stays its own page (who may read, not where data goes).
+
+**Size (the orchestrator's estimate):** three packages, about one wave. *S1* (Opus): the core: the bond, the links,
+the preview, the backup with photos and Restore, the paced copy queue and its resume, a follower's own contacts
+brought in or deleted, what is added outside Cera, the budget tests; on `contacts/edit.rs`'s create, update and delete
+and the vCard export. *S2* (Opus, after S1): the one area: the person card, sender pictures, the suggestions, Go To's
+people and the Contacts window reading the area, not each account. *S3* (Sonnet, beside S2): Preferences, Sync, its
+preview and progress, and moving the system calendar's and the DAV server's rows there; DESIGN.md and docs/parity.md.
+The Mac's Settings row comes with the Mac's Settings follow-ups.
 
 ## Cera for AI agents (MCP)
 
