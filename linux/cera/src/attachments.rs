@@ -95,14 +95,15 @@ fn strip(message: &Rc<Message>, files: &[MessageFile]) -> gtk::Widget {
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_bottom(12).build();
     let count = files.len();
     let head = gtk::Box::builder().spacing(6).build();
-    let title = gtk::Label::builder().label(if count == 1 { "1 Attachment".to_owned() } else { format!("{count} Attachments") }).xalign(0.0).hexpand(true).build();
+    let title = gtk::Label::builder().label(cera_core::reading::files_title(count)).xalign(0.0).hexpand(true).build();
     title.add_css_class("dimmed");
     title.add_css_class("caption-heading");
     head.append(&title);
     if count > 1 {
-        let all = gtk::Button::with_label("Save All…");
+        let (save_all_title, save_all_tooltip) = cera_core::reading::SAVE_ALL;
+        let all = gtk::Button::with_label(save_all_title);
         all.add_css_class("flat");
-        all.set_tooltip_text(Some("Save every attachment into a folder"));
+        all.set_tooltip_text(Some(save_all_tooltip));
         let message = Rc::clone(message);
         all.connect_clicked(move |_| save_all(&message));
         head.append(&all);
@@ -135,8 +136,8 @@ fn card(message: &Rc<Message>, file: &MessageFile) -> gtk::Widget {
     content.append(&labels);
     let button = gtk::Button::builder().child(&content).build();
     button.add_css_class("flat");
-    button.set_tooltip_text(Some(&format!("{}\n{}\nClick or press Space to preview", file.name, size_words(file.size))));
-    button.update_property(&[gtk::accessible::Property::Label(&format!("{}, {}", file.name, size_words(file.size)))]);
+    button.set_tooltip_text(Some(&cera_core::reading::file_tooltip(&file.name, &size_words(file.size), "Click or press Space to preview")));
+    button.update_property(&[gtk::accessible::Property::Label(&cera_core::reading::file_spoken(&file.name, &size_words(file.size)))]);
     {
         let (message, file) = (Rc::clone(message), file.clone());
         button.connect_clicked(move |_| preview(&message, &file));
@@ -169,7 +170,7 @@ fn card(message: &Rc<Message>, file: &MessageFile) -> gtk::Widget {
         let (message, file) = (Rc::clone(message), file.clone());
         source.connect_prepare(move |_, _, _| {
             if let Some(until) = message.expires {
-                message.window.toast(&format!("This message expires on {}: use Save… to keep its files", when_long(until)));
+                message.window.toast(&cera_core::reading::expiring_drag(&when_long(until), true));
                 return None;
             }
             let (account, id, name) = (Arc::clone(&message.account), file.id, file.name.clone());
@@ -249,8 +250,9 @@ fn launch(window: &MailWindow, name: &str, path: &Path) {
 /// The question before a file that runs when opened: what it is and why that matters; Save… is the default and the
 /// suggested choice, Open Anyway the destructive one, Cancel closes it.
 fn ask_before_opening(message: &Rc<Message>, file: &MessageFile, path: &Path, risk: cera_core::files::Risk) {
-    let dialog = adw::AlertDialog::builder().heading("Open This File?").body(risk.words(&file.name)).build();
-    dialog.add_responses(&[("cancel", "Cancel"), ("open", "Open Anyway"), ("save", "Save…")]);
+    let (heading, cancel, open_anyway, save_title) = cera_core::reading::OPEN_RISKY;
+    let dialog = adw::AlertDialog::builder().heading(heading).body(risk.words(&file.name)).build();
+    dialog.add_responses(&[("cancel", cancel), ("open", open_anyway), ("save", save_title)]);
     dialog.set_default_response(Some("save"));
     dialog.set_close_response("cancel");
     dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
@@ -267,7 +269,7 @@ fn ask_before_opening(message: &Rc<Message>, file: &MessageFile, path: &Path, ri
 /// What Open is called for `name`: "Open…" where it will ask first (the name says the file runs when opened), as Go
 /// To's row says it (`cera_core::one_list::thing_rows`).
 fn open_words(name: &str) -> &'static str {
-    if cera_core::files::named_risk(name).is_some() { "Open…" } else { "Open" }
+    cera_core::reading::open_file_words(name)
 }
 
 /// Save…: the file chooser (the portal in a Flatpak) names where, and the file is decrypted into memory and written there.
@@ -317,15 +319,12 @@ fn save_all(message: &Rc<Message>) {
 /// What Save All says: how many went where, and which did not and why.
 fn saved_words(folder: &Path, saved: usize, failed: &[(String, FileError)]) -> String {
     let place = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
-    let done = if saved == 1 { format!("Saved 1 attachment to {place}") } else { format!("Saved {saved} attachments to {place}") };
-    match failed.first() {
-        None => done,
-        Some((name, error)) => format!("{done}; {name} was not saved: {}", words(error)),
-    }
+    let first = failed.first().map(|(name, error)| (name.as_str(), words(error)));
+    cera_core::reading::saved_words(&place, saved, first.as_ref().map(|(name, why)| (*name, why.as_str())))
 }
 
-/// How much of a text file the preview shows.
-const PREVIEW_TEXT: usize = 200 * 1024;
+/// How much of a text file the preview shows (the core's limit).
+use cera_core::reading::PREVIEW_TEXT;
 
 /// The preview: a picture, or the start of a text file, in a dialog with Open and Save…; for any other file the words
 /// "No preview" and Open. The file is fetched when this opens, into memory.

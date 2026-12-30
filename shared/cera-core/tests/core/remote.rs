@@ -178,6 +178,14 @@ pub(crate) fn messages(rows: &Rows) -> Vec<cera_wire::views::MessageLine> {
     }
 }
 
+/// The message cards of a conversation's rows, in order.
+pub(crate) fn cards(rows: &Rows) -> Vec<cera_wire::views::MessageCard> {
+    match rows {
+        Rows::Conversation(rows) => rows.iter().filter_map(|row| row.message.clone()).collect(),
+        other => panic!("not a conversation: {other:?}"),
+    }
+}
+
 /// The SDK counts a kept list's place once when it opens the list again after a restart, as GNOME's opening does: the
 /// inbox's count answered, apart from the sign-in's (which the fake expects once).
 pub(crate) async fn recounts_the_inbox(fake: &FakeProton) {
@@ -616,13 +624,23 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let GoToAnswer::Listed { level: head, rows, text } = &level else { panic!("{level:?}") };
     assert_eq!((head.depth, head.header.clone(), text.as_str()), (1, Some(("A".to_owned(), "a@example.com".to_owned())), ""));
     let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
-    assert_eq!(actions, ["Copy Address"], "what the Mac does for a person now");
+    assert_eq!(actions, ["Add to Contacts…", "Copy Address"], "what the Mac does for a person now: Show Mail and New Message wait");
     let back = go(&mail, GoTo::Back).await;
     assert_eq!(listed(&back).1, "a@example.com", "the level below, with its text");
     assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "at the top, Escape closes");
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await;
+    let adding = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await;
+    assert_eq!(
+        adding,
+        GoToAnswer::Done {
+            then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddToContacts { name: "A".into(), address: "a@example.com".into() } })
+        },
+        "a new card in Contacts, filled with their name and address"
+    );
+    go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
+    go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
+    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 1 }).await;
     assert_eq!(
         copied,
         GoToAnswer::Done { then: Some(GoToThen::Act { act: "copy".into(), value: "a@example.com".into(), said: Some("Address copied".into()) }) }

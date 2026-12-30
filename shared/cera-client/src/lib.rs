@@ -100,6 +100,7 @@ struct State {
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
+    readings: HashMap<Ask, oneshot::Sender<(cera_wire::messages::ReadingAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>)>>,
     /// Each composer's events, and the end not yet claimed by its opening's answer (a state can come before it).
@@ -193,7 +194,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), contacts: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), contacts: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -326,6 +327,32 @@ impl Client {
     }
 
     /// How this app's windows stand now ([`ToCore::Windows`]).
+    /// Asks what a conversation view needs of one of its messages; the answer comes with what it carries (a body's HTML,
+    /// a picture's or a file's bytes, a text).
+    pub async fn reading(&self, request: cera_wire::messages::ReadingRequest) -> Result<(cera_wire::messages::ReadingAnswer, Vec<u8>), Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.readings.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Reading { ask, request }).await?;
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// Says a body of the conversation `view` shows on screen, or stopped showing.
+    pub async fn showing(&self, view: ViewId, message: u64, shown: bool) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Showing { view, message, shown }).await
+    }
+
+    /// Says the conversation in front of the person, by its mailbox row key, or none.
+    pub async fn front(&self, conversation: Option<String>) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Front { conversation }).await
+    }
+
     pub async fn windows(&self, windows: cera_wire::messages::Windows) -> Result<(), Lost> {
         self.shared.send(&ToCore::Windows { windows }).await
     }
@@ -476,6 +503,11 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
                 }
             }
+            FromCore::Reading { ask, answer } => {
+                if let Some(answered) = shared.state().readings.remove(&ask) {
+                    let _ = answered.send((answer, std::mem::take(&mut tail)));
+                }
+            }
             FromCore::Failed { ask, words } => {
                 let _ = events.send(Event::Failed { ask, words });
             }
@@ -545,6 +577,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.asks.clear();
         state.goes.clear();
         state.contacts.clear();
+        state.readings.clear();
         state.sign_ins.clear();
         state.composers.clear();
         state.composer_events.clear();

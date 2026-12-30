@@ -86,9 +86,10 @@ pub fn contacts_go_to_serves(id: &str) -> bool {
     id.strip_prefix("cmd:").is_some_and(|name| CONTACTS_IN_THE_MENUS.contains(&name))
 }
 
-/// The actions of a person's and an event's level that the Mac does now with no window of the core's (the address put
-/// on the pasteboard, the events found with them in place, a meeting's link in the browser).
-const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join"];
+/// The actions of a person's and an event's level that the Mac does now: the address put on the pasteboard, the events
+/// found with them in place, a meeting's link in the browser, and their card shown, edited or made in the Contacts
+/// window. Show Mail waits for Mail's search, New Message for the composer.
+const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact"];
 
 /// Whether Go To on the Mac offers the row `id` now: the places (Cera Mail at the place), people and events (their
 /// levels in place), the three apps, and what their levels do with no window; a command, a setting (Settings, at
@@ -475,10 +476,22 @@ mod tests {
 
     #[test]
     fn go_to_on_the_mac_offers_what_it_can_do_and_leaves_out_what_waits_for_a_window() {
-        for served in ["place:all:inbox", "person:anna@example.org", "contact:u/1", "event:u/c/e", "cmd:calendar-window", "act:copy-address", "act:events-with", "act:join"] {
+        for served in [
+            "place:all:inbox",
+            "person:anna@example.org",
+            "contact:u/1",
+            "event:u/c/e",
+            "cmd:calendar-window",
+            "act:copy-address",
+            "act:events-with",
+            "act:join",
+            "act:show-contact",
+            "act:edit-contact",
+            "act:add-contact",
+        ] {
             assert!(go_to_serves(served), "{served}");
         }
-        for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
+        for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:new-message", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
             assert!(!go_to_serves(waiting), "{waiting}: its window is not built, or Go To does not know the selection");
         }
         assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");

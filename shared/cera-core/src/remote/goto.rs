@@ -224,6 +224,11 @@ impl Session {
                         Picked::Done(Some(GoToThen::Act { act: "copy".to_owned(), value: address, said: Some("Address copied".to_owned()) }))
                     }
                     "act:events-with" => Picked::Level(Box::new((people::events_with_level(&known.name, &address, self.events_with(&address)), About::EventsWith))),
+                    "act:show-contact" | "act:edit-contact" => match &known.card {
+                        Some(card) => show(App::Contacts, Route::ShowContact { card: card.clone(), edit: row.id == "act:edit-contact" }),
+                        None => Picked::Gone,
+                    },
+                    "act:add-contact" => show(App::Contacts, Route::AddToContacts { name: known.name.clone(), address }),
                     _ => Picked::Gone,
                 };
             }

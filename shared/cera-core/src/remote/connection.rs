@@ -134,17 +134,30 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                     cera_wire::views::View::Mailbox { place } => Some(inner.mailboxes.open(&inner, place)),
                     _ => None,
                 };
-                let task = match &mailbox {
-                    Some(mailbox) => tokio::spawn(super::views::subscribe_mailbox(Arc::clone(&inner), view, Arc::clone(mailbox), out.clone())),
-                    None => tokio::spawn(super::views::subscribe(Arc::clone(&inner), view, what, hello.app, out.clone())),
+                // A conversation too, for what the app asks of its messages and which of them show.
+                let conversation = match &what {
+                    cera_wire::views::View::Conversation { key, whole } => Some(inner.conversations.open(&inner, key, *whole)),
+                    _ => None,
+                };
+                let task = match (&mailbox, &conversation) {
+                    (Some(mailbox), _) => tokio::spawn(super::views::subscribe_mailbox(Arc::clone(&inner), view, Arc::clone(mailbox), out.clone())),
+                    (None, Some(conversation)) => {
+                        tokio::spawn(super::views::subscribe_conversation(Arc::clone(&inner), view, Arc::clone(conversation), out.clone()))
+                    }
+                    (None, None) => tokio::spawn(super::views::subscribe(Arc::clone(&inner), view, what, hello.app, out.clone())),
                 };
                 if let Some(old) = open.views.insert(view, task.abort_handle()) {
                     old.abort();
                 }
                 open.selections.remove(&view);
+                open.reads.closed(view);
                 match mailbox {
                     Some(mailbox) => open.mailboxes.insert(view, mailbox),
                     None => open.mailboxes.remove(&view),
+                };
+                match conversation {
+                    Some(conversation) => open.conversations.insert(view, conversation),
+                    None => open.conversations.remove(&view),
                 };
             }
             ToCore::Close { view } => {
@@ -153,6 +166,8 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 }
                 open.mailboxes.remove(&view);
                 open.selections.remove(&view);
+                open.conversations.remove(&view);
+                open.reads.closed(view);
             }
             ToCore::More { view } => {
                 if let Some(mailbox) = open.mailboxes.get(&view) {
@@ -223,6 +238,30 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 // A file's bytes (an import's, a key's) are the frame's tail.
                 tokio::spawn(contacts_run(Arc::clone(&inner), ask, request, std::mem::take(&mut frame.tail), out.clone()));
             }
+            ToCore::Reading { ask, request } => {
+                let Some(conversation) = open.conversations.get(&request.view()).map(Arc::clone) else {
+                    let answer = cera_wire::messages::ReadingAnswer::Refused { words: "This conversation is not open.".to_owned(), retry: false };
+                    if let Ok(frame) = Frame::of(&FromCore::Reading { ask, answer }) {
+                        let _ = out.send(frame).await;
+                    }
+                    continue;
+                };
+                // Its own task: a body waits its turn, four at once, and the app's other frames go on meanwhile.
+                let (inner, out) = (Arc::clone(&inner), out.clone());
+                tokio::spawn(async move {
+                    let (answer, tail) = super::conversation::answer(&inner, &conversation, request).await;
+                    if let Ok(frame) = Frame::with_tail(&FromCore::Reading { ask, answer }, tail) {
+                        let _ = out.send(frame).await;
+                    }
+                });
+            }
+            ToCore::Showing { view, message, shown } => {
+                let Some(conversation) = open.conversations.get(&view) else { continue };
+                let state = Arc::clone(&conversation.current.borrow());
+                let delay = super::settings::preferences(&inner).mark_read.delay();
+                open.reads.showing(view, &state, message, shown, delay);
+            }
+            ToCore::Front { conversation } => inner.in_front(connection, conversation.as_deref()),
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
             }
@@ -256,6 +295,9 @@ struct Open {
     /// Its mailboxes open, by view, and the rows selected in each.
     mailboxes: HashMap<u64, Arc<super::mailbox::Mailbox>>,
     selections: HashMap<u64, Vec<String>>,
+    /// Its conversations open, by view, and the bodies shown in them, read as they show.
+    conversations: HashMap<u64, Arc<super::conversation::Conversation>>,
+    reads: super::conversation::Reads,
     /// Its Go To.
     go_to: Option<tokio::task::AbortHandle>,
     /// Its composers: closed with it, each as its window would close.
@@ -266,7 +308,18 @@ impl Open {
     fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
         inner.connected.send_modify(|connected| *connected += 1);
         inner.windows_of(connection, None, true);
-        Self { inner, connection, writer, views: HashMap::new(), mailboxes: HashMap::new(), selections: HashMap::new(), go_to: None, composers: Arc::default() }
+        Self {
+            inner,
+            connection,
+            writer,
+            views: HashMap::new(),
+            mailboxes: HashMap::new(),
+            selections: HashMap::new(),
+            conversations: HashMap::new(),
+            reads: super::conversation::Reads::default(),
+            go_to: None,
+            composers: Arc::default(),
+        }
     }
 }
 

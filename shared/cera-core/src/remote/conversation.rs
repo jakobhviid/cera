@@ -1,0 +1,721 @@
+//! A conversation read over the wire (`View::Conversation`; docs/design/mac.md, 3.1; DESIGN.md, "The conversation"):
+//! a mailbox row's thread opened as GNOME's pane opens it (`OpenAccount::thread`, asking Proton only where the store
+//! lacks it), the messages of the place it is read in (`threads::in_place`), the newest and the newest unread open
+//! (`threads::first_open`), followed in the store as it changes (`OpenAccount::watch_threads`, a read of the store at
+//! each ring, never a request), read once for every app that has it open, and worded by `cera_core::reading`.
+//!
+//! What the view asks of its messages ([`answer`]) is the body, four at a time for the conversation
+//! (`reading::BODIES_AT_ONCE`), its pictures (through Proton's proxy, kept for the run: `bodies::KeptPictures`), its
+//! files, its headers and original, a link's judgement and a scheduled message's Edit…; only of a message the view
+//! shows. The bodies that show are read as GNOME's pane reads them ([`Reads`]): once a body has shown for Mark Messages
+//! as Read's delay, if it still shows then, those due together in one request, only those the store has unread.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use cera_wire::messages::{
+    BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, Offer, Question, ReadingAnswer, ReadingRequest,
+};
+use cera_wire::views::{MenuItem, MessageCard, Person, ReadingRow};
+use tokio::sync::{Semaphore, watch};
+
+use super::{Clock, Inner, Served};
+use crate::bodies::{Background, BySender, Showing};
+use crate::card_names::CardNames;
+use crate::core::OpenAccount;
+use crate::mail::{MailError, MessagePerson, MessageRow};
+use crate::places::Kind;
+use crate::preferences::Preferences;
+use crate::reading;
+use crate::threads::{self, FirstOpen, Seen, Stored};
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A conversation as it stands, before it is worded for an app.
+#[derive(Clone, Default)]
+pub(super) struct State {
+    pub(super) user: String,
+    pub(super) place: u64,
+    pub(super) conversation: bool,
+    /// Every message shown, those left out where it is read too (the left-out line's Show Messages).
+    whole: bool,
+    pub(super) open: Option<Arc<OpenAccount>>,
+    /// The account's label and tint, where several accounts are open.
+    label: Option<String>,
+    tint: Option<&'static str>,
+    kind: Option<Kind>,
+    seen: Option<Seen>,
+    /// Its messages, oldest first, those of the place it is read in.
+    pub(super) messages: Vec<MessageRow>,
+    left_out: usize,
+    first: FirstOpen,
+    /// Each message's recipients, its expiry, as the store has them.
+    people: HashMap<u64, Vec<MessagePerson>>,
+    expires: HashMap<u64, Option<u64>>,
+    own: Vec<String>,
+    names: Option<Arc<CardNames>>,
+    answered: bool,
+    slow: bool,
+    gone: bool,
+    failed: Option<(&'static str, String, bool)>,
+    missing: bool,
+}
+
+impl State {
+    /// Whether message `id` is one the view shows.
+    pub(super) fn shows(&self, id: u64) -> bool {
+        self.messages.iter().any(|message| message.id == id)
+    }
+}
+
+/// A body's links that ask before they open, and whether its message is suspect (every link asks).
+type Links = (Vec<(String, crate::links::Warning)>, bool);
+
+/// One conversation read for every app that has it open: dropped with its last subscription.
+pub(super) struct Conversation {
+    pub(super) current: watch::Receiver<Arc<State>>,
+    /// Its bodies' turns: four at once.
+    turns: Arc<Semaphore>,
+    /// What each body shown said of its links (the warnings and whether the message is suspect), for a click.
+    links: Mutex<HashMap<u64, Links>>,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The conversations open, by their key and whether whole.
+#[derive(Default)]
+pub(super) struct Conversations {
+    open: Mutex<HashMap<(String, bool), Weak<Conversation>>>,
+}
+
+impl Conversations {
+    /// The conversation of the mailbox row `key`, read now if no app has it open.
+    pub(super) fn open(&self, inner: &Arc<Inner>, key: &str, whole: bool) -> Arc<Conversation> {
+        let mut open = locked(&self.open);
+        open.retain(|_, kept| kept.strong_count() > 0);
+        if let Some(kept) = open.get(&(key.to_owned(), whole)).and_then(Weak::upgrade) {
+            return kept;
+        }
+        let (sender, current) = watch::channel(Arc::new(State::default()));
+        let task = tokio::spawn(keep(Arc::downgrade(inner), key.to_owned(), whole, sender)).abort_handle();
+        let made = Arc::new(Conversation {
+            current,
+            turns: Arc::new(Semaphore::new(reading::BODIES_AT_ONCE)),
+            links: Mutex::default(),
+            task,
+        });
+        open.insert((key.to_owned(), whole), Arc::downgrade(&made));
+        made
+    }
+}
+
+/// Which of its messages a conversation shows where it is read: those of its place, as GNOME's pane has it.
+fn seen_in(kind: Option<Kind>, conversation: bool) -> Seen {
+    match kind {
+        _ if !conversation => Seen::Whole,
+        Some(Kind::Trash) => Seen::InTrash,
+        Some(Kind::AllMail) | None => Seen::Whole,
+        Some(_) => Seen::Elsewhere,
+    }
+}
+
+async fn keep(inner: Weak<Inner>, key: String, whole: bool, sender: watch::Sender<Arc<State>>) {
+    let Some((user, place, conversation, id)) = super::mailbox::read_key(&key).map(|(user, place, conversation, id)| (user.to_owned(), place, conversation, id))
+    else {
+        sender.send_replace(Arc::new(State { missing: true, answered: true, ..State::default() }));
+        return;
+    };
+    let Some(served) = inner.upgrade().map(|inner| Arc::clone(&inner.accounts.borrow())) else { return };
+    let opens: Vec<Arc<OpenAccount>> = served.iter().filter_map(|served| served.open.clone()).collect();
+    let mine: Option<&Served> = served.iter().find(|served| served.account.user_id == user);
+    let Some((mine, open)) = mine.and_then(|served| Some((served, Arc::clone(served.open.as_ref()?)))) else {
+        sender.send_replace(Arc::new(State { user, missing: true, answered: true, ..State::default() }));
+        return;
+    };
+    let several = opens.len() > 1;
+    let kind = match open.places().await {
+        Ok(places) => super::mailbox::find(&places.system, place)
+            .or_else(|| super::mailbox::find(&places.folders, place))
+            .or_else(|| super::mailbox::find(&places.labels, place))
+            .map(|found| found.kind),
+        Err(_) => None,
+    };
+    let seen = seen_in(kind, conversation);
+    let mut state = State {
+        user: user.clone(),
+        place,
+        conversation,
+        whole,
+        open: Some(Arc::clone(&open)),
+        label: several.then(|| mine.label.clone()),
+        tint: if several { mine.tint.map(crate::account_names::Tint::hex) } else { None },
+        kind,
+        seen: Some(seen),
+        own: open.own_addresses().await.unwrap_or_default(),
+        names: Some(Arc::new(CardNames::read(&opens).await)),
+        ..State::default()
+    };
+    sender.send_replace(Arc::new(state.clone()));
+    // The store's rings from before the first reading, so a change that comes meanwhile is not missed.
+    let watch = open.watch_threads().await.ok();
+    let first = tokio::select! {
+        read = async { if conversation { open.thread(id).await } else { stored(&open, id, false).await } } => read,
+        () = tokio::time::sleep(crate::mail_window::SPINNER_AFTER) => {
+            state.slow = true;
+            sender.send_replace(Arc::new(state.clone()));
+            if conversation { open.thread(id).await } else { stored(&open, id, false).await }
+        }
+    };
+    state.answered = true;
+    match first {
+        Ok(messages) if !messages.is_empty() => {
+            let (messages, left_out) = threads::in_place(messages, seen, whole);
+            state.first = threads::first_open(&messages);
+            state.messages = messages;
+            state.left_out = left_out;
+            read_details(&open, &mut state).await;
+        }
+        Ok(_) | Err(MailError::Gone) => state.gone = true,
+        Err(error) => {
+            open.note(&error);
+            state.failed = Some((reading::failed_title(&error), reading::open_words(&error), reading::retry_helps(&error)));
+        }
+    }
+    sender.send_replace(Arc::new(state.clone()));
+    let Some(mut watch) = watch else { return };
+    while watch.next().await {
+        match open.stored_thread(id, conversation).await {
+            Ok(Stored::Gone) => state.gone = true,
+            Ok(Stored::Messages(rows)) if rows.is_empty() => continue,
+            Ok(Stored::Messages(rows)) => {
+                let (messages, left_out) = threads::in_place(rows, seen, whole);
+                state.gone = false;
+                state.failed = None;
+                // A message that arrives is folded; the first opening's choice stays as it was.
+                state.messages = messages;
+                state.left_out = left_out;
+                read_details(&open, &mut state).await;
+            }
+            // A read of the store that failed is tried again at the next ring.
+            Err(_) => continue,
+        }
+        sender.send_if_modified(|now| {
+            let changed = now.messages != state.messages || now.gone != state.gone || now.left_out != state.left_out;
+            if changed {
+                *now = Arc::new(state.clone());
+            }
+            changed
+        });
+    }
+}
+
+/// One message alone, as the store has it (single-message mode).
+async fn stored(open: &OpenAccount, id: u64, conversation: bool) -> Result<Vec<MessageRow>, MailError> {
+    match open.stored_thread(id, conversation).await? {
+        Stored::Messages(messages) => Ok(messages),
+        Stored::Gone => Err(MailError::Gone),
+    }
+}
+
+/// Each message's recipients and expiry not read yet: reads of the store, asking nothing.
+async fn read_details(open: &OpenAccount, state: &mut State) {
+    for message in &state.messages {
+        if let std::collections::hash_map::Entry::Vacant(entry) = state.people.entry(message.id) {
+            entry.insert(open.message_recipients(message.id).await.unwrap_or_default());
+        }
+        if let std::collections::hash_map::Entry::Vacant(entry) = state.expires.entry(message.id) {
+            entry.insert(open.message_expires(message.id).await.ok().flatten());
+        }
+    }
+}
+
+/// The view's rows for an app: none until the store has answered or the spinner's moment has passed.
+pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> Option<Vec<ReadingRow>> {
+    if !state.answered && !state.slow {
+        return None;
+    }
+    let note = |kind: &str, title: Option<&str>, words: Option<String>, offers: Vec<Offer>| ReadingRow {
+        key: if kind == "left-out" { "left-out".to_owned() } else { "note".to_owned() },
+        kind: kind.to_owned(),
+        title: title.map(str::to_owned),
+        words,
+        offers,
+        ..ReadingRow::default()
+    };
+    let offer = |title: &str, act: &str| Offer { title: title.to_owned(), act: Some(act.to_owned()), ..Offer::default() };
+    let mut rows = Vec::new();
+    let newest = state.messages.last();
+    let subject = newest.map_or(String::new(), |message| message.subject.clone());
+    rows.push(ReadingRow {
+        key: "head".to_owned(),
+        kind: "head".to_owned(),
+        title: Some(if subject.is_empty() { crate::mail_window::NO_SUBJECT.to_owned() } else { subject }),
+        words: state.label.clone(),
+        ..ReadingRow::default()
+    });
+    let gone = reading::gone(state.conversation, false);
+    if state.missing {
+        rows.push(note("gone", Some(gone.title), Some(gone.words.to_owned()), vec![offer(gone.way_out, "back")]));
+        return Some(rows);
+    }
+    if !state.answered {
+        rows.push(note("loading", None, None, Vec::new()));
+        return Some(rows);
+    }
+    if let Some((title, words, retry)) = &state.failed {
+        let offers = if *retry { vec![offer("Try Again", "try-again")] } else { Vec::new() };
+        rows.push(note("failed", Some(title), Some(words.clone()), offers));
+        return Some(rows);
+    }
+    if state.gone {
+        if state.messages.is_empty() {
+            rows.push(note("gone", Some(gone.title), Some(gone.words.to_owned()), vec![offer(gone.way_out, "back")]));
+            return Some(rows);
+        }
+        rows.push(note("gone", None, Some(gone.banner.to_owned()), vec![offer(gone.way_out, "back")]));
+    }
+    if state.left_out > 0
+        && let Some(seen) = state.seen
+    {
+        let (words, button) = reading::left_out_line(seen, state.whole);
+        let act = if state.whole { "in-place" } else { "whole" };
+        rows.push(note("left-out", None, Some(words.to_owned()), vec![offer(button, act)]));
+    }
+    let now = jiff::Zoned::now();
+    let mut ordered: Vec<&MessageRow> = state.messages.iter().collect();
+    if preferences.newest_first {
+        ordered.reverse();
+    }
+    let folded: Vec<u64> = state.first.folded_unread.iter().copied().filter(|id| state.shows(*id)).collect();
+    let mut more_put = false;
+    for message in ordered {
+        if !more_put && folded.contains(&message.id) {
+            more_put = true;
+            let unfolds: Vec<String> = state
+                .messages
+                .iter()
+                .filter(|message| folded.contains(&message.id))
+                .map(|message| super::mailbox::row_key(&state.user, state.place, false, message.id))
+                .collect();
+            rows.push(ReadingRow {
+                key: "more".to_owned(),
+                kind: "more".to_owned(),
+                title: Some(reading::more_unread(unfolds.len())),
+                spoken: Some(reading::MORE_UNREAD_SPOKEN.to_owned()),
+                offers: vec![offer(&reading::more_unread(unfolds.len()), "unfold")],
+                unfolds,
+                ..ReadingRow::default()
+            });
+        }
+        let card = card(state, message, &now, clock, &folded);
+        rows.push(ReadingRow { key: card.key.clone(), kind: "message".to_owned(), message: Some(card), ..ReadingRow::default() });
+    }
+    Some(rows)
+}
+
+/// A message's card.
+fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, folded: &[u64]) -> MessageCard {
+    let names = state.names.clone().unwrap_or_default();
+    let user = Some(state.user.as_str());
+    let named = names.name(user, &message.from_name, &message.from);
+    let sender = if named.is_empty() { message.from.clone() } else { named.clone() };
+    let empty = Vec::new();
+    let recipients = state.people.get(&message.id).unwrap_or(&empty);
+    let shown: Vec<String> = recipients
+        .iter()
+        .map(|person| {
+            let name = names.name(user, &person.name, &person.address);
+            if name.is_empty() { person.address.clone() } else { name }
+        })
+        .collect();
+    let mut people = vec![Person { name: sender.clone(), address: message.from.clone(), role: "from".to_owned() }];
+    people.extend(recipients.iter().zip(&shown).map(|(person, name)| Person {
+        name: name.clone(),
+        address: person.address.clone(),
+        role: "to".to_owned(),
+    }));
+    let time = reading::head_time(message.time, now, &**clock);
+    let key = super::mailbox::row_key(&state.user, state.place, false, message.id);
+    let item = |name: &str, act: Option<&str>, served: bool| {
+        let definition = crate::commands::definition(name);
+        MenuItem {
+            title: definition.map_or(name, |definition| definition.title).to_owned(),
+            key: definition.and_then(|definition| definition.key(crate::commands::Platform::Mac)),
+            command: act.is_none().then(|| name.to_owned()),
+            act: act.map(str::to_owned),
+            served,
+            ..MenuItem::default()
+        }
+    };
+    let answers = if message.draft {
+        Vec::new()
+    } else {
+        // Reply, Reply All and Forward are the composer's (10C): dimmed until it comes.
+        ["reply", "reply-all", "forward"].into_iter().map(|name| item(name, None, false)).collect()
+    };
+    let mut menu: Vec<MenuItem> = Vec::new();
+    for name in MESSAGE_OWN {
+        let name = match name {
+            "mark-read" if !message.unread => "mark-unread",
+            "mark-read" => "mark-read",
+            "delete-forever" if !crate::triage::deletes_forever(state.kind) => continue,
+            other => other,
+        };
+        menu.push(item(name, None, super::mailbox::ON_ROWS.contains(&name)));
+    }
+    menu.push(MenuItem { separator: true, ..MenuItem::default() });
+    for (name, served) in MESSAGE_TOOLS {
+        menu.push(item(name, served.then_some(name), served));
+    }
+    let others = crate::mail::has_others_to_reply_to(&message.from, &message.recipients, &state.own);
+    MessageCard {
+        key,
+        account: state.user.clone(),
+        id: message.id,
+        first: sender.clone(),
+        address: (!named.is_empty()).then(|| message.from.clone()),
+        recipients: reading::recipients_line(&shown),
+        people,
+        subject: message.subject.clone(),
+        spoken: reading::head_words(&sender, &message.subject, &time),
+        sender,
+        time,
+        unread: message.unread,
+        starred: message.starred,
+        draft: message.draft,
+        opens: state.first.open.contains(&message.id),
+        folded_unread: folded.contains(&message.id),
+        account_label: state.label.clone(),
+        tint: state.tint.map(str::to_owned),
+        reply_all_off: (!others && !message.draft).then(|| reading::NO_ONE_ELSE.to_owned()),
+        answers,
+        menu,
+        kept_in: state.expires.get(&message.id).copied().flatten().map(|until| reading::expiring_drag(&reading::long_time(until, now, &**clock), false)),
+    }
+}
+
+/// A message's own actions in its "…" menu, on it alone, in the one order (DESIGN.md, "A message's own actions").
+const MESSAGE_OWN: [&str; 6] = ["mark-read", "move-to", "label-as", "archive", "trash", "delete-forever"];
+
+/// Its tools, and whether the Mac's window serves each yet (Show Headers and Show Original read the store; Save as
+/// File and Print wait for their panels).
+const MESSAGE_TOOLS: [(&str, bool); 4] = [("show-headers", true), ("show-original", true), ("save-as-file", false), ("print", false)];
+
+/// The answer to a reading request on `conversation`, with what it carries in the frame's tail.
+pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: ReadingRequest) -> (ReadingAnswer, Vec<u8>) {
+    let refused = |words: String, retry: bool| (ReadingAnswer::Refused { words, retry }, Vec::new());
+    let state = Arc::clone(&conversation.current.borrow());
+    let message = request.message();
+    let (Some(open), true) = (state.open.clone(), state.shows(message)) else {
+        return refused("This message is not in the conversation shown.".to_owned(), false);
+    };
+    let preferences = super::settings::preferences(inner);
+    match request {
+        ReadingRequest::Body { showing, .. } => {
+            let from = state.messages.iter().find(|row| row.id == message).map(|row| row.from.clone()).unwrap_or_default();
+            let remembered = inner
+                .serving
+                .data
+                .as_deref()
+                .map_or_else(BySender::default, |data| BySender::load(&data.join(crate::bodies::BACKGROUNDS_FILE)))
+                .get(&from);
+            let asked = showing_of(&showing, remembered, preferences.message_backgrounds);
+            let opened = {
+                let Ok(_turn) = conversation.turns.acquire().await else { return refused(String::new(), false) };
+                open.open(message, asked).await
+            };
+            let opened = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    open.note(&error);
+                    return refused(reading::body_failed(&error), reading::retry_helps(&error));
+                }
+            };
+            locked(&conversation.links).insert(message, (opened.link_warnings.clone(), opened.suspect));
+            let now = jiff::Zoned::now();
+            let clock = Arc::clone(&inner.serving.clock);
+            let at = |seconds: u64| reading::long_time(seconds, &now, &*clock);
+            let lines = crate::bodies::notice_lines(&opened.notices)
+                .iter()
+                .map(|line| {
+                    let (words, acts) = reading::line_words(line, &at);
+                    NoticeShown { words, offers: acts.into_iter().map(|act| notice_offer(act, &showing)).collect() }
+                })
+                .collect();
+            let quote = opened.quote.then(|| {
+                let shown = !opened.quote_hidden;
+                BodyOffer {
+                    title: reading::quote_words(shown).to_owned(),
+                    act: if shown { "hide-quote" } else { "show-quote" }.to_owned(),
+                    showing: Some(BodyShowing { quote: !shown, ..showing.clone() }),
+                    ..BodyOffer::default()
+                }
+            });
+            let files = open.message_files(message).await.unwrap_or_default();
+            let cards: Vec<FileCard> = crate::files::cards(&files)
+                .into_iter()
+                .map(|file| {
+                    let size = crate::drafts::size_words(file.size);
+                    FileCard {
+                        id: file.id,
+                        name: file.name.clone(),
+                        mime: file.mime.clone(),
+                        spoken: reading::file_spoken(&file.name, &size),
+                        tooltip: reading::file_tooltip(&file.name, &size, "Click to preview, or press Space"),
+                        open: reading::open_file_words(&file.name).to_owned(),
+                        size,
+                    }
+                })
+                .collect();
+            let on_window = opened.on_window();
+            let colours = showing.link_light.as_deref().and_then(rgb).zip(showing.link_dark.as_deref().and_then(rgb));
+            let html = match colours {
+                Some((light, dark)) if on_window => crate::backgrounds::window_links(&opened.html, light, dark),
+                _ => opened.html.clone(),
+            };
+            let body = BodyShown {
+                lines,
+                quote,
+                light: opened.light,
+                on_window,
+                files_title: (!cards.is_empty()).then(|| reading::files_title(cards.len())),
+                save_all: (cards.len() > 1).then(|| reading::SAVE_ALL.0.to_owned()),
+                files: cards,
+            };
+            (ReadingAnswer::Body { body }, html.into_bytes())
+        }
+        ReadingRequest::Picture { url, .. } => match open.picture(message, &url).await {
+            Ok(picture) => (ReadingAnswer::Picture { mime: picture.mime }, picture.data),
+            Err(error) => refused(error.to_string(), false),
+        },
+        ReadingRequest::File { file, .. } => {
+            let files = open.message_files(message).await.unwrap_or_default();
+            let Some(found) = files.iter().find(|known| known.id == file) else {
+                return refused("This file is not in the message.".to_owned(), false);
+            };
+            match open.message_file_to_open(file, &found.name).await {
+                Ok((path, risk)) => match tokio::fs::read(&path).await {
+                    Ok(bytes) => {
+                        let asks = risk.map(|risk| {
+                            let (title, cancel, confirm, _) = reading::OPEN_RISKY;
+                            Question { title: title.to_owned(), words: risk.words(&found.name), confirm: confirm.to_owned(), cancel: cancel.to_owned() }
+                        });
+                        let name = crate::files::safe_name(&found.name);
+                        (ReadingAnswer::File { name, mime: found.mime.clone(), asks }, bytes)
+                    }
+                    Err(error) => refused(format!("{} could not be read: {error}", found.name), false),
+                },
+                Err(error) => refused(format!("{} could not be opened: {}", found.name, crate::sending::flights::words(&error)), reading::retry_helps(&error)),
+            }
+        }
+        ReadingRequest::Text { original, .. } => {
+            let read = if original { open.message_original(message).await } else { open.message_headers(message).await };
+            let title = if original { "Original" } else { "Headers" };
+            match read {
+                Ok(text) => {
+                    let (shown, cut) = reading::cut(&text, reading::MOST_SHOWN);
+                    let mut shown = shown.to_owned();
+                    if cut {
+                        shown.push_str(reading::CUT_NOTE);
+                    }
+                    (ReadingAnswer::Text { title: title.to_owned() }, shown.into_bytes())
+                }
+                Err(error) => refused(format!("The {} could not be read: {}", title.to_lowercase(), crate::sending::flights::words(&error)), false),
+            }
+        }
+        ReadingRequest::Link { href, .. } => {
+            let (warnings, suspect) = locked(&conversation.links).get(&message).cloned().unwrap_or_default();
+            (ReadingAnswer::Link { opening: link_opening(&href, &warnings, suspect, preferences.ask_links) }, Vec::new())
+        }
+        ReadingRequest::Unsubscribe { .. } => {
+            let done = match open.unsubscribe(message).await {
+                Ok(pending) => pending.done(std::time::Duration::from_secs(60)).await,
+                Err(error) => Err(error),
+            };
+            match done {
+                Ok(()) => (ReadingAnswer::Done { said: Some(reading::UNSUBSCRIBED.to_owned()) }, Vec::new()),
+                Err(error) => {
+                    open.note(&error);
+                    refused(reading::unsubscribe_failed(&error), false)
+                }
+            }
+        }
+        ReadingRequest::EditScheduled { .. } => match open.cancel_scheduled(message).await {
+            Ok(_) => (ReadingAnswer::Done { said: Some(reading::EDITED_SCHEDULED.to_owned()) }, Vec::new()),
+            Err(error) => refused(reading::edit_scheduled_refused(&error), false),
+        },
+    }
+}
+
+/// What a link clicked does, in the core's words.
+pub(super) fn link_opening(href: &str, warnings: &[(String, crate::links::Warning)], suspect: bool, asking: crate::preferences::AskLinks) -> LinkOpening {
+    let (title, cancel, copy, open) = reading::LINK_QUESTION;
+    if crate::links::is_mailto(href) {
+        // Cera's own composer writes it (10C); until it comes, it is said.
+        return LinkOpening::Refused { href: href.to_owned(), words: reading::MAILTO_LATER.to_owned(), copy: copy.to_owned() };
+    }
+    let found = crate::links::found(href, warnings, suspect);
+    match crate::links::opening(href, found, asking) {
+        crate::links::Opening::Open => LinkOpening::Open { href: href.to_owned() },
+        crate::links::Opening::Ask(warning) => {
+            let (before, host, after) = crate::links::address_parts(href).unwrap_or_else(|| (href.to_owned(), String::new(), String::new()));
+            LinkOpening::Ask {
+                href: href.to_owned(),
+                title: title.to_owned(),
+                words: warning.words(),
+                before,
+                host,
+                after,
+                cancel: cancel.to_owned(),
+                copy: copy.to_owned(),
+                open: open.to_owned(),
+            }
+        }
+        crate::links::Opening::Refuse => LinkOpening::Refused { href: href.to_owned(), words: reading::LINK_REFUSED.to_owned(), copy: copy.to_owned() },
+    }
+}
+
+fn rgb(hex: &str) -> Option<[u8; 3]> {
+    let value = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok().filter(|_| hex.len() == 7)?;
+    Some([(value >> 16) as u8, (value >> 8) as u8, value as u8])
+}
+
+/// The body asked for: `showing` as the app has it, its background the one remembered for the sender where the app
+/// names none.
+fn showing_of(showing: &BodyShowing, remembered: Background, standard: crate::preferences::MessageBackgrounds) -> Showing {
+    Showing {
+        quote: showing.quote,
+        remote_content: showing.remote,
+        embedded_images: showing.embedded,
+        background: Background::parse(&showing.background).unwrap_or(remembered),
+        standard,
+    }
+}
+
+/// A notice's button as the app shows it: the body asked again another way, or a command on the message.
+fn notice_offer(act: reading::NoticeAct, showing: &BodyShowing) -> BodyOffer {
+    use reading::NoticeAct;
+    let mut offer = BodyOffer { title: act.title().to_owned(), act: act.key().to_owned(), ..BodyOffer::default() };
+    match act {
+        NoticeAct::LoadRemote => offer.showing = Some(BodyShowing { remote: Some(true), ..showing.clone() }),
+        NoticeAct::ShowPictures => offer.showing = Some(BodyShowing { embedded: Some(true), ..showing.clone() }),
+        NoticeAct::NotSpam => offer.command = Some("not-spam".to_owned()),
+        // Asked as a reading of the message (`ReadingRequest::Unsubscribe`), the app saying `UNSUBSCRIBING` meanwhile.
+        NoticeAct::Unsubscribe => {}
+        NoticeAct::EditScheduled => {
+            let (title, words, cancel, confirm) = reading::EDIT_SCHEDULED;
+            offer.asks = Some(Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: cancel.to_owned() });
+        }
+    }
+    offer
+}
+
+/// The bodies shown in one app's conversations, read as GNOME's pane reads them: each once it has shown for the delay,
+/// if it still shows then, those due together in one request.
+#[derive(Default)]
+pub(super) struct Reads {
+    inner: Arc<Mutex<ReadsInner>>,
+}
+
+#[derive(Default)]
+struct ReadsInner {
+    shown: HashSet<(u64, u64)>,
+    /// Each message once in a view; one that stopped showing before its time is asked again when shown again.
+    asked: HashSet<(u64, u64)>,
+    due: Vec<(Arc<OpenAccount>, u64)>,
+}
+
+impl Reads {
+    /// Message `message` of the conversation `view` (`state`) shows, or stopped showing.
+    pub(super) fn showing(&self, view: u64, state: &State, message: u64, shown: bool, delay: Option<std::time::Duration>) {
+        let mut inner = locked(&self.inner);
+        if !shown {
+            inner.shown.remove(&(view, message));
+            return;
+        }
+        inner.shown.insert((view, message));
+        let (Some(delay), Some(open)) = (delay, state.open.clone()) else { return };
+        if !state.shows(message) || !inner.asked.insert((view, message)) {
+            return;
+        }
+        let reads = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Some(reads) = reads.upgrade() else { return };
+            let first = {
+                let mut inner = locked(&reads);
+                if !inner.shown.contains(&(view, message)) {
+                    inner.asked.remove(&(view, message));
+                    return;
+                }
+                inner.due.push((open, message));
+                inner.due.len() == 1
+            };
+            if first {
+                tokio::time::sleep(reading::READS_TOGETHER).await;
+                let due = std::mem::take(&mut locked(&reads).due);
+                let mut by_account: Vec<(Arc<OpenAccount>, Vec<u64>)> = Vec::new();
+                for (open, id) in due {
+                    match by_account.iter_mut().find(|(known, _)| Arc::ptr_eq(known, &open)) {
+                        Some((_, ids)) => ids.push(id),
+                        None => by_account.push((open, vec![id])),
+                    }
+                }
+                for (open, ids) in by_account {
+                    if let Err(error) = open.read_as_opened(&ids).await {
+                        open.note(&error);
+                        tracing::warn!(%error, "messages shown could not be marked read");
+                    }
+                }
+            }
+        });
+    }
+
+    /// The view `view` closed: nothing of it shows.
+    pub(super) fn closed(&self, view: u64) {
+        let mut inner = locked(&self.inner);
+        inner.shown.retain(|(shown, _)| *shown != view);
+        inner.asked.retain(|(asked, _)| *asked != view);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_shows_the_messages_of_its_place() {
+        assert_eq!(seen_in(Some(Kind::Trash), true), Seen::InTrash);
+        assert_eq!(seen_in(Some(Kind::Inbox), true), Seen::Elsewhere);
+        assert_eq!(seen_in(Some(Kind::AllMail), true), Seen::Whole);
+        assert_eq!(seen_in(Some(Kind::Trash), false), Seen::Whole);
+    }
+
+    #[test]
+    fn a_link_opens_asks_or_is_refused_in_the_cores_words() {
+        use crate::preferences::AskLinks;
+        assert_eq!(link_opening("https://example.org/", &[], false, AskLinks::default()), LinkOpening::Open { href: "https://example.org/".into() });
+        let LinkOpening::Ask { title, host, .. } = link_opening("https://example.org/a", &[], true, AskLinks::default()) else {
+            panic!("a suspect message's link asks");
+        };
+        assert_eq!((title.as_str(), host.as_str()), ("Open This Link?", "example.org"));
+        assert!(matches!(link_opening("not a link", &[], false, AskLinks::default()), LinkOpening::Refused { .. }));
+    }
+
+    #[test]
+    fn a_notices_button_asks_the_body_again_or_names_its_command() {
+        let showing = BodyShowing { background: "standard".into(), ..BodyShowing::default() };
+        let load = notice_offer(reading::NoticeAct::LoadRemote, &showing);
+        assert_eq!(load.showing.and_then(|showing| showing.remote), Some(true));
+        assert_eq!(notice_offer(reading::NoticeAct::NotSpam, &showing).command.as_deref(), Some("not-spam"));
+        assert!(notice_offer(reading::NoticeAct::EditScheduled, &showing).asks.is_some());
+        assert_eq!(rgb("#0a84ff"), Some([10, 132, 255]));
+    }
+}

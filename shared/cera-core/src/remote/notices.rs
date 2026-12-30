@@ -138,6 +138,7 @@ pub fn start(
     mut served: watch::Receiver<Arc<Vec<Served>>>,
     data: PathBuf,
     clock: Clock,
+    mut front: watch::Receiver<Option<(String, u64)>>,
 ) -> (Arc<Notes>, tokio::task::JoinHandle<()>) {
     let notes = Arc::new(Notes {
         notices: Arc::clone(&notices),
@@ -155,6 +156,7 @@ pub fn start(
             let (told, mut heard) = mpsc::unbounded_channel::<(String, Told)>();
             let signed_out = SaidOnce::default();
             let mut asked_leave = false;
+            let mut front_gone = false;
             loop {
                 let now = served.borrow_and_update().clone();
                 if !asked_leave && !now.is_empty() {
@@ -164,8 +166,11 @@ pub fn start(
                 }
                 follow_accounts(&notes, &now, &shown, &data, &told);
                 sign_in_notices(&notes, &now, &signed_out);
+                focus(&notes, &front.borrow_and_update());
                 tokio::select! {
                     changed = served.changed() => if changed.is_err() { return },
+                    // A front no longer said (its service gone) leaves the notices as they are.
+                    changed = front.changed(), if !front_gone => front_gone = changed.is_err(),
                     Some((user_id, news)) = heard.recv() => {
                         let now = served.borrow().clone();
                         show(&notes, &now, &user_id, news, &clock).await;
@@ -175,6 +180,15 @@ pub fn start(
         })
     };
     (notes, task)
+}
+
+/// The conversation in front of the person (its account's user ID and the thread), told to every account's loop: the
+/// account whose it is keeps its new mail quiet, the others none.
+fn focus(notes: &Notes, front: &Option<(String, u64)>) {
+    for (user_id, asks) in locked(&notes.followed).iter() {
+        let thread = front.as_ref().filter(|(whose, _)| whose == user_id).map(|(_, thread)| *thread);
+        let _ = asks.send(Ask::Focus(thread));
+    }
 }
 
 /// An account's loop for each open account not followed yet; an account no longer open stops, and what it showed goes.

@@ -29,8 +29,8 @@ pub type NoticeAct = fn(&MailWindow, &Arc<OpenAccount>, u64, Rc<dyn Fn()>);
 /// where the message offers it.
 pub fn notice_button(notice: &Notice) -> Option<(&'static str, NoticeAct)> {
     match notice {
-        Notice::Phishing { .. } | Notice::Spam { .. } => Some(("Not Spam", not_spam)),
-        Notice::Unsubscribe { already: false } => Some(("Unsubscribe", unsubscribe_notice)),
+        Notice::Phishing { .. } | Notice::Spam { .. } => Some((cera_core::reading::NoticeAct::NotSpam.title(), not_spam)),
+        Notice::Unsubscribe { already: false } => Some((cera_core::reading::NoticeAct::Unsubscribe.title(), unsubscribe_notice)),
         _ => None,
     }
 }
@@ -137,20 +137,20 @@ pub fn unsubscribe(window: &MailWindow) {
 
 fn unsubscribe_notice(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, reload: Rc<dyn Fn()>) {
     let (window, account) = (window.clone(), Arc::clone(account));
-    window.toast("Unsubscribing…");
+    window.toast(cera_core::reading::UNSUBSCRIBING);
     tasks::run(async move { account.unsubscribe(id).await }, {
         let window = window.clone();
         move |started| match started {
             Ok(pending) => {
                 tasks::run(async move { pending.done(std::time::Duration::from_secs(60)).await }, move |done| match done {
                     Ok(()) => {
-                        window.toast("Unsubscribed from the mailing list");
+                        window.toast(cera_core::reading::UNSUBSCRIBED);
                         reload();
                     }
-                    Err(error) => window.toast(&format!("Could not unsubscribe: {error}")),
+                    Err(error) => window.toast(&cera_core::reading::unsubscribe_failed(&error)),
                 });
             }
-            Err(error) => window.toast(&format!("Could not unsubscribe: {error}")),
+            Err(error) => window.toast(&cera_core::reading::unsubscribe_failed(&error)),
         }
     });
 }

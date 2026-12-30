@@ -62,6 +62,8 @@ pub enum Ask {
     Want { reminders: bool, invitations: bool },
     /// A reminder's Snooze.
     Snooze { calendar_id: String, alarm_id: String },
+    /// The conversation open and in front of the person, if it is this account's: new mail in it does not notify.
+    Focus(Option<u64>),
 }
 
 /// What an account's loop tells the platform to post and withdraw.
@@ -181,6 +183,7 @@ pub async fn follow(
                         Err(error) => tracing::warn!(%error, "the places to notify of could not be read"),
                     }
                 }
+                Some(Ask::Focus(thread)) => mail.focus(thread),
                 Some(Ask::Want { reminders: on, invitations }) => {
                     calendar.want(on, invitations);
                     reminders = on;

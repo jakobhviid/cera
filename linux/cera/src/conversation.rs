@@ -33,8 +33,8 @@ type Bodies = Rc<RefCell<Vec<(u64, BodyView)>>>;
 /// A card's web view, made when its body is near the visible part of the pane; kept for the card's reloads.
 type Slot = Rc<RefCell<Option<BodyView>>>;
 
-/// How many bodies of one conversation are fetched and opened at once; the rest wait their turn.
-const BODIES_AT_ONCE: usize = 4;
+/// How many bodies of one conversation are fetched and opened at once; the rest wait their turn (the core's rule).
+use cera_core::reading::BODIES_AT_ONCE;
 
 /// The bodies a conversation reads, four at a time, and not at all once its pane is closed: a thread unfolded all at
 /// once asks Proton for a few bodies at a time, never for all of them together (ARCHITECTURE.md, "Mail").
@@ -136,8 +136,8 @@ struct Reads {
     send: Box<dyn Fn(Vec<u64>)>,
 }
 
-/// How long the messages that came due together wait for each other, to go in one request.
-const READS_TOGETHER: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long the messages that came due together wait for each other, to go in one request (the core's rule).
+use cera_core::reading::READS_TOGETHER;
 
 impl Reads {
     /// Message `id`'s body shows in `area`; `by_opening` when the opening opened it rather than the person.
@@ -986,12 +986,9 @@ fn in_place(pane: &Pane, rows: Vec<MessageRow>) -> Vec<MessageRow> {
     let all = pane.all_shown.get();
     let (rows, left_out) = threads::in_place(rows, pane.seen, all);
     if left_out > 0 {
-        let title = match pane.seen {
-            threads::Seen::InTrash => "This conversation has messages outside Trash",
-            _ => "This conversation has messages in Trash",
-        };
+        let (title, button) = cera_core::reading::left_out_line(pane.seen, all);
         pane.trash_line.set_title(title);
-        pane.trash_line.set_button_label(Some(if all { "Hide Messages" } else { "Show Messages" }));
+        pane.trash_line.set_button_label(Some(button));
     }
     pane.trash_line.set_revealed(left_out > 0);
     rows
@@ -1089,14 +1086,10 @@ fn say_gone(pane: &Rc<RefCell<Pane>>) {
         return;
     }
     pane.gone.set(true);
+    let words = cera_core::reading::gone(pane.conversation, pane.window.is_viewer());
     if pane.cards.is_empty() {
-        let (title, description) = if pane.conversation {
-            ("This Conversation Was Deleted", "It was deleted at Proton, or from another device.")
-        } else {
-            ("This Message Was Deleted", "It was deleted at Proton, or from another device.")
-        };
-        let way_out = if pane.window.is_viewer() { "Close" } else { "Back to the List" };
-        let button = gtk::Button::builder().label(way_out).halign(gtk::Align::Center).build();
+        let (title, description) = (words.title, words.words);
+        let button = gtk::Button::builder().label(words.way_out).halign(gtk::Align::Center).build();
         button.add_css_class("pill");
         let window = pane.window.clone();
         button.connect_clicked(move |_| window.back_to_list());
@@ -1108,11 +1101,7 @@ fn say_gone(pane: &Rc<RefCell<Pane>>) {
         pane.stack.add_named(&page, Some("gone"));
         pane.stack.set_visible_child_name("gone");
     } else {
-        pane.banner.set_title(if pane.conversation {
-            "This conversation was deleted at Proton, or from another device. What shows is what was here."
-        } else {
-            "This message was deleted at Proton, or from another device. What shows is what was here."
-        });
+        pane.banner.set_title(words.banner);
         pane.banner.set_revealed(true);
     }
 }
@@ -1344,10 +1333,8 @@ fn head(
     (marked.upcast(), answers)
 }
 
-/// What a screen reader hears on a head: who it is from, its subject where it has one, and when.
-fn head_words(name: &str, subject: &str, when: &str) -> String {
-    if subject.trim().is_empty() { format!("From {name}, {when}") } else { format!("From {name}, {subject}, {when}") }
-}
+/// What a screen reader hears on a head (the core's words).
+use cera_core::reading::head_words;
 
 /// The head's grid: the avatar beside two lines, the sender with the date's `corner` at its far end, and the
 /// `recipients` with the message's `buttons` at its far end, so the buttons sit under the date, their right edge at the
@@ -1371,8 +1358,8 @@ pub(crate) fn lay_out_head(avatar: &impl IsA<gtk::Widget>, sender: &impl IsA<gtk
     grid
 }
 
-/// How many recipients a head names before "and N more".
-const RECIPIENTS_SHOWN: usize = 3;
+/// How many recipients a head names before "and N more" (the core's rule).
+use cera_core::reading::RECIPIENTS_SHOWN;
 
 /// One recipient's name (their address when the message gives none) as a button opening their popover, a comma after it
 /// unless it is the last.
@@ -1425,7 +1412,7 @@ fn fill_recipients(
         wrap.append(&recipient_button(window, account, account_name, person, at == last && people.len() <= RECIPIENTS_SHOWN));
     }
     if people.len() > RECIPIENTS_SHOWN {
-        let more = gtk::Button::builder().label(format!("and {} more", people.len() - RECIPIENTS_SHOWN)).css_classes(["flat", "caption", "dimmed"]).build();
+        let more = gtk::Button::builder().label(cera_core::reading::more_recipients(people.len() - RECIPIENTS_SHOWN)).css_classes(["flat", "caption", "dimmed"]).build();
         let (window, account, account_name, wrap_all, rest) =
             (window.clone(), Arc::clone(account), account_name.map(str::to_owned), wrap.clone(), people.to_vec());
         more.connect_clicked(move |more| {
@@ -1440,23 +1427,8 @@ fn fill_recipients(
     line.append(&wrap);
 }
 
-/// Whether trying again as it is may help: Proton out of reach, busy or slowing Cera down, or Cera's request guard
-/// having stopped the kind for a while.
-fn retry_helps(error: &MailError) -> bool {
-    cera_core::calendar::out_of_reach(error)
-}
-
-/// Why a conversation or a body did not open, in words (never the SDK's own "No connection" or an ID).
-fn open_words(error: &MailError) -> String {
-    use cera_core::problem::Problem;
-    match error {
-        MailError::Proton(Problem::Offline) => "Cera is offline, and this is not on this computer yet.".to_owned(),
-        MailError::Proton(Problem::Stopped(_)) => {
-            "Cera stopped asking Proton for a while, so this cannot be fetched now.".to_owned()
-        }
-        other => crate::sending::words(other),
-    }
-}
+/// Whether trying again may help, and why a conversation or a body did not open, in words (the core's).
+use cera_core::reading::{open_words, retry_helps};
 
 /// The page for a conversation that could not open: what is wrong in words, and Try Again where trying again can
 /// help. Offline, it tries once by itself when the account is back online, if the pane is still shown.
@@ -1465,7 +1437,7 @@ fn failed_page(window: &MailWindow, account: &Arc<OpenAccount>, error: &MailErro
     window.note(account, error);
     let page = crate::states::page(
         if offline { "network-offline-symbolic" } else { "dialog-warning-symbolic" },
-        if offline { "Offline" } else { "The Message Could Not Open" },
+        cera_core::reading::failed_title(error),
         Some(&open_words(error)),
     );
     if retry_helps(error) {
@@ -1582,7 +1554,7 @@ fn load(reading: &Reading, id: u64, shown: &Shown, showing: Showing) {
             Err(error) => {
                 reading.window.note(&reading.account, &error);
                 let label = gtk::Label::builder()
-                    .label(format!("The message could not open: {}", open_words(&error)))
+                    .label(cera_core::reading::body_failed(&error))
                     .wrap(true)
                     .xalign(0.0)
                     .margin_start(12)
@@ -1622,10 +1594,7 @@ fn load(reading: &Reading, id: u64, shown: &Shown, showing: Showing) {
 /// How a card says its body crashed WebKit on the CPU, and whether it offers Try Again: once, and not again for a body
 /// that crashed twice.
 fn crash_words(crash: Crash) -> (&'static str, bool) {
-    match crash {
-        Crash::First => ("This message could not be shown.", true),
-        Crash::Again => ("This message could not be shown, and trying again did not help.", false),
-    }
+    cera_core::reading::crash_words(crash == Crash::Again)
 }
 
 /// The line in a card whose body crashed its web view: the words, and Try Again when it may help.
@@ -1670,7 +1639,7 @@ fn fill(
             // A scheduled message of one's own: Edit takes it out of Scheduled into the composer (DESIGN.md, "The
             // composer").
             if matches!(notice, Notice::ScheduledSend(_)) {
-                let button = gtk::Button::with_label("Edit…");
+                let button = gtk::Button::with_label(cera_core::reading::NoticeAct::EditScheduled.title());
                 button.add_css_class("flat");
                 let edit = edit.clone();
                 button.connect_clicked(move |_| edit());
@@ -1762,7 +1731,7 @@ fn fill(
             let area = area.downgrade();
             view.show(html, move |why| {
                 if let Some(area) = area.upgrade() {
-                    area.append(&gtk::Label::new(Some(&format!("The message cannot be shown safely: {why}"))));
+                    area.append(&gtk::Label::new(Some(&cera_core::reading::unsafe_body(&why))));
                 }
             });
         }
@@ -1875,11 +1844,11 @@ fn more_row(column: &gtk::Box, cards: &[Card], folded: &[u64], newest_first: boo
     }
     let Some(first) = unfolding.first().map(|card| card.widget.clone()) else { return };
     let opens: Vec<Rc<dyn Fn()>> = unfolding.iter().map(|card| Rc::clone(&card.unfold)).collect();
-    let words = if opens.len() == 1 { "1 more unread message".to_owned() } else { format!("{} more unread messages", opens.len()) };
+    let words = cera_core::reading::more_unread(opens.len());
     let button = gtk::Button::builder().label(words).build();
     button.add_css_class("flat");
     button.add_css_class("cera-more-unread");
-    button.update_property(&[gtk::accessible::Property::Description("Opens the unread messages that are folded")]);
+    button.update_property(&[gtk::accessible::Property::Description(cera_core::reading::MORE_UNREAD_SPOKEN)]);
     let column_weak = column.downgrade();
     button.connect_clicked(move |button| {
         for open in &opens {
@@ -1896,12 +1865,10 @@ fn more_row(column: &gtk::Box, cards: &[Card], folded: &[u64], newest_first: boo
 /// sent or scheduled again; then cancels the scheduled send at Proton (never queued, so only online) and opens the
 /// draft in the composer.
 fn edit_scheduled(window: &MailWindow, account: &Arc<OpenAccount>, id: u64) {
-    let dialog = adw::AlertDialog::builder()
-        .heading("Edit Scheduled Message?")
-        .body("It moves to Drafts so it can be changed, and is not sent until it is sent or scheduled again.")
-        .build();
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("edit", "Edit");
+    let (heading, body, cancel, edit) = cera_core::reading::EDIT_SCHEDULED;
+    let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
+    dialog.add_response("cancel", cancel);
+    dialog.add_response("edit", edit);
     dialog.set_response_appearance("edit", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("edit"));
     dialog.set_close_response("cancel");
@@ -1919,29 +1886,27 @@ fn edit_scheduled(window: &MailWindow, account: &Arc<OpenAccount>, id: u64) {
                     crate::composer::Composer::open_draft(&window, index, id);
                 }
             }
-            Err(cera_core::mail::MailError::TooLateToUndo) => window.toast("Too late to edit: the message was sent"),
-            Err(cera_core::mail::MailError::Proton(cera_core::problem::Problem::Offline)) => {
-                window.toast("Offline: a scheduled message can be changed only online")
-            }
-            Err(error) => window.toast(&format!("Could not edit: {}", crate::sending::words(&error))),
+            Err(error) => window.toast(&cera_core::reading::edit_scheduled_refused(&error)),
         });
     });
     dialog.present(Some(&parent));
 }
 
-/// A line of notices' words, and its buttons with what each changes: remote content and pictures hidden together are
-/// one line with Load and Show (`cera_core::bodies::notice_lines`).
+/// A line of notices' words (the core's, `cera_core::reading::line_words`), and the buttons that show the body
+/// another way, with what each changes: remote content and pictures hidden together are one line with Load and Show.
+/// Edit… and what a notice does at Proton (Not Spam, Unsubscribe) are the line's own buttons (`fill`).
 fn line_words(line: &NoticeLine) -> (String, Vec<(&'static str, Change)>) {
-    match line {
-        NoticeLine::One(notice) => {
-            let (text, button) = words(notice);
-            (text, button.into_iter().collect())
-        }
-        NoticeLine::Hidden => (
-            "Remote content and pictures in this message are hidden".into(),
-            vec![("Load", LOAD_REMOTE), ("Show", SHOW_PICTURES)],
-        ),
-    }
+    use cera_core::reading::NoticeAct;
+    let (text, acts) = cera_core::reading::line_words(line, &|seconds| when_long(seconds));
+    let buttons = acts
+        .into_iter()
+        .filter_map(|act| match act {
+            NoticeAct::LoadRemote => Some((act.title(), LOAD_REMOTE)),
+            NoticeAct::ShowPictures => Some((act.title(), SHOW_PICTURES)),
+            _ => None,
+        })
+        .collect();
+    (text, buttons)
 }
 
 /// What Load does: the remote content shown.
@@ -1950,31 +1915,6 @@ const LOAD_REMOTE: Change = |showing| Showing { remote_content: Some(true), ..sh
 const SHOW_PICTURES: Change = |showing| Showing { embedded_images: Some(true), ..showing };
 
 type Change = fn(Showing) -> Showing;
-
-/// A notice's words, and its button with what it changes, if it has one.
-fn words(notice: &Notice) -> (String, Option<(&'static str, Change)>) {
-    let at = |seconds: &u64| when_long(*seconds);
-    match notice {
-        Notice::BlockedSender => ("You blocked this sender".into(), None),
-        Notice::Phishing { auto: true } => ("Proton marked this message as phishing".into(), None),
-        Notice::Phishing { auto: false } => ("You marked this message as phishing".into(), None),
-        Notice::Spam { auto: true } => ("Proton marked this message as spam".into(), None),
-        Notice::Spam { auto: false } => ("You marked this message as spam".into(), None),
-        Notice::Expires(seconds) => (format!("Expires on {}", at(seconds)), None),
-        Notice::AutoDeleted(seconds) => (format!("Deleted for good on {}", at(seconds)), None),
-        Notice::Unsubscribe { already: true } => ("Unsubscribed from this mailing list".into(), None),
-        Notice::Unsubscribe { already: false } => ("This message is from a mailing list".into(), None),
-        Notice::ScheduledSend(seconds) => (format!("Scheduled to send on {}", at(seconds)), None),
-        Notice::Snoozed(seconds) => (format!("Snoozed until {}", at(seconds)), None),
-        Notice::EmbeddedImagesHidden => ("Pictures in this message are hidden".into(), Some(("Show", SHOW_PICTURES))),
-        Notice::RemoteContentHidden => ("Remote content is blocked".into(), Some(("Load", LOAD_REMOTE))),
-        Notice::UnableToDecrypt => (
-            "This message could not be decrypted: Cera does not have the key it was sealed with. What shows is the text as Proton has it.".into(),
-            None,
-        ),
-        Notice::SenderNotAuthenticated => ("The sender's address could not be verified".into(), None),
-    }
-}
 
 /// A message's time in its head: the hour today, else the day and hour.
 fn when(seconds: u64) -> String {
@@ -2277,7 +2217,7 @@ mod tests {
     fn the_undecryptable_notice_comes_first_in_words() {
         let notices = [Notice::Spam { auto: true }, Notice::UnableToDecrypt, Notice::RemoteContentHidden];
         assert_eq!(cera_core::bodies::notice_lines(&notices)[0], NoticeLine::One(Notice::UnableToDecrypt));
-        assert!(words(&Notice::UnableToDecrypt).0.contains("could not be decrypted"));
+        assert!(line_words(&NoticeLine::One(Notice::UnableToDecrypt)).0.contains("could not be decrypted"));
     }
 
     /// Reply and its kin answer the message with focus (its head, or anything in its body), else the newest.
@@ -2727,8 +2667,8 @@ mod tests {
 
     #[test]
     fn load_and_show_change_only_their_part() {
-        let (_, button) = words(&Notice::RemoteContentHidden);
-        let (name, change) = button.expect("a button");
+        let (_, buttons) = line_words(&NoticeLine::One(Notice::RemoteContentHidden));
+        let (name, change) = buttons.into_iter().next().expect("a button");
         assert_eq!(name, "Load");
         let next = change(Showing { quote: true, ..Showing::default() });
         assert_eq!(next, Showing { quote: true, remote_content: Some(true), ..Showing::default() });

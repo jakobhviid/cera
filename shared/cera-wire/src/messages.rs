@@ -64,6 +64,175 @@ pub enum ToCore {
     /// The person changed the text of the composer `composer` (a keystroke): the core's save pace counts it, and asks
     /// for the document when a save is due ([`FromCore::ComposerWants`]). Never answered, and asks Proton nothing.
     ComposerTyped { composer: crate::composer::ComposerId },
+    /// What a conversation `view` asks of its messages (a body, a picture, a file, a link clicked): one
+    /// [`FromCore::Reading`] answers it, what it carries in the frame's tail. Only of a message the view shows.
+    Reading { ask: Ask, request: ReadingRequest },
+    /// The body of message `message` in the conversation `view` shows on screen (`shown`), or stopped showing (folded,
+    /// scrolled away, its window behind): the core marks it read once it has shown for Mark Messages as Read's delay,
+    /// if it still shows then, those due together in one request (`cera_core::reading::READS_TOGETHER`).
+    Showing { view: ViewId, message: u64, shown: bool },
+    /// The conversation in front of the person (its mailbox row key, [`crate::views::MessageLine::key`]), each time it
+    /// changes: none while the window is not the one in front. New mail in it does not notify.
+    Front { conversation: Option<String> },
+}
+
+/// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
+/// settings say), and its background (`standard`, `light`, `dark`), and the window's link colour in each style
+/// (`#rrggbb`), for a body drawn on the window.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyShowing {
+    pub quote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedded: Option<bool>,
+    pub background: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_light: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_dark: Option<String>,
+}
+
+/// What a conversation view asks of one of its messages, by the store's ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "asks", rename_all = "kebab-case")]
+pub enum ReadingRequest {
+    /// The body, cleaned, as `showing` says: [`ReadingAnswer::Body`], the HTML its tail. Four at a time per
+    /// conversation, the rest waiting their turn (`cera_core::reading::BODIES_AT_ONCE`).
+    Body { view: ViewId, message: u64, showing: BodyShowing },
+    /// A picture the body asks for at `url` (`cid:`, `proton-https:`), through Proton's proxy for one from the web:
+    /// [`ReadingAnswer::Picture`], its bytes the tail.
+    Picture { view: ViewId, message: u64, url: String },
+    /// A file of the message, decrypted: [`ReadingAnswer::File`], its bytes the tail.
+    File { view: ViewId, message: u64, file: u64 },
+    /// Show Headers (`original` false) or Show Original: [`ReadingAnswer::Text`], the text the tail.
+    Text { view: ViewId, message: u64, original: bool },
+    /// A link in the body clicked: what to do with it ([`ReadingAnswer::Link`]).
+    Link { view: ViewId, message: u64, href: String },
+    /// Edit… on a scheduled message, once the person said yes to its question: the scheduled send cancelled, the
+    /// message in Drafts.
+    EditScheduled { view: ViewId, message: u64 },
+    /// Unsubscribe on a newsletter's notice: the list's own link asked, the message marked at Proton;
+    /// [`ReadingAnswer::Done`] once Proton has it.
+    Unsubscribe { view: ViewId, message: u64 },
+}
+
+impl ReadingRequest {
+    /// The view it asks in.
+    pub fn view(&self) -> ViewId {
+        self.of().0
+    }
+
+    /// The message it asks of.
+    pub fn message(&self) -> u64 {
+        self.of().1
+    }
+
+    fn of(&self) -> (ViewId, u64) {
+        match self {
+            Self::Body { view, message, .. }
+            | Self::Picture { view, message, .. }
+            | Self::File { view, message, .. }
+            | Self::Text { view, message, .. }
+            | Self::Link { view, message, .. }
+            | Self::EditScheduled { view, message }
+            | Self::Unsubscribe { view, message } => (*view, *message),
+        }
+    }
+}
+
+/// The core's answer to a [`ReadingRequest`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "kebab-case")]
+pub enum ReadingAnswer {
+    Body { body: BodyShown },
+    Picture { mime: String },
+    /// A file's bytes, its name to keep it by, and the question to ask before it is opened, where it runs when opened.
+    File {
+        name: String,
+        mime: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks: Option<Question>,
+    },
+    /// A message's own text, `title` its window's ("Headers", "Original").
+    Text { title: String },
+    Link { opening: LinkOpening },
+    /// Done, with what to say, if anything.
+    Done {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
+    /// Not done, in the core's words; `retry` where trying again may help.
+    Refused { words: String, retry: bool },
+}
+
+/// A body as its card shows it besides its HTML: the lines of notices over it, its quote's button, its files, and how
+/// it is drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyShown {
+    pub lines: Vec<NoticeShown>,
+    /// Show Quoted Text or Hide Quoted Text, where it quotes earlier messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<BodyOffer>,
+    /// On a white page as it was made.
+    pub light: bool,
+    /// On the window's own background, in its style: the page is transparent.
+    pub on_window: bool,
+    /// "2 Attachments", where it has files to show; Save All… over two or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_all: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileCard>,
+}
+
+/// One line of notices over a body: its words and its buttons.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeShown {
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<BodyOffer>,
+}
+
+/// A body's button: the body asked for again as `showing` says (Load, Show, Show Quoted Text), one of the core's
+/// commands on the message (`not-spam`, `unsubscribe`), or Edit… (`edit-scheduled`), which asks `asks` first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyOffer {
+    pub title: String,
+    pub act: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub showing: Option<BodyShowing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Question>,
+}
+
+/// A file's card under a body.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileCard {
+    pub id: u64,
+    pub name: String,
+    pub mime: String,
+    pub size: String,
+    pub spoken: String,
+    pub tooltip: String,
+    /// "Open" or "Open…" where it asks first.
+    pub open: String,
+}
+
+/// What a link clicked does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "opening", rename_all = "kebab-case")]
+pub enum LinkOpening {
+    /// Opened at once in the browser.
+    Open { href: String },
+    /// Asked first: the reason, the address split around its host to bold it where it stands, and the question's
+    /// heading and buttons (`cancel` the default, `open` the destructive one).
+    Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
+    /// Not opened, with Copy Link.
+    Refused { href: String, words: String, copy: String },
 }
 
 /// How an app's windows stand: one on screen in the app in front (`in-use`), shown but behind another app or covered
@@ -125,6 +294,8 @@ pub enum FromCore {
     /// The messages on their way and the drafts just discarded, said whole to every Mail app each time they change
     /// and as it connects: the sidebar's foot shows them, with Undo.
     Flights { flights: Vec<crate::composer::Flight> },
+    /// The answer to [`ToCore::Reading`] `ask`.
+    Reading { ask: Ask, answer: ReadingAnswer },
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
@@ -450,6 +621,9 @@ pub enum Route {
     AddToContacts { name: String, address: String },
     /// The draft `id` of `account` in a composer window: Undo of a send or a discard, Open Draft.
     OpenDraft { account: String, id: u64 },
+    /// A contact's card in Contacts' window, by its list row's key (`cera_wire::views::ContactRow::key`), in its
+    /// editor where `edit` (a person's Show Contact and Edit Contact in Go To).
+    ShowContact { card: String, edit: bool },
     /// The account that must sign in again, `account` its user ID: the app brings its page forward.
     SignIn { account: String },
     /// Settings, in the app last in front.
@@ -488,6 +662,58 @@ mod tests {
         assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), ask);
         let press = ToCore::Change { ask: 3, change: Change { setting: "sign-out".into(), account: None, value: Value::Press } };
         assert_eq!(serde_json::from_str::<ToCore>(&serde_json::to_string(&press).expect("JSON")).expect("read"), press);
+    }
+
+    #[test]
+    fn a_conversations_asks_and_answers_read_back() {
+        let showing = BodyShowing { background: "standard".into(), link_light: Some("#0a84ff".into()), ..BodyShowing::default() };
+        let asked = ToCore::Reading { ask: 4, request: ReadingRequest::Body { view: 2, message: 9, showing: showing.clone() } };
+        let json = serde_json::to_value(&asked).expect("JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "reading", "ask": 4, "request": { "asks": "body", "view": 2, "message": 9,
+                "showing": { "quote": false, "background": "standard", "link_light": "#0a84ff" } } })
+        );
+        assert_eq!(serde_json::from_value::<ToCore>(json).expect("read"), asked);
+        let ToCore::Reading { request, .. } = &asked else { unreachable!() };
+        assert_eq!((request.view(), request.message()), (2, 9));
+        for said in [
+            ToCore::Showing { view: 2, message: 9, shown: true },
+            ToCore::Front { conversation: Some("u1/3/c7".into()) },
+            ToCore::Front { conversation: None },
+            ToCore::Reading { ask: 5, request: ReadingRequest::Link { view: 2, message: 9, href: "https://example.org/".into() } },
+        ] {
+            assert_eq!(serde_json::from_value::<ToCore>(serde_json::to_value(&said).expect("JSON")).expect("read"), said);
+        }
+        for answer in [
+            ReadingAnswer::Body {
+                body: BodyShown {
+                    lines: vec![NoticeShown {
+                        words: "Remote content is hidden".into(),
+                        offers: vec![BodyOffer { title: "Load".into(), act: "load-remote".into(), showing: Some(showing), ..BodyOffer::default() }],
+                    }],
+                    files: vec![FileCard { id: 1, name: "a.pdf".into(), mime: "application/pdf".into(), size: "2 KB".into(), ..FileCard::default() }],
+                    ..BodyShown::default()
+                },
+            },
+            ReadingAnswer::Link {
+                opening: LinkOpening::Ask {
+                    href: "https://example.org/".into(),
+                    title: "Open This Link?".into(),
+                    words: "Why".into(),
+                    before: "https://".into(),
+                    host: "example.org".into(),
+                    after: "/".into(),
+                    cancel: "Cancel".into(),
+                    copy: "Copy Link".into(),
+                    open: "Open Anyway".into(),
+                },
+            },
+            ReadingAnswer::Refused { words: "No.".into(), retry: true },
+        ] {
+            let message = FromCore::Reading { ask: 4, answer };
+            assert_eq!(serde_json::from_value::<FromCore>(serde_json::to_value(&message).expect("JSON")).expect("read"), message);
+        }
     }
 
     #[test]

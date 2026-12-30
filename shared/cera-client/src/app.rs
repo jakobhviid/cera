@@ -25,9 +25,9 @@ use cera_wire::composer::{
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
-use cera_wire::views::{AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -413,6 +413,151 @@ pub struct NoteLine {
 }
 
 #[uniffi::remote(Record)]
+pub struct ReadingRow {
+    pub key: String,
+    pub kind: String,
+    pub title: Option<String>,
+    pub words: Option<String>,
+    pub offers: Vec<Offer>,
+    pub spoken: Option<String>,
+    pub unfolds: Vec<String>,
+    pub message: Option<MessageCard>,
+}
+
+#[uniffi::remote(Record)]
+pub struct MessageCard {
+    pub key: String,
+    pub account: String,
+    pub id: u64,
+    pub sender: String,
+    pub first: String,
+    pub address: Option<String>,
+    pub recipients: String,
+    pub people: Vec<Person>,
+    pub subject: String,
+    pub time: String,
+    pub spoken: String,
+    pub unread: bool,
+    pub starred: bool,
+    pub draft: bool,
+    pub opens: bool,
+    pub folded_unread: bool,
+    pub account_label: Option<String>,
+    pub tint: Option<String>,
+    pub answers: Vec<MenuItem>,
+    pub reply_all_off: Option<String>,
+    pub menu: Vec<MenuItem>,
+    pub kept_in: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Person {
+    pub name: String,
+    pub address: String,
+    pub role: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct BodyShowing {
+    pub quote: bool,
+    pub remote: Option<bool>,
+    pub embedded: Option<bool>,
+    pub background: String,
+    pub link_light: Option<String>,
+    pub link_dark: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct BodyShown {
+    pub lines: Vec<NoticeShown>,
+    pub quote: Option<BodyOffer>,
+    pub light: bool,
+    pub on_window: bool,
+    pub files_title: Option<String>,
+    pub save_all: Option<String>,
+    pub files: Vec<FileCard>,
+}
+
+#[uniffi::remote(Record)]
+pub struct NoticeShown {
+    pub words: String,
+    pub offers: Vec<BodyOffer>,
+}
+
+#[uniffi::remote(Record)]
+pub struct BodyOffer {
+    pub title: String,
+    pub act: String,
+    pub showing: Option<BodyShowing>,
+    pub command: Option<String>,
+    pub asks: Option<Question>,
+}
+
+#[uniffi::remote(Record)]
+pub struct FileCard {
+    pub id: u64,
+    pub name: String,
+    pub mime: String,
+    pub size: String,
+    pub spoken: String,
+    pub tooltip: String,
+    pub open: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum LinkOpening {
+    Open { href: String },
+    Ask { href: String, title: String, words: String, before: String, host: String, after: String, cancel: String, copy: String, open: String },
+    Refused { href: String, words: String, copy: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReadingAnswer {
+    Body { body: BodyShown },
+    Picture { mime: String },
+    File { name: String, mime: String, asks: Option<Question> },
+    Text { title: String },
+    Link { opening: LinkOpening },
+    Done { said: Option<String> },
+    Refused { words: String, retry: bool },
+}
+
+/// What a conversation view asks of one of its messages (`cera_wire::messages::ReadingRequest`, its view the
+/// [`OpenView`]'s).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReadingAsk {
+    Body { message: u64, showing: BodyShowing },
+    Picture { message: u64, url: String },
+    File { message: u64, file: u64 },
+    Text { message: u64, original: bool },
+    Link { message: u64, href: String },
+    EditScheduled { message: u64 },
+    Unsubscribe { message: u64 },
+}
+
+impl ReadingAsk {
+    fn on(self, view: u64) -> ReadingRequest {
+        match self {
+            Self::Body { message, showing } => ReadingRequest::Body { view, message, showing },
+            Self::Picture { message, url } => ReadingRequest::Picture { view, message, url },
+            Self::File { message, file } => ReadingRequest::File { view, message, file },
+            Self::Text { message, original } => ReadingRequest::Text { view, message, original },
+            Self::Link { message, href } => ReadingRequest::Link { view, message, href },
+            Self::EditScheduled { message } => ReadingRequest::EditScheduled { view, message },
+            Self::Unsubscribe { message } => ReadingRequest::Unsubscribe { view, message },
+        }
+    }
+}
+
+/// The core's answer to a [`ReadingAsk`], with what it carries: a body's HTML, a picture's or a file's bytes, a
+/// message's text.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReadingReply {
+    pub answer: ReadingAnswer,
+    pub tail: Vec<u8>,
+}
+
+#[uniffi::remote(Record)]
 pub struct Selection {
     pub on: Vec<String>,
     pub off: Vec<String>,
@@ -495,6 +640,7 @@ pub enum Route {
     NewContact,
     AddToContacts { name: String, address: String },
     OpenDraft { account: String, id: u64 },
+    ShowContact { card: String, edit: bool },
     SignIn { account: String },
     Settings,
 }
@@ -807,6 +953,7 @@ pub enum ViewRows {
     Contacts { rows: Vec<ContactRow> },
     Card { rows: Vec<CardRow> },
     Mailbox { rows: Vec<MailRow> },
+    Conversation { rows: Vec<ReadingRow> },
 }
 
 impl From<Rows> for ViewRows {
@@ -822,6 +969,7 @@ impl From<Rows> for ViewRows {
             Rows::Contacts(rows) => Self::Contacts { rows },
             Rows::Card(rows) => Self::Card { rows },
             Rows::Mailbox(rows) => Self::Mailbox { rows },
+            Rows::Conversation(rows) => Self::Conversation { rows },
         }
     }
 }
@@ -950,6 +1098,8 @@ struct State {
     /// The flights as the core last said them, and who shows them.
     flights: Vec<Flight>,
     flights_listener: Option<Arc<dyn FlightsListener>>,
+    /// The conversation in Mail's front window, as it last said: said again on each connection.
+    front: Option<String>,
 }
 
 struct Inner {
@@ -1045,6 +1195,13 @@ impl AppClient {
     /// selection and scrolling are said through the [`OpenView`].
     pub fn open_mailbox(&self, place: String, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
         self.open_view(View::Mailbox { place }, listener)
+    }
+
+    /// Opens the conversation (or the message alone) of the mailbox row `key` (`MessageLine::key`), its messages
+    /// those of the place it is read in or, `whole`, every one; what it asks of its messages and which of them show
+    /// are said through the [`OpenView`].
+    pub fn open_conversation(&self, key: String, whole: bool, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
+        self.open_view(View::Conversation { key, whole }, listener)
     }
 }
 
@@ -1181,6 +1338,23 @@ impl AppClient {
         let Some(client) = client else { return };
         self.runtime.spawn(async move {
             let _ = client.windows(windows).await;
+        });
+    }
+
+    /// The conversation in Mail's front window (its mailbox row key), or none while no conversation is in front: new
+    /// mail in it does not notify. Kept, and said to the core now and on each connection.
+    pub fn front(&self, conversation: Option<String>) {
+        let client = {
+            let mut state = locked(&self.inner.state);
+            if state.front == conversation {
+                return;
+            }
+            state.front.clone_from(&conversation);
+            state.client.clone()
+        };
+        let Some(client) = client else { return };
+        self.runtime.spawn(async move {
+            let _ = client.front(conversation).await;
         });
     }
 
@@ -1452,6 +1626,28 @@ impl OpenView {
         });
     }
 
+    /// A conversation's: what it asks of message `message`, answered by the core; where the connection ended or the
+    /// view is not open on it, a refusal Try Again may mend.
+    pub async fn reading(&self, ask: ReadingAsk) -> ReadingReply {
+        let lost = || ReadingReply { answer: ReadingAnswer::Refused { words: words::LOST.to_owned(), retry: true }, tail: Vec::new() };
+        let Some(inner) = self.inner.upgrade() else { return lost() };
+        let Some((view, client)) = locked(&inner.state).views.get(&self.id).and_then(|watched| watched.wire.clone()) else { return lost() };
+        match inner.runtime.spawn(async move { client.reading(ask.on(view)).await }).await {
+            Ok(Ok((answer, tail))) => ReadingReply { answer, tail },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// A conversation's: message `message`'s body shows on screen, or stopped showing; the core marks it read as
+    /// Mark Messages as Read says.
+    pub fn showing(&self, message: u64, shown: bool) {
+        let Some(inner) = self.inner.upgrade() else { return };
+        let Some((view, client)) = locked(&inner.state).views.get(&self.id).and_then(|watched| watched.wire.clone()) else { return };
+        inner.runtime.spawn(async move {
+            let _ = client.showing(view, message, shown).await;
+        });
+    }
+
     /// A mailbox's: the rows selected now, by their keys; the core answers through the listener's `selected`.
     pub fn select(&self, rows: Vec<String>) {
         let Some(inner) = self.inner.upgrade() else { return };
@@ -1589,6 +1785,13 @@ impl Inner {
             let client = Arc::clone(&client);
             this.runtime.spawn(async move {
                 let _ = client.windows(windows).await;
+            });
+        }
+        let front = locked(&this.state).front.clone();
+        if front.is_some() {
+            let client = Arc::clone(&client);
+            this.runtime.spawn(async move {
+                let _ = client.front(front).await;
             });
         }
         this.host.note(format!("connected to the core, which welcomed {}", this.name));

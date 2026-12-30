@@ -85,6 +85,7 @@ final class ContactsModel {
         switch route {
         case .newContact: newContact()
         case .addToContacts(let name, let address): addToContacts(name: name, address: address)
+        case .showContact(let card, let edit): show(card: card, edit: edit)
         case .showPlace(let key): place = key
         default: return
         }
@@ -200,6 +201,16 @@ final class ContactsModel {
         ask(.form(key: nil, account: place == "all" ? selected?.account : sidebar.first { $0.key == place }?.account)) { [self] answer in
             openForm(answer)
         }
+    }
+
+    /// A person's Show Contact or Edit Contact in Go To: their card selected in All Contacts, and its form where
+    /// `edit` (the form is the core's for the key, so it needs no row listed yet).
+    func show(card: String, edit: Bool) {
+        place = "all"
+        find = ""
+        selection = [card]
+        guard edit, editor == nil else { return }
+        ask(.form(key: card, account: nil)) { [self] answer in openForm(answer) }
     }
 
     func editContact() {

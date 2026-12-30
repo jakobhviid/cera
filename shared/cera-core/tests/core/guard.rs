@@ -1146,6 +1146,216 @@ async fn a_conversation_opened_keeps_to_its_budget() {
     within("a conversation opened", &CONVERSATION_OPENED, opened_at - before, again);
 }
 
+/// The fake's answers for one conversation and its messages: the list, the thread, each message.
+async fn mount_conversation(fake: &FakeProton, conversation: &Conversation, messages: &[ApiMessage]) {
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/conversations"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationsResponse {
+            conversations: vec![conversation.clone()],
+            tasks_running: RunningTasks::none(),
+            stale: false,
+            total: 1,
+        }))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name.starts_with("ConversationID")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetMessagesResponse {
+            total: 0,
+            messages: Vec::new(),
+            tasks_running: RunningTasks::none(),
+            stale: false,
+        }))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/mail/v4/conversations/{}", conversation.id)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(GetConversationResponse {
+            conversation: conversation.clone(),
+            messages: messages.iter().map(|message| message.metadata.clone()).collect(),
+        }))
+        .mount(fake.server())
+        .await;
+    for message in messages {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/mail/v4/messages/{}", message.metadata.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(GetMessageResponse { message: message.clone() }))
+            .mount(fake.server())
+            .await;
+    }
+    // Messages marked read as they show: Proton takes every one.
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/messages/read"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).expect("a body");
+            let responses: Vec<Value> =
+                body["IDs"].as_array().expect("IDs").iter().map(|id| json!({ "ID": id, "Response": { "Code": 1000 } })).collect();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1001, "Responses": responses }))
+        })
+        .mount(fake.server())
+        .await;
+}
+
+/// A conversation of `count` messages in the inbox, each `unread` or not, listed once and Cera quit: the store holds
+/// the conversation's row but not its messages, as the core process finds it at its start. With the core and the
+/// account still open where `keep` (GNOME's pane, on the same store), and the conversation's mailbox key.
+async fn conversation_kept(count: u64, unread: bool, keep: bool) -> (FakeProton, String, Option<(cera_core::core::Core, cera_core::core::OpenAccount)>) {
+    let mut conversation = api_conversation("c-1", count, 1_700_000_300);
+    if unread {
+        conversation.num_unread = count;
+    }
+    let messages: Vec<ApiMessage> = (0..count)
+        .map(|n| {
+            message_in(
+                &crate::bodies::message_with(&format!("<p>Message {n}.</p>")),
+                &format!("m-{n:02}"),
+                &conversation,
+                1_700_000_300 - n * 60,
+                unread,
+            )
+        })
+        .collect();
+    let params = Params {
+        conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 1, unread: if unread { 1 } else { 0 } }],
+        ..message_body_test_params()
+    };
+    let fake = FakeProton::with(params).await;
+    mount_conversation(&fake, &conversation, &messages).await;
+    let (core, account) = fake.sign_in().await;
+    let threads = account.threads(10, WAIT).await.expect("the threads");
+    assert_eq!(threads.len(), 1);
+    let places = account.places().await.expect("the places");
+    let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox).expect("an inbox").id;
+    let key = format!("{TEST_USER_ID}/{inbox}/c{}", threads[0].id);
+    fake.settled_count().await;
+    if keep {
+        return (fake, key, Some((core, account)));
+    }
+    drop(account);
+    drop(core);
+    (fake, key, None)
+}
+
+/// Every body of the conversation `view` asked for, each answered with its HTML.
+async fn bodies_read(app: &cera_client::Client, view: u64, messages: &[u64]) {
+    use cera_wire::messages::{BodyShowing, ReadingAnswer, ReadingRequest};
+    let asking = messages.iter().map(|message| app.reading(ReadingRequest::Body { view, message: *message, showing: BodyShowing::default() }));
+    for read in futures::future::join_all(asking).await {
+        let (answer, html) = read.expect("answered");
+        assert!(matches!(answer, ReadingAnswer::Body { .. }), "{answer:?}");
+        assert!(String::from_utf8_lossy(&html).contains("Message "), "the body's HTML is the tail");
+    }
+}
+
+/// A conversation read in the Mac's Mail over the wire asks Proton what GNOME's pane asks of the same store (the
+/// thread, then each body), opened in three apps at once no more than in one, and opened again nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_over_the_wire_asks_what_gnomes_pane_does_in_one_app_or_three() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    // GNOME's pane on the same store: the thread and its three bodies.
+    let (gnome, key, kept) = conversation_kept(3, false, true).await;
+    let (core, account) = kept.expect("kept open");
+    let id: u64 = key.rsplit_once("/c").expect("a conversation's key").1.parse().expect("its ID");
+    let before = settled_count(&gnome).await;
+    for message in account.thread(id).await.expect("the conversation") {
+        account.open(message.id, Showing::default()).await.expect("opened");
+    }
+    let alone = settled_count(&gnome).await - before;
+    drop((account, core));
+
+    // The Mac's: three apps with the same conversation open at once, each reading every body.
+    let (fake, key, _) = conversation_kept(3, false, false).await;
+    let process = remote::process(&fake).await;
+    let before = settled_count(&fake).await;
+    let mut apps = Vec::new();
+    for kind in [App::Mail, App::Calendar, App::Contacts] {
+        apps.push(remote::app(&process, kind).await.0);
+    }
+    let mut views = Vec::new();
+    for app in &apps {
+        views.push(app.open(View::Conversation { key: key.clone(), whole: false }).await.expect("open"));
+    }
+    for (app, view) in apps.iter().zip(&mut views) {
+        let rows = remote::until(view, |rows| remote::cards(rows).len() == 3).await;
+        let cera_wire::views::Rows::Conversation(all) = &rows else { unreachable!() };
+        assert_eq!(all[0].kind, "head", "the head first: {:?}", all[0]);
+        let cards = remote::cards(&rows);
+        assert!(cards.iter().all(|card| card.key.contains("/m")), "a message's key names it alone, for its own commands");
+        bodies_read(app, view.view(), &cards.iter().map(|card| card.id).collect::<Vec<_>>()).await;
+    }
+    let first = settled_count(&fake).await - before;
+    assert!(first <= alone, "the Mac's three apps ask {first}, GNOME's pane {alone}");
+
+    // Opened again in each: the store's and the SDK's, kept.
+    for (app, view) in apps.iter().zip(&mut views) {
+        *view = app.open(View::Conversation { key: key.clone(), whole: false }).await.expect("open");
+        let rows = remote::until(view, |rows| remote::cards(rows).len() == 3).await;
+        bodies_read(app, view.view(), &remote::cards(&rows).iter().map(|card| card.id).collect::<Vec<_>>()).await;
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("a conversation read over the wire", &CONVERSATION_OPENED, first, again);
+    drop(views);
+    process.quit();
+}
+
+/// A long conversation read over the wire opens as GNOME's pane does (the newest and four unread, the rest behind
+/// "25 more unread messages"); unfolded, the twenty-five are fetched four at a time, a body each; the bodies shown are
+/// marked read in one request, and shown again ask nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_conversation_over_the_wire_reads_on_and_marks_what_showed_in_one_request() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    let (fake, key, _) = conversation_kept(30, true, false).await;
+    let process = remote::process(&fake).await;
+    let (mail, _events) = remote::app(&process, App::Mail).await;
+    let before = settled_count(&fake).await;
+    let mut view = mail.open(View::Conversation { key: key.clone(), whole: false }).await.expect("open");
+    let rows = remote::until(&mut view, |rows| remote::cards(rows).len() == 30).await;
+    let cards = remote::cards(&rows);
+    let opens: Vec<u64> = cards.iter().filter(|card| card.opens).map(|card| card.id).collect();
+    let folded: Vec<u64> = cards.iter().filter(|card| card.folded_unread).map(|card| card.id).collect();
+    assert_eq!((opens.len(), folded.len()), (5, 25));
+    let cera_wire::views::Rows::Conversation(all) = &rows else { unreachable!() };
+    let more = all.iter().find(|row| row.kind == "more").expect("the folded unread's row");
+    assert_eq!((more.title.as_deref(), more.unfolds.len()), (Some("25 more unread messages"), 25));
+    bodies_read(&mail, view.view(), &opens).await;
+    let opened = settled_count(&fake).await - before;
+    within("a long conversation read over the wire", &LONG_CONVERSATION_OPENED, opened, 0);
+
+    // Unfolded: all twenty-five asked at once, the core fetching four at a time.
+    bodies_read(&mail, view.view(), &folded).await;
+    let unfolded = settled_count(&fake).await - before - opened;
+    within("a long conversation unfolded over the wire", &LONG_CONVERSATION_UNFOLDED, unfolded, 0);
+
+    // The five shown: read once they have shown for Mark Messages as Read's delay (three seconds), in one request.
+    let before = settled_count(&fake).await;
+    for message in &opens {
+        mail.showing(view.view(), *message, true).await.expect("said");
+    }
+    // One that stopped showing before its time stays unread.
+    mail.showing(view.view(), folded[0], true).await.expect("said");
+    mail.showing(view.view(), folded[0], false).await.expect("said");
+    remote::until(&mut view, |rows| remote::cards(rows).iter().filter(|card| card.unread).count() == 25).await;
+    fake.waits_for("the read", |request| request.url.path().ends_with("/mail/v4/messages/read")).await;
+    let read = settled_count(&fake).await - before;
+    let sent = fake.requests("PUT", "/mail/v4/messages/read").await;
+    let body: Value = serde_json::from_slice(&sent[0].body).expect("a body");
+    assert_eq!((sent.len(), body["IDs"].as_array().map(Vec::len)), (1, Some(5)), "the five together, the one passed over not");
+    // Shown again, in another view of the same conversation: read already, nothing asked.
+    let mut again = mail.open(View::Conversation { key, whole: false }).await.expect("open");
+    remote::until(&mut again, |rows| remote::cards(rows).len() == 30).await;
+    for message in &opens {
+        mail.showing(again.view(), *message, true).await.expect("said");
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let shown_again = settled_count(&fake).await - before - read;
+    within("messages read as they showed over the wire", &READ_AS_OPENED, read, shown_again);
+    drop((view, again));
+    process.quit();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_conversation_opened_fetches_five_bodies_and_the_rest_when_unfolded() {
     let mut conversation = api_conversation("c-1", 30, 1_700_000_300);
@@ -4962,7 +5172,7 @@ async fn the_core_process_notifies_asking_nothing_of_its_own() {
     let posted = std::sync::Arc::new(Posted::default());
     let (_accounts, served) = tokio::sync::watch::channel(std::sync::Arc::new(vec![served]));
     let clock: cera_core::remote::Clock = std::sync::Arc::new(|time: &Zoned| time.strftime("%H:%M").to_string());
-    let (notes, task) = cera_core::remote::notices::start(posted.clone(), served, fake.paths().data, clock);
+    let (notes, task) = cera_core::remote::notices::start(posted.clone(), served, fake.paths().data, clock, tokio::sync::watch::channel(None).1);
     let notice = tokio::time::timeout(WAIT, async {
         loop {
             if let Some(notice) = posted.posted.lock().expect("posted").first().cloned() {

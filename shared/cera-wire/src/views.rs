@@ -42,6 +42,11 @@ pub enum View {
     /// One contact's card ([`CardRow`]), by the key of its row in the list: from the store, and fetched from Proton
     /// once if the store lacks it, when the person's selection has rested (the core's `contacts::Reads::SETTLE`).
     Card { key: String },
+    /// A conversation or a message read ([`ReadingRow`]), by the key of its row in a mailbox
+    /// ([`MessageLine::key`]): its messages as the store has them, followed as it changes, those of the place it is
+    /// read in unless `whole` (Show Messages). Opening it asks Proton for the thread where the store lacks it, as
+    /// GNOME's pane does; the bodies are asked for one by one ([`crate::messages::ReadingRequest::Body`]).
+    Conversation { key: String, whole: bool },
 }
 
 /// Which name the contacts list sorts by (the View menu's Sort by First Name and Sort by Surname).
@@ -172,6 +177,7 @@ pub enum Rows {
     Contacts(Vec<ContactRow>),
     Card(Vec<CardRow>),
     Mailbox(Vec<MailRow>),
+    Conversation(Vec<ReadingRow>),
 }
 
 /// A view's changes.
@@ -188,6 +194,7 @@ pub enum ViewChanges {
     Contacts(Changes<ContactRow>),
     Card(Changes<CardRow>),
     Mailbox(Changes<MailRow>),
+    Conversation(Changes<ReadingRow>),
 }
 
 impl Rows {
@@ -195,6 +202,7 @@ impl Rows {
     pub fn view(&self) -> View {
         match self {
             Self::Mailbox(_) => View::Mailbox { place: String::new() },
+            Self::Conversation(_) => View::Conversation { key: String::new(), whole: false },
             Self::Accounts(_) => View::Accounts,
             Self::Places(_) => View::Places,
             Self::Pages(_) => View::Pages,
@@ -221,6 +229,7 @@ impl Rows {
             (Self::Contacts(rows), ViewChanges::Contacts(changes)) => apply(rows, changes),
             (Self::Card(rows), ViewChanges::Card(changes)) => apply(rows, changes),
             (Self::Mailbox(rows), ViewChanges::Mailbox(changes)) => apply(rows, changes),
+            (Self::Conversation(rows), ViewChanges::Conversation(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
@@ -627,6 +636,102 @@ pub struct NoteLine {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+}
+
+/// One row of a conversation read, in the order drawn (`cera_core::remote::conversation`; DESIGN.md, "The
+/// conversation"): its head (the subject, the window's title), a note (`loading` a moment after it opened, `failed`
+/// with why and Try Again, `gone` deleted elsewhere with the way out, `left-out` with Show or Hide Messages), the row
+/// that opens the folded unread messages (`more`), and each message (`message`). Every word is the core's
+/// (`cera_core::reading`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingRow {
+    /// `head`, `note`, `left-out`, `more`, or the message's own key.
+    pub key: String,
+    /// `head`, `loading`, `failed`, `gone`, `left-out`, `more`, `message`.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    /// Its buttons: Try Again (`act` `try-again`), the way out (`back`, `close`), Show or Hide Messages (`whole`,
+    /// `in-place`), the folded unread opened (`unfold`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<crate::messages::Offer>,
+    /// What a screen reader says beside the words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<String>,
+    /// The messages the `more` row opens, by their keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfolds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<MessageCard>,
+}
+
+impl Keyed for ReadingRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// A message of a conversation read, as its card shows it: its head, and what it opens with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageCard {
+    /// `<account>/<place>/m<id>`, as a mailbox's row key: the rows a command on this message alone names.
+    pub key: String,
+    pub account: String,
+    pub id: u64,
+    /// The sender by a card's name where their address is on one, else by the name the message gives, else the address.
+    pub sender: String,
+    /// The first person, for the picture's initials.
+    pub first: String,
+    /// The address beside a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// "to Anna Berg, Bob and 4 more"; empty for none.
+    pub recipients: String,
+    /// Every person it names, the sender first, each by name and address, for the person inspector.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Person>,
+    pub subject: String,
+    /// When, as the head words it: "14:05", "3 Dec, 14:05".
+    pub time: String,
+    /// What a screen reader hears on the head.
+    pub spoken: String,
+    pub unread: bool,
+    pub starred: bool,
+    pub draft: bool,
+    /// It opens with the conversation (the newest and the newest unread): its body is asked for at once.
+    pub opens: bool,
+    /// It is one of the folded unread that the `more` row opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded_unread: bool,
+    /// The account's label where several show, and its tint as `#rrggbb` (a bar at the head's leading edge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
+    /// Its own Reply, Reply All and Forward (none on a draft), dimmed until their window comes; Reply All with why
+    /// not where no one else is on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<MenuItem>,
+    /// Reply All's tooltip where it is dimmed for having no one else to reply to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_all_off: Option<String>,
+    /// Its "…" menu: its own actions on it alone, then its tools, in the one order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<MenuItem>,
+    /// Why it is not dragged out (it expires: a copy would outlive it); none where it may be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_in: Option<String>,
+}
+
+/// A person a message names: by the name shown, and their address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub name: String,
+    pub address: String,
+    /// `from` for the sender, `to` for each recipient.
+    pub role: String,
 }
 
 #[cfg(test)]

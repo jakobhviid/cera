@@ -454,6 +454,27 @@ pub(super) async fn subscribe_mailbox(inner: Arc<super::Inner>, view: ViewId, ma
     drop(mailbox);
 }
 
+/// Feeds the conversation `conversation` to one subscription, worded with the person's clock and settings.
+pub(super) async fn subscribe_conversation(
+    inner: Arc<super::Inner>,
+    view: ViewId,
+    conversation: Arc<super::conversation::Conversation>,
+    out: mpsc::Sender<Frame>,
+) {
+    let clock = Arc::clone(&inner.serving.clock);
+    let current = conversation.current.clone();
+    feed(
+        view,
+        current,
+        move |state| super::conversation::rows(state, &clock, &super::settings::preferences(&inner)),
+        Rows::Conversation,
+        ViewChanges::Conversation,
+        out,
+    )
+    .await;
+    drop(conversation);
+}
+
 /// Feeds the view `what` to one subscription of `app`.
 pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera_wire::views::View, app: App, out: mpsc::Sender<Frame>) {
     match what {
@@ -495,6 +516,10 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
         cera_wire::views::View::Mailbox { place } => {
             let mailbox = inner.mailboxes.open(&inner, &place);
             subscribe_mailbox(inner, view, mailbox, out).await;
+        }
+        cera_wire::views::View::Conversation { key, whole } => {
+            let conversation = inner.conversations.open(&inner, &key, whole);
+            subscribe_conversation(inner, view, conversation, out).await;
         }
         cera_wire::views::View::Places => {
             let open = inner.views.places(&inner.accounts);

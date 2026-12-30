@@ -21,6 +21,7 @@ mod connection;
 mod contacts;
 mod contacts_files;
 mod contacts_write;
+mod conversation;
 mod goto;
 pub mod lock;
 mod looks;
@@ -191,6 +192,12 @@ pub(crate) struct Inner {
     contact_undos: Mutex<contacts_write::Undos>,
     /// The Mail lists open, each read once for every app that has it open.
     mailboxes: mailbox::Mailboxes,
+    /// The conversations read, each read once for every app that has it open.
+    conversations: conversation::Conversations,
+    /// The conversation in front of the person (its account's user ID and the thread), as the Mail app last said, and
+    /// the connection that said it: new mail in it does not notify.
+    front: watch::Sender<Option<(String, u64)>>,
+    front_by: Mutex<Option<u64>>,
     /// The imports of contacts read and waiting for a yes, or under way (`contacts_files`).
     imports: Mutex<contacts_files::Imports>,
     /// The messages on their way from the apps' composers and the drafts just discarded, with their Undo.
@@ -281,8 +288,34 @@ impl Inner {
 
     fn left(&self, connection: u64) {
         self.routes().open.retain(|(id, _, _)| *id != connection);
+        // The conversation it said was in front is not, once it has gone.
+        if self.front_by.lock().unwrap_or_else(PoisonError::into_inner).take_if(|by| *by == connection).is_some() {
+            self.front.send_replace(None);
+        }
         self.looks.left(connection);
         self.windows_of(connection, None, false);
+    }
+
+    /// The Mail app at `connection` said which conversation is in its front window (a mailbox row's key), or none: new
+    /// mail in it does not notify while it is there (`notify::Quiet::Focused`). A message read alone names no
+    /// conversation, so a new message in its conversation notifies.
+    fn in_front(&self, connection: u64, conversation: Option<&str>) {
+        let front = conversation
+            .and_then(mailbox::read_key)
+            .filter(|(_, _, conversation, _)| *conversation)
+            .map(|(user, _, _, id)| (user.to_owned(), id));
+        let mut by = self.front_by.lock().unwrap_or_else(PoisonError::into_inner);
+        match &front {
+            Some(_) => *by = Some(connection),
+            // Only the app that said it was in front says it is not.
+            None if *by != Some(connection) => return,
+            None => *by = None,
+        }
+        self.front.send_if_modified(|now| {
+            let changed = *now != front;
+            *now = front;
+            changed
+        });
     }
 
     /// The connection `connection`'s windows: `said` where it has said how they stand, `there` while it is connected.
@@ -337,6 +370,9 @@ impl Service {
             undos: Mutex::new(crate::triage::Undos::default()),
             contact_undos: Mutex::new(Vec::new()),
             mailboxes: mailbox::Mailboxes::default(),
+            conversations: conversation::Conversations::default(),
+            front: watch::channel(None).0,
+            front_by: Mutex::new(None),
             imports: Mutex::new(contacts_files::Imports::default()),
             flying: composer::Flying::default(),
         });
@@ -643,6 +679,7 @@ impl Process {
                 Arc::clone(conditions),
                 (opening.paths.data.clone(), opening.notices.clone().map(|notices| (notices, Arc::clone(&opening.clock)))),
                 *pacing,
+                self.service.inner.front.subscribe(),
             ));
         }
         self.menu_bar.feed(self.service.inner.accounts.subscribe());
@@ -731,6 +768,9 @@ impl Process {
             mailboxes: mailbox::Mailboxes::default(),
             imports: Mutex::new(contacts_files::Imports::default()),
             flying: composer::Flying::default(),
+            conversations: conversation::Conversations::default(),
+            front: watch::channel(None).0,
+            front_by: Mutex::new(None),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }

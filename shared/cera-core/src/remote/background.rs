@@ -161,6 +161,7 @@ impl Background {
         conditions: Arc<dyn Conditions>,
         (data, notices): (PathBuf, Option<Posting>),
         pacing: Pacing,
+        front: watch::Receiver<Option<(String, u64)>>,
     ) -> Self {
         let guard = Arc::clone(core.guard());
         let held_back: HeldBack = {
@@ -170,7 +171,7 @@ impl Background {
         let mut tasks = Vec::new();
         // Each account's notifications, at once (`Step::Notifications`).
         let notes = notices.map(|(notices, clock)| {
-            let (notes, task) = super::notices::start(notices, served.clone(), data.clone(), clock);
+            let (notes, task) = super::notices::start(notices, served.clone(), data.clone(), clock, front);
             tasks.push(task.abort_handle());
             notes
         });

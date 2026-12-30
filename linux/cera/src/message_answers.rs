@@ -63,7 +63,7 @@ impl Answers {
     /// Reply while there is no one.
     pub fn set_others(&self, others: bool) {
         self.reply_all.set_sensitive(others);
-        let tip = if others { crate::tooltips::mail("reply-all", "Reply All") } else { "No one else to reply to".to_owned() };
+        let tip = if others { crate::tooltips::mail("reply-all", "Reply All") } else { cera_core::reading::NO_ONE_ELSE.to_owned() };
         self.reply_all.set_tooltip_text(Some(&tip));
         if let Some((_, _, action)) = self.actions.iter().find(|(_, how, _)| *how == Reply::All) {
             action.set_enabled(others);

@@ -50,7 +50,7 @@ fn kind_named(name: &str) -> Option<Kind> {
     })
 }
 
-fn find(list: &[Place], id: u64) -> Option<&Place> {
+pub(super) fn find(list: &[Place], id: u64) -> Option<&Place> {
     list.iter().find_map(|place| if place.id == id { Some(place) } else { find(&place.children, id) })
 }
 

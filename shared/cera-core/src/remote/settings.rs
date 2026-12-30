@@ -62,7 +62,7 @@ fn data(inner: &Inner) -> Option<std::path::PathBuf> {
     inner.serving.data.clone()
 }
 
-fn preferences(inner: &Inner) -> Preferences {
+pub(super) fn preferences(inner: &Inner) -> Preferences {
     data(inner).map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default()
 }
 

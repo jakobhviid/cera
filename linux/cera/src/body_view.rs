@@ -816,8 +816,7 @@ fn launch(owner: &gtk::Widget, uri: &str) {
 
 /// What a link the desktop could not open says.
 fn not_opened_words(why: &str) -> String {
-    let why = why.trim().trim_end_matches('.');
-    if why.is_empty() { "The link could not be opened".to_owned() } else { format!("The link could not be opened: {why}") }
+    cera_core::reading::link_not_opened(why)
 }
 
 /// What a link whose address Cera cannot read says, in the Mail window it was clicked in: it is not opened, as where
@@ -829,7 +828,7 @@ fn refuse_link(owner: &gtk::Widget, uri: &str) {
 }
 
 /// The words for a link whose address cannot be read ([`refuse_link`]).
-const REFUSED: &str = "This link was not opened: its address cannot be read";
+const REFUSED: &str = cera_core::reading::LINK_REFUSED;
 
 /// The address as the question shows it, as markup: the address as Cera reads it with its host in bold where the host
 /// stands (`cera_core::links::address_parts`), never where the host's name first appears; an address with no host
@@ -850,8 +849,9 @@ fn address_markup(uri: &str) -> String {
 /// bold; Cancel is the default, opening it the destructive choice.
 fn ask_link(owner: &gtk::Widget, uri: &str, warning: &Warning) {
     let body = format!("{}\n\n{}", glib::markup_escape_text(&warning.words()), address_markup(uri));
-    let dialog = adw::AlertDialog::builder().heading("Open This Link?").body(body).body_use_markup(true).build();
-    dialog.add_responses(&[("cancel", "Cancel"), ("copy", "Copy Link"), ("open", "Open Anyway")]);
+    let (heading, cancel, copy, open) = cera_core::reading::LINK_QUESTION;
+    let dialog = adw::AlertDialog::builder().heading(heading).body(body).body_use_markup(true).build();
+    dialog.add_responses(&[("cancel", cancel), ("copy", copy), ("open", open)]);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);

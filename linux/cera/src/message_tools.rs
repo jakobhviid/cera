@@ -356,7 +356,7 @@ impl Tools {
         source.connect_prepare(move |_, _, _| {
             let expires = tools.entries.borrow().get(&id).and_then(|entry| entry.expires);
             if let Some(until) = expires {
-                tools.window.toast(&format!("This message expires on {}: use Save as File… to keep a copy", crate::attachments::when_long(until)));
+                tools.window.toast(&cera_core::reading::expiring_drag(&crate::attachments::when_long(until), false));
                 return None;
             }
             let account = Arc::clone(&tools.account);
@@ -668,8 +668,8 @@ pub fn add_actions(window: &MailWindow) {
 /// The window's tool actions, by name.
 pub use cera_core::mail_window::MESSAGE_TOOLS as ACTIONS;
 
-/// The most of a message's text the dialog shows.
-const MOST_SHOWN: usize = 1024 * 1024;
+/// The most of a message's text the dialog shows (the core's limit).
+use cera_core::reading::MOST_SHOWN;
 
 /// Show Headers (`original` false) or Show Original: the message's own text, read from the store, in a dialog with Copy.
 fn show_text(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, title: &str, original: bool) {
@@ -707,11 +707,10 @@ fn show_text(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, title: &s
         async move { if original { account.message_original(id).await } else { account.message_headers(id).await } },
         move |text| match text {
             Ok(text) => {
-                let cut = text.len() > MOST_SHOWN;
-                let end = if cut { (0..=MOST_SHOWN).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0) } else { text.len() };
-                view.buffer().set_text(&text[..end]);
+                let (shown, cut) = cera_core::reading::cut(&text, MOST_SHOWN);
+                view.buffer().set_text(shown);
                 if cut {
-                    view.buffer().insert_at_cursor("\n\n[Only the start is shown; Save as File… gives all of it.]");
+                    view.buffer().insert_at_cursor(cera_core::reading::CUT_NOTE);
                 }
                 copy.set_sensitive(true);
             }
@@ -731,8 +730,9 @@ fn save_as_file(window: &MailWindow, account: &Arc<OpenAccount>, id: u64, subjec
             choose(&window, &account, id, &name);
             return;
         }
-        let dialog = adw::AlertDialog::builder().heading("Save a Copy?").body("A saved copy will not expire.").build();
-        dialog.add_responses(&[("cancel", "Cancel"), ("save", "Save…")]);
+        let (heading, body, cancel, save) = cera_core::reading::SAVE_A_COPY;
+        let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
+        dialog.add_responses(&[("cancel", cancel), ("save", save)]);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
         let parent = window.window().clone();
