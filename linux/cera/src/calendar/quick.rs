@@ -25,6 +25,8 @@ use crate::tasks;
 thread_local! {
     /// The contacts of each account (by user ID), as last read from its store.
     static CONTACTS: RefCell<HashMap<String, Rc<Directory>>> = RefCell::new(HashMap::new());
+    /// The same contacts with their groups, as the composer completes them: the new event's card's Add People.
+    static SUGGESTIONS: RefCell<HashMap<String, Rc<Vec<cera_core::recipients::Suggestion>>>> = RefCell::new(HashMap::new());
     /// What to do as contacts arrive: the open card's sentence read again.
     static REFRESH: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
 }
@@ -92,7 +94,7 @@ pub fn read(window: &CalendarWindow, text: &str) -> Option<Made> {
 /// for one. Where the person cancels that question, `again` shows the line they typed again.
 pub fn make(window: &CalendarWindow, made: &Made, again: impl FnOnce() + 'static) {
     let meet = if made.reading.meet { edit::Meet::Add } else { edit::Meet::IfAsked };
-    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), again, meet);
+    edit::make_event(window, made.user_id.clone(), made.calendar.id.clone(), fields_of(&made.reading), again, meet, true);
 }
 
 /// What the line makes: its title, time, place, repeat, reminders and the people invited.
@@ -105,6 +107,7 @@ pub fn load_contacts(window: &CalendarWindow) {
     let Some((user_id, _)) = edit::new_event_calendar(window) else { return };
     let Some(open) = edit::account(window, &user_id) else { return };
     tasks::run(async move { (user_id, open.recipient_suggestions().await.unwrap_or_default()) }, move |(user_id, suggestions)| {
+        SUGGESTIONS.with(|kept| kept.borrow_mut().insert(user_id.clone(), Rc::new(suggestions.clone())));
         let contacts: Vec<Contact> = suggestions
             .into_iter()
             .filter_map(|suggestion| match suggestion.kind {
@@ -118,6 +121,11 @@ pub fn load_contacts(window: &CalendarWindow) {
             refresh();
         }
     });
+}
+
+/// The account's contacts and groups as last read from its store, for the new event's card's Add People.
+pub(super) fn suggestions_for(user_id: &str) -> Rc<Vec<cera_core::recipients::Suggestion>> {
+    SUGGESTIONS.with(|kept| kept.borrow().get(user_id).cloned()).unwrap_or_default()
 }
 
 /// The open card's sentence is read again as contacts arrive; `None` once it closes.

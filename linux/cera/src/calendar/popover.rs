@@ -293,11 +293,8 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
             }
         });
     }
-    popover.connect_closed(move |popover| {
-        finish();
-        let popover = popover.clone();
-        glib::idle_add_local_once(move || popover.unparent());
-    });
+    popover.connect_closed(move |_| finish());
+    crate::popovers::unparent_when_closed(&popover);
     popover.popup();
     card.focus_start();
     window.focus_without_ring_after_pointer();

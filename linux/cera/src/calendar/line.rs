@@ -198,6 +198,12 @@ impl Line {
         self.set_secondary(secondary);
     }
 
+    /// The dimmed line under the words.
+    #[cfg(test)]
+    pub fn secondary_text(&self) -> String {
+        self.0.secondary.label().to_string()
+    }
+
     pub fn set_secondary(&self, secondary: &str) {
         self.0.secondary.set_label(secondary);
         self.0.secondary.set_visible(!secondary.is_empty());
@@ -429,6 +435,21 @@ impl Lines {
     pub fn append(&self, line: &Line) {
         self.0.list.append(line.row());
         self.0.lines.borrow_mut().push(line.clone());
+    }
+
+    /// Puts `line` just before `before` (a person's row before Add People).
+    pub fn insert_before(&self, line: &Line, before: &Line) {
+        self.0.list.insert(line.row(), before.row().index());
+        let mut lines = self.0.lines.borrow_mut();
+        let at = lines.iter().position(|each| each.row() == before.row()).unwrap_or(lines.len());
+        lines.insert(at, line.clone());
+    }
+
+    /// Takes `line` out of the list, its editor closed first.
+    pub fn remove(&self, line: &Line) {
+        line.close(false);
+        self.0.list.remove(line.row());
+        self.0.lines.borrow_mut().retain(|each| each.row() != line.row());
     }
 
     /// Adds `widget` as a row of its own that is no line (an invitation's answers): not pressed, its own controls

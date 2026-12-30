@@ -479,10 +479,7 @@ fn heading_menu(label: &gtk::Label, user_id: &str) {
         popover.set_has_arrow(false);
         popover.set_halign(gtk::Align::Start);
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.connect_closed(|popover| {
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
-        });
+        crate::popovers::unparent_when_closed(&popover);
         popover.popup();
     });
     label.add_controller(secondary);
@@ -588,10 +585,7 @@ fn menu(row: &gtk::ListBoxRow, user_id: &str, calendar: &CalendarInfo, toggle: &
             if let Some((x, y)) = at {
                 popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
             }
-            popover.connect_closed(|popover| {
-                let popover = popover.clone();
-                glib::idle_add_local_once(move || popover.unparent());
-            });
+            crate::popovers::unparent_when_closed(&popover);
             popover.popup();
         })
     };

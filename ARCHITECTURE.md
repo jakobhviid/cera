@@ -807,15 +807,22 @@ opened, a week never fetched) pretends to work.
   after "at", "kl.", "from", "fra" or a day or date, a range whose end is not after its start the afternoon's or the
   next day's. The parser is the one place these rules live, so GNOME and the Mac cannot read a line differently.
   Typed times for Snooze's and Schedule Send's Custom… ("friday 9", "fredag 9") are the same reading with no title.
-  The same module says the card's words, so the Mac's say the same: each reading as a chip (`Reading::chips`), what
-  a new event overlaps among the person's own (`overlaps`, from what the window holds) and what Return will do
-  (`return_words`). GNOME's card (`linux/cera/src/calendar/placeholder.rs`) and Go To's "New Event “…”" row
-  (`quick.rs`) read a sentence the same way and make it through the one making (`edit::make_event`: the meeting first
-  where the sentence asks for one, then the core's `make` with its Undo, the question of mailing invitees asked first
-  as for any change; `cera_core::calendar::add_reading` puts a reading's repeat, reminders and invitees on the
-  event's fields); the contacts come from the SDK's store (`recipient_suggestions`) when the window shows and when
-  the card opens, never per keystroke. Flatpak impact: none (no new permission; nothing new
-  is kept).
+  The same module says the card's words, so the Mac's say the same: each reading as a chip (`Reading::chips`, which
+  the card's "from your words ×" takes back by), and what a new event overlaps among the person's own (`overlaps`,
+  from what the window holds). **The card as the event it makes is `cera_calendar::new_card`:** what the card adds to
+  the reading (`Added`: people picked from contacts, those made optional, the Meet line's choice), everyone invited in
+  their order (`Added::people`, the sentence's then the card's, each once), the Meet line (`meet`: the sentence's words
+  first, the line's choice next, Proton's Add Proton Meet Links Automatically last, by the web calendar's rule), the
+  lines in their order (`lines`), a person's row and menu (`Person::words`, `Person::menu`), and the default button's
+  words and tooltip (`add_words`, `add_said`). A window holds an `Added` beside the sentence and shows what these
+  say; it decides no word or rule of its own, so 10D and 10E take it as it is. GNOME's card
+  (`linux/cera/src/calendar/placeholder.rs`) and Go To's "New Event “…”" row (`quick.rs`) read a sentence the same
+  way and make it through the one making (`edit::make_event`: the meeting first where asked for, then the core's
+  `make` with its Undo; Go To's row and the form ask before mailing invitees, the card does not, its button having
+  named them; `cera_core::calendar::add_reading` puts a reading's repeat, reminders and invitees on the event's fields,
+  `set_people` the card's people with their roles); the contacts come from the SDK's store
+  (`recipient_suggestions`) when the window shows and when the card opens, never per keystroke, and Add People
+  completes from the same read. Flatpak impact: none (no new permission; nothing new is kept).
 
 **Save Contacts In** (DESIGN.md, "Contacts from the system" beside it) is `Preferences::save_contacts_in`, an account's
 id or none (The Account in Use), and the rules are `cera_core::save_in`: which accounts the choice offers (none with fewer
@@ -2586,6 +2593,14 @@ keyring, the XDG folders), and `linux/cera`, the app (the binary `cera`). Its UI
 Nubis's frame is; the core works on a tokio runtime and GTK awaits the results on its main loop (`tasks::run`). A
 build of one's own (debug) runs as `dev.hviid.Cera.Dev`, with folders (`cera-dev-build`) and keyring items of its
 own, so it never opens an installed Cera's stores or `cera-dev`'s.
+
+**A popover goes once closed, its widget held until then** (`popovers.rs`). A popover is a child of the widget it is
+set on and is taken off it in an idle after it closes. An event's tile or a list's row can be dropped by a drawing of
+the grid while its card or menu is open; finalised with the popover still its child, it left the popover's parent
+pointer dangling, and the idle's unparent crashed (a SEGV in `gtk_accessible_update_children`, closing an event's card
+in a hurry, 2026-12-30). `unparent_when_closed` holds the parent from the popover's opening until it is taken off,
+so a dropped tile lives on, out of sight, that long; the Calendar window's popovers use it, the cards, the event's
+menu, the sidebar's, the invitations' and booking pages'. Flatpak impact: none.
 
 **The app ID of each window (GNOME, KDE Plasma).** The process is one `GApplication`, `dev.hviid.Cera`, and GTK tells
 the desktop every window is that app, so GNOME Shell would draw one Cera however many windows there are. `dock.rs`

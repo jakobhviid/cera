@@ -49,6 +49,7 @@ mod pickers;
 mod person_card;
 mod person_popover;
 mod pictures;
+mod popovers;
 mod place_menus;
 mod preferences;
 mod refresh;

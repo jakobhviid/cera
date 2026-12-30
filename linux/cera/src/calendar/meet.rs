@@ -30,6 +30,8 @@ pub struct MeetGroup {
     busy: Cell<bool>,
     /// Proton's setting asks for a link: made when the event is saved (`edit::Meet::Add`).
     on_save: Cell<bool>,
+    /// The link was asked for (the new event's card), not promised by the setting: no one invited keeps it.
+    asked: Cell<bool>,
     add: adw::ButtonRow,
     adding: adw::ActionRow,
     link: adw::ActionRow,
@@ -83,6 +85,7 @@ impl MeetGroup {
             removed: RefCell::new(None),
             busy: Cell::new(false),
             on_save: Cell::new(false),
+            asked: Cell::new(false),
             add,
             adding,
             link,
@@ -136,6 +139,15 @@ impl MeetGroup {
             this.refresh();
         });
         this
+    }
+
+    /// The new event's card asked for a link: the form says one will be added, made when the event is saved, so a
+    /// form cancelled leaves no meeting at Proton.
+    pub fn promise(&self) {
+        self.on_save.set(true);
+        self.asked.set(true);
+        self.automatic.set_subtitle("When the event is saved, as the new event’s card asked");
+        self.refresh();
     }
 
     /// Saving makes a Proton Meet link for the event first, as Proton's setting asks.
@@ -200,7 +212,7 @@ impl MeetGroup {
     /// form comes back at once (nothing is made); a new one is promised and made when the event is saved. With
     /// nobody invited any more, none is.
     pub fn attendees_changed(self: &Rc<Self>, before: Vec<Invitee>, now: EventFields) {
-        if now.attendees.is_empty() && self.on_save.get() {
+        if now.attendees.is_empty() && self.on_save.get() && !self.asked.get() {
             self.on_save.set(false);
             self.refresh();
             return;

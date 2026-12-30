@@ -591,7 +591,7 @@ fn focus_made(window: &CalendarWindow, key: &str) {
 /// Whether saving gives the event a Proton Meet link Proton's setting asks for (DESIGN.md, "Making and changing
 /// events"). Such a link is made only once the event is saved and the person has said to send its invitations: a
 /// form cancelled leaves nothing at Proton, a meeting included.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Meet {
     No,
     /// Where it invites people and the setting asks (`OpenAccount::adds_meet_link`): an event made straight from the
@@ -603,17 +603,21 @@ pub enum Meet {
 }
 
 /// Makes the event `fields` say in `calendar_id` of `user_id`'s account, through the core with its Undo, a Proton
-/// Meet link made for it first as `meet` says. One that invites people asks first, as saving any change that mails
-/// them does (DESIGN.md, "Invitees told first"): `again` is called where the person cancels the question, so what was
-/// typed can be shown again.
-pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, again: impl FnOnce() + 'static, meet: Meet) {
+/// Meet link made for it first as `meet` says. Where `asks`, one that invites people asks first, as saving any change
+/// that mails them does (DESIGN.md, "Invitees told first"): `again` is called where the person cancels the question,
+/// so what was typed can be shown again. The new event's card asks nothing, its default button having named who is
+/// told ("Add and Invite John"); the toast names them after.
+pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String, fields: EventFields, again: impl FnOnce() + 'static, meet: Meet, asks: bool) {
     let Some(open) = account(window, &user_id) else {
         super::drag::release_ghost(window);
         return;
     };
-    let said = made_said(window, &fields);
-    // What making it mails: the invitation to each person invited.
+    // What making it mails: the invitation to each person invited, named in the toast.
     let nobody = EventFields { attendees: Vec::new(), ..fields.clone() };
+    let said = cera_core::calendar::said_told(
+        &made_said(window, &fields),
+        cera_core::calendar::told_words(&newly_invited(&nobody, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)), false).as_deref(),
+    );
     let told = Told {
         who: newly_invited(&nobody, &fields, |email| crate::card_names::get().name(Some(&user_id), "", email)),
         when: when_words(&fields.when.clone().into(), &window.zone_of()),
@@ -622,7 +626,8 @@ pub fn make_event(window: &CalendarWindow, user_id: String, calendar_id: String,
         Asking { doing: Doing::Change, repeats: false, first: true, new_rule: false, invitees: 0, mailing: Some(mailing(&nobody, &fields)) },
         &fields.title,
         &told,
-    );
+    )
+    .filter(|_| asks);
     let window = window.clone();
     ask(&window.clone(), asked, move |which| {
         if which.is_none() {

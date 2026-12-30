@@ -149,7 +149,8 @@ fn colours_choice(how: Colours) -> gtk::ToggleButton {
 }
 
 /// Three events as `how` draws them, on the window's ground in the style shown: Soft a tint of the colour (22%) with
-/// a 3 point edge and the theme's lines for words; Vivid the colour with white or black lines.
+/// a 3 point edge and the theme's lines for words; Vivid the colour with white or black lines; each the grid's tile
+/// (DESIGN.md, "The event on the grid"), its title a heavier line over its time, shorter and lighter.
 fn draw_events(cr: &cairo::Context, width: f64, height: f64, how: Colours, dark: bool) {
     let look = if dark { &DARK } else { &LIGHT };
     let unit = |rgb: [u8; 3]| (f64::from(rgb[0]) / 255.0, f64::from(rgb[1]) / 255.0, f64::from(rgb[2]) / 255.0);
@@ -195,11 +196,15 @@ fn draw_events(cr: &cairo::Context, width: f64, height: f64, how: Colours, dark:
             }
         };
         cr.restore().ok();
+        // As the grid draws a tile: the title semibold (a heavier line), the time smaller and lighter under it, dimmed
+        // to 80% in Soft and never in Vivid, where a faded word on the fill would drop under AA.
         let (r, g, b) = words;
         cr.set_source_rgb(r, g, b);
-        cr.rectangle(x + 8.0, y + 4.0, w * 0.5, 3.0);
+        rounded(cr, x + 8.0, y + 3.0, w * 0.5, 4.0, 1.5);
         let _ = cr.fill();
-        cr.rectangle(x + 8.0, y + 9.0, w * 0.3, 3.0);
+        let time = if how == Colours::Soft { 0.8 } else { 1.0 };
+        cr.set_source_rgba(r, g, b, time);
+        rounded(cr, x + 8.0, y + 10.0, w * 0.26, 2.0, 1.0);
         let _ = cr.fill();
     }
     cr.restore().ok();

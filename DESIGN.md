@@ -1719,8 +1719,9 @@ dragging mail in.
 - **Changes show at once** (the events plan, EV1a, approved by the maintainer 2026-12-30; built on GNOME
   2026-12-30): every change to an event (a move or a resize, a line of its card, an answer, Delete, Remove from
   Calendar) shows on the grid and in its card as it is made, before Proton has it, and its tile is outlined dashed in
-  its calendar's colour until Proton has it (Soft: the edge's colour; Vivid: the text's, the left edge the edge's; the
-  same in light and dark), its tooltip and screen reader saying "not yet at Proton" and its card "Not yet at Proton:
+  its calendar's colour until Proton has it, 2 points in both styles (Soft: the edge's colour; Vivid: the text's, the
+  left edge the edge's; the same in light and dark; 2 points since 1 in Soft was easy to miss, decided by the
+  orchestrator, 2026-12-30), its tooltip and screen reader saying "not yet at Proton" and its card "Not yet at Proton:
   shown as it will be once Proton has it". A meeting's change goes with the same mails as before, but the event shows
   first, then the invitees are mailed, then Proton is given the change, so a meeting moved never jumps back while its
   mails go; the order is the core's, the Mac's too. A drop that asks first (whom to tell, which occurrences) keeps
@@ -1829,7 +1830,7 @@ dragging mail in.
   **unverified** as free, see the shortcuts table). Each change goes through the core at once.
 - **New Event** opens the new event's card, whose title reads a sentence: "Lunch with Anna Friday 12:30 at Café
   Noir", parsed by the core into title, time, place, invitees, repeat, reminders and a Proton Meet link, the result
-  shown live before Return; Details… for the full form. English and Danish first (maintainer, 2026-12-26; one card to
+  shown live as the event's own lines (its people and Proton Meet link added there too, by typing or by picking), its default button naming what Return does; More… for the full form. English and Danish first (maintainer, 2026-12-26; one card to
   create, the review's Decision 3, 2026-12-30; below, "The new event's card").
 - **The event line** (the review's visual language, built on GNOME 2026-12-30): every surface that shows an event's
   details is made of one part, the line, so the card, and later the new event's card and the inspector, look and act
@@ -1936,7 +1937,8 @@ dragging mail in.
   asked, so a side pane that replaces the form takes it as it is. On the Mac the picker is Go To's list on the same
   rows (M3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
 - **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each).
-- **Invitees told first:** a change that mails them asks "Send Update to 3 Invitees?" with Send and Cancel; deleting
+- **Invitees told first:** a change that mails them asks "Send Update to 3 Invitees?" with Send and Cancel (the new
+  event's card excepted: its default button names who is told, "Add and Invite John", and Return asks nothing more); deleting
   says "Delete and Notify". There is no Don't Send: Cera's changes mail what changed (ARCHITECTURE.md, "Invitations").
 - **Join Meeting** from 10 minutes before until the end, in the popover, the notification and the tray, for Proton
   Meet and links the core recognises. Ctrl+J and Go To's "Join “Standup”" join the event selected where it has a
@@ -1951,11 +1953,11 @@ dragging mail in.
   its link (maintainer's report, 2026-12-29: it closed instead); a change that asks first ("Send Update?", an event with
   invitees or one that repeats) closes it for the question, and one cancelled or refused offers Add Proton Meet Link
   again. Where Proton's Add Proton Meet Links Automatically is on, a new event given its
-  first invitees (in the form, the new event's card's Details… included) gets its link **when it is saved**, not as the first invitee is typed: the form says "A Proton Meet
+  first invitees (in the form, the new event's card's More… included) gets its link **when it is saved**, not as the first invitee is typed: the form says "A Proton Meet
   link will be added" with Turn Off (the setting, for every event) and Don't Add (this event only), so the person sees
   it before invitations go out, and a form cancelled leaves nothing at Proton, a spare meeting included (maintainer,
-  2026-12-27). An event made from the new event's card with invitees gets its link as it is made, the card's foot
-  saying so before Return ("…then adds it with a Proton Meet link") and a toast after with Turn Off; "on Meet" in its
+  2026-12-27). An event made from the new event's card with invitees gets its link as it is made, the card's Proton Meet
+  line saying so before Return ("Added as the event is made, as your Proton setting asks", with × to leave it out) ("…then adds it with a Proton Meet link") and a toast after with Turn Off; "on Meet" in its
   sentence adds one whatever the setting. Removing a link takes it and its block in the notes out of the event, and Proton deletes the meeting
   itself; the meeting's name follows the event's title. A link only written in the notes is the person's text, not
   removed by Remove Meet Link.
@@ -1975,8 +1977,11 @@ dragging mail in.
   of the first account with one), with the new event's card beside it (below). It becomes a real event at Proton
   only by Return in the card, once something is changed or read; Escape or a click elsewhere removes it, with nothing
   sent and nothing to undo. The card's words are the window's size, not the smaller size of the event (or the ghost)
-  it points at. Not built: dragging or resizing the placeholder itself in the grid; a new
-  drag makes a new placeholder. An event that can be changed drags to move it, across days and times, snapped to quarters, its
+  it points at. **The placeholder drags and resizes** as an event does while its card is open (built 2026-12-30):
+  pressed, it moves by quarters across days and times; its top and bottom edges change its start and end; its foot
+  held at the hours' foot goes on past midnight; the card's When line takes the time dropped, which stands until the
+  sentence says another; a click on it puts the focus back in the card; a drag on empty time beside it makes a new
+  placeholder (the old card closing as a click elsewhere does). An event that can be changed drags to move it, across days and times, snapped to quarters, its
   ghost showing where it goes; onto the all-day row it becomes all day, an all-day one dropped in the hours an hour's
   event; in Month to another day at its time; its bottom edge changes its end and its top edge its start (the pointer
   shows both; the top only on an event tall enough for two edges), the other end and its zone kept; Ctrl as it drops
@@ -2055,7 +2060,10 @@ dragging mail in.
   waits half a second and then goes on into the next day, a quarter of an hour each quarter of a second, to twelve
   hours; moved up it follows the pointer again; the ghost goes on in the next days' columns as a tint of its colour
   (as far as the view shows them). Escape cancels it as any drag, and it makes the one request any resize makes, with
-  Undo. Dragging a placeholder waits for the new-event card (E3).
+  Undo. The new event's placeholder goes on past midnight the same way, dragged or read ("Friday 21 to 2"), its tails in
+  the next days' columns. A Week event continued past midnight is a drag target in the next day's column too (a move
+  by its block there; its foot is the event's end, its top the day's, so it moves rather than resizes there); in
+  Month, a bar in a later week likewise.
 - **The grid to a screen reader, built on GNOME (2026-12-28):** each grid is a named group: "Days" (Week's and Day's
   heads), "All-day events", "Events by the hour; the arrows choose a time, Return makes an event" and, in Month, "Days of the week". The empty time chosen is the
   hours' description ("Chosen: Wednesday 30 December, 16:00 to 17:00"), changed as the arrows move it, and the same
@@ -2079,54 +2087,87 @@ dragging mail in.
   event's whole days at 09:00 that day; ranges of days ("3-5 March", "March 3 to 5", "fra 3. til 5. marts"), all day
   or from the first's start to the last's end; "tonight" (19:00, or the evening's time typed), "in 2 hours" (from
   now, to the minute) and "in 3 days" (a day); and a Proton Meet link from its own words only ("on Meet", "via Proton
-  Meet", "with Proton Meet", "med Meet", "på Meet"), never a bare "meet" ("Meet Anna" is a title). In the title the
-  words read are underlined and the people invited bold; **each reading is a chip** under it, in the order typed
-  ("Invites Jane Doe ×", "At Café Noir ×", "Thu 31 Dec, 12:00 to 13:00 ×", "Every Week on Tuesday ×", "Reminder 10
-  minutes before ×", "Proton Meet link ×"), reached by Tab from the title; removing one keeps its words in the title
-  and drops what was read from them ("Call with Anna about the budget" then invites no one), and the sentence is read
-  again around them. What cannot be read stays in the title and is never guessed: a date that does not exist ("31
-  February"), a weekday that is not the date beside it, a name that is no contact, and a first name two contacts share
-  are each said under the chips, and invite no one. Names are looked up among the account's contacts in the store.
+  Meet", "with Proton Meet", "med Meet", "på Meet"), never a bare "meet" ("Meet Anna" is a title). In the field the
+  words read are underlined and the people invited bold. **Under the field, the title it will save** (the events
+  plan's EV2a, 2026-12-30; the calendar review's finding 11, both reviews' first step), in the heading's size, read
+  live ("Design review with John"), its tooltip "The title it will save, read from what you typed"; with nothing
+  typed, a dimmed line in its place says what may be typed. The field stays one line, as Fantastical's and
+  Calendar.app's Quick Event are (decided by the agent, 2026-12-30): the title line shows what the field's tail
+  hides. What cannot be read stays in the title and is never guessed: a date that does not exist ("31 February"), a
+  weekday that is not the date beside it, a name that is no contact, and a first name two contacts share are each
+  said under the title, and invite no one. Names are looked up among the account's contacts in the store.
   Where the sentence gives no day or time the event keeps the placeholder's (the drag's, the chosen time's, else an
   hour from the next whole hour); a day with no time is an all-day event; a time with no day is today while it is
   still ahead, else tomorrow; a bare weekday is the next one from today ("next friday" the Friday of next week); the
   rest of what is settled where a sentence could go either way is the parser's header and tests.
   **The placeholder** has the drag's ghost's look and words (its title, semibold, over its times and length, or
-  those alone where it is short), and **follows** the time read once its word is settled (a space, a comma, or a short pause: "at 1" may
+  those alone where it is short), **opaque** (in Soft its colour's tint laid on the window's ground; Vivid's fill is
+  opaque already) and above the events it covers, so its words never mix with theirs (the second review's D15), and
+  **follows** the time read once its word is settled (a space, a comma, or a short pause: "at 1" may
   become "at 13"), moving within the hours in 150 ms, the hours scrolled to a time out of sight, and a screen reader
-  hears its new time once. A day outside the
+  hears its new time once; it goes on past midnight in the next days' columns as a drag's ghost does, and it drags
+  and resizes in the grid while the card is open ("Built on GNOME (2026-12-27)", below). A day outside the
   period shown does not move the grid while typing: the placeholder stays where it was, faint, and the When line says
   "Monday 15 March, not in this week"; Return makes it, and the toast offers **Show** (Ctrl+Z still undoes).
-  **Its lines,** under the chips: **When** as the event's card says it ("Wednesday 30 December" over "10:00 to 11:00 ·
-  every week on Wednesday"), edited in place, a time set there standing until the sentence says another; under it,
-  where the time overlaps the person's own events in the period shown (not cancelled, not declined), "Overlaps
-  “Standup” 09:30 to 10:15" (and "and 2 more"), read from the store, an event the person holds in two of their
-  accounts (organised in one, invited to in the other) counted once; the **calendar** with its dot, chosen in the
-  card from the account's calendars that can be written and show (never typed in the sentence); **Add Place** and
-  **Add Notes**, each edited in place, a place typed there standing until the sentence says another. The keys move
+  **Its lines are the event** (the second review's R2; the maintainer, 2026-12-30: "work is first class in the new
+  card"), always in one order (`cera_calendar::new_card::lines`, so the Mac's card has it): **When** as the event's
+  card says it ("Wednesday 30 December" over "10:00 to 11:00 · 1 hour"), edited in place, a time set there (or by
+  dragging the placeholder) standing until the sentence says another; under it, where the time overlaps the person's
+  own events in the period shown (not cancelled, not declined), "Overlaps “Standup” 09:30 to 10:15" (and "and 2
+  more"), read from the store, an event the person holds in two of their accounts (organised in one, invited to in
+  the other) counted once; **Repeat** where one was read, in Repeat's own names ("Every Week on Tuesday", "Every
+  Weekday, 5 times"); **the people**, a row each, the name over the address ("Optional · …" where so), the sentence's
+  first in the order typed, then those added in the card, each row's menu (its ⋮, a press on the row, the Menu key or
+  Shift+F10) **Make Optional** or **Make Required** and **Remove** (one the sentence read is taken back, the name
+  staying in the title); then **Add People**, which pressed becomes a field in place completed from the account's
+  contacts and groups as the composer's recipients are (Go To's list engine: the first row highlighted, Enter or a
+  click takes it, an address typed becomes a person, a group its members), each person picked a row of their own at
+  once and the field waiting for the next, Return with nothing typed, Escape or leaving it closing it; **Reminders**
+  where read ("10 minutes before"); the **calendar** with its dot, chosen in the card from the account's calendars
+  that can be written and show (never typed in the sentence); **Proton Meet**: "Add Proton Meet Link", which pressed
+  makes the line "Proton Meet" over "A link is made as the event is added" (the link is made with the event, at
+  Return, as "on Meet" makes it), with × to leave it out; where Proton's Add Proton Meet Links Automatically is on and
+  the event has people (and no other service's meeting in its place or notes), "Proton Meet" over "Added as the event
+  is made, as your Proton setting asks", with × (this event only); **Add Place** and **Add Notes**, each edited in
+  place, a place typed there standing until the sentence says another. **A line the sentence filled** (When, Repeat,
+  Reminders, Proton Meet, the place) says **"from your words ×"** at its end, in the accent's colour: pressed, the
+  reading is taken back, its words staying in the title and read as title words ("Call with Anna at Café Noir" then
+  has no place), and the sentence is read again around them; the chips of the first card went with this (the second
+  review's R2: what was read showed twice). A person needs no such mark: their row's Remove does it. The keys move
   the time as they move an event: Alt+Shift and the arrows anywhere in the card, and in the title Up and Down half an
-  hour, Shift+Up and Shift+Down shorter or longer by 15 minutes.
-  **Its foot says what Return will do**, in words that change with what was read, as Go To's test asks: "Return:
-  nothing to add yet" (nothing changed: Return does nothing), "Return: adds it", "Return: adds it with a Proton Meet
-  link", "Return: asks to send Jane Doe the invitation, then adds it" (two names, or one and "N others"); under it
-  "Escape: nothing is added"; beside it **Details…**. **Return** in the title makes the event, with a toast "Added
-  “Lunch”" and Undo, as any change; one that invites people first asks "Send Invitation to 1 Invitee?" with Send and
-  Cancel, as saving the form does (Cancel brings the card back as it was). **Escape** with no line's field open closes
-  the card, adding nothing; **a click elsewhere** adds nothing too, and where something was typed a toast says "“Lunch”
-  was not added" with **Reopen**, which brings the card back as it was. **Details…** opens the full form filled with
-  what the card says (the attendees as tokens, the repeat and reminders), which makes the event only on Save; its
-  Cancel brings the card back with its sentence and chips. Where Cera differs from GNOME Calendar: its new-event
-  popover has a title, a calendar list and an Add button; Cera's card reads a sentence and Return adds it, as
-  Fantastical's does. **Requests:** typing asks Proton nothing; Return asks exactly what making the same event (and
-  its Meet link) by hand asks (`tests/core/guard.rs`, "a sentence typed"). Go To shows a last row "New Event “Lunch
-  with Anna”", its time, place and people under it, only where the text reads as an event with a day, a time, a
-  length or "all day" in it (rule 8: text that reads as nothing gives no row, and nothing acts on a guess the person
-  cannot see; rule 9: it is a creation row, last); Enter makes it as Return does. Checked on the GNOME VM with lab
-  account A in light and dark (2026-12-30): a drag and Ctrl+N, English and Danish, the chips, Send Invitation's
-  Cancel, a chip taken back, Return with a repeat, a reminder and a Meet link, the overlap, "not in this week", the
-  form's Cancel, Reopen and Escape, at the event loop's 8 to 14 requests a minute per account. Flatpak impact: none.
-  Left: Details… carrying the Proton Meet chip to the form (it offers Add Proton Meet Link again); the same row in
-  the Mail window's Go To; time zones typed ("15:00 New York"); the Mac.
+  hour, Shift+Up and Shift+Down shorter or longer by 15 minutes. Tab goes from the field to the lines (one stop, the
+  arrows within), then More… and the default button.
+  **The default button names what Return does** (the second review's question 3, decided by the maintainer
+  2026-12-30), at the foot's end, in the accent: **"Add"**, **"Add and Invite John"** (the first name, or the address),
+  **"Add and Invite 3 People"** (`cera_calendar::new_card::add_words`), its tooltip and what a screen reader hears
+  after it the whole of it ("Adds the event with a Proton Meet link and sends John Smith the invitation"); off while
+  nothing is changed or read, when Return does nothing. **More…** at the foot's start. **Return** in the field, or the
+  button, makes the event, with a toast "Added “Lunch”, Friday 5 February, 12:30" and Undo, as any change, naming
+  those told ("… John Smith was told"); **no question follows** (the old "Send Invitation?" alert went): the button
+  said who is told before Return, which is Go To's test (DESIGN.md, "What Go To is for, and its rules"). Go To's New
+  Event row and the full form still ask, as they name no one before Enter. The foot's sentences went with the button
+  ("Return: …", "Escape: nothing is added"). **Escape** with no line's field open closes the card, adding nothing; **a
+  press elsewhere in the window** closes it too and adds nothing, and does what it does there (a drag on empty time
+  makes a new placeholder; a press on an event opens its card), and where something was typed a toast says "“Lunch”
+  was not added" with **Reopen**, which brings the card back as it was, its people and Meet line too. The card asks
+  for no pointer grab, so the placeholder under it can be dragged (decided by the agent, 2026-12-30, as Google
+  Calendar's and Notion Calendar's quick cards let the block be moved while open); it closes itself at a press
+  outside it and its own lists (the calendars', the people's completions, a person's menu). **More…** opens the full
+  form filled with what the card says (the people as tokens, optional where made so, the repeat and reminders, and
+  "A Proton Meet link will be added" where the card's Meet line has one, made only when the form saves), which makes
+  the event only on Save; its Cancel brings the card back as it was. Where Cera differs from GNOME Calendar: its
+  new-event popover has a title, a calendar list and an Add button; Cera's card reads a sentence and Return adds it,
+  as Fantastical's does, with the event's lines under it, as Fantastical's preview and Google Calendar's quick card
+  ("Add guests") show. **Requests:** typing and adding people ask Proton nothing (the contacts are the store's); Return
+  asks exactly what making the same event (and its Meet link) by hand asks (`tests/core/guard.rs`, "a sentence
+  typed"). Go To shows a last row "New Event “Lunch with Anna”", its time, place and people under it, only where the
+  text reads as an event with a day, a time, a length or "all day" in it (rule 8: text that reads as nothing gives no
+  row, and nothing acts on a guess the person cannot see; rule 9: it is a creation row, last); Enter makes it, asking
+  first where it invites people. Checked on the GNOME VM with lab account A in light and dark (2026-12-30): a drag
+  and Ctrl+N, English and Danish, Return with a repeat, a reminder and a Meet link, the overlap, "not in this week",
+  the form's Cancel, Reopen and Escape, at the event loop's 8 to 14 requests a minute per account. Flatpak impact:
+  none. Left: the same row in the Mail window's Go To; time zones typed ("15:00 New York"); the Mac (10D and 10E take
+  `cera_calendar::new_card` as it is).
 
 **Invitations.** One list of those waiting (title, time, organiser, the calendar it goes to) with Accept, Maybe,
 Decline and Show Invitation in Mail; answering removes it. The same three are in the event's popover, the
@@ -3283,7 +3324,8 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   dark, the one chosen outlined in the accent colour. A choice applies to every window at once, with no Apply, and a
   start takes it before its first window shows (libadwaita's colour scheme). A message's Standard background follows
   the style shown, as it follows the desktop's. Cera's own, kept on this computer. **Colours** (built 2026-12-29) is
-  **Soft** or **Vivid**, two small pictures of three events side by side with their names under them, the one chosen
+  **Soft** or **Vivid**, two small pictures of three events side by side with their names under them, each drawn as the grid's tile is
+  (its title a heavier line over its time, shorter and lighter, dimmed in Soft only; 2026-12-30), the one chosen
   outlined as Style's is; Soft is the default. It applies to every open window at once ("The calendar's colours");
   Cera's own, kept on this computer, and found by Go To as "colours", "vivid" or "bright colours". **AI Agents** (built 2026-12-28)
   holds, in Access, Allow AI Agents (Cera's own, off until switched on), under a line saying what an agent may do

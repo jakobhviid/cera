@@ -88,6 +88,9 @@ struct Area {
 pub struct Built {
     pub widget: gtk::Widget,
     pub buttons: HashMap<String, gtk::Widget>,
+    /// An event's later blocks (one continued past midnight, a bar in Month's next week), by key: drag targets as its
+    /// first is, while `buttons` keeps its first for the focus.
+    continued: Vec<(String, gtk::Widget)>,
     pub scroll: Option<gtk::Adjustment>,
     ticking: Vec<Canvas>,
     areas: Vec<Area>,
@@ -346,9 +349,18 @@ impl Built {
             if let Some((key, _)) = self.buttons.iter().find(|(_, button)| **button == widget) {
                 return Some((key.clone(), widget));
             }
+            if let Some((key, _)) = self.continued.iter().find(|(_, block)| *block == widget) {
+                return Some((key.clone(), widget));
+            }
             at = widget.parent();
         }
         None
+    }
+
+    /// Whether `widget` is an event's later block (continued past midnight, or Month's bar in a later week), not its
+    /// first: its top is the day's, not the event's start.
+    pub fn is_continued(&self, widget: &gtk::Widget) -> bool {
+        self.continued.iter().any(|(_, block)| block == widget)
     }
 
     /// Whether `picked` is a grid's own empty ground, not a widget on it (a day's number, "3 more").
@@ -652,6 +664,7 @@ fn year_view(window: &CalendarWindow, period: &Period, items: &[Item], today: Da
     Built {
         widget: parts.scrolled.clone().upcast(),
         buttons: HashMap::new(),
+        continued: Vec::new(),
         scroll: None,
         ticking: Vec::new(),
         areas: Vec::new(),
@@ -922,6 +935,17 @@ fn describe_chosen(canvas: &Canvas, words: Option<&str>) {
     }
 }
 
+/// Keeps an event's widget: its first in `buttons` (the focus's), a later one (a block continued past midnight, a bar
+/// in a later week) in `continued`, so a drag takes it too.
+fn keep_button(buttons: &mut HashMap<String, gtk::Widget>, continued: &mut Vec<(String, gtk::Widget)>, key: String, button: gtk::Widget) {
+    match buttons.entry(key) {
+        std::collections::hash_map::Entry::Vacant(first) => {
+            first.insert(button);
+        }
+        std::collections::hash_map::Entry::Occupied(first) => continued.push((first.key().clone(), button)),
+    }
+}
+
 fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, keep: Option<f64>, parts: Option<Parts>, makes: &mut Makes) -> Built {
     let (parts, made_anew) = match parts {
         Some(Parts::Days(parts)) => (parts, false),
@@ -933,6 +957,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     let laid = lay_out_days(&events, period, cera_core::calendar_zoom::least_minutes(hour_now));
     let now = now_minutes(&window.zone_of());
     let mut buttons = HashMap::new();
+    let mut continued = Vec::new();
     let days = period.days;
     // The secondary time zone's ruler, where Proton's setting shows one, makes the hours' column wider.
     let secondary = window.secondary_zone();
@@ -1025,7 +1050,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
         } else {
             button.remove_css_class("over");
         }
-        buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
+        keep_button(&mut buttons, &mut continued, item.key(), button.clone().upcast());
         blocks.push(button.upcast());
         spots.push((block.day, block.start, block.end, block.left, block.width));
     }
@@ -1162,6 +1187,7 @@ fn days(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, k
     Built {
         widget: parts.page.clone().upcast(),
         buttons,
+        continued,
         scroll: Some(adjustment),
         ticking: vec![grid],
         areas,
@@ -1184,6 +1210,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
     let weeks_laid = lay_out_weeks(&events, period, rows.max(1));
     let weeks = period.weeks();
     let mut buttons = HashMap::new();
+    let mut continued = Vec::new();
     // The week numbers' column, where Proton's setting has them.
     let left = if window.week_numbers() { WEEK_COLUMN } else { 0 };
 
@@ -1228,7 +1255,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
                 Strip::Bar { event, row, first, end } => {
                     let item = &items[*event];
                     let button = makes.button(window, item, AreaKind::Month, true, true, 1, cera_calendar::view::has_ended(&item.laid, now));
-                    buttons.entry(item.key()).or_insert_with(|| button.clone().upcast());
+                    keep_button(&mut buttons, &mut continued, item.key(), button.clone().upcast());
                     children.push(button.upcast());
                     spots.push((week, *first as i64, *end as i64, i32::try_from(*row).unwrap_or(0)));
                 }
@@ -1322,6 +1349,7 @@ fn month(window: &CalendarWindow, period: &Period, items: &[Item], today: Date, 
     Built {
         widget: parts.page.clone().upcast(),
         buttons,
+        continued,
         scroll: None,
         ticking: vec![grid],
         areas,
@@ -1414,6 +1442,7 @@ fn agenda_view(window: &CalendarWindow, period: &Period, items: &[Item], today: 
     Built {
         widget: parts.scrolled.clone().upcast(),
         buttons,
+        continued: Vec::new(),
         scroll: None,
         ticking: Vec::new(),
         areas: Vec::new(),

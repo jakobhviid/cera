@@ -61,8 +61,10 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
              {past}
              .{name}.cera-event.invited {{ background-color: @window_bg_color; border: 1px solid #{hex}; border-left-width: 3px;
                background-image: {hatch}; }}
-             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 1px dashed #{hex}; border-left: 3px dashed #{hex}; }}
-             .{name}.cera-chip {{ color: #{hex}; }}"
+             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 2px dashed #{hex}; border-left: 3px dashed #{hex}; }}
+             {ghost}
+             .{name}.cera-chip {{ color: #{hex}; }}",
+            ghost = opaque_ghost(name, hex)
         ),
         Colours::Vivid => format!(
             ".{name}.cera-event {{ background-color: {light}; color: {text}; border-left: 3px solid {edge}; }}
@@ -75,7 +77,7 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
              .{name}.cera-event.invited {{ background-image: {hatch}; }}
              .{name}.cera-event.declined {{ opacity: 1; border-width: 1px; border-left-width: 4px; }}
              .{name}.cera-event.invited:hover, .{name}.cera-event.declined:hover {{ background-color: mix(@window_bg_color, {light}, 0.14); }}
-             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 1px dashed {text}; border-left: 4px dashed {edge}; }}
+             .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 2px dashed {text}; border-left: 4px dashed {edge}; }}
              .{name}.cera-chip {{ background-color: {light}; color: {text}; }}"
         ),
     };
@@ -85,6 +87,13 @@ fn css(name: &str, hex: &str, how: Colours) -> String {
          checkbutton.{name} check {{ border-color: #{hex}; }}
          checkbutton.{name} check:checked {{ background-color: #{hex}; color: {text}; }}"
     )
+}
+
+/// A ghost (a drag's, a new event's placeholder, a held change's) in Soft: the tint laid on the window's ground, so it
+/// is opaque and its words never mix with those of the events it covers (the calendar review's finding 11). Vivid's
+/// fill is the colour itself, opaque already.
+fn opaque_ghost(name: &str, hex: &str) -> String {
+    format!(".{name}.cera-ghost {{ background-color: mix(@window_bg_color, #{hex}, 0.22); }}")
 }
 
 /// The class for `colour`, its styles made the first time (in the choice kept).
@@ -171,10 +180,10 @@ row.cera-drop-refused { box-shadow: inset 0 0 0 2px @error_color; }
 .cera-popover-title { font-size: 1.25em; font-weight: bold; }
 button.cera-person { font-weight: normal; min-height: 24px; padding: 2px 6px; margin-left: -6px; }
 .cera-time-entry { min-width: 0; }
-entry.cera-new-title { min-height: 40px; font-size: 1.2em; font-weight: 600; }
-/* The new event's card: what the sentence read, each a chip with its ×; what the event overlaps, under When. */
-button.cera-reading { min-height: 24px; padding: 0 6px 0 10px; border-radius: 999px; font-weight: normal; font-size: 0.9em; background-color: alpha(@accent_bg_color, 0.14); }
-button.cera-reading:hover { background-color: alpha(@accent_bg_color, 0.24); }
+entry.cera-new-title { min-height: 36px; }
+/* The new event's card: a line filled from the sentence says so, its × taking the reading back; what the event
+   overlaps, under When. */
+button.cera-from-words { min-height: 22px; padding: 0 6px; font-weight: normal; font-size: 0.8em; color: @accent_color; }
 .cera-clash { font-size: 0.9em; }
 .cera-notes { background-color: alpha(currentColor, 0.1); border-radius: 6px; }
 .cera-notes:focus-within { outline: 2px solid alpha(@accent_color, 0.5); outline-offset: -2px; }
@@ -249,6 +258,17 @@ mod tests {
             assert!(!css.contains("background-color: transparent"), "nothing drawn over another shows it through: {css}");
         }
         assert!(STYLE.contains(".cera-event.over {"), "an event over another has an edge of the ground's colour");
+    }
+
+    /// A ghost is opaque in Soft, the tint on the window's ground, so its words never mix with the events under it; the
+    /// dashed "not yet at Proton" outline is 2 points in both styles.
+    #[test]
+    fn a_ghost_is_opaque_and_the_dashed_outline_is_two_points() {
+        let soft = css("cera-cal-273eb2", "273eb2", Colours::Soft);
+        assert!(soft.contains(".cera-cal-273eb2.cera-ghost { background-color: mix(@window_bg_color, #273eb2, 0.22); }"), "{soft}");
+        assert!(soft.contains("border: 2px dashed #273eb2"), "{soft}");
+        let vivid = css("cera-cal-273eb2", "273eb2", Colours::Vivid);
+        assert!(vivid.contains("border: 2px dashed white"), "{vivid}");
     }
 
     /// Anything that is not `#rrggbb` is Proton's default blue.

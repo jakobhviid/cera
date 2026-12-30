@@ -67,6 +67,8 @@ pub struct Drag {
     grabbed: Hit,
     item: Option<Item>,
     widget: Option<gtk::Widget>,
+    /// The new event's placeholder, dragged while its card is open: its times, title and colour (`placeholder`).
+    placeholder: Option<(Times, String, String)>,
     /// Past the threshold: a drag, no longer a click.
     moving: bool,
     current: Option<Hit>,
@@ -293,12 +295,18 @@ fn over_edge(window: &CalendarWindow, x: f64, y: f64) -> bool {
     let view = window.shown_view();
     let Some(view) = view.as_ref() else { return false };
     let host: &gtk::Widget = window.host().upcast_ref();
+    if let Some((_, _, _, placeholder)) = super::placeholder::grab_at(x, y) {
+        return matches!(view.hit(host, x, y), Some(Hit::Time(_))) && edge_of(host, &placeholder, x, y).is_some();
+    }
     let Some(picked) = host.pick(x, y, gtk::PickFlags::DEFAULT) else { return false };
     let Some((key, widget)) = view.event_at(&picked) else { return false };
     if !matches!(view.hit(host, x, y), Some(Hit::Time(_))) || window.item(&key).is_none_or(|item| edit::editable(&item).is_err()) {
         return false;
     }
-    edge_of(host, &widget, x, y).is_some()
+    match edge_of(host, &widget, x, y) {
+        Some(Kind::ResizeStart) => !view.is_continued(&widget),
+        edge => edge.is_some(),
+    }
 }
 
 fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
@@ -311,16 +319,44 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
         let host: &gtk::Widget = window.host().upcast_ref();
         let picked = host.pick(x, y, gtk::PickFlags::DEFAULT);
         let hit = view.hit(host, x, y);
-        match (picked.as_ref().and_then(|picked| view.event_at(picked)), hit) {
-            (Some((key, widget)), Some(hit)) => match window.item(&key) {
+        // The new event's placeholder, over whatever it covers, moved or resized as an event is.
+        let placeholder = super::placeholder::grab_at(x, y);
+        match (picked.as_ref().and_then(|picked| view.event_at(picked)), hit, placeholder) {
+            (_, Some(hit), Some((when, title, colour, widget))) => {
+                let edge = if matches!(hit, Hit::Time(_)) { edge_of(host, &widget, x, y) } else { None };
+                Some(Drag {
+                    kind: edge.unwrap_or(Kind::Move),
+                    from: (x, y),
+                    grabbed: hit,
+                    item: None,
+                    widget: Some(widget),
+                    placeholder: Some((when, title, colour)),
+                    moving: false,
+                    current: None,
+                    cancelled: false,
+                    spring: None,
+                    push: Push::default(),
+                    onto: None,
+                    ics: Default::default(),
+                    gesture: gesture.clone(),
+                    offset: (0.0, 0.0),
+                })
+            }
+            (Some((key, widget)), Some(hit), None) => match window.item(&key) {
                 Some(item) if edit::editable(&item).is_ok() => {
-                    let edge = if matches!(hit, Hit::Time(_)) { edge_of(host, &widget, x, y) } else { None };
+                    let mut edge = if matches!(hit, Hit::Time(_)) { edge_of(host, &widget, x, y) } else { None };
+                    // A block continued past midnight starts at the day's top, not at the event's start: its top moves
+                    // it, its foot is the event's end.
+                    if edge == Some(Kind::ResizeStart) && view.is_continued(&widget) {
+                        edge = None;
+                    }
                     Some(Drag {
                         kind: edge.unwrap_or(Kind::Move),
                         from: (x, y),
                         grabbed: hit,
                         item: Some(item),
                         widget: Some(widget),
+                        placeholder: None,
                         moving: false,
                         current: None,
                         cancelled: false,
@@ -335,12 +371,13 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                 // One that cannot be changed is left to its own click, which opens its popover.
                 _ => None,
             },
-            (None, Some(hit)) if picked.as_ref().is_some_and(|picked| view.is_ground(picked)) => Some(Drag {
+            (None, Some(hit), None) if picked.as_ref().is_some_and(|picked| view.is_ground(picked)) => Some(Drag {
                 kind: Kind::Create,
                 from: (x, y),
                 grabbed: hit,
                 item: None,
                 widget: None,
+                placeholder: None,
                 moving: false,
                 current: None,
                 cancelled: false,
@@ -391,7 +428,9 @@ fn update(window: &CalendarWindow, gesture: &gtk::GestureDrag, dx: f64, dy: f64)
         (drag.from.0 + dx, drag.from.1 + dy, drag.kind)
     };
     let host: gtk::Widget = window.host().clone().upcast();
-    if kind == Kind::Move {
+    // The placeholder stays in the grid: it goes to no calendar and out of no window.
+    let of_event = window.drag_state().borrow().as_ref().is_some_and(|drag| drag.item.is_some());
+    if kind == Kind::Move && of_event {
         if outside(window, &host, x, y) {
             out_of_window(window, gesture, (dx, dy));
             return;
@@ -487,7 +526,13 @@ fn planned(window: &CalendarWindow) -> Option<(Times, AreaKind)> {
         Hit::Time(_) => AreaKind::Time,
         Hit::Day(kind, _) => *kind,
     };
-    let times = match (drag.kind, drag.item.as_ref()) {
+    // What is dragged: an event, or the new event's placeholder.
+    let subject: Option<(Times, cera_calendar::layout::Event)> = drag
+        .item
+        .as_ref()
+        .map(|item| (item.occurrence.occurrence.when.clone(), item.laid))
+        .or_else(|| drag.placeholder.as_ref().map(|(when, _, _)| (when.clone(), event_of(when, &zone))));
+    let times = match (drag.kind, subject) {
         (Kind::Create, _) => match (drag.grabbed, current) {
             (Hit::Time(from), Hit::Time(to)) => {
                 let (start, end) = editing::swept(from, to);
@@ -498,15 +543,15 @@ fn planned(window: &CalendarWindow) -> Option<(Times, AreaKind)> {
                 Times::AllDay { first, last }
             }
         },
-        (Kind::Resize, Some(item)) => {
+        (Kind::Resize, Some((when, laid))) => {
             let Hit::Time(to) = current else { return None };
-            editing::ending_at(&item.occurrence.occurrence.when, editing::resized(item.laid.start, to), &zone).ok()?
+            editing::ending_at(&when, editing::resized(laid.start, to), &zone).ok()?
         }
-        (Kind::ResizeStart, Some(item)) => {
+        (Kind::ResizeStart, Some((when, laid))) => {
             let Hit::Time(to) = current else { return None };
-            editing::starting_only(&item.occurrence.occurrence.when, editing::resized_start(item.laid.end, to), &zone).ok()?
+            editing::starting_only(&when, editing::resized_start(laid.end, to), &zone).ok()?
         }
-        (Kind::Move, Some(item)) => moved(item, drag.grabbed, current, &zone)?,
+        (Kind::Move, Some((when, laid))) => moved(&when, &laid, drag.grabbed, current, &zone)?,
         _ => return None,
     };
     let shown_in = match (&times, area(&current)) {
@@ -519,21 +564,20 @@ fn planned(window: &CalendarWindow) -> Option<(Times, AreaKind)> {
 /// Where an event grabbed at `grabbed` goes held at `at`: in the hours by the time between, keeping its length; onto
 /// the all-day row a timed event becomes all day there, and an all-day one dropped in the hours an hour's event; in
 /// Month and the all-day row by the days between.
-fn moved(item: &Item, grabbed: Hit, at: Hit, zone: &jiff::tz::TimeZone) -> Option<Times> {
-    let when = &item.occurrence.occurrence.when;
+fn moved(when: &Times, laid: &cera_calendar::layout::Event, grabbed: Hit, at: Hit, zone: &jiff::tz::TimeZone) -> Option<Times> {
     let all_day = matches!(when, Times::AllDay { .. });
     let days = |from: Date, to: Date| i64::from((to - from).get_days());
     match (grabbed, at) {
         (Hit::Time(from), Hit::Time(to)) if !all_day => {
-            let (start, _) = editing::moved(item.laid.start, item.laid.end, from, to);
+            let (start, _) = editing::moved(laid.start, laid.end, from, to);
             editing::starting_at(when, start, zone).ok()
         }
         (_, Hit::Time(to)) if all_day => {
             let start = editing::snap_down(to);
             editing::timed(start, start + editing::DEFAULT_LENGTH, zone).ok()
         }
-        (Hit::Time(from), Hit::Time(to)) => editing::starting_at(when, editing::snap(item.laid.start + to - from), zone).ok(),
-        (_, Hit::Day(AreaKind::AllDay, day)) if !all_day && !item.laid.all_part_day => Some(Times::AllDay { first: day, last: day }),
+        (Hit::Time(from), Hit::Time(to)) => editing::starting_at(when, editing::snap(laid.start + to - from), zone).ok(),
+        (_, Hit::Day(AreaKind::AllDay, day)) if !all_day && !laid.all_part_day => Some(Times::AllDay { first: day, last: day }),
         (from, Hit::Day(_, day)) => editing::by_days(when, days(from.date(), day), zone).ok(),
         (Hit::Day(_, from), Hit::Time(to)) => editing::by_days(when, days(from, editing::civil(to).date()), zone).ok(),
     }
@@ -549,9 +593,11 @@ fn show_drag(window: &CalendarWindow, copy: bool) {
     let (title, colour) = {
         let state = window.drag_state().borrow();
         let item = state.as_ref().and_then(|drag| drag.item.clone());
-        match item {
-            Some(item) => (title_of(&item), item.calendar.color.clone()),
-            None => ("New Event".to_owned(), new_colour(window)),
+        let placeholder = state.as_ref().and_then(|drag| drag.placeholder.clone());
+        match (item, placeholder) {
+            (Some(item), _) => (title_of(&item), item.calendar.color.clone()),
+            (None, Some((_, title, colour))) => (title, colour),
+            (None, None) => ("New Event".to_owned(), new_colour(window)),
         }
     };
     let zone = window.zone_of();
@@ -642,8 +688,13 @@ pub fn dress_ghost(window: &CalendarWindow, label: &gtk::Label, area: AreaKind, 
 /// The ghost of an end past midnight goes on in the next days' columns (as far as the view shows them), a tint of the
 /// ghost's colour from the top of each to where it ends.
 fn place_tails(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, colour: &str) {
+    TAILS.with(|tails| place_tails_in(window, tails, area, start, end, colour));
+}
+
+/// [`place_tails`] with the labels `tails` keeps: the drag's ghost's, or a new event's placeholder's (`placeholder`).
+pub fn place_tails_in(window: &CalendarWindow, tails: &std::cell::RefCell<Vec<gtk::Label>>, area: AreaKind, start: i64, end: i64, colour: &str) {
     let days: Vec<i64> = if area == AreaKind::Time { (day_of(start) + 1..=day_of(end - 1)).take(6).collect() } else { Vec::new() };
-    TAILS.with(|tails| {
+    {
         let mut tails = tails.borrow_mut();
         while tails.len() > days.len() {
             if let Some(tail) = tails.pop()
@@ -665,7 +716,7 @@ fn place_tails(window: &CalendarWindow, area: AreaKind, start: i64, end: i64, co
                 break;
             }
         }
-    });
+    }
 }
 
 /// How tall a ghost is to hold its title over its times (two lines of its text and its padding).
@@ -976,6 +1027,12 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
         clear_ghost(window);
         return;
     };
+    // The placeholder goes where it was dropped, its card's time standing until the sentence says another.
+    if drag.placeholder.is_some() {
+        clear_ghost(window);
+        super::placeholder::dropped(times);
+        return;
+    }
     // The ghost stays where the event goes until the change shows it there (`hold_ghost`).
     match (drag.kind, drag.item) {
         // A new event is a placeholder of its own on this computer (`placeholder`), its card waiting for a sentence.
@@ -1009,6 +1066,10 @@ fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) 
 /// A press that did not move: on an event its popover; on empty time the time chosen there (an hour, in Month or the
 /// all-day row the day) and the grid focused, twice in a row an event made there.
 fn clicked(window: &CalendarWindow, drag: &Drag) {
+    if drag.placeholder.is_some() {
+        super::placeholder::focus_card();
+        return;
+    }
     if let (Some(item), Some(widget)) = (&drag.item, &drag.widget) {
         widget.grab_focus();
         window.open_item(item, widget);

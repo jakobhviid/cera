@@ -1,24 +1,30 @@
-//! The new event's card (DESIGN.md, "The new event's card"; the review's Decision 3, 2026-12-30): one card to create,
-//! whichever way an event is begun. A drag across empty time, a double click, Return on a chosen time, the header's
-//! "+" and Ctrl+N all make a **placeholder**: a [`Draft`] of the core, on this computer only, shown in the grid with
-//! the ghost's look, and this card beside it, built from the event line (`line`) as the event's own card is.
+//! The new event's card (DESIGN.md, "The new event's card"; the review's Decision 3, 2026-12-30; the events plan's
+//! EV2a, "work is first class in the new card"): one card to create, whichever way an event is begun. A drag across
+//! empty time, a double click, Return on a chosen time, the header's "+" and Ctrl+N all make a **placeholder**: a
+//! [`Draft`] of the core, on this computer only, shown in the grid with the ghost's look (opaque, over what it covers),
+//! and this card beside it, built from the event line (`line`) as the event's own card is.
 //!
-//! Its title reads a sentence (`cera_calendar::quick`, English and Danish): "Lunch with Jane tomorrow 12 at Café Noir
-//! every Friday remind me 10 min before on Meet". What was read is marked in the title as it is typed (the people
-//! bold, the rest underlined) and shows as a chip with × under it ("Invites Jane Doe ×", "Proton Meet link ×"):
-//! removing one keeps its words in the title and drops what was read from them. A time read moves the placeholder in
-//! the grid once its word is settled (a space, a comma, a short pause), animated; a day outside the period shown does
-//! not move the grid while typing: the When line says "not in this week". Under When, what the event overlaps among the
-//! person's own events, read from the store. The lines below are the calendar (chosen in the card, never typed), the
-//! place and the notes, each edited in place; When too, whose time stands until the sentence says another. The foot
-//! says what Return will do ("Return: asks to send Jane Doe the invitation, then adds it with a Proton Meet link")
-//! and what Escape does (nothing is added), as Go To's test asks.
+//! Its field reads a sentence (`cera_calendar::quick`, English and Danish): "Lunch with Jane tomorrow 12 at Café Noir
+//! every Friday remind me 10 min before on Meet". What was read is marked in the field as it is typed (the people
+//! bold, the rest underlined); under it, **the title it will save**, in the heading's size; then **the event's own
+//! lines**, always in one order (`cera_calendar::new_card::lines`): When (with what it overlaps under it), Repeat where
+//! one was read, the **people**, a row each with its menu (Make Optional, Remove) and **Add People** (a field completed
+//! from the account's contacts, as the composer's recipients are), Reminders where read, the calendar, **Proton Meet**
+//! (Add Proton Meet Link, or the link to be made, with ×), the place and the notes. A line filled from the sentence says
+//! "from your words ×" at its end: × takes the reading back, its words staying in the title. A time read moves the
+//! placeholder once its word is settled (a space, a comma, a short pause), animated; a day outside the period shown does
+//! not move the grid while typing: the When line says "not in this week".
 //!
-//! **Return** in the title makes it, at Proton, once something is changed or read (nothing changed: the foot says so,
-//! and Return does nothing); one that invites people asks first. **Escape** or a click elsewhere adds nothing: a
-//! click elsewhere with something typed says so in a toast with Reopen, so a stray click loses nothing. **Details…**
+//! **The default button names what Return does** ("Add", "Add and Invite John", "Add and Invite 3 People";
+//! `new_card::add_words`), so the screen says it and no question follows: Return in the field, or the button, makes it
+//! at Proton once something is changed or read (nothing changed: the button is off, Return does nothing). **Escape** or
+//! a click elsewhere adds nothing: a click elsewhere with something typed says so in a toast with Reopen. **More…**
 //! hands what the card says to the full form, whose Cancel brings the card back as it was. Typing asks Proton nothing
 //! (the account's contacts are read from the store), `tests/core/guard.rs`.
+//!
+//! The placeholder can be dragged and resized in the grid while the card is open (`drag`, [`grab_at`]): the card asks
+//! for no pointer grab, so a press on the placeholder reaches the grid, and closes itself at a press anywhere else in
+//! the window or at Escape.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -26,11 +32,12 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use cera_calendar::card;
 use cera_calendar::editing;
-use cera_calendar::quick::{self as sentence, Chosen, Dismissed, Reading};
+use cera_calendar::new_card::{self, Added, Meet, Person, PersonAct};
+use cera_calendar::quick::{self as sentence, Chosen, Contact, Dismissed, PartKind, Reading};
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of};
-use cera_core::calendar::{Draft, EventFields, UNNAMED, add_reading};
-use gtk::{gdk, glib};
+use cera_core::calendar::{Draft, EventFields, UNNAMED, add_reading, set_people};
+use gtk::{gdk, gio, glib};
 use jiff::tz::TimeZone;
 
 use super::fields::{self, Choice};
@@ -43,10 +50,6 @@ use super::{CalendarWindow, drag, edit, quick};
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(450);
 /// How long the placeholder takes to move to a new time.
 const MOVE_MS: u32 = 150;
-/// What the foot says Escape does.
-const ESCAPE_WORDS: &str = "Escape: nothing is added";
-/// What the card says while nothing is typed.
-const HINT: &str = "Type what, when, where and with whom, in English or Danish: “Lunch with Anna Friday 12:30 at Café Noir”";
 
 /// What the card says, besides the sentence's reading: what it opened with and what the person changed in its lines.
 #[derive(Clone, Debug)]
@@ -57,13 +60,15 @@ pub struct Start {
     pub dismissed: Vec<Dismissed>,
     /// The drag's or the grid's time.
     pub base: Times,
-    /// A time set in the When line, and the time the sentence read when it was set: it stands until the sentence says
-    /// another.
+    /// A time set in the When line (or by dragging the placeholder), and the time the sentence read when it was set:
+    /// it stands until the sentence says another.
     pub when_set: Option<(Times, Option<Times>)>,
     /// A place typed in its line, and the place the sentence read then: likewise.
     pub place_set: Option<(String, Option<String>)>,
     pub notes: String,
     pub calendar: String,
+    /// The people added in the card, those made optional, and the Meet line's choice.
+    pub added: Added,
 }
 
 impl Start {
@@ -77,6 +82,7 @@ impl Start {
             place_set: None,
             notes: String::new(),
             calendar: draft.calendar_id().to_owned(),
+            added: Added::default(),
         }
     }
 }
@@ -87,6 +93,8 @@ pub struct State {
     pub reading: Reading,
     /// The core's draft, its first state the time and calendar the card opened on: what changed is what it says.
     pub draft: Draft,
+    /// Proton's Add Proton Meet Links Automatically is on for the account.
+    automatic: bool,
 }
 
 impl State {
@@ -107,9 +115,28 @@ impl State {
         }
     }
 
-    /// What the sentence reads beyond a title, a time and a place.
+    /// Everyone it invites: the sentence's, then the card's.
+    pub fn people(&self) -> Vec<Person> {
+        self.start.added.people(&self.reading)
+    }
+
+    /// What its Meet line says.
+    pub fn meet(&self) -> Meet {
+        new_card::meet(&self.reading, &self.start.added, self.automatic, self.people().len(), &self.place(), &self.start.notes)
+    }
+
+    /// How making it gives it a Proton Meet link: as asked, as Proton's setting says, or none where the line left it out.
+    pub fn meet_making(&self) -> edit::Meet {
+        match self.meet() {
+            Meet::Asked { .. } => edit::Meet::Add,
+            Meet::None if self.start.added.meet == Some(false) => edit::Meet::No,
+            Meet::Automatic | Meet::None => edit::Meet::IfAsked,
+        }
+    }
+
+    /// What it has beyond a title, a time and a place: people, a repeat, reminders, a Meet link asked for.
     fn extras(&self) -> bool {
-        !self.reading.invitees.is_empty() || self.reading.repeat.is_some() || !self.reading.reminders.is_empty() || self.reading.meet
+        !self.people().is_empty() || self.reading.repeat.is_some() || !self.reading.reminders.is_empty() || matches!(self.meet(), Meet::Asked { .. })
     }
 
     /// Whether there is anything to add: something changed or read ("no change means no event").
@@ -132,13 +159,14 @@ impl State {
         self.changed().then(|| self.form_fields())
     }
 
-    /// What the full form starts from (Details…), changed or not.
+    /// What the full form starts from (More…), changed or not.
     fn form_fields(&self) -> EventFields {
         let mut fields = self.draft.form_fields();
         if self.changed() {
             fields.title = self.draft.shown_title().to_owned();
         }
         add_reading(&mut fields, &self.reading);
+        set_people(&mut fields, &self.people());
         fields
     }
 }
@@ -151,6 +179,8 @@ pub type MovedFn = dyn Fn(&Times, &str, bool);
 pub type OverlapsFn = dyn Fn(&Times) -> Option<String>;
 /// What the When line adds for times outside the period shown.
 pub type AwayFn = dyn Fn(&Times) -> Option<&'static str>;
+/// The account's contacts and groups, for Add People.
+pub type PeopleFn = dyn Fn() -> Rc<Vec<cera_core::recipients::Suggestion>>;
 
 /// What the card asks of the window.
 pub struct Hooks {
@@ -164,6 +194,10 @@ pub struct Hooks {
     pub overlaps: Rc<OverlapsFn>,
     /// Where the times are outside the period shown, what the When line adds ("not in this week").
     pub away: Rc<AwayFn>,
+    /// The account's contacts and groups, as the composer completes them.
+    pub people: Rc<PeopleFn>,
+    /// The account the event goes to, whose contacts' cards name people first.
+    pub account: String,
     /// Proton's Add Proton Meet Links Automatically is on for the account.
     pub meet_automatically: bool,
     pub on_return: Rc<dyn Fn()>,
@@ -177,17 +211,30 @@ struct Inner {
     hooks: Hooks,
     content: gtk::Box,
     title: gtk::Entry,
-    chips: adw::WrapBox,
-    chip_words: RefCell<Vec<String>>,
+    /// The title it will save.
+    heading: gtk::Label,
+    /// The hint while nothing is typed, else what could not be read.
     unread: gtk::Label,
     lines: Lines,
     when: Line,
     clash: gtk::Label,
+    repeat: Line,
+    /// Each person invited, and their row, before Add People.
+    people: RefCell<Vec<(Person, Line)>>,
+    add_people: Line,
+    reminders: Line,
     calendar: Line,
+    meet: Line,
+    /// Leaves out the link the line or Proton's setting would make.
+    meet_off: gtk::Button,
     place: Line,
     notes: Line,
-    foot: gtk::Label,
-    details: gtk::Button,
+    /// Each line filled from the sentence, its "from your words ×".
+    backs: Vec<(PartKind, gtk::Button)>,
+    /// What each "from your words ×" takes back now.
+    taken: RefCell<Vec<(PartKind, Vec<Dismissed>)>>,
+    more: gtk::Button,
+    add: gtk::Button,
 }
 
 /// The new event's card.
@@ -207,49 +254,75 @@ fn settled(text: &str) -> bool {
     text.is_empty() || text.ends_with(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | '!' | '?'))
 }
 
+/// A line's "from your words ×": the reading's words were read, and pressing it takes the reading back.
+fn back_button() -> gtk::Button {
+    let content = gtk::Box::builder().spacing(4).build();
+    content.append(&gtk::Label::new(Some(new_card::FROM_WORDS)));
+    content.append(&gtk::Image::builder().icon_name("window-close-symbolic").pixel_size(12).build());
+    let button = gtk::Button::builder().child(&content).valign(gtk::Align::Center).css_classes(["flat", "cera-from-words"]).tooltip_text(new_card::TAKE_BACK).build();
+    button.update_property(&[gtk::accessible::Property::Label("From your words: take it back")]);
+    button
+}
+
 impl Card {
     /// A card for `first` (the time and calendar it opened on) saying `start`, of the account's `calendars` that can be
     /// written.
     pub fn new(zone: &TimeZone, first: Draft, start: Start, calendars: Vec<Choice>, hooks: Hooks) -> Self {
         let title = gtk::Entry::builder().text(start.text.as_str()).placeholder_text(UNNAMED).hexpand(true).css_classes(["cera-new-title"]).margin_start(8).margin_end(8).margin_top(8).build();
-        title.update_property(&[gtk::accessible::Property::Label("New Event: what, when, where and with whom"), gtk::accessible::Property::Description(HINT)]);
-        // As wide as the card, so many chips wrap rather than widen it.
-        let chips = adw::WrapBox::builder().child_spacing(6).line_spacing(6).natural_line_length(WIDTH - 16).margin_start(8).margin_end(8).margin_top(8).build();
-        chips.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("What was read")]);
+        title.update_property(&[gtk::accessible::Property::Label("New Event: what, when, where and with whom"), gtk::accessible::Property::Description(new_card::HINT)]);
+        let heading = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(1).margin_start(8).margin_end(8).margin_top(10).css_classes(["title-2"]).tooltip_text(new_card::TITLE_SAID).build();
         let unread = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(1).margin_start(8).margin_end(8).margin_top(6).css_classes(["caption"]).build();
 
         let lines = Lines::new("New Event");
-        let when = Line::new(Icon::Named("preferences-system-time-symbolic", "When"), "", None, Does::Edits);
+        let line = |icon, primary, does| Line::new(icon, primary, None, does);
+        let when = line(Icon::Named("preferences-system-time-symbolic", "When"), "", Does::Edits);
         lines.append(&when);
         let clash = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(1).css_classes(["warning", "cera-clash"]).build();
         lines.append_widget(&clash);
+        let repeat = line(Icon::Named("media-playlist-repeat-symbolic", "Repeat"), "", Does::Reads);
+        lines.append(&repeat);
+        let add_people = line(Icon::Named("system-users-symbolic", "People"), new_card::ADD_PEOPLE, Does::Edits);
+        add_people.set_hint(true);
+        lines.append(&add_people);
+        let reminders = line(Icon::Named("alarm-symbolic", "Reminders"), "", Does::Reads);
+        lines.append(&reminders);
         let calendars = Rc::new(calendars);
         let current = calendars.iter().find(|(id, _, _)| *id == start.calendar);
         let class = current.map(|(_, _, colour)| super::style::class(colour)).unwrap_or_default();
         let calendar = Line::new(Icon::Dot(&class), current.map_or("", |(_, name, _)| name.as_str()), None, if calendars.len() > 1 { Does::Edits } else { Does::Reads });
         lines.append(&calendar);
-        let place = Line::new(Icon::Named("mark-location-symbolic", "Place"), "Add Place", None, Does::Edits);
+        let meet = line(Icon::Named("camera-web-symbolic", "Proton Meet"), new_card::ADD_MEET, Does::Acts);
+        let meet_off = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).css_classes(["flat", "circular"]).tooltip_text("Don’t Add a Proton Meet Link").build();
+        meet_off.update_property(&[gtk::accessible::Property::Label("Don’t Add a Proton Meet Link")]);
+        meet.add_end(&meet_off);
+        lines.append(&meet);
+        let place = line(Icon::Named("mark-location-symbolic", "Place"), "Add Place", Does::Edits);
         lines.append(&place);
-        let notes = Line::new(Icon::Named("document-edit-symbolic", "Notes"), "Add Notes", None, Does::Edits);
+        let notes = line(Icon::Named("document-edit-symbolic", "Notes"), "Add Notes", Does::Edits);
         notes.primary().set_lines(4);
         notes.primary().set_ellipsize(gtk::pango::EllipsizeMode::End);
         lines.append(&notes);
         lines.widget().set_margin_top(6);
+        let mut backs = Vec::new();
+        for (kind, line) in [(PartKind::Day, &when), (PartKind::Repeat, &repeat), (PartKind::Reminder, &reminders), (PartKind::Meet, &meet), (PartKind::Place, &place)] {
+            let button = back_button();
+            line.add_end(&button);
+            backs.push((kind, button));
+        }
 
-        let foot = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(1).hexpand(true).css_classes(["caption", "dimmed"]).build();
-        let escape = gtk::Label::builder().label(ESCAPE_WORDS).xalign(0.0).css_classes(["caption", "dimmed"]).build();
-        let said = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).valign(gtk::Align::Center).build();
-        said.append(&foot);
-        said.append(&escape);
-        let details = gtk::Button::builder().label("Details…").valign(gtk::Align::Center).tooltip_text("Everything about the event, in the full form").build();
+        let more = gtk::Button::builder().label(new_card::MORE).valign(gtk::Align::Center).tooltip_text("Everything about the event, in the full form").build();
+        let add = gtk::Button::builder().label("Add").valign(gtk::Align::Center).hexpand(true).halign(gtk::Align::End).css_classes(["suggested-action"]).build();
+        if let Some(label) = add.child().and_downcast::<gtk::Label>() {
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         let foot_row = gtk::Box::builder().spacing(12).margin_start(8).margin_end(8).margin_top(8).margin_bottom(8).build();
-        foot_row.append(&said);
-        foot_row.append(&details);
+        foot_row.append(&more);
+        foot_row.append(&add);
 
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(WIDTH).margin_start(4).margin_end(4).margin_top(4).margin_bottom(4).build();
         content.update_property(&[gtk::accessible::Property::Label("New Event")]);
         content.append(&title);
-        content.append(&chips);
+        content.append(&heading);
         content.append(&unread);
         content.append(lines.widget());
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -258,24 +331,32 @@ impl Card {
         let mut draft = first;
         draft.set_calendar(&start.calendar);
         let reading = (hooks.read)(&start.text, Some(&chosen_of(&start.base)), &start.dismissed);
+        let automatic = hooks.meet_automatically;
         let card = Card(Rc::new(Inner {
-            state: RefCell::new(State { start, reading, draft }),
+            state: RefCell::new(State { start, reading, draft, automatic }),
             zone: zone.clone(),
             calendars,
             hooks,
             content,
             title,
-            chips,
-            chip_words: RefCell::default(),
+            heading,
             unread,
             lines,
             when,
             clash,
+            repeat,
+            people: RefCell::default(),
+            add_people,
+            reminders,
             calendar,
+            meet,
+            meet_off,
             place,
             notes,
-            foot,
-            details,
+            backs,
+            taken: RefCell::default(),
+            more,
+            add,
         }));
         card.connect();
         card.refresh(true);
@@ -293,29 +374,33 @@ impl Card {
 
     #[cfg(test)]
     pub fn details(&self) -> &gtk::Button {
-        &self.0.details
+        &self.0.more
     }
 
-    /// The chips shown, by their words.
-    pub fn chips(&self) -> Vec<gtk::Button> {
-        let mut found = Vec::new();
-        let mut child = self.0.chips.first_child();
-        while let Some(widget) = child {
-            child = widget.next_sibling();
-            if let Ok(button) = widget.downcast::<gtk::Button>() {
-                found.push(button);
-            }
-        }
-        found
+    #[cfg(test)]
+    pub fn add_button(&self) -> &gtk::Button {
+        &self.0.add
     }
 
-    /// The When line, the line under it saying what the event overlaps, and the foot's words.
+    /// The When line, the line under it saying what the event overlaps, and the default button's words.
     #[cfg(test)]
     pub fn said(&self) -> (String, String, String) {
         let inner = &self.0;
         let when = inner.when.primary().label().to_string();
         let clash = if inner.clash.is_visible() { inner.clash.label().to_string() } else { String::new() };
-        (when, clash, inner.foot.label().to_string())
+        (when, clash, inner.add.label().map(|label| label.to_string()).unwrap_or_default())
+    }
+
+    /// The lines shown, each by its words, in order.
+    #[cfg(test)]
+    pub fn shown_lines(&self) -> Vec<String> {
+        self.0.lines.lines().iter().filter(|line| line.row().is_visible()).map(|line| line.primary().label().to_string()).collect()
+    }
+
+    /// The kinds of line whose "from your words ×" shows.
+    #[cfg(test)]
+    pub fn read_lines(&self) -> Vec<PartKind> {
+        self.0.backs.iter().filter(|(_, button)| button.is_visible()).map(|(kind, _)| *kind).collect()
     }
 
     pub fn state(&self) -> std::cell::Ref<'_, State> {
@@ -342,6 +427,15 @@ impl Card {
         Rc::downgrade(&self.0)
     }
 
+    /// Return or the default button: the card's, where there is something to add.
+    fn add_it(&self) -> bool {
+        let changed = self.state().changed();
+        if changed {
+            (self.0.hooks.on_return)();
+        }
+        changed
+    }
+
     fn connect(&self) {
         let inner = &self.0;
         {
@@ -356,18 +450,23 @@ impl Card {
             let weak = self.downgrade();
             inner.title.connect_activate(move |entry| {
                 let Some(inner) = weak.upgrade() else { return };
-                let card = Card(inner);
-                if card.state().changed() {
-                    (card.0.hooks.on_return)();
-                } else {
-                    // The foot says Return has nothing to add yet.
+                if !Card(inner).add_it() {
+                    // The button is off: there is nothing to add yet.
                     entry.error_bell();
                 }
             });
         }
         {
             let weak = self.downgrade();
-            inner.details.connect_clicked(move |_| {
+            inner.add.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    Card(inner).add_it();
+                }
+            });
+        }
+        {
+            let weak = self.downgrade();
+            inner.more.connect_clicked(move |_| {
                 if let Some(inner) = weak.upgrade() {
                     (inner.hooks.on_details)();
                 }
@@ -376,22 +475,45 @@ impl Card {
         {
             let (forward, backward) = (self.downgrade(), self.downgrade());
             inner.lines.tab_out(
-                move || forward.upgrade().is_some_and(|inner| inner.details.grab_focus()),
+                move || forward.upgrade().is_some_and(|inner| inner.more.grab_focus()),
                 move || {
                     backward.upgrade().is_some_and(|inner| {
-                        let card = Card(inner);
-                        match card.chips().last() {
-                            Some(chip) => chip.grab_focus(),
-                            None => {
-                                card.focus_title();
-                                true
-                            }
-                        }
+                        Card(inner).focus_title();
+                        true
                     })
                 },
             );
         }
+        for (kind, button) in &inner.backs {
+            let (weak, kind) = (self.downgrade(), *kind);
+            button.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    Card(inner).take_back(kind);
+                }
+            });
+        }
+        {
+            let weak = self.downgrade();
+            inner.meet.on_press(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.state.borrow_mut().start.added.meet = Some(true);
+                    Card(inner).show(true);
+                }
+            });
+        }
+        {
+            let weak = self.downgrade();
+            inner.meet_off.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.state.borrow_mut().start.added.meet = Some(false);
+                    let card = Card(inner);
+                    card.show(true);
+                    card.0.meet.row().grab_focus();
+                }
+            });
+        }
         self.when_editor();
+        self.people_editor();
         self.calendar_editor();
         self.place_editor();
         self.notes_editor();
@@ -431,25 +553,20 @@ impl Card {
         let state = inner.state.borrow();
         let reading = &state.reading;
         inner.title.set_attributes(&quick::marks(reading));
-        self.show_chips(reading, &state.start.text);
+        let chips = reading.chips(&state.start.text, &clock);
+        let typed = !state.start.text.trim().is_empty();
+        inner.heading.set_label(state.draft.shown_title());
+        inner.heading.set_visible(typed);
         let notes: Vec<String> = reading.said(&clock).notes;
-        let hint = state.start.text.trim().is_empty();
-        inner.unread.set_label(if hint { HINT } else { "" });
-        if !hint {
-            inner.unread.set_label(&notes.join("\n"));
-        }
-        inner.unread.set_css_classes(if hint { &["caption", "dimmed"] } else { &["caption", "warning"] });
-        inner.unread.set_visible(!inner.unread.label().is_empty());
+        let unread = if typed { notes.join("\n") } else { new_card::HINT.to_owned() };
+        inner.unread.set_label(&unread);
+        inner.unread.set_css_classes(if typed { &["caption", "warning"] } else { &["caption", "dimmed"] });
+        inner.unread.set_visible(!unread.is_empty());
 
         let when = state.when();
         if !inner.when.is_editing() {
             let today = jiff::Zoned::now().with_time_zone(inner.zone.clone()).date();
-            let (mut day, mut times) = card::when_lines(&when, &inner.zone, today, clock);
-            if let Some(repeat) = &reading.repeat {
-                // In the words the event's card says a repeat in ("every week on Friday"); the chip has the form's name.
-                let start = first_day(&when, &inner.zone);
-                times = format!("{times} · {}", card::repeat_tail(Some(&repeat.custom(start).words(start))));
-            }
+            let (mut day, times) = card::when_lines(&when, &inner.zone, today, clock);
             if let Some(away) = (inner.hooks.away)(&when) {
                 day = format!("{day}, {away}");
             }
@@ -462,6 +579,13 @@ impl Card {
         }
         inner.clash.set_visible(clash.is_some());
 
+        // Repeat and Reminders show only where the sentence read them, in the words of their chips.
+        let words_of = |kind: PartKind| chips.iter().find(|chip| chip.kind == kind).map(|chip| chip.words.clone());
+        inner.repeat.set_text(&words_of(PartKind::Repeat).unwrap_or_default(), "");
+        inner.repeat.row().set_visible(reading.repeat.is_some());
+        inner.reminders.set_text(&sentence::reminders_line(&reading.reminders), "");
+        inner.reminders.row().set_visible(!reading.reminders.is_empty());
+
         let place = state.place();
         if !inner.place.is_editing() {
             inner.place.set_text(if place.is_empty() { "Add Place" } else { &place }, "");
@@ -473,41 +597,147 @@ impl Card {
             inner.notes.set_hint(notes.is_empty());
         }
 
-        let names: Vec<String> = reading.invitees.iter().map(|person| if person.name.is_empty() { person.email.clone() } else { person.name.clone() }).collect();
-        let meet = reading.meet || (inner.hooks.meet_automatically && cera_calendar::conference::adds_meet_link(None, &place, &state.start.notes, 0, names.len()));
-        inner.foot.set_label(&sentence::return_words(state.changed(), &names, meet));
+        let people = state.people();
+        let meet = state.meet();
+        let (meet_words, meet_under) = meet.words();
+        inner.meet.set_text(meet_words, meet_under);
+        inner.meet.set_hint(!meet.is_some());
+        let does = if meet.is_some() { Does::Reads } else { Does::Acts };
+        if inner.meet.does() != does {
+            inner.meet.set_does(does);
+        }
+        inner.meet_off.set_visible(matches!(meet, Meet::Asked { from_words: false } | Meet::Automatic));
+
+        // What each "from your words ×" takes back, and which show: a line whose value the sentence gave.
+        let mut taken = Vec::new();
+        for chip in &chips {
+            taken.push((chip.kind, chip.dismiss.clone()));
+        }
+        for (kind, button) in &inner.backs {
+            let from_words = match kind {
+                PartKind::Day => reading.reads_when && state.start.when_set.is_none(),
+                PartKind::Place => reading.place.is_some() && state.start.place_set.is_none(),
+                PartKind::Meet => meet == Meet::Asked { from_words: true },
+                PartKind::Repeat => reading.repeat.is_some(),
+                PartKind::Reminder => !reading.reminders.is_empty(),
+                _ => false,
+            };
+            button.set_visible(from_words && taken.iter().any(|(each, _)| each == kind));
+        }
+        inner.taken.replace(taken);
+
+        let changed = state.changed();
+        inner.add.set_label(&new_card::add_words(&people));
+        let said = new_card::add_said(changed, &people, meet);
+        inner.add.set_tooltip_text(Some(&said));
+        inner.add.update_property(&[gtk::accessible::Property::Description(&said)]);
+        inner.add.set_sensitive(changed);
         let title = state.draft.shown_title().to_owned();
         drop(state);
+        self.show_people(&people);
         (inner.hooks.moved)(&when, &title, settled);
     }
 
-    /// The chips for what was read, made again only where they changed (so one with the focus keeps it).
-    fn show_chips(&self, reading: &Reading, text: &str) {
+    /// The people's rows, made again only where they changed (so one with the focus keeps it).
+    fn show_people(&self, people: &[Person]) {
         let inner = &self.0;
-        let chips = reading.chips(text, &clock);
-        let words: Vec<String> = chips.iter().map(|chip| chip.words.clone()).collect();
-        if *inner.chip_words.borrow() == words {
+        let same = inner.people.borrow().iter().map(|(person, _)| person).eq(people.iter());
+        if same {
             return;
         }
-        inner.chip_words.replace(words);
-        while let Some(child) = inner.chips.first_child() {
-            inner.chips.remove(&child);
+        for (_, line) in inner.people.take() {
+            inner.lines.remove(&line);
         }
-        for chip in chips {
-            let content = gtk::Box::builder().spacing(4).build();
-            content.append(&gtk::Label::builder().label(&chip.words).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(36).build());
-            content.append(&gtk::Image::builder().icon_name("window-close-symbolic").pixel_size(12).css_classes(["dimmed"]).build());
-            let button = gtk::Button::builder().child(&content).css_classes(["cera-reading"]).tooltip_text("Take back what was read: its words stay in the title").build();
-            button.update_property(&[gtk::accessible::Property::Label(&format!("{}, remove", chip.words))]);
-            let weak = self.downgrade();
-            button.connect_clicked(move |_| {
-                if let Some(inner) = weak.upgrade() {
-                    Card(inner).dismiss(&chip.dismiss);
-                }
+        let mut rows = Vec::new();
+        for person in people {
+            let line = self.person_line(person);
+            inner.lines.insert_before(&line, &inner.add_people);
+            rows.push((person.clone(), line));
+        }
+        inner.people.replace(rows);
+    }
+
+    /// A person's row: their name over their address, and its menu (Make Optional or Make Required, Remove), which
+    /// pressing the row opens too.
+    fn person_line(&self, person: &Person) -> Line {
+        let (primary, secondary) = person.words();
+        let line = Line::new(Icon::Named("avatar-default-symbolic", "Invited"), &primary, Some(&secondary), Does::Acts);
+        let menu = gio::Menu::new();
+        let actions = gio::SimpleActionGroup::new();
+        for (act, words) in person.menu() {
+            let name = match act {
+                PersonAct::Optional => "optional",
+                PersonAct::Required => "required",
+                PersonAct::Remove => "remove",
+            };
+            menu.append(Some(words), Some(&format!("person.{name}")));
+            let action = gio::SimpleAction::new(name, None);
+            let (weak, email) = (self.downgrade(), person.email.clone());
+            action.connect_activate(move |_, _| {
+                let (weak, email) = (weak.clone(), email.clone());
+                // Once the menu has closed: the row it hangs off is made again.
+                glib::idle_add_local_once(move || {
+                    if let Some(inner) = weak.upgrade() {
+                        Card(inner).act_on(&email, act);
+                    }
+                });
             });
-            inner.chips.append(&button);
+            actions.add_action(&action);
         }
-        inner.chips.set_visible(inner.chips.first_child().is_some());
+        line.row().insert_action_group("person", Some(&actions));
+        let button = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Make Optional or Required, Remove").build();
+        button.update_property(&[gtk::accessible::Property::Label(&format!("{primary}: options"))]);
+        line.add_menu(&button);
+        line.on_press(move |_| button.popup());
+        line
+    }
+
+    /// A person's menu acted: made optional or required, or taken off the event (one the sentence read is taken back).
+    fn act_on(&self, email: &str, act: PersonAct) {
+        {
+            let mut state = self.0.state.borrow_mut();
+            match act {
+                PersonAct::Optional => state.start.added.set_optional(email, true),
+                PersonAct::Required => state.start.added.set_optional(email, false),
+                PersonAct::Remove => {
+                    if let Some(back) = state.start.added.remove(email) {
+                        state.start.dismissed.push(back);
+                    }
+                }
+            }
+        }
+        self.refresh(true);
+        let row = self.0.people.borrow().iter().find(|(person, _)| person.email.eq_ignore_ascii_case(email)).map(|(_, line)| line.row().clone());
+        match row {
+            Some(row) => {
+                row.grab_focus();
+            }
+            None => {
+                self.0.add_people.row().grab_focus();
+            }
+        }
+    }
+
+    /// People picked in Add People: each invited, unless the event invites them already.
+    fn add_people(&self, picked: Vec<cera_core::recipients::Address>) {
+        {
+            let mut state = self.0.state.borrow_mut();
+            let state = &mut *state;
+            for address in picked {
+                state.start.added.add(&state.reading, Contact { name: address.name, email: address.email });
+            }
+        }
+        self.show(true);
+    }
+
+    /// "From your words ×" on the line of `kind`: its reading taken back, its words staying in the title.
+    fn take_back(&self, kind: PartKind) {
+        let dismiss = self.0.taken.borrow().iter().find(|(each, _)| *each == kind).map(|(_, dismiss)| dismiss.clone()).unwrap_or_default();
+        if kind == PartKind::Meet {
+            // Taken back, the link stays out, whatever Proton's setting would add.
+            self.0.state.borrow_mut().start.added.meet = Some(false);
+        }
+        self.dismiss(&dismiss);
     }
 
     /// Takes back a reading: its words stay in the title, what was read from them goes.
@@ -517,8 +747,9 @@ impl Card {
         self.focus_title();
     }
 
-    /// Sets the time from the When line or the keys: it stands until the sentence says another.
-    fn set_when(&self, when: Times) {
+    /// Sets the time from the When line, the keys or a drag of the placeholder: it stands until the sentence says
+    /// another.
+    pub fn set_when(&self, when: Times) {
         {
             let mut state = self.0.state.borrow_mut();
             let read = state.reading.reads_when.then(|| state.reading.when.clone());
@@ -563,6 +794,31 @@ impl Card {
                     }
                 }),
             }
+        });
+    }
+
+    /// Add People: a field in the line's place, completed from the account's contacts as the composer's recipients
+    /// are; each person picked becomes a row of their own and the field waits for the next; Return with nothing typed,
+    /// Escape or leaving it closes it (an address typed and left becomes a person too).
+    fn people_editor(&self) {
+        let weak = self.downgrade();
+        self.0.add_people.edits_with(move |line| {
+            let inner = weak.upgrade().expect("the card is open");
+            let field = crate::composer::recipients::Recipients::attendees(new_card::ADD_PEOPLE, &[]);
+            field.set_account(&inner.hooks.account);
+            field.set_suggestions((inner.hooks.people)());
+            {
+                let weak = Rc::downgrade(&inner);
+                field.hand_on(move |picked| {
+                    if let Some(inner) = weak.upgrade() {
+                        Card(inner).add_people(picked);
+                    }
+                });
+            }
+            line.closes_on_return(field.entry());
+            let focus: gtk::Widget = field.entry().clone().upcast();
+            let widget = field.widget().clone();
+            Editor { widget, focus, commit: Box::new(move || field.finish()) }
         });
     }
 
@@ -748,6 +1004,11 @@ struct Ghost {
     animation: RefCell<Option<adw::TimedAnimation>>,
     /// The card, which points at it.
     popover: RefCell<Option<Holder>>,
+    /// Its later days, where it goes on past midnight: a tint of its colour in each day's column, as a drag's ghost's.
+    tails: RefCell<Vec<gtk::Label>>,
+    /// The times it shows now, for a drag of it.
+    when: RefCell<Option<Times>>,
+    title: RefCell<String>,
 }
 
 impl Ghost {
@@ -760,6 +1021,9 @@ impl Ghost {
             asked: Cell::new(0),
             animation: RefCell::default(),
             popover: RefCell::default(),
+            tails: RefCell::default(),
+            when: RefCell::default(),
+            title: RefCell::default(),
         })
     }
 
@@ -798,6 +1062,8 @@ impl Ghost {
             return;
         }
         self.label.set_opacity(1.0);
+        self.when.replace(Some(when.clone()));
+        self.title.replace(title.to_owned());
         let (area, start, end) = drag::area_of(&self.window, when);
         // The drag's ghost's words and look: the title over the times and the length.
         let (title, words) = (title.to_owned(), drag::ghost_rest(when, &zone, false));
@@ -809,6 +1075,7 @@ impl Ghost {
         {
             view.reveal(start, end);
         }
+        drag::place_tails_in(&self.window, &self.tails, area, start, end, &colour);
         let from = self.at.replace(Some((area, start, end)));
         if let Some(animation) = self.animation.borrow_mut().take() {
             animation.skip();
@@ -842,6 +1109,7 @@ impl Ghost {
                             && ghost.asked.get() == asked
                         {
                             drag::dress_ghost(&ghost.window, &ghost.label, area, start, end, &title, &words, &colour);
+                            drag::place_tails_in(&ghost.window, &ghost.tails, area, start, end, &colour);
                             point(&ghost.window, ghost.popover.borrow().as_ref(), area, start, end);
                         }
                     });
@@ -859,12 +1127,60 @@ impl Ghost {
         if self.label.parent().is_some() {
             self.window.ghost_layer().remove(&self.label);
         }
+        for tail in self.tails.take() {
+            if tail.parent().is_some() {
+                self.window.ghost_layer().remove(&tail);
+            }
+        }
+    }
+
+    /// Whether the point `x`, `y` of the grid's host is on the placeholder.
+    fn holds(&self, x: f64, y: f64) -> bool {
+        if !self.label.is_visible() || self.label.parent().is_none() || self.label.opacity() < 1.0 {
+            return false;
+        }
+        let host: gtk::Widget = self.window.host().clone().upcast();
+        host.compute_point(&self.label, &gtk::graphene::Point::new(x as f32, y as f32))
+            .is_some_and(|point| self.label.contains(f64::from(point.x()), f64::from(point.y())))
     }
 }
 
 thread_local! {
     /// The card shown, if any: one at a time.
     static OPEN: RefCell<Option<Holder>> = const { RefCell::new(None) };
+    /// The placeholder of the card shown, and the card, for a drag of the placeholder in the grid.
+    static PLACED: RefCell<Option<(Weak<Ghost>, Weak<Inner>)>> = const { RefCell::new(None) };
+}
+
+/// The placeholder at the point `x`, `y` of the grid's host, while its card is open beside it (not as a bottom sheet):
+/// its times, its title and its colour, and its tile, for a drag that moves or resizes it.
+pub fn grab_at(x: f64, y: f64) -> Option<(Times, String, String, gtk::Widget)> {
+    let (ghost, _) = PLACED.with(|placed| placed.borrow().clone())?;
+    let ghost = ghost.upgrade()?;
+    if !ghost.holds(x, y) || !matches!(ghost.popover.borrow().as_ref(), Some(Holder::Popover(_))) {
+        return None;
+    }
+    let when = ghost.when.borrow().clone()?;
+    let (title, colour) = (ghost.title.borrow().clone(), ghost.colour.borrow().clone());
+    Some((when, title, colour, ghost.label.clone().upcast()))
+}
+
+/// The placeholder dragged to `when`: the card's time, which stands until the sentence says another.
+pub fn dropped(when: Times) {
+    let Some((_, card)) = PLACED.with(|placed| placed.borrow().clone()) else { return };
+    if let Some(inner) = card.upgrade() {
+        let card = Card(inner);
+        card.set_when(when);
+        card.focus_title();
+    }
+}
+
+/// A click on the placeholder: the focus back in its card.
+pub fn focus_card() {
+    let Some((_, card)) = PLACED.with(|placed| placed.borrow().clone()) else { return };
+    if let Some(inner) = card.upgrade() {
+        Card(inner).focus_title();
+    }
 }
 
 /// Shows `draft`, a new event in `user_id`'s account, in the grid with its card open on the title, `text` typed in it.
@@ -954,6 +1270,11 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             let window = window.clone();
             Rc::new(move |when| away(&window, when))
         },
+        people: {
+            let user_id = user_id.clone();
+            Rc::new(move || quick::suggestions_for(&user_id))
+        },
+        account: user_id.clone(),
         meet_automatically: window.calendar_settings_of(&user_id).is_some_and(|settings| settings.meet_links_automatically),
         on_return: {
             let (returned, close) = (Rc::clone(&returned), Rc::clone(&close));
@@ -969,9 +1290,10 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
                 card.close_editors();
                 handed.set(true);
                 close();
-                let (fields, people, start) = {
+                let (fields, people, start, meet) = {
                     let state = card.state();
-                    (state.form_fields(), state.reading.invitees.clone(), state.start.clone())
+                    let people: Vec<Contact> = state.people().into_iter().map(|person| Contact { name: person.name, email: person.email }).collect();
+                    (state.form_fields(), people, state.start.clone(), matches!(state.meet(), Meet::Asked { .. }))
                 };
                 let calendar = window.accounts().into_iter().filter(|calendars| calendars.account.user_id == user_id).flat_map(|calendars| calendars.calendars).find(|calendar| calendar.id == start.calendar);
                 if let Some(calendar) = calendar {
@@ -980,7 +1302,7 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
                         let (window, user_id, first) = (window.clone(), user_id.clone(), first.clone());
                         Rc::new(move || open_card(&window, user_id.clone(), first.clone(), start.clone())) as Rc<dyn Fn()>
                     };
-                    form::show_new_or(&window, &user_id, &calendar, fields, &people, Some(back));
+                    form::show_new_or(&window, &user_id, &calendar, fields, &people, Some(back), meet);
                 }
             })
         },
@@ -1000,7 +1322,9 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     // Under 600sp the card is a bottom sheet, as the event's card is: a popover there would open outside the window.
     let sheet = super::popover::narrow(window).then(|| adw::Dialog::builder().child(&super::popover::sheet_content(card.widget())).title("New Event").presentation_mode(adw::DialogPresentationMode::BottomSheet).build());
     let popover = sheet.is_none().then(|| {
-        let popover = gtk::Popover::builder().child(card.widget()).position(gtk::PositionType::Right).css_classes(["cera-card"]).build();
+        // No pointer grab, so a press on the placeholder reaches the grid and drags it: the card closes itself at a press
+        // elsewhere in the window and at Escape (below), as the event's card opened from outside Cera does.
+        let popover = gtk::Popover::builder().child(card.widget()).position(gtk::PositionType::Right).autohide(false).css_classes(["cera-card"]).build();
         popover.set_parent(window.host());
         popover
     });
@@ -1020,18 +1344,46 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     }
     popover_of.replace(Some(holder.clone()));
     OPEN.with(|open| open.replace(Some(holder)));
+    PLACED.with(|placed| placed.replace(Some((Rc::downgrade(&ghost), card.downgrade()))));
     // Escape with no field open closes the card: nothing is added, and nothing is said.
     let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
     {
-        let (escaped, card) = (Rc::clone(&escaped), card.downgrade());
+        let (escaped, card, close, sheet) = (Rc::clone(&escaped), card.downgrade(), Rc::clone(&close), sheet.is_some());
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape && card.upgrade().is_some_and(|inner| !Card(inner).editing()) {
                 escaped.set(true);
+                // A bottom sheet closes itself at Escape; the popover, asking for no grab, is closed here.
+                if !sheet {
+                    close();
+                    return glib::Propagation::Stop;
+                }
             }
             glib::Propagation::Proceed
         });
     }
     holder_widget.add_controller(keys);
+    // A press in the window outside the card and its placeholder closes it, as a click elsewhere does; one in a popover
+    // of the card's own (the calendars' list, the people's completions, a person's menu) is the card's.
+    let outside = popover.as_ref().map(|_| {
+        let outside = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).button(0).build();
+        let (window_of, close) = (window.clone(), Rc::clone(&close));
+        outside.connect_pressed(move |gesture, _, x, y| {
+            let surface = gesture.current_event().and_then(|event| event.surface());
+            let own = window_of.window().surface();
+            if surface.is_none() || surface != own {
+                return;
+            }
+            let root: &gtk::Widget = window_of.window().upcast_ref();
+            let on_placeholder = root
+                .compute_point(window_of.host(), &gtk::graphene::Point::new(x as f32, y as f32))
+                .is_some_and(|point| grab_at(f64::from(point.x()), f64::from(point.y())).is_some());
+            if !on_placeholder {
+                close();
+            }
+        });
+        window.window().add_controller(outside.clone());
+        outside
+    });
     window.set_editing(true);
     {
         let close = Rc::clone(&close);
@@ -1045,15 +1397,17 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             window.set_editing(false);
             ghost.remove();
             card_of.replace(None);
-            if let Some(popover) = popover {
-                glib::idle_add_local_once(move || popover.unparent());
+            PLACED.with(|placed| placed.take());
+            if let Some(outside) = &outside {
+                window.window().remove_controller(outside);
             }
+            drop(popover);
             if handed.get() {
                 return;
             }
             let (fields, start, draft, extras, meet, title) = {
                 let state = card.state();
-                (state.fields(), state.start.clone(), state.draft.clone(), state.extras(), state.reading.meet, state.draft.shown_title().to_owned())
+                (state.fields(), state.start.clone(), state.draft.clone(), state.extras(), state.meet_making(), state.draft.shown_title().to_owned())
             };
             match fields {
                 Some(fields) if returned.get() => {
@@ -1065,8 +1419,8 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
                             let (window, user_id, first, start) = (window.clone(), user_id.clone(), first.clone(), start.clone());
                             move || open_card(&window, user_id, first, start)
                         };
-                        let meet = if meet { edit::Meet::Add } else { edit::Meet::IfAsked };
-                        edit::make_event(&window, user_id.clone(), start.calendar.clone(), fields, again, meet);
+                        // The button named who is told: no question follows.
+                        edit::make_event(&window, user_id.clone(), start.calendar.clone(), fields, again, meet, false);
                     } else {
                         edit::make_draft(&window, user_id.clone(), draft);
                     }
@@ -1087,6 +1441,7 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
             }
             (None, Some(popover)) => {
                 popover.connect_closed(move |popover| closed(Some(popover.clone())));
+                crate::popovers::unparent_when_closed(popover);
             }
             (None, None) => {}
         }
@@ -1119,7 +1474,7 @@ mod tests {
     use std::rc::Rc;
 
     use adw::prelude::*;
-    use cera_calendar::quick::{self, Contact, Directory, Dismissed, Reading, Settings};
+    use cera_calendar::quick::{self, Contact, Directory, Dismissed, PartKind, Reading, Settings};
     use cera_calendar::recurrence::When as Times;
     use cera_core::calendar::{Draft, When};
 
@@ -1144,7 +1499,7 @@ mod tests {
         details: Cell<u32>,
     }
 
-    fn card(told: &Rc<Told>, text: &str) -> Card {
+    fn card_with(told: &Rc<Told>, text: &str, automatic: bool) -> Card {
         let read = |text: &str, chosen: Option<&quick::Chosen>, dismissed: &[Dismissed]| -> Reading {
             let now = jiff::civil::date(2027, 1, 30).at(9, 0, 0, 0).to_zoned(zone()).expect("now");
             let directory = Directory::new(vec![Contact { name: "Jane Doe".into(), email: "jane@example.com".into() }]);
@@ -1162,7 +1517,9 @@ mod tests {
                 Times::Timed { start, .. } if start.date().month() != 2 => Some("not in this week"),
                 _ => None,
             }),
-            meet_automatically: false,
+            people: Rc::new(Rc::default),
+            account: "u".to_owned(),
+            meet_automatically: automatic,
             on_return: {
                 let told = Rc::clone(told);
                 Rc::new(move || told.returned.set(told.returned.get() + 1))
@@ -1177,44 +1534,90 @@ mod tests {
         Card::new(&zone(), draft.clone(), Start::new(&draft, text), calendars, hooks)
     }
 
-    fn chips(card: &Card) -> Vec<String> {
-        card.chips()
-            .iter()
-            .filter_map(|chip| chip.child().and_then(|content| content.first_child()).and_downcast::<gtk::Label>())
-            .map(|label| label.label().to_string())
-            .collect()
+    fn card(told: &Rc<Told>, text: &str) -> Card {
+        card_with(told, text, false)
     }
 
-    /// The sentence typed is read as it is typed: each reading a chip, the When line and the foot saying what Return
-    /// will do; Return in the title is the card's, typing is not.
+    /// The sentence is read as it is typed into the event's own lines, the title it will save over them, and the
+    /// default button names what Return does; Return in the field is the card's, typing is not.
     #[test]
-    fn the_title_reads_a_sentence_and_the_foot_says_what_return_does() {
-        crate::gtk_test::run("the_title_reads_a_sentence_and_the_foot_says_what_return_does", || {
+    fn the_title_reads_a_sentence_and_the_button_names_what_return_does() {
+        crate::gtk_test::run("the_title_reads_a_sentence_and_the_button_names_what_return_does", || {
             let told = Rc::new(Told::default());
             let card = card(&told, "");
-            assert!(chips(&card).is_empty());
-            assert_eq!(card.said().2, "Return: nothing to add yet");
+            assert_eq!(card.said().2, "Add");
+            assert!(!card.add_button().is_sensitive(), "nothing to add yet");
             card.title().emit_activate();
             assert_eq!(told.returned.get(), 0, "nothing to add: Return does nothing");
 
             card.title().set_text("Design review with Jane at 14 on Meet");
-            assert_eq!(chips(&card), ["Invites Jane Doe", "Mon 1 Feb, 14:00 to 15:00", "Proton Meet link"]);
-            let (when, clash, foot) = card.said();
+            let (when, clash, button) = card.said();
             assert_eq!(when, "Monday 1 February 2027", "the drag's day, the time read");
             assert_eq!(clash, "Overlaps “Standup” 09:30 to 10:15");
-            assert_eq!(foot, "Return: asks to send Jane Doe the invitation, then adds it with a Proton Meet link");
+            assert_eq!(button, "Add and Invite Jane");
+            assert!(card.add_button().is_sensitive());
+            assert_eq!(card.add_button().tooltip_text().as_deref(), Some("Adds the event with a Proton Meet link and sends Jane Doe the invitation"));
+            assert_eq!(card.0.heading.label(), "Design review with Jane", "the title it will save");
+            let lines = card.shown_lines();
+            assert_eq!(lines[1..], ["Jane Doe", "Add People", "Work", "Proton Meet", "Add Place", "Add Notes"], "{lines:?}");
+            assert_eq!(card.read_lines(), [PartKind::Day, PartKind::Meet], "the lines the words filled");
             let fields = card.state().fields().expect("something to add");
             assert_eq!(fields.title, "Design review with Jane");
             assert_eq!(fields.attendees.len(), 1);
             assert_eq!(told.returned.get(), 0, "typing is not Return");
             card.title().emit_activate();
             assert_eq!(told.returned.get(), 1);
+            card.add_button().emit_clicked();
+            assert_eq!(told.returned.get(), 2, "the button is Return");
             card.details().emit_clicked();
-            assert_eq!(told.details.get(), 1, "Details… hands it to the form");
+            assert_eq!(told.details.get(), 1, "More… hands it to the form");
         });
     }
 
-    /// The placeholder follows a time once its word is settled, not letter by letter.
+    /// People are added in the card itself, without a word typed: each a row before Add People, made optional by its
+    /// row's menu and removed by it; one the sentence read is taken back, its name staying in the title.
+    #[test]
+    fn people_are_added_and_made_optional_in_the_card() {
+        crate::gtk_test::run("people_are_added_and_made_optional_in_the_card", || {
+            let told = Rc::new(Told::default());
+            let card = card(&told, "Sync with Jane");
+            card.add_people(vec![cera_core::recipients::Address { name: "Ann Berg".into(), email: "ann@example.org".into() }]);
+            assert_eq!(card.said().2, "Add and Invite 2 People");
+            let lines = card.shown_lines();
+            assert_eq!(lines[1..4], ["Jane Doe", "Ann Berg", "Add People"], "{lines:?}");
+            card.act_on("ann@example.org", super::PersonAct::Optional);
+            let fields = card.state().fields().expect("people to invite");
+            let optional: Vec<(&str, bool)> = fields.attendees.iter().map(|invitee| (invitee.email.as_str(), invitee.optional)).collect();
+            assert_eq!(optional, [("jane@example.com", false), ("ann@example.org", true)]);
+            card.act_on("jane@example.com", super::PersonAct::Remove);
+            assert_eq!(card.said().2, "Add and Invite Ann");
+            assert_eq!(card.title().text(), "Sync with Jane", "the words stay");
+            assert_eq!(card.state().fields().expect("Ann").title, "Sync with Jane");
+        });
+    }
+
+    /// The Meet line adds a link without a word typed, and its × leaves it out; Proton's setting adds one for an
+    /// event given people, said on the line before Return, and its × leaves that out too.
+    #[test]
+    fn the_meet_line_adds_and_leaves_out_a_link() {
+        crate::gtk_test::run("the_meet_line_adds_and_leaves_out_a_link", || {
+            let told = Rc::new(Told::default());
+            let card = card_with(&told, "Sync", true);
+            assert_eq!(card.0.meet.primary().label(), "Add Proton Meet Link");
+            card.0.meet.press();
+            assert_eq!(card.0.meet.primary().label(), "Proton Meet");
+            assert_eq!(card.state().meet_making(), super::edit::Meet::Add);
+            card.0.meet_off.emit_clicked();
+            assert_eq!(card.state().meet_making(), super::edit::Meet::No);
+            card.0.state.borrow_mut().start.added.meet = None;
+            card.title().set_text("Sync with Jane");
+            assert_eq!(card.0.meet.secondary_text(), "Added as the event is made, as your Proton setting asks");
+            assert_eq!(card.state().meet_making(), super::edit::Meet::IfAsked);
+        });
+    }
+
+    /// The placeholder follows a time once its word is settled, not letter by letter; a dragged time stands until
+    /// the sentence says another.
     #[test]
     fn the_placeholder_follows_a_settled_time() {
         crate::gtk_test::run("the_placeholder_follows_a_settled_time", || {
@@ -1234,22 +1637,21 @@ mod tests {
         });
     }
 
-    /// Removing a chip keeps its words in the title and drops what was read from them.
+    /// "From your words ×" takes a reading back: its words stay in the title, what was read from them goes.
     #[test]
-    fn a_chip_removed_keeps_its_words_and_drops_the_reading() {
-        crate::gtk_test::run("a_chip_removed_keeps_its_words_and_drops_the_reading", || {
+    fn from_your_words_takes_a_reading_back() {
+        crate::gtk_test::run("from_your_words_takes_a_reading_back", || {
             let told = Rc::new(Told::default());
-            let card = card(&told, "Call with Jane at Café Noir");
-            assert_eq!(chips(&card), ["Invites Jane Doe", "At Café Noir"]);
-            card.chips()[0].emit_clicked();
-            assert_eq!(chips(&card), ["At Café Noir"]);
-            assert_eq!(card.title().text(), "Call with Jane at Café Noir", "the words stay");
-            assert!(card.state().reading.invitees.is_empty(), "no one invited");
-            assert_eq!(card.said().2, "Return: adds it");
-            card.chips()[0].emit_clicked();
-            assert!(chips(&card).is_empty());
+            let card = card(&told, "Call with Jane at Café Noir every Friday");
+            assert_eq!(card.read_lines(), [PartKind::Repeat, PartKind::Place]);
+            card.take_back(PartKind::Place);
+            assert_eq!(card.read_lines(), [PartKind::Repeat]);
+            assert_eq!(card.title().text(), "Call with Jane at Café Noir every Friday", "the words stay");
             assert_eq!(card.state().fields().expect("a title").location, "", "no place");
-            assert_eq!(card.state().fields().expect("a title").title, "Call with Jane at Café Noir");
+            assert!(card.state().fields().expect("a title").title.contains("at Café Noir"));
+            card.take_back(PartKind::Repeat);
+            assert!(card.state().fields().expect("a title").repeat.is_none());
+            assert!(card.read_lines().is_empty());
         });
     }
 

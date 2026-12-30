@@ -8251,6 +8251,27 @@ async fn a_sentence_typed_asks_nothing_and_its_return_what_the_web_app_asks() {
     make(&by_hand, typed_in).await;
     let web = settled_count(&by_hand_fake).await - before;
     assert_eq!(returned, web, "Return costs what making the event by hand costs");
+
+    // The same meeting with nothing typed of it: the person picked in Add People from the contacts read once as the
+    // card opened (no read more), made optional by the row's menu, the link added by the Meet line; Return the same
+    // steps again.
+    let directory = Directory::default();
+    let settings = Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory, dismissed: &[] };
+    let before = settled_count(&fake).await;
+    let bare = quick::read("Design sync every Tuesday at 10 remind me 10 min before", &settings);
+    let mut added = cera_calendar::new_card::Added::default();
+    assert!(added.add(&bare, Contact { name: String::new(), email: TEST_OTHER_USER_EMAIL.to_owned() }));
+    added.set_optional(TEST_OTHER_USER_EMAIL, true);
+    added.meet = Some(true);
+    let people = added.people(&bare);
+    assert_eq!(cera_calendar::new_card::meet(&bare, &added, false, people.len(), "", ""), cera_calendar::new_card::Meet::Asked { from_words: false });
+    let mut picked = fields_of_reading(&bare);
+    cera_core::calendar::set_people(&mut picked, &people);
+    assert_eq!(picked.attendees, vec![Invitee { optional: true, ..Invitee::new(TEST_OTHER_USER_EMAIL) }]);
+    assert_eq!(settled_count(&fake).await - before, 0, "picking people asks nothing");
+    make(&account, picked).await;
+    let picked_cost = settled_count(&fake).await - before;
+    within("people picked in the card", &SENTENCE_MADE, picked_cost, picked_cost);
 }
 
 /// The requests to `fake` since the `since`th once settled, less those of `left_out`, with their kinds.

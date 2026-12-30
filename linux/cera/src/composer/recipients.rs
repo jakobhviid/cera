@@ -370,6 +370,33 @@ impl Recipients {
         self.inner.entry.grab_focus();
     }
 
+    /// Hands on each person as they are picked (a group as its members), the field then left empty for the next: the
+    /// new event's card's Add People, whose people are rows of their own (DESIGN.md, "The new event's card").
+    pub fn hand_on(&self, took: impl Fn(Vec<Address>) + 'static) {
+        let weak = self.weak();
+        self.connect_changed(move || {
+            let Some(field) = Recipients::from(&weak) else { return };
+            let people: Vec<Address> = field
+                .wanted()
+                .into_iter()
+                .flat_map(|wanted| match wanted {
+                    Wanted::Person(address) => vec![address],
+                    Wanted::Group { members, .. } => members,
+                })
+                .collect();
+            if people.is_empty() {
+                return;
+            }
+            field.set_tokens(&[]);
+            took(people);
+        });
+    }
+
+    /// The field's text, for a line that closes on Return where Return has nothing to take (the new event's card).
+    pub fn entry(&self) -> &gtk::Entry {
+        &self.inner.entry
+    }
+
     /// Makes a token of an address typed and not yet one: before the draft is saved for the last time.
     pub fn finish(&self) {
         self.tokenize_text();

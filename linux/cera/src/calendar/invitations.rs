@@ -77,10 +77,7 @@ pub fn show(window: &CalendarWindow, at: &gtk::Widget) {
     let scrolled = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(520).child(&column).build();
     popover.set_child(Some(&scrolled));
     popover.set_parent(at);
-    popover.connect_closed(|popover| {
-        let popover = popover.clone();
-        gtk::glib::idle_add_local_once(move || popover.unparent());
-    });
+    crate::popovers::unparent_when_closed(&popover);
     {
         let (window, items, popover) = (window.clone(), items.clone(), popover.clone());
         list.connect_row_activated(move |_, row| {

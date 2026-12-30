@@ -38,6 +38,8 @@ struct How {
     making: bool,
     at_attendees: bool,
     cancelled: Option<Rc<dyn Fn()>>,
+    /// The new event's card asked for a Proton Meet link: the form says one will be added, made when it is saved.
+    meet: bool,
 }
 
 /// What Repeat's rule is: none, one the form models (its choices and Custom…), or one beyond the form, kept as it is.
@@ -489,7 +491,7 @@ fn show_at(window: &CalendarWindow, item: &Item, at_attendees: bool) {
             Ok::<_, cera_core::mail::MailError>((fields, suggestions, calendar))
         },
         move |read| match read {
-            Ok((fields, suggestions, calendar)) => build(&window, &item, fields, suggestions, calendar, How { making: false, at_attendees, cancelled: None }),
+            Ok((fields, suggestions, calendar)) => build(&window, &item, fields, suggestions, calendar, How { making: false, at_attendees, cancelled: None, meet: false }),
             Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
         },
     );
@@ -538,7 +540,7 @@ fn new_item(user_id: &str, calendar: &CalendarInfo, fields: &EventFields, people
 /// in `calendar`, asking first where it invites people; Cancel makes nothing. `people` are the names of those
 /// invited, by address, for their tokens.
 pub fn show_new(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, fields: EventFields, people: &[cera_calendar::quick::Contact]) {
-    show_new_or(window, user_id, calendar, fields, people, None);
+    show_new_or(window, user_id, calendar, fields, people, None, false);
 }
 
 /// [`show_new`], with `cancelled` called where the form is left without saving, so the placeholder or the line it came
@@ -550,6 +552,7 @@ pub fn show_new_or(
     fields: EventFields,
     people: &[cera_calendar::quick::Contact],
     cancelled: Option<Rc<dyn Fn()>>,
+    meet: bool,
 ) {
     let Some(open) = edit::account(window, user_id) else { return };
     let item = new_item(user_id, calendar, &fields, people, &window.zone_of());
@@ -562,7 +565,7 @@ pub fn show_new_or(
             (suggestions, calendar)
         },
         move |(suggestions, calendar)| {
-            build(&window, &item, fields, suggestions, calendar, How { making: true, at_attendees: false, cancelled });
+            build(&window, &item, fields, suggestions, calendar, How { making: true, at_attendees: false, cancelled, meet });
         },
     );
 }
@@ -576,7 +579,7 @@ fn build(
     defaults: Option<cera_core::calendar::CalendarDetails>,
     how: How,
 ) {
-    let How { making, at_attendees, cancelled } = how;
+    let How { making, at_attendees, cancelled, meet: meet_asked } = how;
     let original = if making { EventFields { attendees: Vec::new(), ..fields.clone() } } else { fields.clone() };
     // The attendees' names, from the event as the calendar shows it.
     let attendee_names: std::collections::HashMap<String, String> = item
@@ -614,6 +617,9 @@ fn build(
         super::meet::MeetGroup::new(window, open, fields.conference.clone(), move || chosen.borrow().clone(), move || typed.text().to_string())
     });
     if let Some(meet) = &meet {
+        if meet_asked {
+            meet.promise();
+        }
         page.add(&meet.group);
     }
 
@@ -965,9 +971,8 @@ fn build(
         .collect();
     let attendees = crate::composer::recipients::Recipients::attendees("Attendees", &known);
     attendees.set_account(&item.user_id);
-    if !making {
-        attendees.set_optional(&fields.attendees.iter().filter(|invitee| invitee.optional).map(|invitee| invitee.email.clone()).collect::<Vec<_>>());
-    }
+    // Those the new event's card made optional stay so.
+    attendees.set_optional(&fields.attendees.iter().filter(|invitee| invitee.optional).map(|invitee| invitee.email.clone()).collect::<Vec<_>>());
     // An attendee's token opens their person popover on a click, as the event's popover's names do.
     attendees.open_people_in(crate::person_popover::Host::calendar(window));
     attendees.set_suggestions(Rc::new(suggestions));
@@ -1165,7 +1170,7 @@ fn build(
                 let meet = if adds_meet { edit::Meet::Add } else { edit::Meet::No };
                 edit::make_event(&window, item.user_id.clone(), calendar_id, changed, move || {
                     show_new(&again_window, &again_item.user_id, &again_item.calendar, again_fields, &people);
-                }, meet);
+                }, meet, true);
                 return;
             }
             if changed == original && !adds_meet {
@@ -1317,7 +1322,7 @@ mod tests {
         };
         let mut item = new_item("u", &calendar, &fields, &[], &zone);
         item.occurrence.changed_occurrence = changed_occurrence;
-        build(&window, &item, fields, Vec::new(), defaults, How { making: false, at_attendees: false, cancelled: None });
+        build(&window, &item, fields, Vec::new(), defaults, How { making: false, at_attendees: false, cancelled: None, meet: false });
         settle();
         let content = window.window().visible_dialog().and_then(|dialog| dialog.child()).expect("the form is shown");
         (window, content)
