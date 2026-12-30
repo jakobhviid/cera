@@ -3038,7 +3038,12 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   tabs as first drawn, in the order of GNOME's sidebar (Accounts, General, Appearance, Notifications, Reading,
   Composing, Filters, Calendar, Contacts, Privacy, AI Agents, Filters as Mail's Rules pane; Appearance and Contacts
   are the family's own pages, with Contacts from the System in Contacts), or, recommended, GNOME's pages by name and
-  in GNOME's order, Accounts first.
+  in GNOME's order, Accounts first. **Built (9A, 2026-12-30):** GNOME's pages by name and order as tabs (Accounts,
+  General, Appearance, Mail, Calendar, Privacy and Security, AI Agents; Notifications waits for the Mac's own
+  notifications), drawn from the core's rows (`View::Settings`: `cera_core::settings_page`), one window of each app
+  over the same settings, applied at once with no Apply; a Proton setting says "Your setting in Proton, the same on
+  every device" under its row and, with two accounts or more, has one control for each; Sign Out… asks with no default
+  button, Return never answers it.
 - **Built on GNOME (2026-12-27):** Preferences… in the main menu, Go To and Ctrl+comma open one window, raised
   when asked for again; Escape closes it. **It comes up over the window it was asked from, at that window's page,
   never raising another (maintainer, 2026-12-29):** from Calendar over Calendar at Calendar's page, from Mail over

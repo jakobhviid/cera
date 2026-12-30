@@ -17,5 +17,6 @@ struct ContactsApp: App {
             }
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)
+        SettingsWindow(model: model)
     }
 }

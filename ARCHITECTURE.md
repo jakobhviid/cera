@@ -2370,10 +2370,9 @@ rules over SSH). Built 2026-12-28 on GNOME: the Read and Interface groups; actin
   and Allow AI Agents is on (`aiAgents` in the core's `settings.json`, which the tool reads from its own container,
   the same bundle's), it asks Launch Services to open the core, not brought forward, and waits up to 20 seconds for the
   socket (the core opens every account first); with the switch off it says where to turn it on. Allow AI Agents is
-  the core's setting (`Preferences::ai_agents`, off by default, `CoreProcess::set_ai_agents`); Settings' AI Agents page
-  and its switch for each account are 9A's, and until then the core's menu bar item switches it, and "AI Agents See
-  Every Account" and "See No Account" stand in for the accounts' switches (`ai-agents.json`; `-allowAIAgents` and
-  `-agentsSeeEveryAccount` at the core's start, for the checks on the VM). The Interface tools cross the wire to the
+  the core's setting (`Preferences::ai_agents`, off by default), switched on Settings' AI Agents page, which also holds
+  the switch for each account an agent sees (`ai-agents.json`, all off at first, an account signed out forgotten), how
+  many agents are connected (`Process::agents_connected`) and Copy of the command above. The Interface tools cross the wire to the
   apps (ARCHITECTURE.md, "The wire", "An AI agent looking"); each app draws its own window with AppKit
   (`cacheDisplay` of the window's frame view, a `WKWebView` by WebKit's own snapshot composited over, since AppKit
   leaves it blank), which needs no screen recording and has nothing else of the screen in it
@@ -2787,7 +2786,7 @@ budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` driv
 at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
 accounts and their standing, the sidebar's places with their counts, and Mark as Read; the core process's page while
 it is not open and its own commands; signing an account in; an AI agent's look at the apps' windows; each app's
-window-level pages and menus; and Go To.
+window-level pages and menus; Go To; and the Settings window with its changes, Undo and the request guard's word.
 
 - **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
   head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; so far a window's picture for an AI agent). A head past 16 MB or a tail past
@@ -2831,6 +2830,39 @@ window-level pages and menus; and Go To.
   and a command the tables title only for what is selected left out until its window comes. A page's offer is likewise
   a command, an act or a question asked first (`Offer::asks`). Every word of the sign-in is `cera_core::sign_in_page`'s,
   which GNOME's page reads too.
+- **The Settings window's rows** (`View::Settings`, `View::Preferences`; `cera_core::settings_page`, 9A): the pages
+  of the catalog (`settings_rows`) in GNOME's order and by GNOME's names (Accounts, General, Appearance, Mail, Calendar,
+  Privacy and Security, AI Agents; Notifications is left out until the Mac posts them, Calendar's and Contacts' own
+  rows as GNOME has them), as one list: a head for each page, then its settings, each with its group, title, the line
+  saying what it changes, the **setting's name** a change is made by, "Your setting in Proton, the same on every
+  device" where Proton keeps it, and its **slots**, one for a setting of Cera's and one for each open account where
+  Proton keeps it and there are two or more (labelled by the account). A slot is a control the window draws
+  (`Control`: a switch, a choice, a stepper, a text, a button with the question it asks first, or a note), so no
+  setting is drawn by name in Swift. The Settings view is read when the window opens, as GNOME's Preferences is:
+  Cera's own settings and the accounts' names from files, Proton's from the store (`OpenAccount::proton_settings`) and
+  the one calendar call, asked once and kept a few minutes, so showing it, again and again, asks Proton nothing more
+  than that one request (`the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes`). `Preferences` is
+  Cera's own settings alone, which every app keeps open: it is what follows them outside the window (Style, an offer),
+  and while Open at Login's offer is due (`login::offer_due`, with a login item to offer) it holds the offer as a row
+  of its own (`open-at-login-offer`, the words `login`'s), which the app that has just signed an account in asks and
+  answers.
+- **A change** (`ToCore::Change`: a setting's name, an account where it is an account's, and a value: switch, choice,
+  number, text or press) is answered `done` or `refused` in the core's words, with the setting as it was. Cera's own
+  settings are saved at once and followed (`settings_page::follow`: Sender Avatars, Website Icons, Allow AI Agents,
+  which the process is asked to serve or stop, and the rest read when needed); one of Proton's is **one PUT** with none
+  if the value is what it already is, and Proton's refusal is "Proton did not take the change: …" with nothing changed.
+  An account's name and tint are kept on this computer (`account_names`: no two accounts share a name, at most 24
+  characters), and Sign Out… ends the account's session at Proton once (`OpenAccount::sign_out_alone`; the account is
+  taken off what the apps are served first and put back if it fails), then forgets its name and what an AI agent was
+  allowed of it (`AgentAccounts::forget`). An account Proton had signed out is removed from this computer alone,
+  asking Proton nothing. Open at Login is the platform's (`SMAppService` on the Mac, behind the bridge's `Platform`),
+  as is Keep Running in the Background, the core's own setting.
+- **Undo** is the command `undo`: the last Mark as Read the core did (`triage::Undo::Marks`, kept in the core, the
+  apps' alone for a window's life) marked unread, refused with "Nothing to undo" otherwise; ten minutes at most, as
+  GNOME's. The Mac has no toasts, so ⌘Z is its only way; moves, labels and sends come with their windows.
+- **What the core says once** (`FromCore::Said`): a kind of request the request guard stopped
+  (`guard::Stop::words`, the words GNOME's toast says) goes to every connected app, which shows it over its window
+  until dismissed.
 - **A command** (`ToCore::Command`; rule 6) is one message for every command: its name in the core's tables, its
   account, the rows' IDs as the views give them (the store's), whether they are conversations, and the place they are
   shown in. The answer is `done` with the rows it changed, or `refused` in the core's words; a later `failed` says

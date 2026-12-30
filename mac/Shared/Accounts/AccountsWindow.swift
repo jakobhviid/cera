@@ -10,6 +10,7 @@ struct AccountsWindow: View {
     let model: ClientModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Connected(model: model) {
@@ -18,6 +19,7 @@ struct AccountsWindow: View {
                     SignInView(model: model, own: false).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack(spacing: 0) {
+                        if let said = model.said { SaidLine(model: model, words: said) }
                         if let notice = model.pages["signed-out"] ?? model.pages["notice"] { NoticeLine(page: notice) }
                         AccountList(model: model, accounts: accounts)
                     }
@@ -32,6 +34,8 @@ struct AccountsWindow: View {
             let dismiss = dismissWindow
             model.openWindow = { open(id: $0) }
             model.dismissWindow = { dismiss(id: $0) }
+            let settings = openSettings
+            model.openSettings = { settings() }
             model.start()
         }
     }

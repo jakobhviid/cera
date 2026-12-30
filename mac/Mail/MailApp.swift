@@ -18,5 +18,6 @@ struct MailApp: App {
             }
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)
+        SettingsWindow(model: model)
     }
 }

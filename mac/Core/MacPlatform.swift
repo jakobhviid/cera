@@ -1,5 +1,5 @@
 // What only the Mac knows, for the core process (cera-bridge's `Platform`): the person's clock, the check of each
-// app's code at the socket's other end (PeerCheck.swift), whether the background holds back, and the end.
+// app's code at the socket's other end (PeerCheck.swift), whether the background holds back, Open at Login, and the end.
 import CeraCoreBridge
 import Foundation
 import Network
@@ -58,6 +58,12 @@ final class MacPlatform: Platform, @unchecked Sendable {
         defer { lock.unlock() }
         return constrained || ProcessInfo.processInfo.isLowPowerModeEnabled
     }
+
+    /// Open at Login as `SMAppService.mainApp` reads it now.
+    func loginStatus() -> LoginStatus { CoreDelegate.currentLoginStatus }
+
+    /// The Settings window's Open at Login (and the offer's), through the same registration the menu bar item uses.
+    func setLogin(on: Bool) -> LoginStatus { CoreDelegate.registerAtLogin(on, log: tree.log) }
 
     func ended() {
         monitor.cancel()

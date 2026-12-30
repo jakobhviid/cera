@@ -92,6 +92,7 @@ final class SignInModel {
             step = .start
             ClientModel.shared.dismissWindow?("signin")
             ClientModel.shared.present()
+            ClientModel.shared.offerLogin()
         case .already(let account, let page):
             step = .already(account: account, page: page)
         case .ended(let page):

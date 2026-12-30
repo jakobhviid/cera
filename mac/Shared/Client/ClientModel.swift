@@ -8,6 +8,7 @@
 import AppKit
 import CeraClientBridge
 import Observation
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -24,6 +25,14 @@ final class ClientModel {
     private(set) var pages: [String: Page] = [:]
     /// The menus, by key (`app`, `file`, … and `dock`), and their order.
     private(set) var menus: [String: MenuRow] = [:]
+    /// The Settings window's rows (Cera's own settings, Proton's of each account, the accounts, the AI agents), while
+    /// the window is open (mac/Shared/Settings/).
+    private(set) var settings: [SettingsRow] = []
+    /// Cera's own settings alone, always: what follows them outside the window (the style, Open at Login's offer).
+    private(set) var preferences: [SettingsRow] = []
+    /// Words the core said once, to the window in use (the request guard stopped a kind of request), shown over the
+    /// window until dismissed.
+    var said: String?
     /// What happened, newest last, for Copy Troubleshooting Information.
     private(set) var notes: [String] = []
     /// The account the window shows (Show Account after An account already in Cera).
@@ -35,9 +44,13 @@ final class ClientModel {
 
     private(set) var client: AppClient?
     private var views: [OpenView] = []
+    private var host: ClientHost?
+    private var settingsView: OpenView?
     /// Opens a scene's window by its id, or brings it forward: SwiftUI's `openWindow`, given by the first window.
     var openWindow: ((String) -> Void)?
     var dismissWindow: ((String) -> Void)?
+    /// Opens the Settings window: SwiftUI's `openSettings`, given by the first window.
+    var openSettings: (() -> Void)?
 
     var kind: AppKind {
         switch tree.kind {
@@ -57,7 +70,8 @@ final class ClientModel {
         self.client = client
         signIn.client = client
         note("\(tree.name(of: tree.kind)) \(tree.version) (build \(tree.build)) from \(tree.root.path)")
-        views = [ViewKind.accounts, .pages, .menus].map { client.open(what: $0, listener: host) }
+        self.host = host
+        views = [ViewKind.accounts, .pages, .menus, .preferences].map { client.open(what: $0, listener: host) }
         client.start()
     }
 
@@ -70,8 +84,99 @@ final class ClientModel {
         case .accounts(let rows): accounts = rows
         case .pages(let rows): pages = Dictionary(rows.map { ($0.key, $0.page) }, uniquingKeysWith: { first, _ in first })
         case .menus(let rows): menus = Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        case .settings(let rows): settings = rows
+        case .preferences(let rows):
+            preferences = rows
+            applyStyle()
         case .places: break
         }
+    }
+
+    /// The Settings window opens its view while it shows, as GNOME's Preferences reads when it opens, and closes it.
+    func settingsShown(_ shown: Bool) {
+        if shown {
+            guard settingsView == nil, let client, let host else { return }
+            settingsView = client.open(what: .settings, listener: host)
+        } else {
+            settingsView?.close()
+            settingsView = nil
+            settings = []
+        }
+    }
+
+    /// Style (Follow System, Light, Dark) as the core's Preferences say it; the Mac's way of showing each.
+    private func applyStyle() {
+        guard let row = preferences.first(where: { $0.setting == "style" }),
+              case .choice(_, let selected)? = row.slots.first?.control else { return }
+        let appearance: NSAppearance? = switch selected {
+        case "light": NSAppearance(named: .aqua)
+        case "dark": NSAppearance(named: .darkAqua)
+        default: nil
+        }
+        if NSApp.appearance != appearance { NSApp.appearance = appearance }
+    }
+
+    /// The core said something once: the request guard stopped a kind of request.
+    func told(said words: String) {
+        note("the core said something to the window in use")
+        said = words
+    }
+
+    // MARK: Settings
+
+    /// One setting changed, by the name the row carries; Proton's refusal or the core's said where it is refused, the
+    /// setting as it was.
+    func change(_ setting: String, account: String? = nil, to value: Value) {
+        guard let client else { return }
+        note("changed: \(setting)")
+        Task {
+            switch await client.change(change: SettingChange(setting: setting, account: account, value: value)) {
+            case .done: break
+            case .refused(let words), .lost(let words):
+                ClientModel.shared.note("\(setting): \(words)")
+                ClientModel.shared.say(words)
+            }
+        }
+    }
+
+    /// A button of the Settings window: the act it names, or a press of its row's setting, asking first where the
+    /// core says to.
+    func press(_ row: SettingsRow, _ slot: Slot) {
+        guard case .button(_, let act, let url, let words, _, let asks) = slot.control else { return }
+        if let asks, !confirm(asks, noDefault: true) { return }
+        guard let act else {
+            change(row.setting, account: slot.account, to: .press)
+            return
+        }
+        switch act {
+        case "open-url":
+            if let url, let address = URL(string: url) { NSWorkspace.shared.open(address) }
+        case "copy-command":
+            if let words {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(words, forType: .string)
+            }
+        case "open-login-items": SMAppService.openSystemSettingsLoginItems()
+        default: perform(act, account: slot.account)
+        }
+    }
+
+    /// Open at Login's offer, once, after a sign-in (the core's row is there while it is due), saying why.
+    func offerLogin() {
+        guard let offer = preferences.first(where: { $0.setting == "open-at-login-offer" }) else { return }
+        let alert = NSAlert()
+        alert.messageText = offer.title
+        alert.informativeText = offer.meaning
+        // The core lists the answers with yes last; the alert's first button is its default, on the right.
+        let acts = offer.slots.reversed().compactMap { slot -> (String, String)? in
+            guard case .button(let title, let act, _, _, _, _) = slot.control, let act else { return nil }
+            return (title, act)
+        }
+        for (title, _) in acts { alert.addButton(withTitle: title) }
+        NSApp.activate()
+        let at = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        guard acts.indices.contains(at) else { return }
+        change(offer.setting, to: .choice(acts[at].1))
     }
 
     func routed(_ route: Route) {
@@ -99,6 +204,7 @@ final class ClientModel {
     }
 
     func note(_ line: String) {
+        tree.log.notice("\(line, privacy: .public)")
         notes.append(line)
         if notes.count > 60 { notes.removeFirst(notes.count - 60) }
     }
@@ -174,6 +280,9 @@ final class ClientModel {
             NSApp.activate()
             NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: unofficialNotice)])
         case "quit-cera": command("quit-cera")
+        case "settings":
+            NSApp.activate()
+            openSettings?()
         case "show-mail": show(.mail)
         case "show-calendar": show(.calendar)
         case "show-contacts": show(.contacts)
@@ -215,8 +324,9 @@ final class ClientModel {
 
     // MARK: Asking and saying
 
-    /// The core's question, its first button doing it and the second (the default) not.
-    private func confirm(_ question: Question) -> Bool {
+    /// The core's question, its first button doing it and the second (the default) not; with `noDefault` neither is
+    /// the default (Sign Out: a Return never signs an account out, nor answers for the person), Escape cancelling.
+    func confirm(_ question: Question, noDefault: Bool = false) -> Bool {
         let alert = NSAlert()
         alert.messageText = question.title
         alert.informativeText = question.words
@@ -224,12 +334,12 @@ final class ClientModel {
         alert.addButton(withTitle: question.cancel)
         alert.buttons[0].hasDestructiveAction = true
         alert.buttons[0].keyEquivalent = ""
-        alert.buttons[1].keyEquivalent = "\r"
+        alert.buttons[1].keyEquivalent = noDefault ? "\u{1b}" : "\r"
         return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// The core's words where a command it was asked came to nothing.
-    private func say(_ words: String) {
+    func say(_ words: String) {
         let alert = NSAlert()
         alert.messageText = words
         alert.runModal()
@@ -262,11 +372,11 @@ final class ClientHost: AppHost, ViewListener {
     func failed(ask: UInt64, words: String) { onMain { ClientModel.shared.failed(words) } }
 
     func note(line: String) {
-        Tree.current.log.notice("\(line, privacy: .public)")
         onMain { ClientModel.shared.note(line) }
     }
 
     func rows(rows: ViewRows) { onMain { ClientModel.shared.told(rows) } }
+    func said(words: String) { onMain { ClientModel.shared.told(said: words) } }
 
     /// An AI agent looks at this app's windows (mac/Shared/Looking/).
     func look(ask: UInt64, look: Look) {

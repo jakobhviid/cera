@@ -9,15 +9,13 @@
 // Launch arguments, for the checks on the test VM (each also in the menu bar item where a person would find it):
 //   -postTestNotification YES      a notification posted at the start
 //   -openAtLogin on|off            Open at Login switched, through SMAppService.mainApp
-//   -keepRunning on|off            Keep Running in the Background switched (the core's setting; Settings, 9A)
-//   -allowAIAgents on|off          Allow AI Agents switched (the core's setting: the MCP server on mcp.sock; Settings, 9A)
-//   -agentsSeeEveryAccount on|off  an agent sees every account, or none (a stand-in for 9A's switch per account)
 //   -showInMenuBar on|off          Show in Menu Bar switched (the core's setting; Settings, 9A, draws its row)
 //   -showNextEvent on|off          Show Next Event in Menu Bar switched (the same)
 //   -probeLongPaths YES            sockets bound at the lengths a 31-character account name and longer give
 import AppKit
 import CeraCoreBridge
 import Observation
+import OSLog
 import ServiceManagement
 import SwiftUI
 import UserNotifications
@@ -36,8 +34,6 @@ struct CoreApp: App {
 final class CoreMenuState {
     static let shared = CoreMenuState()
     var openAtLogin = CoreDelegate.loginStatus
-    var keepRunning = true
-    var aiAgents = false
     var nextEvent = false
 }
 
@@ -81,14 +77,9 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         if UserDefaults.standard.bool(forKey: "probeLongPaths") { probeLongPaths() }
         setUpNotifications()
         if let wanted = UserDefaults.standard.string(forKey: "openAtLogin") { setOpenAtLogin(wanted == "on") }
-        if let wanted = UserDefaults.standard.string(forKey: "keepRunning") { setKeepRunning(wanted == "on") }
-        if let wanted = UserDefaults.standard.string(forKey: "allowAIAgents") { setAIAgents(wanted == "on") }
-        if let wanted = UserDefaults.standard.string(forKey: "agentsSeeEveryAccount") {
-            setAgentsSeeEveryAccount(wanted == "on")
-        }
         startMenuBar()
         showInMenu()
-        tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public); Keep Running in the Background: \(self.keepRunning ? "on" : "off", privacy: .public); Allow AI Agents: \(self.aiAgents ? "on" : "off", privacy: .public)")
+        tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public)")
         if UserDefaults.standard.bool(forKey: "postTestNotification") { postTestNotification() }
     }
 
@@ -127,8 +118,8 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         do {
             let core = try CoreProcess(
                 folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform,
-                notifications: notifications
-            )
+                notifications: notifications,
+                agentCommand: agentCommand)
             self.core = core
             listenForMenuBar(core)
             tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")
@@ -142,6 +133,12 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             tree.log.error("the core did not start: \(error.localizedDescription, privacy: .public)")
             return false
         }
+    }
+
+    /// What an AI agent's configuration runs to reach Cera: the core's own binary with --mcp (the AI Agents page's Copy).
+    private var agentCommand: String? {
+        guard let path = Bundle.main.executableURL?.path else { return nil }
+        return (path.contains(" ") ? "'\(path)'" : path) + " --mcp"
     }
 
     /// The core process has ended (Quit Cera, or the last app gone with Keep Running in the Background off): so does
@@ -285,14 +282,15 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     /// Open at Login as the bridge reads SMAppService's status (`open_at_login`): "requires approval", where the
     /// person switched Cera off under Background App Activity in System Settings (section 11, row 6), is off, as System
     /// Settings shows it; never registered is off.
-    static var loginSwitch: LoginSwitch {
-        let status: LoginStatus = switch SMAppService.mainApp.status {
+    static var loginSwitch: LoginSwitch { openAtLogin(status: currentLoginStatus) }
+
+    nonisolated static var currentLoginStatus: LoginStatus {
+        switch SMAppService.mainApp.status {
         case .enabled: .enabled
         case .requiresApproval: .requiresApproval
         case .notFound: .notFound
         default: .notRegistered
         }
-        return openAtLogin(status: status)
     }
 
     static var loginStatus: String { loginSwitch.words }
@@ -308,61 +306,26 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     private func setOpenAtLogin(_ on: Bool) {
+        _ = CoreDelegate.registerAtLogin(on, log: tree.log)
+        showInMenu()
+    }
+
+    /// Registers the core as a login item or unregisters it, and says how `SMAppService` reads afterwards (a failure is
+    /// the status it was). The Settings window's switch reaches it through the platform (MacPlatform.setLogin).
+    nonisolated static func registerAtLogin(_ on: Bool, log: Logger) -> LoginStatus {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            tree.log.notice("Open at Login switched \(on ? "on" : "off", privacy: .public): \(CoreDelegate.loginStatus, privacy: .public)")
+            log.notice("Open at Login switched \(on ? "on" : "off", privacy: .public): \(openAtLogin(status: currentLoginStatus).words, privacy: .public)")
         } catch {
-            tree.log.error("Open at Login not switched \(on ? "on" : "off", privacy: .public): \(error.localizedDescription, privacy: .public)")
+            log.error("Open at Login not switched \(on ? "on" : "off", privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-        showInMenu()
+        return currentLoginStatus
     }
 
     /// The menu's rows from the switches as they now stand.
     private func showInMenu() {
         CoreMenuState.shared.openAtLogin = CoreDelegate.loginStatus
-        CoreMenuState.shared.keepRunning = keepRunning
-        CoreMenuState.shared.aiAgents = aiAgents
         CoreMenuState.shared.nextEvent = showNextEventInMenuBar
-    }
-
-    // MARK: Keep Running in the Background (section 5; its switch is Settings, General's, 9A)
-
-    var keepRunning: Bool { core?.keepRunning() ?? true }
-
-    func toggleKeepRunning() { setKeepRunning(!keepRunning) }
-
-    private func setKeepRunning(_ on: Bool) {
-        do {
-            try core?.setKeepRunning(on: on)
-            tree.log.notice("Keep Running in the Background switched \(on ? "on" : "off", privacy: .public)")
-        } catch {
-            tree.log.error("Keep Running in the Background not switched: \(error.localizedDescription, privacy: .public)")
-        }
-        showInMenu()
-    }
-
-    // MARK: Allow AI Agents (ARCHITECTURE.md, "Cera for AI agents"; its switch is Settings, AI Agents', 9A's)
-
-    /// The MCP server on mcp.sock is the core's (`cera_core::mcp::server`), served while this is on and the core is
-    /// open; the stdio tool (MCPTool.swift) reaches it.
-    var aiAgents: Bool { core?.aiAgents() ?? false }
-
-    func toggleAIAgents() { setAIAgents(!aiAgents) }
-
-    private func setAIAgents(_ on: Bool) {
-        do {
-            try core?.setAiAgents(on: on)
-            tree.log.notice("Allow AI Agents switched \(on ? "on" : "off", privacy: .public)")
-        } catch {
-            tree.log.error("Allow AI Agents not switched: \(error.localizedDescription, privacy: .public)")
-        }
-        showInMenu()
-    }
-
-    /// A stand-in until the AI Agents page has a switch for each account (9A): an agent sees every account, or none.
-    func setAgentsSeeEveryAccount(_ on: Bool) {
-        core?.setAgentsSeeEveryAccount(on: on)
-        tree.log.notice("AI agents see \(on ? "every account" : "no account", privacy: .public)")
     }
 
     // MARK: Quit Cera (section 5)
