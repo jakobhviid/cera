@@ -211,6 +211,15 @@ maintainer says; each with where it is and how it shows):
   GNOME's dash and app grid the drawing is as large as GNOME's own (Calendar's page 48 by 51 and Contacts' card 44 by
   51 pixels in the dash, Files 44 by 56, Settings 60 by 61, the Tour's balloon 48 by 62), a little shorter than the
   tallest of them; not redrawn. The software page's icon is the cut, rounded copy (the website's repository, 2026-12-29).
+- **The launcher icons still sit small in the dash** (maintainer, 2026-12-30, beside Proton Mail, Proton Meet, Discord
+  and Claude, which fill their tiles). The maintainer asked on 2026-12-29 for the margin round the shipped icon to go;
+  only the pictures were cut (`picture/`), and the desktop icon kept GNOME's margin (Mail's letter 112 by 85 of 128,
+  Calendar's page 96 by 101, Contacts' card 88 by 101). To fix at the source, not by cutting the viewBox afterwards:
+  `draw.py`'s `OBJECTS` drawn to the square's edge (the letter the whole width, page and card with their lower edge the
+  whole height, proportions kept), Linux's rounded square the whole square, no shadow outside it; the Mac keeps Apple's
+  grid; the tray's colour letter keeps its own. A draft is on the local branch `wip/icon-fill` (one commit: the drawing,
+  the SVGs, DESIGN.md, `site/build.py`), unchecked: start from it or redo it. Check the dash and app grid on the GNOME
+  VM and KDE's panel beside other apps, the App Icon rows in Preferences, About and the sign-in page.
 - **The hover buttons overlap the row's time and labels** (maintainer's screenshot, 2026-12-30: the envelope, archive
   and bin drawn over "Private 05:14", both readable through the gaps). DESIGN.md asks for an overlay with a short fade
   over the text behind; the bar (`list_row.rs`, `.cera-hover`, `row_hover.rs`) has no background. Fix, decided with
