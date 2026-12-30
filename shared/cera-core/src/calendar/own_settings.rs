@@ -152,12 +152,20 @@ impl CalendarInfo {
 }
 
 impl OpenAccount {
-    /// What the calendar `calendar_id` gives its new events where [`Self::calendar_details`] has it kept now, else
-    /// none: never asks Proton. The event's popover says the calendar's reminders in words by it when it can, and
-    /// "from the calendar" alone when it cannot, so opening an event adds no request.
+    /// What the calendar `calendar_id` gives its new events as the core keeps it: [`Self::calendar_details`]'s answer
+    /// while fresh, else the settings the store keeps with the calendar's bootstrap (read with it, and followed from
+    /// the calendar's change log); none where neither has them. Never asks Proton: the event's card and pane say the
+    /// calendar's reminders in words by it, so opening an event adds no request.
     pub async fn kept_calendar_details(&self, calendar_id: &str) -> Option<CalendarDetails> {
-        let kept = self.calendar_list().details.lock().await;
-        kept.get(calendar_id).filter(|(at, _)| at.elapsed() < LIST_KEPT).map(|(_, details)| details.clone())
+        {
+            let kept = self.calendar_list().details.lock().await;
+            if let Some((_, details)) = kept.get(calendar_id).filter(|(at, _)| at.elapsed() < LIST_KEPT) {
+                return Some(details.clone());
+            }
+        }
+        let mut tether = self.context().user_stash().connection();
+        let settings = super::store::calendar_settings(&mut tether, calendar_id).await.ok().flatten()?;
+        Some(details_of(&settings))
     }
 
     /// What the calendar `calendar_id` gives its new events, from Proton once, then kept a few minutes as the list of
@@ -174,12 +182,19 @@ impl OpenAccount {
         if let Some(id) = answer["Passphrase"]["ID"].as_str() {
             self.calendar_list().passphrase_ids.lock().expect("not poisoned").insert(calendar_id.to_owned(), id.to_owned());
         }
-        // The same answer is the calendar's bootstrap: kept when the store has none, its keys are not asked again.
+        // The same answer is the calendar's bootstrap: kept as Proton gave it when the store has none, its keys not
+        // asked again; else its settings kept with the one there.
         let mut tether = self.context().user_stash().connection();
-        if super::store::bootstrap(&mut tether, calendar_id).await?.is_none()
-            && let Ok(bootstrap) = serde_json::from_value::<mail_calendar_api_v1::CalendarBootstrap>(answer.clone())
-        {
-            super::store::keep_bootstrap(&mut tether, calendar_id, &serde_json::to_value(&bootstrap).map_err(sdk)?).await?;
+        if super::store::bootstrap(&mut tether, calendar_id).await?.is_none() {
+            if serde_json::from_value::<mail_calendar_api_v1::CalendarBootstrap>(answer.clone()).is_ok() {
+                let mut kept = answer.clone();
+                if let Some(fields) = kept.as_object_mut() {
+                    fields.remove("Code");
+                }
+                super::store::keep_bootstrap(&mut tether, calendar_id, &kept).await?;
+            }
+        } else if answer["CalendarSettings"].is_object() {
+            super::store::keep_calendar_settings(&mut tether, calendar_id, &answer["CalendarSettings"]).await?;
         }
         kept.insert(calendar_id.to_owned(), (Instant::now(), details.clone()));
         Ok(details)
@@ -280,6 +295,7 @@ impl OpenAccount {
             match answer.get("CalendarSettings") {
                 Some(now) if now.is_object() => {
                     kept.insert(calendar_id.to_owned(), (Instant::now(), details_of(now)));
+                    super::store::keep_calendar_settings(&mut self.context().user_stash().connection(), calendar_id, now).await?;
                 }
                 _ => {
                     kept.remove(calendar_id);

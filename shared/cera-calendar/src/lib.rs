@@ -9,6 +9,7 @@ pub mod import;
 pub mod layout;
 pub mod links;
 pub mod new_card;
+pub mod pane;
 pub mod quick;
 pub mod recurrence;
 pub mod rules;

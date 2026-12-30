@@ -285,18 +285,24 @@ impl Custom {
     }
 
     /// The rule in words for an event starting on `start`: "Every 2 weeks on Monday and Wednesday, 10 times",
-    /// "Every month on the last Friday, until 31 March 2027".
+    /// "Every month on the last Friday, until 31 March 2027". Every Weekday is Monday to Friday here; [`Custom::words_in`]
+    /// says it for a week that starts on another day.
     pub fn words(&self, start: Date) -> String {
+        self.words_in(start, Weekday::Monday)
+    }
+
+    /// [`Custom::words`] for a week starting on `week_start`, whose Every Weekday is its first five days.
+    pub fn words_in(&self, start: Date, week_start: Weekday) -> String {
         let interval = self.interval.max(1);
         let mut every = if interval == 1 { format!("Every {}", self.frequency.unit(1)) } else { format!("Every {interval} {}", self.frequency.unit(interval)) };
-        // Monday to Friday every week is what Repeat calls Every Weekday: said so ("Every weekday, 5 times"), not as five
-        // days listed.
+        // The week's working days every week is what Repeat calls Every Weekday: said so ("Every weekday, 5 times"), not
+        // as five days listed.
         let weekdays = self.frequency == Frequency::Weekly && interval == 1 && {
             let mut days = self.days.clone();
             if !days.contains(&start.weekday()) {
                 days.push(start.weekday());
             }
-            sorted(days) == WORKING_DAYS
+            sorted(days) == sorted(working_days(week_start).to_vec())
         };
         if weekdays {
             every = "Every weekday".to_owned();
@@ -331,15 +337,23 @@ impl Custom {
 /// What Repeat says for an event that does not repeat (Proton's own words, as the web calendar's `FrequencyInput.tsx`).
 pub const DOES_NOT_REPEAT: &str = "Does Not Repeat";
 
-/// The days "Every Weekday" is: Monday to Friday.
-const WORKING_DAYS: [Weekday; 5] = [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday];
+/// The days "Every Weekday" is for a week starting on `week_start`: its first five days, as the web calendar takes
+/// them (`FrequencyInput.tsx`, from the week's start): Monday to Friday for a week starting on Monday, Sunday to
+/// Thursday for one starting on Sunday, Saturday to Wednesday for one starting on Saturday (decided by the orchestrator,
+/// 2026-12-30, as Proton's).
+pub fn working_days(week_start: Weekday) -> [Weekday; 5] {
+    let mut days = [week_start; 5];
+    for (at, day) in days.iter_mut().enumerate() {
+        *day = week_start.wrapping_add(at as i64);
+    }
+    days
+}
 
 /// Repeat's named choices for an event starting on a day, as the web calendar's menu offers them (WebClients,
 /// `FrequencyInput.tsx`, `useMonthlyOptions.tsx`): each says the case it is for ("Every Week on Wednesday", "Every
 /// Month on Day 30"), so a name changes as the start moves, and one that does not apply to the start is not offered
-/// (a weekday rule for a Saturday, "the fifth Tuesday"). Anything else is Custom…. "Every Weekday" is Monday to
-/// Friday: the web calendar takes the first five days of the week from the week's start, which for a week starting
-/// on Sunday is Sunday to Thursday, and that is no one's weekday.
+/// (a weekday rule for a Saturday, "the fifth Tuesday"). Anything else is Custom…. "Every Weekday" is the week's
+/// first five days ([`working_days`]); the functions without a week's start take Monday's (the sentence's reading).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Daily,
@@ -350,10 +364,15 @@ pub enum Preset {
 }
 
 impl Preset {
-    /// The choices offered for an event starting on `start`, in the web calendar's order.
+    /// The choices offered for an event starting on `start`, in the web calendar's order, for a week from Monday.
     pub fn offered(start: Date) -> Vec<Preset> {
+        Self::offered_in(start, Weekday::Monday)
+    }
+
+    /// The choices offered for an event starting on `start` in a week starting on `week_start`.
+    pub fn offered_in(start: Date, week_start: Weekday) -> Vec<Preset> {
         let mut presets = vec![Preset::Daily];
-        if WORKING_DAYS.contains(&start.weekday()) {
+        if working_days(week_start).contains(&start.weekday()) {
             presets.push(Preset::Weekdays);
         }
         presets.push(Preset::Weekly);
@@ -369,11 +388,20 @@ impl Preset {
         presets
     }
 
-    /// Its words in the menu, for an event starting on `start`.
+    /// Its words in the menu, for an event starting on `start`, in a week from Monday.
     pub fn title(self, start: Date) -> String {
+        self.title_in(start, Weekday::Monday)
+    }
+
+    /// Its words in the menu, for an event starting on `start` in a week starting on `week_start`: "Every Weekday
+    /// (Sunday to Thursday)" for a week from Sunday.
+    pub fn title_in(self, start: Date, week_start: Weekday) -> String {
         match self {
             Preset::Daily => "Every Day".to_owned(),
-            Preset::Weekdays => "Every Weekday (Monday to Friday)".to_owned(),
+            Preset::Weekdays => {
+                let days = working_days(week_start);
+                format!("Every Weekday ({} to {})", weekday_name(days[0]), weekday_name(days[4]))
+            }
             Preset::Weekly => format!("Every Week on {}", weekday_name(start.weekday())),
             Preset::Monthly(MonthlyOn::Date) => format!("Every Month on Day {}", start.day()),
             Preset::Monthly(MonthlyOn::Weekday) => {
@@ -385,12 +413,17 @@ impl Preset {
         }
     }
 
-    /// The rule it makes for an event starting on `start`, as the form edits one.
+    /// The rule it makes for an event starting on `start`, as the form edits one, in a week from Monday.
     pub fn custom(self, start: Date) -> Custom {
+        self.custom_in(start, Weekday::Monday)
+    }
+
+    /// The rule it makes for an event starting on `start` in a week starting on `week_start`.
+    pub fn custom_in(self, start: Date, week_start: Weekday) -> Custom {
         let new = Custom::new(start);
         match self {
             Preset::Daily => Custom { frequency: Frequency::Daily, ..new },
-            Preset::Weekdays => Custom { days: WORKING_DAYS.to_vec(), ..new },
+            Preset::Weekdays => Custom { days: sorted(working_days(week_start).to_vec()), ..new },
             Preset::Weekly => new,
             Preset::Monthly(on) => Custom { frequency: Frequency::Monthly, monthly: on, ..new },
             Preset::Yearly => Custom { frequency: Frequency::Yearly, ..new },
@@ -398,8 +431,13 @@ impl Preset {
     }
 
     /// The choice a rule is for an event starting on `start`: every one, no interval, no end, and the start's own
-    /// case. None where it is a Custom rule.
+    /// case. None where it is a Custom rule. Every Weekday is Monday to Friday here.
     pub fn of(custom: &Custom, start: Date) -> Option<Preset> {
+        Self::of_in(custom, start, Weekday::Monday)
+    }
+
+    /// [`Preset::of`] in a week starting on `week_start`.
+    pub fn of_in(custom: &Custom, start: Date, week_start: Weekday) -> Option<Preset> {
         if custom.interval != 1 || custom.ends != Ends::Never {
             return None;
         }
@@ -414,13 +452,13 @@ impl Preset {
                 let days = sorted(days);
                 if days == [start.weekday()] {
                     Some(Preset::Weekly)
-                } else if days == WORKING_DAYS {
+                } else if days == sorted(working_days(week_start).to_vec()) {
                     Some(Preset::Weekdays)
                 } else {
                     None
                 }
             }
-            Frequency::Monthly => Self::offered(start).into_iter().find(|preset| *preset == Preset::Monthly(custom.monthly)),
+            Frequency::Monthly => Self::offered_in(start, week_start).into_iter().find(|preset| *preset == Preset::Monthly(custom.monthly)),
         }
     }
 }
@@ -835,6 +873,32 @@ mod tests {
         let saturday = titles(date(2027, 2, 6));
         assert!(!saturday.iter().any(|title| title.contains("Weekday")), "{saturday:?}");
         assert_eq!(saturday[1], "Every Week on Saturday");
+    }
+
+    /// Every Weekday follows the week's start, as Proton's does: its first five days (decided by the orchestrator,
+    /// 2026-12-30). A week from Sunday offers it for Sunday to Thursday, names them, writes them and reads them back; a
+    /// Friday there has none.
+    #[test]
+    fn every_weekday_follows_the_weeks_start() {
+        let zone = copenhagen();
+        assert_eq!(working_days(Weekday::Monday), [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday]);
+        assert_eq!(working_days(Weekday::Sunday), [Weekday::Sunday, Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday]);
+        assert_eq!(working_days(Weekday::Saturday)[4], Weekday::Wednesday);
+        let sunday = date(2027, 1, 3);
+        let offered = Preset::offered_in(sunday, Weekday::Sunday);
+        assert!(offered.contains(&Preset::Weekdays), "a Sunday is a weekday of a week from Sunday");
+        assert_eq!(Preset::Weekdays.title_in(sunday, Weekday::Sunday), "Every Weekday (Sunday to Thursday)");
+        assert!(!Preset::offered(sunday).contains(&Preset::Weekdays), "and not of a week from Monday");
+        let friday = date(2027, 1, 8);
+        assert!(!Preset::offered_in(friday, Weekday::Sunday).contains(&Preset::Weekdays), "a Friday is not, from Sunday");
+        let custom = Preset::Weekdays.custom_in(sunday, Weekday::Sunday);
+        let rule = custom.rule(sunday, false, &zone);
+        assert_eq!(rule, "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,SU");
+        let read = Custom::from_rule(&rule, sunday, &zone).expect("read back");
+        assert_eq!(Preset::of_in(&read, sunday, Weekday::Sunday), Some(Preset::Weekdays));
+        assert_eq!(Preset::of(&read, sunday), None, "from Monday it is Custom");
+        assert_eq!(read.words_in(sunday, Weekday::Sunday), "Every weekday");
+        assert_eq!(read.words(sunday), "Every week on Monday, Tuesday, Wednesday, Thursday and Sunday");
     }
 
     /// Each choice writes the rule the web calendar writes for it and is read back as itself; a rule with an

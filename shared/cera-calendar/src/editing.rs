@@ -221,6 +221,23 @@ pub fn length_words(minutes: i64) -> String {
     parts.join(" ")
 }
 
+/// An event's end shown in `zone` (an End Time Zone picked: a flight that ends in another zone than it starts in):
+/// the end keeps the time on the clock it showed (11:00 stays 11:00, now in Tokyo), as the start does when its zone is
+/// picked, and where that would end it before it starts it ends the next day there (a flight from Copenhagen at 11:00
+/// lands at 11:00 in Tokyo the next day), never at the start with no length (the first events review's EV1c finding:
+/// "19:00, 0 min"). An all-day event has no zone and is as it was.
+pub fn end_in_zone(when: &When, shown_in: &TimeZone, zone: &TimeZone) -> When {
+    let When::Timed { start, end } = when else { return when.clone() };
+    let Ok(mut moved) = end.with_time_zone(shown_in.clone()).datetime().to_zoned(zone.clone()) else { return when.clone() };
+    while moved.timestamp() <= start.timestamp() {
+        match moved.checked_add(1.day()) {
+            Ok(later) => moved = later,
+            Err(_) => return when.clone(),
+        }
+    }
+    When::Timed { start: start.clone(), end: moved }
+}
+
 /// The reminders a form offers for a timed event, in minutes before its start: at the start, minutes, hours, a day,
 /// two days and a week before. Proton keeps any number of minutes, hours, days or weeks (the web calendar types
 /// them); one an event has otherwise is offered beside these.
@@ -391,5 +408,24 @@ mod tests {
         assert_eq!(week_number(date(2026, 12, 28), 7), 53);
         assert_eq!(week_number(date(2027, 1, 3), 7), 1, "a week from Sunday, its Monday the 4th");
         assert_eq!(week_number(date(2027, 1, 2), 1), 53, "a Saturday alone, by itself");
+    }
+
+    /// An End Time Zone picked keeps the end's time on the clock, a day on where it would end before it starts: the
+    /// EV1c finding, Copenhagen 11:00 to 11:00, End Time Zone Tokyo, read "19:00, 0 min".
+    #[test]
+    fn an_end_zone_picked_keeps_the_clock_and_never_ends_first() {
+        let copenhagen = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let tokyo = TimeZone::get("Asia/Tokyo").expect("a zone");
+        let at = |hour: i8, zone: &TimeZone| jiff::civil::date(2027, 1, 6).at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+        let flight = When::Timed { start: at(11, &copenhagen), end: at(11, &copenhagen) };
+        let When::Timed { start, end } = end_in_zone(&flight, &copenhagen, &tokyo) else { panic!("timed") };
+        assert_eq!(start, at(11, &copenhagen), "the start stays");
+        assert_eq!(end.time_zone(), &tokyo);
+        assert_eq!((end.date(), end.hour()), (jiff::civil::date(2027, 1, 7), 11), "11:00 in Tokyo, the next day");
+        let later = When::Timed { start: at(9, &copenhagen), end: at(23, &copenhagen) };
+        let When::Timed { end, .. } = end_in_zone(&later, &copenhagen, &tokyo) else { panic!("timed") };
+        assert_eq!((end.date(), end.hour()), (jiff::civil::date(2027, 1, 6), 23), "23:00 in Tokyo is after 09:00 in Copenhagen: the same day");
+        let whole = When::AllDay { first: jiff::civil::date(2027, 1, 6), last: jiff::civil::date(2027, 1, 6) };
+        assert_eq!(end_in_zone(&whole, &copenhagen, &tokyo), whole);
     }
 }

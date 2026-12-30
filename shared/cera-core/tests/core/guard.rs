@@ -4153,6 +4153,72 @@ async fn an_events_popover_opened_and_read_asks_nothing() {
     within("an event's popover read", &POPOVER_READ, asked[0], asked[1]);
 }
 
+/// The calendar's own reminders, which an event's card and pane say ("15 minutes before. From the calendar"), come with
+/// the calendar's bootstrap, the one request its keys already make, and are kept with it in the store: reading them
+/// asks Proton nothing, after a restart too, and a change in the calendar's change log is followed with no request
+/// (the first events review's finding 11; ROADMAP's EV1b finding, "keep them in the store with the calendar").
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendars_reminders_come_with_its_bootstrap_and_ask_nothing() {
+    use cera_core::calendar::Reminder;
+    use crate::calendar::next_made;
+    use serde_json::json;
+    let fake = FakeProton::new().await;
+    let mut answer = serde_json::to_value(crate::calendar::bootstrap()).expect("JSON");
+    answer["Code"] = json!(1000);
+    answer["CalendarSettings"] = json!({
+        "ID": "settings1", "CalendarID": CALENDAR, "DefaultEventDuration": 30,
+        "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }],
+        "DefaultFullDayNotifications": [{ "Type": 0, "Trigger": "-PT15H" }],
+    });
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let fake = crate::calendar::calendar_with(fake, &crate::calendar::bootstrap()).await;
+    let (_core, account) = fake.sign_in().await;
+    next_made(&fake, "ev7", serde_json::Value::Null).await;
+    account.make(CALENDAR, &fields("Lab", 10, 11)).await.expect("made");
+    let bootstraps = fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/bootstrap")).await.len();
+    assert_eq!(bootstraps, 1, "the bootstrap the keys asked for, once");
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let kept = account.kept_calendar_details(CALENDAR).await.expect("the calendar's reminders, kept with its bootstrap");
+        assert_eq!(kept.timed_reminders, vec![Reminder { minutes_before: 15, by_email: false }]);
+        assert_eq!(kept.event_minutes, 30);
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("the calendar's reminders read", &POPOVER_READ, asked[0], asked[1]);
+
+    // Changed at Proton: the change log says so, and the store follows it with nothing more asked. (The log is
+    // followed from a range read, as the grid reads one.)
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    let (from, to) = crate::at_once::week();
+    account.occurrences(CALENDAR, &from, &to).await.expect("read");
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/modelevents/m1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m2", "More": 0, "Refresh": 0,
+            "CalendarSettings": [{ "ID": "settings1", "Action": 2, "CalendarSettings": {
+                "ID": "settings1", "CalendarID": CALENDAR, "DefaultEventDuration": 60,
+                "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT30M" }],
+                "DefaultFullDayNotifications": [],
+            } }] })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    account.poll_calendar(CALENDAR).await.expect("polled");
+    let before = settled_count(&fake).await;
+    let kept = account.kept_calendar_details(CALENDAR).await.expect("still kept");
+    assert_eq!(kept.timed_reminders, vec![Reminder { minutes_before: 30, by_email: false }], "as the change log gave them");
+    assert_eq!(settled_count(&fake).await - before, 0);
+}
+
 /// Remove from Calendar on a cancelled invitation's card deletes the event in one request and mails no one: no
 /// decline to the organiser, no answer at Proton, as the web mail app removes one (DESIGN.md, "Moving between the
 /// windows", 2). An event the person organises is refused, asking nothing: Delete in the grid cancels it for them.

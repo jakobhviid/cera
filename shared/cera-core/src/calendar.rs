@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use cera_calendar::recurrence::{Occurrence, Recurrence};
 use jiff::Zoned;
-use mail_calendar_api_v1::{CalendarBootstrap, CalendarEvent, CalendarId, ProtonCalendar as _};
+use mail_calendar_api_v1::{CalendarBootstrap, CalendarEvent};
 use mail_core_api::services::proton::AddressId;
 use mail_crypto_calendar::{CalendarEventDecryptor, EncryptedIcsRef, KeyPackets, LockedCalendarKey};
 use mail_crypto_inbox::proton_crypto::crypto::PGPProviderSync;
@@ -1038,6 +1038,15 @@ impl OpenAccount {
                 store::forget_bootstrap(&mut tether, calendar_id).await?;
                 changed = true;
             }
+            // The calendar's own settings changed (its reminders, its default length), here or at Proton: kept as the
+            // log gives them, as the web calendar takes them from its event loop.
+            for settings in body["CalendarSettings"].as_array().into_iter().flatten() {
+                let settings = &settings["CalendarSettings"];
+                if settings.is_object() {
+                    store::keep_calendar_settings(&mut tether, calendar_id, settings).await?;
+                    self.calendar_list().details.lock().await.remove(calendar_id);
+                }
+            }
             for change in body["CalendarEvents"].as_array().into_iter().flatten() {
                 let Some(id) = change["ID"].as_str() else { continue };
                 match (change["Action"].as_u64(), change.get("Event")) {
@@ -1099,7 +1108,10 @@ impl OpenAccount {
     }
 
     /// The calendar's bootstrap, from the store, or from Proton (then kept) the first time and after its keys
-    /// changed, as the web calendar keeps it (`calendarBootstrapThunk`, refetched on `CalendarKeys`).
+    /// changed, as the web calendar keeps it (`calendarBootstrapThunk`, refetched on `CalendarKeys`). Read as Proton
+    /// answers it, so what the SDK's bootstrap drops is kept with it in the same request: the calendar's own settings,
+    /// whose reminders an event's card and pane say ("From the calendar") with no request of their own, and the
+    /// passphrase's ID.
     pub(crate) async fn calendar_bootstrap(&self, calendar_id: &str) -> Result<CalendarBootstrap, MailError> {
         let mut tether = self.context().user_stash().connection();
         if let Some(kept) = store::bootstrap(&mut tether, calendar_id).await?
@@ -1107,9 +1119,15 @@ impl OpenAccount {
         {
             return Ok(bootstrap);
         }
-        let id = CalendarId::from(calendar_id.to_owned());
-        let bootstrap = self.context().session().get_calendar_bootstrap(&id).await.map_err(sdk)?;
-        store::keep_bootstrap(&mut tether, calendar_id, &serde_json::to_value(&bootstrap).map_err(sdk)?).await?;
+        let mut answer = self.calendar_get(&format!("/calendar/v1/{calendar_id}/bootstrap")).await?;
+        if let Some(fields) = answer.as_object_mut() {
+            fields.remove("Code");
+        }
+        let bootstrap = serde_json::from_value::<CalendarBootstrap>(answer.clone()).map_err(sdk)?;
+        if let Some(id) = answer["Passphrase"]["ID"].as_str() {
+            self.calendar_list().passphrase_ids.lock().expect("not poisoned").insert(calendar_id.to_owned(), id.to_owned());
+        }
+        store::keep_bootstrap(&mut tether, calendar_id, &answer).await?;
         Ok(bootstrap)
     }
 

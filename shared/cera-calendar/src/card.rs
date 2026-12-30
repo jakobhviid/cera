@@ -16,6 +16,23 @@ pub fn long_day(date: Date, today: Date) -> String {
     if date.year() == today.year() { date.strftime("%A %-d %B").to_string() } else { date.strftime("%A %-d %B %Y").to_string() }
 }
 
+/// A day as a date button says it, short: "Wed 30 Dec", with its year only where it is not `today`'s ("Fri 1 Jan
+/// 2027"); and in full for a screen reader, the same way (the overhaul review's V10: dates written one way, the year
+/// only where it says something).
+pub fn short_day(date: Date, today: Date) -> (String, String) {
+    if date.year() == today.year() {
+        (date.strftime("%a %-d %b").to_string(), date.strftime("%A %-d %B").to_string())
+    } else {
+        (date.strftime("%a %-d %b %Y").to_string(), date.strftime("%A %-d %B %Y").to_string())
+    }
+}
+
+/// An invitee's name as the card's people line says it: "Bo Lund (optional)" for one optional rather than required,
+/// as the form's token said ", optional" (decided by the orchestrator, 2026-12-30).
+pub fn invitee_name(name: &str, optional: bool) -> String {
+    if optional { format!("{name} (optional)") } else { name.to_owned() }
+}
+
 /// An event's length in words: "30 minutes", "1 hour", "1.5 hours", "1 hour 15 minutes", "1 day 2 hours", as the
 /// event form's length says it spelled out.
 pub fn length(minutes: i64) -> String {
@@ -144,5 +161,15 @@ mod tests {
         assert_eq!(repeat_tail(Some(" ")), "repeats");
         assert_eq!(answers_counted(2, 1, 0, 2), "2 going · 1 maybe · 2 not answered");
         assert_eq!(answers_counted(0, 0, 0, 0), "");
+    }
+
+    /// A date button says the day short, its year only where it is not this one; an optional invitee is said so.
+    #[test]
+    fn a_date_button_leaves_this_year_out() {
+        let today = date(2026, 12, 30);
+        assert_eq!(short_day(date(2026, 12, 31), today), ("Thu 31 Dec".to_owned(), "Thursday 31 December".to_owned()));
+        assert_eq!(short_day(date(2027, 1, 1), today), ("Fri 1 Jan 2027".to_owned(), "Friday 1 January 2027".to_owned()));
+        assert_eq!(invitee_name("Bo Lund", true), "Bo Lund (optional)");
+        assert_eq!(invitee_name("Bo Lund", false), "Bo Lund");
     }
 }

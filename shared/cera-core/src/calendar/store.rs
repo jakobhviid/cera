@@ -698,6 +698,20 @@ pub(crate) async fn keep_bootstrap(tether: &mut Tether, calendar_id: &str, boots
         .map_err(sdk)
 }
 
+/// The calendar's own settings as Proton last gave them with its bootstrap or in its change log (its default reminders
+/// and length); none where the store has a bootstrap kept without them.
+pub(crate) async fn calendar_settings(tether: &mut Tether, calendar_id: &str) -> Result<Option<Value>, MailError> {
+    Ok(bootstrap(tether, calendar_id).await?.and_then(|kept| kept.get("CalendarSettings").filter(|settings| settings.is_object()).cloned()))
+}
+
+/// Keeps the calendar's own settings with its bootstrap, where one is kept (a calendar never read has none to keep them
+/// with, and its bootstrap brings them when it is).
+pub(crate) async fn keep_calendar_settings(tether: &mut Tether, calendar_id: &str, settings: &Value) -> Result<(), MailError> {
+    let Some(mut kept) = bootstrap(tether, calendar_id).await? else { return Ok(()) };
+    kept["CalendarSettings"] = settings.clone();
+    keep_bootstrap(tether, calendar_id, &kept).await
+}
+
 /// Forgets the calendar's bootstrap, so the next look fetches it again: its keys changed.
 pub(crate) async fn forget_bootstrap(tether: &mut Tether, calendar_id: &str) -> Result<(), MailError> {
     tables(tether).await?;
