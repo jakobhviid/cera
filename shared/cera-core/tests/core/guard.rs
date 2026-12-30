@@ -2063,26 +2063,35 @@ async fn a_message_opened_from_the_tray_costs_what_opening_it_in_mail_costs() {
         fake.proton.mock_get_message_with_expected(&message.metadata.id, message.clone(), 1).await;
         fake
     };
-    // In Mail: the Inbox listed (which may fetch the newest unread's body ahead, as the store does), its row opened.
+    // What a step asked of Proton, the inbox's own pages apart: the listing asks for them (a small label's next page is
+    // asked in the background, and only sometimes before a count is taken), and a step that follows it is no part of that.
+    async fn beyond_the_list(fake: &FakeProton) -> usize {
+        settled_count(fake).await;
+        let requests = fake.server().received_requests().await.expect("requests are recorded");
+        requests.iter().filter(|request| !(request.method.as_str() == "GET" && request.url.path().ends_with("/mail/v4/messages"))).count()
+    }
+    // In Mail: the Inbox listed, the store's prefetch of the newest unread's body waited for (it may come before or after
+    // the open, and the open asks Proton only if it came after), its row opened.
     let mail = holding().await;
     let (_mail_core, account) = mail.sign_in().await;
-    let before = settled_count(&mail).await;
     let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    mail.waits_for("the listing's prefetch", crate::files::body_fetched).await;
+    let before = beyond_the_list(&mail).await;
     account.open(inbox[0].id, Showing::default()).await.expect("opened in Mail");
-    let in_mail = settled_count(&mail).await - before;
+    let in_mail = beyond_the_list(&mail).await - before;
     // From the tray: the same Inbox listed once by a window, then the tray's row, its message found in the store and
     // opened as Mail opens it.
     let tray = holding().await;
     let (_tray_core, account) = tray.sign_in().await;
-    let before = settled_count(&tray).await;
     account.inbox(10, WAIT).await.expect("the inbox");
-    let listed = settled_count(&tray).await;
+    tray.waits_for("the listing's prefetch", crate::files::body_fetched).await;
+    let before = beyond_the_list(&tray).await;
     let reading = account.tray_reading(&at(9)).await.expect("read");
     let unread = reading.messages.first().expect("the unread message's row, from the store");
     let row = account.message_row(unread.id).await.expect("the store").expect("the message");
-    assert_eq!(settled_count(&tray).await - listed, 0, "the row and its message are the store's");
+    assert_eq!(beyond_the_list(&tray).await - before, 0, "the row and its message are the store's");
     account.open(row.id, Showing::default()).await.expect("opened from the tray");
-    let from_tray = settled_count(&tray).await - before;
+    let from_tray = beyond_the_list(&tray).await - before;
     eprintln!("a message opened: {in_mail} in Mail, {from_tray} from the tray");
     assert_eq!(from_tray, in_mail, "the tray's open costs what Mail's costs");
 }
