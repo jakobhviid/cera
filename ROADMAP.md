@@ -227,10 +227,8 @@ maintainer says; each with where it is and how it shows):
   form, invitees, Meet links, recurrence, reminders, moving and resizing) reviewed against modern calendar apps' design
   and interaction (Fantastical, Apple Calendar, Google Calendar, Notion Calendar, GNOME Calendar, Proton's own), then
   a design proposal in `docs/design/` for the maintainer's approval before anything is built. Planned for the wave
-  after this one. **Proposal written (2026-12-29): `docs/design/events-overhaul.md`**, waiting on the maintainer's six
-  decisions there (the popover read first, an inspector beside the grid, one card to create, what the sentence may
-  say, invitees' busy times, a colour per event) before packages E1 to E6; E1 (Proton parity in today's form) needs
-  none.
+  after this one. **Proposal written (2026-12-29): `docs/design/events-overhaul.md`**, approved, reviewed and
+  decided; its packages are in "Where things stand", Events.
 - **A message is marked read as it is passed over.** Done (Settings frame, V3): After 3 Seconds is Mark Messages as
   Read's default (`cera_core::preferences::MarkRead`; an earlier After 2 Seconds reads as After 3, a kept When Opened
   stays), and each message is read once its body has shown for the delay. Checked on the VM (2026-12-29): a message
@@ -268,11 +266,13 @@ Each package is gated and merged alone; a beta after each wave.
 - **Wave 4**: merged (Viewer V5, files and the rest; the message viewer's review is done).
 - **Events, a modern overhaul** (approved 2026-12-29; the review's three questions decided 2026-12-30): the plan is
   `docs/design/events-overhaul.md` with `docs/design/events-overhaul-review.md`, whose "Changes to the package plan"
-  rules. In order: *E1* (Sonnet, building); *E2* merged; *E3* the new-event card, with "on Meet" (Opus,
+  rules. In order: *E1* and *E2* merged; *E3* the new-event card, with "on Meet" (Opus,
   building) and *E5* the event tiles and an end past midnight (Sonnet, building) side by side, then E5's placeholder
   drag and resize once E3 is in; *E4a* the inspector's pane, widths and one change per visit (Opus); *E4b* the invitee bar from the start
   and the scope at the top (Opus); *E6* invitees' busy times last, after Cera reads the plan's features (Opus).
-  Found with E2, for E4a: the read-first card closes when the repeat or invitees confirmation opens (it should stay
+  For E4a, decided by the orchestrator (2026-12-30): Repeat's Every Weekday follows the week start as Proton's does
+  (Sunday to Thursday for a Sunday week; E1 built Monday to Friday); the read-first card's attendee line says
+  "optional" as the form's token does. Found with E2, for E4a: the read-first card closes when the repeat or invitees confirmation opens (it should stay
   open behind the dialog); the bottom sheet under 600sp was not seen on the VM; GTK tests cannot show a popover under
   broadway, so the card's tests build it in a window.
 ## For the maintainer to check live, with the beta
