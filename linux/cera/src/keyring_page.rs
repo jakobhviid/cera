@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cera_core::keyring::Trouble;
+use cera_core::keyring_page::Keeper;
 use gtk::glib;
 
 thread_local! {
@@ -49,36 +50,6 @@ pub fn opening() -> adw::StatusPage {
     page
 }
 
-/// The page's title and description for `trouble`.
-fn words(trouble: Trouble, problem: &str) -> (&'static str, String) {
-    const KEPT: &str = "Cera keeps the key to your accounts in the keyring (the login keyring on GNOME, KWallet on KDE Plasma).";
-    match trouble {
-        Trouble::Locked => ("The Keyring Is Locked", format!("{KEPT} Unlock it to open your mail.")),
-        Trouble::NoAnswer => (
-            "The Keyring Did Not Answer",
-            format!("{KEPT} It did not answer in time. Unlock it, or try again in a moment."),
-        ),
-        Trouble::Missing => (
-            "The Key to Your Accounts Is Missing",
-            "The keyring answered, but the key Cera keeps there for your accounts is gone, so they cannot be opened on \
-             this computer. Remove them from Cera, then sign in again to add each back."
-                .to_owned(),
-        ),
-        Trouble::Unreadable => (
-            "The Key to Your Accounts Cannot Be Read",
-            "The keyring answered, but what it holds for Cera is not the key to your accounts, so they cannot be opened \
-             on this computer. Remove them from Cera, then sign in again to add each back."
-                .to_owned(),
-        ),
-        Trouble::Failed => ("The Keyring Could Not Be Used", format!("{KEPT} It said: {}", said(problem))),
-    }
-}
-
-/// What the keyring said, without Cera's own words around it.
-fn said(problem: &str) -> &str {
-    problem.rsplit_once("the keyring failed: ").map_or(problem, |(_, said)| said)
-}
-
 /// The page's buttons, for the window to connect.
 pub struct Buttons {
     pub unlock: Option<gtk::Button>,
@@ -97,22 +68,15 @@ fn button(label: &str, class: Option<&str>) -> gtk::Button {
     button
 }
 
-/// The page for `trouble` met on try `tries` in a row, with `accounts` kept on this computer.
+/// The page for `trouble` met on try `tries` in a row, with `accounts` kept on this computer: the core's words
+/// (`cera_core::keyring_page`).
 pub fn page(trouble: Trouble, problem: &str, tries: u32, accounts: usize) -> (adw::StatusPage, Buttons) {
-    let answered = matches!(trouble, Trouble::Missing | Trouble::Unreadable);
-    let (title, mut description) = words(trouble, problem);
-    let way_out = accounts > 0 && (answered || tries >= 2);
-    if way_out && !answered {
-        description.push_str(if accounts == 1 {
-            " If it keeps failing, remove the account from Cera and sign in again."
-        } else {
-            " If it keeps failing, remove the accounts from Cera and sign in again."
-        });
-    }
-    let page = crate::states::page("dialog-password-symbolic", title, Some(&description));
-    let unlock = (!answered).then(|| button("Unlock", Some("suggested-action")));
+    let words = cera_core::keyring_page::page(Keeper::Keyring, trouble, problem, tries, accounts);
+    let answered = !words.unlock;
+    let page = crate::states::page("dialog-password-symbolic", words.title, Some(&words.description));
+    let unlock = words.unlock.then(|| button("Unlock", Some("suggested-action")));
     let again = button("Try Again", answered.then_some("suggested-action"));
-    let remove = way_out.then(|| button(if accounts == 1 { "Remove Account…" } else { "Remove Accounts…" }, Some("destructive-action")));
+    let remove = words.way_out.then(|| button(cera_core::keyring_page::remove_title(accounts), Some("destructive-action")));
     let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).halign(gtk::Align::Center).build();
     for button in unlock.iter().chain([&again]).chain(remove.iter()) {
         row.append(button);
@@ -123,10 +87,10 @@ pub fn page(trouble: Trouble, problem: &str, tries: u32, accounts: usize) -> (ad
 
 /// Asks before removing, saying what it does; `remove` runs on Remove.
 pub fn confirm_removal(parent: &impl IsA<gtk::Widget>, accounts: usize, remove: impl Fn() + 'static) {
-    let (heading, body) = confirmation(accounts);
+    let (heading, body, button) = cera_core::keyring_page::confirmation(Keeper::Keyring, accounts);
     let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
     dialog.add_response("cancel", "Cancel");
-    dialog.add_response("remove", if accounts == 1 { "Remove Account" } else { "Remove Accounts" });
+    dialog.add_response("remove", button);
     dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
@@ -137,23 +101,6 @@ pub fn confirm_removal(parent: &impl IsA<gtk::Widget>, accounts: usize, remove: 
         }
     });
     dialog.present(Some(parent));
-}
-
-/// The confirmation's heading and body.
-fn confirmation(accounts: usize) -> (&'static str, &'static str) {
-    if accounts == 1 {
-        (
-            "Remove the Account From This Computer?",
-            "Cera forgets the account and its mail, calendars and contacts kept on this computer. Nothing at Proton is \
-             deleted: sign in again to add it back.",
-        )
-    } else {
-        (
-            "Remove the Accounts From This Computer?",
-            "Cera forgets every account kept on this computer and their mail, calendars and contacts kept here: one key \
-             in the keyring opens them all. Nothing at Proton is deleted: sign in again to add each back.",
-        )
-    }
 }
 
 /// Shows the page for the keyring's trouble in `window`, its buttons connected: Unlock asks the keyring to unlock (its
@@ -246,11 +193,11 @@ mod tests {
 
     #[test]
     fn the_confirmation_says_what_removing_does() {
-        let (heading, body) = confirmation(1);
+        let (heading, body, _) = cera_core::keyring_page::confirmation(Keeper::Keyring, 1);
         assert_eq!(heading, "Remove the Account From This Computer?");
         assert!(body.contains("Nothing at Proton is deleted") && body.contains("sign in again"), "{body}");
-        let (heading, body) = confirmation(2);
-        assert_eq!(heading, "Remove the Accounts From This Computer?");
-        assert!(body.contains("every account"), "{body}");
+        let (heading, body, button) = cera_core::keyring_page::confirmation(Keeper::Keyring, 2);
+        assert_eq!((heading, button), ("Remove the Accounts From This Computer?", "Remove Accounts"));
+        assert!(body.contains("every account") && body.contains("in the keyring"), "{body}");
     }
 }

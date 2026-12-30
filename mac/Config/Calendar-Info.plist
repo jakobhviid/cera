@@ -25,6 +25,8 @@
 	<string>$(CERA_KEYCHAIN_GROUP)</string>
 	<key>CeraTeam</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>CeraCoreBuild</key>
+	<string>$(CERA_CORE_BUILD)</string>
 	<key>CeraFullVersion</key>
 	<string>$(CERA_FULL_VERSION)</string>
 </dict>

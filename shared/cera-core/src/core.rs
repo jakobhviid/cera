@@ -618,6 +618,24 @@ impl Core {
 /// `CERA_LOG` replaces it, in `tracing`'s filter syntax (`CERA_LOG=debug`).
 const LOG_FILTER: &str = "info,mail_muon=warn";
 
+/// Installs Cera's log under `paths` before the core opens, as [`Core::open`] does: for a process that may not open
+/// one (the Mac's core process, held or meeting the keyring's trouble), so what it did is in the log too. The folder
+/// is the person's alone; where it cannot be made, nothing is logged until the core opens.
+pub fn start_log(paths: &Paths) {
+    let logs = paths.cache.join("logs");
+    if std::fs::create_dir_all(&logs).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700)).is_err() {
+            return;
+        }
+    }
+    install_log(&LogService::new(LogConfig::builder().name("cera".to_owned()).directory(logs).build()));
+}
+
 /// Installs the SDK's log file, under the cache's `logs` folder, as the process's log. The SDK only writes where a
 /// subscriber is installed, which its `mail-uniffi` does and Cera, building under it, did not: the folder stayed empty
 /// and the reason for a refused sign-in was lost (ARCHITECTURE.md, "Using the SDK"). A process that has installed one

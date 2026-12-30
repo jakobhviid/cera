@@ -2,6 +2,7 @@
 //! one queue of [`super::QUEUE`] frames. Closing it closes its views; nothing it asked is done again.
 
 use std::collections::HashMap;
+use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -11,7 +12,27 @@ use cera_wire::messages::{FromCore, ToCore};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
-use super::{Identity, Inner};
+use super::{Identity, Inner, PeerCheck};
+
+/// Whether the peer at `stream` passes the platform's check of its code; one that does not is closed unanswered.
+pub(super) async fn passes(stream: &UnixStream, peer: Arc<dyn PeerCheck>) -> bool {
+    let socket = stream.as_raw_fd();
+    // The stream is held open by the caller through the check.
+    match tokio::task::spawn_blocking(move || peer.check(socket)).await {
+        Ok(Ok(who)) => {
+            tracing::debug!(%who, "a peer passed the check of its code");
+            true
+        }
+        Ok(Err(why)) => {
+            tracing::warn!(%why, "a peer did not pass the check of its code, and was closed unanswered");
+            false
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the check of a peer's code did not end, and the peer was closed");
+            false
+        }
+    }
+}
 
 /// The core's answer to `hello`: the same build of the same tree is welcome; another tree is named by its place, and
 /// another build told that Cera was updated.
@@ -65,14 +86,10 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
         }
     });
     let mut open = Open::new(Arc::clone(&inner), connection, writer.abort_handle());
-    if inner.serving.held {
-        let holding = FromCore::Holding {
-            words: super::starts::HELD_WORDS.to_owned(),
-            offers: super::starts::HELD_OFFERS.iter().map(|&offer| offer.to_owned()).collect(),
-        };
-        if let Ok(frame) = Frame::of(&holding) {
-            let _ = out.send(frame).await;
-        }
+    if let Some(page) = inner.serving.page.clone()
+        && let Ok(frame) = Frame::of(&FromCore::Holding { page })
+    {
+        let _ = out.send(frame).await;
     }
     for route in inner.arrived(connection, hello.app, &out) {
         if let Ok(frame) = Frame::of(&FromCore::Routed { route }) {
@@ -109,6 +126,11 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 tokio::spawn(command_run(Arc::clone(&inner), ask, command, out.clone()));
             }
             ToCore::Route { to, route } => inner.route(to, route),
+            ToCore::SignIn { ask } => {
+                // Its own task: the wait is minutes long, and the app's other frames go on meanwhile.
+                tokio::spawn(super::sign_in::run(Arc::clone(&inner), connection, ask, out.clone()));
+            }
+            ToCore::CancelSignIn { ask } => super::sign_in::cancel(&inner, connection, Some(ask)),
         }
     }
     // Its views close with it (`Open`'s drop).
@@ -127,7 +149,7 @@ struct Open {
 
 impl Open {
     fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
-        inner.connected.fetch_add(1, Ordering::SeqCst);
+        inner.connected.send_modify(|connected| *connected += 1);
         Self { inner, connection, writer, views: HashMap::new() }
     }
 }
@@ -139,7 +161,9 @@ impl Drop for Open {
         }
         self.writer.abort();
         self.inner.left(self.connection);
-        self.inner.connected.fetch_sub(1, Ordering::SeqCst);
+        // A sign-in the app was waiting for goes with it: its page and code were the app's to show.
+        super::sign_in::cancel(&self.inner, self.connection, None);
+        self.inner.connected.send_modify(|connected| *connected = connected.saturating_sub(1));
     }
 }
 

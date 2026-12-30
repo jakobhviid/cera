@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shared/cera-core", "shared/quickpick", "shared/cera-calendar", "shared/cera-wire", "shared/cera-client", "tools/cera-dev", "tools/upstream", "linux/cera-linux", "linux/cera"]
+members = ["shared/cera-core", "shared/quickpick", "shared/cera-calendar", "shared/cera-wire", "shared/cera-client", "shared/cera-bridge", "tools/cera-dev", "tools/upstream", "linux/cera-linux", "linux/cera"]
 # Proton's SDK keeps its own workspace; Cera depends on its crates by path (ARCHITECTURE.md, "Proton's SDK").
 exclude = ["third_party/proton-sdk"]
 

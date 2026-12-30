@@ -14,8 +14,8 @@ use gtk::prelude::*;
 use crate::model::Model;
 use crate::states::Updating;
 
-/// How long an account's poll is waited for before the press is said to have failed.
-const WAIT: Duration = Duration::from_secs(60);
+/// How long an account's poll is waited for before the press is said to have failed (`running::REFRESH_WAIT`).
+const WAIT: Duration = cera_core::running::REFRESH_WAIT;
 
 /// A window's indicator, with its spinner to know it gone, and whether this Refresh began it.
 type Indicator = (glib::WeakRef<adw::Spinner>, Updating, Cell<bool>);

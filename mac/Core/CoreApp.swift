@@ -1,13 +1,19 @@
-// The core process, "Cera" (docs/design/mac-process-model.md, section 2): an app with no Dock icon, started through
-// Launch Services by whatever needs it. Empty for now of everything but the frame: the lock, the socket, the Keychain
-// item, a notification with buttons, the menu bar item and Open at Login, each the check of section 11 named beside
-// it. The real core joins it with cera-bridge (ROADMAP.md, M3, 8A).
+// The core process, "Cera" (docs/design/mac-process-model.md, sections 2 and 5): an app with no Dock icon, started
+// through Launch Services by whatever needs it, which runs cera-core's core process (`remote::Process`) through
+// cera-bridge: `core.lock` taken first (a second core ends at once, having opened nothing), the stores in its own
+// container, the key in its own Keychain group, `core.sock` in the App Group's container, the start held after three
+// unclean ends, Try Again and Quit Cera from the apps, the background work, and the end once the last app quits with
+// Keep Running in the Background off. Swift holds what is the Mac's alone: the menu bar item, notifications, Open at
+// Login, and the Keychain and the peer check the bridge calls (CoreKeychain.swift, MacPlatform.swift).
 //
 // Launch arguments, for the checks on the test VM (each also in the menu bar item where a person would find it):
 //   -postTestNotification YES      a notification posted at the start
 //   -openAtLogin on|off            Open at Login switched, through SMAppService.mainApp
+//   -keepRunning on|off            Keep Running in the Background switched (the core's setting; Settings, 9A)
 //   -probeLongPaths YES            sockets bound at the lengths a 31-character account name and longer give
 import AppKit
+import CeraCoreBridge
+import Observation
 import ServiceManagement
 import SwiftUI
 import UserNotifications
@@ -16,21 +22,36 @@ struct CoreApp: App {
     @NSApplicationDelegateAdaptor(CoreDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra(Tree.current.name(of: .core), systemImage: "tray.full") {
+        MenuBarExtra {
             CoreMenu()
+        } label: {
+            Image("MenuBarIcon")
         }
     }
+}
+
+/// What the menu bar item's rows say, kept by the delegate: SwiftUI draws the menu before the core has started, and
+/// draws it again only when something it read changes.
+@MainActor @Observable
+final class CoreMenuState {
+    static let shared = CoreMenuState()
+    var openAtLogin = CoreDelegate.loginStatus
+    var keepRunning = true
 }
 
 struct CoreMenu: View {
     var body: some View {
         let tree = Tree.current
+        let state = CoreMenuState.shared
         ForEach(Kind.apps, id: \.self) { kind in
             Button(tree.name(of: kind)) { CoreDelegate.shared?.open(kind, why: "the menu bar item") }
         }
         Divider()
         Button("Post a Test Notification") { CoreDelegate.shared?.postTestNotification() }
-        Button("Open at Login: \(CoreDelegate.loginStatus)") { CoreDelegate.shared?.toggleOpenAtLogin() }
+        Button("Open at Login: \(state.openAtLogin)") { CoreDelegate.shared?.toggleOpenAtLogin() }
+        Button("Keep Running in the Background: \(state.keepRunning ? "on" : "off")") {
+            CoreDelegate.shared?.toggleKeepRunning()
+        }
         Divider()
         Button("About Cera") {
             NSApp.activate()
@@ -44,8 +65,11 @@ struct CoreMenu: View {
 final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static private(set) var shared: CoreDelegate?
     let tree = Tree.current
-    private var server: Server?
-    private var lockDescriptor: Int32 = -1
+    private var core: CoreProcess?
+    private var mcp: Server?
+    private var ended = false
+    /// macOS asked to terminate, and waits for the core's end (`.terminateLater`).
+    private var terminating = false
     private let started = Date()
     private var posted = 0
 
@@ -66,73 +90,98 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if tree.isTransient {
-            tree.log.notice("the tree runs from \(self.tree.root.path, privacy: .public), a place that goes away: ending")
+        if tree.isTransient || !tree.inApplications {
+            // Sections 3 and 7: a place that goes away, or one outside /Applications, where no process can check
+            // another's code. The apps say Move to Applications.
+            tree.log.notice("the tree runs from \(self.tree.root.path, privacy: .public), outside /Applications: ending")
             exit(0)
         }
-        guard takeLock() else {
-            // Section 5: a core that finds the lock held ends at once, having opened nothing.
-            tree.log.notice("core.lock is held by another core: ending, having opened nothing")
-            exit(0)
-        }
-        keepTheItem()
-        serve()
+        guard startCore() else { exit(0) }
+        serveTool()
         if UserDefaults.standard.bool(forKey: "probeLongPaths") { probeLongPaths() }
         setUpNotifications()
         if let wanted = UserDefaults.standard.string(forKey: "openAtLogin") { setOpenAtLogin(wanted == "on") }
-        tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public)")
+        if let wanted = UserDefaults.standard.string(forKey: "keepRunning") { setKeepRunning(wanted == "on") }
+        showInMenu()
+        tree.log.notice("Open at Login: \(CoreDelegate.loginStatus, privacy: .public); Keep Running in the Background: \(self.keepRunning ? "on" : "off", privacy: .public)")
         if UserDefaults.standard.bool(forKey: "postTestNotification") { postTestNotification() }
     }
 
+    /// Quit Cera however it comes (the menu bar item, an app's Quit Cera, a logout): the core asks every app to quit,
+    /// waits for them, closes and notes a clean end; the core process then ends (`coreEnded`).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let core, !ended else { return .terminateNow }
+        terminating = true
+        core.quitCera()
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        for path in [tree.coreSocketPath, tree.mcpSocketPath].compactMap({ $0 }) { unlink(path) }
+        if let path = tree.mcpSocketPath { unlink(path) }
         tree.log.notice("the core ends")
     }
 
-    // MARK: One core (section 11, row 2)
+    // MARK: The core (sections 5 and 6)
 
-    private func takeLock() -> Bool {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let path = folder.appendingPathComponent("core.lock").path
-        lockDescriptor = Darwin.open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard lockDescriptor >= 0 else {
-            tree.log.error("core.lock did not open at \(path, privacy: .public): errno \(errno)")
-            return false
+    /// The core's own container: its stores and its log, which no app reads.
+    private var folders: Folders? {
+        let files = FileManager.default
+        guard let group = tree.groupContainer else {
+            tree.log.error("no container for the App Group \(self.tree.appGroup, privacy: .public)")
+            return nil
         }
-        guard flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0 else { return false }
-        tree.log.notice("took core.lock at \(path, privacy: .public)")
-        return true
+        let data = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let cache = files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return Folders(data: data.path, cache: cache.path, group: group.path)
     }
 
-    // MARK: The socket (rows 1, 3 and 12)
-
-    private func serve() {
-        let server = Server(tree: tree) { name in
-            Task { @MainActor in CoreDelegate.shared?.command(name) }
-        }
-        self.server = server
-        guard let core = tree.coreSocketPath, let mcp = tree.mcpSocketPath else {
-            tree.log.error("no container for the App Group \(self.tree.appGroup, privacy: .public)")
-            return
+    private func startCore() -> Bool {
+        guard let folders else { return false }
+        let platform = MacPlatform(tree: tree) {
+            Task { @MainActor in CoreDelegate.shared?.coreEnded() }
         }
         do {
-            try server.serve(path: core, mcp: false)
-            try server.serve(path: mcp, mcp: true)
+            let core = try CoreProcess(folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform)
+            self.core = core
+            tree.log.notice("took core.lock in \(folders.data, privacy: .public); the core opens, its log in \(folders.cache, privacy: .public)/logs")
+            core.start()
+            return true
+        } catch BridgeError.AnotherCore {
+            // Section 5: a core that finds the lock held ends at once, having opened nothing.
+            tree.log.notice("core.lock is held by another core: ending, having opened nothing")
+            return false
         } catch {
-            tree.log.error("the socket did not open: \(String(describing: error), privacy: .public)")
+            tree.log.error("the core did not start: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
-    private func command(_ name: String) {
-        switch name {
-        case "post-test-notification": postTestNotification()
-        case "quit-cera": quitCera()
-        default: tree.log.notice("an unknown command: \(name, privacy: .public)")
+    /// The core process has ended (Quit Cera, or the last app gone with Keep Running in the Background off): so does
+    /// this app.
+    private func coreEnded() {
+        ended = true
+        tree.log.notice("the core process has ended")
+        if terminating {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        } else {
+            NSApp.terminate(nil)
         }
     }
 
-    /// Section 6: the path a 31-character account name gives, and longer, bound and connected to.
+    /// mcp.sock: the stdio tool's placeholder until the MCP server (ROADMAP.md, M3, 8C).
+    private func serveTool() {
+        guard let path = tree.mcpSocketPath else { return }
+        let mcp = Server(tree: tree)
+        do {
+            try mcp.serve(path: path)
+            self.mcp = mcp
+        } catch {
+            tree.log.error("mcp.sock did not open: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Section 6: the path a 31-character account name gives, and longer, bound and connected to. The core's own
+    /// sockets past 103 bytes are bound by cera-core (`mcp::server::bind`); this measures Swift's.
     private func probeLongPaths() {
         guard let container = tree.groupContainer, let core = tree.coreSocketPath else { return }
         let account = NSUserName().utf8.count
@@ -165,22 +214,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         }
     }
 
-    // MARK: The Keychain (row 4)
-
-    private func keepTheItem() {
-        let (status, text) = KeptItem.read(tree, group: tree.keychainGroup)
-        if status == errSecSuccess {
-            tree.log.notice("the Keychain item in \(self.tree.keychainGroup, privacy: .public) read: kept since \(text ?? "?", privacy: .public)")
-        } else if status == errSecItemNotFound {
-            let now = ISO8601DateFormatter().string(from: Date())
-            let written = KeptItem.write(tree, group: tree.keychainGroup, text: now)
-            tree.log.notice("no Keychain item kept; one written in \(self.tree.keychainGroup, privacy: .public): \(describe(written), privacy: .public)")
-        } else {
-            tree.log.error("the Keychain item did not read: \(describe(status), privacy: .public)")
-        }
-    }
-
-    // MARK: Opening an app (row 5)
+    // MARK: Opening an app (section 4)
 
     /// The person has just clicked something of the core's (the menu bar item, a notification), which is what lets
     /// it bring an app forward (section 4).
@@ -194,15 +228,11 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, error in
             if let error { tree.log.error("\(identifier, privacy: .public) did not open: \(error.localizedDescription, privacy: .public)") }
         }
-        server?.route(.present, to: kind)
+        if let app = AppKind(kind) { core?.present(app: app) }
         tree.log.notice("opening \(identifier, privacy: .public) for \(why, privacy: .public)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nothing"
-            tree.log.notice("in front two seconds later: \(front, privacy: .public)")
-        }
     }
 
-    // MARK: Notifications (row 5)
+    // MARK: Notifications (section 11, row 5; the notifications themselves are 9C's)
 
     private func setUpNotifications() {
         let center = UNUserNotificationCenter.current()
@@ -256,7 +286,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         }
     }
 
-    // MARK: Open at Login (row 6)
+    // MARK: Open at Login (section 11, row 6)
 
     static var loginStatus: String {
         switch SMAppService.mainApp.status {
@@ -283,14 +313,46 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         } catch {
             tree.log.error("Open at Login not switched \(on ? "on" : "off", privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+        showInMenu()
+    }
+
+    /// The menu's rows from the switches as they now stand.
+    private func showInMenu() {
+        CoreMenuState.shared.openAtLogin = CoreDelegate.loginStatus
+        CoreMenuState.shared.keepRunning = keepRunning
+    }
+
+    // MARK: Keep Running in the Background (section 5; its switch is Settings, General's, 9A)
+
+    var keepRunning: Bool { core?.keepRunning() ?? true }
+
+    func toggleKeepRunning() { setKeepRunning(!keepRunning) }
+
+    private func setKeepRunning(_ on: Bool) {
+        do {
+            try core?.setKeepRunning(on: on)
+            tree.log.notice("Keep Running in the Background switched \(on ? "on" : "off", privacy: .public)")
+        } catch {
+            tree.log.error("Keep Running in the Background not switched: \(error.localizedDescription, privacy: .public)")
+        }
+        showInMenu()
     }
 
     // MARK: Quit Cera (section 5)
 
     func quitCera() {
-        let apps = server?.connected ?? []
-        tree.log.notice("Quit Cera: asking \(apps.count) apps to quit")
-        server?.quitApps()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+        tree.log.notice("Quit Cera: the core asks every app to quit, then ends")
+        NSApp.terminate(nil)
+    }
+}
+
+extension AppKind {
+    init?(_ kind: Kind) {
+        switch kind {
+        case .mail: self = .mail
+        case .calendar: self = .calendar
+        case .contacts: self = .contacts
+        case .core: return nil
+        }
     }
 }

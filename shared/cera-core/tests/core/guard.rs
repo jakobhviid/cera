@@ -7485,6 +7485,29 @@ const THE_FEEDS: Budget = Budget { first: 2, again: 0 };
 /// A start held after three unclean ends: no session opened, nothing asked, however the apps look.
 const A_HELD_START: Budget = Budget { first: 0, again: 0 };
 
+/// An app's sign-in through the core process (Proton's page in the browser, the account opened and served): what a
+/// GNOME window's sign-in asks (`ACCOUNT_OPENED`, less its one poll of the fork: the polls while the person is on
+/// the page come every three seconds, as GNOME's, and are left out), and every other app shown the account asks
+/// nothing.
+const AN_APPS_SIGN_IN: Budget = Budget { first: ACCOUNT_OPENED.first - 1, again: 0 };
+
+/// Try Again on a held start's page: the start it held back, and what that asks (`CORE_PROCESS_STARTED`), nothing
+/// more; the apps connected again to it ask nothing.
+const A_HELD_START_TRIED_AGAIN: Budget = CORE_PROCESS_STARTED;
+
+/// The core process's background work at GNOME's times, quickened, beyond the start's own requests, on an account
+/// with five messages and no calendar, an app in use: what GNOME's start asks in the background, the calendar's first
+/// look (the calendars' list, none to fill), the auto-reply (the mail settings) and the content index's fill (a page
+/// of All Mail and one batch of bodies: `CONTENT_SEARCH_FILLED`'s, for five). Running
+/// on, apps coming and going: nothing more. Started again on the same store: the first look and the auto-reply
+/// alone, as each GNOME start asks them.
+const THE_BACKGROUND: Budget = Budget { first: 4, again: 0 };
+const THE_BACKGROUND_RESTARTED: Budget = Budget { first: 2, again: 0 };
+
+/// The same held back (a metered connection, Low Power Mode): the first look and the auto-reply, as GNOME's start
+/// asks them held back (neither is a fill), and nothing of the fills.
+const THE_BACKGROUND_HELD_BACK: Budget = Budget { first: 2, again: 0 };
+
 /// The accounts and the places open in `app`, once each has the rows `inbox` says.
 async fn the_slice_open(app: &cera_client::Client, inbox: u64) -> Vec<cera_client::Subscription> {
     use cera_wire::views::View;
@@ -7625,13 +7648,10 @@ async fn a_held_start_asks_nothing() {
     assert!(process.held() && process.core().is_none(), "held: no core, no session");
     let (mail, mut heard) = remote::app(&process, App::Mail).await;
     let page = tokio::time::timeout(WAIT, heard.recv()).await.expect("in time").expect("the page");
-    assert_eq!(
-        page,
-        cera_client::Event::Holding {
-            words: cera_core::remote::starts::HELD_WORDS.to_owned(),
-            offers: vec!["Try Again".to_owned(), "Copy Troubleshooting Information".to_owned()],
-        }
-    );
+    let cera_client::Event::Holding(page) = page else { panic!("the held page, not {page:?}") };
+    assert_eq!(page.words, cera_core::remote::starts::HELD_WORDS);
+    let offers: Vec<(&str, Option<&str>)> = page.offers.iter().map(|offer| (offer.title.as_str(), offer.command.as_deref())).collect();
+    assert_eq!(offers, [("Try Again", Some("try-again")), ("Copy Troubleshooting Information", None)]);
     for what in [View::Accounts, View::Places] {
         let mut view = mail.open(what).await.expect("open");
         let rows = remote::until(&mut view, |_| true).await;
@@ -7722,4 +7742,172 @@ async fn a_sentence_typed_asks_nothing_and_its_return_what_the_web_app_asks() {
     make(&by_hand, typed_in).await;
     let web = settled_count(&by_hand_fake).await - before;
     assert_eq!(returned, web, "Return costs what making the event by hand costs");
+}
+
+/// The requests to `fake` since the `since`th once settled, less those of `left_out`, with their kinds.
+async fn settled_since(fake: &FakeProton, since: usize, left_out: impl Fn(&str) -> bool) -> (usize, Vec<String>) {
+    let all = settled_count(fake).await;
+    let requests = fake.server().received_requests().await.expect("recorded");
+    let mut kinds: Vec<String> = requests[since..all]
+        .iter()
+        .filter(|request| !left_out(request.url.path()))
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .collect();
+    kinds.sort();
+    (all, kinds)
+}
+
+/// A request of any start's (`CORE_PROCESS_STARTED`): the SDK's session, its feature flags, each event loop's poll.
+fn of_the_start(path: &str) -> bool {
+    path.contains("/events/") || path.contains("/feature/") || path.ends_with("/core/v4/features") || path.contains("/auth/v4")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apps_sign_in_asks_what_a_windows_does() {
+    use cera_client::SignInHeard;
+    use cera_wire::hello::App;
+    use cera_wire::messages::SignInEnd;
+    use cera_wire::views::View;
+    let fake = FakeProton::new().await;
+    crate::common::fork_waiting(fake.server()).await;
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let mut sign_in = mail.sign_in().await.expect("asked");
+    let SignInHeard::Page { page, .. } = tokio::time::timeout(WAIT, sign_in.next()).await.expect("in time").expect("the page")
+    else {
+        panic!("the page first")
+    };
+    let (_, key, _) = crate::common::page_reads(&url::Url::parse(&page).expect("an address"));
+    crate::common::fork_completed(fake.server(), TEST_USER_ID, crate::process::page_payload(&key)).await;
+    let end = tokio::time::timeout(Duration::from_secs(20), sign_in.next()).await.expect("in time").expect("its end");
+    assert_eq!(end, SignInHeard::Ended(SignInEnd::SignedIn { account: TEST_USER_ID.to_owned() }));
+    // The account's opening ends with work in the background, as GNOME's does.
+    while fake.requests("GET", "/mail/v4/incomingdefaults").await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (all, signed_in) = settled_since(&fake, 0, |path| path.contains("/auth/v4/sessions/forks/")).await;
+    let first = signed_in.len();
+
+    for kind in [App::Calendar, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        let mut seen = app.open(View::Accounts).await.expect("open");
+        remote::until(&mut seen, |rows| remote::accounts(rows).len() == 1).await;
+    }
+    let again = settled_count(&fake).await - all;
+    within("an app's sign-in", &AN_APPS_SIGN_IN, first, again);
+    process.quit();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn try_again_on_a_held_start_asks_what_the_start_does() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    let (fake, _) = remote::kept_inbox(&["m-0"]).await;
+    let now = jiff::Timestamp::now().as_second();
+    for at in [now - 50, now - 30, now - 10] {
+        drop(cera_core::remote::starts::begin(&fake.paths().data, at));
+    }
+    let mut process = remote::process(&fake).await;
+    assert!(process.held());
+    let before = settled_count(&fake).await;
+    process.try_again().await.expect("opened");
+    fake.watch_guard(process.core().expect("open").guard());
+    let first = settled_count(&fake).await - before;
+    let opened = settled_count(&fake).await;
+    for kind in [App::Mail, App::Calendar, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        let mut seen = app.open(View::Accounts).await.expect("open");
+        remote::until(&mut seen, |rows| remote::accounts(rows).len() == 1).await;
+    }
+    let again = settled_count(&fake).await - opened;
+    within("Try Again on a held start", &A_HELD_START_TRIED_AGAIN, first, again);
+    process.quit();
+}
+
+/// What the platform says of the connection, for the background's tests.
+struct Held(bool);
+
+impl cera_core::remote::Conditions for Held {
+    fn held_back(&self) -> bool {
+        self.0
+    }
+}
+
+/// GNOME's start-up order at a test's pace: every step within a second, the pictures not again.
+const QUICK: cera_core::remote::Pacing = cera_core::remote::Pacing {
+    warm_after: Duration::from_millis(100),
+    auto_reply_after: Duration::from_millis(200),
+    fill_after: Duration::from_millis(300),
+    pictures_every: Duration::from_secs(3600),
+};
+
+/// An account with five messages in All Mail on the fake, signed in once and Cera quit.
+async fn five_messages() -> FakeProton {
+    let fake = FakeProton::new().await;
+    crate::content_search::Mailbox::of(5).serve(&fake).await;
+    let (core, account) = fake.sign_in().await;
+    fake.settled_count().await;
+    drop((account, core));
+    // The auto-reply's read, after the sign-in's: the SDK's own read at sign-in is the fake's.
+    let settings = serde_json::to_value(message_body_test_mail_settings()).expect("settings");
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": settings })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// The core process on `fake` with its background work, held back or not, an app in use from the start, until its
+/// steps have run: the background's requests beyond the start's, and those of the process running on while apps
+/// come and go after.
+async fn the_backgrounds(fake: &FakeProton, held: bool) -> (Vec<String>, usize) {
+    use cera_wire::hello::App;
+    let before = settled_count(fake).await;
+    let opening = cera_core::remote::Opening {
+        background: Some((std::sync::Arc::new(Held(held)) as std::sync::Arc<dyn cera_core::remote::Conditions>, QUICK)),
+        ..remote::opening(fake)
+    };
+    let process = cera_core::remote::Process::start(opening).await.expect("started");
+    let core = process.core().expect("open");
+    fake.watch_guard(core.guard());
+    core.content_pace().set_gap(Duration::ZERO);
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let served = process.service().served();
+    let account = served[0].open.as_ref().expect("open");
+    if !held {
+        crate::content_search::until_done(account, Duration::from_secs(20)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (all, first) = settled_since(fake, before, of_the_start).await;
+    drop(mail);
+    for kind in [App::Calendar, App::Mail, App::Contacts] {
+        let (app, _) = remote::app(&process, kind).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(app);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (_, again) = settled_since(fake, all, |_| false).await;
+    eprintln!("the background: {first:?}, running on: {again:?}");
+    drop(served);
+    process.quit();
+    (first, again.len())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_core_processs_background_held_back_asks_nothing_of_the_fills() {
+    let fake = five_messages().await;
+    let (first, again) = the_backgrounds(&fake, true).await;
+    within("the background held back", &THE_BACKGROUND_HELD_BACK, first.len(), again);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_core_processs_background_asks_what_gnomes_start_does() {
+    let fake = five_messages().await;
+    let (first, again) = the_backgrounds(&fake, false).await;
+    within("the background", &THE_BACKGROUND, first.len(), again);
+    let (restarted, again) = the_backgrounds(&fake, false).await;
+    assert_eq!(restarted, ["GET /api/calendar/v1", "GET /api/mail/v4/settings"], "the first look and the auto-reply");
+    within("the background started again", &THE_BACKGROUND_RESTARTED, restarted.len(), again);
 }

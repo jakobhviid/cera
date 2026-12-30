@@ -19,43 +19,23 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use adw::prelude::*;
 use cera_calendar::recurrence::When as Times;
 use cera_core::core::OpenAccount;
 use cera_core::invitations::Answer;
 use cera_core::notify::calendar::{
-    CalendarChanges, InvitationChange, ReminderChange, Waiting, invitation_id, invitation_title, join_offered, reminder_body,
+    InvitationChange, ReminderChange, Waiting, invitation_id, invitation_title, join_offered, reminder_body,
     reminder_id,
 };
 use cera_core::notify::{self, Change, Choices};
+use cera_core::running::notifications::{Ask, Told};
 use gtk::{gio, glib};
 
 use crate::mail_window::MailWindow;
 use crate::model::{Model, label, shown_name};
 use crate::tasks;
-
-/// How often the reminders' fetching step may run for an account at most: it asks only once a calendar's kept span
-/// runs out, and waits this long after a try that failed (offline).
-const KEEP_EVERY: Duration = Duration::from_secs(5 * 60);
-
-/// How long an account's task waits after a look at the store failed, so a broken store does not spin.
-const AFTER_A_FAILURE: Duration = Duration::from_secs(30);
-
-/// What the main loop asks of an account's task.
-enum Ask {
-    Choices(Choices),
-    /// Reminders and invitations on or off (Preferences, for every account).
-    Want { reminders: bool, invitations: bool },
-    Snooze { calendar_id: String, alarm_id: String },
-}
-
-/// What an account's task tells the main loop.
-enum Told {
-    Mail(Vec<Change>),
-    Calendar(CalendarChanges),
-}
 
 /// An account followed: its task's line, and what the person chose for it.
 struct Followed {
@@ -66,10 +46,10 @@ struct Followed {
 thread_local! {
     static FOLLOWED: RefCell<HashMap<String, Followed>> = RefCell::default();
     /// The accounts told to sign in again, once each while they stay closed.
-    static TOLD_SIGN_IN: RefCell<HashSet<String>> = RefCell::default();
+    static TOLD_SIGN_IN: cera_core::running::SaidOnce = cera_core::running::SaidOnce::default();
     static MODEL: RefCell<Weak<Model>> = const { RefCell::new(Weak::new()) };
     /// Where the tasks' news goes to the main loop.
-    static TOLD: RefCell<Option<async_channel::Sender<(String, Told)>>> = const { RefCell::new(None) };
+    static TOLD: RefCell<Option<tokio::sync::mpsc::UnboundedSender<(String, Told)>>> = const { RefCell::new(None) };
     /// What this run has posted and not withdrawn: withdrawn at quit, and an account's when it stops being followed,
     /// since nothing keeps them current after that (a later run cannot know them).
     static POSTED: RefCell<HashSet<String>> = RefCell::default();
@@ -104,9 +84,9 @@ pub fn start(model: &Rc<Model>) {
         if let Some(told) = kept.borrow().as_ref() {
             return told.clone();
         }
-        let (told, heard) = async_channel::unbounded::<(String, Told)>();
+        let (told, mut heard) = tokio::sync::mpsc::unbounded_channel::<(String, Told)>();
         glib::spawn_future_local(async move {
-            while let Ok((user_id, news)) = heard.recv().await {
+            while let Some((user_id, news)) = heard.recv().await {
                 show(&user_id, news);
             }
         });
@@ -127,7 +107,14 @@ pub fn start(model: &Rc<Model>) {
                 continue;
             }
             let (asks, asked) = tokio::sync::mpsc::unbounded_channel();
-            tasks::runtime().spawn(follow(Arc::clone(open), account.user_id.clone(), asked, told.clone()));
+            let wanted = crate::settings::get();
+            tasks::runtime().spawn(cera_core::running::notifications::follow(
+                Arc::clone(open),
+                account.user_id.clone(),
+                (wanted.notify_reminders, wanted.notify_invitations),
+                asked,
+                told.clone(),
+            ));
             followed.insert(account.user_id.clone(), Followed { open: Arc::clone(open), asks });
         }
     });
@@ -140,14 +127,13 @@ fn sign_in_notices(model: &Model) {
     let Some(app) = gio::Application::default() else { return };
     let closed = model.closed_accounts();
     TOLD_SIGN_IN.with(|told| {
-        let mut told = told.borrow_mut();
-        let open_again: Vec<String> = told.iter().filter(|user_id| !closed.iter().any(|(account, _)| account.user_id == **user_id)).cloned().collect();
+        // Once per account while it stays closed (`running::SaidOnce`); taken back once it is open again.
+        let (new, open_again) = told.follow(closed.iter().map(|(account, _)| account.user_id.as_str()));
         for user_id in open_again {
             withdraw(&app, &sign_in_id(&user_id));
-            told.remove(&user_id);
         }
         for (account, problem) in &closed {
-            if !told.insert(account.user_id.clone()) {
+            if !new.contains(&account.user_id) {
                 continue;
             }
             let notice = gio::Notification::new(&format!("{} must sign in again", shown_name(account)));
@@ -163,106 +149,6 @@ fn sign_in_notices(model: &Model) {
 
 fn sign_in_id(user_id: &str) -> String {
     format!("sign-in/{user_id}")
-}
-
-/// One account's notifications, for as long as Cera runs with it open: the mail notifier and the calendar's, each
-/// looked at when its store rings, and the reminders' alarms kept.
-async fn follow(
-    open: Arc<OpenAccount>,
-    user_id: String,
-    mut asked: tokio::sync::mpsc::UnboundedReceiver<Ask>,
-    told: async_channel::Sender<(String, Told)>,
-) {
-    let choices = open.notification_choices().await.unwrap_or_else(|error| {
-        tracing::warn!(%error, "the notification settings could not be read");
-        Choices::default()
-    });
-    let mut mail = match open.mail_notifier(&choices).await {
-        Ok(mail) => mail,
-        Err(error) => return tracing::warn!(%error, "new mail cannot notify"),
-    };
-    let wanted = crate::settings::get();
-    let mut reminders = wanted.notify_reminders;
-    let mut calendar = match open.calendar_notifier(wanted.notify_reminders, wanted.notify_invitations).await {
-        Ok(calendar) => calendar,
-        Err(error) => return tracing::warn!(%error, "the calendar cannot notify"),
-    };
-    let mut kept_at: Option<Instant> = None;
-    tracing::info!(since = mail.watch().since, places = mail.watch().places.len(), "notifications follow an account");
-    loop {
-        tokio::select! {
-            () = mail.wait() => match mail.look().await {
-                Ok(changes) if !changes.is_empty() => {
-                    tracing::info!(changes = changes.len(), "new mail's notifications change");
-                    if told.send((user_id.clone(), Told::Mail(changes))).await.is_err() {
-                        return;
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "new mail could not be looked at");
-                    tokio::time::sleep(AFTER_A_FAILURE).await;
-                }
-            },
-            () = calendar.wait() => {
-                if reminders && kept_at.is_none_or(|at| at.elapsed() >= KEEP_EVERY) {
-                    kept_at = keep_reminders(&open).await.or(kept_at);
-                }
-                match calendar.look().await {
-                    Ok(changes) if !changes.is_empty() => {
-                        tracing::info!(reminders = changes.reminders.len(), invitations = changes.invitations.len(), "the calendar's notifications change");
-                        if told.send((user_id.clone(), Told::Calendar(changes))).await.is_err() {
-                            return;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "the calendar's notifications could not be looked at");
-                        tokio::time::sleep(AFTER_A_FAILURE).await;
-                    }
-                }
-            },
-            ask = asked.recv() => match ask {
-                None => return,
-                Some(Ask::Choices(new)) => {
-                    match open.watched_places(&new).await {
-                        Ok(places) => mail.set_places(places),
-                        Err(error) => tracing::warn!(%error, "the places to notify of could not be read"),
-                    }
-                }
-                Some(Ask::Want { reminders: on, invitations }) => {
-                    calendar.want(on, invitations);
-                    reminders = on;
-                }
-                Some(Ask::Snooze { calendar_id, alarm_id }) => calendar.snooze(&calendar_id, &alarm_id),
-            },
-        }
-    }
-}
-
-/// The reminders' fetching step: the kept calendars' alarms, asked only once a kept span runs out, and an alarm's event
-/// the store lacks (only once the calendars have been listed). Gives when it asked, if what it asked failed (offline)
-/// or left something still to ask, so the next try waits `KEEP_EVERY`: one that left nothing due (an event made
-/// elsewhere, brought in by the calendar's background poll, now whole) is not waited out, so its reminder is kept at
-/// the store's ring and not five minutes later.
-async fn keep_reminders(open: &OpenAccount) -> Option<Instant> {
-    let calendars: Vec<String> = open.kept_calendars().await.into_iter().map(|calendar| calendar.id).collect();
-    if calendars.is_empty() {
-        return None;
-    }
-    let due = |now: jiff::Timestamp| {
-        let calendars = &calendars;
-        async move { open.reminders_kept_until(calendars, now).await.ok().flatten().is_some_and(|until| until <= now) }
-    };
-    if !due(jiff::Timestamp::now()).await {
-        return None;
-    }
-    let asked = Instant::now();
-    if let Err(error) = open.keep_reminders(&calendars, jiff::Timestamp::now()).await {
-        tracing::info!(%error, "the reminders could not be kept");
-        return Some(asked);
-    }
-    due(jiff::Timestamp::now()).await.then_some(asked)
 }
 
 /// The account's label, said first in a notification when two or more accounts are open.

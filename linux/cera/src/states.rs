@@ -26,8 +26,8 @@ const LOOK_EVERY: u32 = 2;
 /// How long a read that shows what the store had takes before "Updating…" shows (caching.md, step 4).
 pub const UPDATING_AFTER: Duration = Duration::from_secs(1);
 
-/// How long after start each account's auto-reply is read for its notice, so the first looks go first.
-pub const AUTO_REPLY_AFTER: Duration = Duration::from_secs(10);
+/// How long after start each account's auto-reply is read for its notice: the core's start-up order (`running`).
+pub const AUTO_REPLY_AFTER: Duration = cera_core::running::AUTO_REPLY_AFTER;
 
 /// Reads each open account's auto-reply once in the run, so its notice says when Proton is answering mail with one
 /// (`OpenAccount::learn_auto_reply`: the web app's `GET mail/v4/settings`, once per account; nothing for an account
@@ -36,14 +36,8 @@ pub fn learn_auto_replies(model: &crate::model::Model) {
     if !model.core.guard().stops_made().is_empty() {
         return;
     }
-    let accounts = model.open_accounts();
-    crate::tasks::runtime().spawn(async move {
-        for (_, open) in accounts {
-            if let Err(error) = open.learn_auto_reply().await {
-                tracing::info!(%error, "an account's auto-reply could not be read");
-            }
-        }
-    });
+    let accounts = model.open_accounts().into_iter().map(|(_, open)| open).collect();
+    crate::tasks::runtime().spawn(cera_core::running::fills::auto_replies(accounts, std::sync::Arc::clone(model.core.guard())));
 }
 
 /// A Unix second as the person's clock writes it ("14:05", or "2:05 PM" on a 12-hour clock).

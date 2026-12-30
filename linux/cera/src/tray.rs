@@ -27,8 +27,9 @@ use gtk::{gio, glib};
 use crate::model::{Model, shown_name};
 use crate::tasks;
 
-/// How often the menu's words (the countdown, the next event) are made again, and the store read again.
-const EVERY: u32 = 60;
+/// How often the menu's words (the countdown, the next event) are made again, and the store read again
+/// (`running::SUMMARY_EVERY`).
+const EVERY: u32 = cera_core::running::SUMMARY_EVERY.as_secs() as u32;
 
 /// A follower of the Next event row: told the new row, it answers whether it lives.
 type NextFollower = Box<dyn Fn(Option<NextRow>) -> bool>;

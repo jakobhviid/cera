@@ -2250,9 +2250,9 @@ fn touches_period(item: &Item, period: &Period) -> bool {
     }
 }
 
-/// How long after the accounts open the store's weeks around today are filled: once Mail's first page has listed, so
-/// Mail's start goes first.
-pub const WARM_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long after the accounts open the store's weeks around today are filled: the core's start-up order
+/// (`running::WARM_AFTER`).
+pub const WARM_AFTER: std::time::Duration = cera_core::running::WARM_AFTER;
 
 /// Fills the store's weeks around today and the invitations' half year for each open account, one after another, in
 /// the background (`OpenAccount::warm_calendar`; ARCHITECTURE.md, "Filled at start-up"), so the Calendar window opens
@@ -2267,23 +2267,16 @@ pub fn warm(model: &Model) {
     let (everywhere, week_start, zone) = (everywhere(), locale_week_start(), zone());
     let guard = Arc::clone(model.core.guard());
     tasks::runtime().spawn(async move {
-        for (_, open) in &accounts {
-            match open.warm_calendar(&shown, everywhere, week_start, &zone).await {
-                Ok(read) => tracing::info!(read, "the calendar's first look made ahead of its window"),
-                Err(error) => {
-                    tracing::info!(%error, "the calendar's first look could not be made ahead of its window");
-                    return;
-                }
-            }
-        }
+        let opened: Vec<Arc<OpenAccount>> = accounts.iter().map(|(_, open)| Arc::clone(open)).collect();
         // The first look of every account is made first; the fills follow.
-        fill_in_background(accounts, guard);
+        if cera_core::running::fills::calendar_warm(&opened, &shown, everywhere, week_start, &zone).await {
+            fill_in_background(accounts, guard);
+        }
     });
 }
 
-/// Whether a fill ([`fill`]) is running, and whether another was asked for while it ran.
-static FILLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static FILL_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// One fill at a time ([`fill`]), and one asked for while it ran runs once more (`running::OneAtATime`).
+static FILLING: cera_core::running::OneAtATime = cera_core::running::OneAtATime::new();
 
 /// Widens what the store holds of each open account's shown calendars, in the background, paced
 /// (docs/design/caching.md, step 3): to three months back and twelve ahead (`OpenAccount::fill_calendar_range`), then
@@ -2300,47 +2293,12 @@ pub fn fill(model: &Model) {
 }
 
 fn fill_in_background(accounts: Vec<(Account, Arc<OpenAccount>)>, guard: Arc<cera_core::guard::Guard>) {
-    use std::sync::atomic::Ordering;
-    if FILLING.swap(true, Ordering::SeqCst) {
-        FILL_AGAIN.store(true, Ordering::SeqCst);
-        return;
-    }
-    tasks::runtime().spawn(async move {
-        loop {
-            FILL_AGAIN.store(false, Ordering::SeqCst);
-            // The metered state is read from GIO on the main thread's own monitor, which is thread-safe to ask.
-            let held_back = {
-                let guard = Arc::clone(&guard);
-                move || !guard.stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered()
-            };
-            // The person's choices are read afresh each pass, so a calendar shown meanwhile is in it.
-            let shown = shown_path().map(|path| Shown::load(&path)).unwrap_or_default();
-            let (everywhere, zone) = (everywhere(), zone());
-            for (_, open) in &accounts {
-                if held_back() {
-                    break;
-                }
-                match open.fill_calendar_range(&shown, everywhere, &zone, cera_core::calendar::FILL_PART_GAP, &held_back).await {
-                    Ok(parts) => tracing::info!(parts, "the calendar's weeks around today widened"),
-                    Err(error) => {
-                        tracing::info!(%error, "the calendar's weeks could not be widened");
-                        break;
-                    }
-                }
-                match open.fill_calendar_whole(&shown, everywhere, &zone, cera_core::calendar::FILL_PART_GAP, &held_back).await {
-                    Ok(asked) => tracing::info!(asked, "the calendar filled whole"),
-                    Err(error) => {
-                        tracing::info!(%error, "the calendar could not be filled whole");
-                        break;
-                    }
-                }
-            }
-            if !FILL_AGAIN.load(Ordering::SeqCst) {
-                break;
-            }
-        }
-        FILLING.store(false, Ordering::SeqCst);
-    });
+    let accounts = accounts.into_iter().map(|(_, open)| open).collect();
+    // The metered state is read from GIO on the main thread's own monitor, which is thread-safe to ask.
+    let held_back: cera_core::running::fills::HeldBack = Arc::new(|| gio::NetworkMonitor::default().is_network_metered());
+    // The person's choices are read afresh each pass, so a calendar shown meanwhile is in it.
+    let wants: cera_core::running::fills::Wants = Arc::new(|| (shown_path().map(|path| Shown::load(&path)).unwrap_or_default(), everywhere()));
+    tasks::runtime().spawn(cera_core::running::fills::calendar(accounts, guard, held_back, wants, zone(), &FILLING));
 }
 
 thread_local! {

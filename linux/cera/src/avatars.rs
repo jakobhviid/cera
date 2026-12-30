@@ -13,8 +13,8 @@ use gtk::prelude::*;
 use crate::model::Model;
 use crate::tasks;
 
-/// How often the fill looks again for new senders: it asks only for what is not kept.
-pub const EVERY: Duration = Duration::from_secs(20 * 60);
+/// How often the fill looks again for new senders: the core's (`running::PICTURES_EVERY`).
+pub const EVERY: Duration = cera_core::running::PICTURES_EVERY;
 
 thread_local! {
     static MODEL: RefCell<Weak<Model>> = const { RefCell::new(Weak::new()) };

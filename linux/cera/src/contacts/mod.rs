@@ -2329,9 +2329,8 @@ impl ContactsWindow {
     }
 }
 
-/// How long after the accounts open the contacts' cards are filled: after Mail's first page and the Calendar's first
-/// look ([`crate::calendar::WARM_AFTER`]), so the person's own first reads go first.
-pub const FILL_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long after the accounts open the contacts' cards are filled: the core's start-up order (`running::FILL_AFTER`).
+pub const FILL_AFTER: std::time::Duration = cera_core::running::FILL_AFTER;
 
 /// Fetches the cards the store lacks for each open account, one account after another, paced, in the background
 /// (`OpenAccount::fill_contact_cards`; docs/design/caching.md, step 1), so every card opens at once and the list shows
@@ -2341,26 +2340,10 @@ pub fn fill(model: &Model) {
     if !model.core.guard().stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered() {
         return;
     }
-    let accounts = model.open_accounts();
-    tasks::runtime().spawn(async move {
-        for (_, open) in accounts {
-            match open.fill_contact_cards(cera_core::contacts::FILL_GAP).await {
-                Ok(filled) => tracing::info!(
-                    asked = filled.asked,
-                    kept = filled.kept,
-                    left = filled.left,
-                    pictures_asked = filled.pictures_asked,
-                    pictures_kept = filled.pictures,
-                    pictures_left = filled.pictures_left,
-                    "the contacts' cards filled"
-                ),
-                Err(error) => {
-                    tracing::info!(%error, "the contacts' cards could not be filled");
-                    return;
-                }
-            }
-        }
-    });
+    let accounts = model.open_accounts().into_iter().map(|(_, open)| open).collect();
+    // The metered state was looked at above, as the fill begins.
+    let held_back: cera_core::running::fills::HeldBack = std::sync::Arc::new(|| false);
+    tasks::runtime().spawn(cera_core::running::fills::contact_cards(accounts, std::sync::Arc::clone(model.core.guard()), held_back));
 }
 
 /// GNOME's keys of the Contacts window, from the core's table (`cera_core::contacts_commands`) for the keyboard's layout.

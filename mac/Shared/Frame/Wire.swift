@@ -1,13 +1,13 @@
 // The wire's frame and hello (ARCHITECTURE.md, "The wire"; shared/cera-wire), written by hand for the empty apps: a
 // frame is eight bytes, the head's length and the tail's, each a big-endian u32, then the head (JSON) and the tail
-// (raw bytes). Hello is cera_wire::hello's, its shape fixed for good; after it the frame sends the wire's Route and
-// Command as cera_wire::messages has them, and one message of its own (Quit, below). cera-client through UniFFI
-// replaces all of this (ROADMAP.md, M3, 8B), and with it every message after hello.
+// (raw bytes). Hello is cera_wire::hello's, its shape fixed for good; after it the frame sends what the frame needs of
+// cera_wire::messages: Route and Command, the core's page while it is not open (Holding), and Sign-in. cera-client
+// through UniFFI replaces all of this (ROADMAP.md, M3, 8B), and with it every message after hello.
 import Foundation
 
 enum Wire {
     /// cera_wire::PROTOCOL.
-    static let protocolNumber: UInt32 = 1
+    static let protocolNumber: UInt32 = 2
     /// cera_wire::frame's LONGEST_HEAD and LONGEST_TAIL: a frame past either ends the connection unread.
     static let longestHead = 16 << 20
     static let longestTail = 64 << 20
@@ -135,7 +135,8 @@ struct HelloAnswer: Codable, Sendable {
     }
 }
 
-/// cera_wire::messages::Route's one route so far, `{"route": "present"}`.
+/// cera_wire::messages::Route: `{"route": "present"}` (bring your window forward) and `{"route": "quit"}` (Quit Cera:
+/// the app quits before the core does).
 struct WireRoute: Codable, Sendable {
     var route: String
     static let present = WireRoute(route: "present")
@@ -147,7 +148,8 @@ struct WireCommand: Codable, Sendable {
     var name: String
 }
 
-/// What an app sends after hello (cera_wire::messages::ToCore): `route` (to, route) or `command` (ask, command).
+/// What an app sends after hello (cera_wire::messages::ToCore): `route` (to, route), `command` (ask, command),
+/// `sign-in` (ask) and `cancel-sign-in` (ask).
 struct ToCore: Codable, Sendable {
     var type: String
     var to: WireApp?
@@ -159,6 +161,30 @@ struct ToCore: Codable, Sendable {
     static func command(_ name: String, ask: UInt64) -> ToCore {
         ToCore(type: "command", ask: ask, command: WireCommand(name: name))
     }
+    static func signIn(ask: UInt64) -> ToCore { ToCore(type: "sign-in", ask: ask) }
+    static func cancelSignIn(ask: UInt64) -> ToCore { ToCore(type: "cancel-sign-in", ask: ask) }
+}
+
+/// cera_wire::messages::Page: what an app shows in its window's place while the core is not open (held after three
+/// unclean ends, the Keychain locked), with its offers; an offer with a command sends it as the core process's own.
+struct WirePage: Codable, Sendable, Equatable {
+    var title: String?
+    var words: String
+    var offers: [WireOffer]
+}
+
+struct WireOffer: Codable, Sendable, Equatable {
+    var title: String
+    var command: String?
+    var destructive: Bool?
+}
+
+/// cera_wire::messages::SignInEnd: `signed-in` and `already` (account), `ended` (words, again), `cancelled`.
+struct WireSignInEnd: Codable, Sendable {
+    var end: String
+    var account: String?
+    var words: String?
+    var again: Bool?
 }
 
 /// cera_wire::messages::Outcome: `done` with the rows changed, or `refused` with the core's words.
@@ -170,18 +196,43 @@ struct WireOutcome: Codable, Sendable {
     static let done = WireOutcome(result: "done", changed: [])
 }
 
-/// What the core sends after hello (cera_wire::messages::FromCore): `routed` (route) and `answer` (ask, outcome) as
-/// the wire has them, and `quit`, the frame's own: Quit Cera ends every app before the core, since an app whose core
-/// went away starts it again (mac-process-model.md, section 5). The wire has no message for it yet (8B).
+/// What the core sends after hello (cera_wire::messages::FromCore), as far as the frame reads it: `routed` (route),
+/// `answer` (ask, outcome), `holding` (page), `sign-in-page` (ask, page, code) and `sign-in-ended` (ask, end).
 struct FromCore: Codable, Sendable {
     var type: String
     var route: WireRoute?
     var ask: UInt64?
     var outcome: WireOutcome?
+    /// `holding`'s page is an object; `sign-in-page`'s is the address of Proton's page.
+    var holding: WirePage?
+    var address: String?
+    var code: String?
+    var end: WireSignInEnd?
 
-    static func routed(_ route: WireRoute) -> FromCore { FromCore(type: "routed", route: route) }
-    static func answer(_ ask: UInt64, _ outcome: WireOutcome) -> FromCore {
-        FromCore(type: "answer", ask: ask, outcome: outcome)
+    enum CodingKeys: String, CodingKey {
+        case type, route, ask, outcome, page, code, end
     }
-    static let quit = FromCore(type: "quit")
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        route = try container.decodeIfPresent(WireRoute.self, forKey: .route)
+        ask = try container.decodeIfPresent(UInt64.self, forKey: .ask)
+        outcome = try container.decodeIfPresent(WireOutcome.self, forKey: .outcome)
+        if type == "holding" {
+            holding = try container.decodeIfPresent(WirePage.self, forKey: .page)
+        } else {
+            address = try container.decodeIfPresent(String.self, forKey: .page)
+        }
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        end = try container.decodeIfPresent(WireSignInEnd.self, forKey: .end)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(type, forKey: .type)
+        try container.encodeIfPresent(route, forKey: .route)
+        try container.encodeIfPresent(ask, forKey: .ask)
+        try container.encodeIfPresent(outcome, forKey: .outcome)
+    }
 }

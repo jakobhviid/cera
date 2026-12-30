@@ -17,7 +17,8 @@ struct FrameWindow<Extra: View>: View {
                 ForEach(Kind.apps.filter { $0 != tree.kind }, id: \.self) { kind in
                     Button("Show in \(tree.name(of: kind))") { connection.show(kind) }
                 }
-                Button("Post a Test Notification") { connection.command("post-test-notification") }
+                Button("Sign In…") { connection.signIn() }
+                    .disabled(connection.signingIn != nil)
                 Button("Ask for the Core's Keychain Item") { connection.askForTheCoresItem() }
             }
             .disabled(connection.state == .moveToApplications)
@@ -45,6 +46,22 @@ struct FrameWindow<Extra: View>: View {
             HStack { ProgressView().controlSize(.small); Text("Reconnecting…") }
         case .connected(let hello):
             Label(hello, systemImage: "checkmark.circle")
+            if let signing = connection.signingIn {
+                HStack {
+                    Text(signing.code.map { "Sign in on Proton's page in your browser. Code: \($0)" } ?? "Starting the sign-in…")
+                    Button("Cancel") { connection.cancelSignIn() }
+                }
+            }
+        case .holding(let page):
+            VStack(alignment: .leading) {
+                if let title = page.title { Text(title).font(.headline) }
+                Text(page.words)
+                HStack {
+                    ForEach(Array(page.offers.enumerated()), id: \.offset) { _, offer in
+                        Button(offer.title, role: offer.destructive == true ? .destructive : nil) { connection.choose(offer) }
+                    }
+                }
+            }
         case .failed(let text):
             VStack(alignment: .leading) {
                 Text(text)
@@ -53,7 +70,9 @@ struct FrameWindow<Extra: View>: View {
         case .moveToApplications:
             VStack(alignment: .leading) {
                 Text("Move \(connection.tree.name(of: .mail)) to Applications").font(.headline)
-                Text("It is running from a place that goes away, so Cera has not started its background part.")
+                Text(connection.tree.isTransient
+                    ? "It is running from a place that goes away, so Cera has not started its background part."
+                    : "Cera runs from the Applications folder, where its parts can check each other. Move it there and open it again.")
             }
         }
     }

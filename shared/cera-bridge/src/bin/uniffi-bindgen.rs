@@ -1,0 +1,6 @@
+//! UniFFI's bindings generator, built at this crate's UniFFI version; `mac/build-rust.sh` runs it to write the Swift
+//! bindings from the built library.
+
+fn main() {
+    uniffi::uniffi_bindgen_main()
+}

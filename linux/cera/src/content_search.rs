@@ -17,11 +17,11 @@ use gtk::{gio, glib};
 use crate::model::Model;
 use crate::tasks;
 
-/// How long after the core opens the fills start: with the contacts' cards, after the first looks.
-pub const START_AFTER: Duration = crate::contacts::FILL_AFTER;
+/// How long after the core opens the fills start: the core's start-up order (`running`).
+pub const START_AFTER: Duration = cera_core::running::FILL_AFTER;
 
 /// How often whether a window is open is looked at.
-const LOOK_EVERY: Duration = Duration::from_secs(5);
+const LOOK_EVERY: Duration = cera_core::running::IN_USE_LOOK_EVERY;
 
 thread_local! {
     static STARTED: Cell<bool> = const { Cell::new(false) };
@@ -88,12 +88,8 @@ pub fn fill(model: &Model) {
     if !STARTED.get() || !model.core.guard().stops_made().is_empty() || gio::NetworkMonitor::default().is_network_metered() {
         return;
     }
-    let accounts = model.open_accounts();
-    tasks::runtime().spawn(async move {
-        for (_, open) in accounts {
-            if let Err(error) = open.start_content_search().await {
-                tracing::info!(%error, "an account's content index could not start");
-            }
-        }
-    });
+    let accounts = model.open_accounts().into_iter().map(|(_, open)| open).collect();
+    // What holds the fill back was looked at above, as it begins.
+    let held_back: cera_core::running::fills::HeldBack = Arc::new(|| false);
+    tasks::runtime().spawn(cera_core::running::fills::content_search(accounts, Arc::clone(model.core.guard()), held_back));
 }

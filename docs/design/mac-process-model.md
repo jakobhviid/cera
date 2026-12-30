@@ -198,18 +198,22 @@ when it connects:
 the socket's audit token (`LOCAL_PEERTOKEN`, public and supported since macOS 13 as Apple's engineers answer in forum
 thread 850777), from it the peer's code (`SecCodeCopyGuestWithAttributes`), held to Cera's team and one of the three
 apps' identifiers (a Dev build's own for a Dev build); the apps check the core the same way. A peer that fails is
-closed unanswered. Measured both ways (section 11, row 3): Security takes a sandboxed peer's token and names its code,
-in a Dev build and a Developer ID one; Apple's own `python3` connecting to either socket is closed unanswered
-(`-67050`, the requirement not met). **It holds only for a tree in `/Applications`:** Security reads the peer's
-bundle from disk, and the sandbox lets neither the core nor a nested app read the others' bundles in the person's
-home (`~/Applications`, Downloads), so there every check fails with `EPERM` and every app is closed unanswered (and
-Contacts cannot check the core; Cera Mail can, the core being inside its own bundle). What the kernel holds of a peer
-needs no file (`SecTaskCreateWithAuditToken`): every peer's signing identifier, but a team-bound
-`com.apple.application-identifier` only for a process signed with a provisioning profile, which is the core alone
-today. The check that holds wherever the tree is (the kernel's record with a profile for each app, a sandbox read
-exception for the tree, or `/Applications` required as the disk image already asks) is 8A's to choose, with the
-check itself. An app the core closes before it answers hello says so and waits for Try Again: connecting again at
-once would be refused again, without end.
+closed unanswered, what the kernel holds of it said in the log. Measured both ways (section 11, row 3): Security takes
+a sandboxed peer's token and names its code, in a Dev build and a Developer ID one; Apple's own `python3` connecting
+to either socket is closed unanswered (`-67050`, the requirement not met). **It holds only for a tree in
+`/Applications`:** Security reads the peer's bundle from disk, and the sandbox lets neither the core nor a nested app
+read the others' bundles in the person's home (`~/Applications`, Downloads), so there every check fails with `EPERM`.
+**So Cera runs from `/Applications` alone** (8A's choice, 2026-12-30, the disk image already asking for it): a tree
+anywhere else starts no core, the core started there ends at once, and each app says "Move Cera Mail to Applications"
+with why ("Cera runs from the Applications folder, where its parts can check each other."), as it does for a copy run
+from the disk image (`Tree.inApplications`, `Tree.isTransient`). **Not chosen:** the kernel's record
+(`SecTaskCreateWithAuditToken`), which needs no file: its application identifier is not vouched for, since a binary
+signed ad hoc that claims `com.apple.application-identifier` as `<team>.dev.hviid.Cera.Dev.Calendar`, with no
+profile, runs, and the kernel reports the identifier it claimed (measured on the build Mac, macOS 27.2.1,
+2026-12-30); a check with it would let anyone who reads Cera's team from its signature in. A sandbox read exception
+for the tree: a temporary exception cannot name a place the person chooses, and one for the whole home folder undoes
+the sandbox. An app the core closes before it answers hello says so and waits for Try Again: connecting again at once
+would be refused again, without end.
 
 **Not chosen:** XPC to a Mach service (it needs the launchd job of section 2; with it Swift would carry each message
 between `NSXPCConnection` and the two libraries, two more crossings per message and no back-pressure of its own); a
@@ -419,7 +423,8 @@ the core alone, no other process holds it by any of the three routes. The apps h
 hold no secret, so a window process with a message's HTML in it cannot ask for one. Measured (section 11, row 4), in
 a Dev build and a Developer ID one: the core keeps and reads the item, at a login start too; Cera Mail asking for it by
 the core's group, or writing into that group, is refused (`errSecMissingEntitlement`, -34018), and in its own groups
-it is not found (-25300). Xcode gives the core alone a provisioning profile; the three apps carry none.
+it is not found (-25300). The core's items are its keyring's (`session-key`, `device-key`, `pin-hash`), named by the
+tree's identity, so a Dev build's are its own (`mac/Core/CoreKeychain.swift`).
 
 **The locked-keyring lessons apply** (ARCHITECTURE.md, "A locked keyring stops the start, and loses nothing"): an
 answer that is not the key (`errSecInteractionNotAllowed`, an empty item) is a locked Keychain, never "nothing kept",
@@ -677,7 +682,8 @@ app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Ce
    `kill -9` the three apps said "Reconnecting…", opened the core again, which took the socket left behind, and were
    connected 0.2 s later. Both builds.
 3. **Holds** both ways, both builds, for a tree in `/Applications`; **fails** for a tree in `~/Applications` or
-   Downloads, where the sandbox denies reading the peer's bundle (section 3, "Who may connect"; 8A chooses the way).
+   Downloads, where the sandbox denies reading the peer's bundle, so Cera runs from `/Applications` alone (section 3,
+   "Who may connect", 8A).
 4. **Holds**, both builds, at a login start too (section 6, "The Keychain").
 5. **Holds**, both builds: the core posts as "Cera" (one entry in System Settings, Notifications, with time-sensitive
    notifications offered); a click opens Cera Mail and brings it forward with the core running and with none (Launch
@@ -698,6 +704,19 @@ app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Ce
 12. **Holds** for the placeholder: the core's binary with `--mcp`, run from Terminal.app (which holds no Full Disk
     Access on the VM), reached `mcp.sock`, passed the core's peer check and echoed its lines, with no prompt, in both
     builds. The MCP server itself on that socket is 8C's.
+
+**What 8A showed** (2026-12-30; macOS 27.2.1 on test VM 2; Cera Mail Dev with the real core process through
+`cera-bridge`, signed for development, in `/Applications`). The core took `core.lock`, raised its open files to 10240
+from 256, served `core.sock` on protocol 2 and passed Cera Mail's check of its signature. Sign In… asked the core,
+which opened Proton's page in Safari with the code; the lab account signed in there (Proton named the session
+"Proton Mail for macOS", the Mac's own, apart from Linux's) and the core said `signed-in` to the app 1 s after the
+confirmation. The guard's lines: 31 requests in the first minute, the account's first fill, then 6 or 7 a minute, the
+event loops of the core, mail and contacts; a start again on the item kept in the core's Keychain group, with no
+sign-in, 21 in its first minute (the start and the background's first calendar and contacts fills, section 5), then 9;
+the guard stopped nothing. With Keep Running in the Background off the core ended once Cera Mail quit; with it on, Quit
+Cera from the menu bar item quit Cera Mail and the core ended 20 ms later, no process left. The core's first look at
+the calendar was refused by Proton (2011, "The time zone is not supported"): the VM's zone is `US/Pacific`, an alias
+Proton does not take, which Cera sends as the system names it (ROADMAP.md).
 
 ## 12. Building, testing, and the size of the work
 

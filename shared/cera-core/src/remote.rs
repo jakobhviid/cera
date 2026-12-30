@@ -4,28 +4,39 @@
 //! reads the store only, shared by every app that opens it; a command is the core's own, by its name; a route is
 //! carried to the app whose window it is, waiting for its hello.
 //!
-//! No platform code: the socket's path, the bundle tree and the clock's words are the caller's. Linux's app does not
-//! serve it; the gate tests it on Linux over a real socket and the fake Proton (`tests/core/remote.rs`, and the
-//! request budgets in `tests/core/guard.rs`).
+//! The core process itself is [`Process`]: one core ([`lock`]), its start held after three unclean ends ([`starts`]),
+//! a page in the apps' windows while it cannot open (held, or the Keychain's trouble) with Try Again, Quit Cera, the
+//! end once the last app has quit with Keep Running in the Background off, and signing in through Proton's page
+//! ([`sign_in`]). What it runs in the background, and when, is [`crate::running`].
+//!
+//! No platform code: the socket's path, the bundle tree, the clock's words and the check of a peer's code are the
+//! caller's ([`Opening`]; the Mac's through `cera-bridge`). Linux's app does not serve it; the gate tests it on Linux
+//! over a real socket and the fake Proton (`tests/core/remote.rs`, and the request budgets in `tests/core/guard.rs`).
 
+mod background;
 mod commands;
 mod connection;
+pub mod lock;
+mod sign_in;
 pub mod starts;
 mod views;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use cera_wire::frame::Frame;
 use cera_wire::hello::{App, Build};
-use cera_wire::messages::{FromCore, Route};
+use cera_wire::messages::{FromCore, Offer, Page, Route};
 use tokio::sync::{mpsc, watch};
 
 use crate::account_names::{AccountNames, Tint};
 use crate::core::{Account, Core, CoreError, OpenAccount, Paths, Server};
-use crate::keyring::Keyring;
+use crate::keyring::{Keyring, Trouble};
+use crate::keyring_page::Keeper;
+
+pub use background::{Background, Conditions, Pacing};
 
 /// The socket's name in the App Group's container.
 pub const SOCKET: &str = "core.sock";
@@ -39,6 +50,33 @@ pub const WAITING_ROUTES: usize = 16;
 
 /// How a time of day is written, as the platform's clock writes it ("14:05" or "2:05 PM"), for a notice's words.
 pub type Clock = Arc<dyn Fn(&jiff::Zoned) -> String + Send + Sync>;
+
+/// The platform's check of the process at a socket's other end, beyond its user, which the service checks itself:
+/// on the Mac the socket's audit token and Security's check of the code it names against Cera's team and the apps'
+/// identifiers (docs/design/mac-process-model.md, 3, "Who may connect").
+pub trait PeerCheck: Send + Sync {
+    /// Whether the peer at `socket` (its descriptor, open through the call) may be served: who it is, or why not.
+    /// Called on a thread that may block.
+    fn check(&self, socket: std::os::fd::RawFd) -> Result<String, String>;
+}
+
+/// What the apps ask of the core process itself, outside the core's tables: its owner does it ([`Process::asked`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The page's Try Again: open again (the held start forgiven).
+    TryAgain,
+    /// The page's Remove Account…, asked in the app first: forget every account kept, and open again.
+    RemoveKeptAccounts,
+    /// Quit Cera (an app's app menu, its Dock menu).
+    QuitCera,
+}
+
+/// The core process's own commands, by their names on the wire.
+pub mod asked {
+    pub const TRY_AGAIN: &str = "try-again";
+    pub const REMOVE_KEPT_ACCOUNTS: &str = "remove-kept-accounts";
+    pub const QUIT_CERA: &str = "quit-cera";
+}
 
 /// Who the core is, for each app's hello.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,8 +111,22 @@ pub struct Served {
 pub struct Serving {
     pub identity: Identity,
     pub clock: Clock,
-    /// Started held: no account, every app shown the one page.
-    pub held: bool,
+    /// The core is not open (held, or the Keychain's trouble): no account, every app shown this page.
+    pub page: Option<Page>,
+    /// Checks each peer before its hello is read; none checks the user alone (Linux, a test).
+    pub peer: Option<Arc<dyn PeerCheck>>,
+    /// Where the core process's own commands go ([`Asked`]); none refuses them.
+    pub asked: Option<mpsc::UnboundedSender<Asked>>,
+    /// The data folder, for the accounts' names; none where there is none.
+    pub data: Option<PathBuf>,
+}
+
+impl Serving {
+    /// A service of `identity` that checks each peer's user alone and has no page, owner or folder.
+    #[must_use]
+    pub fn new(identity: Identity, clock: Clock) -> Self {
+        Self { identity, clock, page: None, peer: None, asked: None, data: None }
+    }
 }
 
 struct Routes {
@@ -88,15 +140,35 @@ pub(crate) struct Inner {
     views: views::Views,
     routes: Mutex<Routes>,
     next: AtomicU64,
-    connected: AtomicUsize,
+    /// How many apps are connected, for the end once the last has quit.
+    connected: watch::Sender<usize>,
     /// Held while a command reaches the store, one at a time: three apps marking the same messages at once find them
     /// read after the first, and ask Proton once.
     commands: tokio::sync::Mutex<()>,
+    /// The core, for a sign-in: none while it is not open. Weak, so a connection's task never keeps it open.
+    core: OnceLock<Weak<Core>>,
+    signing: Mutex<Option<sign_in::Waiting>>,
 }
 
 impl Inner {
     fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
         self.routes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn core(&self) -> Option<Arc<Core>> {
+        self.core.get().and_then(Weak::upgrade)
+    }
+
+    fn signing(&self) -> std::sync::MutexGuard<'_, Option<sign_in::Waiting>> {
+        self.signing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The sign-in `ask` of `connection` ended: it no longer waits, unless another took its place.
+    fn done_signing(&self, connection: u64, ask: u64) {
+        let mut signing = self.signing();
+        if signing.as_ref().is_some_and(|waiting| waiting.is(connection, ask)) {
+            *signing = None;
+        }
     }
 
     /// Carries `route` to every connection of `to`, or keeps it for the next one's hello.
@@ -159,8 +231,10 @@ impl Service {
             views: views::Views::default(),
             routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
             next: AtomicU64::new(1),
-            connected: AtomicUsize::new(0),
+            connected: watch::channel(0).0,
             commands: tokio::sync::Mutex::new(()),
+            core: OnceLock::new(),
+            signing: Mutex::new(None),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -169,12 +243,21 @@ impl Service {
                 tokio::select! {
                     accepted = listener.accept() => match accepted {
                         Ok((stream, _)) => {
-                            // The Mac's check of the peer's code comes with the core process (ROADMAP.md, M3, 8A).
                             if !crate::mcp::server::same_user(&stream) {
                                 tracing::warn!("a process of another user reached Cera's core process, and was closed");
                                 continue;
                             }
-                            connections.spawn(connection::serve(stream, Arc::clone(&serving)));
+                            // The platform's check of the peer's code, on the connection's own task: a peer that
+                            // fails is closed unanswered, before its hello is read.
+                            let serving = Arc::clone(&serving);
+                            connections.spawn(async move {
+                                if let Some(peer) = serving.serving.peer.clone()
+                                    && !connection::passes(&stream, peer).await
+                                {
+                                    return;
+                                }
+                                connection::serve(stream, serving).await;
+                            });
                         }
                         Err(error) => {
                             tracing::warn!(%error, "Cera's core process could not take a connection");
@@ -212,7 +295,25 @@ impl Service {
 
     /// How many apps are connected.
     pub fn connected(&self) -> usize {
-        self.inner.connected.load(Ordering::SeqCst)
+        *self.inner.connected.borrow()
+    }
+
+    /// How many apps are connected, as it changes.
+    pub fn apps(&self) -> watch::Receiver<usize> {
+        self.inner.connected.subscribe()
+    }
+
+    /// Asks every app connected to quit (Quit Cera, an update's restart), and waits for each to close its connection,
+    /// `patience` at most: an app whose core went away starts it again, so the apps go first.
+    pub async fn quit_apps(&self, patience: std::time::Duration) {
+        let open: Vec<App> = self.inner.routes().open.iter().map(|(_, app, _)| *app).collect();
+        for app in [App::Mail, App::Calendar, App::Contacts] {
+            if open.contains(&app) {
+                self.inner.route(app, Route::Quit);
+            }
+        }
+        let mut apps = self.apps();
+        let _ = tokio::time::timeout(patience, apps.wait_for(|connected| *connected == 0)).await;
     }
 
     pub fn path(&self) -> &Path {
@@ -224,12 +325,16 @@ impl Drop for Service {
     fn drop(&mut self) {
         // The accepting task owns every connection's: ending it ends them, and each app sees its connection close.
         self.task.abort();
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
         let _ = std::fs::remove_file(&self.path);
         tracing::info!("Cera's core process stopped serving its apps");
     }
 }
 
 /// What the core process starts with: the platform's folders, keyring and Proton, and where it serves.
+#[derive(Clone)]
 pub struct Opening {
     pub paths: Paths,
     pub keyring: Arc<dyn Keyring>,
@@ -238,6 +343,13 @@ pub struct Opening {
     pub own_folder: bool,
     pub identity: Identity,
     pub clock: Clock,
+    /// The platform's check of each app's code; none checks the user alone.
+    pub peer: Option<Arc<dyn PeerCheck>>,
+    /// Where the platform keeps the key, for the trouble's words.
+    pub keeper: Keeper,
+    /// The background work once the accounts are open ([`Background`]), with what holds it back and its pace; none
+    /// runs none (a test of the wire alone, `cera-dev serve`).
+    pub background: Option<(Arc<dyn Conditions>, Pacing)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -248,28 +360,92 @@ pub enum StartError {
     Serve(#[from] io::Error),
 }
 
-/// The core process, started: the core and every kept account open, served to the apps. Held, it has opened no core
-/// and serves the held page alone.
+/// Where the core process stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Open: every kept account opened, served to the apps.
+    Open,
+    /// Held after three unclean ends: nothing asked of Proton until Try Again.
+    Held,
+    /// The keyring would not give the key to the accounts: nothing kept lost, Try Again opens again.
+    Trouble { trouble: Trouble, problem: String },
+}
+
+/// The core process, started: the core and every kept account open, served to the apps. Held, or where the keyring
+/// would not give the key, it has opened no core and serves its page alone.
 pub struct Process {
+    opening: Opening,
     service: Service,
     core: Option<Arc<Core>>,
+    background: Option<Background>,
     start: starts::Start,
     signed_out: Option<tokio::task::AbortHandle>,
+    standing: Standing,
+    /// The keyring's troubles in a row, for the way out.
+    tries: u32,
+    asking: mpsc::UnboundedSender<Asked>,
+    asked: mpsc::UnboundedReceiver<Asked>,
 }
 
 impl Process {
     /// Starts the core process on the tokio runtime it runs on: notes the start, and unless it holds back opens the
     /// core and every kept account (asking Proton what an account's opening asks, none again for a kept one), then
-    /// serves. The socket is there only once the accounts are open, so an app shows "Starting Cera…" until then.
+    /// serves. The socket is there only once the accounts are open, so an app shows "Starting Cera…" until then. A
+    /// keyring that will not give the key is not an error: the apps are shown its page.
     pub async fn start(opening: Opening) -> Result<Self, StartError> {
-        let runtime = tokio::runtime::Handle::current();
+        crate::core::start_log(&opening.paths);
         let start = starts::begin(&opening.paths.data, jiff::Timestamp::now().as_second());
-        let serving = |held| Serving { identity: opening.identity.clone(), clock: Arc::clone(&opening.clock), held };
-        if start.held() {
-            let service = Service::start(&opening.socket, opening.own_folder, serving(true), &runtime)?;
-            return Ok(Self { service, core: None, start, signed_out: None });
+        let (asking, asked) = mpsc::unbounded_channel();
+        let held = start.held();
+        // Held, the page at once; else nothing is bound until the accounts are open.
+        let service = if held { Self::serve(&opening, &asking, Some(held_page()))? } else { Self::serve_nowhere(&opening, &asking) };
+        let mut process = Self {
+            opening,
+            service,
+            core: None,
+            background: None,
+            start,
+            signed_out: None,
+            standing: if held { Standing::Held } else { Standing::Open },
+            tries: 0,
+            asking,
+            asked,
+        };
+        if !held {
+            process.open().await?;
         }
-        let core = Arc::new(Core::open(&opening.paths, opening.keyring, opening.server).await?);
+        Ok(process)
+    }
+
+    fn serve(opening: &Opening, asking: &mpsc::UnboundedSender<Asked>, page: Option<Page>) -> io::Result<Service> {
+        let serving = Serving {
+            identity: opening.identity.clone(),
+            clock: Arc::clone(&opening.clock),
+            page,
+            peer: opening.peer.clone(),
+            asked: Some(asking.clone()),
+            data: Some(opening.paths.data.clone()),
+        };
+        Service::start(&opening.socket, opening.own_folder, serving, &tokio::runtime::Handle::current())
+    }
+
+    /// Opens the core and every kept account, and serves them; or serves the keyring's page.
+    async fn open(&mut self) -> Result<(), StartError> {
+        let opening = self.opening.clone();
+        let core = match Core::open(&opening.paths, Arc::clone(&opening.keyring), opening.server.clone()).await {
+            Ok(core) => Arc::new(core),
+            Err(CoreError::KeyRing(error)) => {
+                self.tries += 1;
+                let (trouble, problem) = (error.trouble(), error.to_string());
+                tracing::warn!(%problem, tries = self.tries, "the core process could not open: the keyring's trouble");
+                let page = trouble_page(opening.keeper, trouble, &problem, self.tries, crate::core::accounts_kept(&opening.paths));
+                self.replace_service(Some(page))?;
+                self.standing = Standing::Trouble { trouble, problem };
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.tries = 0;
         let names = AccountNames::load(&opening.paths.data.join(crate::account_names::FILE));
         let mut served = Vec::new();
         for account in core.accounts().await? {
@@ -283,23 +459,68 @@ impl Process {
             };
             served.push(Served { label: names.label(&account), tint: names.tint(&account.user_id), account, open });
         }
-        let service = Service::start(&opening.socket, opening.own_folder, serving(false), &runtime)?;
-        service.serve(served);
+        self.replace_service(None)?;
+        let _ = self.service.inner.core.set(Arc::downgrade(&core));
+        self.service.serve(served);
         // An account Proton signs out is shown at once (`Core::signed_out`).
         let mut ended = core.signed_out();
-        let inner = Arc::downgrade(&service.inner);
-        let signed_out = tokio::spawn(async move {
-            loop {
-                let user_id = ended.next().await;
-                let Some(inner) = inner.upgrade() else { return };
-                Service::signed_out_in(&inner, &user_id);
-            }
-        })
-        .abort_handle();
-        Ok(Self { service, core: Some(core), start, signed_out: Some(signed_out) })
+        let inner = Arc::downgrade(&self.service.inner);
+        self.signed_out = Some(
+            tokio::spawn(async move {
+                loop {
+                    let user_id = ended.next().await;
+                    let Some(inner) = inner.upgrade() else { return };
+                    Service::signed_out_in(&inner, &user_id);
+                }
+            })
+            .abort_handle(),
+        );
+        if let Some((conditions, pacing)) = &opening.background {
+            self.background = Some(Background::start(
+                Arc::clone(&core),
+                self.service.inner.accounts.subscribe(),
+                self.service.apps(),
+                Arc::clone(conditions),
+                opening.paths.data.clone(),
+                *pacing,
+            ));
+        }
+        self.core = Some(core);
+        self.standing = Standing::Open;
+        Ok(())
     }
 
-    /// The core, unless the start held back.
+    /// Serves anew with `page` (none: the core's accounts): the apps connected see their connection close, say
+    /// "Reconnecting…" and connect again to what is served now.
+    fn replace_service(&mut self, page: Option<Page>) -> io::Result<()> {
+        self.background = None;
+        if let Some(task) = self.signed_out.take() {
+            task.abort();
+        }
+        // The old one first: it takes its socket away, and the new binds in its place.
+        let placeholder = Self::serve_nowhere(&self.opening, &self.asking);
+        drop(std::mem::replace(&mut self.service, placeholder));
+        self.service = Self::serve(&self.opening, &self.asking, page)?;
+        Ok(())
+    }
+
+    /// A service bound nowhere a client looks, held between two real ones.
+    fn serve_nowhere(opening: &Opening, asking: &mpsc::UnboundedSender<Asked>) -> Service {
+        let inner = Arc::new(Inner {
+            serving: Serving { asked: Some(asking.clone()), ..Serving::new(opening.identity.clone(), Arc::clone(&opening.clock)) },
+            accounts: watch::channel(Arc::new(Vec::new())).0,
+            views: views::Views::default(),
+            routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
+            next: AtomicU64::new(1),
+            connected: watch::channel(0).0,
+            commands: tokio::sync::Mutex::new(()),
+            core: OnceLock::new(),
+            signing: Mutex::new(None),
+        });
+        Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
+    }
+
+    /// The core, unless it is not open.
     pub fn core(&self) -> Option<&Arc<Core>> {
         self.core.as_ref()
     }
@@ -310,12 +531,71 @@ impl Process {
 
     /// Whether this start holds back.
     pub fn held(&self) -> bool {
-        self.start.held()
+        self.standing == Standing::Held
+    }
+
+    pub fn standing(&self) -> &Standing {
+        &self.standing
+    }
+
+    /// The next thing an app asks of the core process itself.
+    pub async fn asked(&mut self) -> Asked {
+        // The process holds a sender itself, so the channel never closes.
+        self.asked.recv().await.unwrap_or(Asked::QuitCera)
+    }
+
+    /// Try Again: a held start is forgiven (`Start::forgive`) and the core opens; the keyring is asked again. An open
+    /// core is left as it is.
+    pub async fn try_again(&mut self) -> Result<(), StartError> {
+        match self.standing {
+            Standing::Open => return Ok(()),
+            Standing::Held => {
+                tracing::info!("Try Again: the held start is forgiven, and the core opens");
+                self.start.forgive();
+            }
+            Standing::Trouble { .. } => tracing::info!("Try Again: the keyring is asked again"),
+        }
+        self.open().await
+    }
+
+    /// Remove Account…, asked in the app first: only while the keyring's trouble shows, every account kept on this
+    /// computer is forgotten (`core::remove_kept_accounts`), and the core opens again, with none.
+    pub async fn remove_kept_accounts(&mut self) -> Result<(), StartError> {
+        if !matches!(self.standing, Standing::Trouble { .. }) {
+            return Ok(());
+        }
+        crate::core::remove_kept_accounts(&self.opening.paths)?;
+        self.tries = 0;
+        self.open().await
+    }
+
+    /// Waits until the core process is to end by itself: every app has quit, and Keep Running in the Background is
+    /// off (`Preferences::run_in_background`, read as the last app goes). With it on, as by default, never. The wait
+    /// holds nothing of the process, so it runs beside [`Process::asked`]; it follows the apps served now, so it is
+    /// made again once Try Again serves anew.
+    pub fn alone_and_not_kept(&self) -> impl Future<Output = ()> + Send + 'static {
+        let settings = self.opening.paths.data.join(crate::preferences::FILE);
+        let mut apps = self.service.apps();
+        async move {
+            loop {
+                // An app first, then none: a core started with no app (at login) runs on until one has come and gone.
+                if apps.wait_for(|connected| *connected > 0).await.is_err()
+                    || apps.wait_for(|connected| *connected == 0).await.is_err()
+                {
+                    return std::future::pending().await;
+                }
+                if !crate::preferences::Preferences::load(&settings).run_in_background {
+                    tracing::info!("the last app quit, and Keep Running in the Background is off: the core process ends");
+                    return;
+                }
+            }
+        }
     }
 
     /// Quit Cera: stops serving and closes the core, noting a clean end.
     pub fn quit(self) {
-        let Self { service, core, start, signed_out } = self;
+        let Self { service, core, background, start, signed_out, .. } = self;
+        drop(background);
         if let Some(task) = signed_out {
             task.abort();
         }
@@ -323,6 +603,33 @@ impl Process {
         drop(core);
         start.ended_cleanly();
     }
+}
+
+/// The held start's page.
+fn held_page() -> Page {
+    Page {
+        title: None,
+        words: starts::HELD_WORDS.to_owned(),
+        offers: vec![
+            Offer { title: starts::HELD_OFFERS[0].to_owned(), command: Some(asked::TRY_AGAIN.to_owned()), destructive: false },
+            Offer { title: starts::HELD_OFFERS[1].to_owned(), command: None, destructive: false },
+        ],
+    }
+}
+
+/// The keyring's page (`keyring_page`): Try Again, and Remove Account… where the way out is offered. The Mac's
+/// Keychain has no Unlock.
+fn trouble_page(keeper: Keeper, trouble: Trouble, problem: &str, tries: u32, accounts: usize) -> Page {
+    let words = crate::keyring_page::page(keeper, trouble, problem, tries, accounts);
+    let mut offers = vec![Offer { title: "Try Again".to_owned(), command: Some(asked::TRY_AGAIN.to_owned()), destructive: false }];
+    if words.way_out {
+        offers.push(Offer {
+            title: crate::keyring_page::remove_title(accounts).to_owned(),
+            command: Some(asked::REMOVE_KEPT_ACCOUNTS.to_owned()),
+            destructive: true,
+        });
+    }
+    Page { title: Some(words.title.to_owned()), words: words.description, offers }
 }
 
 impl Service {

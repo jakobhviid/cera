@@ -39,6 +39,9 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         own_folder: true,
         identity: Identity::this(None),
         clock: clock(),
+        peer: None,
+        keeper: cera_core::keyring_page::Keeper::Keychain,
+        background: None,
     }
 }
 
@@ -191,7 +194,7 @@ async fn an_accounts_notice_reaches_every_app() {
 
 /// The service alone, serving no account, in `folder`.
 fn service(folder: &tempfile::TempDir) -> Service {
-    let serving = Serving { identity: Identity::this(None), clock: clock(), held: false };
+    let serving = Serving::new(Identity::this(None), clock());
     Service::start(&folder.path().join("group").join(SOCKET), true, serving, &tokio::runtime::Handle::current()).expect("serving")
 }
 
@@ -220,7 +223,7 @@ async fn a_hello_of_another_build_is_refused_in_words_and_closed() {
     let second = Service::start(
         &path,
         true,
-        Serving { identity: Identity::this(None), clock: clock(), held: false },
+        Serving::new(Identity::this(None), clock()),
         &tokio::runtime::Handle::current(),
     );
     assert_eq!(second.err().map(|error| error.kind()), Some(std::io::ErrorKind::AddrInUse));

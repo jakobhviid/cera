@@ -1,7 +1,8 @@
 // An app's connection to the core (mac-process-model.md, sections 3 and 5): connect to core.sock in the group's
 // container; where nothing answers, ask Launch Services to open the core from this tree, not brought forward, and try
 // again for ten seconds; check the core's signature; say the wire's hello (Wire.swift); follow what the core routes
-// here. A hand-written stub of the wire until cera-client is bridged through UniFFI (ROADMAP.md, M3, 8B).
+// here, show the core's page while it is not open, and sign an account in through Proton's page. A hand-written stub
+// of the wire until cera-client is bridged through UniFFI (ROADMAP.md, M3, 8B).
 #if !CERA_CORE
 import AppKit
 import Foundation
@@ -15,8 +16,13 @@ final class Connection {
         case connected(String)
         case reconnecting
         case failed(String)
+        /// The core is not open (held after three unclean ends, the Keychain locked): its page, in the window's place.
+        case holding(WirePage)
         case moveToApplications
     }
+
+    /// An account's sign-in through Proton's page: the code to match there while the person signs in.
+    private(set) var signingIn: (ask: UInt64, code: String?)?
 
     static let shared = Connection()
 
@@ -38,10 +44,11 @@ final class Connection {
         ) { _ in
             MainActor.assumeIsolated { Connection.shared.note("became active, in front") }
         }
-        if tree.isTransient {
-            // Section 7: run from the disk image or Downloads, the tree goes away; no core is started from there.
+        if tree.isTransient || !tree.inApplications {
+            // Section 7: run from the disk image or Downloads, the tree goes away; and outside /Applications the
+            // processes cannot check each other's code (section 3). No core is started from there.
             state = .moveToApplications
-            note("run from \(tree.root.path), a place that goes away: no core started")
+            note("run from \(tree.root.path), outside /Applications: no core started")
             return
         }
         connect()
@@ -110,7 +117,7 @@ final class Connection {
             note("connected to core.sock; the core's signature checked: \(identifier)")
             let hello = Hello(
                 protocolNumber: Wire.protocolNumber, app: WireApp(tree.kind) ?? .tool, version: tree.version,
-                build: tree.build.isEmpty ? nil : tree.build, tree: tree.root.path)
+                build: tree.coreBuild.isEmpty ? nil : tree.coreBuild, tree: tree.root.path)
             do { try socket.send(hello) } catch { note("hello not sent: \(error)") }
             let tree = self.tree
             Thread.detachNewThread {
@@ -168,8 +175,21 @@ final class Connection {
                     note("no window to present")
                 }
             }
-        case "quit":
-            NSApp.terminate(nil)
+            if route == "quit" { NSApp.terminate(nil) }
+        case "holding":
+            guard let page = message.holding else { return }
+            state = .holding(page)
+            note("the core is not open: \(page.title ?? "") \(page.words)")
+        case "sign-in-page":
+            guard let ask = message.ask, let address = message.address, let url = URL(string: address) else { return }
+            signingIn = (ask, message.code)
+            // From the front, as the person just asked for it (section 3, "What crosses", Sign-in).
+            NSWorkspace.shared.open(url)
+            note("Proton's sign-in page opened in the browser; the code to match there: \(message.code ?? "?")")
+        case "sign-in-ended":
+            signingIn = nil
+            let end = message.end
+            note("the sign-in ended: \(end?.end ?? "?")\(end?.words.map { ", \($0)" } ?? "")")
         case "answer":
             let name = message.ask.flatMap { asking.removeValue(forKey: $0) } ?? "?"
             let outcome = message.outcome
@@ -196,6 +216,40 @@ final class Connection {
         state = .reconnecting
         note("Reconnecting…")
         connect()
+    }
+
+    /// Sign In…: the core begins the fork and gives Proton's page and its code (`sign-in-page`).
+    func signIn() {
+        asked += 1
+        signingIn = (asked, nil)
+        send(.signIn(ask: asked), what: "sign-in")
+    }
+
+    func cancelSignIn() {
+        guard let ask = signingIn?.ask else { return }
+        send(.cancelSignIn(ask: ask), what: "cancel-sign-in")
+    }
+
+    /// An offer of the core's page: its command where it has one (Try Again, Remove Account…), else Copy
+    /// Troubleshooting Information, what happened, onto the pasteboard.
+    func choose(_ offer: WireOffer) {
+        guard let command = offer.command else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(events.joined(separator: "\n"), forType: .string)
+            note("the troubleshooting information copied")
+            return
+        }
+        if offer.destructive == true {
+            // Asked in the app first (keyring_page's confirmation; 8B's window has its words).
+            let alert = NSAlert()
+            alert.messageText = "Remove the accounts from this Mac?"
+            alert.informativeText = "Nothing at Proton is deleted: sign in again to add each back."
+            alert.addButton(withTitle: "Remove")
+            alert.addButton(withTitle: "Cancel")
+            alert.buttons[0].hasDestructiveAction = true
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        self.command(command)
     }
 
     /// One of the core process's own commands (cera_wire's Command, by name).

@@ -1,0 +1,5 @@
+# The Swift bindings' settings (mac/build-rust.sh makes them from the library).
+
+[bindings.swift]
+# The errors' descriptions are the core's own words rather than UniFFI's, which name the Swift case and its fields.
+omit_localized_error_conformance = true

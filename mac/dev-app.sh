@@ -57,7 +57,8 @@ if [ -f .env.local ]; then
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
   fi
 fi
-./version.sh
+# The core's bridge and its bindings, and the version (build/Version.xcconfig), before the project that links them.
+./build-rust.sh debug
 xcodegen -q
 # ${array[@]+...}: macOS's bash 3.2 calls an empty array unbound under `set -u`.
 xcodebuild -project CeraMail.xcodeproj -scheme CeraMail -configuration Debug -destination platform=macOS \

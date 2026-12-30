@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
-use cera_wire::messages::{Ask, Command, FromCore, Outcome, Route, ToCore, ViewId};
+use cera_wire::messages::{Ask, Command, FromCore, Outcome, Page, Route, SignInEnd, ToCore, ViewId};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -44,8 +44,8 @@ pub enum Event {
     Routed(Route),
     /// Proton did not take the change of the command `ask`.
     Failed { ask: Ask, words: String },
-    /// The core started held: the one page to show.
-    Holding { words: String, offers: Vec<String> },
+    /// The core is not open (held, or the Keychain's trouble): the one page to show.
+    Holding(Page),
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -53,7 +53,16 @@ pub enum Event {
 struct State {
     views: HashMap<ViewId, watch::Sender<Option<Rows>>>,
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
+    sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     ended: bool,
+}
+
+/// What a sign-in says, in turn: its page, then its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignInHeard {
+    /// The page to open in the browser from the front, and the code the person matches there.
+    Page { page: String, code: String },
+    Ended(SignInEnd),
 }
 
 struct Shared {
@@ -98,7 +107,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), sign_ins: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -141,6 +150,40 @@ impl Client {
     /// Carries `route` to the app `to`.
     pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
         self.shared.send(&ToCore::Route { to, route }).await
+    }
+
+    /// Begins signing an account in through Proton's page: its page, then its end, come through what is given.
+    pub async fn sign_in(&self) -> Result<SigningIn, Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (heard, hearing) = mpsc::unbounded_channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.sign_ins.insert(ask, heard);
+        }
+        self.shared.send(&ToCore::SignIn { ask }).await?;
+        Ok(SigningIn { ask, heard: hearing, shared: Arc::clone(&self.shared) })
+    }
+}
+
+/// A sign-in under way. Dropped, nothing is cancelled: [`SigningIn::cancel`] does that, or the connection's end.
+pub struct SigningIn {
+    ask: Ask,
+    heard: mpsc::UnboundedReceiver<SignInHeard>,
+    shared: Arc<Shared>,
+}
+
+impl SigningIn {
+    /// What it says next: its page, then its end.
+    pub async fn next(&mut self) -> Result<SignInHeard, Lost> {
+        self.heard.recv().await.ok_or(Lost)
+    }
+
+    /// Cancels it: it ends as cancelled.
+    pub async fn cancel(&self) -> Result<(), Lost> {
+        self.shared.send(&ToCore::CancelSignIn { ask: self.ask }).await
     }
 }
 
@@ -229,8 +272,18 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             FromCore::Routed { route } => {
                 let _ = events.send(Event::Routed(route));
             }
-            FromCore::Holding { words, offers } => {
-                let _ = events.send(Event::Holding { words, offers });
+            FromCore::Holding { page } => {
+                let _ = events.send(Event::Holding(page));
+            }
+            FromCore::SignInPage { ask, page, code } => {
+                if let Some(heard) = shared.state().sign_ins.get(&ask) {
+                    let _ = heard.send(SignInHeard::Page { page, code });
+                }
+            }
+            FromCore::SignInEnded { ask, end } => {
+                if let Some(heard) = shared.state().sign_ins.remove(&ask) {
+                    let _ = heard.send(SignInHeard::Ended(end));
+                }
             }
         }
     }
@@ -240,6 +293,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.ended = true;
         state.views.clear();
         state.asks.clear();
+        state.sign_ins.clear();
     }
     let _ = events.send(Event::Ended);
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cera_wire::messages::{Command, Outcome};
 
-use super::Inner;
+use super::{Asked, Inner};
 use crate::actions::{Act, Pending};
 use crate::core::OpenAccount;
 use crate::triage;
@@ -22,8 +22,32 @@ fn refused(words: impl Into<String>) -> Ran {
 }
 
 pub(super) async fn run(inner: &Inner, command: Command) -> Ran {
-    if inner.serving.held {
-        return refused("Cera is holding back: nothing is changed until it starts again.");
+    // The core process's own: its owner does them (`Process::asked`).
+    let asked = match command.name.as_str() {
+        super::asked::QUIT_CERA => Some(Asked::QuitCera),
+        // Only while a page offers them, so an app cannot reopen an open core or remove what it shows.
+        name if inner.serving.page.as_ref().is_some_and(|page| page.offers.iter().any(|offer| offer.command.as_deref() == Some(name))) => {
+            match name {
+                super::asked::TRY_AGAIN => Some(Asked::TryAgain),
+                super::asked::REMOVE_KEPT_ACCOUNTS => Some(Asked::RemoveKeptAccounts),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    if let Some(asked) = asked {
+        return match &inner.serving.asked {
+            Some(owner) if owner.send(asked).is_ok() => Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: None },
+            _ => refused("Cera's core process does not take that here."),
+        };
+    }
+    if let Some(page) = &inner.serving.page {
+        // The held start's page has no heading; the keyring's has its trouble's.
+        return refused(if page.title.is_none() {
+            "Cera is holding back: nothing is changed until it starts again."
+        } else {
+            "Cera cannot open your accounts yet: nothing is changed until it can."
+        });
     }
     let _one_at_a_time = inner.commands.lock().await;
     match command.name.as_str() {

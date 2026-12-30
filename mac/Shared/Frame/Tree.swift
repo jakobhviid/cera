@@ -24,6 +24,9 @@ struct Tree: Sendable {
     let team: String
     let version: String
     let build: String
+    /// The build number built into the core's Rust (`cera_core::product::BUILD`), which hello carries: a release's,
+    /// empty in a build of one's own (mac/build-rust.sh), whose core says no build number.
+    let coreBuild: String
     let bundleURL: URL
     /// The outer bundle, Cera Mail.app, which holds the other three.
     let root: URL
@@ -40,6 +43,7 @@ struct Tree: Sendable {
         team = info("CeraTeam")
         version = info("CeraFullVersion")
         build = info("CFBundleVersion")
+        coreBuild = info("CeraCoreBuild")
         bundleURL = bundle.bundleURL
         root = Tree.root(of: bundle.bundleURL, kind: kind)
     }
@@ -53,6 +57,7 @@ struct Tree: Sendable {
         team = ""
         version = ""
         build = ""
+        coreBuild = ""
         self.bundleURL = bundleURL
         root = Tree.root(of: bundleURL, kind: kind)
     }
@@ -104,6 +109,12 @@ struct Tree: Sendable {
     /// The tree runs from a place that goes away (section 7): Gatekeeper's translocation of a downloaded copy, or a
     /// read-only volume such as the disk image. No core is started from there.
     var isTransient: Bool { Tree.isTransient(root) }
+
+    /// Whether the tree is in `/Applications` (or a folder in it), the one place the processes can check each other's
+    /// code: the sandbox lets none of them read another's bundle anywhere else (mac-process-model.md, section 3).
+    var inApplications: Bool { Tree.inApplications(root) }
+
+    static func inApplications(_ url: URL) -> Bool { url.standardizedFileURL.path.hasPrefix("/Applications/") }
 
     static func isTransient(_ url: URL) -> Bool {
         if url.path.contains("/AppTranslocation/") { return true }

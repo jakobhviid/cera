@@ -71,6 +71,24 @@ pub enum SignInError {
     Cancelled,
 }
 
+impl SignInError {
+    /// What the window says of a sign-in that failed, in the person's words, the same on GNOME and the Mac.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Offline(_) => "Proton could not be reached. Check the connection and try again.".to_owned(),
+            Self::TimedOut => "The sign-in took too long. Try again.".to_owned(),
+            other => format!("Signing in failed: {other}"),
+        }
+    }
+
+    /// Whether a new code is worth a try at once: the wait ran out, or Proton could not be reached.
+    #[must_use]
+    pub const fn worth_again(&self) -> bool {
+        matches!(self, Self::Offline(_) | Self::TimedOut)
+    }
+}
+
 /// Proton's codes for a client it will not serve: an app version it does not know (5002) or no longer supports
 /// (5003), a product it does not know (2064). The window asks the person to update Cera.
 pub(crate) const CLIENT_REFUSED: [u32; 3] = [5002, 5003, 2064];

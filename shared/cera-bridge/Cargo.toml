@@ -1,0 +1,36 @@
+[package]
+name = "cera-bridge"
+description = "The bridge the Mac's core process calls from Swift: cera-core's core process, through UniFFI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# `staticlib` is what the Xcode project links; `cdylib` is what UniFFI reads the bindings from; `lib` is for tests.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+# UniFFI's bindings generator, at this crate's UniFFI version. A feature keeps its command-line dependencies out of
+# every other build: `cargo run -p cera-bridge --features bindgen --bin uniffi-bindgen -- ...` (mac/build-rust.sh).
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+# The core and its process alone: nothing of Linux's crosses to the Mac (ARCHITECTURE.md, "The Mac").
+[dependencies]
+cera-core = { workspace = true }
+cera-wire = { workspace = true }
+# Vox Nubis's version; the SDK's own pin (0.29) is behind features Cera does not build.
+uniffi = "0.32"
+thiserror = { workspace = true }
+jiff = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync", "macros"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,54 @@
+// What only the Mac knows, for the core process (cera-bridge's `Platform`): the person's clock, the check of each
+// app's code at the socket's other end (PeerCheck.swift), whether the background holds back, and the end.
+import CeraCoreBridge
+import Foundation
+import Network
+
+final class MacPlatform: Platform, @unchecked Sendable {
+    private let tree: Tree
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var constrained = false
+    /// Told on the main actor once the core process has ended.
+    private let onEnded: @Sendable () -> Void
+
+    init(tree: Tree, onEnded: @escaping @Sendable () -> Void) {
+        self.tree = tree
+        self.onEnded = onEnded
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.lock.lock()
+            self.constrained = path.isConstrained || path.isExpensive
+            self.lock.unlock()
+        }
+        monitor.start(queue: DispatchQueue(label: "cera.network"))
+    }
+
+    func timeWords(unix: Int64) -> String {
+        Date(timeIntervalSince1970: TimeInterval(unix)).formatted(date: .omitted, time: .shortened)
+    }
+
+    func checkPeer(fd: Int32) -> PeerAnswer {
+        let allowed = Kind.apps.map { tree.identifier(of: $0) }
+        switch PeerCheck.check(fd: fd, team: tree.team, identifiers: allowed) {
+        case .success(let identifier):
+            tree.log.notice("core.sock: an app passed the peer check as \(identifier, privacy: .public)")
+            return .passed(identifier: identifier)
+        case .failure(let refusal):
+            tree.log.error("core.sock: a peer closed unanswered: \(refusal.description, privacy: .public)")
+            return .refused(why: refusal.description)
+        }
+    }
+
+    /// Low Power Mode, or Low Data Mode or an expensive network (a phone's hotspot): GNOME's metered connection.
+    func heldBack() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return constrained || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    func ended() {
+        monitor.cancel()
+        onEnded()
+    }
+}

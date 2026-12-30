@@ -2217,6 +2217,15 @@ Vox Nubis's 3.0.0 lesson, from the start: **one state per account, in the core, 
   posts nothing until one is installed (`lab/gnome-vm/deploy.sh` installs it on the lab VM). **Flatpak impact:** none
   to add; GApplication posts through the Notification portal in a sandbox, which needs no permission, and the
   Flatpak's desktop file is the app's (seen in the Flatpak on the lab VM, 2026-12-28).
+- **The background's pace is the core's** (`cera_core::running`), so GNOME and the Mac's core process run the same
+  steps at the same times: after the accounts open, each account's calendars kept current, the calendar's first look
+  at ten seconds and its fill after it (one at a time, `OneAtATime`), the auto-replies at ten seconds, then at thirty
+  the content index, the sender pictures (again every twenty minutes) and the contacts' cards (`running::START_UP`,
+  each step's call in `running::fills`); the follow loop of each account's notifications (`running::notifications`,
+  reminders kept every five minutes, thirty seconds after a failure); one refresh at a time and its sixty seconds'
+  wait, the tray's summary every minute, a picture that is not there forgotten after ten minutes, and "must sign in
+  again" said once per account (`SaidOnce`). On GNOME the application runs them (`application.rs`); on the Mac the core
+  process (`remote::Background`), until 9B and 9C bring the menu bar's summary and the notifications there.
 - **The tray's dot** is unread mail that notifies: unread in an account whose new mail notifies of nothing counts in
   the menu's "Inbox: 12 Unread" but not in the icon (`Summary::quiet_unread`).
 - **The event loop slows when no window is open:** 30 s while a window is in use, 60 s behind (PRINCIPLES.md, 12),
@@ -2696,7 +2705,8 @@ numbered there), built in `shared/cera-wire` (the messages), `cera_core::remote`
 it; the gate tests it on Linux over a real socket, the real core and the fake Proton (`tests/core/remote.rs`, and the
 budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` drive it with no Mac. It grows one window
 at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
-accounts and their standing, the sidebar's places with their counts, and Mark as Read.
+accounts and their standing, the sidebar's places with their counts, and Mark as Read; the core process's page while
+it is not open and its own commands; and signing an account in.
 
 - **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
   head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; none yet). A head past 16 MB or a tail past
@@ -2740,23 +2750,62 @@ accounts and their standing, the sidebar's places with their counts, and Mark as
   messages in its place (`triage::act`, as GNOME's windows), its words `triage`'s. A command is never sent twice: `cera-client` answers one whose connection
   ended `Lost`, and the app reads its views again (rule 7).
 - **Routes** (`ToCore::Route`, `FromCore::Routed`): a link to an app's window, carried to every connection of that
-  app or kept, sixteen at most, until its hello. The slice has one, `present` (bring the window forward); the rest of
+  app or kept, sixteen at most, until its hello. There are two, `present` (bring the window forward) and `quit` (Quit
+  Cera: the app quits before the core does, since an app whose core went away starts it again); the rest of
   mac-process-model.md's list comes with the windows that take them.
+- **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
+  in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
+  in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble
+  (`keyring_page`'s words for the Mac's Keychain, `Keeper::Keychain`: "The Keychain Is Locked", "It opens once this Mac
+  is unlocked: try again then.", with no Unlock, since the data-protection Keychain asks the person nothing; Remove
+  Account… from the second try, asked in the app first). An offer with a command sends it as one of **the core
+  process's own commands**, which go to the process and not to the core's tables (`remote::Asked`): `try-again` and
+  `remove-kept-accounts` only while the page offers them, `quit-cera` always. Every other command is refused in the
+  page's words ("Cera is holding back: nothing is changed until it starts again.", "Cera cannot open your accounts
+  yet: nothing is changed until it can."), and every view is empty.
+- **Signing in** (`ToCore::SignIn`, `CancelSignIn`; `FromCore::SignInPage`, `SignInEnded`; `remote::sign_in`): an app
+  asks, and the core begins the fork as a GNOME window does (`Core::begin_sign_in`) and sends Proton's page and the
+  code to show; the app opens the page in the browser from the front, so the core never opens a URL. The core waits
+  for the person as GNOME's does (`wait_unless_cancelled`, every three seconds for nine minutes) and, signed in,
+  opens the account and serves it to every app in place of its signed-out row. The end is `signed-in`, `already`,
+  `cancelled` or `ended` with the words GNOME's page has (`SignInError::words`; "The sign-in request ended. Proton
+  keeps a sign-in request for nine minutes. Start again for a new code.") and whether starting again may help. One at
+  a time, as one window has one: a new ask cancels the one waiting, and a connection that ends cancels its own.
 - **The service** (`remote::Service`) binds as the AI agents' server does (`mcp::server::bind`): the folder 0700
   where it is the caller's own, the socket 0600, another user's process closed unanswered, a stale socket taken over
-  and a live one refused. The Mac's check of the peer's code comes with the core process (M3, 8A). **The core
-  process** (`remote::Process::start`) notes the start, opens the core and every kept account (an account Proton
-  signed out stays listed, signed out), and only then binds, so an app says "Starting Cera…" until it can connect;
-  `Process::quit` notes a clean end. **A start held** (`remote::starts`, `starts.json` in the data folder): three
-  starts within ten minutes that did not end cleanly hold the next, which opens no core and no session, asks Proton
-  nothing, and sends each app the one page ("Cera stopped three times in ten minutes and is holding back.", Try Again
-  and Copy Troubleshooting Information), every command refused; Try Again forgives the ends (`Start::forgive`). The
-  socket's path is the caller's (the App Group's container on the Mac); no platform code is in `shared/`.
+  and a live one refused. A path past `sockaddr_un`'s 104 bytes (a group container's under a long account name, Apple's
+  own `sun_path` limit) is bound and connected to through an address built with its real length, up to the 252 bytes
+  `sun_len` allows (`mcp::server::long`; mac-process-model.md, 6). Beyond the user, each peer is checked by the
+  platform before its hello is read (`remote::PeerCheck`, on a thread that may wait), and one that fails is closed
+  unanswered; Linux and the tests check the user alone. **The core process** (`remote::Process::start`) logs to its
+  file first (`core::start_log`, so a held or locked start is in the log too), notes the start, opens the core and
+  every kept account (an account Proton signed out stays listed, signed out), and only then binds, so an app says
+  "Starting Cera…" until it can connect; `Process::quit` notes a clean end. **A start held** (`remote::starts`,
+  `starts.json` in the data folder): three starts within ten minutes that did not end cleanly hold the next, which
+  opens no core and no session, asks Proton nothing and serves its page; Try Again forgives the ends
+  (`Start::forgive`) and opens. A keyring that will not give the key is not an error either: the process serves its
+  page and keeps running, and Try Again asks the keyring again (`Standing::Trouble`). Opening serves anew: the apps
+  connected see their connection end, say "Reconnecting…" and connect to what is served now. **One core:**
+  `remote::lock` takes `core.lock` in the data folder (`flock`, never waiting) before anything else, and a second core
+  ends having opened nothing. **The end:** `Process::alone_and_not_kept` waits for every app to have quit with Keep
+  Running in the Background off (`Preferences::run_in_background`, read as the last app goes; a core started with no
+  app waits for one to come and go); Quit Cera routes `quit` to every app and waits for them (`Service::quit_apps`)
+  before the process quits. **The background work** (`remote::Background`) runs GNOME's start-up steps at GNOME's
+  times (`cera_core::running`, "Notifications and running in the background"), held back as the platform says
+  (`remote::Conditions`: a constrained network, Low Power Mode). The socket's path is the caller's (the App Group's
+  container on the Mac); no platform code is in `shared/`.
 - **Request budgets** (`tests/core/guard.rs`): the core process's start with a kept account asks what any start
   asks (7: the SDK's session, its feature flags, each event loop's first poll); three apps opening the slice's views
   and marking the same messages read at once ask what one window does (1, the mark), and every view opened again
   nothing; an app that crashes and connects again, twenty times, nothing; three apps' feeds while the store changes,
-  only the changes' own requests, and their views opened and closed thirty times, nothing; a held start, nothing.
+  only the changes' own requests, and their views opened and closed thirty times, nothing; a held start, nothing; Try
+  Again on it, what a start asks (7), and the apps connected again to it nothing; an app's sign-in through the core
+  what a GNOME window's asks (27, the fork's polls while the person is on the page left out, as `ACCOUNT_OPENED` less
+  its one), and the other apps shown the account nothing; the core process's background work beyond the start's own,
+  on an account with five messages, what GNOME's start asks in the background (4: the calendar's first look, the
+  auto-reply, a page of All Mail and a batch of bodies for the content index), running on with apps coming and going
+  nothing, started again the first look and the auto-reply alone (2, as each GNOME start), and held back the same two
+  and nothing of the fills.
 
 Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpak changes).
 
@@ -2799,7 +2848,9 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   network, as on Linux, and on the VM it did (docs/design/mac-process-model.md, 11, row 8).
 - The Keychain for the one session key, the core process's alone, in an access group named after the core and never
   after the App Group, which every process holds (an app asking for it is refused, measured in a Dev and a Developer ID
-  build); the core is the one bundle with a provisioning profile; notifications through `UNUserNotificationCenter`, posted by the core
+  build); the core is a release's one bundle with a provisioning profile; **Cera runs from `/Applications` alone**,
+  the one place the processes can check each other's code (Security reads a peer's bundle from disk, which the sandbox
+  allows nowhere else; the kernel's own record of a peer is not vouched for: mac-process-model.md, 3); notifications through `UNUserNotificationCenter`, posted by the core
   process; Spotlight later, opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
 - Signed and notarized, updated with Sparkle, as Vox Nubis. The identifiers a person's Mac keeps (the four bundle
@@ -2821,7 +2872,11 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   `mac/build-rust.sh clippy` is the gate's two clippy runs on the same packages, for the code only the Mac builds
   (`cfg(target_os = "macos")`), which the Linux gate never compiles; it takes the newest clippy on the Mac, since lints
   change between versions (rustup's 1.99 flagged `async_trait`'s expansion, which Homebrew's 1.100, as Linux's toolbox,
-  does not). The bridge (`cera-bridge`) and the apps join the script with wave 8. A lab account's kept session is not
+  does not). For the apps the script builds `cera-bridge` (its static library, and its dynamic one, from which
+  UniFFI's generator writes the Swift bindings into `mac/build/Generated`), wraps the library and the bindings' headers
+  in `mac/build/CeraBridge.xcframework`, and writes the system libraries `rustc --print native-static-libs` names for
+  it into `build/Version.xcconfig` (`CERA_RUST_LIBS`), with the core's own build number (`CERA_CORE_BUILD`, the given
+  one alone, which hello carries); `mac/dev-app.sh` and `mac/release.sh` run it first. A lab account's kept session is not
   carried over from Linux: Proton rotates the refresh token on each refresh, so two machines holding one session sign
   each other out, and a Mac build names itself `macos-mail-cera` where the session was forked for `linux-mail-cera`. The
   Mac's core signs in once on its own (the test VMs, 7B and 8A).
@@ -2831,6 +2886,23 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   Nubis's are. Every other look is an image in the app, set as the Dock's and the app switcher's icon while Cera runs
   (`NSApplication.applicationIconImage`), at launch and when the choice or the appearance changes, as Vox Nubis's
   `AppIconChoice` does. The menu bar item's template images are the symbolic icon (the solid letter, its flap cut) and its states.
+- **The core process** (8A): `shared/cera-bridge` is `cera_core::remote::Process` through UniFFI 0.32 (Vox Nubis's
+  version; the SDK's own pin is behind features Cera does not build), what only the Mac knows given as foreign traits:
+  `Keychain` (load, store and delete, the Locked and Failed it may answer, an empty item taken for Locked as every
+  keyring's, behind the keyring's deadline) and `Platform` (the clock's words, the peer's check, whether the
+  background holds back, and the end). `CoreProcess::new` takes `core.lock` (a second core is `AnotherCore` and ends at
+  once), `start` runs the process on the bridge's own runtime with Proton, `Pacing::START_UP` and the socket in the
+  App Group's container; Try Again, Remove Account… and Quit Cera from an app, Quit Cera from the menu bar
+  (`quit_cera`) and the last app's going with Keep Running in the Background off all end in `Platform::ended`, after
+  which the app terminates (`applicationShouldTerminate` waits for it). No URL is opened by the core: the app that
+  asked opens Proton's page from the front. `mac/CoreBridge/` holds the Swift that conforms to the bindings, compiled
+  with them into `CeraCoreBridge` under Swift 5's checking, which UniFFI writes for; the core's target links it whole
+  (`-force_load`). `mac/Core/` is the rest, in Swift 6: the Keychain (`CoreKeychain`: generic passwords in the
+  data-protection Keychain, the core's group, `AfterFirstUnlockThisDeviceOnly`, errSecInteractionNotAllowed read as
+  Locked, never as no key), the platform (`MacPlatform`: the person's clock, `PeerCheck`, `NWPathMonitor`'s constrained
+  or expensive path and Low Power Mode), the stores and the log in its own container (Application Support, and
+  Caches' `logs`), Open at Login (`SMAppService.mainApp`, the core's own bundle) and the menu bar item, `MenuBarIcon`
+  from `mac/Icons/Core/`. Each target takes its icon from `mac/Icons/<App>/` (`AppIconDev` in a Dev build).
 - **The frame** (`mac/`, 7B, 2026-12-30): `mac/project.yml` (XcodeGen, `CeraMail.xcodeproj`, not committed) builds
   the four bundles from `mac/Config/` (an Info.plist and entitlements each, `Base.xcconfig`; the team in the git-ignored
   `Config/Local.xcconfig`), Cera Mail embedding the other three. The nested three keep one file name in every build
@@ -2842,15 +2914,14 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   profile with the team's API key ("cloud-managed distribution certificates"), so the core's is made through the API by
   `mac/release-profile.py` and the release is signed by hand with it; the apps' one group is team-prefixed and needs no
   profile. `mac/check.py` holds the entitlements and Info.plists to the design (only the core with a Keychain group,
-  no network entitlement in Calendar and Contacts, the notice in each) and runs the frame's Swift checks, among them
-  the wire's hello, route and command as `cera-wire`'s own tests write them. Until `cera-client` is bridged (8B) and
-  `cera_core::remote` serves the core process's socket (8A), both ends are Swift stubs of the wire
-  (`mac/Shared/Frame/Wire.swift`): the frame, hello and its answer as `cera_core::remote` gives it, `route` and
-  `routed`, and `command` for the core process's own two (a test notification, Quit Cera), with one message the wire
-  lacks, `quit`, by which Quit Cera ends the apps before the core (an app whose core went away starts it again).
+  no network entitlement in Calendar and Contacts, the notice in each) and runs
+  the frame's Swift checks, among them the wire's messages as `cera-wire`'s own tests write them
+  (`the_frames_messages_have_these_shapes`). The core process's socket is `cera_core::remote`'s; until `cera-client` is
+  bridged (8B) the apps' end is a Swift stub of the wire (`mac/Shared/Frame/Wire.swift`): the frame, hello, `route` and
+  `routed` (Quit Cera's `quit` among them), `command` for the core process's own, the core's page, and the sign-in.
   `cera-dev serve` does not stand in for the core process: it is not sandboxed, holds no lock, Keychain item,
-  notification or login item, and is not in the tree. `mcp.sock` carries lines, as `cera_core::mcp::server` reads
-  them.
+  notification or login item, and is not in the tree. `mcp.sock` is a Swift placeholder until the MCP server (8C),
+  carrying lines as `cera_core::mcp::server` reads them.
 
 ## Testing
 

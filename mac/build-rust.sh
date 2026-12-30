@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Cera's Rust on the Mac: the core (shared/) and cera-dev for Apple silicon, alone (the apps are arm64 only,
-# docs/design/mac-process-model.md), with the release line's version built in; or the workspace's tests, the GTK app's
-# crates (linux/) left out. Runs on an Apple silicon Mac with rustup's aarch64-apple-darwin target, over SSH through
-# ci/mac.sh sh. Adapted from Vox Nubis's; the bridge (cera-bridge) and its Swift bindings join it with 8A.
+# Cera's Rust on the Mac: the core process's bridge (shared/cera-bridge, over the core) and cera-dev for Apple silicon,
+# alone (the apps are arm64 only, docs/design/mac-process-model.md), with the release line's version built in; the
+# bridge's Swift bindings, made from the library itself, and the xcframework that wraps it, which project.yml's
+# CeraCoreBridge and CeraCore link; or the workspace's tests, the GTK app's crates (linux/) left out. Runs on an Apple
+# silicon Mac with rustup's aarch64-apple-darwin target, over SSH through ci/mac.sh sh. Adapted from Vox Nubis's.
 #
-#   mac/build-rust.sh [debug|release]      the core and cera-dev (release when not given)
+#   mac/build-rust.sh [debug|release]      the bridge, its bindings and cera-dev (release when not given)
 #   mac/build-rust.sh test [ARGS...]       cargo test on the workspace but linux/, ARGS passed on to cargo test
 #   mac/build-rust.sh clippy               the gate's two clippy runs on the same packages, for the code only the Mac
 #                                          builds (`cfg(target_os = "macos")`), which the Linux gate never sees
@@ -90,15 +91,38 @@ fi
 
 # Never an empty array: macOS's bash 3.2 calls one unbound under `set -u`.
 case "$mode" in
-  release) cargo_profile=(--release) ;;
-  debug) cargo_profile=(--profile dev) ;;
+  release) cargo_profile=(--release); profile=release ;;
+  debug) cargo_profile=(--profile dev); profile=debug ;;
 esac
-cargo build -p cera-core -p cera-dev "${cargo_profile[@]}" --target "$target"
+cargo build -p cera-dev "${cargo_profile[@]}" --target "$target"
+# The bridge, its three kinds (the static library Xcode links, the dynamic one the bindings are read from), with the
+# system libraries the static one needs said by rustc, for the core's link (project.yml's CERA_RUST_LIBS). Asking
+# rustc for them builds only the bridge's own crate again.
+native=$(cargo rustc -p cera-bridge --lib "${cargo_profile[@]}" --target "$target" -- --print native-static-libs 2>&1 \
+  | tee /dev/stderr | sed -n 's/.*native-static-libs: //p' | tail -n 1)
+[ -n "$native" ] || { echo "rustc named no native libraries for the bridge" >&2; exit 1; }
+
+rm -rf "$out/CeraBridge.xcframework" "$out/Generated" "$out/headers"
+mkdir -p "$out/Generated" "$out/headers"
+# The bindings come from the library's own metadata, so they always match what was built.
+cargo run -q -p cera-bridge --features bindgen --bin uniffi-bindgen -- generate \
+  --library "target/$target/$profile/libcera_bridge.dylib" --language swift --out-dir "$out/Generated"
+mv "$out/Generated/cera_bridgeFFI.h" "$out/headers/"
+mv "$out/Generated/cera_bridgeFFI.modulemap" "$out/headers/module.modulemap"
+xcodebuild -create-xcframework -library "target/$target/$profile/libcera_bridge.a" -headers "$out/headers" \
+  -output "$out/CeraBridge.xcframework" >/dev/null
+# Xcode copies the xcframework's library and headers into each build folder once and does not copy them again when
+# the bridge changes, so the build then fails at the bindings' checksums (Vox Nubis's lesson): forgetting each build
+# folder's build database makes the next build copy them again, and costs seconds.
+for database in "$out"/*/Build/Intermediates.noindex/XCBuildData; do
+  if [ -d "$database" ]; then rm -rf "$database"; fi
+done
 
 # The release line's version, the same as Linux's packages', and the build number (202612231435), which rises with
-# every build as Sparkle needs; the Xcode project's Config/Base.xcconfig reads them (7B). No channel in it
-# (AGENTS.md, "Versioning").
-mkdir -p "$out"
-printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\nCERA_FULL_VERSION = %s\n' \
-  "${version%%-*}" "$build" "$version" > "$out/Version.xcconfig"
-echo "built target/$target/$mode/cera-dev and the core ($version, build $build)"
+# every build as Sparkle needs; the Xcode project's Config/Base.xcconfig reads them. No channel in it (AGENTS.md,
+# "Versioning"). The core's own build number (hello's) is the given one alone, empty in a build of one's own; and the
+# libraries rustc named, for the core's link.
+core_build=${CERA_BUILD:-}
+printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\nCERA_FULL_VERSION = %s\nCERA_CORE_BUILD = %s\nCERA_RUST_LIBS = %s\n' \
+  "${version%%-*}" "$build" "$version" "$core_build" "$native" > "$out/Version.xcconfig"
+echo "built $out/CeraBridge.xcframework, $out/Generated/cera_bridge.swift and target/$target/$profile/cera-dev ($version, build $build)"

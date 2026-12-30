@@ -26,7 +26,7 @@ use crate::tasks;
 
 /// How long "no picture" holds before the core is asked again: it may have been offline, or the message not yet
 /// in the store.
-const NOTHING_LIFE: Duration = Duration::from_secs(10 * 60);
+const NOTHING_LIFE: Duration = cera_core::running::NO_PICTURE_LIFE;
 
 /// What an avatar shows of a sender.
 #[derive(Clone)]

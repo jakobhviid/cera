@@ -103,7 +103,8 @@ notarize() {
   fi
 }
 
-./version.sh
+# The core's bridge and its bindings, and the version (build/Version.xcconfig), before the project that links them.
+./build-rust.sh release
 xcodegen --quiet
 python3 check.py
 

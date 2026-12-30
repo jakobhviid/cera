@@ -15,8 +15,8 @@ use gtk::{gio, glib};
 use crate::model::Model;
 use crate::tasks;
 
-/// How often the fill looks again for new domains: it asks only for what is not kept.
-pub const EVERY: Duration = Duration::from_secs(20 * 60);
+/// How often the fill looks again for new domains: the core's (`running::PICTURES_EVERY`).
+pub const EVERY: Duration = cera_core::running::PICTURES_EVERY;
 
 thread_local! {
     static MODEL: RefCell<Weak<Model>> = const { RefCell::new(Weak::new()) };
@@ -91,18 +91,7 @@ pub fn fill(model: &Model) {
     for (account, open) in model.open_accounts() {
         let Some(running) = Filling::take(&account.user_id) else { continue };
         tasks::run(
-            async move {
-                match open.fill_website_icons(cera_core::site_icons::GAP).await {
-                    Ok(filled) => {
-                        tracing::info!(searched = filled.searched, icons = filled.icons, "website icons filled");
-                        filled.icons
-                    }
-                    Err(error) => {
-                        tracing::info!(%error, "an account's senders could not be read for their website icons");
-                        0
-                    }
-                }
-            },
+            cera_core::running::fills::site_icons(open),
             move |icons| {
                 drop(running);
                 if icons > 0 {

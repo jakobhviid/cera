@@ -1,7 +1,8 @@
 # Cera's Mac apps (docs/design/mac-process-model.md): Cera Mail, which holds Cera Calendar, Cera Contacts and the core
 # process, Cera, in one bundle tree (section 7). `xcodegen` here writes CeraMail.xcodeproj from this file; it is not
-# committed. The four are empty for now: each app connects to the core over a socket in the App Group's container and
-# says hello (mac/Shared/Frame/, a placeholder until cera-client is bridged).
+# committed. The core process is cera-core's (`remote::Process`) through cera-bridge (CeraCoreBridge, below); the apps
+# connect to it over a socket in the App Group's container and say hello (mac/Shared/Frame/, until cera-client is
+# bridged, 8B).
 name: CeraMail
 options:
   bundleIdPrefix: dev.hviid
@@ -32,10 +33,14 @@ settings:
     CERA_KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(CERA_ID).Core
     # Cera Mail's entitlements; a measurement names another (mac/dev-app.sh --mail-without-network).
     MAIL_ENTITLEMENTS: Config/Mail.entitlements
+    # Each app's icon, and the core's mark (mac/Icons/, mac/make-icons.py): the Dev build's has its blue dot.
+    APP_ICON: AppIcon
+    ASSETCATALOG_COMPILER_APPICON_NAME: $(APP_ICON)
   configs:
     Debug:
       CERA_ID: dev.hviid.Cera.Dev
       CERA_NAME_SUFFIX: " Dev"
+      APP_ICON: AppIconDev
 
 targets:
   # Cera Mail, the outer bundle: the other two apps in Contents/Applications, where Spotlight's Apps view finds them,
@@ -46,6 +51,15 @@ targets:
     sources:
       - Mail
       - Shared
+      # The icon (mac/Icons/Mail/): the Icon Composer documents are documents, not folders of resources; the asset
+      # catalogue compiler makes the icon from the one APP_ICON names.
+      - path: Icons/Mail/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Mail/AppIconDev.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Mail/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID)
@@ -84,6 +98,15 @@ targets:
     sources:
       - Calendar
       - Shared
+      # The icon (mac/Icons/Calendar/): the Icon Composer documents are documents, not folders of resources; the asset
+      # catalogue compiler makes the icon from the one APP_ICON names.
+      - path: Icons/Calendar/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Calendar/AppIconDev.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Calendar/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Calendar
@@ -106,6 +129,15 @@ targets:
     sources:
       - Contacts
       - Shared
+      # The icon (mac/Icons/Contacts/): the Icon Composer documents are documents, not folders of resources; the asset
+      # catalogue compiler makes the icon from the one APP_ICON names.
+      - path: Icons/Contacts/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Contacts/AppIconDev.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Contacts/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Contacts
@@ -121,14 +153,40 @@ targets:
     dependencies:
       - sdk: Security.framework
 
-  # The core process, "Cera" (section 2): an app with no Dock icon, which owns the socket, the lock, the Keychain
-  # item, the notifications, the menu bar item and Open at Login.
+  # cera-bridge's Swift (mac/build-rust.sh makes it, and the library it calls, from shared/cera-bridge), with the
+  # Swift beside it that conforms to it: UniFFI writes its bindings for Swift 5's checking (mac/CoreBridge/).
+  CeraCoreBridge:
+    type: library.static
+    platform: macOS
+    sources:
+      - CoreBridge
+      - build/Generated
+    settings:
+      base:
+        PRODUCT_NAME: CeraCoreBridge
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - framework: build/CeraBridge.xcframework
+        embed: false
+
+  # The core process, "Cera" (section 2): an app with no Dock icon, cera-core's core process (`remote::Process`)
+  # through cera-bridge, with the lock, the socket, the Keychain, the notifications, the menu bar item and Open at
+  # Login.
   CeraCore:
     type: application
     platform: macOS
     sources:
       - Core
       - Shared
+      # The icon (mac/Icons/Core/): the Icon Composer documents are documents, not folders of resources; the asset
+      # catalogue compiler makes the icon from the one APP_ICON names.
+      - path: Icons/Core/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Core/AppIconDev.icon
+        type: file
+        buildPhase: resources
+      - path: Icons/Core/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CERA_ID).Core
@@ -141,8 +199,16 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: $(CORE_PROFILE)
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_CORE
         SKIP_INSTALL: YES
+        # CeraCoreBridge loaded whole: an object file only a conformance needs is otherwise left out of the link (Vox
+        # Nubis's lesson). The system libraries the core's Rust needs are the frameworks below and those
+        # `rustc --print native-static-libs` names (mac/build-rust.sh writes them into build/Version.xcconfig).
+        OTHER_LDFLAGS: -Xlinker -force_load -Xlinker "$(BUILT_PRODUCTS_DIR)/libCeraCoreBridge.a" $(CERA_RUST_LIBS)
     dependencies:
+      - target: CeraCoreBridge
+      - framework: build/CeraBridge.xcframework
+        embed: false
       - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
       - sdk: ServiceManagement.framework
       - sdk: UserNotifications.framework
 

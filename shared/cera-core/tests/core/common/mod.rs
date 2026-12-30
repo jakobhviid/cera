@@ -62,6 +62,16 @@ pub async fn mock_fork(server: &MockServer) {
         .await;
 }
 
+/// Nobody signed in on the page yet: Proton answers 422 to each poll, below any fork completed.
+pub async fn fork_waiting(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path_regex(format!(r"/auth/v4/sessions/forks/{SELECTOR}$")))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2501, "Error": "Fork not ready" })))
+        .with_priority(9)
+        .mount(server)
+        .await;
+}
+
 /// The person signed in on the page as `user_id`: the fork carries a session and the key passphrase.
 pub async fn fork_completed(server: &MockServer, user_id: &str, payload: String) {
     fork_completed_as(server, user_id, "forked-uid", 2, payload).await;

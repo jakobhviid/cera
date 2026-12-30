@@ -7,5 +7,9 @@
 MARKETING_VERSION = 0.0.0
 CURRENT_PROJECT_VERSION = 1
 CERA_FULL_VERSION = 0.0.0
+// The build number built into the core's Rust, which hello carries (empty: none), and the system libraries the
+// core's Rust links (`rustc --print native-static-libs`), both written by mac/build-rust.sh.
+CERA_CORE_BUILD =
+CERA_RUST_LIBS =
 #include? "../build/Version.xcconfig"
 #include? "Local.xcconfig"

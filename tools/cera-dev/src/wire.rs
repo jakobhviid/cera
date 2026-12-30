@@ -25,6 +25,9 @@ pub async fn serve(socket: &str) -> Result<(), String> {
         own_folder: true,
         identity: Identity::this(None),
         clock: Arc::new(|time: &jiff::Zoned| format!("{:02}:{:02}", time.hour(), time.minute())),
+        peer: None,
+        keeper: cera_core::keyring_page::Keeper::Keyring,
+        background: None,
     };
     let process = Process::start(opening).await.map_err(|error| error.to_string())?;
     if let Some(core) = process.core()
@@ -50,8 +53,9 @@ pub async fn serve(socket: &str) -> Result<(), String> {
 /// the wire first.
 pub async fn show(socket: &str, mark: Option<(&str, Vec<u64>)>) -> Result<(), String> {
     let (client, mut heard) = Client::connect(socket.as_ref(), App::Tool, None).await.map_err(|error| error.to_string())?;
-    if let Ok(Event::Holding { words, offers }) = heard.try_recv() {
-        println!("Held: {words} ({})", offers.join(", "));
+    if let Ok(Event::Holding(page)) = heard.try_recv() {
+        let offers: Vec<&str> = page.offers.iter().map(|offer| offer.title.as_str()).collect();
+        println!("{}: {} ({})", page.title.as_deref().unwrap_or("Held"), page.words, offers.join(", "));
     }
     let lost = |_| "the core process's connection ended".to_owned();
     let mut accounts = client.open(View::Accounts).await.map_err(lost)?;

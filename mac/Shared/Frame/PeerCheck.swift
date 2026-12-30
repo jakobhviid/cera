@@ -1,6 +1,9 @@
 // Who is at the other end of a socket (mac-process-model.md, section 3, "Who may connect"): the kernel's audit token
-// for the peer (LOCAL_PEERTOKEN), from it the peer's code (SecCodeCopyGuestWithAttributes), held to Cera's team and the
-// identifiers allowed. The core checks each app, each app the core.
+// for the peer (LOCAL_PEERTOKEN), from it the peer's code (SecCodeCopyGuestWithAttributes), held by Security to Cera's
+// team and the identifiers allowed (SecCodeCheckValidity). Security reads the peer's bundle from disk, which the
+// sandbox allows for a tree in `/Applications` alone, so Cera runs from there (Tree.inApplications). What the kernel
+// holds of the peer without the disk (SecTask) is said beside a refusal, never trusted: an ad-hoc signature can claim
+// any application identifier, and the kernel reports it (measured, 8A). The core checks each app, each app the core.
 import Darwin
 import Foundation
 import Security
@@ -12,14 +15,26 @@ enum PeerCheck {
         return "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and (\(named))"
     }
 
-    /// The peer's identifier when it passes; why not when it does not.
     static func check(_ socket: UnixSocket, team: String, identifiers: [String]) -> Result<String, PeerRefusal> {
+        check(fd: socket.fd, team: team, identifiers: identifiers)
+    }
+
+    /// The peer's identifier when it passes; why not when it does not.
+    static func check(fd: Int32, team: String, identifiers: [String]) -> Result<String, PeerRefusal> {
         var token = audit_token_t()
         var length = socklen_t(MemoryLayout<audit_token_t>.size)
-        guard getsockopt(socket.fd, 0 /* SOL_LOCAL */, 0x006 /* LOCAL_PEERTOKEN */, &token, &length) == 0 else {
+        guard getsockopt(fd, 0 /* SOL_LOCAL */, 0x006 /* LOCAL_PEERTOKEN */, &token, &length) == 0 else {
             return .failure(PeerRefusal("LOCAL_PEERTOKEN refused: \(String(cString: strerror(errno)))"))
         }
-        let tokenData = withUnsafeBytes(of: &token) { Data($0) }
+        guard !team.isEmpty else {
+            return .failure(PeerRefusal("this build is not signed with a team, so no peer can pass (\(kernelRecord(token)))"))
+        }
+        return codeCheck(token, team: team, identifiers: identifiers)
+    }
+
+    /// Security's check of the peer's code on disk, against the team and the identifiers.
+    static func codeCheck(_ token: audit_token_t, team: String, identifiers: [String]) -> Result<String, PeerRefusal> {
+        let tokenData = withUnsafeBytes(of: token) { Data($0) }
         var code: SecCode?
         var status = SecCodeCopyGuestWithAttributes(
             nil, [kSecGuestAttributeAudit as String: tokenData] as CFDictionary, [], &code)
@@ -27,9 +42,6 @@ enum PeerCheck {
             return .failure(PeerRefusal("no code for the peer's token: \(describe(status)); \(kernelRecord(token))"))
         }
         let identifier = signingIdentifier(code)
-        guard !team.isEmpty else {
-            return .failure(PeerRefusal("this build is not signed with a team, so no peer can pass (\(identifier))"))
-        }
         var requirement: SecRequirement?
         status = SecRequirementCreateWithString(
             Self.requirement(team: team, identifiers: identifiers) as CFString, [], &requirement)
@@ -43,9 +55,7 @@ enum PeerCheck {
         return .success(identifier)
     }
 
-    /// What the kernel holds of the peer's signature, read with no access to its bundle (SecTask): said beside a
-    /// refusal, for the check of a tree outside /Applications, where the sandbox denies reading the peer's bundle
-    /// (section 11, row 3). It admits nobody.
+    /// What the kernel holds of the peer's signature, said beside a refusal.
     static func kernelRecord(_ token: audit_token_t) -> String {
         guard let task = SecTaskCreateWithAuditToken(nil, token) else { return "no task for the token" }
         let identifier = SecTaskCopySigningIdentifier(task, nil) as String? ?? "none"

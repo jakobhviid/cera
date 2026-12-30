@@ -280,10 +280,7 @@ fn open(window: &MailWindow, url: &str) {
     });
 }
 
+/// The core's words for a sign-in that failed (`SignInError::words`).
 fn message(error: &SignInError) -> String {
-    match error {
-        SignInError::Offline(_) => "Proton could not be reached. Check the connection and try again.".to_owned(),
-        SignInError::TimedOut => "The sign-in took too long. Try again.".to_owned(),
-        other => format!("Signing in failed: {other}"),
-    }
+    error.words()
 }

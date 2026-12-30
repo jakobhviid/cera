@@ -1,0 +1,419 @@
+//! The bridge the Mac's core process calls from Swift (docs/design/mac-process-model.md, 2 and 5): Cera's core process
+//! (`cera_core::remote::Process`) with what only the Mac knows given as foreign traits, the Keychain ([`Keychain`]),
+//! and the clock's words, the check of each app's code, whether the background is held back and the end
+//! ([`Platform`]). The core process runs on the bridge's own runtime; Swift starts it, asks Quit Cera of it, and is
+//! told when it has ended, to end the app.
+//!
+//! Opening a URL is not here: Proton's sign-in page is opened by the app that asked, from the front (the wire's
+//! `SignInPage`), so the core never opens one. Open at Login is Swift's (`SMAppService.mainApp`), the core's own
+//! bundle.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use cera_core::core::{Paths, Server};
+use cera_core::keyring::{ExposeSecret as _, Keyring, KeyringError, Secret, Timed};
+use cera_core::keyring_page::Keeper;
+use cera_core::remote::lock::{Lock, LockError};
+use cera_core::remote::{Asked, Conditions, Identity, Opening, Pacing, PeerCheck, Process, SOCKET, Standing};
+use cera_core::preferences::Preferences;
+use tokio::sync::{Notify, mpsc};
+
+uniffi::setup_scaffolding!();
+
+/// How long Quit Cera waits for the apps to go before the core quits all the same.
+pub const QUIT_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Where the core process keeps its files: its own container's data and cache, and the App Group's container, where
+/// the apps find its socket.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Folders {
+    pub data: String,
+    pub cache: String,
+    pub group: String,
+}
+
+/// Why the Keychain refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum KeychainError {
+    /// Locked: the data-protection Keychain before this Mac is unlocked once after it starts.
+    #[error("the Keychain is locked")]
+    Locked,
+    /// Anything else, in Security's words.
+    #[error("{said}")]
+    Failed { said: String },
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for KeychainError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed { said: error.reason }
+    }
+}
+
+/// The core's items in the Mac's data-protection Keychain, in the core's own access group, this device only, after
+/// the first unlock (Swift's `CoreKeychain`). Called on a thread that may wait.
+#[uniffi::export(with_foreign)]
+pub trait Keychain: Send + Sync {
+    /// The item `name`, if it is kept.
+    fn load(&self, name: String) -> Result<Option<String>, KeychainError>;
+    /// Keeps `secret` as `name`, replacing one kept before.
+    fn store(&self, name: String, secret: String) -> Result<(), KeychainError>;
+    /// Forgets `name`; one not kept is not an error.
+    fn delete(&self, name: String) -> Result<(), KeychainError>;
+}
+
+/// What only the Mac knows, for the core process. Called on the bridge's threads, never the main thread.
+#[uniffi::export(with_foreign)]
+pub trait Platform: Send + Sync {
+    /// A time of day in the person's clock ("14:05", "2:05 PM"), the Unix second given.
+    fn time_words(&self, unix: i64) -> String;
+    /// The check of the app at the socket `fd`'s other end (mac-process-model.md, 3, "Who may connect"): its
+    /// identifier when it is one of Cera's apps of this build's team, why not when it is not.
+    fn check_peer(&self, fd: i32) -> PeerAnswer;
+    /// Whether the background's fills hold back: a constrained or expensive network, Low Power Mode.
+    fn held_back(&self) -> bool;
+    /// The core process has ended (Quit Cera, or the last app gone with Keep Running in the Background off): the app
+    /// terminates.
+    fn ended(&self);
+}
+
+/// A peer's check, as the platform answers it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum PeerAnswer {
+    Passed { identifier: String },
+    Refused { why: String },
+}
+
+/// Why the core process did not start.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum BridgeError {
+    /// Another core holds `core.lock`: this one ends at once, having opened nothing.
+    #[error("another core of Cera's is running")]
+    AnotherCore,
+    #[error("{said}")]
+    Failed { said: String },
+}
+
+/// Where the core process stands, for the menu bar item.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CoreStanding {
+    Starting,
+    Open,
+    Held,
+    /// The Keychain would not give the key: its page shows in every app.
+    Trouble { problem: String },
+    Ended,
+}
+
+/// One of the three apps, for a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AppKind {
+    Mail,
+    Calendar,
+    Contacts,
+}
+
+impl From<AppKind> for cera_wire::hello::App {
+    fn from(kind: AppKind) -> Self {
+        match kind {
+            AppKind::Mail => Self::Mail,
+            AppKind::Calendar => Self::Calendar,
+            AppKind::Contacts => Self::Contacts,
+        }
+    }
+}
+
+/// The Keychain as the core's keyring: an empty item is taken for a locked one, as every keyring's is
+/// (`keyring::kept`).
+struct KeychainKeyring(Arc<dyn Keychain>);
+
+fn keyring_error(name: &str, error: KeychainError) -> KeyringError {
+    match error {
+        KeychainError::Locked => KeyringError::locked(name),
+        KeychainError::Failed { said } => KeyringError::failed(said),
+    }
+}
+
+impl Keyring for KeychainKeyring {
+    fn load(&self, name: &str) -> Result<Option<Secret>, KeyringError> {
+        let loaded = self.0.load(name.to_owned()).map_err(|error| keyring_error(name, error))?;
+        cera_core::keyring::kept(name, loaded.map(Secret::from))
+    }
+
+    fn store(&self, name: &str, secret: Secret) -> Result<(), KeyringError> {
+        self.0.store(name.to_owned(), secret.expose_secret().to_owned()).map_err(|error| keyring_error(name, error))
+    }
+
+    fn delete(&self, name: &str) -> Result<(), KeyringError> {
+        self.0.delete(name.to_owned()).map_err(|error| keyring_error(name, error))
+    }
+}
+
+/// The platform's check of each app, for the service.
+struct Peers(Arc<dyn Platform>);
+
+impl PeerCheck for Peers {
+    fn check(&self, socket: std::os::fd::RawFd) -> Result<String, String> {
+        match self.0.check_peer(socket) {
+            PeerAnswer::Passed { identifier } => Ok(identifier),
+            PeerAnswer::Refused { why } => Err(why),
+        }
+    }
+}
+
+/// What holds the background back, as the platform says.
+struct Held(Arc<dyn Platform>);
+
+impl Conditions for Held {
+    fn held_back(&self) -> bool {
+        self.0.held_back()
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Cera's core process on the Mac: made with `core.lock` taken, started once, ended by Quit Cera or by the last app
+/// going with Keep Running in the Background off.
+#[derive(uniffi::Object)]
+pub struct CoreProcess {
+    runtime: tokio::runtime::Runtime,
+    platform: Arc<dyn Platform>,
+    opening: Mutex<Option<Opening>>,
+    lock: Mutex<Option<Lock>>,
+    quit: Arc<Notify>,
+    standing: Arc<Mutex<CoreStanding>>,
+    settings: PathBuf,
+    present: mpsc::UnboundedSender<AppKind>,
+    presenting: Mutex<Option<mpsc::UnboundedReceiver<AppKind>>>,
+}
+
+#[uniffi::export]
+impl CoreProcess {
+    /// The core process of the bundle tree `tree`, its files in `folders`, with `core.lock` taken first: another core
+    /// holding it is [`BridgeError::AnotherCore`], and nothing is opened.
+    #[uniffi::constructor]
+    pub fn new(
+        folders: Folders,
+        tree: Option<String>,
+        keychain: Arc<dyn Keychain>,
+        platform: Arc<dyn Platform>,
+    ) -> Result<Arc<Self>, BridgeError> {
+        let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
+        std::fs::create_dir_all(&paths.data).map_err(|error| BridgeError::Failed { said: error.to_string() })?;
+        let lock = match Lock::take(&paths.data) {
+            Ok(lock) => lock,
+            Err(LockError::Held(_)) => return Err(BridgeError::AnotherCore),
+            Err(error) => return Err(BridgeError::Failed { said: error.to_string() }),
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("cera-core")
+            .build()
+            .map_err(|error| BridgeError::Failed { said: error.to_string() })?;
+        let clock: cera_core::remote::Clock = {
+            let platform = Arc::clone(&platform);
+            Arc::new(move |time: &jiff::Zoned| platform.time_words(time.timestamp().as_second()))
+        };
+        let keyring: Arc<dyn Keyring> =
+            Arc::new(Timed::new(Arc::new(KeychainKeyring(keychain)), cera_core::keyring::LIMITS));
+        let settings = paths.data.join(cera_core::preferences::FILE);
+        let (present, presenting) = mpsc::unbounded_channel();
+        let opening = Opening {
+            paths,
+            keyring,
+            server: Server::Proton,
+            socket: PathBuf::from(&folders.group).join(SOCKET),
+            // The group's container is macOS's, made for the group; the socket is the core's own (0600).
+            own_folder: false,
+            identity: Identity::this(tree),
+            clock,
+            peer: Some(Arc::new(Peers(Arc::clone(&platform)))),
+            keeper: Keeper::Keychain,
+            background: Some((Arc::new(Held(Arc::clone(&platform))), Pacing::START_UP)),
+        };
+        Ok(Arc::new(Self {
+            runtime,
+            platform,
+            opening: Mutex::new(Some(opening)),
+            lock: Mutex::new(Some(lock)),
+            quit: Arc::new(Notify::new()),
+            standing: Arc::new(Mutex::new(CoreStanding::Starting)),
+            settings,
+            present,
+            presenting: Mutex::new(Some(presenting)),
+        }))
+    }
+
+    /// Starts the core process on the bridge's runtime: its log, its start noted, the accounts opened and served (or
+    /// the page of a held start or of the Keychain's trouble), and the background work. A second call does nothing.
+    pub fn start(&self) {
+        let (Some(opening), Some(presenting)) = (locked(&self.opening).take(), locked(&self.presenting).take()) else {
+            return;
+        };
+        let (platform, quit, standing) = (Arc::clone(&self.platform), Arc::clone(&self.quit), Arc::clone(&self.standing));
+        self.runtime.spawn(drive(opening, platform, Ends { quit, presenting }, standing));
+    }
+
+    /// Present to `app`: its window brought forward (the menu bar item's rows, a notification's click), held for its
+    /// hello when it is not running yet (mac-process-model.md, 4).
+    pub fn present(&self, app: AppKind) {
+        let _ = self.present.send(app);
+    }
+
+    /// Keep Running in the Background (the core's setting, `Preferences::run_in_background`, on by default): off,
+    /// the core process ends once the last app has quit.
+    pub fn keep_running(&self) -> bool {
+        Preferences::load(&self.settings).run_in_background
+    }
+
+    pub fn set_keep_running(&self, on: bool) -> Result<(), BridgeError> {
+        let preferences = Preferences { run_in_background: on, ..Preferences::load(&self.settings) };
+        preferences.save(&self.settings).map_err(|error| BridgeError::Failed { said: error.to_string() })
+    }
+
+    /// Quit Cera: every app is asked to quit, and once they have gone (or [`QUIT_PATIENCE`] has passed) the core
+    /// closes, notes a clean end and says it has ended.
+    pub fn quit_cera(&self) {
+        self.quit.notify_one();
+    }
+
+    pub fn standing(&self) -> CoreStanding {
+        locked(&self.standing).clone()
+    }
+}
+
+impl Drop for CoreProcess {
+    fn drop(&mut self) {
+        // The lock last, once nothing of the core is left.
+        locked(&self.lock).take();
+    }
+}
+
+fn standing_of(process: &Process) -> CoreStanding {
+    match process.standing() {
+        Standing::Open => CoreStanding::Open,
+        Standing::Held => CoreStanding::Held,
+        Standing::Trouble { problem, .. } => CoreStanding::Trouble { problem: problem.clone() },
+    }
+}
+
+/// What Swift asks of the running core process: Quit Cera, and an app's window presented.
+struct Ends {
+    quit: Arc<Notify>,
+    presenting: mpsc::UnboundedReceiver<AppKind>,
+}
+
+/// The core process from its start to its end.
+async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, standing: Arc<Mutex<CoreStanding>>) {
+    let mut process = match Process::start(opening).await {
+        Ok(process) => process,
+        Err(error) => {
+            tracing::error!(%error, "Cera's core process could not start");
+            *locked(&standing) = CoreStanding::Ended;
+            platform.ended();
+            return;
+        }
+    };
+    *locked(&standing) = standing_of(&process);
+    let why = loop {
+        let alone = process.alone_and_not_kept();
+        tokio::select! {
+            asked = process.asked() => {
+                let done = match asked {
+                    Asked::TryAgain => process.try_again().await,
+                    Asked::RemoveKeptAccounts => process.remove_kept_accounts().await,
+                    Asked::QuitCera => break "an app asked to Quit Cera",
+                };
+                if let Err(error) = done {
+                    tracing::error!(%error, "Cera's core process could not open again");
+                }
+                *locked(&standing) = standing_of(&process);
+            }
+            () = alone => break "the last app quit",
+            () = asks.quit.notified() => break "Quit Cera",
+            Some(app) = asks.presenting.recv() => {
+                process.service().route(app.into(), cera_wire::messages::Route::Present);
+            }
+        }
+    };
+    tracing::info!(why, "the core process ends: any app still open is asked to quit first");
+    process.service().quit_apps(QUIT_PATIENCE).await;
+    process.quit();
+    *locked(&standing) = CoreStanding::Ended;
+    platform.ended();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoKeychain;
+
+    impl Keychain for NoKeychain {
+        fn load(&self, _name: String) -> Result<Option<String>, KeychainError> {
+            Err(KeychainError::Locked)
+        }
+        fn store(&self, _name: String, _secret: String) -> Result<(), KeychainError> {
+            Err(KeychainError::Locked)
+        }
+        fn delete(&self, _name: String) -> Result<(), KeychainError> {
+            Err(KeychainError::Failed { said: "no".to_owned() })
+        }
+    }
+
+    struct Quiet;
+
+    impl Platform for Quiet {
+        fn time_words(&self, _unix: i64) -> String {
+            String::new()
+        }
+        fn check_peer(&self, _fd: i32) -> PeerAnswer {
+            PeerAnswer::Refused { why: "a test".to_owned() }
+        }
+        fn held_back(&self) -> bool {
+            true
+        }
+        fn ended(&self) {}
+    }
+
+    fn folders(folder: &tempfile::TempDir) -> Folders {
+        let at = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+        Folders { data: at("data"), cache: at("cache"), group: at("group") }
+    }
+
+    #[test]
+    fn one_core_at_a_time() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet)).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet));
+        assert_eq!(second.err(), Some(BridgeError::AnotherCore));
+        drop(first);
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet)).is_ok(), "taken again");
+    }
+
+    #[test]
+    fn the_keychain_locked_or_empty_is_the_keyrings_locked() {
+        use cera_core::keyring::Trouble;
+        struct Empty;
+        impl Keychain for Empty {
+            fn load(&self, _name: String) -> Result<Option<String>, KeychainError> {
+                Ok(Some(String::new()))
+            }
+            fn store(&self, _name: String, _secret: String) -> Result<(), KeychainError> {
+                Ok(())
+            }
+            fn delete(&self, _name: String) -> Result<(), KeychainError> {
+                Ok(())
+            }
+        }
+        for keychain in [Arc::new(NoKeychain) as Arc<dyn Keychain>, Arc::new(Empty)] {
+            let error = KeychainKeyring(keychain).load("session-key").expect_err("refused");
+            assert_eq!(error.trouble(), Trouble::Locked);
+        }
+        let failed = KeychainKeyring(Arc::new(NoKeychain)).delete("session-key").expect_err("refused");
+        assert_eq!(failed.trouble(), Trouble::Failed);
+    }
+}
