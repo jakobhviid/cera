@@ -262,10 +262,16 @@ As Vox Nubis's bridge, measured there, with what two libraries add:
 - **Cera's own UniFFI version.** The SDK's UniFFI crates (0.29, pinned by Proton) are behind features Cera does not
   build (`cera-core` stands on `mail-common`; ARCHITECTURE.md, "Proton's SDK"), so the bridge's version is Cera's to
   choose, Vox Nubis's.
-- **The lists are the risk.** A mailbox of thousands of rows taking changes by key is where SwiftUI's `List` is
-  weakest on the Mac. **To prove** in the Mail list's package, before the list is built on it: 5,000 rows, changes
-  arriving, selection and scrolling at the display's rate; else the list is an `NSTableView` in a representable, the
-  model unchanged.
+- **The lists are the risk, and the Mail list is an `NSTableView`** (measured, 10A, 2026-12-30). A mailbox of
+  thousands of rows taking changes by key is where SwiftUI's `List` is weakest on the Mac. `mac/list-check.sh run 2`
+  (`mac/Checks/ListCheck.swift`) holds 5,000 rows shaped as the Mail list's, the same model for both, on test VM 2
+  (macOS 27.2.1, 60 Hz): idle and scrolling 40 points a frame, both kept the display's rate. With a change every 100 ms
+  (a row in at the top, one gone, three changed, as the core's view sends them), SwiftUI's `List` took 4.8 to 7.2 ms of
+  the main thread per change (95th percentile 8 to 10.5 ms, worst 18 ms) and missed 1 to 16 % of the frames while
+  scrolling and 3 to 15 % with ↓ held, over four runs; the `NSTableView`, told each change as its removals, inserts
+  and reloads, took 1.6 to 2.2 ms (95th percentile under 2.7 ms, worst 3 ms) and missed none. A 120 Hz display halves
+  the budget, so SwiftUI's cost would miss more. So the list is an `NSTableView` in a representable, the model
+  unchanged (the view's rows, applied by key); the sidebar, with tens of rows, stays SwiftUI's.
 
 ## 4. Go To, one list across the three apps
 

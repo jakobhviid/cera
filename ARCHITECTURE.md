@@ -3056,8 +3056,8 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   none either for Mail's triage and Undo, a message's flight, the list's kept views, the composer's remembered file and
   Go To's people (`cera_core::triage`, `sending::flights`, `list_views`, `composer::remembered`, `one_list::people`);
   what they still decide themselves is listed in ROADMAP.md, M3, beside the window's package that moves it.
-- SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing, the mail list
-  if SwiftUI's proves too slow for thousands of rows). A `WindowGroup` for Mail (more than one Mail window, and
+- SwiftUI and AppKit where SwiftUI falls short (the composer's `NSTextView`, the week view's drawing, the mail list,
+  an `NSTableView`, since SwiftUI's `List` missed frames taking changes over 5,000 rows: mac-process-model.md, 3). A `WindowGroup` for Mail (more than one Mail window, and
   composers in windows of their own) in Cera Mail, and a single `Window` each for Calendar and Contacts in their apps;
   the `MenuBarExtra` in the core process. With every app quit the core runs on (Keep Running in the Background, on by
   default), and each app stays in the Dock with its last window closed, as Apple's do; Cera Mail's tile carries the
