@@ -1,12 +1,14 @@
 //! **A date alone**, for going to it (the calendar review's finding 10: Go To's date row and Ctrl+Shift+T's date
 //! mode): text that is a day and nothing else ("5 march", "next friday", "i morgen", "2027-03-05") or a week ("week
-//! 12", "uge 12", "week 12 2027"). It is read by the sentence's own reader ([`super::read`]), so a day typed here is
-//! the day a new event typed the same way would be on; text with anything else in it (a title, a time, a place) is no
-//! date, and gives none: Go To then shows no row for it (rule 8, nothing acts on a guess the person cannot see).
+//! 12", "uge 12", "week 12 2027"). It is the typed time's open field ([`crate::typed`], [`Field::Open`]), which reads a
+//! day by the sentence's own reader ([`super::read`]), so a day typed here is the day a new event typed the same way
+//! would be on; text with anything else in it (a title, a time, a place) is no date, and gives none: Go To then shows no
+//! row for it (rule 8, nothing acts on a guess the person cannot see).
 
-use jiff::civil::{Date, ISOWeekDate, Weekday};
+use jiff::civil::{Date, Time};
 
-use super::{Settings, When, read};
+use super::Settings;
+use crate::typed::{self, Field, How};
 
 /// What text typed alone reads as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,55 +20,28 @@ pub enum Typed {
 
 /// `text` read as a date alone, or a week; none where it says anything more or reads as nothing.
 pub fn date_alone(text: &str, settings: &Settings) -> Option<Typed> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Some(week) = week(text, settings.now.date()) {
-        return Some(week);
-    }
-    let reading = read(text, settings);
-    let alone = reading.reads_when
-        && reading.title.trim().is_empty()
-        && reading.place.is_none()
-        && reading.invitees.is_empty()
-        && reading.repeat.is_none()
-        && reading.reminders.is_empty()
-        && !reading.meet
-        && reading.notes.is_empty();
-    match reading.when {
-        When::AllDay { first, last } if alone && first == last => Some(Typed::Day(first)),
-        _ => None,
-    }
-}
-
-/// "week 12", "uge 12", "wk 12", "week 12 2027": an ISO week, this ISO year's while it has not ended, else next
-/// year's (as a date with no year is this year's, or next year's once it has passed); a year typed is read as written.
-fn week(text: &str, today: Date) -> Option<Typed> {
-    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
-    let (first, rest) = words.split_first()?;
-    if !matches!(first.trim_end_matches('.'), "week" | "wk" | "uge") {
-        return None;
-    }
-    let number: i8 = rest.first()?.trim_end_matches(['.', ',']).parse().ok()?;
-    let monday = |year: i16| ISOWeekDate::new(year, number, Weekday::Monday).ok().map(|week| week.date());
-    let date = match rest.get(1..)? {
-        [] => {
-            let year = today.iso_week_date().year();
-            let this = monday(year)?;
-            let ended = this.checked_add(jiff::Span::new().days(6)).ok()? < today;
-            if ended { monday(year + 1)? } else { this }
-        }
-        [year] => monday(year.parse().ok().filter(|year: &i16| (1900..=2200).contains(year))?)?,
-        _ => return None,
+    let how = How {
+        now: settings.now,
+        twelve_hour: settings.twelve_hour,
+        day_first: settings.day_first,
+        week_start: settings.week_start,
+        field: Field::Open,
+        hour: Time::midnight(),
+        // An open field drops nothing: a day passed is still a day to go to.
+        soonest: 0,
     };
-    Some(Typed::Week { monday: date, number })
+    let reading = typed::read(text, &how).readings.into_iter().next()?;
+    Some(match reading.week {
+        Some(number) => Typed::Week { monday: reading.at.date(), number },
+        None => Typed::Day(reading.at.date()),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::quick::Directory;
+    use jiff::civil::Weekday;
 
     fn at(text: &str) -> Option<Typed> {
         let now = jiff::civil::date(2026, 12, 30).at(15, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).expect("a time");
