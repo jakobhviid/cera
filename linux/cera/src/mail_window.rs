@@ -1622,6 +1622,9 @@ impl MailWindow {
                 // through a list (a viewer has none), then the zoom.
                 if !self.is_viewer() {
                     let steps = gio::Menu::new();
+                    // The bar's arrows too, which leave it in a narrow pane (`header_fit`).
+                    steps.append(Some("Next Message"), Some("win.next-message"));
+                    steps.append(Some("Previous Message"), Some("win.previous-message"));
                     steps.append(Some("Next Unread Message"), Some("win.next-unread"));
                     steps.append(Some("Previous Unread Message"), Some("win.previous-unread"));
                     menu.append_section(None, &steps);
@@ -2809,10 +2812,12 @@ impl MailWindow {
             });
         }
         reading_header.pack_end(&reading_menu_button);
-        // `pack_end` stacks from the edge inwards: the menu at the end, then Next, then Previous, so they read ↑ ↓ ….
+        // Next and Previous Message before the menu, so they read ↑ ↓ …; in a pane too narrow for them they leave the
+        // bar (`header_fit`), as the menu has them too.
+        let steps = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         for (icon, command, title, action) in [
-            ("go-down-symbolic", "next-message", "Next Message", "win.next-message"),
             ("go-up-symbolic", "previous-message", "Previous Message", "win.previous-message"),
+            ("go-down-symbolic", "next-message", "Next Message", "win.next-message"),
         ] {
             let tip = crate::tooltips::mail(command, title);
             let button = gtk::Button::builder()
@@ -2821,12 +2826,14 @@ impl MailWindow {
                 .action_name(action)
                 .css_classes(["flat"])
                 .build();
-            reading_header.pack_end(&button);
+            steps.append(&button);
         }
+        reading_header.pack_end(&steps);
         let reading_toolbar = adw::ToolbarView::new();
         reading_toolbar.add_top_bar(&reading_header);
-        // In a pane too narrow for the groups' gaps they close, the buttons keeping their order.
-        let fitted = crate::header_fit::fit(&reading_header, &optional, &reading_toolbar, &[triage.clone(), optional.clone()], GROUP_GAP_LEAST_PANE);
+        // In a pane too narrow for the groups' gaps they close, the buttons keeping their order; narrower still, the
+        // steps go.
+        let fitted = crate::header_fit::fit(&reading_header, &optional, &reading_toolbar, &[triage.clone(), optional.clone()], GROUP_GAP_LEAST_PANE, Some(&steps));
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&fitted).build();
         self.reading.replace(Some(Reading {
             toolbar: reading_toolbar,

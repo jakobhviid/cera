@@ -1050,8 +1050,8 @@ address.
   is there when its conversation is opened again (its draft not shown a second time as a message). Pop Out moves it
   to a window of its own with everything kept. Sending or deleting it takes it out of the conversation.
 - **On GNOME:** the head's actions are in the header bar (Reply as an `AdwSplitButton`, Archive, Trash, Move to,
-  Label As, Snooze, the menu, and Next and Previous Message arrows at the end); Next and Previous Unread Message
-  are in the menu. Move to, Label As and Snooze, which the menu has too, leave the bar while the pane is narrower than
+  Label As, Snooze, the menu, and Next and Previous Message arrows at the end); Next and Previous Message and Next and
+  Previous Unread Message are in the menu. Move to, Label As and Snooze, which the menu has too, leave the bar while the pane is narrower than
   the whole bar, measured in the window since the desktop's window buttons differ (one on GNOME, three on KDE Plasma,
   where the full bar overflowed the pane at the default width and cut off the close button; fixed 2026-12-29,
   `header_fit.rs`, `review/cera/kde-reading-header-fits.png`); the head's account name is shortened in its middle
@@ -1060,7 +1060,8 @@ address.
   Label As, Snooze) as GNOME's own apps space groups in a header bar: flat buttons, close together within a group, a
   wider gap between the groups, no linked boxes. The gap stays when Move to, Label As and Snooze leave the bar, so Reply
   and the pair after it are still two groups. In a pane narrower than 440 pixels (a folded window) the gaps close, the bar
-  having no room for them (`header_fit.rs`).
+  having no room for them; narrower than the bar is then (measured in the window, about 420 on GNOME), Next and
+  Previous Message leave it too, so the bar fits the narrowest window, 360 (`header_fit.rs`; 2026-12-30).
 - **On the Mac:** the toolbar's three groups in the header bar's own order (Reply, Reply All, Forward; Archive,
   Trash; Move To, Label As, Snooze), so the main actions come alike on both for a person who uses both (the
   maintainer, 2026-12-29; `docs/design/mac-process-model.md`, decision 7, until confirmed), customizable, with Move to

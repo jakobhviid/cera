@@ -16,9 +16,43 @@ const LEAST: i32 = 360;
 ///
 /// The bar's buttons are in `groups`, each with a gap before it: in a pane narrower than `close_below` pixels (the
 /// optional buttons gone by then) the gaps close, as the bar has no room for them. One breakpoint at a time applies in
-/// a bin, so that one hides the optional buttons too. No `groups`: no gaps to close.
-pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, groups: &[gtk::Box], close_below: f64) -> adw::BreakpointBin {
-    fit_by(header, optional, child, LEAST, 0, false, groups, close_below as i32)
+/// a bin, the last added of those that match, so each hides what the wider ones hide too. No `groups`: no gaps to
+/// close.
+///
+/// `last` (more buttons, also reachable another way) goes too in a pane narrower than the bar is with the optional
+/// buttons gone and the gaps closed, measured as the whole bar is: so the bar fits the least pane (360) on any desktop.
+pub fn fit(header: &adw::HeaderBar, optional: &gtk::Box, child: &impl IsA<gtk::Widget>, groups: &[gtk::Box], close_below: f64, last: Option<&gtk::Box>) -> adw::BreakpointBin {
+    let bin = fit_by(header, optional, child, LEAST, 0, false, groups, close_below as i32);
+    if let Some(last) = last {
+        let least = adw::Breakpoint::new(condition(0));
+        least.add_setter(optional, "visible", Some(&false.to_value()));
+        for group in groups {
+            least.add_setter(group, "margin-start", Some(&0i32.to_value()));
+        }
+        least.add_setter(last, "visible", Some(&false.to_value()));
+        bin.add_breakpoint(least.clone());
+        // Measured as the whole bar is, when it shows with every button: the optional buttons and the gaps taken away
+        // for the moment of the measure and put back, so nothing is drawn without them.
+        let (weak, optional, groups, fitted) = (header.downgrade(), optional.clone(), groups.to_vec(), bin.downgrade());
+        let measure = move || {
+            let Some(header) = weak.upgrade() else { return };
+            if !optional.is_visible() || groups.iter().any(|group| group.margin_start() == 0) {
+                return;
+            }
+            let margins: Vec<i32> = groups.iter().map(|group| group.margin_start()).collect();
+            optional.set_visible(false);
+            groups.iter().for_each(|group| group.set_margin_start(0));
+            let (without, _, _, _) = header.measure(gtk::Orientation::Horizontal, -1);
+            optional.set_visible(true);
+            groups.iter().zip(margins).for_each(|(group, margin)| group.set_margin_start(margin));
+            least.set_condition(Some(&condition(without)));
+            if let Some(bin) = fitted.upgrade() {
+                bin.queue_resize();
+            }
+        };
+        header.connect_map(move |_| measure());
+    }
+    bin
 }
 
 /// The least width of a message's card in the reading pane.
@@ -121,7 +155,7 @@ mod tests {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(&gtk::Label::new(Some("body"))));
-        let window = adw::Window::builder().default_width(width).default_height(400).content(&fit(&header, &optional, &toolbar, &[], 0.0)).build();
+        let window = adw::Window::builder().default_width(width).default_height(400).content(&fit(&header, &optional, &toolbar, &[], 0.0, None)).build();
         window.present();
         spin(Duration::from_millis(300));
         (window, header, optional)
@@ -160,7 +194,7 @@ mod tests {
                 let toolbar = adw::ToolbarView::new();
                 toolbar.add_top_bar(&header);
                 toolbar.set_content(Some(&gtk::Label::new(Some("body"))));
-                let window = adw::Window::builder().default_width(width).default_height(300).content(&fit(&header, &optional, &toolbar, &[first.clone(), optional.clone()], 440.0)).build();
+                let window = adw::Window::builder().default_width(width).default_height(300).content(&fit(&header, &optional, &toolbar, &[first.clone(), optional.clone()], 440.0, None)).build();
                 window.present();
                 spin(Duration::from_millis(300));
                 let seen = (first.margin_start(), optional.is_visible());
@@ -170,6 +204,54 @@ mod tests {
             assert_eq!(gaps(900), (16, true), "room: the gaps stay and every button shows");
             let (gap, optional_shown) = gaps(400);
             assert_eq!((gap, optional_shown), (0, false), "too narrow: the gaps close, the optional buttons are gone");
+        });
+    }
+
+    /// The reading pane's bar at the least pane: with Move to, Label As and Snooze gone and the gaps closed it was
+    /// still wider than 360 (seen 2026-12-29), so the last buttons (Next and Previous Message, in the menu too) go
+    /// as well, and the bar fits; with room they all show.
+    #[test]
+    fn the_reading_bar_fits_the_least_pane() {
+        crate::gtk_test::run("the_reading_bar_fits_the_least_pane", || {
+            let bar = |width: i32| {
+                let header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("Improve your account security", "Proton")).build();
+                let back = gtk::Button::from_icon_name("go-previous-symbolic");
+                header.pack_start(&back);
+                let reply = adw::SplitButton::builder().icon_name("mail-reply-sender-symbolic").build();
+                header.pack_start(&reply);
+                let group = || gtk::Box::builder().margin_start(16).build();
+                let (triage, optional) = (group(), group());
+                for icon in ["cera-archive-symbolic", "user-trash-symbolic"] {
+                    triage.append(&gtk::Button::from_icon_name(icon));
+                }
+                for icon in ["folder-symbolic", "cera-tag-symbolic", "alarm-symbolic"] {
+                    optional.append(&gtk::Button::from_icon_name(icon));
+                }
+                header.pack_start(&triage);
+                header.pack_start(&optional);
+                header.pack_end(&gtk::MenuButton::builder().icon_name("view-more-symbolic").build());
+                let steps = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                for icon in ["go-up-symbolic", "go-down-symbolic"] {
+                    steps.append(&gtk::Button::from_icon_name(icon));
+                }
+                header.pack_end(&steps);
+                let toolbar = adw::ToolbarView::new();
+                toolbar.add_top_bar(&header);
+                toolbar.set_content(Some(&gtk::Label::new(Some("body"))));
+                let fitted = fit(&header, &optional, &toolbar, &[triage.clone(), optional.clone()], 440.0, Some(&steps));
+                let window = adw::Window::builder().default_width(width).default_height(300).content(&fitted).build();
+                window.present();
+                spin(Duration::from_millis(300));
+                let (least, _, _, _) = header.measure(gtk::Orientation::Horizontal, -1);
+                let seen = (optional.is_visible(), steps.is_visible(), least, window.width());
+                window.close();
+                seen
+            };
+            let (optional, steps, _, _) = bar(1000);
+            assert!(optional && steps, "room: every button shows");
+            let (optional, steps, least, width) = bar(LEAST);
+            assert!(!optional && !steps, "the least pane: the optional buttons and the steps are gone");
+            assert!(least <= width, "the bar fits the least pane: {least} in {width}");
         });
     }
 
