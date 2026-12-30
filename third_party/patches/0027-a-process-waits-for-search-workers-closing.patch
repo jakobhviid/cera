@@ -1,0 +1,68 @@
+diff --git a/project/mail/rust/mail/mail-common/src/user_context.rs b/project/mail/rust/mail/mail-common/src/user_context.rs
+index a704a971..75de5dba 100644
+--- a/project/mail/rust/mail/mail-common/src/user_context.rs
++++ b/project/mail/rust/mail/mail-common/src/user_context.rs
+@@ -338,6 +338,49 @@ impl EventSubscriberList {
+     }
+ }
+ 
++/// The search index workers (each its own thread, with its own store) that have not ended, each with the token of the
++/// context that started it.
++static SEARCH_WORKERS: std::sync::Mutex<Vec<(u64, CancellationToken)>> = std::sync::Mutex::new(Vec::new());
++
++/// One search index worker, in [`SEARCH_WORKERS`] until it is dropped, which the worker's thread does last.
++struct RunningSearchWorker(u64);
++
++impl RunningSearchWorker {
++    fn new(token: CancellationToken) -> Self {
++        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        SEARCH_WORKERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id, token));
++        Self(id)
++    }
++}
++
++impl Drop for RunningSearchWorker {
++    fn drop(&mut self) {
++        SEARCH_WORKERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(id, _)| *id != self.0);
++    }
++}
++
++/// Waits (at most `timeout`) until every search index worker whose context has been closed has ended, its store
++/// closed with it; true if they all have. A worker is a thread of its own that nobody joins: a process that ends while
++/// one still closes its store ends under SQLCipher's clean-up at exit, which frees what the close is using.
++pub fn wait_for_closed_search_workers(timeout: std::time::Duration) -> bool {
++    let end = std::time::Instant::now() + timeout;
++    loop {
++        let closing = SEARCH_WORKERS
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++            .iter()
++            .any(|(_, token)| token.is_cancelled());
++        if !closing {
++            return true;
++        }
++        if std::time::Instant::now() >= end {
++            return false;
++        }
++        std::thread::sleep(std::time::Duration::from_millis(5));
++    }
++}
++
+ pub struct MailUserContext {
+     this: Weak<Self>,
+     mail_context: Arc<MailContext>,
+@@ -623,10 +666,13 @@ impl MailUserContext {
+         let ctx_weak = self.this.clone();
+         let shutdown_token = self.cancellation_token.child_token();
+         let span = tracing::info_span!("search_index_worker");
++        // Counted before the thread starts, and until it has ended with its runtime and its store.
++        let running = RunningSearchWorker::new(self.cancellation_token.clone());
+ 
+         thread::Builder::new()
+             .name("Search Index Worker".into())
+             .spawn(move || {
++                let _running = running;
+                 let rt = match tokio::runtime::Builder::new_current_thread()
+                     .enable_all()
+                     .build()

@@ -39,12 +39,30 @@ pub enum Prepared {
 /// the crypto provider. A second thread that opens a connection in between finds SQLite started and goes on without
 /// them: "no such function: sqlcipher_export", and, rarely, a crash. Every use of SQLite in `cera-core` comes after
 /// this (`Core::open` and the store checks), so no thread meets SQLite half started (ARCHITECTURE.md, "Using the SDK").
+///
+/// It also has the process wait, as it ends, for the SDK's search index workers to finish closing their stores. A worker
+/// is a thread of its own that nobody joins, and SQLCipher's own clean-up at exit frees the memory a close is using: a
+/// process that ended while a worker closed (the core's test binaries, after their last test) crashed with SIGSEGV in
+/// `sqlcipher_free`, about once in a few hundred runs. SQLCipher registers its clean-up with `atexit` as SQLite starts,
+/// and handlers run last in, first out, so this one, registered just after, runs before it (ARCHITECTURE.md, "Using
+/// the SDK").
 pub(crate) fn ready() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         // Opening a connection starts SQLite whole; the others wait here until it has.
         drop(Connection::open_in_memory());
+        // SAFETY: `atexit` is given a function that takes nothing and does not unwind.
+        if unsafe { libc::atexit(wait_for_closing_stores) } != 0 {
+            tracing::warn!("a process ending cannot wait for the stores closing");
+        }
     });
+}
+
+/// Waits at most five seconds, as the process ends, for every search index worker whose account was closed to end.
+extern "C" fn wait_for_closing_stores() {
+    if !mail_common::wait_for_closed_search_workers(std::time::Duration::from_secs(5)) {
+        tracing::warn!("a process ending with a search index worker still closing its store");
+    }
 }
 
 /// Lets this process open as many files as the system allows it, once, before the first store. One core with one

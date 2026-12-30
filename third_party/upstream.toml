@@ -154,6 +154,16 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/stores.rs"
+source = "sdk"
+how = "follows"
+# The search index worker's thread, which nobody joins, and the list of the ones running that patch 0027 keeps, which the
+# process waits on as it ends, before SQLCipher's own clean-up at exit.
+paths = [
+    "project/mail/rust/mail/mail-common/src/user_context.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/forwarding.rs"
 source = "sdk"
 how = "follows"
