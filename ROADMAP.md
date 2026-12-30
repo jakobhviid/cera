@@ -89,12 +89,6 @@ mail notices once the mail is read elsewhere; the Dev build's notices show a bla
 not found); the menu bar's "Post a Test Notification" row is to go.
 
 **From EV1b (the events flow's defects, merged 2026-12-30):**
-- **The card's reminders line says "Reminders from the calendar"** while the calendar's reminders are not known: the
-  core holds them only minutes after `calendar_details`. Keep them in the store with the calendar (EV3a or EV3c); no new
-  request.
-- **An end time zone picked keeps the instant** (EV1c): Copenhagen 11:00 to 11:00, then End Time Zone Tokyo, reads
-  "19:00, 0 min". The designed "same on the clock there", but a flight keeps the clock: for EV3a's pane, which
-  replaces the form.
 - **A zone in the sentence** ("call with Ann 15:00 New York", R8's last line): later, with a pick for a city name
   that is more than one place.
 - **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
@@ -114,15 +108,14 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **Flaky under a loaded gate:** `scale::a_row_that_changed_is_read_alone_and_put_in_its_place` and
   `senders::a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_nothing` (both pass alone; found with
   EV2a).
-- **Jane Doe's Trash holds four "Cera test" invitation and cancellation mails** an earlier events agent left (EV2a
-  found them and, not having made them, left them): whoever next works the events flow on the lab confirms them by
-  their bodies and deletes them.
 - **From EV1a (changes shown at once, merged 2026-12-30):** answers from Go To and from a notification do not name
-  the organiser in their toast (they call `answers::answer`, not `answer_telling`); the Delete key on an invitation
-  says "Only the organiser can change this event" instead of offering Remove from Calendar…; a refusal's toast has no
+  the organiser in their toast (they call `answers::answer`, not `answer_telling`); a refusal's toast has no
   Try Again; the delete toast reads "… John Smith was told. This change cannot be undone" (to say in fewer words, with
-  EV3b's telling). Decided by the orchestrator (2026-12-30, reversible): the cards in the bottom sheet and the
-  agenda follow the grid as the popover's do (with EV3a, whose pane replaces them).
+  EV3b's telling).
+- **From EV3a (the pane, merged 2026-12-30):** the pane's person rows open no person popover yet (the card's
+  invitation list does); a person sub-page, as E4a drew it, is left. A store saved before EV3a lacks the calendar's
+  reminders until its settings are read again or change, and the card and pane say "Reminders from the calendar"
+  meanwhile.
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Add to Contacts… end to end, and Show Mail and
 New Event With… on the card, with 10G's Mail window; drag and drop for Contacts (a `.vcf` or text dropped on the list,
@@ -336,29 +329,15 @@ Each package is gated and merged alone; a beta after each wave.
     *EV2b, C1* merged 2026-12-30 (`cera_calendar::layout::stack`). *EV2c, C4 and
     C5* merged 2026-12-30. *C2 and C3* merged 2026-12-30 (`colours::Soft`, the now-line over events,
     `view::lay_out_month`'s dot rows, the agenda opening at today with the earlier days folded). **A beta after EV2.**
-  - **EV3, after EV2a:** *EV3a, The Pane* (Opus): the pane replacing the form and Details…, people as rows with their
-    answers and notes, the sub-pages, the bottom sheet, Day's pane open by default, the form's dates without this
-    year, and **Delete as an icon in the event card's header** (maintainer, 2026-12-30: "I need delete often. The
-    others stay in the menu"): a trash button before Edit… and the menu, grey and destructive red on hover and keyboard
-    focus as the composer's Discard; its tooltip and act follow the event ("Delete (Delete)" at once with Undo for a
-    one-off, "Delete…" with the series question for a repeating one, "Remove from Calendar…" for an invitation one did
-    not organise, none for an event that cannot be changed); the card's menu then leaves Delete out, Duplicate and
-    Copy staying in it, the right click's list unchanged; DESIGN.md's "The event's card" changes with it, and the Mac's
-    card in 10E. *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
+  - **EV3, after EV2a:** *EV3a, The Pane* merged 2026-12-30 (`cera_calendar::pane`: the pane in place of the form and
+    Details…, its sub-pages and the held bar, Delete as an icon in the card's and the pane's header).
+    *EV3b, Telling People, with Undo* (Opus, after EV3a): the waiting mail, the series popover, the words in the
     person's terms. *EV3c, The Invitee* (Opus, beside EV3b): their reminders and calendar, overlap, a note with the
     answer (an SDK patch through `third_party/`), what changed, the Maybe mark, the cancelled card, Join always, other
     services' links, Mail's Meet line. *EV3d, The Calendar in Mail* (Sonnet, low priority, any time): the reply that
     moves the invitation card, notifications and rows naming the event. Last, *E6, Busy Times* (Opus).
   - **The Mac:** *10D* after EV2b (the core's layout settled), *10E* after EV3.
 
-  Found with E3, for E4a: Details… from the new event's card loses the Proton Meet chip, and the form offers Add
-  Proton Meet Link again instead of saying one will be added (`form.rs`, `meet.rs`). E3 changed the 2026-12-27 rule:
-  only Return adds a new event; a click elsewhere after typing adds nothing and offers Reopen.
-  For E4a, decided by the orchestrator (2026-12-30): Repeat's Every Weekday follows the week start as Proton's does
-  (Sunday to Thursday for a Sunday week; E1 built Monday to Friday); the read-first card's attendee line says
-  "optional" as the form's token does. Found with E2, for E4a: the read-first card closes when the repeat or invitees confirmation opens (it should stay
-  open behind the dialog); the bottom sheet under 600sp was not seen on the VM; GTK tests cannot show a popover under
-  broadway, so the card's tests build it in a window.
 ## For the maintainer to check live, with the beta
 
 The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
@@ -1604,7 +1583,8 @@ package moves these into the core first, with tests and no behaviour change, bef
   `calendar_commands::typed_rows`, `date_row`, `cera_calendar::quick::date_alone`, `cera_core::calendar_sidebar`,
   `one_list::event_menu_key`); the overlap layout as it is (EV2b, `cera_calendar::layout::stack`); time and day words, spoken words, the toggles shown, the ring's debounce (400 ms and 1500 ms), Agenda and
   search words, the sidebar's menu.
-- *10E:* the new event's card on `cera_calendar::new_card` (its lines, people rows, Meet line and default button,
+- *10E:* the inspector on `cera_calendar::pane` as it is (its groups, words, the delete button and the held bar,
+  EV3a); the new event's card on `cera_calendar::new_card` (its lines, people rows, Meet line and default button,
   EV2a); editable and removable, the change queue, the question's order and defaults, paste, nudges, the card's line
   order, the form read back, drag outcomes, Meet's state, share, manage and import words. The Calendar's Undo has no
   cap or lifetime where Mail keeps 30 and Contacts 10, each for ten minutes: decided by the orchestrator (2026-12-30)
@@ -1801,6 +1781,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
+- `guard::quick_steps_through_periods_ask_only_for_the_one_stopped_on` is timing-based (steps 30 ms apart) and failed
+  once under the gate's load (2026-12-30, with EV3a).
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
