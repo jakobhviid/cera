@@ -8303,3 +8303,47 @@ async fn the_contacts_apps_views_read_the_stores_and_a_card_is_fetched_once() {
     assert!(reopened - opened <= CARD_OPENED.first, "a card opened again asked Proton {} times", reopened - opened);
     process.quit();
 }
+
+/// The Contacts app's changes ask Proton what the same changes ask through the core's own calls (`CONTACT_MADE`,
+/// `CONTACT_CHANGED`): a contact made from a form, changed from its form and taken back with Undo, and a form that was
+/// left as it was, a delete's question and a group's form, which ask nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_apps_changes_ask_proton_what_the_changes_need() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    use cera_wire::views::{ListOrder, NameStyle, Rows, View};
+    let fake = remote::kept_contacts().await;
+    remote::keeping_one_contact(&fake).await;
+    let process = remote::process(&fake).await;
+    let (app, _) = remote::app(&process, App::Contacts).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = app.open(list).await.expect("open");
+    remote::until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+
+    let before = settled_count(&fake).await;
+    let ContactsAnswer::Form { account, form, .. } = app.contacts(ContactsRequest::Form { key: None, account: None }).await.expect("answer") else { panic!("a form") };
+    let mut typed = form.clone();
+    typed.name = "Cera test: Dora".into();
+    typed.emails = vec!["dora@example.com".into()];
+    let ContactsAnswer::Done { key: Some(key), .. } = app.contacts(ContactsRequest::Save { account: account.clone(), id: None, shown: form, typed }).await.expect("answer") else { panic!("made") };
+    let made = settled_count(&fake).await;
+
+    let ContactsAnswer::Form { id, form, .. } = app.contacts(ContactsRequest::Form { key: Some(key), account: None }).await.expect("answer") else { panic!("a form") };
+    let mut typed = form.clone();
+    typed.name = "Cera test: Dora Two".into();
+    let same = app.contacts(ContactsRequest::Save { account: account.clone(), id, shown: form.clone(), typed: form.clone() }).await.expect("answer");
+    assert_eq!(same, ContactsAnswer::Unchanged);
+    assert_eq!(settled_count(&fake).await, made, "a form left as it was, and a form opened, ask nothing");
+    app.contacts(ContactsRequest::Save { account, id, shown: form, typed }).await.expect("answer");
+    let changed = settled_count(&fake).await;
+    app.contacts(ContactsRequest::Undo { anyway: false }).await.expect("answer");
+    let undone = settled_count(&fake).await;
+
+    let asked = app.contacts(ContactsRequest::DeleteGroup { group: format!("group:{}/g-friends", TEST_USER_ID), asked: false }).await.expect("answer");
+    assert!(matches!(asked, ContactsAnswer::Ask { .. }));
+    assert_eq!(settled_count(&fake).await, undone, "a question asks Proton nothing");
+
+    within("a contact made over the wire", &CONTACT_MADE, made - before, 0);
+    within("a contact changed over the wire", &CONTACT_CHANGED, changed - made, undone - changed);
+    process.quit();
+}

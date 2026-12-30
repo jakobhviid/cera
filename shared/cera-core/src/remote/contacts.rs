@@ -51,6 +51,11 @@ impl Data {
         Self { book: Book::new(crate::contacts::merge(&sources)), held }
     }
 
+    /// The contact with `key` (`Entry::key`).
+    pub(super) fn entry(&self, key: &str) -> Option<&Entry> {
+        self.book.get(key)
+    }
+
     fn accounts(&self) -> Vec<sidebar::Account<'_>> {
         self.held.iter().map(|held| sidebar::Account { user_id: &held.user_id, label: &held.label, paid: held.paid, groups: &held.groups }).collect()
     }
@@ -150,6 +155,13 @@ async fn keep(mut accounts: watch::Receiver<Arc<Vec<Served>>>, sender: watch::Se
 }
 
 impl super::views::Views {
+    /// The contacts as the windows hold them now; none while no window has them open.
+    pub(super) fn contacts_now(&self) -> Option<Arc<Data>> {
+        let shared = self.contacts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).upgrade()?;
+        let data = shared.current.borrow().clone();
+        Some(data)
+    }
+
     fn contacts(&self, accounts: &watch::Sender<Arc<Vec<Served>>>) -> Arc<Shared<Arc<Data>>> {
         let accounts = accounts.subscribe();
         shared(&self.contacts, Arc::new(Data::default()), move |sender| tokio::spawn(keep(accounts, sender)))

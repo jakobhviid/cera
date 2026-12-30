@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{Change, Command, Drawn, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Value, Window};
+use cera_wire::messages::{Change, Command, ContactsAccount, ContactsAnswer, ContactsRequest, Drawn, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Value, Window};
 use cera_wire::tree::Placement;
-use cera_wire::views::{AccountRow, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{AccountRow, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ConnectError, Event, Lost, SignInHeard, words};
@@ -152,6 +152,82 @@ pub enum ListOrder {
 pub enum NameStyle {
     FirstLast,
     LastFirst,
+}
+
+#[uniffi::remote(Record)]
+pub struct ContactForm {
+    pub name: String,
+    pub prefix: String,
+    pub first: String,
+    pub middle: String,
+    pub last: String,
+    pub suffix: String,
+    pub emails: Vec<String>,
+    pub phones: Vec<String>,
+    pub addresses: Vec<AddressForm>,
+    pub birthday: String,
+    pub title: String,
+    pub role: String,
+    pub organization: String,
+    pub department: String,
+    pub more_organizations: Vec<OrganizationForm>,
+    pub notes: String,
+    pub nicknames: Vec<String>,
+    pub websites: Vec<String>,
+    pub anniversary: String,
+    pub gender: String,
+    pub languages: Vec<String>,
+    pub time_zones: Vec<String>,
+    pub picture: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct AddressForm {
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct OrganizationForm {
+    pub name: String,
+    pub department: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ContactsAccount {
+    pub user_id: String,
+    pub label: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct GroupColour {
+    pub words: String,
+    pub hex: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ContactsRequest {
+    Form { key: Option<String>, account: Option<String> },
+    Save { account: String, id: Option<u64>, shown: ContactForm, typed: ContactForm },
+    Delete { keys: Vec<String>, asked: bool, style: NameStyle },
+    SetGroup { key: String, group: String, member: bool },
+    GroupForm { group: Option<String>, account: Option<String> },
+    SaveGroup { group: Option<String>, account: Option<String>, name: String, color: String },
+    DeleteGroup { group: String, asked: bool },
+    Undo { anyway: bool },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ContactsAnswer {
+    Form { account: String, id: Option<u64>, title: String, form: ContactForm, accounts: Vec<ContactsAccount>, note: Option<String> },
+    GroupForm { account: String, title: String, name: String, color: String, colours: Vec<GroupColour> },
+    Done { said: String, key: Option<String>, undo: bool },
+    Unchanged,
+    Ask { question: Question },
+    Refused { words: String, retry: bool },
 }
 
 #[uniffi::remote(Record)]
@@ -599,6 +675,17 @@ impl AppClient {
         match self.runtime.spawn(async move { client.command(command).await }).await {
             Ok(Ok((ask, Outcome::Done { changed }))) => Answer::Done { ask, changed },
             Ok(Ok((_, Outcome::Refused { words }))) => Answer::Refused { words },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// Asks for a change of contacts (the Contacts app's), and gives the core's answer; never sent again. Where the
+    /// connection ended, the answer is a refusal Try Again may mend.
+    pub async fn contacts(&self, request: ContactsRequest) -> ContactsAnswer {
+        let lost = || ContactsAnswer::Refused { words: words::LOST.to_owned(), retry: true };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.contacts(request).await }).await {
+            Ok(Ok(answer)) => answer,
             Ok(Err(Lost)) | Err(_) => lost(),
         }
     }

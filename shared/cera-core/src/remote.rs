@@ -18,6 +18,7 @@ mod background;
 mod commands;
 mod connection;
 mod contacts;
+mod contacts_write;
 mod goto;
 pub mod lock;
 mod looks;
@@ -178,6 +179,8 @@ pub(crate) struct Inner {
     agents_connected: watch::Sender<usize>,
     /// What the last changes made through the wire can take back (⌘Z), the last ten minutes' of them.
     undos: Mutex<crate::triage::Undos>,
+    /// What the last changes of contacts can take back (the Contacts app's ⌘Z), the last ten minutes' of them.
+    contact_undos: Mutex<contacts_write::Undos>,
 }
 
 impl Inner {
@@ -295,6 +298,7 @@ impl Service {
             revs: watch::channel(settings::Revs::default()).0,
             agents_connected: watch::channel(0).0,
             undos: Mutex::new(crate::triage::Undos::default()),
+            contact_undos: Mutex::new(Vec::new()),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -676,6 +680,7 @@ impl Process {
             revs: watch::channel(settings::Revs::default()).0,
             agents_connected: watch::channel(0).0,
             undos: Mutex::new(crate::triage::Undos::default()),
+            contact_undos: Mutex::new(Vec::new()),
         });
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }

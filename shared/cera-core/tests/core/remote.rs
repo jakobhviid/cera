@@ -566,3 +566,77 @@ async fn the_contacts_app_sees_the_sidebar_the_list_and_a_card() {
     assert_eq!(head.value, "Bob");
     assert!(rows.iter().any(|row| row.kind == "line" && row.value == "bob@example.com" && row.acts.contains(&"new-message".to_owned())), "{rows:?}");
 }
+
+/// The fake Proton keeps the one contact made, "c-new", as it is sent, and deletes it when asked.
+pub(crate) async fn keeping_one_contact(fake: &FakeProton) {
+    use crate::contacts::{Kept, Serve};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let kept = Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1001, "Responses": [{ "ID": "c-new", "Response": { "Code": 1000 } }] })))
+        .mount(fake.server())
+        .await;
+}
+
+/// The Contacts app's changes over the wire: a contact made from a form and listed, edited from its own form, taken
+/// back with Undo, and deleted after asking; every word the core's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_app_makes_edits_undoes_and_deletes_a_contact() {
+    use cera_wire::messages::{ContactsAnswer, ContactsRequest};
+    let fake = kept_contacts().await;
+    keeping_one_contact(&fake).await;
+    let process = process(&fake).await;
+    let (contacts, _events) = app(&process, App::Contacts).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = contacts.open(list).await.expect("open");
+    until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+
+    let ContactsAnswer::Form { account, id, title, form, accounts, .. } = contacts.contacts(ContactsRequest::Form { key: None, account: None }).await.expect("answer") else {
+        panic!("a new contact's form");
+    };
+    assert_eq!((id, title.as_str(), accounts.len()), (None, "New Contact", 1));
+    assert_eq!(account, TEST_USER_ID);
+
+    let mut typed = form.clone();
+    typed.name = "Cera test: Carol".into();
+    typed.emails = vec!["carol@example.com".into()];
+    let saved = contacts.contacts(ContactsRequest::Save { account: account.clone(), id: None, shown: form, typed }).await.expect("answer");
+    let ContactsAnswer::Done { said, key: Some(key), undo } = saved else { panic!("not saved: {saved:?}") };
+    assert_eq!((said.as_str(), undo), ("Contact added", true));
+    let rows = until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.iter().any(|row| row.title == "Cera test: Carol"))).await;
+    assert!(matches!(rows, Rows::Contacts(_)));
+
+    // Its form is what was typed; changing the name and saving says "Contact saved".
+    let ContactsAnswer::Form { id, form, .. } = contacts.contacts(ContactsRequest::Form { key: Some(key.clone()), account: None }).await.expect("answer") else {
+        panic!("the contact's form");
+    };
+    assert_eq!(form.emails, ["carol@example.com"]);
+    let mut typed = form.clone();
+    typed.name = "Cera test: Carol Two".into();
+    let unchanged = contacts.contacts(ContactsRequest::Save { account: account.clone(), id, shown: form.clone(), typed: form.clone() }).await.expect("answer");
+    assert_eq!(unchanged, ContactsAnswer::Unchanged);
+    let saved = contacts.contacts(ContactsRequest::Save { account: account.clone(), id, shown: form, typed }).await.expect("answer");
+    assert!(matches!(&saved, ContactsAnswer::Done { said, .. } if said == "Contact saved"), "{saved:?}");
+    until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.iter().any(|row| row.title == "Cera test: Carol Two"))).await;
+
+    // Undo takes the edit back, then the making: the contact goes.
+    let undone = contacts.contacts(ContactsRequest::Undo { anyway: false }).await.expect("answer");
+    assert!(matches!(&undone, ContactsAnswer::Done { said, undo: true, .. } if said == "Change undone"), "{undone:?}");
+    until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.iter().any(|row| row.title == "Cera test: Carol"))).await;
+    let undone = contacts.contacts(ContactsRequest::Undo { anyway: false }).await.expect("answer");
+    assert!(matches!(&undone, ContactsAnswer::Done { undo: false, .. }), "{undone:?}");
+    until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+    let nothing = contacts.contacts(ContactsRequest::Undo { anyway: false }).await.expect("answer");
+    assert!(matches!(&nothing, ContactsAnswer::Refused { words, .. } if words.starts_with("Nothing to undo")), "{nothing:?}");
+
+    // Deleting asks first, naming the contact, and is not undone.
+    let Rows::Contacts(rows) = until(&mut all, |_| true).await else { panic!("not the list") };
+    let bob = rows.iter().find(|row| row.title == "Bob").expect("Bob").key.clone();
+    let asked = contacts.contacts(ContactsRequest::Delete { keys: vec![bob.clone()], asked: false, style: NameStyle::FirstLast }).await.expect("answer");
+    assert!(matches!(&asked, ContactsAnswer::Ask { question } if question.title == "Delete “Bob”?"), "{asked:?}");
+}

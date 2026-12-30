@@ -43,6 +43,9 @@ pub enum ToCore {
     /// Go To in this app's window (docs/design/mac-process-model.md, 4): served by the core from the store alone, one
     /// [`FromCore::GoTo`] answering each, in the order asked. One Go To per connection.
     GoTo { ask: Ask, go: GoTo },
+    /// A change to the contacts, asked by the Contacts app (`cera_core::remote::contacts_write`): one
+    /// [`FromCore::Contacts`] answers it.
+    Contacts { ask: Ask, request: ContactsRequest },
 }
 
 /// From the core to an app.
@@ -75,6 +78,8 @@ pub enum FromCore {
     Look { ask: Ask, look: Look },
     /// The answer to [`ToCore::GoTo`] `ask`.
     GoTo { ask: Ask, answer: GoToAnswer },
+    /// The answer to [`ToCore::Contacts`] `ask`.
+    Contacts { ask: Ask, answer: ContactsAnswer },
 }
 
 /// What an app asks of Go To (DESIGN.md, "What Go To is for, and its rules"). The rows, their words, their order and
@@ -481,4 +486,65 @@ mod tests {
             assert_eq!(serde_json::from_str::<ToCore>(&json).expect("read"), message, "{json}");
         }
     }
+}
+
+/// What the Contacts app asks of the core when the person changes a contact or a group (DESIGN.md, "The Contacts
+/// window"). Contacts and groups are named by the keys the views carry (`ContactRow::key`, `SidebarRow::key`); the core
+/// decides every word, what is kept to undo and what Proton is asked, the app shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "kebab-case")]
+pub enum ContactsRequest {
+    /// The form to edit the contact `key`, or a new contact's, in `account` where the person is in one (the first
+    /// account where none). Reads the store only.
+    Form { key: Option<String>, account: Option<String> },
+    /// Saves a form: `shown` is the form as [`ContactsAnswer::Form`] gave it, `typed` as it is now. A new contact where
+    /// `id` is none.
+    Save { account: String, id: Option<u64>, shown: crate::views::ContactForm, typed: crate::views::ContactForm },
+    /// Deletes the contacts `keys`, after asking where `asked` is not set.
+    Delete { keys: Vec<String>, asked: bool, style: crate::views::NameStyle },
+    /// Puts the contact `key` in the group `group` (the group's key), or takes it out, in all its addresses.
+    SetGroup { key: String, group: String, member: bool },
+    /// The form of the group `group`, or of a new group in `account`.
+    GroupForm { group: Option<String>, account: Option<String> },
+    /// Makes the group `group` is none of in `account`, or renames and recolours `group`.
+    SaveGroup { group: Option<String>, account: Option<String>, name: String, color: String },
+    /// Deletes the group `group`, after asking where `asked` is not set; its contacts stay.
+    DeleteGroup { group: String, asked: bool },
+    /// Takes back the last change, asking first where another device changed what it set unless `anyway`.
+    Undo { anyway: bool },
+}
+
+/// The core's answer to a [`ContactsRequest`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "kebab-case")]
+pub enum ContactsAnswer {
+    /// A contact's form to fill: where it saves (`account`, and `id` for a contact that is edited), what to call the
+    /// sheet, the form as it is, the accounts a new contact may go in (the first is chosen) and, in the core's words, a
+    /// line to show above it.
+    Form { account: String, id: Option<u64>, title: String, form: crate::views::ContactForm, accounts: Vec<ContactsAccount>, note: Option<String> },
+    /// A group's form: its name and colour, and the colours a group may have.
+    GroupForm { account: String, title: String, name: String, color: String, colours: Vec<GroupColour> },
+    /// Done: what the window says of it (a toast), `key` the contact it made or changed, and whether Undo has something
+    /// to take back now.
+    Done { said: String, key: Option<String>, undo: bool },
+    /// Nothing to save: the form was left as it was.
+    Unchanged,
+    /// Asks first; asking again with `asked` (or `anyway`) does it.
+    Ask { question: Question },
+    /// Not done, in the core's words; `retry` where asking again as it was may help.
+    Refused { words: String, retry: bool },
+}
+
+/// An account a new contact may be made in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactsAccount {
+    pub user_id: String,
+    pub label: String,
+}
+
+/// A colour a contact group may have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupColour {
+    pub words: String,
+    pub hex: String,
 }

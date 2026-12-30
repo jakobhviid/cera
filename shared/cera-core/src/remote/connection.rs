@@ -150,6 +150,11 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::Drawn { ask, drawn } => {
                 inner.looks.answered(connection, ask, super::looks::Looked::Drawn(drawn, std::mem::take(&mut frame.tail)));
             }
+            ToCore::Contacts { ask, request } => {
+                // The request's kind alone: what it changes is the person's.
+                tracing::debug!("an app's change of contacts");
+                tokio::spawn(contacts_run(Arc::clone(&inner), ask, request, out.clone()));
+            }
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
             }
@@ -207,6 +212,14 @@ async fn command_run(inner: Arc<Inner>, ask: u64, command: cera_wire::messages::
                 let _ = out.send(frame).await;
             }
         }
+    }
+}
+
+/// A change of contacts, in a task of its own as a command is: done once, its answer going nowhere where the app went.
+async fn contacts_run(inner: Arc<Inner>, ask: u64, request: cera_wire::messages::ContactsRequest, out: mpsc::Sender<Frame>) {
+    let answer = super::contacts_write::run(&inner, request).await;
+    if let Ok(frame) = Frame::of(&FromCore::Contacts { ask, answer }) {
+        let _ = out.send(frame).await;
     }
 }
 
