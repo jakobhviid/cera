@@ -524,6 +524,7 @@ fn new_item(user_id: &str, calendar: &CalendarInfo, fields: &EventFields, people
             link: None,
             conference: false,
             waiting: false,
+            sending: false,
             created: 0,
             refused: None,
             booked: None,

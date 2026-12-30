@@ -5,6 +5,7 @@ mod common;
 
 mod account_picture;
 mod accounts;
+mod at_once;
 mod attachments;
 mod avatars;
 mod actions;

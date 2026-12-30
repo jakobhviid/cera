@@ -277,6 +277,9 @@ pub struct EventOccurrence {
     pub conference: bool,
     /// A change to it made offline waits to go to Proton.
     pub waiting: bool,
+    /// A change to it is on its way to Proton: shown at once, as Proton will keep it, and marked until Proton answers
+    /// (taken back, with the toast saying why, should Proton refuse it). DESIGN.md, "Changes show at once".
+    pub sending: bool,
     /// When Proton put the event in this calendar (its `CreateTime`, seconds since the Unix epoch): for an
     /// invitation, about when it came (`cera_core::notify`).
     pub created: i64,
@@ -740,6 +743,7 @@ impl OpenAccount {
         let zone = from.time_zone().clone();
         let waiting = self.waiting_events(calendar_id).await?;
         let refused = self.refused_events(calendar_id).await?;
+        let sending = self.sending_events(calendar_id).await?;
 
         // Each event decrypted once: read again unchanged, it is taken from memory (`Unlocked`).
         let kept = self.calendar_unlocked();
@@ -808,6 +812,7 @@ impl OpenAccount {
             let (organizer, attendees, invited) = edit::people(&vevent, raw, email);
             let id = event.id.to_string();
             let is_waiting = waiting.contains(&id);
+            let is_sending = sending.contains(&id);
             let created = raw["CreateTime"].as_i64().unwrap_or_default();
             let refusal = refused.get(&id).cloned();
             let booked = crate::booking::booked_uid(&texts);
@@ -828,6 +833,7 @@ impl OpenAccount {
                     link: link.clone(),
                     conference: has_conference,
                     waiting: is_waiting,
+                    sending: is_sending,
                     created,
                     refused: refusal.clone(),
                     booked: booked.clone(),

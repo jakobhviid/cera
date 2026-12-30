@@ -18,6 +18,15 @@ pub(crate) const EVENTS: &str = "cera_calendar_events";
 /// The table of events marked with a refused change, which the watch follows too.
 pub(crate) const REFUSED: &str = "cera_calendar_refused";
 
+/// The table of events with a change on its way to Proton (shown ahead of Proton's answer), which the watch follows
+/// too, so a window draws the mark as it comes and goes.
+pub(crate) const SENDING: &str = "cera_calendar_sending";
+
+/// This run of Cera, which a change on its way is marked by: a mark left by a run that ended before Proton answered
+/// (a crash, a quit) is not this run's, so it is never shown and goes with the next mark.
+static RUN: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| hex::encode(mail_crypto_inbox::proton_crypto::generate_secure_random_bytes::<8>()));
+
 /// The table of the calendars' list as last fetched, which the system's calendar follows for names and colours.
 pub(crate) const LIST: &str = "cera_calendar_list";
 
@@ -94,6 +103,13 @@ pub(crate) async fn tables(tether: &mut Tether) -> Result<(), MailError> {
             tx.execute(
                 "CREATE TABLE IF NOT EXISTS cera_calendar_refused (calendar_id TEXT NOT NULL, event_id TEXT NOT NULL, \
                  why TEXT NOT NULL, PRIMARY KEY (calendar_id, event_id))",
+                vec![],
+            )
+            .await?;
+            // The events with a change on its way to Proton, each counted by the changes on their way, by this run.
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS cera_calendar_sending (calendar_id TEXT NOT NULL, event_id TEXT NOT NULL, \
+                 run TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (calendar_id, event_id))",
                 vec![],
             )
             .await?;
@@ -806,6 +822,65 @@ pub(crate) async fn forget_pending(tether: &mut Tether, calendar_id: &str, event
         })
         .await
         .map_err(sdk)
+}
+
+/// Marks `event_ids` of `calendar_id` as having a change on its way to Proton, one more each; marks of an earlier
+/// run go.
+pub(crate) async fn mark_sending(tether: &mut Tether, calendar_id: &str, event_ids: &[String]) -> Result<(), MailError> {
+    if event_ids.is_empty() {
+        return Ok(());
+    }
+    tables(tether).await?;
+    let (calendar_id, ids, run) = (calendar_id.to_owned(), event_ids.to_vec(), RUN.clone());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            tx.execute("DELETE FROM cera_calendar_sending WHERE run != ?", params(vec![Box::new(run.clone())])).await?;
+            for id in ids {
+                tx.execute(
+                    "INSERT INTO cera_calendar_sending (calendar_id, event_id, run, count) VALUES (?, ?, ?, 1) \
+                     ON CONFLICT (calendar_id, event_id) DO UPDATE SET count = count + 1",
+                    params(vec![Box::new(calendar_id.clone()), Box::new(id), Box::new(run.clone())]),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// One change to each of `event_ids` of `calendar_id` is no longer on its way: Proton answered, or it was taken
+/// back, or it waits offline. The mark goes with the last.
+pub(crate) async fn unmark_sending(tether: &mut Tether, calendar_id: &str, event_ids: &[String]) -> Result<(), MailError> {
+    if event_ids.is_empty() {
+        return Ok(());
+    }
+    tables(tether).await?;
+    let (calendar_id, ids) = (calendar_id.to_owned(), event_ids.to_vec());
+    tether
+        .write_tx(async |tx| -> Result<(), StashError> {
+            for id in ids {
+                let key = || params(vec![Box::new(calendar_id.clone()), Box::new(id.clone())]);
+                tx.execute("UPDATE cera_calendar_sending SET count = count - 1 WHERE calendar_id = ? AND event_id = ?", key()).await?;
+                tx.execute("DELETE FROM cera_calendar_sending WHERE calendar_id = ? AND event_id = ? AND count <= 0", key()).await?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(sdk)
+}
+
+/// The events of `calendar_id` with a change of this run on its way to Proton.
+pub(crate) async fn sending_marks(tether: &mut Tether, calendar_id: &str) -> Result<std::collections::HashSet<String>, MailError> {
+    tables(tether).await?;
+    let rows = tether
+        .query_values::<_, String>(
+            "SELECT event_id AS value FROM cera_calendar_sending WHERE calendar_id = ? AND run = ?",
+            params(vec![Box::new(calendar_id.to_owned()), Box::new(RUN.clone())]),
+        )
+        .await
+        .map_err(sdk)?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Keeps a change made offline that Proton refused, for a window to tell the person.

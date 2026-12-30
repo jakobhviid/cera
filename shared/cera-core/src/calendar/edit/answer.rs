@@ -68,24 +68,48 @@ impl OpenAccount {
             if self.context().network_monitor_service().is_os_offline() {
                 return Err(MailError::Proton(Problem::Offline));
             }
-            let mut event = self.rsvp_event(calendar, &bootstrap, &pgp, &vevent).await?;
-            if !event.can_be_answered() {
-                return Err(MailError::Invitation(match event.progress {
-                    cal::RsvpProgress::Cancelled => "The organiser cancelled this event",
-                    _ => "Proton cannot answer this invitation now",
-                }));
+            // The answer shown at once, marked as on its way, while Proton is asked; put back if it is not taken.
+            let ahead = answered_ahead(&raw, &vevent, &calendar.email, answer);
+            let mut tether = self.context().user_stash().connection();
+            let ids = [event_id.clone()];
+            if let Some(shown) = &ahead {
+                let lock = self.range_locks().of(calendar_id);
+                let _keeping = lock.lock().await;
+                store::keep_event(&mut tether, calendar_id, shown).await?;
             }
-            let context = self.context();
-            let rsvp_keys = AddressKeys(self);
-            let cache = Bootstraps(calendar_id, bootstrap.clone());
-            let mail = AnswerMail { account: self, bootstrap: &bootstrap, event: &vevent };
-            let now = Zoned::now();
-            event.answer(context.session(), &pgp, &rsvp_keys, &cache, mail, &now, answer.into()).await.map_err(|error| match error {
-                RsvpAnswerError::Keys(error) => sdk(error),
-                RsvpAnswerError::Mail(error) => error,
-                RsvpAnswerError::Rsvp(error) => sdk(error),
-            })?;
-            self.read_again(calendar_id, event_id).await?;
+            store::mark_sending(&mut tether, calendar_id, &ids).await?;
+            let sent = async {
+                let mut event = self.rsvp_event(calendar, &bootstrap, &pgp, &vevent).await?;
+                if !event.can_be_answered() {
+                    return Err(MailError::Invitation(match event.progress {
+                        cal::RsvpProgress::Cancelled => "The organiser cancelled this event",
+                        _ => "Proton cannot answer this invitation now",
+                    }));
+                }
+                let context = self.context();
+                let rsvp_keys = AddressKeys(self);
+                let cache = Bootstraps(calendar_id, bootstrap.clone());
+                let mail = AnswerMail { account: self, bootstrap: &bootstrap, event: &vevent };
+                let now = Zoned::now();
+                event.answer(context.session(), &pgp, &rsvp_keys, &cache, mail, &now, answer.into()).await.map_err(|error| match error {
+                    RsvpAnswerError::Keys(error) => sdk(error),
+                    RsvpAnswerError::Mail(error) => error,
+                    RsvpAnswerError::Rsvp(error) => sdk(error),
+                })
+            }
+            .await;
+            if let Err(error) = sent {
+                if ahead.is_some() {
+                    let lock = self.range_locks().of(calendar_id);
+                    let _keeping = lock.lock().await;
+                    store::keep_event(&mut tether, calendar_id, &raw).await?;
+                }
+                store::unmark_sending(&mut tether, calendar_id, &ids).await?;
+                return Err(error);
+            }
+            let read = self.read_again(calendar_id, event_id).await;
+            store::unmark_sending(&mut tether, calendar_id, &ids).await?;
+            read?;
             Ok(Answered::Sent)
         })
         .await
@@ -138,6 +162,19 @@ impl OpenAccount {
         }
         Ok(())
     }
+}
+
+/// The stored event `raw` (which says `vevent`) with the person's answer as `answer`, as Proton will keep it once it
+/// takes it, to show at once: their attendee, found by the calendar's address `email`, given the answer by their
+/// token. None where the event holds no answer of theirs to change.
+fn answered_ahead(raw: &serde_json::Value, vevent: &ical::VEvent, email: &str, answer: Answer) -> Option<serde_json::Value> {
+    let mine = vevent.attendees.iter().find(|attendee| super::invite::email_of(&attendee.address).is_some_and(|address| super::same_address(&address, email)))?;
+    let token = mine.x_pm_token.as_ref()?.as_str().to_owned();
+    let mut shown = raw.clone();
+    let attendees = shown.get_mut("Attendees")?.as_array_mut()?;
+    let kept = attendees.iter_mut().find(|attendee| attendee["Token"].as_str() == Some(token.as_str()))?;
+    kept["Status"] = serde_json::json!(super::invite::status_of(answer));
+    Some(shown)
 }
 
 /// The calendar's bootstrap as Cera keeps it, for the SDK's answering: asked of Proton only for another calendar.

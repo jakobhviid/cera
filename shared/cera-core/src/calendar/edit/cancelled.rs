@@ -48,18 +48,35 @@ impl OpenAccount {
                     message: "You organise this event: delete it in the Calendar window, which tells its attendees".to_owned(),
                 }));
             }
-            if declining {
-                self.decline_before_removal(&bootstrap, raw.clone()).await?;
+            // Gone from the grid at once, while the organiser is told; back as it was if that fails.
+            let first = vec![delete_item(event_id)];
+            let waiting = self.known_offline() || self.send_waiting(calendar_id).await?;
+            let mut ahead = self.put_ahead(calendar_id, &bootstrap, &first).await?;
+            let told = async {
+                if declining {
+                    self.decline_before_removal(&bootstrap, raw.clone()).await?;
+                }
+                let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !is_pending(event_id))
+                    .then(|| raw["UID"].as_str().map(str::to_owned))
+                    .flatten();
+                match series_uid {
+                    Some(uid) => Ok::<_, MailError>(self.chain(calendar_id, &uid).await?.into_iter().filter(|linked| linked.id != *event_id).map(|linked| delete_item(&linked.id)).collect()),
+                    None => Ok(Vec::new()),
+                }
+            };
+            let rest: Vec<Value> = match told.await {
+                Ok(rest) => rest,
+                Err(error) => {
+                    self.take_ahead_back(calendar_id, &first, &ahead).await?;
+                    return Err(error);
+                }
+            };
+            if !rest.is_empty() {
+                ahead.join(self.put_ahead(calendar_id, &bootstrap, &rest).await?);
             }
-            let mut items = vec![delete_item(event_id)];
-            let series_uid = (raw["RRule"].is_string() && raw["RecurrenceID"].is_null() && !is_pending(event_id))
-                .then(|| raw["UID"].as_str().map(str::to_owned))
-                .flatten();
-            if let Some(uid) = series_uid {
-                let chain = self.chain(calendar_id, &uid).await?;
-                items.extend(chain.iter().filter(|linked| linked.id != *event_id).map(|linked| delete_item(&linked.id)));
-            }
-            self.sync(calendar_id, &bootstrap, items, Offline::Wait).await?;
+            let mut items = first;
+            items.extend(rest);
+            self.send_ahead(calendar_id, &bootstrap, items, ahead, Offline::Wait, waiting).await?;
             Ok(())
         })
         .await

@@ -172,7 +172,7 @@ struct EventsTable {
 
 impl TableObserver for EventsTable {
     fn tables(&self) -> Vec<String> {
-        vec![store::EVENTS.to_owned(), store::REFUSED.to_owned()]
+        vec![store::EVENTS.to_owned(), store::REFUSED.to_owned(), store::SENDING.to_owned()]
     }
 
     fn on_tables_changed(&self, _: &BTreeSet<String>) {

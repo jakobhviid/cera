@@ -30,6 +30,7 @@ use mail_muon::http::HttpReqExt as _;
 use serde_json::{Value, json};
 use sha1::{Digest as _, Sha1};
 
+use super::ahead::Offline;
 use super::{
     EventFields, Invitee, Keys, Opened, When, create_item, folded, made, now_stamp, prodid, reminders_json, uid_text,
     update_item, versioned, when, written,
@@ -60,6 +61,15 @@ fn answer_of(status: u64) -> Option<Answer> {
         2 => Some(Answer::No),
         3 => Some(Answer::Yes),
         _ => None,
+    }
+}
+
+/// Proton's `ATTENDEE_STATUS_API` for `answer`.
+pub(super) fn status_of(answer: Answer) -> u64 {
+    match answer {
+        Answer::Maybe => 1,
+        Answer::No => 2,
+        Answer::Yes => 3,
     }
 }
 
@@ -186,30 +196,35 @@ impl OpenAccount {
         self.with_meet_title(bootstrap, &mut item, fields, None).await?;
         let answers = self.sync_all(calendar_id, bootstrap, vec![item]).await?;
         let id = made(&answers)?;
-        let raw = match answers.iter().rev().find_map(|answer| answer.event.clone()) {
-            Some(raw) if raw.get("SharedKeyPacket").is_some() => raw,
-            _ => self.stored_event(calendar_id, &id).await?,
+        // Shown since the first request, the event stays marked as on its way until its attendees are with Proton.
+        let inviting = async {
+            let raw = match answers.iter().rev().find_map(|answer| answer.event.clone()) {
+                Some(raw) if raw.get("SharedKeyPacket").is_some() => raw,
+                _ => self.stored_event(calendar_id, &id).await?,
+            };
+            let mut opened = self.open_event(pgp, keys, bootstrap, raw, "inviting to an event").await?;
+            opened.conference.clone_from(&fields.conference);
+
+            let emails: Vec<String> = fields.attendees.iter().map(|invitee| invitee.email.clone()).collect();
+            let canonical = self.canonical_emails(&emails).await?;
+            let uid = uid_text(&event);
+            event.attendees =
+                fields.attendees.iter().map(|invitee| attendee(invitee, token(&uid, &canonical.of(&invitee.email)))).collect();
+
+            let preferences = mail_common::ics_send_preferences(self.context(), pgp, &emails).await.map_err(sdk)?;
+            let added = proton_attendees(pgp, &opened.session_key, &preferences)?;
+            let shared_id = opened.raw["SharedEventID"].as_str().unwrap_or_default().to_owned();
+            let ics = self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key, opened.conference.as_ref())).await?;
+            self.send_mail(pgp, bootstrap, preferences, Kind::Invitation, &event, None, &ics).await?;
+
+            let statuses = HashMap::new();
+            let mut item = update_item(pgp, keys, opened, &event, notifications)?;
+            item["Event"]["Attendees"] = attendee_statuses(&event, &statuses);
+            item["Event"]["AddedProtonAttendees"] = json!(added);
+            self.sync_all(calendar_id, bootstrap, vec![item]).await?;
+            Ok::<_, MailError>(())
         };
-        let mut opened = self.open_event(pgp, keys, bootstrap, raw, "inviting to an event").await?;
-        opened.conference.clone_from(&fields.conference);
-
-        let emails: Vec<String> = fields.attendees.iter().map(|invitee| invitee.email.clone()).collect();
-        let canonical = self.canonical_emails(&emails).await?;
-        let uid = uid_text(&event);
-        event.attendees =
-            fields.attendees.iter().map(|invitee| attendee(invitee, token(&uid, &canonical.of(&invitee.email)))).collect();
-
-        let preferences = mail_common::ics_send_preferences(self.context(), pgp, &emails).await.map_err(sdk)?;
-        let added = proton_attendees(pgp, &opened.session_key, &preferences)?;
-        let shared_id = opened.raw["SharedEventID"].as_str().unwrap_or_default().to_owned();
-        let ics = self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key, opened.conference.as_ref())).await?;
-        self.send_mail(pgp, bootstrap, preferences, Kind::Invitation, &event, None, &ics).await?;
-
-        let statuses = HashMap::new();
-        let mut item = update_item(pgp, keys, opened, &event, notifications)?;
-        item["Event"]["Attendees"] = attendee_statuses(&event, &statuses);
-        item["Event"]["AddedProtonAttendees"] = json!(added);
-        self.sync_all(calendar_id, bootstrap, vec![item]).await?;
+        self.while_sending(calendar_id, std::slice::from_ref(&id), inviting).await??;
         Ok(id)
     }
 
@@ -283,41 +298,66 @@ impl OpenAccount {
         let changed = says_otherwise(&previous, &event) || conference_changed;
         let shared_id = opened.raw["SharedEventID"].as_str().unwrap_or_default().to_owned();
 
-        // The mails first, as the web calendar sends them: if one fails, the event stays as it was.
-        if !removed.is_empty() {
-            let preferences = mail_common::ics_send_preferences(self.context(), pgp, &removed).await.map_err(sdk)?;
-            let ics = self.invite_ics(&previous, ical::Method::Cancel, vec![shared_line(&shared_id)]).await?;
-            self.send_mail(pgp, bootstrap, preferences, Kind::Cancellation, &previous, None, &ics).await?;
-        }
-        let request = if kept.is_empty() && added.is_empty() || !changed && added.is_empty() {
-            None
-        } else {
-            Some(self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &opened.session_key, opened.conference.as_ref())).await?)
-        };
-        if let (Some(ics), true, false) = (&request, changed, kept.is_empty()) {
-            let preferences = mail_common::ics_send_preferences(self.context(), pgp, &kept).await.map_err(sdk)?;
-            self.send_mail(pgp, bootstrap, preferences, Kind::Update, &event, Some(&previous), ics).await?;
-        }
-        let mut proton_added = Vec::new();
-        if let (Some(ics), false) = (&request, added.is_empty()) {
-            let preferences = mail_common::ics_send_preferences(self.context(), pgp, &added).await.map_err(sdk)?;
-            proton_added = proton_attendees(pgp, &opened.session_key, &preferences)?;
-            self.send_mail(pgp, bootstrap, preferences, Kind::Invitation, &event, None, ics).await?;
-        }
-
-        let mut items = if moved { self.lost_edits(calendar_id, &previous, &opened.raw, None).await? } else { Vec::new() };
+        // The change shown at once (`ahead`), before any mail goes: the event as Proton will keep it, marked as on its
+        // way, while the mails and the change go.
+        let (raw, session_key, conference) = (opened.raw.clone(), opened.session_key.clone(), opened.conference.clone());
         let previous_title = previous.summary.as_ref().map(|summary| summary.value.as_str().to_owned()).unwrap_or_default();
         let mut item = update_item(pgp, keys, opened, &event, reminders_json(fields.reminders.as_ref()))?;
-        self.with_meet_title(bootstrap, &mut item, fields, Some(&previous_title)).await?;
         item["Event"]["Attendees"] = attendee_statuses(&event, &statuses);
-        if !proton_added.is_empty() {
-            item["Event"]["AddedProtonAttendees"] = json!(proton_added);
-        }
         if !removed.is_empty() {
             item["Event"]["RemovedAttendeeAddresses"] = json!(removed);
         }
+        // Changes waiting in the outbox go first, as with any change.
+        let waiting = self.send_waiting(calendar_id).await?;
+        let mut ahead = self.put_ahead(calendar_id, bootstrap, std::slice::from_ref(&item)).await?;
+        let shown = std::slice::from_ref(&item).to_vec();
+
+        // The mails first, as the web calendar sends them: if one fails, the event is put back as it was.
+        let mailed = async {
+            if !removed.is_empty() {
+                let preferences = mail_common::ics_send_preferences(self.context(), pgp, &removed).await.map_err(sdk)?;
+                let ics = self.invite_ics(&previous, ical::Method::Cancel, vec![shared_line(&shared_id)]).await?;
+                self.send_mail(pgp, bootstrap, preferences, Kind::Cancellation, &previous, None, &ics).await?;
+            }
+            let request = if kept.is_empty() && added.is_empty() || !changed && added.is_empty() {
+                None
+            } else {
+                Some(self.invite_ics(&event, ical::Method::Request, request_lines(&shared_id, &session_key, conference.as_ref())).await?)
+            };
+            if let (Some(ics), true, false) = (&request, changed, kept.is_empty()) {
+                let preferences = mail_common::ics_send_preferences(self.context(), pgp, &kept).await.map_err(sdk)?;
+                self.send_mail(pgp, bootstrap, preferences, Kind::Update, &event, Some(&previous), ics).await?;
+            }
+            let mut proton_added = Vec::new();
+            if let (Some(ics), false) = (&request, added.is_empty()) {
+                let preferences = mail_common::ics_send_preferences(self.context(), pgp, &added).await.map_err(sdk)?;
+                proton_added = proton_attendees(pgp, &session_key, &preferences)?;
+                self.send_mail(pgp, bootstrap, preferences, Kind::Invitation, &event, None, ics).await?;
+            }
+            let lost = if moved { self.lost_edits(calendar_id, &previous, &raw, None).await? } else { Vec::new() };
+            Ok::<_, MailError>((proton_added, lost))
+        };
+        let (proton_added, lost) = match mailed.await {
+            Ok(done) => done,
+            Err(error) => {
+                self.take_ahead_back(calendar_id, &shown, &ahead).await?;
+                return Err(error);
+            }
+        };
+        if !proton_added.is_empty() {
+            item["Event"]["AddedProtonAttendees"] = json!(proton_added);
+        }
+        if let Err(error) = self.with_meet_title(bootstrap, &mut item, fields, Some(&previous_title)).await {
+            self.take_ahead_back(calendar_id, &shown, &ahead).await?;
+            return Err(error);
+        }
+        // A series' single edits a new time leaves behind go with it, shown gone at once too.
+        if !lost.is_empty() {
+            ahead.join(self.put_ahead(calendar_id, bootstrap, &lost).await?);
+        }
+        let mut items = lost;
         items.push(item);
-        self.sync_all(calendar_id, bootstrap, items).await?;
+        self.send_ahead(calendar_id, bootstrap, items, ahead, Offline::Fail, waiting).await?;
         Ok(())
     }
 
@@ -722,6 +762,14 @@ fn moment(zoned: &Zoned) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_written_as_proton_reads_it() {
+        for answer in [Answer::Yes, Answer::Maybe, Answer::No] {
+            assert_eq!(answer_of(status_of(answer)), Some(answer));
+        }
+        assert_eq!(answer_of(0), None, "not answered");
+    }
 
     #[test]
     fn a_token_is_the_web_calendars() {

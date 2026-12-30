@@ -515,7 +515,16 @@ impl OpenAccount {
                 .then(|| raw["UID"].as_str().map(str::to_owned))
                 .flatten();
             if invite::has_attendees(&raw) {
-                self.before_delete(&bootstrap, raw).await?;
+                // Gone from the grid at once, while those invited are told; back as it was if the mail fails.
+                let items = vec![delete_item(event_id)];
+                let waiting = self.known_offline() || self.send_waiting(calendar_id).await?;
+                let ahead = self.put_ahead(calendar_id, &bootstrap, &items).await?;
+                if let Err(error) = self.before_delete(&bootstrap, raw).await {
+                    self.take_ahead_back(calendar_id, &items, &ahead).await?;
+                    return Err(error);
+                }
+                self.send_ahead(calendar_id, &bootstrap, items, ahead, Offline::Wait, waiting).await?;
+                return Ok(());
             }
             let mut items = vec![delete_item(event_id)];
             if let Some(uid) = series_uid {

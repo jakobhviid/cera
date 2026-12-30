@@ -1409,6 +1409,7 @@ mod tests {
                 link: None,
                 conference: false,
                 waiting: false,
+                sending: false,
                 created: 0,
                 refused: None,
                 booked: None,

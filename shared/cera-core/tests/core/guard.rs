@@ -8401,6 +8401,91 @@ async fn the_contacts_apps_changes_ask_proton_what_the_changes_need() {
     within("a contact made over the wire", &CONTACT_MADE, made - before, 0);
     within("a contact changed over the wire", &CONTACT_CHANGED, changed - made, undone - changed);
     process.quit();
+
+/// Changes shown at once cost what they cost before they were (DESIGN.md, "Changes show at once"), measured the same
+/// on the code before (2026-12-30): the same requests, the change in the store before them. An event with no one
+/// invited moved, and one of its words changed: its one write each. A meeting moved: the addresses' canonical forms,
+/// the zones, the attendee's keys, the update mailed and the write. An answer: the invitation as Proton keeps it, the
+/// organiser's keys, the answer and the event's own reminders at Proton, the reply mailed, and the event read again.
+/// One Proton refuses: its one write, nothing read to put it back; the next change fetches the calendar's keys again,
+/// as after any refusal (they may have changed).
+const MOVED_AT_ONCE: Budget = Budget { first: 1, again: 1 };
+const EDITED_AT_ONCE: Budget = Budget { first: 1, again: 1 };
+const MEETING_MOVED_AT_ONCE: Budget = Budget { first: 5, again: 5 };
+const ANSWERED_AT_ONCE: Budget = Budget { first: 6, again: 6 };
+const REFUSED_AT_ONCE: Budget = Budget { first: 1, again: 2 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_shown_at_once_costs_what_it_did() {
+    use crate::at_once::{Switches, taking, week};
+    use std::sync::atomic::Ordering;
+    let (from, to) = week();
+
+    let fake = calendar().await;
+    let switches = Switches::default();
+    taking(&fake, &switches).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    account.occurrences(CALENDAR, &from, &to).await.expect("read");
+    account.create_event(CALENDAR, &fields("Cera test: lunch", 10, 11)).await.expect("made");
+    let mut asked = Vec::new();
+    for (start, title) in [(12, "Cera test: lunch"), (14, "Cera test: lunch"), (14, "Cera test: lunch at noon"), (14, "Cera test: lunch, later")] {
+        let before = settled_count(&fake).await;
+        account.update_event(CALENDAR, "ev1", &fields(title, start, start + 1)).await.expect("changed");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an event moved at once", &MOVED_AT_ONCE, asked[0], asked[1]);
+    within("an event's words changed at once", &EDITED_AT_ONCE, asked[2], asked[3]);
+    let mut refused = Vec::new();
+    for start in [16, 18] {
+        switches.refuse.store(true, Ordering::SeqCst);
+        let before = settled_count(&fake).await;
+        account.update_event(CALENDAR, "ev1", &fields("Cera test: lunch, later", start, start + 1)).await.expect_err("refused");
+        refused.push(settled_count(&fake).await - before);
+    }
+    within("a change Proton refuses, put back", &REFUSED_AT_ONCE, refused[0], refused[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_meeting_changed_at_once_costs_what_it_did() {
+    use crate::at_once::{Switches, a_meeting_shown, taking};
+    use cera_core::calendar::EventFields;
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let meeting = a_meeting_shown(&fake, &account).await;
+    let mut asked = Vec::new();
+    for start in [12, 14] {
+        let now = account.event(CALENDAR, "ev1").await.expect("read");
+        let before = settled_count(&fake).await;
+        account.update_event(CALENDAR, "ev1", &EventFields { when: fields("", start, start + 1).when, ..now }).await.expect("moved");
+        asked.push(settled_count(&fake).await - before);
+    }
+    assert_eq!(meeting.attendees.len(), 1);
+    within("a meeting moved at once", &MEETING_MOVED_AT_ONCE, asked[0], asked[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_shown_at_once_costs_what_it_did() {
+    use crate::at_once::{Switches, an_invitation_shown, taking};
+    use cera_core::invitations::Answer;
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    let (_core, account) = fake.sign_in().await;
+    let (info, _) = an_invitation_shown(&fake, &account).await;
+    let mut asked = Vec::new();
+    for answer in [Answer::Maybe, Answer::Yes] {
+        let before = settled_count(&fake).await;
+        account.answer_event(&info, "ev1", answer).await.expect("answered");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("an answer shown at once", &ANSWERED_AT_ONCE, asked[0], asked[1]);
 }
 
 /// A hundred and twenty messages kept in the inbox, an app's slice open in a core process.

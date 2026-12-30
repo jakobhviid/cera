@@ -30,11 +30,26 @@ pub(super) fn is_pending(id: &str) -> bool {
 
 /// What a change put into the store ahead of Proton's answer, to take back if Proton refuses it.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub(super) struct Ahead {
+pub(in crate::calendar) struct Ahead {
     /// The events it changed or deleted, as the store kept them before (none for one it did not keep).
     before: Vec<(String, Option<Value>)>,
     /// The events it made: the change's place in the request, and the ID Cera gave it.
     made: Vec<(usize, String)>,
+}
+
+impl Ahead {
+    /// Joins `more`, put ahead after this one for changes sent with it, so one taking back takes back both.
+    pub(super) fn join(&mut self, more: Ahead) {
+        self.before.extend(more.before);
+        self.made.extend(more.made);
+    }
+}
+
+/// The events a change put ahead touches: those it changes or deletes, and those it makes under Cera's own IDs.
+fn touched(items: &[Value], ahead: &Ahead) -> Vec<String> {
+    let mut ids: Vec<String> = items.iter().filter_map(|item| item["ID"].as_str().map(str::to_owned)).collect();
+    ids.extend(ahead.made.iter().map(|(_, id)| id.clone()));
+    ids
 }
 
 /// A change made offline that Proton refused once the connection was back, and which Cera undid, for a window to
@@ -83,15 +98,48 @@ impl OpenAccount {
         // Known to be offline (the SDK's network monitor), a change that may wait does not try Proton first, which
         // would wait out the connection's retries.
         let waiting = (offline == Offline::Wait && self.known_offline()) || self.send_waiting(calendar_id).await?;
+        let ahead = self.put_ahead(calendar_id, bootstrap, &items).await?;
+        self.send_ahead(calendar_id, bootstrap, items, ahead, offline, waiting).await
+    }
+
+    /// Puts changes into the store as Proton will keep them, before anything is asked of Proton, each event marked as
+    /// having a change on its way ([`super::super::EventOccurrence::sending`]), and gives what takes them back: a
+    /// change whose mails go first (`invite`) shows at once, not after them.
+    pub(super) async fn put_ahead(&self, calendar_id: &str, bootstrap: &CalendarBootstrap, items: &[Value]) -> Result<Ahead, MailError> {
         // The store is written under the calendar's lock, as a fetch keeps what it fetched under it from before its
         // request: a range asked for before this change and kept after it would put the event back as it was.
         let lock = self.range_locks().of(calendar_id);
-        let ahead = {
-            let _keeping = lock.lock().await;
-            self.apply_ahead(calendar_id, bootstrap, &items).await?
-        };
+        let _keeping = lock.lock().await;
+        let ahead = self.apply_ahead(calendar_id, bootstrap, items).await?;
+        store::mark_sending(&mut self.context().user_stash().connection(), calendar_id, &touched(items, &ahead)).await?;
+        Ok(ahead)
+    }
+
+    /// Takes back changes put ahead (`put_ahead`) that will not go: what was sent first (the mails) failed.
+    pub(super) async fn take_ahead_back(&self, calendar_id: &str, items: &[Value], ahead: &Ahead) -> Result<(), MailError> {
+        let lock = self.range_locks().of(calendar_id);
+        let _keeping = lock.lock().await;
+        self.undo_ahead(calendar_id, ahead).await?;
+        store::unmark_sending(&mut self.context().user_stash().connection(), calendar_id, &touched(items, ahead)).await
+    }
+
+    /// Sends `items`, put ahead as `ahead` (the outbox sent first unless `waiting`, Proton known out of reach), and
+    /// takes Proton's answers: the events as Proton keeps them, or the store as it was if Proton refuses; with
+    /// [`Offline::Wait`] they wait in the outbox when Proton cannot be reached. The marks of their changes on the way
+    /// go either way.
+    pub(super) async fn send_ahead(
+        &self,
+        calendar_id: &str,
+        bootstrap: &CalendarBootstrap,
+        items: Vec<Value>,
+        ahead: Ahead,
+        offline: Offline,
+        waiting: bool,
+    ) -> Result<Vec<Answer>, MailError> {
+        let lock = self.range_locks().of(calendar_id);
         let sent = if waiting { Err(MailError::Proton(Problem::Offline)) } else { self.sync_answer(calendar_id, bootstrap, items.clone()).await };
-        match sent {
+        let marked = touched(&items, &ahead);
+        let answers = match sent {
             Ok(answer) => self.answered(calendar_id, &items, &ahead, answer).await,
             Err(MailError::Proton(Problem::Offline)) if offline == Offline::Wait => {
                 let mut tether = self.context().user_stash().connection();
@@ -103,7 +151,24 @@ impl OpenAccount {
                 self.undo_ahead(calendar_id, &ahead).await?;
                 Err(error)
             }
-        }
+        };
+        store::unmark_sending(&mut self.context().user_stash().connection(), calendar_id, &marked).await?;
+        answers
+    }
+
+    /// The events of `calendar_id` with a change on its way to Proton, by ID, for the windows to mark them.
+    pub(crate) async fn sending_events(&self, calendar_id: &str) -> Result<std::collections::HashSet<String>, MailError> {
+        store::sending_marks(&mut self.context().user_stash().connection(), calendar_id).await
+    }
+
+    /// Marks the events `event_ids` of `calendar_id` as having a change on its way while `work` runs, over all the
+    /// requests a change makes (an invitation's event made, its mails, its attendees added), so the mark stays from
+    /// the first to the last.
+    pub(super) async fn while_sending<T>(&self, calendar_id: &str, event_ids: &[String], work: impl Future<Output = T>) -> Result<T, MailError> {
+        store::mark_sending(&mut self.context().user_stash().connection(), calendar_id, event_ids).await?;
+        let done = work.await;
+        store::unmark_sending(&mut self.context().user_stash().connection(), calendar_id, event_ids).await?;
+        Ok(done)
     }
 
     /// Takes Proton's answer to `items`: each made event under the ID Proton gave it, or, refused, the store as it
@@ -403,6 +468,18 @@ fn provisional(item: &Value, previous: Option<&Value>, id: &str, calendar_id: &s
     }
     if let Some(attendees) = event.get("AttendeesEventContent") {
         raw["AttendeesEvents"] = authored(attendees);
+    }
+    // The answers as the change writes them (a new time asks everyone again), each attendee keeping Proton's ID for
+    // them by their token.
+    if let Some(answers) = event.get("Attendees").and_then(Value::as_array).filter(|answers| !answers.is_empty()) {
+        let kept = raw["Attendees"].as_array().cloned().unwrap_or_default();
+        raw["Attendees"] = answers
+            .iter()
+            .map(|answer| {
+                let id = kept.iter().find(|attendee| attendee["Token"] == answer["Token"]).map_or(Value::Null, |attendee| attendee["ID"].clone());
+                json!({ "ID": id, "Token": answer["Token"], "Status": answer["Status"] })
+            })
+            .collect();
     }
     Some(raw)
 }

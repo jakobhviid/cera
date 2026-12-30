@@ -962,6 +962,7 @@ mod tests {
                 link: Some("https://meet.proton.me/join/id-ABC123#pwd-SECRET".into()),
                 conference: true,
                 waiting: false,
+                sending: false,
                 created: 0,
                 refused: None,
                 booked: None,
