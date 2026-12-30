@@ -12,7 +12,7 @@
 #
 # Reads from the environment, else from the git-ignored ci/.env.local (KEY=value lines): MAC_HOST, user@address of the
 # Mac; MAC_SSH_OPTIONS, the ssh options that reach it (-i KEY -o IdentitiesOnly=yes); MAC_CHECKOUT, the checkout there
-# (default Developer/Private/cera, under the home folder); MAC_SYNC_SOURCE, the tree `sync` copies (default this
+# (default Developer/Private/cera, or cera-NAME from a worktree named NAME, under the home folder); MAC_SYNC_SOURCE, the tree `sync` copies (default this
 # checkout).
 # --dry-run, anywhere on the line, prints what would change on the Mac instead.
 set -euo pipefail
@@ -35,7 +35,11 @@ if [ -f ci/.env.local ]; then
   set +a
 fi
 : "${MAC_HOST:?MAC_HOST (user@address of the Mac) is not set: put it in ci/.env.local}"
-checkout=${MAC_CHECKOUT:-Developer/Private/cera}
+# One checkout on the Mac per worktree: `sync` deletes on the Mac what its own tree lacks, so two worktrees sharing
+# one deleted each other's files (7A and 7B, 2026-12-30). The main checkout's is Developer/Private/cera; a worktree's
+# Developer/Private/cera-NAME, NAME its folder's.
+here=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+if [ "$here" = cera ]; then checkout=${MAC_CHECKOUT:-Developer/Private/cera}; else checkout=${MAC_CHECKOUT:-Developer/Private/cera-$here}; fi
 # One connection, kept for ten minutes, so each call costs a round trip and not a handshake.
 # shellcheck disable=SC2206 # the options are words
 ssh_options=(${MAC_SSH_OPTIONS:-} -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30
