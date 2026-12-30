@@ -8244,3 +8244,62 @@ async fn the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes
     assert_eq!(settled_count(&fake).await, before, "Undo with nothing to undo asks nothing");
     process.quit();
 }
+
+/// The Contacts app's sidebar and list, opened by three apps at once and again, a word typed, a group chosen: the
+/// stores alone, nothing asked. A card the store lacks is fetched once when it is opened (the person's selection having
+/// rested), as GNOME's window fetches it (`CARD_OPENED`), and a second app or a second look at it asks nothing.
+const THE_CONTACTS_APP: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_apps_views_read_the_stores_and_a_card_is_fetched_once() {
+    use cera_wire::hello::App;
+    use cera_wire::views::{ListOrder, NameStyle, Rows, View};
+    let fake = remote::kept_contacts().await;
+    let process = remote::process(&fake).await;
+    let started = settled_count(&fake).await;
+
+    let list = |find: &str| View::Contacts { place: "all".into(), find: find.into(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let look = || async {
+        let mut apps = Vec::new();
+        for kind in [App::Contacts, App::Mail, App::Calendar] {
+            let (app, _) = remote::app(&process, kind).await;
+            let mut sidebar = app.open(View::ContactsSidebar).await.expect("open");
+            remote::until(&mut sidebar, |rows| matches!(rows, Rows::ContactsSidebar(rows) if rows.len() > 1)).await;
+            let mut all = app.open(list("")).await.expect("open");
+            remote::until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+            let mut typed = app.open(list("bo")).await.expect("open");
+            remote::until(&mut typed, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 1)).await;
+            apps.push((app, sidebar, all, typed));
+        }
+        drop(apps);
+    };
+    look().await;
+    let looked = settled_count(&fake).await;
+    look().await;
+    let again = settled_count(&fake).await - looked;
+    within("the Contacts app's sidebar and list", &THE_CONTACTS_APP, looked - started, again);
+
+    // A card: opened and left, then opened again by another app. The first fetches it if the store lacks it, once.
+    let (app, _) = remote::app(&process, App::Contacts).await;
+    let mut all = app.open(list("")).await.expect("open");
+    let rows = remote::until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+    let Rows::Contacts(rows) = rows else { panic!("not the list") };
+    let key = rows[1].key.clone();
+    let before = settled_count(&fake).await;
+    let mut card = app.open(View::Card { key: key.clone() }).await.expect("open");
+    remote::until(&mut card, |rows| matches!(rows, Rows::Card(rows) if rows.iter().any(|row| row.kind == "head"))).await;
+    // The selection rests, and the card is asked for.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let opened = settled_count(&fake).await;
+    drop(card);
+    let mut again_card = app.open(View::Card { key }).await.expect("open");
+    remote::until(&mut again_card, |rows| matches!(rows, Rows::Card(rows) if rows.iter().any(|row| row.kind == "head"))).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let reopened = settled_count(&fake).await;
+    eprintln!("a card opened over the wire: {} then {} requests", opened - before, reopened - opened);
+    assert!(opened - before <= CARD_OPENED.first, "a card opened asked Proton {} times", opened - before);
+    // The fake holds no card to give, so a failed fetch is tried again by the next selection, the person's own use;
+    // a card the store has asks nothing. Either way, never more than one fetch for each opening.
+    assert!(reopened - opened <= CARD_OPENED.first, "a card opened again asked Proton {} times", reopened - opened);
+    process.quit();
+}

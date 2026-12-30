@@ -14,7 +14,7 @@ use cera_core::remote::{Clock, Identity, Opening, Process, SOCKET, Service, Serv
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Build, Hello, Refusal};
 use cera_wire::messages::{Command, Outcome, Route};
-use cera_wire::views::{AccountRow, PlaceRow, Rows, Standing, View};
+use cera_wire::views::{AccountRow, ListOrder, NameStyle, PlaceRow, Rows, Standing, View};
 use mail_api::services::proton::common::MessageId;
 use mail_common::test_utils::message_body::TEST_USER_ID;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -509,4 +509,60 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     assert_eq!(listed(&fresh).0[0], "Go to Inbox", "the places first, as on a first run");
     assert_eq!(go(&mail, GoTo::Close).await, GoToAnswer::Closed);
     assert!(matches!(go(&mail, GoTo::Type { text: "x".into() }).await, GoToAnswer::Refused { .. }), "closed: nothing to list");
+}
+
+/// A fake Proton whose account holds two contacts and a group (Bob in it), signed in once and kept, as [`kept`].
+pub(crate) async fn kept_contacts() -> FakeProton {
+    let fake = crate::contacts::grouped_contacts().await;
+    let (core, account) = fake.sign_in().await;
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    fake
+}
+
+/// The Contacts app's views over the wire: the sidebar with its group and its New Group row, the list under its letters
+/// for All Contacts, a group and a word typed, and the card of a contact (its name and the address the list knows
+/// until the card is read), everything from the store.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_contacts_app_sees_the_sidebar_the_list_and_a_card() {
+    let fake = kept_contacts().await;
+    let process = process(&fake).await;
+    let (contacts, _events) = app(&process, App::Contacts).await;
+
+    let mut sidebar = contacts.open(View::ContactsSidebar).await.expect("open");
+    let rows = until(&mut sidebar, |rows| matches!(rows, Rows::ContactsSidebar(rows) if rows.iter().any(|row| row.kind == "group"))).await;
+    let Rows::ContactsSidebar(rows) = rows else { panic!("not the sidebar") };
+    let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+    let group_key = format!("group:{TEST_USER_ID}/g-friends");
+    assert_eq!(keys.first().copied(), Some("all"));
+    assert!(keys.contains(&group_key.as_str()) && keys.contains(&format!("new-group:{TEST_USER_ID}").as_str()), "{keys:?}");
+    let group = rows.iter().find(|row| row.key == group_key).expect("the group");
+    assert_eq!((group.name.as_str(), group.count, group.colour.as_deref()), ("Friends", Some(1), Some("#8080FF")));
+
+    let list = |place: &str, find: &str| View::Contacts { place: place.into(), find: find.into(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = contacts.open(list("all", "")).await.expect("open");
+    let rows = until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.len() == 2)).await;
+    let Rows::Contacts(rows) = rows else { panic!("not the list") };
+    assert_eq!(rows.iter().map(|row| (row.heading.as_str(), row.title.as_str())).collect::<Vec<_>>(), [("A", "Alice"), ("B", "Bob")]);
+    assert_eq!(rows[1].detail.as_deref(), Some("bob@example.com"));
+    let bob = rows[1].clone();
+    assert_eq!(bob.key, format!("{TEST_USER_ID}/{}", bob.id));
+
+    let mut friends = contacts.open(list(&group_key, "")).await.expect("open");
+    let rows = until(&mut friends, |_| true).await;
+    let Rows::Contacts(rows) = rows else { panic!("not the list") };
+    assert_eq!(rows.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["Bob"], "the group's members alone");
+
+    let mut found = contacts.open(list("all", "zzz")).await.expect("open");
+    let rows = until(&mut found, |_| true).await;
+    let Rows::Contacts(rows) = rows else { panic!("not the list") };
+    assert_eq!((rows[0].kind.as_str(), rows[0].title.as_str()), ("note", "No Results"));
+
+    let mut card = contacts.open(View::Card { key: bob.key.clone() }).await.expect("open");
+    let rows = until(&mut card, |rows| matches!(rows, Rows::Card(rows) if rows.iter().any(|row| row.kind == "head"))).await;
+    let Rows::Card(rows) = rows else { panic!("not the card") };
+    let head = rows.iter().find(|row| row.kind == "head").expect("the head");
+    assert_eq!(head.value, "Bob");
+    assert!(rows.iter().any(|row| row.kind == "line" && row.value == "bob@example.com" && row.acts.contains(&"new-message".to_owned())), "{rows:?}");
 }
