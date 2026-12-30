@@ -136,6 +136,20 @@ and Calendar's `Window` scenes show no File menu (Contacts needed `CoreMenu(key:
 and 10D; Login Items not read on VM 2 without sudo, so Open at Login being off after a check is unconfirmed: find a
 way to read it; `cera-core` took `#![recursion_limit = "256"]` for the Mac's rustc (the DAV write's future).
 
+**The composer's Discard, seen (maintainer, 2026-12-30, approved).** On the beta the footer's trash went unseen: it
+looks like one more formatting tool in the corner, nothing ties it to the draft, and closing said nothing. To build, in
+the window and the inline reply alike (DESIGN.md's composer sections change with it): the trash and the draft's state
+as one group at the far left (`[trash  Saved]`; the state dim: "Saved", "Saving…", "Not saved: offline" with its
+warning icon; no state while nothing is written), set apart from the formatting tools by clear space, not a thin line;
+the state shortens first in a narrow window and the trash never folds into the menu. The trash is grey at rest and
+GNOME's destructive red on hover and keyboard focus, its tooltip "Discard Draft (Ctrl+Shift+Delete)". Discard never
+asks now (the "Discard Draft?" question goes; Undo covers it): nothing written or never saved, the composer closes and
+nothing is shown; saved at Proton, it closes with "Draft discarded" and Undo, the draft deleted at Proton once the
+toast is gone. Closing (the close button, Escape, Ctrl+W) never asks: with something written the Mail window says
+"Draft saved" with Open; with nothing, no toast. Check that the toast shows on close (the maintainer saw none). For
+the next Linux batch; the Mac's composer (10C, or the package after it) the same grouping in its bottom bar, plain
+(AppKit's bar buttons do not change colour on hover), Discard Draft in the menu bar in the menu's destructive style.
+
 **Package V: the message viewer** (reviewed 2026-12-29, read only: `bodies.rs`, `links.rs`, `backgrounds.rs` and the
 SDK transformer's options as Cera sets them, `body_view.rs`, `conversation.rs`, the viewer window, Print and Save as
 File, `attachments.rs`, `invitation_card.rs`, `message_tools.rs`, `message_mode.rs`, `person_popover.rs` (defects only,
