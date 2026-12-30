@@ -4962,6 +4962,83 @@ async fn snoozing_and_unsnoozing_keep_to_their_budget() {
     within("a conversation snoozed", &SNOOZED, snoozed - planned, unsnoozed - snoozed);
 }
 
+/// Snooze's level with a time typed (docs/design/typed-times.md), served to the Mac's Mail app as GNOME's draws it
+/// (`cera_core::snoozing::Level`): opening it and typing twenty keystrokes in it ask Proton nothing (the plan and the
+/// week's first day are the store's, the rows the reader's), however often; Return on a row read from the text is the
+/// one `PUT mail/v4/conversations/snooze`, with the row's own moment, and ⌘Z the one unsnooze.
+const SNOOZE_TYPED: Budget = Budget { first: 1, again: 0 };
+const SNOOZE_TYPED_UNDONE: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_in_snoozes_level_asks_nothing_and_return_one_snooze() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, GoTo, GoToAnswer, GoToThen, Outcome};
+    let (fake, thread) = crate::actions::one_unread_thread().await;
+    fake.proton.mock_put_conversations_unsnooze(vec![thread.id.clone()], vec![]).await;
+    // Signed in once, the thread listed and kept, then Cera quit: the core process finds it in the store.
+    let (row, inbox) = {
+        let (core, account) = fake.sign_in().await;
+        let threads = account.threads(10, WAIT).await.expect("the threads");
+        let inbox = crate::sender::place_id(&account, Kind::Inbox).await;
+        fake.settled_count().await;
+        drop(account);
+        drop(core);
+        (threads[0].id, inbox)
+    };
+    let key = format!("{TEST_USER_ID}/{inbox}/c{row}");
+    // A time of one's own, three days on at 10:00 (the fake's plan is a paid one), written as ISO 8601.
+    let when = Zoned::now().date().checked_add(3.days()).expect("a day").to_string();
+    let typed = format!("{when} 10:00");
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let before = settled_count(&fake).await;
+    let typing = async || -> String {
+        let opened = mail.go_to(GoTo::OpenSnooze { rows: vec![key.clone()], text: String::new(), day_first: true }).await.expect("answered");
+        let GoToAnswer::Listed { rows, .. } = &opened else { panic!("not a list: {opened:?}") };
+        assert_eq!(rows.first().map(|row| row.title.as_str()), Some("Snooze Until Tomorrow"), "Proton's times as always");
+        let mut text = String::new();
+        for letter in "2 hours, then i mogren".chars().take(20) {
+            text.push(letter);
+            mail.go_to(GoTo::Type { text: text.clone() }).await.expect("answered");
+        }
+        let unread = mail.go_to(GoTo::Type { text: "31/2".into() }).await.expect("answered");
+        let GoToAnswer::Listed { rows, line, .. } = &unread else { panic!("not a list: {unread:?}") };
+        assert!(rows.is_empty() && line.as_deref() == Some("31 February is not a date."), "{unread:?}");
+        let slip = mail.go_to(GoTo::Type { text: "i mogren".into() }).await.expect("answered");
+        let GoToAnswer::Listed { rows, .. } = &slip else { panic!("not a list: {slip:?}") };
+        assert_eq!(rows.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["Snooze Until Tomorrow"], "one slip; Proton's row once");
+        let listed = mail.go_to(GoTo::Type { text: typed.clone() }).await.expect("answered");
+        let GoToAnswer::Listed { rows, .. } = &listed else { panic!("not a list: {listed:?}") };
+        assert!(rows.len() == 1 && !rows[0].held && rows[0].title.starts_with("Snooze Until "), "{rows:?}");
+        rows[0].id.clone()
+    };
+    typing().await;
+    let opened = settled_count(&fake).await - before;
+    for _ in 0..3 {
+        typing().await;
+        mail.go_to(GoTo::Close).await.expect("closed");
+    }
+    let again = settled_count(&fake).await - before - opened;
+    assert_eq!((opened, again), (0, 0), "opening the level and typing in it ask Proton nothing");
+
+    // Return: the row's own moment, the one snooze request.
+    let id = typing().await;
+    let until: u64 = id.strip_prefix("snooze:at:").and_then(|at| at.parse().ok()).expect("the row carries its moment");
+    fake.proton.mock_put_conversations_snooze(vec![thread.id.clone()], until, vec![]).await;
+    let done = mail.go_to(GoTo::Enter { text: typed.clone(), shown_for: typed.clone(), at: 0 }).await.expect("answered");
+    let GoToAnswer::Done { then: Some(GoToThen::Act { act, said, .. }) } = &done else { panic!("not done: {done:?}") };
+    assert!(act == "said" && said.as_deref().is_some_and(|said| said.starts_with("Conversation snoozed until ")), "{done:?}");
+    fake.waits_for("the snooze", |request| request.url.path().ends_with("/mail/v4/conversations/snooze")).await;
+    let snoozed = settled_count(&fake).await - before - opened - again;
+    let (_, undone) = mail.command(Command { name: "undo".into(), ..Command::default() }).await.expect("answered");
+    assert!(matches!(undone, Outcome::Done { .. }), "{undone:?}");
+    fake.waits_for("the unsnooze", |request| request.url.path().ends_with("/mail/v4/conversations/unsnooze")).await;
+    let unsnoozed = settled_count(&fake).await - before - opened - again - snoozed;
+    within("a time typed in Snooze's level", &SNOOZE_TYPED, snoozed, again);
+    within("its undo", &SNOOZE_TYPED_UNDONE, unsnoozed, 0);
+    process.quit();
+}
+
 /// A hover action is the key's act on one row (`cera_core::hover`): one archive from a row's button is the one request
 /// the key makes (`PUT mail/v4/conversations/label`), however the buttons were chosen and shown, and one snooze the one
 /// request of `snooze`. Choosing and showing the buttons asks nothing: it reads the row and the place in hand.

@@ -82,7 +82,7 @@ impl Event {
 }
 
 /// What a level is about, for what Enter on its rows does.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 enum About {
     Top,
     Person(Known),
@@ -90,7 +90,21 @@ enum About {
     EventsWith,
     /// Go To's date mode over the Calendar window.
     Dates,
+    /// Snooze's level over the conversations selected: the core's level (`snoozing::Level`), and each account's rows.
+    Snooze(Arc<Snoozing>),
 }
+
+/// Snooze's level as the Mac's Mail list opened it.
+pub(super) struct Snoozing {
+    level: crate::snoozing::Level,
+    groups: Vec<crate::triage::Group>,
+    /// The rows last shown, for their text: read again only when the text changes, never by the clock, so Enter does
+    /// the moment the row showed (a "2 hours" row does not move a minute under the highlight).
+    shown: Mutex<Option<ShownFor>>,
+}
+
+/// A text, the rows it showed and the dim line shown when none did.
+type ShownFor = (String, Vec<Shown>, Option<String>);
 
 struct Level {
     list: List,
@@ -133,17 +147,42 @@ struct Session {
     contacts: Option<ContactsFacts>,
     /// What the Calendar window showed when Go To opened over it, and how the text reads as a date there.
     calendar: Option<(CalendarFacts, super::calendar::Dates)>,
+    /// Proton's answers to what the last Enter did (a snooze), heard once the answer is sent.
+    pending: Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>,
 }
 
 /// Serves the Go To asks of one connection of `app`, in the order they come, until the connection closes.
 pub(super) async fn session(inner: Arc<Inner>, app: App, mut asked: mpsc::UnboundedReceiver<(Ask, GoTo)>, out: mpsc::Sender<Frame>) {
     let learned = Learned::of(inner.serving.data.as_deref(), GO_TO);
-    let mut session = Session { inner, here: here_of(app, None), levels: Vec::new(), learned, contacts: None, calendar: None };
+    let mut session =
+        Session { inner, here: here_of(app, None), levels: Vec::new(), learned, contacts: None, calendar: None, pending: Vec::new() };
     while let Some((ask, go)) = asked.recv().await {
         let answer = session.answer(go).await;
         let Ok(frame) = Frame::of(&FromCore::GoTo { ask, answer }) else { continue };
         if out.send(frame).await.is_err() {
             return;
+        }
+        let pending = std::mem::take(&mut session.pending);
+        if !pending.is_empty() {
+            drop(tokio::spawn(heard(ask, pending, out.clone())));
+        }
+    }
+}
+
+/// Proton's answers to a change Enter made, as a command's are heard (`connection::command_run`): a refusal said in a
+/// [`FromCore::Failed`] for the ask.
+async fn heard(ask: Ask, pending: Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>, out: mpsc::Sender<Frame>) {
+    for (account, pending) in pending {
+        match pending.done(crate::triage::WAIT).await {
+            Ok(()) | Err(crate::mail::MailError::Timeout(_)) => {}
+            Err(error) => {
+                account.note(&error);
+                let words = crate::triage::refused_words(&error.to_string());
+                if let Ok(frame) = Frame::of(&FromCore::Failed { ask, words }) {
+                    let _ = out.send(frame).await;
+                }
+                return;
+            }
         }
     }
 }
@@ -184,6 +223,19 @@ impl Session {
                 self.levels = vec![if dates { date_level() } else { Level::new(self.top_with(calendars, commands).await, About::Top).reading(Reads::CalendarTop) }];
                 self.listed(&text)
             }
+            GoTo::OpenSnooze { rows, text, day_first } => {
+                self.here = Here::Mail;
+                self.contacts = None;
+                self.calendar = None;
+                match self.snoozing(&rows, day_first).await {
+                    Ok(snoozing) => {
+                        let list = snoozing.level.list.clone();
+                        self.levels = vec![Level::new(list, About::Snooze(Arc::new(snoozing)))];
+                        self.listed(&text)
+                    }
+                    Err(words) => GoToAnswer::Refused { words },
+                }
+            }
             GoTo::Type { text } => self.listed(&text),
             GoTo::Enter { text, shown_for, at } => self.enter(&text, &shown_for, at).await,
             GoTo::Back => {
@@ -204,7 +256,25 @@ impl Session {
     }
 
     fn shown(&self, text: &str) -> Vec<Shown> {
-        let Some(level) = self.levels.last() else { return Vec::new() };
+        self.shown_with_line(text).0
+    }
+
+    /// The rows for `text`, and for a level whose field takes a time, the dim line where the text gave none.
+    fn shown_with_line(&self, text: &str) -> (Vec<Shown>, Option<String>) {
+        let Some(level) = self.levels.last() else { return (Vec::new(), None) };
+        if let About::Snooze(snoozing) = &level.about {
+            let mut kept = snoozing.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((shown_for, rows, line)) = kept.as_ref()
+                && shown_for == text
+            {
+                return (rows.clone(), line.clone());
+            }
+            let clock = self.inner.serving.clock.clone();
+            let now = jiff::Zoned::now();
+            let (rows, line) = snoozing.level.shown(&self.learned, text, &now, &time_words(&clock, &now));
+            *kept = Some((text.to_owned(), rows.clone(), line.clone()));
+            return (rows, line);
+        }
         let dates = self.calendar.as_ref().map(|(_, dates)| dates);
         let reads = |typed: &str| match (level.reads, dates) {
             (Reads::CalendarTop, Some(dates)) => dates.typed(typed),
@@ -215,14 +285,71 @@ impl Session {
         if level.reads != Reads::Nothing {
             of.reads = Some(&reads);
         }
-        level.order.rows(of, text)
+        (level.order.rows(of, text), None)
     }
 
     fn listed(&self, text: &str) -> GoToAnswer {
         let Some(level) = self.levels.last() else { return GoToAnswer::Refused { words: "Go To is not open.".to_owned() } };
         let depth = u32::try_from(self.levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
         let head = GoToLevel { title: level.list.title.clone(), placeholder: level.list.placeholder.clone(), header: level.list.header.clone(), depth };
-        GoToAnswer::Listed { level: head, text: text.to_owned(), rows: self.shown(text).iter().map(wire_row).collect() }
+        let (rows, line) = self.shown_with_line(text);
+        GoToAnswer::Listed { level: head, text: text.to_owned(), rows: rows.iter().map(wire_row).collect(), line }
+    }
+
+    /// Snooze's level over the Mail list's rows `keys`: each account's plan and week from the SDK's store (no
+    /// request), Custom… left out (the Mac has no window for it yet: a row only where the Mac can do it now).
+    async fn snoozing(&self, keys: &[String], day_first: bool) -> Result<Snoozing, String> {
+        use crate::triage::Group;
+        let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
+        let mut groups: Vec<Group> = Vec::new();
+        let mut labels: Vec<String> = Vec::new();
+        for key in keys {
+            let Some((user, place, conversation, id)) = super::mailbox::read_key(key) else { return Err("Cera does not know that row.".to_owned()) };
+            if !conversation {
+                return Err("Only conversations can be snoozed.".to_owned());
+            }
+            let Some(served) = served.iter().find(|served| served.account.user_id == user) else { return Err("Cera has no such account.".to_owned()) };
+            let Some(open) = served.open.clone() else { return Err(crate::tray::sign_in_words(&served.label)) };
+            match groups.iter_mut().find(|group| Arc::ptr_eq(&group.account, &open) && group.place == place) {
+                Some(group) => group.ids.push(id),
+                None => {
+                    labels.push(served.label.clone());
+                    groups.push(Group { account: open, place, threads: true, ids: vec![id] });
+                }
+            }
+        }
+        if groups.is_empty() {
+            return Err("Nothing is selected.".to_owned());
+        }
+        let mut plans = Vec::new();
+        for (group, label) in groups.iter().zip(&labels) {
+            let plan = group.account.snooze_plan().await.map_err(|error| error.to_string())?;
+            if !plans.iter().any(|(known, _): &(String, crate::snoozing::Plan)| known == label) {
+                plans.push((label.clone(), plan));
+            }
+        }
+        let (choices, custom) = crate::snoozing::choices_for(&plans).ok_or_else(|| "Snooze is not open to these conversations.".to_owned())?;
+        let now = jiff::Zoned::now();
+        let clock = self.inner.serving.clock.clone();
+        let writing = crate::times::Writing {
+            twelve_hour: twelve_hour(&clock, &now),
+            day_first,
+            week_start: plans.first().and_then(|(_, plan)| plan.week_start).unwrap_or(jiff::civil::Weekday::Monday),
+        };
+        let level = crate::snoozing::Level::new(choices, custom, writing, &now, &time_words(&clock, &now)).without_custom();
+        Ok(Snoozing { level, groups, shown: Mutex::new(None) })
+    }
+
+    /// Enter on a row of Snooze's level: the snooze until the row's moment, one request per account, its Undo kept for
+    /// ⌘Z; a row whose time passed while the level was open does nothing, and says so.
+    fn snooze(&mut self, snoozing: &Snoozing, row: &Row) -> Picked {
+        use crate::snoozing::Pick;
+        let now = jiff::Zoned::now();
+        match snoozing.level.picked(&row.id, &now) {
+            Some(Pick::Until(until)) => Picked::Snooze(until),
+            Some(Pick::Passed) => Picked::Said("That time has passed: nothing was snoozed.".to_owned()),
+            Some(Pick::Custom) | None => Picked::Gone,
+        }
     }
 
     async fn enter(&mut self, text: &str, shown_for: &str, at: u32) -> GoToAnswer {
@@ -234,7 +361,14 @@ impl Session {
         if row.is_held() {
             return self.listed(text);
         }
-        if let Err(error) = self.learned.learn(&row.id, text) {
+        let snoozing = match self.levels.last().map(|level| &level.about) {
+            Some(About::Snooze(snoozing)) => Some(Arc::clone(snoozing)),
+            _ => None,
+        };
+        // A typed time's row is never learned: its moment is never the same twice.
+        if (snoozing.is_none() || crate::snoozing::Level::learns(&row.id))
+            && let Err(error) = self.learned.learn(&row.id, text)
+        {
             tracing::warn!(%error, "Go To could not keep what it learned");
         }
         let Some(level) = self.levels.last_mut() else { return GoToAnswer::Closed };
@@ -253,7 +387,20 @@ impl Session {
                 }
             }
         }
-        match self.picked(&about, &row) {
+        let picked = match &snoozing {
+            Some(snoozing) => self.snooze(snoozing, &row),
+            None => self.picked(&about, &row),
+        };
+        match picked {
+            Picked::Snooze(until) => {
+                let Some(snoozing) = snoozing else { return GoToAnswer::Closed };
+                self.levels.clear();
+                match self.snooze_until(&snoozing.groups, until).await {
+                    Ok(said) => GoToAnswer::Done { then: Some(GoToThen::Act { act: "said".to_owned(), value: String::new(), said: Some(said) }) },
+                    Err(words) => GoToAnswer::Refused { words },
+                }
+            }
+            Picked::Said(words) => GoToAnswer::Refused { words },
             Picked::Level(level) => {
                 let (list, about) = *level;
                 let reads = if matches!(about, About::Dates) { Reads::Dates } else { Reads::Nothing };
@@ -266,6 +413,26 @@ impl Session {
             }
             Picked::Gone => GoToAnswer::Refused { words: "That is no longer here.".to_owned() },
         }
+    }
+
+    /// Snoozes each account's conversations until `until` (Unix seconds): one `PUT mail/v4/conversations/snooze` per
+    /// account however many, its Undo (Unsnooze) kept for ⌘Z; the toast's words, or why it was not done.
+    async fn snooze_until(&mut self, groups: &[crate::triage::Group], until: u64) -> Result<String, String> {
+        let mut undo = Vec::new();
+        let mut count = 0;
+        for group in groups {
+            let done = group.account.snooze(group.place, &group.ids, until).await.map_err(|error| format!("Could not snooze the mail: {error}"))?;
+            self.pending.push((Arc::clone(&group.account), done));
+            undo.push((Arc::clone(&group.account), crate::triage::again::What::Unsnooze { ids: group.ids.clone() }));
+            count += group.ids.len();
+        }
+        if !undo.is_empty() {
+            self.inner.undos.lock().unwrap_or_else(PoisonError::into_inner).push(crate::triage::Undo::Again(crate::triage::again::Again::of(undo)));
+        }
+        let clock = self.inner.serving.clock.clone();
+        let now = jiff::Zoned::now();
+        let at = jiff::Timestamp::from_second(i64::try_from(until).unwrap_or(0)).unwrap_or(jiff::Timestamp::UNIX_EPOCH).to_zoned(now.time_zone().clone());
+        Ok(format!("{} snoozed until {}", crate::triage::counted(count, true, false), crate::times::date_line(&at, &now, false, &time_words(&clock, &now))))
     }
 
     /// What Enter on `row` of a level about `about` does.
@@ -309,7 +476,7 @@ impl Session {
                     None => Picked::Gone,
                 };
             }
-            About::Top | About::EventsWith => {}
+            About::Top | About::EventsWith | About::Snooze(_) => {}
         }
         if let Some(key) = row.id.strip_prefix("place:") {
             return show(App::Mail, Route::ShowPlace { key: key.to_owned() });
@@ -484,8 +651,23 @@ fn date_level() -> Level {
 enum Picked {
     Level(Box<(List, About)>),
     Done(Option<GoToThen>),
+    /// Snooze until this moment (Unix seconds).
+    Snooze(u64),
+    /// Nothing done, in these words (a typed time that has passed since it was shown).
+    Said(String),
     /// What the row was for is gone (an event no longer found): nothing done.
     Gone,
+}
+
+/// A time of day as the person's clock writes it, from the core process's clock (which writes a moment).
+fn time_words(clock: &super::Clock, now: &jiff::Zoned) -> impl Fn(jiff::civil::Time) -> String {
+    let (clock, today, zone) = (clock.clone(), now.date(), now.time_zone().clone());
+    move |time| today.to_datetime(time).to_zoned(zone.clone()).map(|zoned| clock(&zoned)).unwrap_or_else(|_| time.strftime("%H:%M").to_string())
+}
+
+/// Whether the person's clock is a 12-hour one: 13:00 written without "13".
+fn twelve_hour(clock: &super::Clock, now: &jiff::Zoned) -> bool {
+    !time_words(clock, now)(jiff::civil::Time::constant(13, 0, 0, 0)).contains("13")
 }
 
 /// A person's actions on the Mac: those it does now.

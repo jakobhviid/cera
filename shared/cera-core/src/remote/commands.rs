@@ -283,7 +283,15 @@ async fn undo(inner: &Inner) -> Ran {
             Err(triage::Refused::Not(why)) => refused(triage::not_undone_words(count, threads, why)),
             Err(triage::Refused::Failed(problem)) => refused(triage::undo_failed_words(&problem)),
         },
-        // Labels, blocks and sends are taken back by the windows that make them (10B, 10C).
+        // A snooze from Go To's Snooze level, taken back by Unsnooze: one request per account, the rows looked at first.
+        triage::Undo::Again(again) => match again.undo().await {
+            Ok(pending) => {
+                let accounts = again.items.iter().map(|(account, _)| Arc::clone(account));
+                Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: accounts.zip(pending).collect() }
+            }
+            Err(words) => refused(words),
+        },
+        // Labels and sends are taken back by the windows that make them (10B, 10C).
         _ => refused(triage::NOTHING_TO_UNDO),
     }
 }

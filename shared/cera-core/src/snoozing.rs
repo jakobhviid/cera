@@ -213,6 +213,14 @@ impl Level {
         Level { list, choices, custom, writing, order }
     }
 
+    /// The level without Custom…, for a platform with no window for it yet (the Mac): typed times stay.
+    #[must_use]
+    pub fn without_custom(mut self) -> Self {
+        self.list.rows.retain(|row| row.id != CUSTOM);
+        self.order = Order::new(&self.list.rows);
+        self
+    }
+
     fn own_of(choices: &Choices) -> Vec<Own> {
         choices.times.iter().map(|(until, at)| Own { id: format!("snooze:{}", until.key()), title: format!("Snooze Until {}", until.title()), at: *at }).collect()
     }

@@ -572,7 +572,7 @@ async fn a_route_reaches_its_app_and_waits_for_one_not_running() {
 /// Go To's rows of a Listed answer, by title, and the answer's text.
 pub(crate) fn listed(answer: &cera_wire::messages::GoToAnswer) -> (Vec<&str>, &str, u32) {
     match answer {
-        cera_wire::messages::GoToAnswer::Listed { rows, text, level } => (rows.iter().map(|row| row.title.as_str()).collect(), text.as_str(), level.depth),
+        cera_wire::messages::GoToAnswer::Listed { rows, text, level, .. } => (rows.iter().map(|row| row.title.as_str()).collect(), text.as_str(), level.depth),
         other => panic!("not a list: {other:?}"),
     }
 }
@@ -621,7 +621,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let GoToAnswer::Listed { rows, .. } = &person else { panic!("{person:?}") };
     assert_eq!((rows[0].title.as_str(), rows[0].opens, rows[0].initials.as_deref()), ("A", true, Some("A")), "{rows:?}");
     let level = go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let GoToAnswer::Listed { level: head, rows, text } = &level else { panic!("{level:?}") };
+    let GoToAnswer::Listed { level: head, rows, text, .. } = &level else { panic!("{level:?}") };
     assert_eq!((head.depth, head.header.clone(), text.as_str()), (1, Some(("A".to_owned(), "a@example.com".to_owned())), ""));
     let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
     assert_eq!(actions, ["Add to Contacts…", "Copy Address"], "what the Mac does for a person now: Show Mail and New Message wait");

@@ -333,6 +333,16 @@ pub enum GoTo {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dates: bool,
     },
+    /// Snooze's level over the Mail list's rows `rows` (by their keys, [`crate::views::MessageLine::key`]), `text` in
+    /// its field (docs/design/typed-times.md): Proton's times, and a time typed read into rows by the core, from the
+    /// store alone; Enter snoozes until the row's moment, one request to Proton, and ⌘Z takes it back. `day_first`:
+    /// the locale writes numeric dates day first ("3/4" is 3 April first).
+    OpenSnooze {
+        rows: Vec<String>,
+        text: String,
+        #[serde(default = "day_first")]
+        day_first: bool,
+    },
     /// The text in the field now: the level's rows for it.
     Type { text: String },
     /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `text`. Where the two
@@ -358,6 +368,10 @@ pub struct CalendarFacts {
     pub day_first: bool,
 }
 
+fn day_first() -> bool {
+    true
+}
+
 /// What the Contacts window is showing, for Go To's commands over it (`cera_core::contacts_commands::Context` is made
 /// from it and from the core's own stores): the keys the list has selected, the place and the order. The window decides
 /// none of what applies.
@@ -379,8 +393,15 @@ pub struct ContactsFacts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "kebab-case")]
 pub enum GoToAnswer {
-    /// A level's rows for `text`, the first highlighted (rule 7).
-    Listed { level: GoToLevel, text: String, rows: Vec<GoToRow> },
+    /// A level's rows for `text`, the first highlighted (rule 7); `line`, where there are none, the dim line under the
+    /// field saying why the text gave none ("31 February is not a date."): no row, and it takes no Return.
+    Listed {
+        level: GoToLevel,
+        text: String,
+        rows: Vec<GoToRow>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
     /// Enter was done: the card closes, the focus going back where it was, and the app does `then`.
     Done { then: Option<GoToThen> },
     /// Back past the top, or closed: the card closes.
@@ -441,7 +462,8 @@ pub enum GoToThen {
     Show { app: App, route: Route },
     /// The app's own act, by its name: `copy` (`value` put on the pasteboard, `said` shown), `open-link` (`value`
     /// opened in the browser), `settings` (Settings opened at the row `value`, `cera_core::settings_rows`), `command`
-    /// (the window's own command `value`, as its menu does it), and the Calendar window's `show-date` (the day `value`,
+    /// (the window's own command `value`, as its menu does it), `said` (done in the core: `said` shown, as a snooze's
+    /// "Conversation snoozed until Fri 1 January, 14:00"), and the Calendar window's `show-date` (the day `value`,
     /// `YYYY-MM-DD`, shown in the view shown, or `YYYY-MM-DD week` in Week) and `search-events` (Search Events with
     /// `value` typed).
     Act {

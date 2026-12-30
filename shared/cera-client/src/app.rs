@@ -1566,7 +1566,7 @@ impl AppClient {
                     continue;
                 };
                 match client.go_to(go).await {
-                    Ok(GoToAnswer::Listed { level, text, rows }) => {
+                    Ok(GoToAnswer::Listed { level, text, rows, .. }) => {
                         if moves {
                             locked(&typed).clone_from(&text);
                         }
