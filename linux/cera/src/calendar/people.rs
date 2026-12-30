@@ -397,7 +397,12 @@ impl Reminders {
         }
         let own = inner.own.borrow().is_some();
         let shown = self.shown();
-        inner.head.set_text(if shown.is_empty() { words::NO_REMINDERS } else { words::REMINDERS }, if own { "" } else { words::FROM_CALENDAR });
+        if !own && inner.calendars.borrow().is_none() {
+            // The calendar's own are not held yet: said so, never "No reminders".
+            inner.head.set_text(words::FROM_CALENDAR_UNKNOWN, "");
+        } else {
+            inner.head.set_text(if shown.is_empty() { words::NO_REMINDERS } else { words::REMINDERS }, if own { "" } else { words::FROM_CALENDAR });
+        }
         let mut made = Vec::new();
         for (at, reminder) in shown.iter().enumerate() {
             let line = self.row(at, *reminder);
@@ -441,6 +446,8 @@ impl Reminders {
             }
             let named: Vec<String> = choices.iter().map(|minutes| reminder_words(*minutes, all_day, clock)).collect();
             let choice = gtk::DropDown::from_strings(&named.iter().map(String::as_str).collect::<Vec<_>>());
+            popover::shrinks(&choice);
+            choice.set_hexpand(true);
             choice.set_selected(choices.iter().position(|minutes| *minutes == reminder.minutes_before).unwrap_or(0) as u32);
             choice.update_property(&[gtk::accessible::Property::Label("When")]);
             let kind = gtk::DropDown::from_strings(&["Notification", "By email"]);

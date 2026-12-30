@@ -67,6 +67,9 @@ pub const ADD_REMINDER: &str = "Add Reminder";
 pub const USE_CALENDARS: &str = "Use the Calendar's";
 /// Said where an event has no reminders.
 pub const NO_REMINDERS: &str = "No reminders";
+/// Said where the event's reminders are the calendar's and Cera does not hold those yet (a store kept before it kept
+/// them): what they are is not guessed.
+pub const FROM_CALENDAR_UNKNOWN: &str = "Reminders from the calendar";
 /// The zone lines.
 pub const TIME_ZONE: &str = "Time Zone";
 pub const START_TIME_ZONE: &str = "Start Time Zone";

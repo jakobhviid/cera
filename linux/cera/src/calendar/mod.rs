@@ -1156,7 +1156,14 @@ impl CalendarWindow {
         plain("search-messages", |this| crate::message_mode::open(&this.inner().window));
         plain("undo", edit::undo);
         plain("edit-event", |this| this.with_selected(|this, item| pane::open_at(this, &item, None)));
-        plain("pane", |this| pane::set_shown(this, !pane::is_shown(this), true));
+        // Under 600sp the pane is the event's sheet: the key opens it for the event selected.
+        plain("pane", |this| {
+            if pane::is_sheet(this) {
+                this.with_selected(|this, item| pane::open_at(this, &item, None));
+            } else {
+                pane::set_shown(this, !pane::is_shown(this), true);
+            }
+        });
         plain("duplicate-event", |this| this.with_selected(|this, item| edit::duplicate(this, &item)));
         plain("copy-event", |this| this.with_selected(|this, item| edit::copy(this, &item)));
         plain("paste-event", edit::paste);

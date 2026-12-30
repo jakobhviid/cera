@@ -210,12 +210,19 @@ pub fn fold(window: &CalendarWindow, folded: bool, crowded: bool, sheet: bool) {
     pane.placing.set(true);
     let was = pane.sheet.replace(sheet);
     pane.split.set_show_sidebar(pane.toggle.is_active() && !sheet);
+    // Under 600sp the pane has no place of its own to show or hide: an event's card is its sheet.
+    pane.toggle.set_visible(!sheet);
     pane.placing.set(false);
     if sheet && !was {
         // What the pane held is settled: under 600sp an event opens in the sheet.
         leave(window);
         show_nothing(window);
     }
+}
+
+/// Under 600sp: the pane is the event's sheet, with no place of its own.
+pub fn is_sheet(window: &CalendarWindow) -> bool {
+    window.pane().sheet.get()
 }
 
 /// The left sidebar folds: the window is crowded and the pane shows.
@@ -431,6 +438,8 @@ pub fn sheet(window: &CalendarWindow, item: &Item, group: Option<Group>) {
     let root = adw::NavigationPage::builder().title(super::views::title_of(item)).tag("details").child(&popover::sheet_content(&card.content)).build();
     nav.add(&root);
     let sheet = adw::Dialog::builder().child(&nav).title(super::views::title_of(item)).presentation_mode(adw::DialogPresentationMode::BottomSheet).build();
+    // A navigation view asks only for its header's height: the sheet takes most of the window, its pages scrolling.
+    sheet.set_content_height((window.window().height() * 4 / 5).clamp(300, 720));
     let tile = window.inner_button(&item.key());
     if let Some(tile) = &tile {
         following::start(window, item, tile, None, true);

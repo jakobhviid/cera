@@ -581,7 +581,8 @@ impl Card {
         heading.row().add_css_class("cera-line-heading");
         heading.primary().add_css_class("title-2");
         let head_room = if pane { HEAD_BUTTONS - 44 } else { HEAD_BUTTONS };
-        heading.primary().set_margin_end(head_room);
+        // The room is at the line's end, after its pencil, so the pencil shown on hover sits before the buttons.
+        heading.add_end(&gtk::Box::builder().width_request(head_room - 6).build());
         if occurrence.cancelled {
             heading.primary().add_css_class("dimmed");
         }
@@ -590,7 +591,6 @@ impl Card {
             heading.edits_with(move |line| {
                 let entry = gtk::Entry::builder().text(named.borrow().as_str()).placeholder_text("Title").hexpand(true).css_classes(["cera-new-title"]).build();
                 entry.update_property(&[gtk::accessible::Property::Label("Title")]);
-                entry.set_margin_end(head_room - 8);
                 line.closes_on_return(&entry);
                 let (window, item, pending, named, line, typed) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&named), line.clone(), entry.clone());
                 Editor {
@@ -682,7 +682,7 @@ impl Card {
         // In the pane: the time zone, then Repeat.
         if pane {
             if let Some((words, under)) = super::pane::zone_words(&when_now.borrow()) {
-                let line = Line::new(Icon::Named("globe-symbolic", cera_calendar::pane::TIME_ZONE), &words, Some(&under), if can { Does::Opens } else { Does::Reads });
+                let line = Line::new(Icon::Named("web-browser-symbolic", cera_calendar::pane::TIME_ZONE), &words, Some(&under), if can { Does::Opens } else { Does::Reads });
                 if can {
                     let (window, item, pending, named, when_now, said_when) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named), Rc::clone(&when_now), Rc::clone(&said_when));
                     line.on_press(move |line| {
@@ -885,6 +885,13 @@ impl Card {
             escape.connect_key_pressed(move |_, key, _, _| escape_lets_go(&pending, key));
             content.add_controller(escape);
         }
+        // The pane's people and reminder rows live as long as the card: their buttons hold them only weakly.
+        {
+            let kept = (people_rows, reminder_rows);
+            content.connect_destroy(move |_| {
+                let _ = &kept;
+            });
+        }
         Card { content, lines, heading, groups }
     }
 }
@@ -969,6 +976,7 @@ fn repeat_line(window: &CalendarWindow, item: &Item, pending: &Pending, read: &R
             (Some(_), None) => choices.len() - 1,
         };
         let menu = gtk::DropDown::from_strings(&choices.iter().map(String::as_str).collect::<Vec<_>>());
+        shrinks(&menu);
         menu.set_selected(at as u32);
         menu.update_property(&[gtk::accessible::Property::Label("Repeat")]);
         let give: Rc<dyn Fn(Option<String>, Option<String>)> = {
@@ -1032,8 +1040,35 @@ fn reminders_said(read: &Read, all_day: bool) -> (String, String) {
             let theirs = if all_day { &calendar.all_day_reminders } else { &calendar.timed_reminders };
             (if theirs.is_empty() { none } else { said(theirs) }, cera_calendar::pane::FROM_CALENDAR.to_owned())
         }
-        _ => ("Reminders from the calendar".to_owned(), String::new()),
+        _ => (cera_calendar::pane::FROM_CALENDAR_UNKNOWN.to_owned(), String::new()),
     }
+}
+
+/// A menu whose button cuts its words with "…" where the room ends, so a long choice ("Every week on Thursday, 3
+/// times…") never widens the pane; its list keeps them whole.
+pub(super) fn shrinks(menu: &gtk::DropDown) {
+    let label = |ellipsize: bool| {
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(move |_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                let label = gtk::Label::builder().xalign(0.0).build();
+                if ellipsize {
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                }
+                item.set_child(Some(&label));
+            }
+        });
+        factory.connect_bind(|_, item| {
+            if let Some(item) = item.downcast_ref::<gtk::ListItem>()
+                && let (Some(label), Some(words)) = (item.child().and_downcast::<gtk::Label>(), item.item().and_downcast::<gtk::StringObject>())
+            {
+                label.set_label(&words.string());
+            }
+        });
+        factory
+    };
+    menu.set_factory(Some(&label(true)));
+    menu.set_list_factory(Some(&label(false)));
 }
 
 /// The card's people line again, those optional named so ("Bo Lund (optional)"), once the event is read.
@@ -1599,6 +1634,14 @@ mod tests {
             assert!(words.iter().any(|words| words == "Add People") && words.iter().any(|words| words == "Add Reminder"), "{words:?}");
             assert!(all::<gtk::Button>(&card).iter().all(|button| button.label().as_deref() != Some("Edit…")), "no Edit… in the pane");
             assert!(all::<gtk::Button>(&card).iter().any(|button| button.icon_name().as_deref() == Some("user-trash-symbolic")), "the delete button");
+            // Once the card has been read, its rows still answer: Add Reminder adds one (found on the VM: the rows were
+            // let go with the reading, so the press did nothing).
+            crate::gtk_test::spin(std::time::Duration::from_millis(300));
+            let add = all::<gtk::ListBoxRow>(&card).into_iter().find(|row| all::<gtk::Label>(row).iter().any(|label| label.label() == "Add Reminder")).expect("Add Reminder");
+            add.emit_by_name::<()>("activate", &[]);
+            crate::gtk_test::spin(std::time::Duration::from_millis(100));
+            let words: Vec<String> = all::<gtk::Label>(&card).iter().map(|label| label.label().to_string()).collect();
+            assert!(words.iter().any(|words| words == "10 minutes before"), "a reminder added: {words:?}");
             shown.destroy();
             window.window().close();
         });

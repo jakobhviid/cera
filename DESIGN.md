@@ -1927,7 +1927,8 @@ dragging mail in.
   invitation, their list in the card (the organiser first, each attendee with their answer, each name opening the
   person popover; Back or Escape returns to the lines); the **reminders** in words ("15 minutes before, 1 day before
   at 09:00 by email"; "From the calendar" under the calendar's own, which Cera keeps with the calendar, so they are
-  said from the first reading), "›" opening the pane at them; the **notes**, cut at four lines with "…", pressed to
+  said from the first reading; a store kept before Cera kept them says "Reminders from the calendar" until the
+  calendar's settings are read or change, never guessing them), "›" opening the pane at them; the **notes**, cut at four lines with "…", pressed to
   edit them whole ("Add Notes" with none); then the marks of a booked, waiting or refused event. **Its header**, at its
   top end: **Delete** as an icon (a trash, grey, red on hover and on the keyboard's focus as the composer's Discard),
   then **Edit…** (the event's pane, Ctrl+E) and the event's menu (maintainer, 2026-12-30: "I need delete often. The
@@ -1967,7 +1968,8 @@ dragging mail in.
   shows so the grid keeps its room; over the grid at 1000sp and below; under 600sp a bottom sheet in its place, the
   card's sheet being this one too. **Showing it:** Ctrl+Alt+I, the header's **Details** toggle (beside the views) and
   Go To's "Show Details" or "Hide Details" show and hide it, remembered per window apart for Day and the other views
-  (`cera_core::windows::Layout`). In Day it shows by itself (the review's A2), elsewhere only when asked; where it
+  (`cera_core::windows::Layout`); under 600sp, where it has no place of its own, the toggle hides and Ctrl+Alt+I opens
+  the selected event's sheet (decided by the agent, 2026-12-30). In Day it shows by itself (the review's A2), elsewhere only when asked; where it
   would lie over the grid (1000sp and below, or the sheet) it never opens by itself, only when asked (decided by the
   agent, 2026-12-30). Edit…, Ctrl+E, the card's "›" lines and the new event's card's More… open it at their group,
   the pane then staying shown; while it shows, a click on an event, Return or Go To's Open shows it there instead of
@@ -1981,7 +1983,8 @@ dragging mail in.
   a sub-page with Done; one occurrence of a series changed alone says "One event of every weekday, 5 times"), the
   meeting, the place, the calendar, **People** (below), **Reminders** (a row per reminder in words, pressed to choose
   its time and its kind, Notification or Email, with a trash to remove it; Add Reminder; "From the calendar" while the
-  event has none of its own, and Use the Calendar's once it has, which puts the calendar's back) and the notes whole.
+  event has none of its own, or "Reminders from the calendar" where Cera does not hold the calendar's yet, and Use
+  the Calendar's once it has its own, which puts the calendar's back) and the notes whole.
   People come where the card has them, after the calendar, rather than second as the second review drew them (decided
   by the agent, 2026-12-30: one order for the card and the pane, so a line is where it was when the card grows). Each
   sub-page has a back arrow and Escape goes back. **People** are rows: the organiser first, "Organiser" under the name,
