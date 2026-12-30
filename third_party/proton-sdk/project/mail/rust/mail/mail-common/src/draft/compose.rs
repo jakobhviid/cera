@@ -440,11 +440,17 @@ pub fn sanitize_pasted_content(body: &str, mime_type: MessageMimeType) -> String
     transformer.extract_body()
 }
 
+/// (Cera, patch 0025.) A draft's body as the person wrote it keeps its links' parameters: the UTM tracking parameters
+/// are taken out when a message is read (as Proton's web app does), never out of what the person writes, as the web
+/// app's composer keeps them. A pasted body is still cleaned by `sanitize_pasted_content`.
 pub fn maybe_sanitize(mime_type: MessageMimeType, body: &str) -> String {
     match mime_type {
         MessageMimeType::TextHtml => {
             let mut transformer = Transformer::new(body);
-            sanitize_html_content(&mut transformer, StripStyleSheets::No);
+            transformer.transform_from_proton_schemes();
+            transformer.add_noreferrer();
+            transformer.strip_whitelist(StripStyleSheets::No);
+            transformer.revert_dark_mode_in_inline_attributes();
             transformer.to_string()
         }
 

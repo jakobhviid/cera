@@ -109,6 +109,53 @@ async fn a_draft_saved_without_a_subject_opens_with_none() {
     assert_eq!(saves(&fake, &draft).await, (1, 0));
 }
 
+/// The SDK cleaned every saved draft's links of their UTM parameters (`maybe_sanitize`), so what the person wrote reached
+/// the recipient changed, where Proton's web app keeps it and cleans links only when a message is read: a draft keeps
+/// its links as written, saved and opened again (patch 0025).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_keeps_its_links_as_written() {
+    let fake = FakeProton::new().await;
+    let mut draft = message_body_test_message_simple();
+    draft.metadata.subject = "Links".to_owned();
+    draft.metadata.label_ids = vec![LabelId::drafts(), LabelId::all_drafts()];
+    draft.metadata.to_list = vec![MessageRecipient { address: OUTSIDE.into(), is_proton: false, name: String::new().into(), group: None }];
+    // Proton keeps the body it was sent: its answers to the save and to a fetch of the draft carry it.
+    let kept: std::sync::Arc<std::sync::Mutex<serde_json::Value>> = std::sync::Arc::new(std::sync::Mutex::new(serde_json::to_value(&draft).expect("JSON")));
+    let saving = std::sync::Arc::clone(&kept);
+    Mock::given(method("POST"))
+        .and(path("/api/mail/v4/messages"))
+        .respond_with(move |request: &wiremock::Request| {
+            let sent: serde_json::Value = request.body_json().expect("JSON");
+            let mut answer = saving.lock().expect("kept");
+            answer["Body"] = sent["Message"]["Body"].clone();
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Message": *answer }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let fetching = std::sync::Arc::clone(&kept);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/mail/v4/messages/{}", draft.metadata.id)))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Message": *fetching.lock().expect("kept") }))
+        })
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+
+    const LINK: &str = "https://example.org/news?utm_source=letter&utm_medium=email&id=7";
+    let open = account.new_draft().await.expect("a draft");
+    let mut fields = written("Links");
+    fields.body = Document::from_html(&format!("<div>See <a href=\"{}\">the news</a>.</div>", LINK.replace('&', "&amp;")));
+    open.save(&fields).await.expect("saved").done(WAIT).await.expect("Proton has it");
+    let id = open.id().await.expect("its ID");
+    drop(open);
+    let again = account.open_draft(id).await.expect("opened again");
+    let html = again.fields().await.expect("its fields").body.to_html();
+    assert!(html.contains("utm_source=letter") && html.contains("utm_medium=email"), "the link as written: {html}");
+}
+
 /// Offline, a save waits in the SDK's queue with no word of it: the composer asks whether the account is online
 /// to say "Not saved: offline", and the save reaches Proton once it is.
 #[tokio::test(flavor = "multi_thread")]

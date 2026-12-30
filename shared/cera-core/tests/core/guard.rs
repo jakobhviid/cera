@@ -5043,6 +5043,29 @@ async fn kinds(fake: &FakeProton, since: usize) -> Vec<(String, String)> {
 /// flags (two kinds) and Proton's session refreshed, as the SDK starts; four at most.
 const KEPT_ACCOUNT_STARTED: Budget = Budget { first: 4, again: 0 };
 
+/// The feature flags at a start with a kept account: the account's own, once of each kind (`/feature/v2/frontend`,
+/// Unleash's, and `/core/v4/features`), as Proton's web app asks them once a load. The SDK asked the flags of no account
+/// first, before the account had opened, so Unleash's twice (patch 0026).
+const FLAGS_AT_A_START: Budget = Budget { first: 2, again: 0 };
+
+/// A start with a kept account asks its feature flags once (`FLAGS_AT_A_START`), and the flags of no account not at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_asks_the_feature_flags_once() {
+    let fake = FakeProton::new().await;
+    let (core, _account) = fake.sign_in().await;
+    quiet(&fake).await;
+    let counts = async || (fake.requests("GET", "/feature/v2/frontend").await.len(), fake.requests("GET", "/core/v4/features").await.len());
+    let before = counts().await;
+    let (_core, _account) = fake.restart(core).await;
+    // Past the SDK's wait for an account (five seconds), so a fetch of no account's flags would have come.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    quiet(&fake).await;
+    let after = counts().await;
+    let (unleash, legacy) = (after.0 - before.0, after.1 - before.1);
+    within("the feature flags at a start", &FLAGS_AT_A_START, unleash + legacy, 0);
+    assert_eq!((unleash, legacy), (1, 1), "once of each kind, the account's");
+}
+
 /// Two accounts opened at once from their kept sessions, as the app starts (review-mail-robustness.md, P1), each
 /// asks what it asks opened one after the other (`KEPT_ACCOUNT_STARTED`). Their inboxes then listed at once in one merged list, as the
 /// window lists them, each asks what one inbox listed asks (`INBOX_LISTED`), and no more again: opening at once is
@@ -7584,9 +7607,9 @@ async fn a_form_saying_the_calendars_own_reminders_asks_for_them_once() {
 // ask the core process, which reads the store, so three apps cost Proton what one window does.
 
 /// The core process's start with a kept account, before any app connects: what any start of Cera's asks with one
-/// (GNOME's too), the SDK's session, its feature flags (`/feature/v2/frontend` twice, and `/core/v4/features`) and
-/// each event loop's first poll (core, mail, contacts). Nothing for the apps.
-const CORE_PROCESS_STARTED: Budget = Budget { first: 7, again: 0 };
+/// (GNOME's too), the SDK's session, the account's feature flags (`/feature/v2/frontend` and `/core/v4/features`, once
+/// each: `FLAGS_AT_A_START`) and each event loop's first poll (core, mail, contacts). Nothing for the apps.
+const CORE_PROCESS_STARTED: Budget = Budget { first: 6, again: 0 };
 
 /// What one window does with the wire's slice (the accounts, the sidebar's places, Mark as Read of the messages it
 /// shows): the one request that marks them, none for the views. Three apps doing it at once on the same messages

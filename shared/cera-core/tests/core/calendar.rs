@@ -1761,15 +1761,48 @@ async fn a_deleted_occurrence_is_put_back() {
 async fn a_zone_proton_refuses_is_written_as_the_one_it_keeps() {
     let fake = calendar().await;
     let (_core, account) = fake.sign_in().await;
-    for zone in ["Etc/UTC", "Etc/GMT-1"] {
+    for zone in ["Etc/UTC", "Etc/GMT-1", "US/Pacific"] {
         let zone = jiff::tz::TimeZone::get(zone).expect("a zone");
         let start = jiff::civil::date(2027, 2, 1).at(9, 0, 0, 0).to_zoned(zone).expect("a time");
         let end = start.checked_add(jiff::Span::new().hours(1)).expect("later");
         account.create_event(CALENDAR, &EventFields { when: When::Timed { start, end }, ..fields("Cera lab test", 10, 11) }).await.expect("made");
     }
-    for (n, written) in ["DTSTART:20270201T090000Z", "DTSTART;TZID=Europe/Paris:20270201T090000"].into_iter().enumerate() {
+    let written = ["DTSTART:20270201T090000Z", "DTSTART;TZID=Europe/Paris:20270201T090000", "DTSTART;TZID=America/Los_Angeles:20270201T090000"];
+    for (n, written) in written.into_iter().enumerate() {
         let clear = signed(&sent(&fake, n).await["Events"][0]["Event"]);
-        assert!(clear.contains(written) && !clear.contains("Etc/"), "{clear}");
+        assert!(clear.contains(written) && !clear.contains("Etc/") && !clear.contains("US/"), "{clear}");
+    }
+}
+
+/// A system whose zone is an alias (`US/Pacific`, met on the Mac VM, 2026-12-30) read its calendar's first look in it,
+/// and Proton refused the whole read ("The time zone is not supported", 2011). The range is asked in the zone the alias
+/// links to, as the web calendar names it; the fake refuses the alias as Proton does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_in_an_alias_zone_is_asked_in_the_zone_it_links_to() {
+    use wiremock::matchers::query_param;
+    let fake = calendar().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .and(query_param("Timezone", "US/Pacific"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "Code": 2011, "Error": "The time zone is not supported" })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 })))
+        .with_priority(2)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let from = jiff::civil::date(2027, 2, 1).at(0, 0, 0, 0).in_tz("US/Pacific").expect("a time");
+    let to = from.checked_add(jiff::Span::new().days(7)).expect("a week");
+    assert!(account.occurrences(CALENDAR, &from, &to).await.expect("read").is_empty());
+    let asked = fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/events")).await;
+    assert_eq!(asked.len(), 4, "one ask per kind of event, none refused and asked again");
+    for request in asked {
+        let zone = request.url.query_pairs().find(|(key, _)| key == "Timezone").map(|(_, value)| value.into_owned());
+        assert_eq!(zone.as_deref(), Some("America/Los_Angeles"));
     }
 }
 

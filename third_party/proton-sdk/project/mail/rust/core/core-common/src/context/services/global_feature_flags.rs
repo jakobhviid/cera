@@ -10,7 +10,8 @@ use mail_core_api::services::proton::{
 use mail_core_api::session::Session;
 use mail_stash::stash::WatcherHandle;
 use mail_stash::watcher::TableWatcher;
-use std::collections::BTreeMap;
+use mail_core_api::services::proton::UserId;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 use tracing::{Instrument, debug, error, info, warn};
@@ -202,6 +203,9 @@ impl FeatureFlagsService {
 
 const REFRESH_THROTTLE_SECS: u64 = 60; // 1 minute
 const REFRESH_TIMEOUT_SECS: u64 = 600; // 10 minutes
+/// (Cera, patch 0026.) How long the first round waits for an account to open before it asks for the flags of no
+/// account: an app started with a kept account opens it at once, and its flags are the ones that count.
+const FIRST_ACCOUNT_WAIT_SECS: u64 = 5;
 
 #[async_trait::async_trait]
 impl Service for FeatureFlagsService {
@@ -248,7 +252,18 @@ impl Service for FeatureFlagsService {
                     error!("Failed to create API session");
                     return;
                 };
+                // (Cera, patch 0026.) An account about to open asks its own flags: the flags of no account are asked
+                // only if none has opened after a moment. And each account is asked once a round: an account added
+                // asks its own, not every open account's again.
+                let none_open = ctx.active_user_contexts.lock().await.values().all(|user_ctx| user_ctx.upgrade().is_none());
                 drop(ctx);
+                if none_open {
+                    tokio::select! { biased;
+                        _ = ctx_map_changed_stream.next() => debug!("An account opened before the first round"),
+                        () = tokio::time::sleep(Duration::from_secs(FIRST_ACCOUNT_WAIT_SECS)) => {}
+                    }
+                }
+                let mut refreshed: HashSet<UserId> = HashSet::new();
                 loop {
                     let Some(ctx) = self_clone.ctx.upgrade() else {
                         debug!("Could not upgrade context");
@@ -277,7 +292,12 @@ impl Service for FeatureFlagsService {
                             error!(%error, "Failed to refresh global feature flags");
                         }
                     } else {
+                        let open: HashSet<UserId> = user_contexts.iter().map(|user_ctx| user_ctx.user_id().clone()).collect();
+                        refreshed.retain(|user_id| open.contains(user_id));
                         for user_ctx in user_contexts {
+                            if !refreshed.insert(user_ctx.user_id().clone()) {
+                                continue;
+                            }
                             debug!("Refreshing user feature flags for {:?}", user_ctx.user_id());
                             if let Err(error) = user_ctx.feature_flags().refresh().await {
                                 error!(%error, "Failed to refresh user feature flags");
@@ -306,6 +326,7 @@ impl Service for FeatureFlagsService {
                             },
                             () = &mut timeout => {
                                 debug!("Timeout of {REFRESH_TIMEOUT_SECS} seconds reached. Waking up");
+                                refreshed.clear();
                                 break;
                             }
                             res = foreground_event_stream.next() => match res {
@@ -318,6 +339,7 @@ impl Service for FeatureFlagsService {
                                     );
 
                                     if last_updated.elapsed() >= Duration::from_secs(REFRESH_THROTTLE_SECS) {
+                                        refreshed.clear();
                                         break;
                                     }
                                     debug!("Woken up before {REFRESH_THROTTLE_SECS} seconds. Ignoring...");

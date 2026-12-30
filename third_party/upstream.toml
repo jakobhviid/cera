@@ -132,6 +132,28 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/pace.rs"
+source = "sdk"
+how = "follows"
+# The feature flags Cera reads (Proton's pace for the event loop), as the SDK's task asks them: once a round for each
+# account, and those of no account only when none has opened (patch 0026).
+paths = [
+    "project/mail/rust/core/core-common/src/context/services/global_feature_flags.rs",
+    "project/mail/rust/core/core-common/src/user_context/services/user_feature_flags.rs",
+]
+
+[[uses]]
+cera = "shared/cera-core/src/drafts.rs"
+source = "sdk"
+how = "follows"
+# A draft's body as the SDK cleans it on each save and opening (`maybe_sanitize`, patch 0025): the person's links kept
+# with their parameters, the UTM tracking ones taken out only when a message is read.
+paths = [
+    "project/mail/rust/mail/mail-common/src/draft/compose.rs",
+    "project/mail/rust/mail/mail-common/src/actions/draft/save.rs",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/forwarding.rs"
 source = "sdk"
 how = "follows"
@@ -396,7 +418,9 @@ cera = "shared/cera-calendar/src/zones.rs"
 source = "webclients"
 how = "ported"
 # The zones Proton refuses, sent as the ones it keeps, and the Windows and Outlook names files write
-# (`MANUAL_TIMEZONE_LINKS`, generated from the table as it stands).
+# (`MANUAL_TIMEZONE_LINKS`, generated from the table as it stands); the zones Proton keeps
+# (`FALLBACK_ALLOWED_SUPPORTED_TIMEZONES_LIST`), and an alias Proton does not keep sent as the zone it links to, as
+# `getSupportedTimezone` reads it through `timezone-support`'s `findTimeZone` (the links from tzdata 2026f).
 paths = ["packages/shared/lib/date/timezoneDatabase.ts", "packages/shared/lib/date/timezone.ts"]
 
 [[uses]]
