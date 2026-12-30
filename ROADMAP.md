@@ -82,6 +82,15 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
+**From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
+- **Day pressed from Agenda in a narrow window hangs the app** (600 or 360 wide: "Not Responding", about 190% CPU,
+  memory growing about 50 MB a second; seen twice on `ind-cera-gnome-1`; Day reached wide and then narrowed works).
+  Package C0, first and alone.
+- **A short event covers the next event's title** with most of the day shown: the layout counts 15 minutes, the tile
+  is drawn at least 20 pixels. C1.
+- **The Calendar window opens with focus on the period's first event,** drawn as selected; and search rows do not
+  name the account where two calendars share a name. C4.
+
 **Proton refuses an alias time zone** (found on the Mac VM by 8A, 2026-12-30): with the system's zone `US/Pacific`,
 the calendar's first look gets 2011, "The time zone is not supported". Cera passes the zone as the system names it;
 map aliases to the names Proton takes, as Proton's web client does (record the port in `third_party/upstream.toml`),
@@ -298,6 +307,13 @@ Each package is gated and merged alone; a beta after each wave.
   "optional" as the form's token does. Found with E2, for E4a: the read-first card closes when the repeat or invitees confirmation opens (it should stay
   open behind the dialog); the bottom sheet under 600sp was not seen on the VM; GTK tests cannot show a popover under
   broadway, so the card's tests build it in a window.
+  **Calendar review (2026-12-30):** `docs/design/calendar-review.md`, packages C0 to C5 (C0 the hang first and alone;
+  then C1 overlaps, wrapping, the past and the first hour, C4 opening on today, the mini month's week band, the
+  sidebar's headings and search rows naming the account, and C5 a date row in Go To and Ctrl+Shift+T, side by side;
+  then C2 the dark Soft colours and C3 Month and the narrow Agenda on C1's track), with additions to E5b (the new
+  card's title line, an opaque placeholder, after C2) and E4a (Day's pane open by default, the form's dates without
+  this year); four questions for the maintainer in the review. Waits for the maintainer's yes and their test of the
+  new card.
 ## For the maintainer to check live, with the beta
 
 The lab accounts are free and get no mail from outside Proton, so these are built and tested against the fake Proton
