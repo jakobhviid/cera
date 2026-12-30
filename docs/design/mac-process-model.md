@@ -206,7 +206,7 @@ read the others' bundles in the person's home (`~/Applications`, Downloads), so 
 **So Cera runs from `/Applications` alone** (8A's choice, 2026-12-30, the disk image already asking for it): a tree
 anywhere else starts no core, the core started there ends at once, and each app says "Move Cera Mail to Applications"
 with why ("Cera runs from the Applications folder, where its parts can check each other."), as it does for a copy run
-from the disk image (`Tree.inApplications`, `Tree.isTransient`). **Not chosen:** the kernel's record
+from the disk image (`cera_wire::tree`, read by each app through `cera-client` and by the core through `cera-bridge`). **Not chosen:** the kernel's record
 (`SecTaskCreateWithAuditToken`), which needs no file: its application identifier is not vouched for, since a binary
 signed ad hoc that claims `com.apple.application-identifier` as `<team>.dev.hviid.Cera.Dev.Calendar`, with no
 profile, runs, and the kernel reports the identifier it claimed (measured on the build Mac, macOS 27.2.1,
@@ -519,8 +519,9 @@ core is not started from there, and the window says "Move Cera Mail to Applicati
 Measured with the notarised disk image marked as a browser's download (section 11, row 11): Gatekeeper asks once
 whether to open it, then runs it from `AppTranslocation`; the window says "Move Cera Mail to Applications" and no core
 starts. A quarantined tree copied by something other than Finder is translocated from Applications too, and each nested
-app opened by itself is translocated alone, apart from its tree, so each app checks for itself (`Tree.isTransient`: a
-path under `AppTranslocation`, or a read-only volume). The Move button comes with the apps' frame (8B).
+app opened by itself is translocated alone, apart from its tree, so each app checks for itself (`cera_wire::tree`: a
+path under `AppTranslocation`, or a read-only volume). The page (8B) says how to move it and offers Quit, and Show in
+Finder for a tree elsewhere on the disk; Cera moves nothing itself, since a sandboxed app cannot write to Applications.
 
 **The disk image:** `Cera-<version>-<build>.dmg`, one signed and notarised image holding Cera Mail.app and a link to
 Applications, as Vox Nubis's. Signed inside out, each bundle with its own entitlements and profile (Xcode's archive
@@ -670,7 +671,7 @@ On the macOS test VM, with empty apps in the real bundle tree, Dev identities an
 **What the VM showed** (2026-12-30, 7B; macOS 27.2.1 on test VM 2; the empty apps of `mac/`, Cera Mail Dev signed for
 development, then Cera Mail 2.3.0 signed with Developer ID, notarised and installed from its disk image). The rows
 were proved with a hello of the frame's own in JSON lines; once the wire's frame and hello were built (7C), the
-apps and the core were changed to speak them (a Swift stub of each end, `mac/Shared/Frame/Wire.swift`) and rows 1, 2,
+apps and the core were changed to speak them (a Swift stub of each end, since replaced by `cera-client` in the apps, 8B) and rows 1, 2,
 3, 5 and 12 checked again on the Dev build: the three hellos welcome on protocol 1, a route carried and one held for an
 app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Cera, a line through `mcp.sock`.
 

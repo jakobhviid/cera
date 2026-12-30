@@ -631,8 +631,8 @@ Anything that is not specific to one platform lives in the core, once (PRINCIPLE
 | `cera-calendar` | every platform | lib | Calendar, which the public SDK lacks: listing calendars, events by range, creating and editing, recurrence and time zones, reminders, invitations sent and answered, its own store and event loop, the week's and month's layout ("Calendar") |
 | `cera-contacts` | every platform | lib | Creating and editing contact cards, which the SDK lacks: vCard's signed and encrypted parts ("Contacts") |
 | `cera-bridge` | the Mac | lib | Not built (M3). The bridge the Mac's core process calls through UniFFI: the core opened with the Mac's parts (the Keychain, the folders, notifications) as foreign traits ("The Mac") |
-| `cera-wire` | every platform | lib | What crosses between the Mac's core process and its three apps, defined once ("The wire"): frames, hello, the views' rows and changes, the one command message, routes; serde's types (UniFFI's too once the apps come, M3), with no dependency on the SDK. Served by `cera_core::remote` and tested in the gate on Linux |
-| `cera-client` | the Mac | lib | The three apps' end of the wire ("The wire"): hello, views kept from their snapshot and changes, commands, routes. Plain Rust on the caller's runtime until UniFFI comes with the apps (M3, 8B). It links no SDK and holds no state of its own |
+| `cera-wire` | every platform | lib | What crosses between the Mac's core process and its three apps, defined once ("The wire"): frames, hello, the views' rows and changes, the one command message, routes; serde's types, which `cera-client` gives Swift as UniFFI's remote types, with no dependency on the SDK; and the two facts both processes read, the socket's long path (`socket`) and where Cera may run from (`tree`). Served by `cera_core::remote` and tested in the gate on Linux |
+| `cera-client` | the Mac | lib | The three apps' end of the wire ("The wire"): hello, views kept from their snapshot and changes, commands, routes; and, through UniFFI, the apps' model of their connection (`app::AppClient`, "The apps' model") and the words said while no core can say them (`words`). It links no SDK and holds no state of its own |
 | `cera-linux` | Linux | lib | What Linux needs without a toolkit: the keyring, XDG folders, the tray on D-Bus, the search provider, the Background, FileTransfer and Global Shortcuts portals |
 | `cera` | Linux (GNOME) | bin | The GTK 4 and libadwaita app over `cera-core` |
 | `cera-dev` | the developer's machine | bin | A command line over `cera-core` that signs in, lists, reads, sends and makes events: for checking the core end to end with no window, and for agents to drive it. It keeps its own folder and sessions (`$CERA_DEV_HOME`, or `~/.local/share/cera-dev` and `~/.cache/cera-dev`), never the app's, so the two never rotate one refresh token |
@@ -2734,7 +2734,8 @@ it; the gate tests it on Linux over a real socket, the real core and the fake Pr
 budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` drive it with no Mac. It grows one window
 at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
 accounts and their standing, the sidebar's places with their counts, and Mark as Read; the core process's page while
-it is not open and its own commands; signing an account in; and an AI agent's look at the apps' windows.
+it is not open and its own commands; signing an account in; an AI agent's look at the apps' windows; and each app's
+window-level pages and menus.
 
 - **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
   head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; so far a window's picture for an AI agent). A head past 16 MB or a tail past
@@ -2768,6 +2769,16 @@ it is not open and its own commands; signing an account in; and an AI agent's lo
   account's section (its label, its folders' unread for when it is closed), its folders nested by `parent`, each in
   its colour where Proton's folder colours show (`Places::folder_colour`), and its labels with their dots. Each row
   carries its account and the place's ID for the commands and views that name it.
+- **The window's pages and menus** (`View::Pages`, `View::Menus`, read from the accounts' view, so they ask nothing
+  either): `pages`, by key, the sign-in window's first page (`sign-in`, naming the accounts Proton signed out), the
+  notice naming them with Sign In… while there are some (`signed-out`), and the most pressing of the accounts' notices
+  worded for the app (`notice`), each a page of the wire (a kind, a title, words and offers); `menus`, each app's menu
+  bar and Dock menu (`cera_core::mac_menus`, DESIGN.md's menus), every title and key from the command tables, an item
+  either a command of the core's, marked served or not (none is served yet: each window's package serves its own), or
+  an act of the app's own by name (About, Add Account…, Quit Cera, another app's window, Sign In Again for an account),
+  and a command the tables title only for what is selected left out until its window comes. A page's offer is likewise
+  a command, an act or a question asked first (`Offer::asks`). Every word of the sign-in is `cera_core::sign_in_page`'s,
+  which GNOME's page reads too.
 - **A command** (`ToCore::Command`; rule 6) is one message for every command: its name in the core's tables, its
   account, the rows' IDs as the views give them (the store's), whether they are conversations, and the place they are
   shown in. The answer is `done` with the rows it changed, or `refused` in the core's words; a later `failed` says
@@ -2792,15 +2803,15 @@ it is not open and its own commands; signing an account in; and an AI agent's lo
   page's words ("Cera is holding back: nothing is changed until it starts again.", "Cera cannot open your accounts
   yet: nothing is changed until it can."), and every view is empty.
 - **Signing in** (`ToCore::SignIn`, `CancelSignIn`; `FromCore::SignInPage`, `SignInEnded`; `remote::sign_in`): an app
-  asks, and the core begins the fork as a GNOME window does (`Core::begin_sign_in`) and sends Proton's page and the
-  code to show; the app opens the page in the browser from the front, so the core never opens a URL. The core waits
+  asks, and the core begins the fork as a GNOME window does (`Core::begin_sign_in`) and sends Proton's page, the code
+  to show, the code as a screen reader says it and the waiting page; the app opens the page in the browser from the front, so the core never opens a URL. The core waits
   for the person as GNOME's does (`wait_unless_cancelled`, every three seconds for nine minutes) and, signed in,
-  opens the account and serves it to every app in place of its signed-out row. The end is `signed-in`, `already`,
-  `cancelled` or `ended` with the words GNOME's page has (`SignInError::words`; "The sign-in request ended. Proton
-  keeps a sign-in request for nine minutes. Start again for a new code.") and whether starting again may help. One at
+  opens the account and serves it to every app in place of its signed-out row. The end is `signed-in`, `cancelled`,
+  `already` with its page (OK and Show Account) or `ended` with its page: after nine minutes "The sign-in request
+  ended." with Start Again, else the first page again with what went wrong (`SignInError::words`). One at
   a time, as one window has one: a new ask cancels the one waiting, and a connection that ends cancels its own.
-- **An AI agent looking** (`FromCore::Look`, `ToCore::Shown`, `ToCore::Drawn`; `remote::looks`, `remote::agents`;
-  protocol 3): the MCP server is the core's and the windows are the apps', so `get_state` asks each connected app
+- **An AI agent looking** (`FromCore::Look`, `ToCore::Shown`, `ToCore::Drawn`; `remote::looks`, `remote::agents`):
+  the MCP server is the core's and the windows are the apps', so `get_state` asks each connected app
   `Look::Windows` (with the accounts the agent sees, so a window names no other) and the app answers `Shown`, each
   window's kind (`mail`, `viewer`, `calendar`, `contacts`, `preferences`, `composer`, else `other`), size in points,
   whether it is the one in front and what it shows; `screenshot` asks the app that has the window (`mail` the Mail
@@ -2815,7 +2826,7 @@ it is not open and its own commands; signing an account in; and an AI agent's lo
   where it is the caller's own, the socket 0600, another user's process closed unanswered, a stale socket taken over
   and a live one refused. A path past `sockaddr_un`'s 104 bytes (a group container's under a long account name, Apple's
   own `sun_path` limit) is bound and connected to through an address built with its real length, up to the 252 bytes
-  `sun_len` allows (`mcp::server::long`; mac-process-model.md, 6). Beyond the user, each peer is checked by the
+  `sun_len` allows (`cera_wire::socket`, which the apps' end connects through too; mac-process-model.md, 6). Beyond the user, each peer is checked by the
   platform before its hello is read (`remote::PeerCheck`, on a thread that may wait), and one that fails is closed
   unanswered; Linux and the tests check the user alone. **The core process** (`remote::Process::start`) logs to its
   file first (`core::start_log`, so a held or locked start is in the log too), notes the start, opens the core and
@@ -2846,6 +2857,21 @@ it is not open and its own commands; signing an account in; and an AI agent's lo
   auto-reply, a page of All Mail and a batch of bodies for the content index), running on with apps coming and going
   nothing, started again the first look and the auto-reply alone (2, as each GNOME start), and held back the same two
   and nothing of the fills.
+
+- **The apps' model** (`cera_client::app::AppClient`, through UniFFI; the Swift is `mac/Shared/Client/`): every rule of
+  an app's connection, so Swift only does what only the Mac can (open the core through Launch Services, check its
+  code, restart the app, draw). A tree outside `/Applications` connects to nothing and says Move to Applications,
+  translocated or elsewhere (`cera_wire::tree`, rule of section 3 of mac-process-model.md). Else it says "Starting
+  Cera…", connects to `core.sock`, asks the platform once to open the core where nothing answers, and tries again every
+  200 ms for ten seconds before it says the core did not start, with Try Again. The core's code is held to the
+  platform's check before hello; a core of another build makes the app restart once as the bundle on disk now is (a
+  second time it says so and waits); a core of another tree is named and nothing restarts; a core that closes before
+  it answers is not asked again until Try Again. A connection that ends says "Reconnecting…" over what was drawn and is
+  made again with each open view opened again on it, never a command (rule 7; one in flight answers `Lost` in its
+  words); five welcomes within 25 seconds stop the making until Try Again, so a core that drops each app is never met
+  by a loop. Its words are `cera_client::words`, and `cera-bridge` reads Open at Login's "requires approval" as off
+  (`open_at_login`), as System Settings shows it. Tested over a real socket on the fake Proton
+  (`the_apps_model_starts_the_core_and_reconnects_with_its_views`).
 
 Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpak changes).
 
@@ -2955,12 +2981,21 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   `mac/release-profile.py` and the release is signed by hand with it; the apps' one group is team-prefixed and needs no
   profile. `mac/check.py` holds the entitlements and Info.plists to the design (only the core with a Keychain group,
   no network entitlement in Calendar and Contacts, the notice in each) and runs
-  the frame's Swift checks, among them the wire's messages as `cera-wire`'s own tests write them
-  (`the_frames_messages_have_these_shapes`). The core process's socket is `cera_core::remote`'s; until `cera-client` is
-  bridged (8B) the apps' end is a Swift stub of the wire (`mac/Shared/Frame/Wire.swift`): the frame, hello, `route` and
-  `routed` (Quit Cera's `quit` among them), `command` for the core process's own, the core's page, the sign-in, and
-  an AI agent's look at the windows (`mac/Shared/Looking/`: `Looking.answer` draws and says, `LookWire.swift` is its
-  messages).
+  the frame's Swift checks (the tree's places, the socket's long addresses, the peer requirement). The core process's
+  socket is `cera_core::remote`'s and the apps speak it through `cera-client` (`CeraClientBridge`, the generated Swift
+  with `mac/ClientBridge/`), each app linking it whole; each xcframework's module map sits in a folder named for its
+  module, so the two meet in no build folder. An AI agent's look at the windows comes through it too: the core's
+  `look` reaches `AppHost::look`, and `mac/Shared/Looking/` (`Looking.answer`, the one entry point) draws and says,
+  answering with `AppClient::shown` and `drawn`.
+- **The apps** (8B): each `App` has its window, for now its accounts as the core says them (`mac/Shared/Accounts/`)
+  in the connection's states (`mac/Shared/States/`: Starting Cera…, Reconnecting… over what was drawn, a page of the
+  core's or the client's in a `ContentUnavailableView`), the sign-in window (`mac/Shared/SignIn/`: the core's first
+  page, the code large and monospaced, the end, an account already in Cera; closing it cancels), its menu bar from the
+  core's menus (`CoreMenus`, placed in the system's groups: About, Settings and Add Account… in the app menu, Quit Cera
+  after the app's Quit, File for New, View above the toolbar's, the apps in the Window menu, and its own menus between
+  View and Window), and its Dock menu (`AppDelegate`, which also keeps the app running with its last window closed).
+  One `ClientModel` per app on the main actor keeps what the views last said and maps an act's name to the Mac's way
+  of doing it; nothing in it decides.
   `cera-dev serve` does not stand in for the core process: it is not sandboxed, holds no lock, Keychain item,
   notification or login item, and is not in the tree. `mcp.sock` is the core's own MCP server (8C; ARCHITECTURE.md, "Cera for AI
   agents", "On the Mac"), not Swift's.

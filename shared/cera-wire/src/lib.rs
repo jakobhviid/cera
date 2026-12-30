@@ -9,6 +9,8 @@
 //!   key, and a snapshot again when the app fell behind; a command is one message naming the core's own command; a
 //!   route is a link the core carries to the app whose window it is.
 //! - [`views`]: the rows of each view and their changes.
+//! - [`socket`]: a socket at a long path, as the Mac's group container gives one; [`tree`]: whether the bundle tree
+//!   runs from where Cera's processes can check each other, the rule the core and the apps both hold to.
 //!
 //! It grows one window at a time: a message is added with the view that draws it, never ahead of it (ROADMAP.md, M3).
 //! Every change to a message after hello raises [`PROTOCOL`].
@@ -16,8 +18,10 @@
 pub mod frame;
 pub mod hello;
 pub mod messages;
+pub mod socket;
+pub mod tree;
 pub mod views;
 
 /// The wire's own version, said at hello: raised with every change to a message after hello, so two builds that
 /// carry no build number (a build of one's own) and speak different messages refuse each other too.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;

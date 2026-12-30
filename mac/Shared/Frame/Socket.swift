@@ -1,5 +1,6 @@
-// A Unix socket: the wire's frames on core.sock (Wire.swift), the AI agents' lines on mcp.sock. The path may be longer than sockaddr_un's 104 bytes: macOS takes an address up to 255 bytes long, its length in
-// sun_len (mac-process-model.md, section 6, "A socket's path is short on the Mac").
+// A Unix socket for the core's MCP server and the tool, whose lines cross mcp.sock (core.sock is cera-client's and
+// cera-bridge's, in Rust). The path may be longer than sockaddr_un's 104 bytes: macOS takes an address up to 255 bytes
+// long, its length in sun_len (mac-process-model.md, section 6, "A socket's path is short on the Mac").
 import Darwin
 import Foundation
 

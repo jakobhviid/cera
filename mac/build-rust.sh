@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Cera's Rust on the Mac: the core process's bridge (shared/cera-bridge, over the core) and cera-dev for Apple silicon,
-# alone (the apps are arm64 only, docs/design/mac-process-model.md), with the release line's version built in; the
-# bridge's Swift bindings, made from the library itself, and the xcframework that wraps it, which project.yml's
-# CeraCoreBridge and CeraCore link; or the workspace's tests, the GTK app's crates (linux/) left out. Runs on an Apple
+# Cera's Rust on the Mac: the core process's bridge (shared/cera-bridge, over the core), the apps' client
+# (shared/cera-client, over the wire alone) and cera-dev for Apple silicon, alone (the apps are arm64 only,
+# docs/design/mac-process-model.md), with the release line's version built in; each library's Swift bindings, made
+# from the library itself, and the xcframework that wraps it, which project.yml's CeraCoreBridge and CeraCore, and
+# CeraClientBridge and the three apps, link; or the workspace's tests, the GTK app's crates (linux/) left out. Runs on an Apple
 # silicon Mac with rustup's aarch64-apple-darwin target, over SSH through ci/mac.sh sh. Adapted from Vox Nubis's.
 #
 #   mac/build-rust.sh [debug|release]      the bridge, its bindings and cera-dev (release when not given)
@@ -102,19 +103,34 @@ native=$(cargo rustc -p cera-bridge --lib "${cargo_profile[@]}" --target "$targe
   | tee /dev/stderr | sed -n 's/.*native-static-libs: //p' | tail -n 1)
 [ -n "$native" ] || { echo "rustc named no native libraries for the bridge" >&2; exit 1; }
 
-rm -rf "$out/CeraBridge.xcframework" "$out/Generated" "$out/headers"
-mkdir -p "$out/Generated" "$out/headers"
-# The bindings come from the library's own metadata, so they always match what was built.
-cargo run -q -p cera-bridge --features bindgen --bin uniffi-bindgen -- generate \
-  --library "target/$target/$profile/libcera_bridge.dylib" --language swift --out-dir "$out/Generated"
-mv "$out/Generated/cera_bridgeFFI.h" "$out/headers/"
-mv "$out/Generated/cera_bridgeFFI.modulemap" "$out/headers/module.modulemap"
-xcodebuild -create-xcframework -library "target/$target/$profile/libcera_bridge.a" -headers "$out/headers" \
-  -output "$out/CeraBridge.xcframework" >/dev/null
+# The apps' client, the same way: the wire and nothing of the SDK's (docs/design/mac-process-model.md, 3).
+client_native=$(cargo rustc -p cera-client --lib "${cargo_profile[@]}" --target "$target" -- --print native-static-libs 2>&1 \
+  | tee /dev/stderr | sed -n 's/.*native-static-libs: //p' | tail -n 1)
+[ -n "$client_native" ] || { echo "rustc named no native libraries for the client" >&2; exit 1; }
+
+# bindings CRATE BINDGEN LIBRARY XCFRAMEWORK GENERATED HEADERS: a library's Swift bindings, from its own metadata so
+# they always match what was built, and the xcframework of its static library with their header.
+bindings() {
+  local crate=$1 bindgen=$2 library=$3 framework=$4 generated=$5 headers=$6
+  rm -rf "$out/$framework" "$out/$generated" "$out/$headers"
+  mkdir -p "$out/$generated" "$out/$headers"
+  cargo run -q -p "$crate" --features bindgen --bin "$bindgen" -- generate \
+    --library "target/$target/$profile/lib$library.dylib" --language swift --out-dir "$out/$generated"
+  # In a folder named as the module, so the two xcframeworks' module maps do not meet in the build's include/, and
+  # Clang finds each by its name.
+  mkdir -p "$out/$headers/${library}FFI"
+  mv "$out/$generated/${library}FFI.h" "$out/$headers/${library}FFI/"
+  mv "$out/$generated/${library}FFI.modulemap" "$out/$headers/${library}FFI/module.modulemap"
+  xcodebuild -create-xcframework -library "target/$target/$profile/lib$library.a" -headers "$out/$headers" \
+    -output "$out/$framework" >/dev/null
+}
+bindings cera-bridge uniffi-bindgen cera_bridge CeraBridge.xcframework Generated headers
+bindings cera-client uniffi-bindgen-client cera_client CeraClient.xcframework GeneratedClient client-headers
 # Xcode copies the xcframework's library and headers into each build folder once and does not copy them again when
 # the bridge changes, so the build then fails at the bindings' checksums (Vox Nubis's lesson): forgetting each build
-# folder's build database makes the next build copy them again, and costs seconds.
-for database in "$out"/*/Build/Intermediates.noindex/XCBuildData; do
+# folder's build database makes the next build copy them again, and costs seconds. The headers it copied go too, so
+# none of an earlier layout is left to be found beside the new.
+for database in "$out"/*/Build/Intermediates.noindex/XCBuildData "$out"/*/Build/Products/*/include; do
   if [ -d "$database" ]; then rm -rf "$database"; fi
 done
 
@@ -123,6 +139,6 @@ done
 # "Versioning"). The core's own build number (hello's) is the given one alone, empty in a build of one's own; and the
 # libraries rustc named, for the core's link.
 core_build=${CERA_BUILD:-}
-printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\nCERA_FULL_VERSION = %s\nCERA_CORE_BUILD = %s\nCERA_RUST_LIBS = %s\n' \
-  "${version%%-*}" "$build" "$version" "$core_build" "$native" > "$out/Version.xcconfig"
-echo "built $out/CeraBridge.xcframework, $out/Generated/cera_bridge.swift and target/$target/$profile/cera-dev ($version, build $build)"
+printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\nCERA_FULL_VERSION = %s\nCERA_CORE_BUILD = %s\nCERA_RUST_LIBS = %s\nCERA_CLIENT_LIBS = %s\n' \
+  "${version%%-*}" "$build" "$version" "$core_build" "$native" "$client_native" > "$out/Version.xcconfig"
+echo "built $out/CeraBridge.xcframework, $out/CeraClient.xcframework, their bindings and target/$target/$profile/cera-dev ($version, build $build)"

@@ -1,7 +1,7 @@
 // Who is at the other end of a socket (mac-process-model.md, section 3, "Who may connect"): the kernel's audit token
 // for the peer (LOCAL_PEERTOKEN), from it the peer's code (SecCodeCopyGuestWithAttributes), held by Security to Cera's
 // team and the identifiers allowed (SecCodeCheckValidity). Security reads the peer's bundle from disk, which the
-// sandbox allows for a tree in `/Applications` alone, so Cera runs from there (Tree.inApplications). What the kernel
+// sandbox allows for a tree in `/Applications` alone, so Cera runs from there (`cera_wire::tree`). What the kernel
 // holds of the peer without the disk (SecTask) is said beside a refusal, never trusted: an ad-hoc signature can claim
 // any application identifier, and the kernel reports it (measured, 8A). The core checks each app, each app the core.
 import Darwin

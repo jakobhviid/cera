@@ -7,9 +7,30 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Plain Rust over `cera-wire`: no SDK, no store, no state but what the core sends (UniFFI comes with the apps, M3 8B).
+[lib]
+# `staticlib` is what the three apps link (mac/ClientBridge); `cdylib` is what UniFFI reads the bindings from; `lib`
+# for the core's tests and cera-dev.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+# UniFFI's bindings generator, at this crate's UniFFI version, as cera-bridge's (mac/build-rust.sh).
+[[bin]]
+name = "uniffi-bindgen-client"
+path = "src/bin/uniffi-bindgen-client.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+# Plain Rust over `cera-wire`: no SDK, no store, no state but what the core sends, and UniFFI for the apps' Swift.
 [dependencies]
 cera-wire = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-util", "sync", "rt"] }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "rt", "rt-multi-thread", "time"] }
 tracing = { workspace = true }
+# cera-bridge's version.
+uniffi = "0.32"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "rt", "rt-multi-thread", "time", "macros"] }

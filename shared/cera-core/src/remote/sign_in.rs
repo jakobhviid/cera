@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc};
 
 use super::{Inner, Served};
 use crate::account_names::AccountNames;
+use crate::sign_in_page;
 use crate::sign_in::{POLL_INTERVAL, SIGN_IN_ENDS, SignInError};
 
 /// The sign-in waiting: which connection asked, its ask, and its cancel.
@@ -39,9 +40,9 @@ async fn send(out: &mpsc::Sender<Frame>, message: &FromCore) {
 /// The sign-in `ask` of `connection`, from its beginning to its end, each said to `out`.
 pub(super) async fn run(inner: Arc<Inner>, connection: u64, ask: Ask, out: mpsc::Sender<Frame>) {
     let ended = |end| FromCore::SignInEnded { ask, end };
+    let failed = |words: String| SignInEnd::Ended { page: sign_in_page::ended_page(false, &words, &inner.signed_out_names()) };
     let Some(core) = inner.core() else {
-        let words = "Cera cannot sign in while it is not open.".to_owned();
-        send(&out, &ended(SignInEnd::Ended { words, again: false })).await;
+        send(&out, &ended(failed("Cera cannot sign in while it is not open.".to_owned()))).await;
         return;
     };
     let cancel = Arc::new(Notify::new());
@@ -53,27 +54,29 @@ pub(super) async fn run(inner: Arc<Inner>, connection: u64, ask: Ask, out: mpsc:
         Ok(sign_in) => sign_in,
         Err(error) => {
             inner.done_signing(connection, ask);
-            send(&out, &ended(SignInEnd::Ended { words: error.words(), again: error.worth_again() })).await;
+            send(&out, &ended(failed(error.words()))).await;
             return;
         }
     };
-    send(&out, &FromCore::SignInPage { ask, page: sign_in.url().to_string(), code: sign_in.user_code().to_owned() }).await;
+    let code = sign_in.user_code().to_owned();
+    let spoken = sign_in_page::spoken_code(&code);
+    send(&out, &FromCore::SignInPage { ask, page: sign_in.url().to_string(), code, spoken, shown: sign_in_page::waiting_page() }).await;
     let waited = sign_in.wait_unless_cancelled(POLL_INTERVAL, SIGN_IN_ENDS, &cancel).await;
     inner.done_signing(connection, ask);
     let end = match waited {
         Ok(signed_in) => match serve_signed_in(&inner, &core, &signed_in.user_id).await {
             Ok(()) => SignInEnd::SignedIn { account: signed_in.user_id },
-            Err(words) => SignInEnd::Ended { words, again: false },
+            Err(words) => failed(words),
         },
-        Err(SignInError::AlreadySignedIn(account)) => SignInEnd::Already { account },
+        Err(SignInError::AlreadySignedIn(account)) => {
+            let label = inner.accounts.borrow().iter().find(|served| served.account.user_id == account).map(|served| served.label.clone());
+            let page = sign_in_page::already_page(label.as_deref().unwrap_or("That account"));
+            SignInEnd::Already { account, page }
+        }
         Err(SignInError::Cancelled) => SignInEnd::Cancelled,
-        // Nine minutes passed: the words of GNOME's "The sign-in request ended." page, and a new code at once.
-        Err(SignInError::TimedOut) => SignInEnd::Ended {
-            words: "The sign-in request ended. Proton keeps a sign-in request for nine minutes. Start again for a new code."
-                .to_owned(),
-            again: true,
-        },
-        Err(error) => SignInEnd::Ended { words: error.words(), again: error.worth_again() },
+        // Nine minutes passed: GNOME's "The sign-in request ended." page, and a new code one button away.
+        Err(SignInError::TimedOut) => SignInEnd::Ended { page: sign_in_page::ended_page(true, "", &[]) },
+        Err(error) => failed(error.words()),
     };
     let how = match &end {
         SignInEnd::SignedIn { .. } => "signed in",

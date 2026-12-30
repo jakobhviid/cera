@@ -1,6 +1,6 @@
 // What an AI agent sees of this app (ARCHITECTURE.md, "Cera for AI agents", Interface): the MCP server is the core's and
-// the windows are the app's, so the core asks over the wire (cera_wire::messages::Look) and the app answers for its own
-// windows, which it draws itself with AppKit: no screen recording, no osascript, and nothing else on the screen in
+// the windows are the app's, so the core asks over the wire (cera_wire::messages::Look, through cera-client's
+// `AppHost.look`) and the app answers for its own windows (`AppClient.shown` and `drawn`), which it draws itself with AppKit: no screen recording, no osascript, and nothing else on the screen in
 // the picture. `get_state` is the windows' kinds, sizes and which is in front; `screenshot` is one window as a PNG in
 // the answer's tail. It reads what the windows already show and asks nothing of the core or Proton.
 //
@@ -8,6 +8,7 @@
 // Calendar's view and days), naming only the accounts the agent sees.
 #if !CERA_CORE
 import AppKit
+import CeraClientBridge
 import WebKit
 
 @MainActor
@@ -40,11 +41,11 @@ enum Looking {
     /// This app is in front, and `window` is its key window.
     private static func isFront(_ window: NSWindow) -> Bool { NSApp.isActive && window.isKeyWindow }
 
-    static func windows(in app: Kind, seen: [String]) -> [WireWindow] {
+    static func windows(in app: Kind, seen: [String]) -> [LookWindow] {
         shown(in: app).map { shown in
             let size = shown.window.frame.size
-            return WireWindow(
-                window: shown.kind, width: Int(size.width), height: Int(size.height),
+            return LookWindow(
+                window: shown.kind, width: Int32(size.width), height: Int32(size.height),
                 front: isFront(shown.window), shows: Self.shows(shown.window, seen))
         }
     }
@@ -60,32 +61,26 @@ enum Looking {
         }
     }
 
-    /// Answers the core's look `ask` over `socket`.
-    static func answer(ask: UInt64, look: WireLook, over socket: UnixSocket, in app: Kind) {
-        switch look.look {
-        case "windows":
-            let answer = LookAnswer(type: "shown", ask: ask, windows: windows(in: app, seen: look.seen ?? []))
-            try? socket.send(answer)
-        case "picture":
-            let which = look.window ?? "front"
+    /// Answers the core's look `ask` through `client`: the one entry point.
+    static func answer(ask: UInt64, look: Look, through client: AppClient, in app: Kind) {
+        switch look {
+        case .windows(let seen):
+            client.shown(ask: ask, windows: windows(in: app, seen: seen))
+        case .picture(let which):
             Task { @MainActor in
-                var answer = LookAnswer(type: "drawn", ask: ask)
-                var png = Data()
-                if let found = window(which, in: app) {
-                    if let drawn = await draw(found.window) {
-                        let size = found.window.frame.size
-                        answer.drawn = WireDrawn(drawn: "picture", window: found.kind, width: Int(size.width), height: Int(size.height))
-                        png = drawn
-                    } else {
-                        answer.drawn = WireDrawn(drawn: "nothing", words: "The window could not be drawn.")
-                    }
-                } else {
-                    answer.drawn = WireDrawn(drawn: "nothing", words: "No \(which) window here.")
+                guard let found = window(which, in: app) else {
+                    client.drawn(ask: ask, drawn: .nothing(words: "No \(which) window here."), png: Data())
+                    return
                 }
-                try? socket.send(answer, tail: png)
+                guard let png = await draw(found.window) else {
+                    client.drawn(ask: ask, drawn: .nothing(words: "The window could not be drawn."), png: Data())
+                    return
+                }
+                let size = found.window.frame.size
+                client.drawn(
+                    ask: ask, drawn: .picture(window: found.kind, width: Int32(size.width), height: Int32(size.height)),
+                    png: png)
             }
-        default:
-            break
         }
     }
 

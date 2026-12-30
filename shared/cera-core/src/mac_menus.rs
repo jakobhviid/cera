@@ -1,0 +1,386 @@
+//! The Mac apps' menu bars and Dock menus (docs/design/mac.md, "The menu bar" and "The Dock and the app's life"),
+//! laid out from the core's command tables, so a menu item has the title and the key Go To and GNOME give the same
+//! command (`commands`, `calendar_commands`, `contacts_commands`): where an item sits is the Mac's, what it is called
+//! and what it does the core's. The core serves them to each app (`remote`, `View::Menus`); the apps draw them.
+//!
+//! Within a menu the commands of one thing come in the core's one order (`one_list::MESSAGE_ACTIONS`). An item is
+//! dimmed until its window's package serves it, never hidden. The app's own acts (Add Account…, About Cera, Quit
+//! Cera, the Window menu's three apps, Sign In Again) are the app's to do and are served from the start.
+
+use cera_wire::hello::App;
+use cera_wire::views::{MenuItem, MenuRow};
+
+use crate::commands::Platform;
+
+/// The apps' own acts, by their names on the wire.
+pub mod act {
+    pub const ABOUT: &str = "about";
+    pub const ADD_ACCOUNT: &str = "add-account";
+    pub const QUIT_CERA: &str = "quit-cera";
+    pub const SHOW_MAIL: &str = "show-mail";
+    pub const SHOW_CALENDAR: &str = "show-calendar";
+    pub const SHOW_CONTACTS: &str = "show-contacts";
+    pub const SIGN_IN_AGAIN: &str = "sign-in-again";
+}
+
+/// Which table a command is read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Table {
+    Mail,
+    Calendar,
+    Contacts,
+}
+
+/// A command's title and Mac key, from its table; none where the table has no such command.
+fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
+    match table {
+        Table::Mail => crate::commands::definition(name).map(|definition| (definition.title.to_owned(), definition.key(Platform::Mac))),
+        Table::Calendar => crate::calendar_commands::definition(name)
+            .and_then(|definition| Some((definition.shortcut_title()?, definition.mac.map(str::to_owned)))),
+        Table::Contacts => crate::contacts_commands::definition(name)
+            .and_then(|definition| Some((definition.shortcut_title()?, definition.mac.map(str::to_owned)))),
+    }
+}
+
+/// The commands the apps can do now, through the wire, with no window giving them rows: none yet. Each window's
+/// package adds those it serves (ROADMAP.md, M3).
+const SERVED: &[&str] = &[];
+
+fn command(table: Table, name: &str) -> MenuItem {
+    command_titled(table, name, None)
+}
+
+/// A command whose title in the Mac's frame differs from the table's (Settings… for Preferences…). One the table
+/// titles only in a state (Accept, while an invitation is shown; Show All Calendars, while some are hidden), which a
+/// menu bar read once cannot say, has no title here and is left out by [`tidy`]: it waits for its window's package.
+fn command_titled(table: Table, name: &str, title: Option<&str>) -> MenuItem {
+    let (titled, key) = from_table(table, name).unwrap_or_default();
+    MenuItem {
+        title: title.map_or(titled, str::to_owned),
+        key,
+        command: Some(name.to_owned()),
+        served: SERVED.contains(&name),
+        ..MenuItem::default()
+    }
+}
+
+fn own(act: &str, title: &str, key: Option<&str>) -> MenuItem {
+    MenuItem { title: title.to_owned(), key: key.map(str::to_owned), act: Some(act.to_owned()), served: true, ..MenuItem::default() }
+}
+
+fn separator() -> MenuItem {
+    MenuItem { separator: true, ..MenuItem::default() }
+}
+
+fn menu(key: &str, title: &str, items: Vec<MenuItem>) -> MenuRow {
+    MenuRow { key: key.to_owned(), title: title.to_owned(), items: tidy(items) }
+}
+
+/// The items with a title, and no separator first, last or beside another.
+fn tidy(items: Vec<MenuItem>) -> Vec<MenuItem> {
+    let mut kept: Vec<MenuItem> = Vec::new();
+    for item in items.into_iter().filter(|item| item.separator || !item.title.is_empty()) {
+        if item.separator && kept.last().is_none_or(|last| last.separator) {
+            continue;
+        }
+        kept.push(item);
+    }
+    if kept.last().is_some_and(|last| last.separator) {
+        kept.pop();
+    }
+    kept
+}
+
+/// The Window menu's three apps (⌥⌘1 to ⌥⌘3), each the app's own act of opening it.
+fn apps(but: Option<App>) -> Vec<MenuItem> {
+    [(App::Mail, act::SHOW_MAIL, "Cera Mail", "⌥⌘1"), (App::Calendar, act::SHOW_CALENDAR, "Cera Calendar", "⌥⌘2"), (
+        App::Contacts,
+        act::SHOW_CONTACTS,
+        "Cera Contacts",
+        "⌥⌘3",
+    )]
+    .into_iter()
+    .filter(|(app, ..)| Some(*app) != but)
+    .map(|(_, act, title, key)| own(act, title, but.is_none().then_some(key)))
+    .collect()
+}
+
+/// The app's own menu, after the system's name for it: About Cera, Settings…, Add Account…, and Quit Cera with no
+/// key below the app's own Quit (mac-process-model.md, 5).
+fn app_menu() -> MenuRow {
+    menu(
+        "app",
+        "",
+        vec![
+            own(act::ABOUT, "About Cera", None),
+            separator(),
+            command_titled(Table::Mail, "preferences", Some("Settings…")),
+            own(act::ADD_ACCOUNT, &from_table(Table::Mail, "add-account").map_or_else(|| "Add Account…".to_owned(), |(title, _)| title), None),
+            separator(),
+            own(act::QUIT_CERA, "Quit Cera", None),
+        ],
+    )
+}
+
+fn mail_menus() -> Vec<MenuRow> {
+    let message: Vec<MenuItem> = crate::one_list::MESSAGE_ACTIONS
+        .iter()
+        .enumerate()
+        .flat_map(|(at, group)| {
+            let mut items: Vec<MenuItem> = if at == 0 { Vec::new() } else { vec![separator()] };
+            items.extend(group.iter().map(|name| command(Table::Mail, name)));
+            items
+        })
+        .collect();
+    vec![
+        app_menu(),
+        menu(
+            "file",
+            "File",
+            vec![command(Table::Mail, "new-message"), command(Table::Mail, "new-viewer-window")],
+        ),
+        menu(
+            "view",
+            "View",
+            vec![
+                command(Table::Mail, "show-sidebar"),
+                separator(),
+                command(Table::Mail, "show-unread"),
+                command(Table::Mail, "show-starred"),
+                command(Table::Mail, "show-attachments"),
+                command(Table::Mail, "show-to-me"),
+                command(Table::Mail, "clear-filter"),
+                separator(),
+                command(Table::Mail, "sort-date"),
+                command(Table::Mail, "sort-sender"),
+                command(Table::Mail, "sort-subject"),
+                command(Table::Mail, "sort-size"),
+                command(Table::Mail, "sort-unread"),
+                separator(),
+                command(Table::Mail, "next-message"),
+                command(Table::Mail, "previous-message"),
+                command(Table::Mail, "next-unread"),
+                command(Table::Mail, "previous-unread"),
+                separator(),
+                command(Table::Mail, "zoom-in"),
+                command(Table::Mail, "zoom-out"),
+                command(Table::Mail, "zoom-reset"),
+            ],
+        ),
+        menu(
+            "mailbox",
+            "Mailbox",
+            vec![
+                command(Table::Mail, "refresh"),
+                separator(),
+                command(Table::Mail, "mark-all-read"),
+                separator(),
+                command(Table::Mail, "new-folder"),
+                command(Table::Mail, "new-label"),
+                separator(),
+                command(Table::Mail, "empty-trash"),
+                command(Table::Mail, "empty-spam"),
+            ],
+        ),
+        menu("message", "Message", message),
+        menu("window", "Window", apps(None)),
+    ]
+}
+
+fn calendar_menus() -> Vec<MenuRow> {
+    let c = |name| command(Table::Calendar, name);
+    vec![
+        app_menu(),
+        menu(
+            "file",
+            "File",
+            vec![c("new-event"), c("new-calendar"), c("subscribe-calendar"), c("add-holidays"), c("new-booking-page"), separator(), c("import-events")],
+        ),
+        menu(
+            "view",
+            "View",
+            vec![
+                c("view-day"),
+                c("view-week"),
+                c("view-month"),
+                c("view-year"),
+                separator(),
+                c("today"),
+                c("next"),
+                c("previous"),
+                separator(),
+                c("sidebar"),
+                c("show-all-calendars"),
+                separator(),
+                c("zoom-in"),
+                c("zoom-out"),
+                c("zoom-reset"),
+                separator(),
+                c("refresh"),
+            ],
+        ),
+        menu(
+            "event",
+            "Event",
+            vec![
+                c("edit-event"),
+                c("duplicate-event"),
+                separator(),
+                c("accept-invitation"),
+                c("maybe-invitation"),
+                c("decline-invitation"),
+                c("join-meeting"),
+                c("show-invitation"),
+                separator(),
+                c("event-earlier"),
+                c("event-later"),
+                c("event-day-earlier"),
+                c("event-day-later"),
+                separator(),
+                c("delete-event"),
+            ],
+        ),
+        menu("window", "Window", apps(None)),
+    ]
+}
+
+fn contacts_menus() -> Vec<MenuRow> {
+    let c = |name| command(Table::Contacts, name);
+    vec![
+        app_menu(),
+        menu(
+            "file",
+            "File",
+            vec![c("new-contact"), c("new-group"), c("new-contact-from-clipboard"), separator(), c("import-contacts"), c("export-contacts")],
+        ),
+        menu(
+            "view",
+            "View",
+            vec![
+                c("sidebar"),
+                separator(),
+                c("sort-first-name"),
+                c("sort-surname"),
+                c("names-first-last"),
+                c("names-last-first"),
+                separator(),
+                c("refresh"),
+            ],
+        ),
+        menu(
+            "card",
+            "Card",
+            vec![
+                c("edit-contact"),
+                c("add-to-group"),
+                c("merge-contacts"),
+                c("look-for-duplicates"),
+                separator(),
+                c("new-message-to"),
+                c("new-event-with"),
+                c("show-mail-with"),
+                c("copy-address"),
+                c("share-contact"),
+                separator(),
+                c("delete-contacts"),
+            ],
+        ),
+        menu("window", "Window", apps(None)),
+    ]
+}
+
+/// The Dock menu of `app`: its new item (and Mail's New Viewer Window), the other two apps, Sign In Again for each
+/// account Proton signed out (by its label and key), and Quit Cera.
+fn dock(app: App, signed_out: &[(String, String)]) -> MenuRow {
+    let mut items = match app {
+        App::Calendar => vec![command(Table::Calendar, "new-event")],
+        App::Contacts => vec![command(Table::Contacts, "new-contact")],
+        App::Mail | App::Tool => vec![command(Table::Mail, "new-message"), command(Table::Mail, "new-viewer-window")],
+    };
+    // A Dock menu draws no keys.
+    for item in &mut items {
+        item.key = None;
+    }
+    items.push(separator());
+    items.extend(apps(Some(app)));
+    if !signed_out.is_empty() {
+        items.push(separator());
+        for (key, label) in signed_out {
+            items.push(MenuItem { account: Some(key.clone()), ..own(act::SIGN_IN_AGAIN, &crate::tray::sign_in_words(label), None) });
+        }
+    }
+    items.push(separator());
+    items.push(own(act::QUIT_CERA, "Quit Cera", None));
+    menu("dock", "", items)
+}
+
+/// The menus of `app`, its menu bar's in order and then its Dock menu, with `signed_out` (an account's key and label)
+/// offered Sign In Again.
+pub fn menus(app: App, signed_out: &[(String, String)]) -> Vec<MenuRow> {
+    let mut menus = match app {
+        App::Calendar => calendar_menus(),
+        App::Contacts => contacts_menus(),
+        App::Mail | App::Tool => mail_menus(),
+    };
+    menus.push(dock(app, signed_out));
+    menus
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(app: App) -> Vec<MenuItem> {
+        menus(app, &[]).into_iter().flat_map(|menu| menu.items).collect()
+    }
+
+    #[test]
+    fn every_command_is_one_the_tables_have_with_their_title_and_key() {
+        for app in [App::Mail, App::Calendar, App::Contacts] {
+            for menu in menus(app, &[]) {
+                assert!(menu.items.first().is_some_and(|item| !item.separator), "{} starts with an item", menu.key);
+                assert!(menu.items.windows(2).all(|two| !(two[0].separator && two[1].separator)), "{}", menu.key);
+            }
+            for item in items(app) {
+                assert!(item.separator || !item.title.is_empty(), "an item without a title in {app:?}");
+                assert!(item.separator || item.command.is_some() != item.act.is_some(), "{} is a command or an act", item.title);
+            }
+        }
+        let mail = items(App::Mail);
+        let reply = mail.iter().find(|item| item.command.as_deref() == Some("reply")).expect("Reply");
+        assert_eq!((reply.title.as_str(), reply.key.as_deref()), ("Reply", Some("⌘R")));
+        let settings = mail.iter().find(|item| item.command.as_deref() == Some("preferences")).expect("Settings");
+        assert_eq!((settings.title.as_str(), settings.key.as_deref()), ("Settings…", Some("⌘,")));
+        let calendar = items(App::Calendar);
+        let day = calendar.iter().find(|item| item.command.as_deref() == Some("view-day")).expect("Day");
+        assert_eq!((day.title.as_str(), day.key.as_deref()), ("Day View", Some("⌘1")));
+        assert!(calendar.iter().all(|item| item.command.as_deref() != Some("accept-invitation")), "titled only in its state");
+    }
+
+    #[test]
+    fn the_message_menu_is_in_the_one_order_of_a_messages_actions() {
+        let message = menus(App::Mail, &[]).into_iter().find(|menu| menu.key == "message").expect("Message");
+        let names: Vec<&str> = message.items.iter().filter_map(|item| item.command.as_deref()).collect();
+        let order: Vec<&str> = crate::one_list::MESSAGE_ACTIONS.iter().flat_map(|group| group.iter().copied()).collect();
+        assert_eq!(names, order);
+    }
+
+    #[test]
+    fn the_apps_own_acts_are_served_and_the_commands_wait_for_their_windows() {
+        for item in items(App::Contacts) {
+            assert_eq!(item.served, item.act.is_some(), "{}", item.title);
+        }
+    }
+
+    #[test]
+    fn the_dock_offers_the_other_apps_and_each_account_to_sign_in_again() {
+        let signed_out = [("u2".to_owned(), "Work".to_owned())];
+        let dock = menus(App::Calendar, &signed_out).pop().expect("the Dock menu");
+        assert_eq!(dock.key, "dock");
+        let titles: Vec<&str> = dock.items.iter().filter(|item| !item.separator).map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["New Event", "Cera Mail", "Cera Contacts", "Work Must Sign In Again…", "Quit Cera"]);
+        assert!(dock.items.iter().all(|item| item.key.is_none()), "a Dock menu draws no keys");
+        let again = dock.items.iter().find(|item| item.act.as_deref() == Some(act::SIGN_IN_AGAIN)).expect("Sign In Again");
+        assert_eq!(again.account.as_deref(), Some("u2"));
+    }
+}

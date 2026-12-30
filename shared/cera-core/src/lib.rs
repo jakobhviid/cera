@@ -56,6 +56,7 @@ pub mod links;
 pub mod linkify;
 pub mod locating;
 pub mod login;
+pub mod mac_menus;
 #[cfg(test)]
 mod lookalike_corpus;
 pub mod mail;
@@ -91,6 +92,7 @@ pub mod shortcuts;
 pub mod snoozing;
 pub mod states;
 pub mod sign_in;
+pub mod sign_in_page;
 pub mod signatures;
 mod stores;
 pub mod threads;

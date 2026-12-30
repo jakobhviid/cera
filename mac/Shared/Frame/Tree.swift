@@ -1,7 +1,6 @@
 // The bundle tree and the identities each of the four processes reads from its Info.plist (mac/Config/*-Info.plist,
 // docs/design/mac-process-model.md, section 7): which process this is, where the others are, the App Group's
-// container and the sockets in it. A placeholder frame until cera-client is bridged (ROADMAP.md, M3, 8B); what it
-// proves is written in mac-process-model.md, section 11.
+// container and the sockets in it. Where the tree may run from is the Rust's (`cera_wire::tree`).
 import Foundation
 import os
 
@@ -106,20 +105,10 @@ struct Tree: Sendable {
     var coreSocketPath: String? { groupContainer?.appendingPathComponent("core.sock").path }
     var mcpSocketPath: String? { groupContainer?.appendingPathComponent("mcp.sock").path }
 
-    /// The tree runs from a place that goes away (section 7): Gatekeeper's translocation of a downloaded copy, or a
-    /// read-only volume such as the disk image. No core is started from there.
-    var isTransient: Bool { Tree.isTransient(root) }
-
-    /// Whether the tree is in `/Applications` (or a folder in it), the one place the processes can check each other's
-    /// code: the sandbox lets none of them read another's bundle anywhere else (mac-process-model.md, section 3).
-    var inApplications: Bool { Tree.inApplications(root) }
-
-    static func inApplications(_ url: URL) -> Bool { url.standardizedFileURL.path.hasPrefix("/Applications/") }
-
-    static func isTransient(_ url: URL) -> Bool {
-        if url.path.contains("/AppTranslocation/") { return true }
-        let readOnly = try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly
-        return readOnly == true
+    /// Whether the tree's volume is read-only (the disk image): a fact for the rule of where Cera runs from, which is
+    /// the Rust's (`cera_wire::tree`, through cera-client in the apps and cera-bridge in the core).
+    var isReadOnly: Bool {
+        (try? root.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
     }
 
     var log: Logger { Logger(subsystem: identity.isEmpty ? "dev.hviid.Cera" : identity, category: kind.rawValue) }

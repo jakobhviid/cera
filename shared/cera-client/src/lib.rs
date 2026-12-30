@@ -2,9 +2,15 @@
 //! core process's socket, says hello, and keeps each view it opens as the core sends it, a snapshot and then its
 //! changes applied. It holds no state of its own and decides nothing: every row and every word is the core's.
 //!
-//! Plain Rust on the caller's tokio runtime for now; UniFFI and its listeners come with the apps (ROADMAP.md, M3,
-//! 8B). A command is never sent twice: one whose connection ends unanswered is [`Lost`], and the app reads its views
-//! again rather than replay it (rule 7).
+//! [`Client`] is plain Rust on the caller's tokio runtime (the core's tests, `cera-dev`); [`app`] is the apps' model
+//! over it, for Swift through UniFFI: the connection started, kept and made again, each view with a listener, the
+//! commands as async calls, the routes and the sign-in. A command is never sent twice: one whose connection ends
+//! unanswered is [`Lost`], and the app reads its views again rather than replay it (rule 7).
+
+pub mod app;
+pub mod words;
+
+uniffi::setup_scaffolding!();
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -27,6 +33,12 @@ pub enum ConnectError {
     /// The core is another build or another tree, and said so in `words`.
     #[error("{words}")]
     Refused { why: Refusal, words: String },
+    /// The core closed the connection before it answered hello: its check of this app's code refused it.
+    #[error("Cera's core process closed the connection without answering")]
+    Closed,
+    /// The platform's check of the core's code refused it (`Client::over`'s `check`).
+    #[error("Cera's core process did not pass this app's check: {0}")]
+    NotPassed(String),
     #[error("Cera's core process did not answer as it should: {0}")]
     Wire(#[from] FrameError),
 }
@@ -62,8 +74,9 @@ struct State {
 /// What a sign-in says, in turn: its page, then its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignInHeard {
-    /// The page to open in the browser from the front, and the code the person matches there.
-    Page { page: String, code: String },
+    /// The page to open in the browser from the front, the code the person matches there and how it is spoken, and
+    /// the waiting page to show over it.
+    Page { page: String, code: String, spoken: String, shown: Page },
     Ended(SignInEnd),
 }
 
@@ -101,10 +114,36 @@ impl Client {
     /// Connects to the core at `path` as `app` running from `tree`, and says hello. With it, what the core says
     /// besides views and answers.
     pub async fn connect(path: &Path, app: App, tree: Option<String>) -> Result<(Self, mpsc::UnboundedReceiver<Event>), ConnectError> {
-        let stream = UnixStream::connect(path).await.map_err(ConnectError::Unreachable)?;
+        Self::over(path, app, tree, |_| Ok(())).await
+    }
+
+    /// Connects to the core at `path`, a path of any length the platform takes (`cera_wire::socket`), holds the
+    /// process at the other end to `check` (its descriptor given; on the Mac, Security's check of its code), and says
+    /// hello as `app` running from `tree`.
+    pub async fn over(
+        path: &Path,
+        app: App,
+        tree: Option<String>,
+        check: impl FnOnce(std::os::fd::RawFd) -> Result<(), String> + Send + 'static,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), ConnectError> {
+        let reached = cera_wire::socket::connect(path).map_err(ConnectError::Unreachable)?;
+        let checked = tokio::task::spawn_blocking(move || {
+            use std::os::fd::AsRawFd as _;
+            check(reached.as_raw_fd()).map(|()| reached)
+        })
+        .await
+        .map_err(|error| ConnectError::NotPassed(error.to_string()))?;
+        let reached = checked.map_err(ConnectError::NotPassed)?;
+        reached.set_nonblocking(true).map_err(ConnectError::Unreachable)?;
+        let stream = UnixStream::from_std(reached).map_err(ConnectError::Unreachable)?;
         let (mut reading, mut writing) = stream.into_split();
         frame::write(&mut writing, &Frame::of(&Hello::this(app, tree))?).await?;
-        match frame::read(&mut reading).await?.message::<hello::Answer>()? {
+        let answer = match frame::read(&mut reading).await {
+            Ok(frame) => frame.message::<hello::Answer>()?,
+            Err(FrameError::Ended) => return Err(ConnectError::Closed),
+            Err(error) => return Err(error.into()),
+        };
+        match answer {
             hello::Answer::Welcome { .. } => {}
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
@@ -293,9 +332,9 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             FromCore::Look { ask, look } => {
                 let _ = events.send(Event::Look { ask, look });
             }
-            FromCore::SignInPage { ask, page, code } => {
+            FromCore::SignInPage { ask, page, code, spoken, shown } => {
                 if let Some(heard) = shared.state().sign_ins.get(&ask) {
-                    let _ = heard.send(SignInHeard::Page { page, code });
+                    let _ = heard.send(SignInHeard::Page { page, code, spoken, shown });
                 }
             }
             FromCore::SignInEnded { ask, end } => {

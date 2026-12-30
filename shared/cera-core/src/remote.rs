@@ -214,6 +214,11 @@ impl Inner {
         theirs.into_iter().map(|(_, route)| route).collect()
     }
 
+    /// The names of the accounts Proton signed out, as the sign-in's first page names them.
+    fn signed_out_names(&self) -> Vec<String> {
+        self.accounts.borrow().iter().filter(|served| served.open.is_none()).map(|served| crate::sign_in_page::shown_name(&served.account)).collect()
+    }
+
     fn left(&self, connection: u64) {
         self.routes().open.retain(|(id, _, _)| *id != connection);
         self.looks.left(connection);
@@ -668,11 +673,16 @@ impl Process {
 /// The held start's page.
 fn held_page() -> Page {
     Page {
+        kind: Some("held".to_owned()),
         title: None,
         words: starts::HELD_WORDS.to_owned(),
         offers: vec![
-            Offer { title: starts::HELD_OFFERS[0].to_owned(), command: Some(asked::TRY_AGAIN.to_owned()), destructive: false },
-            Offer { title: starts::HELD_OFFERS[1].to_owned(), command: None, destructive: false },
+            Offer { title: starts::HELD_OFFERS[0].to_owned(), command: Some(asked::TRY_AGAIN.to_owned()), suggested: true, ..Offer::default() },
+            Offer {
+                title: starts::HELD_OFFERS[1].to_owned(),
+                act: Some(crate::sign_in_page::act::COPY_TROUBLESHOOTING.to_owned()),
+                ..Offer::default()
+            },
         ],
     }
 }
@@ -681,15 +691,21 @@ fn held_page() -> Page {
 /// Keychain has no Unlock.
 fn trouble_page(keeper: Keeper, trouble: Trouble, problem: &str, tries: u32, accounts: usize) -> Page {
     let words = crate::keyring_page::page(keeper, trouble, problem, tries, accounts);
-    let mut offers = vec![Offer { title: "Try Again".to_owned(), command: Some(asked::TRY_AGAIN.to_owned()), destructive: false }];
+    let mut offers =
+        vec![Offer { title: "Try Again".to_owned(), command: Some(asked::TRY_AGAIN.to_owned()), suggested: true, ..Offer::default() }];
     if words.way_out {
         offers.push(Offer {
             title: crate::keyring_page::remove_title(accounts).to_owned(),
             command: Some(asked::REMOVE_KEPT_ACCOUNTS.to_owned()),
             destructive: true,
+            asks: Some({
+                let (title, words, confirm) = crate::keyring_page::confirmation(keeper, accounts);
+                cera_wire::messages::Question { title: title.to_owned(), words: words.to_owned(), confirm: confirm.to_owned(), cancel: "Cancel".to_owned() }
+            }),
+            ..Offer::default()
         });
     }
-    Page { title: Some(words.title.to_owned()), words: words.description, offers }
+    Page { kind: Some("keychain".to_owned()), title: Some(words.title.to_owned()), words: words.description, offers }
 }
 
 impl Service {

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use cera_core::core::Account;
+use cera_core::sign_in_page as words;
 use cera_core::sign_in::{POLL_INTERVAL, SIGN_IN_ENDS, SignInError};
 use gtk::{gio, glib};
 use tokio::sync::Notify;
@@ -59,16 +60,13 @@ impl Flow {
     /// The first page: one button.
     fn start(self: &Rc<Self>) {
         let Some(page) = self.page.upgrade() else { return };
-        let description = match self.names.as_slice() {
-            [] => "Cera opens Proton’s sign-in page in your browser. Your password stays with Proton.".to_owned(),
-            names => format!("{} needs to sign in again. Cera opens Proton’s sign-in page in your browser.", names.join(", ")),
-        };
-        let button = gtk::Button::builder().label("Sign In…").halign(gtk::Align::Center).build();
+        let description = words::start_words(&self.names);
+        let button = gtk::Button::builder().label(words::SIGN_IN).halign(gtk::Align::Center).build();
         button.add_css_class("pill");
         button.add_css_class("suggested-action");
         page.set_paintable(gtk::gdk::Paintable::NONE);
         page.set_icon_name(Some(&crate::icons::name()));
-        page.set_title(if self.names.is_empty() { "Sign In to Proton" } else { "Sign In Again" });
+        page.set_title(words::start_title(&self.names));
         page.set_description(Some(&description));
         page.set_child(Some(&with_notice(&button)));
         let this = Rc::downgrade(self);
@@ -126,14 +124,14 @@ impl Flow {
         let Some(page) = self.page.upgrade() else { return };
         let shown = gtk::Label::builder().selectable(true).halign(gtk::Align::Center).build();
         shown.set_markup(&format!("<span font_family=\"monospace\" size=\"300%\" weight=\"bold\" letter_spacing=\"3072\">{}</span>", glib_escape(code)));
-        shown.update_property(&[gtk::accessible::Property::Label(&format!("Sign-in code {}", code.chars().map(String::from).collect::<Vec<_>>().join(" ")))]);
+        shown.update_property(&[gtk::accessible::Property::Label(&words::spoken_code(code))]);
         let waiting = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).margin_top(6).build();
         waiting.append(&adw::Spinner::new());
-        waiting.append(&gtk::Label::builder().label("Waiting for Proton…").css_classes(["dimmed"]).build());
+        waiting.append(&gtk::Label::builder().label(words::WAITING).css_classes(["dimmed"]).build());
 
-        let again = gtk::Button::builder().label("Open the Page Again").build();
-        let copy = gtk::Button::builder().label("Copy Link").build();
-        let cancel = gtk::Button::builder().label("Cancel").build();
+        let again = gtk::Button::builder().label(words::OPEN_AGAIN).build();
+        let copy = gtk::Button::builder().label(words::COPY_LINK).build();
+        let cancel = gtk::Button::builder().label(words::CANCEL).build();
         for button in [&again, &copy, &cancel] {
             button.add_css_class("pill");
         }
@@ -148,7 +146,7 @@ impl Flow {
         let copied = (self.window.clone(), url.to_owned());
         copy.connect_clicked(move |_| {
             copied.0.window().clipboard().set_text(&copied.1);
-            copied.0.toast("Link copied");
+            copied.0.toast(words::LINK_COPIED);
         });
         let this = Rc::downgrade(self);
         cancel.connect_clicked(move |_| {
@@ -164,7 +162,7 @@ impl Flow {
         column.append(&buttons);
         page.set_icon_name(None);
         page.set_paintable(gtk::gdk::Paintable::NONE);
-        page.set_title("Check that Proton’s page shows this code");
+        page.set_title(words::WAITING_TITLE);
         page.set_description(None);
         page.set_child(Some(&with_notice(&column)));
     }
@@ -198,7 +196,7 @@ impl Flow {
     /// Nine minutes passed: the request is over, and a new code is one button away.
     fn ended(self: &Rc<Self>) {
         let Some(page) = self.page.upgrade() else { return };
-        let button = gtk::Button::builder().label("Start Again").halign(gtk::Align::Center).build();
+        let button = gtk::Button::builder().label(words::START_AGAIN).halign(gtk::Align::Center).build();
         button.add_css_class("pill");
         button.add_css_class("suggested-action");
         let this = Rc::downgrade(self);
@@ -210,8 +208,8 @@ impl Flow {
         });
         page.set_paintable(gtk::gdk::Paintable::NONE);
         page.set_icon_name(Some("dialog-warning-symbolic"));
-        page.set_title("The sign-in request ended.");
-        page.set_description(Some("Proton keeps a sign-in request for nine minutes. Start again for a new code."));
+        page.set_title(words::ENDED_TITLE);
+        page.set_description(Some(words::ENDED_WORDS));
         page.set_child(Some(&with_notice(&button)));
     }
 }
@@ -230,12 +228,13 @@ fn already_in_cera(window: &MailWindow, model: &Rc<Model>, user_id: &str) {
         return;
     };
     let dialog = adw::AlertDialog::builder()
-        .heading("Already in Cera")
-        .body(format!("{} is signed in to Cera already, so nothing was added.", glib_escape(&crate::model::label(&account))))
+        .heading(words::ALREADY_TITLE)
+        .body(words::already_words(&glib_escape(&crate::model::label(&account))))
         .body_use_markup(true)
         .close_response("ok")
         .build();
-    dialog.add_responses(&[("ok", "_OK"), ("show", "_Show Account")]);
+    let (ok, show) = (format!("_{}", words::OK), format!("_{}", words::SHOW_ACCOUNT));
+    dialog.add_responses(&[("ok", &ok), ("show", &show)]);
     dialog.set_response_appearance("show", adw::ResponseAppearance::Suggested);
     let (shown, user_id) = (window.clone(), user_id.to_owned());
     dialog.connect_response(None, move |_, response| {
@@ -275,7 +274,7 @@ fn open(window: &MailWindow, url: &str) {
     let opened = window.clone();
     gtk::UriLauncher::new(url).launch(Some(window.window()), gio::Cancellable::NONE, move |result| {
         if result.is_err() {
-            opened.toast("Cera could not open the browser");
+            opened.toast(words::NO_BROWSER);
         }
     });
 }

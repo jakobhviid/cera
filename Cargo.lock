@@ -762,9 +762,12 @@ name = "cera-client"
 version = "0.0.0"
 dependencies = [
  "cera-wire",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "uniffi",
 ]
 
 [[package]]
@@ -889,8 +892,10 @@ dependencies = [
 name = "cera-wire"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
 ]

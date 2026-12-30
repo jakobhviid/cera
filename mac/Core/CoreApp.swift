@@ -95,9 +95,9 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if tree.isTransient || !tree.inApplications {
-            // Sections 3 and 7: a place that goes away, or one outside /Applications, where no process can check
-            // another's code. The apps say Move to Applications.
+        if !runsFromApplications(path: tree.root.path, readOnly: tree.isReadOnly) {
+            // Sections 3 and 7, the bridge's rule (cera_wire::tree): a place that goes away, or one outside
+            // /Applications, where no process can check another's code. The apps say Move to Applications.
             tree.log.notice("the tree runs from \(self.tree.root.path, privacy: .public), outside /Applications: ending")
             exit(0)
         }
@@ -283,22 +283,29 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
 
     // MARK: Open at Login (section 11, row 6)
 
-    static var loginStatus: String {
-        switch SMAppService.mainApp.status {
-        case .enabled: "on"
-        case .notRegistered: "off"
-        case .requiresApproval: "waiting for approval"
-        case .notFound: "not found"
-        @unknown default: "unknown"
+    /// Open at Login as the bridge reads SMAppService's status (`open_at_login`): "requires approval", where the
+    /// person switched Cera off under Background App Activity in System Settings (section 11, row 6), is off, as System
+    /// Settings shows it; never registered is off.
+    static var loginSwitch: LoginSwitch {
+        let status: LoginStatus = switch SMAppService.mainApp.status {
+        case .enabled: .enabled
+        case .requiresApproval: .requiresApproval
+        case .notFound: .notFound
+        default: .notRegistered
         }
+        return openAtLogin(status: status)
     }
 
-    /// Off when it is on, and when the person switched Cera off under Background App Activity in System Settings,
-    /// where the status reads "requires approval" (section 11, row 6); before the first registration it reads "not
-    /// found", which is off.
+    static var loginStatus: String { loginSwitch.words }
+
+    /// Off when on; on when off, where turning it on in System Settings is the person's, which opens there.
     func toggleOpenAtLogin() {
-        let status = SMAppService.mainApp.status
-        setOpenAtLogin(!(status == .enabled || status == .requiresApproval))
+        let now = CoreDelegate.loginSwitch
+        if !now.on && now.approveInSettings {
+            SMAppService.openSystemSettingsLoginItems()
+            return
+        }
+        setOpenAtLogin(!now.on)
     }
 
     private func setOpenAtLogin(_ on: Bool) {

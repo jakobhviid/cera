@@ -13,7 +13,7 @@ use crate::tasks;
 
 /// The name a window shows for an account: the display name Proton has for it, else its address.
 pub fn shown_name(account: &Account) -> String {
-    account.display_name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| account.name.clone())
+    cera_core::sign_in_page::shown_name(account)
 }
 
 /// The account's label where accounts are told apart (rows of a merged list, the sidebar's sections): the name the

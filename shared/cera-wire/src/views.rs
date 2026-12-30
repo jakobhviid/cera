@@ -2,9 +2,12 @@
 //! changes by stable key, ready for a list that applies diffs. Every word a row carries is the core's: the app draws
 //! a row, it never words one.
 //!
-//! This slice's views: the accounts and their standing, and the sidebar's places with their counts.
+//! The views so far: the accounts and their standing, the sidebar's places with their counts, the pages an app shows
+//! in a window's place or its sign-in window, and the app's menus, read from the core's command tables.
 
 use serde::{Deserialize, Serialize};
+
+use crate::messages::Page;
 
 /// What an app opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -14,6 +17,10 @@ pub enum View {
     Accounts,
     /// The sidebar's places: those merged across accounts first, then each account's folders and labels.
     Places,
+    /// The window-level pages and notices an app shows ([`PageRow`]).
+    Pages,
+    /// The app's menu bar and its Dock menu, from the core's command tables, for the app that opens it.
+    Menus,
 }
 
 /// A row with a stable key, by which its changes are said.
@@ -70,6 +77,8 @@ pub fn apply<R: Keyed + Clone>(rows: &mut Vec<R>, changes: Changes<R>) {
 pub enum Rows {
     Accounts(Vec<AccountRow>),
     Places(Vec<PlaceRow>),
+    Pages(Vec<PageRow>),
+    Menus(Vec<MenuRow>),
 }
 
 /// A view's changes.
@@ -78,6 +87,8 @@ pub enum Rows {
 pub enum ViewChanges {
     Accounts(Changes<AccountRow>),
     Places(Changes<PlaceRow>),
+    Pages(Changes<PageRow>),
+    Menus(Changes<MenuRow>),
 }
 
 impl Rows {
@@ -85,6 +96,8 @@ impl Rows {
         match self {
             Self::Accounts(_) => View::Accounts,
             Self::Places(_) => View::Places,
+            Self::Pages(_) => View::Pages,
+            Self::Menus(_) => View::Menus,
         }
     }
 
@@ -93,6 +106,8 @@ impl Rows {
         match (self, changes) {
             (Self::Accounts(rows), ViewChanges::Accounts(changes)) => apply(rows, changes),
             (Self::Places(rows), ViewChanges::Places(changes)) => apply(rows, changes),
+            (Self::Pages(rows), ViewChanges::Pages(changes)) => apply(rows, changes),
+            (Self::Menus(rows), ViewChanges::Menus(changes)) => apply(rows, changes),
             _ => return false,
         }
         true
@@ -178,6 +193,62 @@ impl Keyed for PlaceRow {
     fn key(&self) -> &str {
         &self.key
     }
+}
+
+/// A window-level page, by its key: `sign-in` (the sign-in window's first page, also a window's content while no
+/// account is kept), `signed-out` (the notice naming the accounts Proton signed out, while there are some), `notice`
+/// (the window's one notice, the most pressing of the accounts', its kind for its symbol, while there is one).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageRow {
+    pub key: String,
+    pub page: Page,
+}
+
+impl Keyed for PageRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// One menu of the app's menu bar, in order, or its Dock menu (`dock`): `app` (the app's own menu, its name the
+/// system's), `file`, `edit`, `view`, `mailbox`, `message`, `event`, `card`, `window`, `help`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuRow {
+    pub key: String,
+    /// The menu's title ("Mailbox"); the app's own menu's is the app's name, which the system draws.
+    pub title: String,
+    pub items: Vec<MenuItem>,
+}
+
+impl Keyed for MenuRow {
+    fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// One item of a menu: one of the core's commands by its name, an act of the app's own by its name, or a separator.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItem {
+    /// Its title, as the Mac's menus write it; empty for a separator.
+    pub title: String,
+    /// Its key, as the Mac's menus draw it (`⇧⌘R`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The core's command it sends, by its name in the tables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// The act the app does itself, by its name: `add-account`, `about`, `quit-cera`, `show-mail`, `show-calendar`,
+    /// `show-contacts`, `sign-in-again`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<String>,
+    /// The account it is for (Sign In Again…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// It can be done from this build's apps; dimmed until its window comes, never hidden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub served: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separator: bool,
 }
 
 #[cfg(test)]

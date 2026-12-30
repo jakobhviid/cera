@@ -1,8 +1,8 @@
 # Cera's Mac apps (docs/design/mac-process-model.md): Cera Mail, which holds Cera Calendar, Cera Contacts and the core
 # process, Cera, in one bundle tree (section 7). `xcodegen` here writes CeraMail.xcodeproj from this file; it is not
 # committed. The core process is cera-core's (`remote::Process`) through cera-bridge (CeraCoreBridge, below); the apps
-# connect to it over a socket in the App Group's container and say hello (mac/Shared/Frame/, until cera-client is
-# bridged, 8B).
+# connect to it over a socket in the App Group's container through cera-client (CeraClientBridge, below), whose model
+# mac/Shared/Client/ follows.
 name: CeraMail
 options:
   bundleIdPrefix: dev.hviid
@@ -70,7 +70,13 @@ targets:
         CODE_SIGN_ENTITLEMENTS: $(MAIL_ENTITLEMENTS)
         PROVISIONING_PROFILE_SPECIFIER: $(MAIL_PROFILE)
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_MAIL
+        # CeraClientBridge loaded whole, as the core's bridge is; the system libraries the client's Rust needs are those
+        # `rustc --print native-static-libs` names (mac/build-rust.sh writes them into build/Version.xcconfig).
+        OTHER_LDFLAGS: -Xlinker -force_load -Xlinker "$(BUILT_PRODUCTS_DIR)/libCeraClientBridge.a" $(CERA_CLIENT_LIBS)
     dependencies:
+      - target: CeraClientBridge
+      - framework: build/CeraClient.xcframework
+        embed: false
       - target: CeraCalendar
         embed: true
         codeSign: true
@@ -119,8 +125,14 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/Calendar.entitlements
         PROVISIONING_PROFILE_SPECIFIER: $(CALENDAR_PROFILE)
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_CALENDAR
+        # CeraClientBridge loaded whole, as the core's bridge is; the system libraries the client's Rust needs are those
+        # `rustc --print native-static-libs` names (mac/build-rust.sh writes them into build/Version.xcconfig).
+        OTHER_LDFLAGS: -Xlinker -force_load -Xlinker "$(BUILT_PRODUCTS_DIR)/libCeraClientBridge.a" $(CERA_CLIENT_LIBS)
         SKIP_INSTALL: YES
     dependencies:
+      - target: CeraClientBridge
+      - framework: build/CeraClient.xcframework
+        embed: false
       - sdk: Security.framework
 
   CeraContacts:
@@ -149,9 +161,32 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/Contacts.entitlements
         PROVISIONING_PROFILE_SPECIFIER: $(CONTACTS_PROFILE)
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) CERA_CONTACTS
+        # CeraClientBridge loaded whole, as the core's bridge is; the system libraries the client's Rust needs are those
+        # `rustc --print native-static-libs` names (mac/build-rust.sh writes them into build/Version.xcconfig).
+        OTHER_LDFLAGS: -Xlinker -force_load -Xlinker "$(BUILT_PRODUCTS_DIR)/libCeraClientBridge.a" $(CERA_CLIENT_LIBS)
         SKIP_INSTALL: YES
     dependencies:
+      - target: CeraClientBridge
+      - framework: build/CeraClient.xcframework
+        embed: false
       - sdk: Security.framework
+
+  # cera-client's Swift (mac/build-rust.sh makes it, and the library it calls, from shared/cera-client), with the Swift
+  # beside it that conforms to it, in Swift 5's checking as CeraCoreBridge's (mac/ClientBridge/). The three apps link
+  # it; the core does not.
+  CeraClientBridge:
+    type: library.static
+    platform: macOS
+    sources:
+      - ClientBridge
+      - build/GeneratedClient
+    settings:
+      base:
+        PRODUCT_NAME: CeraClientBridge
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - framework: build/CeraClient.xcframework
+        embed: false
 
   # cera-bridge's Swift (mac/build-rust.sh makes it, and the library it calls, from shared/cera-bridge), with the
   # Swift beside it that conforms to it: UniFFI writes its bindings for Swift 5's checking (mac/CoreBridge/).

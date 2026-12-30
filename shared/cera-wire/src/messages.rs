@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::hello::App;
 use crate::views::{Rows, View, ViewChanges};
 
+
 /// An app's name for one of its open views, its own to choose; the core's answers name it.
 pub type ViewId = u64;
 
@@ -54,9 +55,9 @@ pub enum FromCore {
     /// The core is not open, and asks Proton nothing (docs/design/mac-process-model.md, 5 and 6): it started held,
     /// or the Keychain would not give the key to the accounts. The one page each app shows in its window's place.
     Holding { page: Page },
-    /// The sign-in `ask` began: the page for the app to open in the browser from the front, and the code the person
-    /// matches there.
-    SignInPage { ask: Ask, page: String, code: String },
+    /// The sign-in `ask` began: the page for the app to open in the browser from the front, the code the person
+    /// matches there and how a screen reader says it, and the waiting page to show over the code.
+    SignInPage { ask: Ask, page: String, code: String, spoken: String, shown: Page },
     /// The sign-in `ask` ended.
     SignInEnded { ask: Ask, end: SignInEnd },
     /// An AI agent looks at Cera (the MCP server's Interface tools, `cera_core::mcp`): the app answers with
@@ -102,8 +103,11 @@ pub enum Drawn {
 }
 
 /// A page in a window's place, every word the core's.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
+    /// What it is, for its symbol: `held`, `keychain`, `sign-in`, `waiting`, `ended`, `already`, `signed-out`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Its heading, where it has one ("The Keychain Is Locked").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -112,16 +116,35 @@ pub struct Page {
     pub offers: Vec<Offer>,
 }
 
-/// A page's button: its title, and the core's command it sends ([`Command`]'s name, alone), or none where the app
-/// does it itself (Copy Troubleshooting Information).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A page's button: its title, and either the core's command it sends ([`Command`]'s name, alone) or the act the app
+/// does itself, by its name (`cera_core::sign_in_page::act`: `sign-in`, `open-page`, `copy-link`, `cancel-sign-in`,
+/// `show-account`, `close`, `copy-troubleshooting`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offer {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<String>,
     /// It asks first and cannot be undone (Remove Account…).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub destructive: bool,
+    /// The page's main button, which Return presses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suggested: bool,
+    /// What it asks first, where it asks (Remove Account…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Question>,
+}
+
+/// A question asked before an offer is done: its heading and body, and its two buttons, the first doing it, the
+/// second (the default) not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub title: String,
+    pub words: String,
+    pub confirm: String,
+    pub cancel: String,
 }
 
 /// How a sign-in ended.
@@ -130,11 +153,10 @@ pub struct Offer {
 pub enum SignInEnd {
     /// The account `account` (Proton's user ID) is signed in, open and served.
     SignedIn { account: String },
-    /// The account `account` was signed in already, and keeps its session: the app shows it.
-    Already { account: String },
-    /// Not signed in, in the core's words; `again` where a new code is worth a try (the wait ran out, Proton could
-    /// not be reached).
-    Ended { words: String, again: bool },
+    /// The account `account` was signed in already, and keeps its session: the app says so with `page`, and shows it.
+    Already { account: String, page: Page },
+    /// Not signed in: the page to show, in the core's words, with the way to start again.
+    Ended { page: Page },
     /// Cancelled ([`ToCore::CancelSignIn`]).
     Cancelled,
 }
@@ -201,6 +223,13 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_says_only_what_it_has() {
+        let offer = Offer { title: "Copy Link".into(), act: Some("copy-link".into()), ..Offer::default() };
+        assert_eq!(serde_json::to_value(&offer).expect("JSON"), serde_json::json!({ "title": "Copy Link", "act": "copy-link" }));
+        assert_eq!(serde_json::to_value(ToCore::SignIn { ask: 3 }).expect("JSON"), serde_json::json!({ "type": "sign-in", "ask": 3 }));
+    }
+
+    #[test]
     fn the_cores_messages_read_back() {
         for message in [
             FromCore::Answer { ask: 1, outcome: Outcome::Done { changed: vec![2] } },
@@ -209,14 +238,21 @@ mod tests {
             FromCore::Routed { route: Route::Quit },
             FromCore::Holding {
                 page: Page {
-                    title: None,
                     words: "Held.".into(),
-                    offers: vec![Offer { title: "Try Again".into(), command: Some("try-again".into()), destructive: false }],
+                    offers: vec![Offer { title: "Try Again".into(), command: Some("try-again".into()), ..Offer::default() }],
+                    ..Page::default()
                 },
             },
-            FromCore::SignInPage { ask: 3, page: "https://account.proton.me/desktop/login".into(), code: "ABCD2345".into() },
+            FromCore::SignInPage {
+                ask: 3,
+                page: "https://account.proton.me/desktop/login".into(),
+                code: "ABCD2345".into(),
+                spoken: "Sign-in code A B C D 2 3 4 5".into(),
+                shown: Page { title: Some("Check".into()), ..Page::default() },
+            },
             FromCore::SignInEnded { ask: 3, end: SignInEnd::SignedIn { account: "u1".into() } },
-            FromCore::SignInEnded { ask: 4, end: SignInEnd::Ended { words: "No.".into(), again: true } },
+            FromCore::SignInEnded { ask: 4, end: SignInEnd::Ended { page: Page { words: "No.".into(), ..Page::default() } } },
+            FromCore::SignInEnded { ask: 5, end: SignInEnd::Already { account: "u1".into(), page: Page::default() } },
             FromCore::Snapshot { view: 1, rows: Rows::Places(vec![]) },
             FromCore::Look { ask: 5, look: Look::Windows { seen: vec!["u1".into()] } },
             FromCore::Look { ask: 6, look: Look::Picture { window: "front".into() } },
@@ -224,48 +260,6 @@ mod tests {
             let json = serde_json::to_string(&message).expect("JSON");
             assert_eq!(serde_json::from_str::<FromCore>(&json).expect("read"), message, "{json}");
         }
-    }
-
-    /// The shapes the Mac's frame reads by hand (mac/Shared/Frame/Wire.swift, mac/Tests/FrameChecks.swift has the
-    /// same JSON) until cera-client is bridged (8B).
-    #[test]
-    fn the_frames_messages_have_these_shapes() {
-        use serde_json::json;
-        let page = Page {
-            title: Some("The Keychain Is Locked".into()),
-            words: "W".into(),
-            offers: vec![
-                Offer { title: "Try Again".into(), command: Some("try-again".into()), destructive: false },
-                Offer { title: "Remove Account…".into(), command: Some("remove-kept-accounts".into()), destructive: true },
-                Offer { title: "Copy Troubleshooting Information".into(), command: None, destructive: false },
-            ],
-        };
-        for (message, shape) in [
-            (
-                FromCore::Holding { page },
-                json!({ "type": "holding", "page": { "title": "The Keychain Is Locked", "words": "W", "offers": [
-                    { "title": "Try Again", "command": "try-again" },
-                    { "title": "Remove Account…", "command": "remove-kept-accounts", "destructive": true },
-                    { "title": "Copy Troubleshooting Information" },
-                ] } }),
-            ),
-            (
-                FromCore::SignInPage { ask: 3, page: "https://account.proton.me/desktop/login".into(), code: "ABCD2345".into() },
-                json!({ "type": "sign-in-page", "ask": 3, "page": "https://account.proton.me/desktop/login", "code": "ABCD2345" }),
-            ),
-            (
-                FromCore::SignInEnded { ask: 3, end: SignInEnd::SignedIn { account: "u1".into() } },
-                json!({ "type": "sign-in-ended", "ask": 3, "end": { "end": "signed-in", "account": "u1" } }),
-            ),
-            (FromCore::Routed { route: Route::Quit }, json!({ "type": "routed", "route": { "route": "quit" } })),
-        ] {
-            assert_eq!(serde_json::to_value(&message).expect("JSON"), shape);
-        }
-        assert_eq!(serde_json::to_value(ToCore::SignIn { ask: 3 }).expect("JSON"), json!({ "type": "sign-in", "ask": 3 }));
-        assert_eq!(
-            serde_json::to_value(ToCore::CancelSignIn { ask: 3 }).expect("JSON"),
-            json!({ "type": "cancel-sign-in", "ask": 3 })
-        );
     }
 
     #[test]

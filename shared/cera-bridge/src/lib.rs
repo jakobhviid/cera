@@ -128,6 +128,50 @@ impl From<AppKind> for cera_wire::hello::App {
     }
 }
 
+/// Open at Login as `SMAppService.mainApp` reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LoginStatus {
+    Enabled,
+    NotRegistered,
+    /// Registered, and switched off by the person under Background App Activity in System Settings, or not yet
+    /// allowed there (mac-process-model.md, section 11, row 6).
+    RequiresApproval,
+    /// Never registered.
+    NotFound,
+}
+
+/// What Open at Login is, as Cera says it and switches it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoginSwitch {
+    /// On only where macOS opens the core at login: "requires approval" is off, as System Settings shows it.
+    pub on: bool,
+    /// The switch's words beside its title.
+    pub words: String,
+    /// Turning it on is the person's in System Settings, Login Items, which the core opens for them.
+    pub approve_in_settings: bool,
+}
+
+/// Open at Login as `status` reads.
+#[uniffi::export]
+pub fn open_at_login(status: LoginStatus) -> LoginSwitch {
+    match status {
+        LoginStatus::Enabled => LoginSwitch { on: true, words: "on".to_owned(), approve_in_settings: false },
+        LoginStatus::RequiresApproval => {
+            LoginSwitch { on: false, words: "off in System Settings".to_owned(), approve_in_settings: true }
+        }
+        LoginStatus::NotRegistered | LoginStatus::NotFound => {
+            LoginSwitch { on: false, words: "off".to_owned(), approve_in_settings: false }
+        }
+    }
+}
+
+/// Whether the core may start from the tree at `path`, its volume `read_only` or not: from `/Applications` alone
+/// (`cera_wire::tree`); elsewhere it ends at once and the apps say Move to Applications.
+#[uniffi::export]
+pub fn runs_from_applications(path: String, read_only: bool) -> bool {
+    cera_wire::tree::placement(&path, read_only) == cera_wire::tree::Placement::Applications
+}
+
 /// The Keychain as the core's keyring: an empty item is taken for a locked one, as every keyring's is
 /// (`keyring::kept`).
 struct KeychainKeyring(Arc<dyn Keychain>);
@@ -446,6 +490,16 @@ mod tests {
     fn folders(folder: &tempfile::TempDir) -> Folders {
         let at = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
         Folders { data: at("data"), cache: at("cache"), group: at("group") }
+    }
+
+    #[test]
+    fn requires_approval_is_off_as_system_settings_shows_it() {
+        assert!(open_at_login(LoginStatus::Enabled).on);
+        let waiting = open_at_login(LoginStatus::RequiresApproval);
+        assert!(!waiting.on && waiting.approve_in_settings);
+        assert!(!open_at_login(LoginStatus::NotFound).on, "never registered is off");
+        assert!(runs_from_applications("/Applications/Cera Mail.app".into(), false));
+        assert!(!runs_from_applications("/Users/a/Applications/Cera Mail.app".into(), false));
     }
 
     #[test]

@@ -1,0 +1,754 @@
+//! The apps' model of their connection to the core process, for Swift through UniFFI (docs/design/mac-process-model.md,
+//! 3 and 5; the Swift is `mac/Shared/Client/`). It holds the rules, so Swift decides none of them:
+//! - **The start:** a tree outside `/Applications` connects to nothing and says Move to Applications
+//!   (`cera_wire::tree`). Else the app connects to `core.sock`; where nothing answers it asks the platform once to
+//!   open the core from its own tree, and tries again every 200 ms for ten seconds, then says the core did not start.
+//! - **Hello:** the core's code is held to the platform's check before hello; a core of another build makes the app
+//!   restart once as the bundle on disk now is, a second time it says so and waits; a core of another tree is named
+//!   and nothing restarts; a core that closes before it answers is not asked again until Try Again.
+//! - **Reconnecting:** a connection that ends after its welcome says "Reconnecting…" over what was drawn, and is made
+//!   again, each view opened again on it; no command is sent again (rule 7), and a connection that keeps ending at
+//!   once stops being made again until Try Again.
+//! - **Views:** each opened with a listener, which is given the rows whole each time they change; a view stays open
+//!   across reconnections until it is closed.
+//!
+//! Every callback comes on the model's own runtime's threads; Swift takes it to the main actor.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use cera_wire::hello::{App, Refusal};
+use cera_wire::messages::{Command, Drawn, Look, Offer, Outcome, Page, Question, Route, SignInEnd, Window};
+use cera_wire::tree::Placement;
+use cera_wire::views::{AccountRow, MenuItem, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, Standing, View};
+use tokio::sync::Notify;
+
+use crate::{Client, ConnectError, Event, Lost, SignInHeard, words};
+
+/// How often an unanswered socket is tried again, and for how long once the core was opened.
+pub const TRY_EVERY: Duration = Duration::from_millis(200);
+pub const START_PATIENCE: Duration = Duration::from_secs(10);
+
+/// A connection that ends with [`SHORT_LIVES`] welcomes within [`SHORT_LIVES`] times [`SHORT_LIVED`] (five in 25 s) is not
+/// made again until Try Again: a core that takes each app in and drops it must not be met by a loop.
+pub const SHORT_LIVED: Duration = Duration::from_secs(5);
+pub const SHORT_LIVES: usize = 5;
+
+// The wire's records as Swift has them (UniFFI's remote types: the same fields as cera-wire's).
+
+#[uniffi::remote(Record)]
+pub struct Page {
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    pub words: String,
+    pub offers: Vec<Offer>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Offer {
+    pub title: String,
+    pub command: Option<String>,
+    pub act: Option<String>,
+    pub destructive: bool,
+    pub suggested: bool,
+    pub asks: Option<Question>,
+}
+
+#[uniffi::remote(Record)]
+pub struct Question {
+    pub title: String,
+    pub words: String,
+    pub confirm: String,
+    pub cancel: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct AccountRow {
+    pub key: String,
+    pub label: String,
+    pub address: Option<String>,
+    pub tint: Option<String>,
+    pub standing: Standing,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Standing {
+    Open { notice: Option<NoticeRow> },
+    SignedOut { words: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct NoticeRow {
+    pub kind: String,
+    pub words: String,
+    pub problem: Option<String>,
+    pub offer: Option<String>,
+    pub holds: bool,
+    pub rank: u8,
+}
+
+#[uniffi::remote(Record)]
+pub struct PlaceRow {
+    pub key: String,
+    pub parent: Option<String>,
+    pub kind: String,
+    pub name: String,
+    pub count: u64,
+    pub account: Option<String>,
+    pub id: Option<u64>,
+    pub colour: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct PageRow {
+    pub key: String,
+    pub page: Page,
+}
+
+#[uniffi::remote(Record)]
+pub struct MenuRow {
+    pub key: String,
+    pub title: String,
+    pub items: Vec<MenuItem>,
+}
+
+#[uniffi::remote(Record)]
+pub struct MenuItem {
+    pub title: String,
+    pub key: Option<String>,
+    pub command: Option<String>,
+    pub act: Option<String>,
+    pub account: Option<String>,
+    pub served: bool,
+    pub separator: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct Command {
+    pub name: String,
+    pub account: Option<String>,
+    pub ids: Vec<u64>,
+    pub threads: bool,
+    pub place: Option<u64>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Route {
+    Present,
+    Quit,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SignInEnd {
+    SignedIn { account: String },
+    Already { account: String, page: Page },
+    Ended { page: Page },
+    Cancelled,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Look {
+    Windows { seen: Vec<String> },
+    Picture { window: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum Drawn {
+    Picture { window: String, width: i32, height: i32 },
+    Nothing { words: String },
+}
+
+/// One of the app's windows as it says it is, for an AI agent's look (`cera_wire::messages::Window`, whose `shows` is
+/// the window's own words by name).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LookWindow {
+    pub window: String,
+    pub width: i32,
+    pub height: i32,
+    pub front: bool,
+    pub shows: HashMap<String, String>,
+}
+
+impl From<LookWindow> for Window {
+    fn from(window: LookWindow) -> Self {
+        let shows = window.shows.into_iter().map(|(name, words)| (name, serde_json::Value::String(words))).collect();
+        Window { window: window.window, width: window.width, height: window.height, front: window.front, shows: serde_json::Value::Object(shows) }
+    }
+}
+
+/// One of the three apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AppKind {
+    Mail,
+    Calendar,
+    Contacts,
+}
+
+impl From<AppKind> for App {
+    fn from(kind: AppKind) -> Self {
+        match kind {
+            AppKind::Mail => Self::Mail,
+            AppKind::Calendar => Self::Calendar,
+            AppKind::Contacts => Self::Contacts,
+        }
+    }
+}
+
+/// A view an app opens (`cera_wire::views::View`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ViewKind {
+    Accounts,
+    Places,
+    Pages,
+    Menus,
+}
+
+impl From<ViewKind> for View {
+    fn from(kind: ViewKind) -> Self {
+        match kind {
+            ViewKind::Accounts => Self::Accounts,
+            ViewKind::Places => Self::Places,
+            ViewKind::Pages => Self::Pages,
+            ViewKind::Menus => Self::Menus,
+        }
+    }
+}
+
+/// A view's rows, whole, as the core last said them.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ViewRows {
+    Accounts { rows: Vec<AccountRow> },
+    Places { rows: Vec<PlaceRow> },
+    Pages { rows: Vec<PageRow> },
+    Menus { rows: Vec<MenuRow> },
+}
+
+impl From<Rows> for ViewRows {
+    fn from(rows: Rows) -> Self {
+        match rows {
+            Rows::Accounts(rows) => Self::Accounts { rows },
+            Rows::Places(rows) => Self::Places { rows },
+            Rows::Pages(rows) => Self::Pages { rows },
+            Rows::Menus(rows) => Self::Menus { rows },
+        }
+    }
+}
+
+/// Where the connection stands, for the window.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Connection {
+    /// The core is being reached or started: "Starting Cera…", in the window's place.
+    Starting { words: String },
+    /// Welcome: the views are the core's.
+    Connected,
+    /// The connection ended: "Reconnecting…" over what was drawn, while it is made again.
+    Reconnecting { words: String },
+    /// The core is not open (held, the Keychain's trouble): its page in the window's place.
+    Holding { page: Page },
+    /// Not connected, and not trying until Try Again: the page says why.
+    Stopped { page: Page },
+    /// Cera was updated: the app restarts as the bundle on disk is now.
+    Restarting { words: String },
+    /// The tree is not in `/Applications`: Move to Applications.
+    Moving { page: Page },
+}
+
+/// The platform's check of the core's code.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CoreCheck {
+    Passed { identifier: String },
+    Refused { why: String },
+}
+
+/// What only the Mac knows and does for the model, and what it tells the app. Called on the model's threads.
+#[uniffi::export(with_foreign)]
+pub trait AppHost: Send + Sync {
+    /// Security's check of the process at the socket `fd`'s other end: Cera's core of this build's team, or why not.
+    /// It may wait.
+    fn check_core(&self, fd: i32) -> CoreCheck;
+    /// Opens the core from this tree through Launch Services, not brought forward (never by its identifier, so a
+    /// second copy of Cera never starts another copy's core).
+    fn open_core(&self);
+    /// Restarts this app as its bundle on disk is now, once: Cera was updated.
+    fn restart(&self);
+    fn connection(&self, now: Connection);
+    /// A route the core carried to this app.
+    fn routed(&self, route: Route);
+    /// Proton refused a change the core had answered done: the words to say.
+    fn failed(&self, ask: u64, words: String);
+    /// A line for the log and Copy Troubleshooting Information.
+    fn note(&self, line: String);
+    /// An AI agent looks at this app's windows: answered with [`AppClient::shown`] or [`AppClient::drawn`] for `ask`.
+    fn look(&self, ask: u64, look: Look);
+}
+
+/// A view's listener.
+#[uniffi::export(with_foreign)]
+pub trait ViewListener: Send + Sync {
+    fn rows(&self, rows: ViewRows);
+}
+
+/// A sign-in's listener: its page, then its end, or the connection lost.
+#[uniffi::export(with_foreign)]
+pub trait SignInListener: Send + Sync {
+    /// The page `address` to open in the browser from the front, the code and how it is spoken, and the waiting page.
+    fn page(&self, address: String, code: String, spoken: String, shown: Page);
+    fn ended(&self, end: SignInEnd);
+    /// The connection ended while the sign-in waited.
+    fn lost(&self);
+}
+
+/// What a command came to.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Answer {
+    /// Done in the store; a later `failed` with `ask` says if Proton refuses it.
+    Done { ask: u64, changed: Vec<u64> },
+    Refused { words: String },
+    /// The connection ended before the core answered: whether it was done is for the views to show.
+    Lost { words: String },
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A view kept open across connections.
+struct Watched {
+    what: View,
+    listener: Arc<dyn ViewListener>,
+    task: Option<tokio::task::AbortHandle>,
+}
+
+#[derive(Default)]
+struct State {
+    client: Option<Arc<Client>>,
+    /// A connection is being made: a second Try Again does nothing meanwhile.
+    connecting: bool,
+    views: HashMap<u64, Watched>,
+    /// When each recent connection's welcome came, for those that end at once.
+    welcomes: VecDeque<Instant>,
+}
+
+struct Inner {
+    app: App,
+    tree: String,
+    socket: Option<PathBuf>,
+    placement: Placement,
+    /// The outer app's name (`Cera Mail Dev`), and this app's.
+    outer: String,
+    name: String,
+    restarted: bool,
+    host: Arc<dyn AppHost>,
+    state: Mutex<State>,
+    next: AtomicU64,
+    runtime: tokio::runtime::Handle,
+}
+
+/// An app's connection to the core process, and everything that follows it.
+#[derive(uniffi::Object)]
+pub struct AppClient {
+    runtime: tokio::runtime::Runtime,
+    inner: Arc<Inner>,
+}
+
+#[uniffi::export]
+impl AppClient {
+    /// The model of `app`, called `name`, running from the tree `tree` (`/Applications/Cera Mail.app`) whose volume
+    /// is `read_only` or not, the core's socket at `socket` (none where macOS gave no group container), started again
+    /// for an update already where `restarted`.
+    #[uniffi::constructor]
+    pub fn new(
+        app: AppKind,
+        name: String,
+        tree: String,
+        read_only: bool,
+        socket: Option<String>,
+        restarted: bool,
+        host: Arc<dyn AppHost>,
+    ) -> Arc<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("cera-client")
+            .build()
+            .expect("the client's runtime starts");
+        let outer = std::path::Path::new(&tree)
+            .file_stem()
+            .map_or_else(|| "Cera Mail".to_owned(), |stem| stem.to_string_lossy().into_owned());
+        let inner = Arc::new(Inner {
+            app: app.into(),
+            placement: cera_wire::tree::placement(&tree, read_only),
+            tree,
+            socket: socket.map(PathBuf::from),
+            outer,
+            name,
+            restarted,
+            host,
+            state: Mutex::new(State::default()),
+            next: AtomicU64::new(1),
+            runtime: runtime.handle().clone(),
+        });
+        Arc::new(Self { runtime, inner })
+    }
+
+    /// Starts: Move to Applications where the tree is elsewhere, else "Starting Cera…" and the connection.
+    pub fn start(&self) {
+        if let Some(page) = words::move_to_applications(self.inner.placement, &self.inner.outer, &self.inner.name) {
+            self.inner.host.note(format!("{} runs from {}, outside /Applications: no core started", self.inner.name, self.inner.tree));
+            self.inner.host.connection(Connection::Moving { page });
+            return;
+        }
+        self.inner.host.connection(Connection::Starting { words: words::STARTING.to_owned() });
+        Inner::connect(&self.inner);
+    }
+
+    /// Try Again on a page of the connection's: connects again, unless it is connected or connecting.
+    pub fn try_again(&self) {
+        if self.inner.placement != Placement::Applications {
+            return;
+        }
+        locked(&self.inner.state).welcomes.clear();
+        self.inner.host.connection(Connection::Starting { words: words::STARTING.to_owned() });
+        Inner::connect(&self.inner);
+    }
+
+    /// Opens `what`: `listener` is given its rows each time they change, on this connection and the next, until the
+    /// view is closed.
+    pub fn open(&self, what: ViewKind, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
+        let id = self.inner.next.fetch_add(1, Ordering::SeqCst);
+        let client = {
+            let mut state = locked(&self.inner.state);
+            state.views.insert(id, Watched { what: what.into(), listener, task: None });
+            state.client.clone()
+        };
+        if let Some(client) = client {
+            Inner::watch(&self.inner, &client, id);
+        }
+        Arc::new(OpenView { id, inner: Arc::downgrade(&self.inner) })
+    }
+
+    /// Does `command`, and gives the core's answer; never sent again.
+    pub async fn command(&self, command: Command) -> Answer {
+        let lost = || Answer::Lost { words: words::LOST.to_owned() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.command(command).await }).await {
+            Ok(Ok((ask, Outcome::Done { changed }))) => Answer::Done { ask, changed },
+            Ok(Ok((_, Outcome::Refused { words }))) => Answer::Refused { words },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// Carries `route` to the app `to` (Go To's way to another app; the app in front opens it and yields to it).
+    pub fn route(&self, to: AppKind, route: Route) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        self.runtime.spawn(async move {
+            let _ = client.route(to.into(), route).await;
+        });
+    }
+
+    /// Says what this app's windows show, for a look's `ask`; nothing where the connection has ended.
+    pub fn shown(&self, ask: u64, windows: Vec<LookWindow>) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        self.runtime.spawn(async move {
+            let _ = client.shown(ask, windows.into_iter().map(Window::from).collect()).await;
+        });
+    }
+
+    /// Says how a look's picture came out, `png` the window drawn where `drawn` is a picture.
+    pub fn drawn(&self, ask: u64, drawn: Drawn, png: Vec<u8>) {
+        let Some(client) = locked(&self.inner.state).client.clone() else { return };
+        self.runtime.spawn(async move {
+            let _ = client.drawn(ask, drawn, png).await;
+        });
+    }
+
+    /// Begins signing an account in through Proton's page: its page and its end come to `listener`.
+    pub fn sign_in(&self, listener: Arc<dyn SignInListener>) -> Arc<SignInHandle> {
+        let cancel = Arc::new(Notify::new());
+        let client = locked(&self.inner.state).client.clone();
+        let Some(client) = client else {
+            listener.lost();
+            return Arc::new(SignInHandle { cancel });
+        };
+        let cancelled = Arc::clone(&cancel);
+        self.runtime.spawn(async move {
+            let Ok(mut signing) = client.sign_in().await else {
+                listener.lost();
+                return;
+            };
+            loop {
+                let heard = tokio::select! {
+                    heard = signing.next() => heard,
+                    () = cancelled.notified() => {
+                        if signing.cancel().await.is_err() {
+                            listener.lost();
+                            return;
+                        }
+                        continue;
+                    }
+                };
+                match heard {
+                    Ok(SignInHeard::Page { page, code, spoken, shown }) => listener.page(page, code, spoken, shown),
+                    Ok(SignInHeard::Ended(end)) => {
+                        listener.ended(end);
+                        return;
+                    }
+                    Err(Lost) => {
+                        listener.lost();
+                        return;
+                    }
+                }
+            }
+        });
+        Arc::new(SignInHandle { cancel })
+    }
+
+    /// Whether the app is connected now.
+    pub fn connected(&self) -> bool {
+        locked(&self.inner.state).client.is_some()
+    }
+}
+
+/// A view opened. Closed, or dropped, nothing more comes of it.
+#[derive(uniffi::Object)]
+pub struct OpenView {
+    id: u64,
+    inner: std::sync::Weak<Inner>,
+}
+
+#[uniffi::export]
+impl OpenView {
+    pub fn close(&self) {
+        let Some(inner) = self.inner.upgrade() else { return };
+        let watched = locked(&inner.state).views.remove(&self.id);
+        if let Some(task) = watched.and_then(|watched| watched.task) {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for OpenView {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// A sign-in under way.
+#[derive(uniffi::Object)]
+pub struct SignInHandle {
+    cancel: Arc<Notify>,
+}
+
+#[uniffi::export]
+impl SignInHandle {
+    /// Cancels it: it ends as cancelled.
+    pub fn cancel(&self) {
+        self.cancel.notify_one();
+    }
+}
+
+impl Inner {
+    /// Makes the connection on the model's runtime, unless one is being made.
+    fn connect(this: &Arc<Self>) {
+        {
+            let mut state = locked(&this.state);
+            if state.connecting || state.client.is_some() {
+                return;
+            }
+            state.connecting = true;
+        }
+        let inner = Arc::clone(this);
+        this.runtime.spawn(async move {
+            let reached = inner.reach().await;
+            locked(&inner.state).connecting = false;
+            match reached {
+                Ok((client, events)) => Self::connected(&inner, client, events),
+                Err(page) => inner.host.connection(page),
+            }
+        });
+    }
+
+    /// The socket, the core opened where nothing answers, its code checked, hello: the client, or what to show.
+    async fn reach(&self) -> Result<(Client, tokio::sync::mpsc::UnboundedReceiver<Event>), Connection> {
+        let Some(socket) = self.socket.clone() else {
+            return Err(Connection::Stopped { page: words::no_container() });
+        };
+        let mut opened: Option<Instant> = None;
+        loop {
+            let host = Arc::clone(&self.host);
+            let check = move |fd: std::os::fd::RawFd| match host.check_core(fd) {
+                CoreCheck::Passed { .. } => Ok(()),
+                CoreCheck::Refused { why } => Err(why),
+            };
+            match Client::over(&socket, self.app, Some(self.tree.clone()), check).await {
+                Ok(connected) => return Ok(connected),
+                Err(ConnectError::Unreachable(error)) => {
+                    let since = *opened.get_or_insert_with(|| {
+                        self.host.note(format!("nothing answers on core.sock ({error}): opening the core"));
+                        self.host.open_core();
+                        Instant::now()
+                    });
+                    if since.elapsed() > START_PATIENCE {
+                        self.host.note(format!("the core did not start within ten seconds: {error}"));
+                        return Err(Connection::Stopped { page: words::did_not_start() });
+                    }
+                    tokio::time::sleep(TRY_EVERY).await;
+                }
+                Err(ConnectError::NotPassed(why)) => {
+                    self.host.note(format!("the core did not pass the check of its code: {why}"));
+                    return Err(Connection::Stopped { page: words::not_passed() });
+                }
+                Err(ConnectError::Closed) => {
+                    self.host.note("the core closed the connection before answering hello: not connecting again until Try Again".to_owned());
+                    return Err(Connection::Stopped { page: words::closed_unanswered() });
+                }
+                Err(ConnectError::Refused { why: Refusal::OtherTree, words }) => {
+                    self.host.note(format!("the core is another copy's: {words}"));
+                    return Err(Connection::Stopped { page: words::other_tree(words) });
+                }
+                Err(ConnectError::Refused { why: Refusal::OtherBuild, words }) => {
+                    if self.restarted {
+                        self.host.note("the core is still another build after this app restarted for it".to_owned());
+                        return Err(Connection::Stopped { page: words::still_earlier() });
+                    }
+                    self.host.note(format!("the core is another build: {words}"));
+                    self.host.restart();
+                    return Err(Connection::Restarting { words });
+                }
+                Err(ConnectError::Wire(error)) => {
+                    self.host.note(format!("the core's answer to hello could not be read: {error}"));
+                    return Err(Connection::Stopped { page: words::closed_unanswered() });
+                }
+            }
+        }
+    }
+
+    /// Welcome: the views opened on the new connection, and what the core says followed until it ends.
+    fn connected(this: &Arc<Self>, client: Client, mut events: tokio::sync::mpsc::UnboundedReceiver<Event>) {
+        let client = Arc::new(client);
+        let ids: Vec<u64> = {
+            let mut state = locked(&this.state);
+            state.client = Some(Arc::clone(&client));
+            state.welcomes.push_back(Instant::now());
+            while state.welcomes.len() > SHORT_LIVES {
+                state.welcomes.pop_front();
+            }
+            state.views.keys().copied().collect()
+        };
+        this.host.note(format!("connected to the core, which welcomed {}", this.name));
+        this.host.connection(Connection::Connected);
+        for id in ids {
+            Self::watch(this, &client, id);
+        }
+        let inner = Arc::clone(this);
+        this.runtime.spawn(async move {
+            while let Some(event) = events.recv().await {
+                match event {
+                    Event::Routed(route) => inner.host.routed(route),
+                    Event::Failed { ask, words } => inner.host.failed(ask, words),
+                    Event::Holding(page) => inner.host.connection(Connection::Holding { page }),
+                    Event::Look { ask, look } => inner.host.look(ask, look),
+                    Event::Ended => break,
+                }
+            }
+            Self::ended(&inner, &client);
+        });
+    }
+
+    /// The connection ended: "Reconnecting…" and a new one, unless they keep ending at once.
+    fn ended(this: &Arc<Self>, client: &Arc<Client>) {
+        let flapping = {
+            let mut state = locked(&this.state);
+            if !state.client.as_ref().is_some_and(|now| Arc::ptr_eq(now, client)) {
+                return;
+            }
+            state.client = None;
+            for watched in state.views.values_mut() {
+                if let Some(task) = watched.task.take() {
+                    task.abort();
+                }
+            }
+            state.welcomes.len() >= SHORT_LIVES && state.welcomes.iter().all(|welcome| welcome.elapsed() < SHORT_LIVED * SHORT_LIVES as u32)
+        };
+        if flapping {
+            this.host.note("the connection keeps ending as soon as it is made: not connecting again until Try Again".to_owned());
+            this.host.connection(Connection::Stopped { page: words::keeps_closing() });
+            return;
+        }
+        this.host.note("the core closed the connection: reconnecting, no command sent again".to_owned());
+        this.host.connection(Connection::Reconnecting { words: words::RECONNECTING.to_owned() });
+        Self::connect(this);
+    }
+
+    /// Opens the view `id` on `client`, its rows given to its listener until the view or the connection closes.
+    fn watch(this: &Arc<Self>, client: &Arc<Client>, id: u64) {
+        let (what, listener) = {
+            let state = locked(&this.state);
+            let Some(watched) = state.views.get(&id) else { return };
+            (watched.what, Arc::clone(&watched.listener))
+        };
+        let client = Arc::clone(client);
+        let task = this.runtime.spawn(async move {
+            let Ok(mut subscription) = client.open(what).await else { return };
+            while let Ok(rows) = subscription.changed().await {
+                listener.rows(rows.into());
+            }
+        });
+        let mut state = locked(&this.state);
+        match state.views.get_mut(&id) {
+            Some(watched) => {
+                if let Some(old) = watched.task.replace(task.abort_handle()) {
+                    old.abort();
+                }
+            }
+            // Closed meanwhile.
+            None => task.abort(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_elsewhere_says_move_to_applications_and_connects_to_nothing() {
+        struct Host(Mutex<Vec<Connection>>);
+        impl AppHost for Host {
+            fn check_core(&self, _fd: i32) -> CoreCheck {
+                CoreCheck::Refused { why: "a test".into() }
+            }
+            fn open_core(&self) {
+                panic!("no core is opened from outside /Applications");
+            }
+            fn restart(&self) {}
+            fn connection(&self, now: Connection) {
+                locked(&self.0).push(now);
+            }
+            fn routed(&self, _route: Route) {}
+            fn failed(&self, _ask: u64, _words: String) {}
+            fn note(&self, _line: String) {}
+            fn look(&self, _ask: u64, _look: Look) {}
+        }
+        let host = Arc::new(Host(Mutex::new(Vec::new())));
+        let model = AppClient::new(
+            AppKind::Calendar,
+            "Cera Calendar Dev".into(),
+            "/Users/a/Downloads/Cera Mail Dev.app".into(),
+            false,
+            Some("/nowhere/core.sock".into()),
+            false,
+            Arc::clone(&host) as Arc<dyn AppHost>,
+        );
+        model.start();
+        model.try_again();
+        let said = locked(&host.0).clone();
+        let [Connection::Moving { page }] = said.as_slice() else { panic!("Move to Applications alone, not {said:?}") };
+        assert_eq!(page.title.as_deref(), Some("Move Cera Mail Dev to Applications"));
+        let offers: Vec<&str> = page.offers.iter().map(|offer| offer.title.as_str()).collect();
+        assert_eq!(offers, ["Show in Finder", "Quit Cera Calendar Dev"]);
+    }
+}

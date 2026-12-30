@@ -183,6 +183,13 @@ async fn an_accounts_notice_reaches_every_app() {
         assert_eq!(notice.problem.as_deref(), Some("Proton asked Cera to wait"));
         assert!(!notice.holds);
     }
+    // The window's one notice, the most pressing, is the core's to choose.
+    let mut pages = calendar.open(View::Pages).await.expect("open");
+    let rows = until(&mut pages, |rows| matches!(rows, Rows::Pages(rows) if rows.iter().any(|row| row.key == "notice"))).await;
+    let Rows::Pages(rows) = &rows else { unreachable!() };
+    let notice = &rows.iter().find(|row| row.key == "notice").expect("the notice").page;
+    assert_eq!(notice.kind.as_deref(), Some("proton-waiting"));
+    assert!(notice.words.starts_with("Proton asked Cera to wait."), "{}", notice.words);
 
     // Proton signs the account out: it stays listed, for Sign In Again.
     process.service().signed_out(TEST_USER_ID);
@@ -191,6 +198,151 @@ async fn an_accounts_notice_reaches_every_app() {
     assert!(words.ends_with("Must Sign In Again…"), "{words}");
     let (_, refused) = mail.command(mark_read(vec![1])).await.expect("answered");
     assert!(matches!(refused, Outcome::Refused { words } if words.ends_with("Must Sign In Again…")));
+}
+
+/// The sign-in's pages and the menus follow the accounts: an account Proton signs out is named at once by the
+/// notice, the sign-in's first page and the Dock menu's Sign In Again, in each app's words.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_signed_out_is_named_by_the_pages_and_the_dock_at_once() {
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let process = process(&fake).await;
+    let (calendar, _) = app(&process, App::Calendar).await;
+    let mut pages = calendar.open(View::Pages).await.expect("open");
+    let mut menus = calendar.open(View::Menus).await.expect("open");
+    let rows = until(&mut pages, |_| true).await;
+    let Rows::Pages(rows) = &rows else { panic!("the pages") };
+    assert_eq!(rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(), ["sign-in"], "no notice while every account is open");
+    assert_eq!(rows[0].page.title.as_deref(), Some("Sign In to Proton"));
+    let rows = until(&mut menus, |_| true).await;
+    let Rows::Menus(rows) = &rows else { panic!("the menus") };
+    let keys: Vec<&str> = rows.iter().map(|menu| menu.key.as_str()).collect();
+    assert_eq!(keys, ["app", "file", "view", "event", "window", "dock"], "Cera Calendar's menus, then its Dock menu");
+
+    process.service().signed_out(TEST_USER_ID);
+    let rows = until(&mut pages, |rows| matches!(rows, Rows::Pages(rows) if rows.len() == 2)).await;
+    let Rows::Pages(rows) = &rows else { unreachable!() };
+    assert_eq!(rows[0].page.title.as_deref(), Some("Sign In Again"));
+    assert_eq!(rows[1].key, "signed-out");
+    assert!(rows[1].page.words.ends_with(" must sign in again"), "{}", rows[1].page.words);
+    let rows = until(&mut menus, |rows| {
+        matches!(rows, Rows::Menus(rows) if rows.last().is_some_and(|dock| dock.items.iter().any(|item| item.act.as_deref() == Some("sign-in-again"))))
+    })
+    .await;
+    let Rows::Menus(rows) = &rows else { unreachable!() };
+    let again = rows.last().expect("the Dock menu").items.iter().find(|item| item.account.is_some()).expect("Sign In Again");
+    assert_eq!(again.account.as_deref(), Some(TEST_USER_ID));
+    assert!(again.title.ends_with("Must Sign In Again…"), "{}", again.title);
+}
+
+/// What the apps' model was told, in turn.
+#[derive(Default)]
+struct Told {
+    connections: std::sync::Mutex<Vec<cera_client::app::Connection>>,
+    rows: std::sync::Mutex<Vec<cera_client::app::ViewRows>>,
+    opened: tokio::sync::Notify,
+}
+
+struct Host(Arc<Told>);
+
+impl cera_client::app::AppHost for Host {
+    fn check_core(&self, _fd: i32) -> cera_client::app::CoreCheck {
+        cera_client::app::CoreCheck::Passed { identifier: "a test's core".into() }
+    }
+    fn open_core(&self) {
+        self.0.opened.notify_one();
+    }
+    fn restart(&self) {
+        panic!("the same build: nothing restarts");
+    }
+    fn connection(&self, now: cera_client::app::Connection) {
+        self.0.connections.lock().expect("told").push(now);
+    }
+    fn routed(&self, _route: cera_wire::messages::Route) {}
+    fn failed(&self, _ask: u64, _words: String) {}
+    fn note(&self, _line: String) {}
+    fn look(&self, _ask: u64, _look: cera_wire::messages::Look) {}
+}
+
+impl cera_client::app::ViewListener for Host {
+    fn rows(&self, rows: cera_client::app::ViewRows) {
+        self.0.rows.lock().expect("told").push(rows);
+    }
+}
+
+impl Told {
+    async fn until(&self, what: &str, test: impl Fn(&Self) -> bool) {
+        tokio::time::timeout(WAIT, async {
+            while !test(self) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("in time: {what}"));
+    }
+
+    fn last(&self) -> Option<cera_client::app::Connection> {
+        self.connections.lock().expect("told").last().cloned()
+    }
+
+    fn rows_seen(&self) -> usize {
+        self.rows.lock().expect("told").len()
+    }
+}
+
+/// The apps' model (`cera_client::app`), as Swift drives it: with no core it opens one once, says "Starting Cera…",
+/// connects, and gives each view's rows to its listener; the core gone, it says "Reconnecting…", opens it again and
+/// opens its views again; a command while the core is away is lost, never sent later.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_apps_model_starts_the_core_and_reconnects_with_its_views() {
+    use cera_client::app::{Answer, AppClient, AppKind, Connection, ViewKind, ViewRows};
+    let folder = tempfile::tempdir().expect("a folder");
+    let socket = folder.path().join("group").join(SOCKET);
+    let told = Arc::new(Told::default());
+    let model = AppClient::new(
+        AppKind::Mail,
+        "Cera Mail".into(),
+        "/Applications/Cera Mail.app".into(),
+        false,
+        Some(socket.to_string_lossy().into_owned()),
+        false,
+        Arc::new(Host(Arc::clone(&told))),
+    );
+    let pages = model.open(ViewKind::Pages, Arc::new(Host(Arc::clone(&told))));
+    model.start();
+    assert!(matches!(told.connections.lock().expect("told").first(), Some(Connection::Starting { words }) if words == "Starting Cera…"));
+    // Nothing answers: the core is opened, once, and the model waits for it.
+    tokio::time::timeout(WAIT, told.opened.notified()).await.expect("the core opened");
+    let service = Service::start(&socket, true, Serving::new(Identity::this(None), clock()), &tokio::runtime::Handle::current()).expect("serving");
+    told.until("connected", |told| told.last() == Some(Connection::Connected)).await;
+    told.until("the pages", |told| told.rows_seen() == 1).await;
+    let ViewRows::Pages { rows } = told.rows.lock().expect("told")[0].clone() else { panic!("the pages") };
+    assert_eq!(rows[0].page.title.as_deref(), Some("Sign In to Proton"));
+
+    // The core goes: "Reconnecting…", the core opened again, and the view opened again on the new connection.
+    drop(service);
+    told.until("reconnecting", |told| matches!(told.last(), Some(Connection::Reconnecting { .. }))).await;
+    let answer = model.command(Command { name: "quit-cera".into(), ..Command::default() }).await;
+    assert!(matches!(answer, Answer::Lost { .. }), "no connection: lost, never sent later");
+    tokio::time::timeout(WAIT, told.opened.notified()).await.expect("the core opened again");
+    let again = Service::start(&socket, true, Serving::new(Identity::this(None), clock()), &tokio::runtime::Handle::current()).expect("serving");
+    told.until("connected again", |told| told.last() == Some(Connection::Connected)).await;
+    told.until("the pages again", |told| told.rows_seen() == 2).await;
+    assert_eq!(again.connected(), 1, "one connection, the model's");
+
+    // A view closed is not opened on the next connection.
+    pages.close();
+    drop(again);
+    told.until("reconnecting", |told| matches!(told.last(), Some(Connection::Reconnecting { .. }))).await;
+    tokio::time::timeout(WAIT, told.opened.notified()).await.expect("the core opened again");
+    let third = Service::start(&socket, true, Serving::new(Identity::this(None), clock()), &tokio::runtime::Handle::current()).expect("serving");
+    told.until("connected a third time", |told| told.last() == Some(Connection::Connected)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(told.rows_seen(), 2, "the closed view sends nothing");
+    drop(third);
+    // The model's runtime ends off the test's.
+    tokio::task::spawn_blocking(move || drop(model)).await.expect("dropped");
 }
 
 /// The service alone, serving no account, in `folder`.

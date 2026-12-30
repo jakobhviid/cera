@@ -2494,8 +2494,8 @@ impl MailWindow {
             return None;
         }
         let banner = adw::Banner::builder()
-            .title(format!("{} must sign in again", names.join(", ")))
-            .button_label("Sign In…")
+            .title(cera_core::sign_in_page::signed_out_notice(&names))
+            .button_label(cera_core::sign_in_page::SIGN_IN)
             .revealed(true)
             .build();
         let (window, model, closed) = (self.clone(), Rc::clone(model), closed.to_vec());

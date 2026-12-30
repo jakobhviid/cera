@@ -9,7 +9,7 @@ use std::time::Duration;
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
 use cera_wire::messages::{FromCore, ViewId};
-use cera_wire::views::{AccountRow, Changes, Keyed, NoticeRow, PlaceRow, Rows, Standing, ViewChanges, changes};
+use cera_wire::views::{AccountRow, Changes, Keyed, MenuRow, NoticeRow, PageRow, PlaceRow, Rows, Standing, ViewChanges, changes};
 use tokio::sync::{mpsc, watch};
 
 use super::{Clock, Served};
@@ -73,6 +73,8 @@ impl Views {
 pub(super) struct AccountState {
     key: String,
     label: String,
+    /// What the sign-in calls it (`sign_in_page::shown_name`).
+    name: String,
     address: Option<String>,
     tint: Option<&'static str>,
     /// None while signed out.
@@ -85,6 +87,7 @@ fn standing(served: &[Served]) -> Vec<AccountState> {
         .map(|served| AccountState {
             key: served.account.user_id.clone(),
             label: served.label.clone(),
+            name: crate::sign_in_page::shown_name(&served.account),
             address: served.account.address.clone(),
             tint: served.tint.map(crate::account_names::Tint::hex),
             open: served.open.as_ref().map(|open| open.notice()),
@@ -159,6 +162,33 @@ pub(super) fn account_rows(accounts: &[AccountState], app: App, clock: &Clock) -
             },
         })
         .collect()
+}
+
+/// The window-level pages (`View::Pages`), worded for `app`: the sign-in window's first page, naming the accounts
+/// Proton signed out; the notice naming them while there are some; and the window's one notice, the most pressing of
+/// the accounts' (DESIGN.md, "States", "One banner, said once"), while there is one.
+pub(super) fn page_rows(accounts: &[AccountState], app: App, clock: &Clock) -> Vec<PageRow> {
+    let names: Vec<String> = accounts.iter().filter(|account| account.open.is_none()).map(|account| account.name.clone()).collect();
+    let mut rows = vec![PageRow { key: "sign-in".to_owned(), page: crate::sign_in_page::start_page(&names) }];
+    if let Some(page) = crate::sign_in_page::signed_out_page(&names) {
+        rows.push(PageRow { key: "signed-out".to_owned(), page });
+    }
+    let notices = account_rows(accounts, app, clock).into_iter().filter_map(|row| match row.standing {
+        Standing::Open { notice } => notice,
+        Standing::SignedOut { .. } => None,
+    });
+    if let Some(notice) = notices.min_by_key(|notice| notice.rank) {
+        let page = cera_wire::messages::Page { kind: Some(notice.kind), title: None, words: notice.words, offers: Vec::new() };
+        rows.push(PageRow { key: "notice".to_owned(), page });
+    }
+    rows
+}
+
+/// The menus of `app` (`View::Menus`), Sign In Again offered for each account Proton signed out.
+pub(super) fn menu_rows(accounts: &[AccountState], app: App) -> Vec<MenuRow> {
+    let signed_out: Vec<(String, String)> =
+        accounts.iter().filter(|account| account.open.is_none()).map(|account| (account.key.clone(), account.label.clone())).collect();
+    crate::mac_menus::menus(app, &signed_out)
 }
 
 /// An account's places as the places view holds them; none where they could not be read.
@@ -387,6 +417,19 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             let clock = Arc::clone(&inner.serving.clock);
             let current = open.current.clone();
             feed(view, current, move |accounts| Some(account_rows(accounts, app, &clock)), Rows::Accounts, ViewChanges::Accounts, out).await;
+            drop(open);
+        }
+        cera_wire::views::View::Pages => {
+            let open = inner.views.accounts(&inner.accounts);
+            let current = open.current.clone();
+            let clock = Arc::clone(&inner.serving.clock);
+            feed(view, current, move |accounts| Some(page_rows(accounts, app, &clock)), Rows::Pages, ViewChanges::Pages, out).await;
+            drop(open);
+        }
+        cera_wire::views::View::Menus => {
+            let open = inner.views.accounts(&inner.accounts);
+            let current = open.current.clone();
+            feed(view, current, move |accounts| Some(menu_rows(accounts, app)), Rows::Menus, ViewChanges::Menus, out).await;
             drop(open);
         }
         cera_wire::views::View::Places => {

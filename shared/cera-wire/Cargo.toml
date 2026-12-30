@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# No SDK, no toolkit, no OS code: both ends of the wire build on it, and the apps link nothing of Proton's
+# No SDK, no toolkit, no OS code but a socket's address: both ends of the wire build on it, and the apps link nothing of Proton's
 # (docs/design/mac-process-model.md, 3).
 [dependencies]
 serde = { workspace = true }
@@ -15,5 +15,10 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util"] }
 
+# A socket's path past sockaddr_un's 104 bytes, on the Mac alone (`socket`).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "rt", "macros"] }

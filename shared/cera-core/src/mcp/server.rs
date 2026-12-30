@@ -130,98 +130,17 @@ pub(crate) fn bind(path: &Path, own_folder: bool, runtime: &tokio::runtime::Hand
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
     }
     if path.exists() {
-        if long::connect(path).is_ok() {
+        if cera_wire::socket::connect(path).is_ok() {
             return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("another Cera serves {}", path.display())));
         }
         std::fs::remove_file(path)?;
     }
-    let listener = long::bind(path)?;
+    let listener = cera_wire::socket::bind(path)?;
     // The user's alone, as its folder is: bound with the umask's mode.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     let _inside = runtime.enter();
     tokio::net::UnixListener::from_std(listener)
-}
-
-/// A socket's path past `sockaddr_un`'s 104 bytes on the Mac: a group container's path with a long account name passes
-/// it, and the standard library refuses such a path. macOS takes the longer address in `sun_len` (a byte, so 252
-/// bytes of path at most; docs/design/mac-process-model.md, 6, measured on the VM). Elsewhere, and for a path that
-/// fits, the standard library's own.
-mod long {
-    use std::io;
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::Path;
-
-    #[cfg(target_os = "macos")]
-    const FITS: usize = 103;
-
-    pub(super) fn bind(path: &Path) -> io::Result<UnixListener> {
-        #[cfg(target_os = "macos")]
-        if path.as_os_str().len() > FITS {
-            use std::os::fd::FromRawFd as _;
-            let fd = with_address(path, |fd, address, length| {
-                // SAFETY: the address is a `sockaddr_un` laid out as macOS reads it, `length` bytes long.
-                if unsafe { libc::bind(fd, address, length) } != 0 || unsafe { libc::listen(fd, 128) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            })?;
-            // SAFETY: a listening socket this function made and owns alone.
-            return Ok(unsafe { UnixListener::from_raw_fd(fd) });
-        }
-        UnixListener::bind(path)
-    }
-
-    pub(super) fn connect(path: &Path) -> io::Result<UnixStream> {
-        #[cfg(target_os = "macos")]
-        if path.as_os_str().len() > FITS {
-            use std::os::fd::FromRawFd as _;
-            let fd = with_address(path, |fd, address, length| {
-                // SAFETY: as in `bind`.
-                if unsafe { libc::connect(fd, address, length) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            })?;
-            // SAFETY: a connected socket this function made and owns alone.
-            return Ok(unsafe { UnixStream::from_raw_fd(fd) });
-        }
-        UnixStream::connect(path)
-    }
-
-    /// A new socket, and `work` given it with the address of `path`; the socket closed if `work` fails.
-    #[cfg(target_os = "macos")]
-    fn with_address(
-        path: &Path,
-        work: impl FnOnce(libc::c_int, *const libc::sockaddr, libc::socklen_t) -> io::Result<()>,
-    ) -> io::Result<libc::c_int> {
-        use std::os::unix::ffi::OsStrExt as _;
-        let bytes = path.as_os_str().as_bytes();
-        // sun_len, sun_family, the path and its NUL.
-        let length = 2 + bytes.len() + 1;
-        let Ok(sun_len) = u8::try_from(length) else {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("the socket's path is {} bytes, past 252", bytes.len())));
-        };
-        let mut address = [0_u8; 256];
-        address[0] = sun_len;
-        address[1] = libc::AF_UNIX as u8;
-        address[2..2 + bytes.len()].copy_from_slice(bytes);
-        // SAFETY: socket and fcntl take plain integers.
-        let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: as above, on the socket just made.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-        match work(fd, address.as_ptr().cast(), libc::socklen_t::from(sun_len)) {
-            Ok(()) => Ok(fd),
-            Err(error) => {
-                // SAFETY: the socket is this function's, closed once.
-                unsafe { libc::close(fd) };
-                Err(error)
-            }
-        }
-    }
 }
 
 /// Whether the process at the other end is this user's.

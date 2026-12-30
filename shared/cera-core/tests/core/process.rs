@@ -75,8 +75,12 @@ async fn an_app_signs_an_account_in_through_the_core() {
     assert!(accounts(&until(&mut seen, |_| true).await).is_empty(), "no account yet");
 
     let mut sign_in = mail.sign_in().await.expect("asked");
-    let SignInHeard::Page { page, code } = in_time(sign_in.next()).await.expect("the page") else { panic!("the page first") };
+    let SignInHeard::Page { page, code, spoken, shown } = in_time(sign_in.next()).await.expect("the page") else {
+        panic!("the page first")
+    };
     assert_eq!(code, USER_CODE);
+    assert_eq!(spoken, cera_core::sign_in_page::spoken_code(USER_CODE));
+    assert_eq!(shown, cera_core::sign_in_page::waiting_page(), "the waiting page's words are the core's");
     let (user_code, key, _) = page_reads(&url::Url::parse(&page).expect("an address"));
     assert_eq!(user_code, USER_CODE, "the page reads the code the app shows");
     fork_completed(fake.server(), TEST_USER_ID, page_payload(&key)).await;
