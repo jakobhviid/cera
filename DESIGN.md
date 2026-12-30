@@ -102,10 +102,14 @@ maintainer.
 - **Contacts' body is a tone of the ground** (sand on Ivory, grey-violet on Ink), so the dot stays the only wax. The
   other body, the whole person in the dot's wax, is kept in `draw.py` (`icon(..., body="wax")`, drawn on the sheet) as
   the maintainer asked (2026-12-29), and not offered unless the maintainer says so.
-- **Pixel fit:** GNOME's objects have their edges on the 16 pixel grid (multiples of 8 on the 128 grid), so the
-  outline is sharp at 16, 32 and 48 pixels (Contacts' card at 32 and 48, its sides half a pixel in at 16, as a card a
-  pixel narrower or wider is no longer the drawing approved); the rounded square spans 12 to 116, on the 32 pixel grid,
-  half a unit past Apple's grid on each side (824 of 1024 is 103 of 128).
+- **No empty margin: each launcher fills its square** (maintainer, 2026-12-29 and 2026-12-30). The icons beside
+  Cera's in a dash, an app grid or a listing (Proton's, Claude's, Discord's) fill theirs, and GNOME's own margin made
+  Cera's sit small and out of step among them, so the drawing itself is made to the square's edge, not cut afterwards:
+  Mail's letter spans the whole width of the 128 grid, Calendar's page and Contacts' card with their lower edge the
+  whole height, each in the proportions approved, and Linux's rounded square is the whole square. No shadow falls
+  outside it. Filling the square comes before holding the outline to the 16 pixel grid. **On the Mac** the rounded
+  square stays on Apple's grid (824 of 1024, drawn 12 to 116 of 128, its soft shadow round it), since every Mac app's
+  icon shares that grid and so stands the same size beside it.
 - **A look's name** is its ground's, with `-violet` for a violet dot (not on Red) and `-rounded` for the Mac's frame
   (`ink-violet-rounded`): ten looks for each launcher.
 - **Defaults: Ivory, its dot red, in both styles on both platforms** (maintainer, 2026-12-29: "on dark mode, we still
@@ -130,18 +134,12 @@ maintainer.
   panel at once). The icon follows the desktop's style: the look of the style now is the one named, and it is named
   again when the style turns, while Cera runs (also with its window hidden). Go To finds each row. A look kept from
   the earlier icon (a tablet or an envelope) is no ground any more, and Ivory shows; the wax chosen is kept.
-- **Where it is a picture, not the desktop's icon: the copy cut to its bounds** (maintainer, 2026-12-29). The icons above
-  are drawn on GNOME's 128 grid and keep its empty margin, as the desktop's frame does, so in a launcher they stand
-  as GNOME's own icons stand. Shown as a picture (the website's page and the shared link's card, the release page,
-  a listing, the maintainer's software page) that margin makes the icon sit small in its square beside the family's
-  icons, which fill theirs. So `draw.py` also writes `linux/packaging/icons/picture/`: Ivory, its dot red, for each
-  launcher, cut to the drawing's own bounds (GNOME's object with its lower edge) and made square about their centre,
-  so the width of Mail's letter or the height of Calendar's page fills the picture (`dev.hviid.Cera.svg`,
-  `dev.hviid.Cera.Calendar.svg`, `dev.hviid.Cera.Contacts.svg`); and `-rounded` beside them, the Mac's rounded
-  square cut to its own edge, for a place that sits beside Mac-style icons. The soft shadow outside the bounds is
-  left out. Every picture of the icon in this repository is one of these (`site/build.py`, `site/social-preview.html`),
-  and a page that wants a shadow draws its own. They are never installed as icons: the tarball and the Flatpak carry
-  `dev.hviid.Cera.svg` on GNOME's grid, and the Mac's assets are made from the rounded drawings.
+- **As a picture** (the website's page and the shared link's card, the release page, a listing, the maintainer's
+  software page) the icon is the same drawing: `draw.py` also writes `linux/packaging/icons/picture/`, Ivory, its dot
+  red, for each launcher and `-rounded` beside them, kept as their own files for the pages that show them
+  (`site/build.py`, `site/social-preview.html`); a page that wants a shadow draws its own. They are never installed as
+  icons: the tarball and the Flatpak carry `dev.hviid.Cera.svg`, and the Mac's assets are made from the rounded
+  drawings on Apple's grid (`mac/make-icons.py`).
 - **The Dev build's icon:** a build run from the checkout (`dev.hviid.Cera.Dev`) draws every look with a blue dot
   (`#1c74c4`, lighter at its upper left), Red's too, whichever wax is chosen, so it is never taken for the release
   beside it and nothing is added to the drawing; Seal Wax is dimmed there and says so. Six drawings for each launcher,

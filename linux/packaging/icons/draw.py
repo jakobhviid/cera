@@ -26,10 +26,9 @@ writes:
                                        and Contacts' card, in every look
     dev.hviid.Cera.Dev[.Calendar|.Contacts][-<ground>][-rounded].svg   the Dev build's: the same drawings with a blue
                                        dot, which marks a build run from the checkout
-    picture/dev.hviid.Cera[.Calendar|.Contacts][-rounded].svg   the pictures: Ivory, its dot red, cut to the drawing's
-                                       own bounds and made square, for where the icon is shown as a picture and not
-                                       in the desktop's grid (the website, the release page, a listing); -rounded is
-                                       the Mac's frame, cut the same. Never installed as an icon
+    picture/dev.hviid.Cera[.Calendar|.Contacts][-rounded].svg   the pictures: Ivory, its dot red, the same drawing as
+                                       the icon, for where it is shown as a picture (the website, the release page, a
+                                       listing); -rounded is the rounded square. Never installed as an icon
     dev.hviid.Cera-symbolic.svg        the letter, solid, its flap one cut line, 16 by 16
     dev.hviid.Cera-{unread,sign-in,offline}-symbolic.svg   the tray's states: a red dot at the upper right, the letter
                                        cut away round it; an amber disc with an exclamation mark (both in the
@@ -82,12 +81,21 @@ GROUNDS = {
 GROUND_ORDER = ("ivory", "ink", "red")
 GLYPHS = ("mail", "calendar", "contacts")
 
-# GNOME's frame: each launcher's object, x, y, width and height on the 128 grid. Its edges are on the 16 pixel grid
-# (multiples of 8), so the outline is sharp at 16, 32 and 48 pixels; Contacts' card is on the 32 pixel grid's, its sides
-# half a pixel in at 16, as a card a pixel narrower or wider is no longer the drawing approved. The lower edge is 5 more.
-OBJECTS = {"mail": (8, 24, 112, 80), "calendar": (16, 16, 96, 96), "contacts": (20, 16, 88, 96)}
-EDGE_DEPTH = 5
-CORNER = 13
+# GNOME's frame: each launcher's object, x, y, width and height on the 128 grid, drawn to fill the square with no empty
+# margin round it (maintainer, 2026-12-29 and 2026-12-30): the icons beside Cera's in a dash or an app grid (Proton's,
+# Claude's, Discord's) fill theirs, and GNOME's margin made Cera's sit small among them. Mail's letter spans the whole
+# width, Calendar's page and Contacts' card, with their lower edge, the whole height, each kept in the proportions
+# approved (the letter about 1.45 to 1, the page square, the card 0.92 to 1). The lower edge is EDGE_DEPTH more, and no
+# shadow falls outside the square.
+OBJECTS = {"mail": (0, 17, 128, 88), "calendar": (3, 0, 122, 122), "contacts": (8, 0, 112, 122)}
+EDGE_DEPTH = 6
+CORNER = 16
+
+# The top bar's colour icon keeps the letter as first drawn, on GNOME's grid, as its badges are placed round it.
+TRAY_LETTER = ((8, 24, 112, 80), 5, 13)
+
+# Linux's rounded square (the -rounded looks under App Icon): the whole square, as the launchers beside it fill theirs.
+FULL_SQUARE = (64.0, 64.0, 64.0)
 
 # The Mac's frame: Apple's rounded square, its centre and half its side on the 128 grid (Apple's grid: 824 on 1024 is
 # 103 here, drawn a touch larger so its edges fall on whole pixels at 32).
@@ -103,26 +111,9 @@ DEFAULT = ("ivory", "red", "gnome")  # the maintainer's choice, 2026-12-29, on L
 APPS = {"mail": "dev.hviid.Cera", "calendar": "dev.hviid.Cera.Calendar", "contacts": "dev.hviid.Cera.Contacts"}
 
 
-def picture_box(glyph, frame):
-    """The square of the 128 grid that a picture of a launcher is cut to: the drawing's own bounds (GNOME's object with
-    its lower edge, or the rounded square), made square about their centre, so the drawing fills the picture as the
-    family's other icons fill theirs. The soft shadow beyond the bounds is left out."""
-    if frame == "mac":
-        cx, cy, half = APPLE
-        return cx - half, cy - half, 2 * half
-    x, y, w, h = OBJECTS[glyph]
-    h += EDGE_DEPTH
-    side = max(w, h)
-    return x + w / 2 - side / 2, y + h / 2 - side / 2, side
-
-
 def picture(glyph, frame="gnome"):
-    """Ivory's launcher, its dot red, cut to the drawing's own bounds (`picture_box`): the same drawing as the icon,
-    with its viewBox the square it fills. The desktop's icon keeps GNOME's grid and its empty margin; a picture shown
-    outside the desktop does not."""
-    x, y, side = picture_box(glyph, frame)
-    box = f"{x:g} {y:g} {side:g} {side:g}"
-    return icon(glyph, "ivory", "red", frame).replace('viewBox="0 0 128 128"', f'viewBox="{box}"', 1)
+    """Ivory's launcher, its dot red: the icon itself, which fills its square, for where it is shown as a picture."""
+    return icon(glyph, "ivory", "red", frame)
 
 
 def squircle(cx, cy, half, n=5.0, steps=128):
@@ -152,32 +143,40 @@ def svg(body, defs):
             f'  <!-- {NOTE} -->\n  <defs>{defs}</defs>\n  {body}\n</svg>\n')
 
 
-def drawing(glyph, ground, wax="red", frame="gnome", body="tone", extra=""):
-    """The body and the definitions of a launcher's look; `extra` is drawn over it (the tray's badges)."""
+def drawing(glyph, ground, wax="red", frame="gnome", body="tone", extra="", square=APPLE, letter=None):
+    """The body and the definitions of a launcher's look; `extra` is drawn over it (the tray's badges). The Mac's frame
+    is `square` (Apple's grid and its shadow by default, as `mac/make-icons.py` draws it; Linux's launchers pass
+    FULL_SQUARE); `letter` is another object for Mail (the tray's), with its lower edge and corner. Only Apple's grid
+    has the soft shadow round the ground: the other frames reach the square's edge, where it would be cut."""
+    edge_depth, corner = EDGE_DEPTH, CORNER
     t0, t1, f0, f1, b0, b1, seal, minor, mop, edge, line, lop = GROUNDS[ground]
     defs = grad("g", t0, t1) + grad("f", f0, f1) + grad("b", b0, b1)
     if seal is None or wax == "dev":
         defs += grad("w", *WAX[wax], 0.2, 0, 0.8, 1)
         seal = "url(#w)"
     if frame == "mac":
-        cx0, cy0, half = APPLE
+        cx0, cy0, half = square
         x, y, w, h = cx0 - half, cy0 - half, 2 * half, 2 * half
         shape = squircle(cx0, cy0, half)
         under = ""
     else:
-        x, y, w, h = OBJECTS[glyph]
-        shape = rrect(x, y, w, h, CORNER)
-        under = f'<path d="{rrect(x, y + EDGE_DEPTH, w, h, CORNER)}" fill="{edge}"/>'
+        if letter:
+            (x, y, w, h), edge_depth, corner = letter
+        else:
+            x, y, w, h = OBJECTS[glyph]
+        shape = rrect(x, y, w, h, corner)
+        under = f'<path d="{rrect(x, y + edge_depth, w, h, corner)}" fill="{edge}"/>'
+    shadow = ' filter="url(#ts)"' if frame == "mac" and square == APPLE or letter else ""
     cx = x + w / 2
     defs += (f'<clipPath id="c"><path d="{shape}"/></clipPath>'
              '<filter id="ts" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="2" '
              'stdDeviation="2.2" flood-color="#000" flood-opacity="0.26"/></filter>'
              '<filter id="ms" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="1.6" '
              'stdDeviation="1.7" flood-color="#000" flood-opacity="0.28"/></filter>')
-    b = f'<g filter="url(#ts)">{under}<path d="{shape}" fill="url(#g)"/></g>'
+    b = f'<g{shadow}>{under}<path d="{shape}" fill="url(#g)"/></g>'
     if lop:
         # Half a unit inside the ground's edge, so the line does not widen the outline by half a pixel.
-        inner = squircle(*APPLE[:2], APPLE[2] - 0.5) if frame == "mac" else rrect(x + 0.5, y + 0.5, w - 1, h - 1, CORNER - 0.5)
+        inner = squircle(*square[:2], square[2] - 0.5) if frame == "mac" else rrect(x + 0.5, y + 0.5, w - 1, h - 1, corner - 0.5)
         b += f'<path d="{inner}" fill="none" stroke="{line}" stroke-opacity="{lop}" stroke-width="1"/>'
     r = 0.135 * min(w, h) + 1
     if glyph == "mail":
@@ -215,7 +214,7 @@ def drawing(glyph, ground, wax="red", frame="gnome", body="tone", extra=""):
 def icon(glyph, ground, wax="red", frame="gnome", body="tone"):
     """A launcher's look as SVG. `body` is Contacts': "tone" (a tone of the ground, approved) or "wax" (the whole
     person in the dot's wax, kept and not offered)."""
-    return svg(*drawing(glyph, ground, wax, frame, body))
+    return svg(*drawing(glyph, ground, wax, frame, body, square=FULL_SQUARE))
 
 
 def look_name(ground, wax, frame):
@@ -367,7 +366,7 @@ def tray_colour_icon(badge=None):
                  '<circle cx="104" cy="92" r="22" fill="#f5a30a"/>'
                  '<rect x="99.5" y="77" width="9" height="19" rx="4.5" fill="#ffffff"/>'
                  '<circle cx="104" cy="105" r="5" fill="#ffffff"/>')
-    body, defs = drawing("mail", "ivory", "red", "gnome", extra=extra)
+    body, defs = drawing("mail", "ivory", "red", "gnome", extra=extra, letter=TRAY_LETTER)
     if badge == "offline":
         body = f'<g opacity="0.45">{body}</g>'
     return svg(body, defs)

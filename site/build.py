@@ -38,8 +38,7 @@ FLATPAK = r"cera-[0-9.]+-[0-9]{12}-x86_64\.flatpak"
 BUILD_TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-build\.([0-9]+)")
 # The app icons (DESIGN.md, "The icon"): Ivory, the brand, in the light and in the dark alike (maintainer,
 # 2026-12-29), the app's and Mail's launcher, and Calendar's and Contacts' own launchers' icons for their windows.
-# The page shows them as pictures, so each is the copy cut to the drawing's own bounds (`picture/`), which fills its
-# square as the family's other icons do, never the desktop's icon with GNOME's empty margin.
+# The page shows them as pictures (`picture/`), the same drawings as the icons, which fill their square.
 ICONS = {
     "icon.svg": "linux/packaging/icons/picture/dev.hviid.Cera.svg",
     "icon-night.svg": "linux/packaging/icons/picture/dev.hviid.Cera.svg",
