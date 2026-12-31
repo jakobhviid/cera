@@ -389,20 +389,20 @@ final class BodyText: NSTextView {
             NSSound.beep()
             return false
         }
-        return super.shouldChangeText(in: range, replacementString: replacementString)
+        let allowed = super.shouldChangeText(in: range, replacementString: replacementString)
+        if allowed { linkBefore(typing: replacementString, at: range) }
+        return allowed
     }
 
     // MARK: Addresses made links as they are written
 
-    /// A space or a line's end after an address finishes it as a link, and each address in text pasted becomes one, as in
-    /// Proton's composer (GNOME's `link_written`): the finding is the core's.
-    override func insertText(_ string: Any, replacementRange: NSRange) {
-        let at = replacementRange.location == NSNotFound ? selectedRange().location : replacementRange.location
-        super.insertText(string, replacementRange: replacementRange)
-        let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
-        guard isRichText, typed.utf16.count == 1, let letter = typed.unicodeScalars.first,
+    /// A space or a line's end about to be typed finishes the word before it as a link where it is an address, as in
+    /// Proton's composer (GNOME's `link_written`): the finding is the core's, the answer put on the text as it stands.
+    private func linkBefore(typing replacement: String?, at range: NSRange) {
+        guard isRichText, range.length == 0, let typed = replacement, typed.utf16.count == 1,
+              let letter = typed.unicodeScalars.first,
               CharacterSet.whitespacesAndNewlines.contains(letter) || typed == "\u{2028}" else { return }
-        link(wordBefore: at)
+        link(wordBefore: range.location)
     }
 
     private func link(wordBefore end: Int) {
