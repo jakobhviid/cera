@@ -944,7 +944,10 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      on the Mac; Cera leaves itself out of that list, since it registers the scheme too, and launches that app by name,
      never "the default", so a link is never handed back to Cera; on Linux an app without a desktop file declaring the
      scheme is not found, and the fix then belongs in its package, the tap's cask included; it signs in on its own). One setting in the core, its words and what is offered decided there, the
-     route following it; Settings on the Mac and Preferences on GNOME draw it.
+     route following it; Settings on the Mac and Preferences on GNOME draw it. Meet's own icon, in Cera's family
+     (DESIGN.md, the icon: one dot of wax, the seal on Mail, today on Calendar, the head on Contacts), never Proton's
+     camera: what the dot is in a meeting is to be found, a design question for the maintainer before MN4 is built
+     (the maintainer, 2026-12-31: "that is our future problem").
    - *MN5, the Mac's Meet window* (Sonnet, medium, after MN4): from Vox's SwiftUI call window, through the wire; "Cera"
      offered in the Mac's "Open Meet links in" once it is built.
    - *MN6, screen share and devices* (Sonnet, medium): screen share through the portal and the Mac's picker, device
