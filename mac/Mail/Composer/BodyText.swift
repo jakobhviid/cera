@@ -758,6 +758,11 @@ final class BodyText: NSTextView {
         return super.validateUserInterfaceItem(item)
     }
 
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)), isEditable, pasteboardHasFilesOrPicture { return true }
+        return super.validateMenuItem(item)
+    }
+
     override func paste(_ sender: Any?) {
         let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
                                                     options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
