@@ -1775,10 +1775,44 @@ first plan had one.
 | 11B | **The cask** (merged 2026-12-31: `on_macos` in both casks, one `app "Cera Mail.app"`, `uninstall quit:` for the four bundle ids, `zap` by exact names, `--mac-sha256` and `--keep-mac-of`; installed, upgraded four ways and zapped on test VM 2) | none (the release) | `ci/cask.py` | none | yes | Sonnet |
 | 11C | **The Mac's own integration** (merged 2026-12-31, wire protocol 20: `mailto:` and `.vcf` opened through the core, never offered as default; Shortcuts for New Message, New Event, New Contact and Find Contact; Calendar's Show Accounts Focus filter, in memory only; Spotlight opt-in per kind from the store alone; every Mac key reachable on a Danish keyboard, `keymap::danish_mac_reaches`) | Default app for `mailto:`, `.ics`, `.vcf`; Shortcuts and Focus filters; Desktop search (Spotlight, opt-in); Keys follow the keyboard's layout (Danish) | `mac/Core/Spotlight/`, App Intents | none | yes | Sonnet |
 
-Later, after the first beta of the Mac: the system's calendars and contacts (EventKit and the Contacts framework, in
-the core process, the mirror into the Mac's local source alone: mac-process-model.md, 6), the local CalDAV and CardDAV
-server on the Mac, booking pages, Cera in other apps' Share menu and Services, Cera Calendar's Dock icon with today's
-date.
+Later, after the first release: the Mac's catch-up waves below (MP for the system's calendars and contacts and the
+local CalDAV and CardDAV server, MI for booking pages, MR for Share and Services and the Dock's date).
+
+### After the first release: the Mac catches up (planned 2026-12-31)
+
+Every feature built on GNOME is approved for the Mac too (maintainer, 2026-12-31), and none goes before the first
+release. A pass over docs/parity.md (2026-12-31) found 130 rows where the Mac is behind: 12 whose status is stale
+(the Mac has it), 13 waiting only on a VM check, and 105 real gaps, 63 of them named only by a "left" line of a merged
+package above and 42 by nothing. These packages build them; each takes the "left" lines it covers, so those leave
+this file when it merges, and the VM checks of the windows it touches. Nothing in Swift decides: where GNOME's window
+still decides a rule, it moves into the core first, GNOME unchanged. MC and MD quote DESIGN.md, "What Go To is for,
+and its rules", and its test. Sizes: S about 10B2, M about 10E2, L about 10A or 10F. 10G's leftovers, if any, are
+planned in here when it merges.
+
+| ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
+|---|---|---|---|---|---|---|
+| MA | **Mail's sidebar, completed**, and the parity pass's record: the stale statuses and "not yet (M3)" notes fixed, rows 89 and 90 made one, rows added for what DESIGN.md has and parity lacks (Open Map and Open Website on the card) | Favorites with their keys, row menus (New Folder, Rename, Colour, Delete, Empty, Mark All as Read with Undo), the account's problem mark, the Next event row at the foot | `mac/Mail/Viewer/MailWindow.swift`, `mac/Shared/Frame/Tree.swift`; core `mail_window` | none | M | Sonnet, high |
+| MB | **Mail's list, completed** | Filter and sort, density, the list header, avatars from the core's `senders`, card names, "3 Messages Selected" with its actions, Back to the List and stepping | `mac/Mail/Viewer/MailList.swift`, `MailModel.swift`; core `list_views`, `senders` | MA | L | Sonnet, high |
+| MC | **Go To on the selection, and the pickers** | Go To's commands on the selection's rest, Move to and Snooze on hover, the pickers' rows left from 9D | `mac/Shared/GoTo/`; core `goto`, `pickers`, `commands` | none | L | Opus, high |
+| MD | **Mail's search** | Message mode (⇧⌘K), tokens and scope, the local index and Proton's results merged once each, Search Message Content | `mac/Mail/Viewer/Search*.swift`; core `finding`, `searching`, wire | MC | L | Opus, high |
+| ME | **The conversation, completed** | New Viewer Window and tabs, the trackers shield, text zoom, the lock's words and popover, the Proton badge, a link's address on hover, the person pane beside the conversation, attachments' thumbnails, print, and the 10B and 10B2 left lines | `mac/Mail/Conversation/` | MC | L | Sonnet, high |
+| MF | **The composer, completed** | Recipient tokens' menus, signatures, inline pictures, spelling, and the 10C left lines | `mac/Mail/Composer/` | none | M | Sonnet, medium |
+| MG1 | **Settings and accounts, the rest** | The 9A left lines, New Mail notifications per account, About's notice, the Sync page's Mac half (S3) | `mac/Shared/Settings/`, `mac/Shared/Accounts/`; core `settings_page` | none | M | Sonnet, medium |
+| MG2 | **Mail rules and Proton's address settings** | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line) | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
+| MH | **Calendar's grid, completed** | Zoom of the hours, Refresh, hatching, the offline mark, overlap tiles, ⌥⌘-click Show Only, dates in the person's language, and 10D's left checks | `mac/Calendar/CalendarGrid.swift`, `CalendarModel.swift`, `CalendarWindow.swift`; core `calendar_window` | none | M | Sonnet, high |
+| MI | **Calendar's events and booking pages** | "From 10E3" in Found, to fix; booking pages (built on GNOME, 4C); the rest of Calendar's settings; Invitees named; Recent Mail and Upcoming Events on the contact card | `mac/Calendar/Event/`, `mac/Calendar/Sheets/`, `mac/Contacts/`; core `calendar_pane`, `booking` | MH | L | Sonnet, high |
+| MP | **The system's calendars and contacts, and the local DAV server** | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
+| MR | **The frame** | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
+| MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
+
+Waves: **P1** MA, MC, MG1, MH, MP; **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
+ME, MF; **P4** MK alone, since it touches every window.
+
+**Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Favorites in the sidebar,
+the list header, "3 Messages Selected" with its actions, the lock's words and popover with Trust This Key, the Proton
+badge, the person pane beside the conversation, Recent Mail and Upcoming Events on the contact card. The Mac's halves
+ride MA, MB, ME and MI above; GNOME's go into one GNOME package beside the first P wave (Sonnet, high, `linux/`'s Mail
+viewer and the contact card), the core's rules first so both draw the same.
 
 ### Order in one line
 
@@ -1923,14 +1957,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
-- `guard::the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`
-  failed under load on the Mac (2026-12-31, with 11B) and in a gate on the workstation (2026-12-31, with EV3d), each
-  time 16 requests against 8, passing alone and on a rerun. Found (the unsteady-tests round, 2026-12-31): a real bug,
-  not the test. A period stepped past and stepped back to within the 3 s linger showed empty and never asked Proton,
-  because a read cut short by its view closing was taken as complete; so the count was 0, 8 or 16 by luck. The fix is
-  on `fix/calendar-readings-cut-short` (11964311): a reading cut short says it is loading and a view coming back reads
-  it for real, deterministically 16. It waits for the maintainer's word on `THE_CALENDAR_APPS_STEPS.again` from 8 to
-  16 (the two periods stepped back to, 8 requests each), with an `assert_eq!(back, 16)`.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
