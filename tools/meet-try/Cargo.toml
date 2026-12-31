@@ -1,0 +1,96 @@
+[package]
+name = "meet-try"
+description = "MN1's live try: a lab account joins its own Personal room on Proton's Meet core in Cera and Vox Nubis's call engine"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Its own workspace: webrtc-rs, Vox Nubis's engine and LiveKit's protocol stay out of Cera's lock and gate. Never
+# gated; Cera's root excludes it.
+[workspace]
+
+[dependencies]
+cera-core = { path = "../../shared/cera-core", features = ["lab"] }
+cera-meet = { path = "../../shared/cera-meet", features = ["meet"] }
+mail-muon = { path = "../../third_party/proton-sdk/project/mail/rust/forks/muon", features = ["other-product", "unsealed"] }
+# Vox Nubis's call engine, beside Cera (AGENTS.md: `../vox-nubis`), read and never changed; its video encoders are left
+# out (libvpx), since the try sends VP8 encoded beforehand.
+vox-call = { path = "../../../vox-nubis/shared/vox-call", default-features = false }
+talk-api = { path = "../../../vox-nubis/shared/talk-api" }
+rtc = { version = "0.21", default-features = false }
+livekit-protocol = "0.13"
+prost = "0.14"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+bytes = "1"
+serde_json = "1"
+base64 = "0.22"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+zeroize = "1"
+getrandom = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+
+[dev-dependencies]
+# cera-dev's keyring tests, which come with its module.
+tempfile = "3"
+
+# Cera's root's patches, which Cargo reads only from the workspace it builds.
+[patch.proton]
+mail-muon = { path = "../../third_party/proton-sdk/project/mail/rust/forks/muon" }
+
+# Proton's Meet core names its dependencies by git (branches and revisions); each is copied into third_party at the
+# revision Proton's Cargo.lock pins (third_party/README.md, "proton-meet"), and these send every reference there.
+[patch."https://github.com/ProtonMeet/meet-type.git"]
+meet-type = { path = "../../third_party/proton-meet/deps/meet-type" }
+
+[patch."https://github.com/ProtonMeet/meet-common.git"]
+meet-identifiers = { path = "../../third_party/proton-meet/deps/meet-common/meet-identifiers" }
+meet-mls = { path = "../../third_party/proton-meet/deps/meet-common/meet-mls" }
+meet-policy = { path = "../../third_party/proton-meet/deps/meet-common/meet-policy" }
+mls-utils = { path = "../../third_party/proton-meet/deps/meet-common/mls-utils" }
+proton-claims = { path = "../../third_party/proton-meet/deps/meet-common/proton-claims" }
+
+[patch."https://github.com/ProtonMeet/esdicawt.git"]
+cose-key = { path = "../../third_party/proton-meet/deps/esdicawt/cose-key" }
+cose-key-confirmation = { path = "../../third_party/proton-meet/deps/esdicawt/cose-key-confirmation" }
+cose-key-set = { path = "../../third_party/proton-meet/deps/esdicawt/cose-key-set" }
+cose-key-thumbprint = { path = "../../third_party/proton-meet/deps/esdicawt/cose-key-thumbprint" }
+esdicawt = { path = "../../third_party/proton-meet/deps/esdicawt/esdicawt" }
+esdicawt-spec = { path = "../../third_party/proton-meet/deps/esdicawt/esdicawt-spec" }
+spice-oidc-cwt = { path = "../../third_party/proton-meet/deps/esdicawt/spice-oidc-cwt" }
+
+[patch."https://github.com/nexun-foundation/mls-rs.git"]
+mls-rs = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs" }
+mls-rs-codec = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-codec" }
+mls-rs-codec-derive = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-codec-derive" }
+mls-rs-core = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-core" }
+mls-rs-crypto-hpke = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-crypto-hpke" }
+mls-rs-crypto-rustcrypto = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-crypto-rustcrypto" }
+mls-rs-crypto-traits = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-crypto-traits" }
+mls-rs-identity-x509 = { path = "../../third_party/proton-meet/deps/mls-rs/mls-rs-identity-x509" }
+
+[patch."https://github.com/nexun-foundation/mimi-rs.git"]
+fwd-comp = { path = "../../third_party/proton-meet/deps/mimi-rs/fwd-comp" }
+mimi-common = { path = "../../third_party/proton-meet/deps/mimi-rs/mimi-common" }
+mimi-content = { path = "../../third_party/proton-meet/deps/mimi-rs/mimi-content" }
+mimi-protocol-mls = { path = "../../third_party/proton-meet/deps/mimi-rs/mimi-protocol-mls" }
+mimi-room-policy = { path = "../../third_party/proton-meet/deps/mimi-rs/mimi-room-policy" }
+
+[patch."https://github.com/OtaK/mls-spec.git"]
+mls-spec = { path = "../../third_party/proton-meet/deps/mls-spec" }
+
+[patch."https://github.com/beltram/coset.git"]
+coset = { path = "../../third_party/proton-meet/deps/coset" }
+
+# Dependencies (most of all Proton's SDK) keep line tables alone in a debug build: backtraces still name the file and
+# line, and test binaries shrink by more than half (about 700 MB each before, 90% of it debug information). Cera's own
+# crates keep full debug information.
+# Debug info is kept once, in split files beside the objects, instead of copied into every test binary and every
+# build of the app: the same backtraces and debugging, a fraction of the disk and a faster link.
+[profile.dev]
+debug = "line-tables-only"

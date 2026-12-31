@@ -275,6 +275,17 @@ paths = [
 ]
 
 [[uses]]
+cera = "tools/meet-try/web-check"
+source = "webclients"
+how = "follows"
+# MN1's web check, the Meet spike's window cut down: devices granted for meet.proton.me alone and the window kept on
+# it, by meet-desktop's rules.
+paths = [
+    "applications/meet-desktop/src/utils/session.ts",
+    "applications/meet-desktop/src/utils/urls/urlTests.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/contacts/picture.rs"
 source = "webclients"
 how = "follows"
