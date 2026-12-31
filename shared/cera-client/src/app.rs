@@ -30,9 +30,9 @@ use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBl
 use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows, Find, FindAnswer, ScopeBar, SearchChip, SearchListing, Suggestions};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View, SearchQuery, SearchToken};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1576,6 +1576,8 @@ pub enum Route {
     AddAddressTo { card: String, address: String },
     SignIn { account: String },
     Settings,
+    Search { query: SearchQuery },
+    Found { key: String },
 }
 
 // The composer's (cera_wire::composer).
@@ -1791,6 +1793,65 @@ pub struct GoToRow {
     pub held: bool,
     pub initials: Option<String>,
     pub spoken: String,
+    pub found: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SearchQuery {
+    pub words: String,
+    pub tokens: Vec<SearchToken>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SearchToken {
+    From { name: String, address: String },
+    To { name: String, address: String },
+    Subject { words: String },
+    Folder { name: String },
+    Label { name: String },
+    Attachments,
+    Date { period: String },
+    Account { user_id: String, name: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct Suggestions {
+    pub shown_for: String,
+    pub query: SearchQuery,
+    pub chips: Vec<SearchChip>,
+    pub placeholder: String,
+    pub rows: Vec<GoToRow>,
+    pub line: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SearchChip {
+    pub words: String,
+    pub remove: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SearchListing {
+    pub query: SearchQuery,
+    pub chips: Vec<SearchChip>,
+    pub placeholder: String,
+    pub scope: Option<String>,
+    pub title: String,
+    pub subtitle: String,
+    pub bar: Option<ScopeBar>,
+    pub highlight: Option<String>,
+    pub narrows: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ScopeBar {
+    pub label: String,
+    pub all: String,
+    pub all_tip: String,
+    pub place: String,
+    pub place_tip: String,
+    pub place_key: String,
+    pub narrow: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -2068,6 +2129,8 @@ struct State {
     flights: Vec<Flight>,
     flights_listener: Option<Arc<dyn FlightsListener>>,
     events_listener: Option<Arc<dyn EventsListener>>,
+    /// The search field's listener, told the suggestions that grow after an answer.
+    find_listener: Option<Arc<dyn FindListener>>,
     /// The conversation in Mail's front window, as it last said: said again on each connection.
     front: Option<String>,
     /// An event or a contact being edited, as it last said: said again on each connection where it is.
@@ -2174,6 +2237,12 @@ impl AppClient {
     /// are said through the [`OpenView`].
     pub fn open_conversation(&self, key: String, whole: bool, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
         self.open_view(View::Conversation { key, whole }, listener)
+    }
+
+    /// Opens every result of the search `query` (as the core gave it) in the sidebar row `scope`, none for every
+    /// mailbox (`SearchListing::scope`), as a Mail list: its selection and scrolling as [`AppClient::open_mailbox`]'s.
+    pub fn open_search(&self, query: SearchQuery, scope: Option<String>, listener: Arc<dyn ViewListener>) -> Arc<OpenView> {
+        self.open_view(View::MailSearch { query, scope }, listener)
     }
 
     /// Opens a Proton Meet meeting's rows, by the key [`AppClient::meeting`]'s `Open` gave.
@@ -2524,6 +2593,39 @@ impl AppClient {
         locked(&self.inner.state).client.is_some()
     }
 
+    /// Mail's search field (and Go To's message mode): what the core answers, and the suggestions that grow after an
+    /// answer, come to `listener`, in the order asked.
+    pub fn find(&self, listener: Arc<dyn FindListener>) -> Arc<FindCard> {
+        locked(&self.inner.state).find_listener = Some(Arc::clone(&listener));
+        let (asks, mut asked) = tokio::sync::mpsc::unbounded_channel::<Find>();
+        let card = Arc::new(FindCard { asks });
+        let inner = Arc::downgrade(&self.inner);
+        self.runtime.spawn(async move {
+            while let Some(mut next) = asked.recv().await {
+                // Keystrokes that came while the last was answered: only the newest words' rows are asked for.
+                while let Find::Type { .. } = next {
+                    match asked.try_recv() {
+                        Ok(later) => next = later,
+                        Err(_) => break,
+                    }
+                }
+                let Some(client) = inner.upgrade().and_then(|inner| locked(&inner.state).client.clone()) else {
+                    listener.closed();
+                    continue;
+                };
+                match client.find(next).await {
+                    Ok(FindAnswer::Suggested(suggestions)) => listener.suggested(suggestions),
+                    Ok(FindAnswer::Listing(listing)) => listener.listing(listing),
+                    Ok(FindAnswer::Open { key }) => listener.opened(key),
+                    Ok(FindAnswer::Show { route }) => listener.show(route),
+                    Ok(FindAnswer::Refused { words }) => listener.refused(words),
+                    Ok(FindAnswer::Closed) | Err(Lost) => listener.closed(),
+                }
+            }
+        });
+        card
+    }
+
     /// Go To's card over this app's windows: what the core answers comes to `listener`, in the order asked.
     pub fn go_to(&self, listener: Arc<dyn GoToListener>) -> Arc<GoToCard> {
         let (asks, mut asked) = tokio::sync::mpsc::unbounded_channel::<Asked>();
@@ -2647,6 +2749,25 @@ pub fn focus_accounts_command() -> String {
 #[uniffi::export]
 pub fn about_notice() -> String {
     cera_wire::about::NOTICE.to_owned()
+}
+
+/// The words of Mail's search field before the core has answered (`cera_wire::search`): its placeholder, and message
+/// mode's title and line.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchWords {
+    pub placeholder: String,
+    pub message_mode_title: String,
+    pub message_mode_words: String,
+}
+
+#[uniffi::export]
+pub fn search_words() -> SearchWords {
+    use cera_wire::search;
+    SearchWords {
+        placeholder: search::PLACEHOLDER.to_owned(),
+        message_mode_title: search::MESSAGE_MODE_TITLE.to_owned(),
+        message_mode_words: search::MESSAGE_MODE_WORDS.to_owned(),
+    }
 }
 
 #[uniffi::export]
@@ -2809,6 +2930,66 @@ enum Asked {
     Go(GoTo),
 }
 
+/// What the search field is told, on the model's threads.
+#[uniffi::export(with_foreign)]
+pub trait FindListener: Send + Sync {
+    /// The suggestions for `suggestions.shown_for`: the chips, the rows (the first highlighted) and the line under them.
+    fn suggested(&self, suggestions: Suggestions);
+    /// Every result is listed: open the search list `listing` says, and draw its words.
+    fn listing(&self, listing: SearchListing);
+    /// A message found opens in the conversation's pane, by its key, the list's selection let go. (Not `open`: UniFFI
+    /// writes that name quoted into the C header of a callback's table.)
+    fn opened(&self, key: String);
+    /// Go To's message mode: Cera Mail shows `route`.
+    fn show(&self, route: Route);
+    /// Nothing was done, in the core's words.
+    fn refused(&self, words: String);
+    /// The suggestions closed, or the connection was lost.
+    fn closed(&self);
+}
+
+/// Mail's search field over the wire (`cera_core::remote::search`): the words typed, sent as they change; Enter, a
+/// token taken off, a list asked for and closing, sent in the order they came. The rows, the tokens and what Enter does
+/// are the core's.
+#[derive(uniffi::Object)]
+pub struct FindCard {
+    asks: tokio::sync::mpsc::UnboundedSender<Find>,
+}
+
+#[uniffi::export]
+impl FindCard {
+    /// The suggestions open for `query` over the window `here` (`mail`, `calendar`, `contacts`), `place` the sidebar
+    /// row the Mail window shows, searched alone where `narrow`.
+    pub fn open(&self, query: SearchQuery, place: Option<String>, narrow: bool, here: String) {
+        let _ = self.asks.send(Find::Open { query, place, narrow, here });
+    }
+
+    /// The words in the field now.
+    pub fn typed(&self, words: String) {
+        let _ = self.asks.send(Find::Type { words });
+    }
+
+    /// The token at `at` taken off.
+    pub fn untoken(&self, at: u32) {
+        let _ = self.asks.send(Find::Untoken { at });
+    }
+
+    /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `words`.
+    pub fn enter(&self, words: String, shown_for: String, at: u32) {
+        let _ = self.asks.send(Find::Enter { words, shown_for, at });
+    }
+
+    /// Every result of `query` listed, in `place` where `narrow`.
+    pub fn list(&self, query: SearchQuery, place: Option<String>, narrow: bool) {
+        let _ = self.asks.send(Find::List { query, place, narrow });
+    }
+
+    /// The suggestions closed.
+    pub fn close(&self) {
+        let _ = self.asks.send(Find::Close);
+    }
+}
+
 /// The core's answer to a request that carried a file, and the file it brought (an export's text; none otherwise).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ContactsFiled {
@@ -2859,7 +3040,14 @@ impl GoToCard {
     /// it give Go To their verbs and commands. `day_first`, the locale's numeric dates, for Snooze's level.
     pub fn open_mail(&self, text: String, view: u64, day_first: bool) {
         locked(&self.typed).clone_from(&text);
-        let _ = self.asks.send(Asked::Go(GoTo::OpenMail { text, view, day_first }));
+        let _ = self.asks.send(Asked::Go(GoTo::OpenMail { text, view, day_first, rows: Vec::new() }));
+    }
+
+    /// [`GoToCard::open_mail`] over a conversation's own window, whose view is `view` and whose message is the row
+    /// `key`: that message stands for the selection (its actions, its sender, Move to, Label As, Snooze).
+    pub fn open_viewer(&self, text: String, view: u64, key: String, day_first: bool) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::OpenMail { text, view, day_first, rows: vec![key] }));
     }
 
     /// Move to… (`move-to`), Label As… (`label-as`) or Snooze… (`snooze`) over the Mail list's rows `rows`, by their
@@ -3162,6 +3350,12 @@ impl Inner {
                         };
                         if let Some(listener) = listener {
                             listener.flights(flights);
+                        }
+                    }
+                    Event::Suggested(suggestions) => {
+                        let listener = locked(&inner.state).find_listener.clone();
+                        if let Some(listener) = listener {
+                            listener.suggested(suggestions);
                         }
                     }
                     Event::Ended => break,

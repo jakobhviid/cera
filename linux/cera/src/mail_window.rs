@@ -24,7 +24,7 @@ use crate::pickers;
 use crate::message_list::{MessageList, Source, key_of};
 use crate::search_field::{Hooks, SearchField, Target, Targets};
 use crate::search_toggle::SearchToggle;
-use cera_core::finding::{Query, Scope, Token};
+use cera_core::finding::{Query, Scope};
 use crate::model::{Model, label, shown_name};
 use crate::place_menus;
 use crate::sidebar::{Selected, Sidebar};
@@ -1175,7 +1175,7 @@ impl MailWindow {
         self.kind.set(None);
         let targets = self.search_targets();
         // A Folder or Label token names the place searched in each account that has one so named, the others left out.
-        let named = query.tokens.iter().any(Token::is_place);
+        let named = query.names_place();
         let searched: Vec<(&Target, Option<u64>)> = targets
             .accounts
             .iter()
@@ -1187,11 +1187,10 @@ impl MailWindow {
         let names: Vec<Option<String>> = searched.iter().map(|(target, _)| merged.then(|| target.label.clone())).collect();
         let accounts: Vec<(Arc<OpenAccount>, u64, Option<String>)> =
             searched.iter().zip(&names).map(|((target, _), name)| (Arc::clone(&target.account), 0, name.clone())).collect();
-        content.title.set_title("Search");
+        content.title.set_title(cera_core::finding::RESULTS_TITLE);
         // The token says where; otherwise the scope does.
-        let subtitle = if named { query.describe() } else { format!("{} in {}", query.describe(), targets.scope.words()) };
-        content.title.set_subtitle(&subtitle);
-        content.page.set_title("Search");
+        content.title.set_subtitle(&query.subtitle(&targets.scope));
+        content.page.set_title(cera_core::finding::RESULTS_TITLE);
         content.filter.set_sensitive(false);
         self.show_scope(&content);
         // A place named by a token is the token's, with no switch to every mailbox over it.
@@ -1207,7 +1206,7 @@ impl MailWindow {
         let list = MessageList::new(self, places, names, false, source, move |rows| window.chosen(rows, &accounts));
         if narrow {
             let wider = self.clone();
-            list.offer("Search All Mailboxes", move || wider.set_narrow(false));
+            list.offer(cera_core::finding::SEARCH_ALL_MAILBOXES, move || wider.set_narrow(false));
         }
         self.put_list(&content, list, false);
     }
@@ -1217,7 +1216,7 @@ impl MailWindow {
         let title = self.selected.borrow().as_ref().map(Selected::scope_name).unwrap_or_default();
         if let Some(place) = content.scope.toggle_by_name("place") {
             place.set_label(Some(&title));
-            place.set_tooltip(&format!("Search {title} alone"));
+            place.set_tooltip(&cera_core::finding::scope_place_tip(&title));
         }
         self.scope_quiet.set(true);
         content.scope.set_active_name(Some(if self.narrow.get() { "place" } else { "all" }));
@@ -1230,7 +1229,7 @@ impl MailWindow {
     /// otherwise the place's list opens. Go To's "Go to Inbox" is a way there, not a scope: it ends the search.
     fn chosen_place(&self, selected: &Selected) {
         // A search whose Folder or Label token names the place has no scope to change: a place chosen leaves it.
-        let scoped = self.searching.borrow().as_ref().is_some_and(|query| !query.tokens.iter().any(Token::is_place));
+        let scoped = self.searching.borrow().as_ref().is_some_and(|query| !query.names_place());
         if !scoped || self.going.get() {
             self.open_list(selected, true);
             return;
@@ -2730,9 +2729,9 @@ impl MailWindow {
         });
         // Over search results, where they come from, and the switch between every mailbox and the place shown.
         let scope = adw::ToggleGroup::builder().halign(gtk::Align::Center).build();
-        scope.add(adw::Toggle::builder().name("all").label("All Mailboxes").tooltip("Search every mailbox").build());
+        scope.add(adw::Toggle::builder().name("all").label("All Mailboxes").tooltip(cera_core::finding::SCOPE_ALL_TIP).build());
         scope.add(adw::Toggle::builder().name("place").label("").build());
-        scope.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Search in")]);
+        scope.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label(cera_core::finding::SCOPE_LABEL)]);
         {
             let this = self.clone();
             scope.connect_active_name_notify(move |scope| {

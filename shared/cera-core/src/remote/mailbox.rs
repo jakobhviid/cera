@@ -142,6 +142,9 @@ pub(super) struct State {
     pub(super) cards: Arc<crate::card_names::CardNames>,
     /// The accounts the filter may choose between, as the list could be merged over them: user ID and label.
     pub(super) choosable: Vec<(String, String)>,
+    /// A search's results (`View::MailSearch`, `remote::search`), not a place's: their empty page and the note on
+    /// what was searched.
+    pub(super) search: Option<super::search::Shown>,
 }
 
 /// How long a row the store could not name waits before it is asked again, as GNOME's rows wait (`invite_rows`).
@@ -232,6 +235,9 @@ impl Mailbox {
     }
 }
 
+/// A list's changes of filter or order, as `Mailbox::reshape` sends them.
+pub(super) type Reshaped = mpsc::UnboundedReceiver<(String, Option<String>)>;
+
 /// The lists open, by their sidebar key.
 #[derive(Default)]
 pub(super) struct Mailboxes {
@@ -241,6 +247,16 @@ pub(super) struct Mailboxes {
 impl Mailboxes {
     /// The list of the sidebar row `key`, read now if no app has it open.
     pub(super) fn open(&self, inner: &Arc<Inner>, key: &str) -> Arc<Mailbox> {
+        self.open_with(key, |sender, asked, reshaped| tokio::spawn(keep(Arc::downgrade(inner), key.to_owned(), sender, asked, reshaped)).abort_handle())
+    }
+
+    /// The list kept by `key` (a sidebar row's, or a search's: `remote::search::list_key`), kept by the task `start`
+    /// makes if no app has it open.
+    pub(super) fn open_with(
+        &self,
+        key: &str,
+        start: impl FnOnce(watch::Sender<Arc<State>>, mpsc::UnboundedReceiver<()>, Reshaped) -> tokio::task::AbortHandle,
+    ) -> Arc<Mailbox> {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.retain(|_, kept| kept.strong_count() > 0);
         if let Some(kept) = open.get(key).and_then(Weak::upgrade) {
@@ -249,7 +265,7 @@ impl Mailboxes {
         let (sender, current) = watch::channel(Arc::new(State::default()));
         let (more, asked) = mpsc::unbounded_channel();
         let (shaped, reshaped) = mpsc::unbounded_channel();
-        let task = tokio::spawn(keep(Arc::downgrade(inner), key.to_owned(), sender, asked, reshaped)).abort_handle();
+        let task = start(sender, asked, reshaped);
         let made = Arc::new(Mailbox { current, more, shaped, task });
         open.insert(key.to_owned(), Arc::downgrade(&made));
         made
@@ -263,7 +279,7 @@ impl Mailboxes {
 }
 
 /// The open accounts served now, with their places read from the store.
-async fn accounts_now(served: &[Served]) -> Vec<(String, String, Places, Arc<OpenAccount>)> {
+pub(super) async fn accounts_now(served: &[Served]) -> Vec<(String, String, Places, Arc<OpenAccount>)> {
     let mut now = Vec::new();
     for served in served {
         let Some(open) = &served.open else { continue };
@@ -325,7 +341,7 @@ async fn keep(
     key: String,
     sender: watch::Sender<Arc<State>>,
     mut asked: mpsc::UnboundedReceiver<()>,
-    mut reshaped: mpsc::UnboundedReceiver<(String, Option<String>)>,
+    mut reshaped: Reshaped,
 ) {
     let Some(mut accounts) = inner.upgrade().map(|inner| inner.accounts.subscribe()) else { return };
     let mut named = Named::new();
@@ -502,12 +518,16 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
         return Some(rows);
     }
     let late: Vec<String> = state.late.iter().filter_map(|at| state.names.get(*at).cloned().flatten()).collect();
-    if let Some(words) = mail_window::list_note(&late, state.partial, None) {
+    if let Some(words) = mail_window::list_note(&late, state.partial, state.search.map(|search| search.note)) {
         rows.push(note("note", "note", None, Some(words)));
     }
     match ListState::of(state.rows.len(), state.complete, state.held) {
         ListState::Empty => {
-            let (title, words) = mail_window::empty_page(Listing::Place { filtered: !state.saved.is_default() });
+            let listing = match state.search {
+                Some(search) => Listing::Search { narrow: search.narrow },
+                None => Listing::Place { filtered: !state.saved.is_default() },
+            };
+            let (title, words) = mail_window::empty_page(listing);
             rows.push(note("empty", "empty", Some(title), words.map(str::to_owned)));
         }
         ListState::Held(held) => {

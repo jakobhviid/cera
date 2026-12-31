@@ -45,6 +45,10 @@ pub enum ToCore {
     /// Go To in this app's window (docs/design/mac-process-model.md, 4): served by the core from the store alone, one
     /// [`FromCore::GoTo`] answering each, in the order asked. One Go To per connection.
     GoTo { ask: Ask, go: GoTo },
+    /// Mail's search field, or Go To's message mode from another app's window (DESIGN.md, "Search"): served by the
+    /// core, one [`FromCore::Find`] answering each, in the order asked, and the rows found later (the content index's,
+    /// Proton's) told as [`FromCore::Suggested`]. One search field per connection.
+    Find { ask: Ask, find: Find },
     /// A change to the contacts, asked by the Contacts app (`cera_core::remote::contacts_write`): one
     /// [`FromCore::Contacts`] answers it.
     Contacts { ask: Ask, request: ContactsRequest },
@@ -337,6 +341,12 @@ pub enum FromCore {
     Look { ask: Ask, look: Look },
     /// The answer to [`ToCore::GoTo`] `ask`.
     GoTo { ask: Ask, answer: GoToAnswer },
+    /// The answer to [`ToCore::Find`] `ask`.
+    Find { ask: Ask, answer: FindAnswer },
+    /// The search field's suggestions grown since its last answer: the content index's matches and Proton's appended
+    /// below the rows shown (never between them), a row shown already now saying it was found by both, and the line
+    /// under them. For the text `suggestions.shown_for`; an app whose field says something else since drops it.
+    Suggested { suggestions: Suggestions },
     /// The answer to [`ToCore::Link`] `ask`.
     Link { ask: Ask, opening: LinkOpening },
     /// The answer to [`ToCore::Drag`] `ask`, a file's bytes the frame's tail.
@@ -411,12 +421,15 @@ pub enum GoTo {
     /// rules", rule 4): the rows selected in it, as the core last heard them ([`ToCore::Select`]), give Go To their
     /// verbs ("Move to Receipts", "Label As Travel"), the message in view's actions and sender first, and the
     /// window's commands that apply to them. `day_first`, for Snooze's level opened from it, as
-    /// [`GoTo::OpenSnooze`]'s.
+    /// [`GoTo::OpenSnooze`]'s. `rows`, from a window that shows a message and no list (a conversation's own window):
+    /// its message, by its key, in place of a list's selection.
     OpenMail {
         text: String,
         view: ViewId,
         #[serde(default = "day_first")]
         day_first: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rows: Vec<String>,
     },
     /// Move to… or Label As… over the Mail list's rows `rows` (by their keys), `text` in its field: the targets and
     /// labels the core offers for them, read from the store; Enter moves or labels, and ⌘Z takes it back. `view`, the
@@ -473,6 +486,130 @@ pub enum GoTo {
     Back,
     /// Closed: ⌘K again, a click outside the card, the window gone.
     Close,
+}
+
+/// What Mail's search field asks (DESIGN.md, "Search"; `cera_core::remote::search`). The rows, the tokens, their words
+/// and what Enter does are the core's, as GNOME's field has them (`cera_core::finding`); the app draws the field, its
+/// chips and the rows, moves the highlight and sends Enter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "find", rename_all = "kebab-case")]
+pub enum Find {
+    /// The suggestions open for `query`, over the window `here` (`mail`, or `calendar` and `contacts` for Go To's
+    /// message mode, whose results and messages open in Cera Mail): what is searched on this computer is gathered now
+    /// (rule 7). `place` is the sidebar row the Mail window shows (or last chose while results show), searched alone
+    /// where `narrow` (the scope's switch on the place, for the window's life), every mailbox otherwise.
+    Open {
+        query: crate::views::SearchQuery,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        narrow: bool,
+        here: String,
+    },
+    /// The words in the field now (the tokens are the core's): the rows for them.
+    Type { words: String },
+    /// The token at `at` taken off: its chip's ×, or Delete at the field's start for the last.
+    Untoken { at: u32 },
+    /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `words`: where the two differ,
+    /// the rows are brought up to `words` first and its first row is the one acted on (rule 7).
+    Enter { words: String, shown_for: String, at: u32 },
+    /// Every result of `query` listed, `place` and `narrow` as [`Find::Open`]'s: Return with no suggestions shown, a
+    /// place chosen in the sidebar while results show, the scope's switch.
+    List {
+        query: crate::views::SearchQuery,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        narrow: bool,
+    },
+    /// The suggestions closed (Escape, a click elsewhere, the window gone): nothing more is asked for them.
+    Close,
+}
+
+/// The core's answer to a [`Find`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "kebab-case")]
+pub enum FindAnswer {
+    /// The suggestions for what the field holds now.
+    Suggested(Suggestions),
+    /// Every result is listed: the app opens [`crate::views::View::MailSearch`] for `listing`'s query and scope, and
+    /// draws its title, the scope's switch and the sidebar's highlight as it says.
+    Listing(SearchListing),
+    /// Enter on a message found: the conversation's pane opens `key` (a mailbox row's key: a found message's,
+    /// `<account>/0/m<id>`, is read in its conversation at that message), the list's selection let go.
+    Open { key: String },
+    /// Enter in Go To's message mode: Cera Mail shows `route` ([`Route::Search`], [`Route::Found`]), the app in front
+    /// yielding its activation to it.
+    Show { route: Route },
+    /// Nothing was done, in the core's words (a message gone since, the search field not open).
+    Refused { words: String },
+    Closed,
+}
+
+/// What the search field shows under it and in it: for the words `shown_for`, the query (the tokens as chips before
+/// the words), the rows on Go To's engine (the search itself first, highlighted from the start; then the tokens the
+/// words find, the messages on this computer, the content index's and Proton's), and the line under them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestions {
+    pub shown_for: String,
+    pub query: crate::views::SearchQuery,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<SearchChip>,
+    /// The field's placeholder: "Search Mail", "Add words" beside chips.
+    pub placeholder: String,
+    pub rows: Vec<GoToRow>,
+    /// "Searching Proton…", "No messages found".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+}
+
+/// A token's chip in the field: its words, and its ×'s label.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchChip {
+    pub words: String,
+    pub remove: String,
+}
+
+/// A search listed (DESIGN.md, "Search", Return): what the window's title and subtitle say, the scope's switch over
+/// the results (none where a Folder or Label token names the place), the sidebar's highlight while they show, and what
+/// a place chosen in the sidebar does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchListing {
+    pub query: crate::views::SearchQuery,
+    /// The field's chips for the query's tokens, as [`Suggestions::chips`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<SearchChip>,
+    /// The field's placeholder beside them, as [`Suggestions::placeholder`].
+    #[serde(default)]
+    pub placeholder: String,
+    /// The sidebar row searched, none for every mailbox: what [`crate::views::View::MailSearch`] is opened with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    pub title: String,
+    pub subtitle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar: Option<ScopeBar>,
+    /// The sidebar row highlighted while the results show: the place searched, none for every mailbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+    /// A place chosen in the sidebar narrows the search to it ([`Find::List`] with that scope); otherwise (a token names
+    /// the place) it ends the search and the place's list opens.
+    pub narrows: bool,
+}
+
+/// The scope's switch over search results: All Mailboxes, or the place they replaced.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopeBar {
+    /// What a screen reader hears for the switch: "Search in".
+    pub label: String,
+    pub all: String,
+    pub all_tip: String,
+    /// The place's button, named as the subtitle names it, and the sidebar row it searches.
+    pub place: String,
+    pub place_tip: String,
+    pub place_key: String,
+    /// The place's button is the one on.
+    pub narrow: bool,
 }
 
 /// Which picker [`GoTo::OpenPicker`] opens (DESIGN.md, "Move to… and Label As…").
@@ -621,6 +758,9 @@ pub struct GoToRow {
     pub initials: Option<String>,
     /// What a screen reader says for it: "Anna Berg, anna@example.org, Person, opens a list".
     pub spoken: String,
+    /// A message the search field found: where it was found, in its tooltip, never as a mark ("Found at Proton").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
 }
 
 /// What the app does once Enter was done in the core.
@@ -867,6 +1007,12 @@ pub enum Route {
     SignIn { account: String },
     /// Settings, in the app last in front.
     Settings,
+    /// Every result of a search in Mail's window, with the query in its field (Go To's message mode's Return, a
+    /// person's Show Mail).
+    Search { query: crate::views::SearchQuery },
+    /// A message found, opened in Mail's conversation pane at that message, the list's selection let go: `key` as
+    /// [`FindAnswer::Open`]'s.
+    Found { key: String },
 }
 
 #[cfg(test)]

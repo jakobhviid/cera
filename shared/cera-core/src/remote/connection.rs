@@ -92,6 +92,9 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     // Go To's asks, answered in the order they come on a task of their own, so the app's other frames go on meanwhile.
     let (go_to, going) = mpsc::unbounded_channel();
     open.go_to = Some(tokio::spawn(super::goto::session(Arc::clone(&inner), hello.app, Arc::clone(&open.lists), going, out.clone())).abort_handle());
+    // The search field's the same way: its suggestions grow from the background while the app types on.
+    let (find, finding) = mpsc::unbounded_channel();
+    open.find = Some(tokio::spawn(super::search::session(Arc::clone(&inner), finding, out.clone())).abort_handle());
     if let Some(page) = inner.serving.page.clone()
         && let Ok(frame) = Frame::of(&FromCore::Holding { page })
     {
@@ -132,6 +135,10 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 // A mailbox is kept here too, for the person's scrolling, selection and the row after a move.
                 let (mailbox, listed) = match &what {
                     cera_wire::views::View::Mailbox { place } => (Some(inner.mailboxes.open(&inner, place)), Some(place.clone())),
+                    // A search's results, kept the same way: Go To and the commands act on its rows.
+                    cera_wire::views::View::MailSearch { query, scope } => {
+                        (Some(super::search::open_list(&inner, query, scope.as_deref())), Some(super::search::LISTED.to_owned()))
+                    }
                     _ => (None, None),
                 };
                 // A conversation too, for what the app asks of its messages and which of them show.
@@ -329,6 +336,9 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
             }
+            ToCore::Find { ask, find: asked } => {
+                let _ = find.send((ask, asked));
+            }
             ToCore::Composer { ask, request } => {
                 // The request's kind alone: what is written is the person's.
                 tracing::debug!("an app's composer asked");
@@ -379,6 +389,8 @@ struct Open {
     reads: super::conversation::Reads,
     /// Its Go To.
     go_to: Option<tokio::task::AbortHandle>,
+    /// Its search field.
+    find: Option<tokio::task::AbortHandle>,
     /// Its composers: closed with it, each as its window would close.
     composers: Arc<super::composer::Sessions>,
 }
@@ -397,6 +409,7 @@ impl Open {
             conversations: HashMap::new(),
             reads: super::conversation::Reads::default(),
             go_to: None,
+            find: None,
             composers,
         }
     }
@@ -461,7 +474,7 @@ impl Lists {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        for task in self.views.values().chain(&self.go_to) {
+        for task in self.views.values().chain(&self.go_to).chain(&self.find) {
             task.abort();
         }
         self.writer.abort();

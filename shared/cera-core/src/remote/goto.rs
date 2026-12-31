@@ -151,6 +151,9 @@ enum Reads {
     CalendarTop,
     /// Go To's date mode: a row for each reading of the text as a day.
     Dates,
+    /// Go To's top level over the Mail window, Snooze applying to the selection: `snooze fri 14` typed whole gives the
+    /// rows Snooze's level shows for `fri 14` (docs/design/typed-times.md, "Decided", 3), as GNOME's `snooze::top_reads`.
+    Snooze,
 }
 
 impl Level {
@@ -195,6 +198,8 @@ pub(super) struct MailHere {
     /// The one row selected, its account and its sender's address and name, for the sender's row (rule 3).
     sender: Option<(String, String, String)>,
     day_first: bool,
+    /// Snooze's level over the selection, where Snooze applies to it: what `snooze fri 14` reads at the top level.
+    snooze: Option<Arc<Snoozing>>,
 }
 
 /// Rows of the Mail list a verb is for: the selection, or a hover button's row (DESIGN.md, "Move to… and Label As…").
@@ -356,13 +361,15 @@ impl Session {
             self.mail = None;
         }
         match go {
-            GoTo::OpenMail { text, view, day_first } => {
+            GoTo::OpenMail { text, view, day_first, rows } => {
                 self.here = Here::Mail;
                 self.contacts = None;
                 self.calendar = None;
-                self.mail = Some(Arc::new(self.mail_here(view, day_first).await));
+                let here = self.mail_here(view, day_first, rows).await;
+                let reads = if here.snooze.is_some() { Reads::Snooze } else { Reads::Nothing };
+                self.mail = Some(Arc::new(here));
                 let top = self.top().await;
-                self.levels = vec![Level::new(top, About::Top)];
+                self.levels = vec![Level::new(top, About::Top).reading(reads)];
                 self.listed(&text)
             }
             GoTo::OpenPicker { picker, rows, text, view } => {
@@ -502,13 +509,22 @@ impl Session {
             let (rows, line) = dates.mode(text);
             return (rows.into_iter().map(Shown::of).collect(), line);
         }
-        let reads = |typed: &str| match (level.reads, dates) {
-            (Reads::CalendarTop, Some(dates)) => dates.typed(typed),
+        let top_snooze = self.mail.as_ref().and_then(|mail| mail.snooze.clone());
+        let reads = |typed: &str| match (level.reads, dates, &top_snooze) {
+            (Reads::CalendarTop, Some(dates), _) => dates.typed(typed),
+            (Reads::Snooze, _, Some(snoozing)) => match crate::snoozing::command_rest(typed) {
+                Some(rest) => {
+                    let (clock, now) = (self.inner.serving.clock.clone(), jiff::Zoned::now());
+                    snoozing.level.typed(rest, &now, &time_words(&clock, &now)).rows
+                }
+                None => Vec::new(),
+            },
             _ => Vec::new(),
         };
         let mut of = level.list.of(level.learned.as_deref().unwrap_or(&self.learned));
         if level.reads != Reads::Nothing {
             of.reads = Some(&reads);
+            of.reads_first = level.reads == Reads::Snooze;
         }
         (level.order.rows(of, text), None)
     }
@@ -590,8 +606,10 @@ impl Session {
         if row.is_held() {
             return self.listed(text);
         }
-        let snoozing = match self.levels.last().map(|level| &level.about) {
-            Some(About::Snooze(snoozing)) => Some(Arc::clone(snoozing)),
+        let snoozing = match self.levels.last().map(|level| (&level.about, level.reads)) {
+            Some((About::Snooze(snoozing), _)) => Some(Arc::clone(snoozing)),
+            // A snooze row `snooze fri 14` read at the top level: the same act as in Snooze's level.
+            Some((About::Top, Reads::Snooze)) if row.id.starts_with("snooze:") => self.mail.as_ref().and_then(|mail| mail.snooze.clone()),
             _ => None,
         };
         // A typed time's row is never learned: its moment is never the same twice; nor is a pick in a popover.
@@ -747,6 +765,15 @@ impl Session {
                 };
             }
             About::Top | About::EventsWith | About::Snooze(_) | About::Move(_) | About::Label(_) => {}
+        }
+        // The search row from every window: Cera Mail's search for the text, as GNOME's `Shared::Search` does it.
+        if row.id == "search:" {
+            let words = self.levels.last().map(|level| level.typed.trim().to_owned()).unwrap_or_default();
+            return show(App::Mail, Route::Search { query: cera_wire::views::SearchQuery { words, tokens: Vec::new() } });
+        }
+        // Search Messages and the search field: each app's window does them, Mail's its field, the others message mode.
+        if let Some(name @ ("search-messages" | "search-field")) = row.id.strip_prefix("cmd:") {
+            return Picked::Done(Some(GoToThen::Act { act: "command".to_owned(), value: name.to_owned(), said: None }));
         }
         // New Message from every window: a composer in Cera Mail, alone (DESIGN.md, "Go To from anywhere").
         if row.id == "cmd:new-message" {
@@ -947,10 +974,23 @@ impl Session {
     /// The Mail window whose list is `view`, as the connection last heard of it: what its commands are decided over,
     /// the rows selected with their labels counted (one read of the store per group, no request), and the sender of
     /// the one row selected.
-    async fn mail_here(&self, view: u64, day_first: bool) -> MailHere {
+    async fn mail_here(&self, view: u64, day_first: bool, rows: Vec<String>) -> MailHere {
         let (state, keys, place) = {
             let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
-            (lists.state(view), lists.selected(view), lists.places.get(&view).cloned())
+            match lists.state(view) {
+                Some(state) => (Some(state), lists.selected(view), lists.places.get(&view).cloned()),
+                // A conversation's own window: its message, read in a list of the connection's that shows it.
+                None => {
+                    let shows = lists.mailboxes.iter().find_map(|(at, mailbox)| {
+                        let state = Arc::clone(&mailbox.current.borrow());
+                        (!rows.is_empty() && super::mailbox::rows_of(&state, &rows).len() == rows.len()).then(|| (state, lists.places.get(at).cloned()))
+                    });
+                    match shows {
+                        Some((state, place)) => (Some(state), rows, place),
+                        None => (None, rows, None),
+                    }
+                }
+            }
         };
         let can_undo = self.inner.undos.lock().unwrap_or_else(PoisonError::into_inner).has();
         let (mut context, sender) = match &state {
@@ -980,7 +1020,12 @@ impl Session {
         let present: Vec<String> = sidebar.iter().map(|row| row.key.clone()).filter(|key| crate::favorites::can_pin(key)).collect();
         context.favorites = self.inner.favorites.borrow().listed(&present).len();
         let picking = if keys.is_empty() { None } else { self.picking(&keys, Some(view), true).await.ok().map(Arc::new) };
-        MailHere { view, context, picking, sender, day_first }
+        // Each account's plan and week from the store, no request, as Snooze… reads them.
+        let snooze = match &picking {
+            Some(picking) if crate::commands::snoozable(&context) => self.snoozing(&picking.keys, day_first, Some(view)).await.ok().map(Arc::new),
+            _ => None,
+        };
+        MailHere { view, context, picking, sender, day_first, snooze }
     }
 
     /// The Mail window's parts of Go To's top level (DESIGN.md, "One list, everywhere"; rule 4), as GNOME's window
@@ -1411,7 +1456,7 @@ fn place_rows(rows: &[PlaceRow], several: bool) -> Vec<Row> {
 }
 
 /// A row as the card draws it.
-fn wire_row(shown: &Shown) -> GoToRow {
+pub(super) fn wire_row(shown: &Shown) -> GoToRow {
     let row = &shown.row;
     let initials = (row.kind == RowKind::Person).then(|| crate::initials::initials(&row.title)).filter(|initials| !initials.is_empty());
     GoToRow {
@@ -1425,6 +1470,7 @@ fn wire_row(shown: &Shown) -> GoToRow {
         held: row.is_held(),
         initials,
         spoken: row.spoken(row.key.as_deref()),
+        found: shown.found.map(str::to_owned),
     }
 }
 

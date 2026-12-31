@@ -745,7 +745,7 @@ async fn go_to_over_the_mail_window_acts_on_the_selection_and_a_hover_rows_picke
 
     // Nothing selected: the selection's verbs are left out, never dimmed (rule 10); New Message joins Go To.
     let view = inbox.view();
-    let open = |text: &str| GoTo::OpenMail { text: text.into(), view, day_first: true };
+    let open = |text: &str| GoTo::OpenMail { text: text.into(), view, day_first: true, rows: Vec::new() };
     let answer = go(open("label")).await;
     let (titles, _, _) = listed(&answer);
     assert!(!titles.iter().any(|title| title.starts_with("Label As")), "{titles:?}");
@@ -805,6 +805,131 @@ async fn go_to_over_the_mail_window_acts_on_the_selection_and_a_hover_rows_picke
     for title in ["Move to…", "Label As…"] {
         assert!(menu.iter().any(|item| item.title == title && item.served), "{title}: {menu:?}");
     }
+    process.quit();
+}
+
+/// Mail's search over the wire (DESIGN.md, "Search"; `cera_core::remote::search`): the field's rows are the core's,
+/// a message's row opens that message in its conversation, Return lists every result or the place alone, a token
+/// naming a place takes the scope's switch away, a chip's × takes its token out, and from another app's window, and
+/// from Go To's search row, the search goes to Cera Mail.
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_search_over_the_wire_opens_what_it_found_and_lists_in_the_scope_shown() {
+    use cera_wire::messages::{Find, FindAnswer, GoTo, GoToAnswer, GoToThen};
+    use cera_wire::views::{SearchQuery, SearchToken};
+    let (fake, _) = kept_inbox(&["Budget review", "Lunch on Friday"]).await;
+    let process = process(&fake).await;
+    let (mail, _events) = app(&process, App::Mail).await;
+    let find = async |find: Find| tokio::time::timeout(WAIT, mail.find(find)).await.expect("in time").expect("answered");
+    let words = |words: &str| SearchQuery { words: words.into(), tokens: Vec::new() };
+    let suggested = |answer: FindAnswer| match answer {
+        FindAnswer::Suggested(suggestions) => suggestions,
+        other => panic!("not suggestions: {other:?}"),
+    };
+
+    // The first row lists every result; a message's row opens that message, in its conversation. (The fake's messages
+    // are labelled Inbox alone, so the Inbox is searched.)
+    find(Find::Open { query: SearchQuery::default(), place: Some("all:inbox".into()), narrow: true, here: "mail".into() }).await;
+    let shown = suggested(find(Find::Type { words: "budget".into() }).await);
+    assert_eq!(shown.rows.first().map(|row| row.title.as_str()), Some("Search Mail for “budget”"), "{shown:?}");
+    assert_eq!(shown.placeholder, "Search Mail");
+    let at = shown.rows.iter().position(|row| row.id.starts_with("message:")).unwrap_or_else(|| panic!("a message's row: {shown:?}"));
+    let entered = find(Find::Enter { words: "budget".into(), shown_for: shown.shown_for.clone(), at: u32::try_from(at).expect("a row") }).await;
+    let FindAnswer::Open { key } = entered else { panic!("not opened: {entered:?}") };
+    assert!(key.contains("/0/m"), "{key}");
+    let id: u64 = key.rsplit("/0/m").next().and_then(|id| id.parse().ok()).expect("its ID");
+    let mut reading = mail.open(View::Conversation { key, whole: false }).await.expect("open");
+    let rows = until(&mut reading, |rows| !cards(rows).is_empty()).await;
+    assert!(cards(&rows).iter().any(|card| card.id == id), "the message found is in the conversation shown");
+
+    // Return: every mailbox, the place a click away; the place alone where narrowed.
+    let listed = |answer: FindAnswer| match answer {
+        FindAnswer::Listing(listing) => listing,
+        other => panic!("not a listing: {other:?}"),
+    };
+    let all = listed(find(Find::List { query: words("budget"), place: Some("all:inbox".into()), narrow: false }).await);
+    let bar = all.bar.clone().expect("the scope's switch");
+    assert_eq!((all.scope.as_deref(), all.highlight.as_deref(), bar.narrow), (None, None, false), "{all:?}");
+    assert_eq!((bar.all.as_str(), bar.place.as_str(), bar.place_key.as_str()), ("All Mailboxes", "Inbox", "all:inbox"), "{bar:?}");
+    let narrowed = listed(find(Find::List { query: words("budget"), place: Some("all:inbox".into()), narrow: true }).await);
+    assert_eq!((narrowed.scope.as_deref(), narrowed.highlight.as_deref()), (Some("all:inbox"), Some("all:inbox")), "{narrowed:?}");
+    assert!(narrowed.narrows && narrowed.bar.is_some_and(|bar| bar.narrow));
+    let archive = SearchQuery { words: "test".into(), tokens: vec![SearchToken::Folder { name: "Archive".into() }] };
+    let named = listed(find(Find::List { query: archive, place: Some("all:inbox".into()), narrow: true }).await);
+    assert!(named.bar.is_none() && !named.narrows && named.scope.is_none(), "a folder's token names the place: {named:?}");
+
+    // A chip's × takes its token out; typing opens the suggestions again.
+    let attachments = SearchQuery { words: "test".into(), tokens: vec![SearchToken::Attachments] };
+    let shown = suggested(find(Find::Open { query: attachments, place: None, narrow: false, here: "mail".into() }).await);
+    assert_eq!((shown.chips.len(), shown.placeholder.as_str()), (1, "Add words"), "{shown:?}");
+    assert!(shown.chips[0].remove.starts_with("Remove "), "{shown:?}");
+    let shown = suggested(find(Find::Untoken { at: 0 }).await);
+    assert!(shown.chips.is_empty() && shown.query.tokens.is_empty(), "{shown:?}");
+    find(Find::Close).await;
+
+    // From the Calendar's message mode, Return and a message go to Cera Mail.
+    find(Find::Open { query: SearchQuery::default(), place: None, narrow: false, here: "calendar".into() }).await;
+    let shown = suggested(find(Find::Type { words: "budget".into() }).await);
+    let routed = find(Find::Enter { words: "budget".into(), shown_for: shown.shown_for, at: 0 }).await;
+    assert!(matches!(&routed, FindAnswer::Show { route: Route::Search { query } } if query.words == "budget"), "{routed:?}");
+
+    // Go To's search row: Cera Mail's search for the text, from every window.
+    let answer = tokio::time::timeout(WAIT, mail.go_to(GoTo::Open { here: "calendar".into(), text: "budget".into() })).await.expect("in time").expect("answered");
+    let GoToAnswer::Listed { rows, .. } = &answer else { panic!("not a list: {answer:?}") };
+    let at = rows.iter().position(|row| row.id == "search:").unwrap_or_else(|| panic!("the search row: {rows:?}"));
+    let done = tokio::time::timeout(WAIT, mail.go_to(GoTo::Enter { text: "budget".into(), shown_for: "budget".into(), at: u32::try_from(at).expect("a row") }))
+        .await
+        .expect("in time")
+        .expect("answered");
+    assert!(
+        matches!(&done, GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Mail, route: Route::Search { query } }) } if query.words == "budget"),
+        "{done:?}"
+    );
+    process.quit();
+}
+
+/// `snooze fri 14` typed whole at Go To's top level over the Mail window gives the row Snooze's level shows for `fri 14`,
+/// first, and Enter snoozes the selection, as GNOME's top level does (docs/design/typed-times.md, "Decided", 3); a bare
+/// `fri 14` gives no snooze row. Over a conversation's own window its message is the selection.
+#[tokio::test(flavor = "multi_thread")]
+async fn snooze_typed_whole_in_go_to_over_the_mail_window_or_a_viewer_snoozes_the_selection() {
+    use cera_wire::messages::{GoTo, GoToAnswer, GoToThen};
+    use mail_api::services::proton::common::ConversationId;
+    let fake = crate::pickers::threads_listed(Vec::new(), true).await;
+    {
+        let (core, account) = fake.sign_in().await;
+        account.threads(10, WAIT).await.expect("the threads");
+        fake.settled_count().await;
+        drop(account);
+        drop(core);
+    }
+    let process = process(&fake).await;
+    let (mail, mut events) = app(&process, App::Mail).await;
+    let go = async |go: GoTo| tokio::time::timeout(WAIT, mail.go_to(go)).await.expect("in time").expect("answered");
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = until(&mut inbox, |rows| messages(rows).len() == 2).await;
+    let first = messages(&rows).iter().find(|line| line.subject == "First").expect("First").key.clone();
+    assert!(first.contains("/c"), "conversations listed: {first}");
+    let view = inbox.view();
+    mail.select(view, vec![first.clone()]).await.expect("said");
+    next_event(&mut events, |event| matches!(event, Event::Selected { .. }).then_some(())).await;
+
+    let answer = go(GoTo::OpenMail { text: "fri 14".into(), view, day_first: true, rows: Vec::new() }).await;
+    let GoToAnswer::Listed { rows, .. } = &answer else { panic!("not a list: {answer:?}") };
+    assert!(!rows.iter().any(|row| row.id.starts_with("snooze:")), "a bare time is no snooze: {rows:?}");
+    go(GoTo::Close).await;
+    // From the conversation's own window (Open in New Window), its message stands for the selection.
+    let reading = mail.open(View::Conversation { key: first.clone(), whole: false }).await.expect("open");
+    let answer = go(GoTo::OpenMail { text: "snooze fri 14".into(), view: reading.view(), day_first: true, rows: vec![first.clone()] }).await;
+    let GoToAnswer::Listed { rows, .. } = &answer else { panic!("not a list: {answer:?}") };
+    let row = rows.first().expect("a row");
+    assert!(row.id.starts_with("snooze:at:") && row.title.contains("Fri"), "the typed moment first: {rows:?}");
+    let until: u64 = row.id.trim_start_matches("snooze:at:").parse().expect("its moment");
+    fake.proton.mock_put_conversations_snooze(vec![ConversationId::from("c-1")], until, vec![]).await;
+    let done = go(GoTo::Enter { text: "snooze fri 14".into(), shown_for: "snooze fri 14".into(), at: 0 }).await;
+    let GoToAnswer::Done { then: Some(GoToThen::Act { act, said, .. }) } = &done else { panic!("not done: {done:?}") };
+    assert_eq!(act, "said");
+    assert!(said.as_deref().is_some_and(|said| said.contains("snoozed until")), "{done:?}");
+    fake.waits_for("the snooze", |request| request.url.path().ends_with("/mail/v4/conversations/snooze")).await;
     process.quit();
 }
 

@@ -653,6 +653,10 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
             let mailbox = inner.mailboxes.open(&inner, &place);
             subscribe_mailbox(inner, view, mailbox, out).await;
         }
+        cera_wire::views::View::MailSearch { query, scope } => {
+            let mailbox = super::search::open_list(&inner, &query, scope.as_deref());
+            subscribe_mailbox(inner, view, mailbox, out).await;
+        }
         cera_wire::views::View::Conversation { key, whole } => {
             let conversation = inner.conversations.open(&inner, &key, whole);
             subscribe_conversation(inner, view, conversation, out).await;

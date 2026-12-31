@@ -50,6 +50,11 @@ async fn two_labelled_threads() -> FakeProton {
 
 /// The two labelled threads of [`two_labelled_threads`], on an account that also has `folders`.
 pub(crate) async fn threads_with(folders: Vec<ApiLabel>) -> FakeProton {
+    threads_listed(folders, false).await
+}
+
+/// [`threads_with`], the account's mail listed as conversations where `conversations` (Proton's view mode).
+pub(crate) async fn threads_listed(folders: Vec<ApiLabel>, conversations: bool) -> FakeProton {
     let mut labels = HashMap::new();
     if !folders.is_empty() {
         labels.insert(ApiLabelType::Folder, folders);
@@ -62,8 +67,13 @@ pub(crate) async fn threads_with(folders: Vec<ApiLabel>) -> FakeProton {
             label("l-bills", "Bills", ApiLabelType::Label),
         ],
     );
+    let mut settings = mail_common::test_utils::message_body::message_body_test_mail_settings();
+    if conversations {
+        settings.view_mode = mail_api::services::proton::response_data::ViewMode::Conversations;
+    }
     let params = Params {
         labels,
+        mail_settings: Some(settings),
         conversation_count: vec![ConversationCount { label_id: LabelId::inbox(), total: 2, unread: 0 }],
         ..message_body_test_params()
     };

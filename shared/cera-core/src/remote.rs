@@ -40,6 +40,7 @@ pub mod menu_bar;
 pub mod notices;
 mod refresh;
 mod restart;
+mod search;
 mod settings;
 pub mod spotlight;
 mod sign_in;

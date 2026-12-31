@@ -46,6 +46,9 @@ use crate::problem::Problem;
 
 /// How long typing must rest before Proton is asked (Vox Nubis's message mode).
 pub const REST: Duration = Duration::from_millis(250);
+/// How long typing rests before the content index is searched (Search Message Content on), shorter than Proton's
+/// [`REST`]: a word in many messages takes the index a while.
+pub const CONTENT_REST: Duration = Duration::from_millis(120);
 /// How long a question to Proton may take before it is given up.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// How many of Proton's matches a pause asks for, per account.
@@ -166,11 +169,17 @@ impl Period {
         }
     }
 
-    fn id(self) -> String {
+    /// The same in every run: `today`, `this-week`, a year's number.
+    pub fn id(self) -> String {
         match self {
             Period::Year(year) => year.to_string(),
             other => other.name().to_lowercase().replace(' ', "-"),
         }
+    }
+
+    /// The period of an id [`Period::id`] gave; none for another.
+    pub fn of_id(id: &str) -> Option<Period> {
+        Period::NAMED.into_iter().find(|period| period.id() == id).or_else(|| id.parse::<i16>().ok().map(Period::Year))
     }
 
     /// The first and last day of the period, as of `now`; the last is today for a period still going on.
@@ -354,6 +363,70 @@ impl Query {
     pub fn describe(&self) -> String {
         let words = (!self.text().is_empty()).then(|| format!("“{}”", self.text()));
         words.into_iter().chain(self.tokens.iter().map(Token::words)).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// The field's placeholder: "Search Mail", and "Add words" beside chips.
+pub fn placeholder(query: &Query) -> &'static str {
+    if query.tokens.is_empty() { cera_wire::search::PLACEHOLDER } else { cera_wire::search::ADD_WORDS }
+}
+
+/// What a chip's × says: "Remove From: Anna Berg".
+pub fn remove_words(token: &Token) -> String {
+    format!("Remove {}", token.words())
+}
+
+/// A message suggestion's second line with its time, as the list words it, after who sent it (`sender`, named as the
+/// row names them) and before whose account it is: the account's name may be long and is cut first.
+pub fn with_time(detail: &str, sender: &str, time: &str) -> String {
+    match detail.strip_prefix(sender) {
+        Some(rest) => format!("{sender} · {time}{rest}"),
+        None => format!("{detail} · {time}"),
+    }
+}
+
+/// What the line under the suggestions says once Proton has answered a pause: why it gave nothing where it failed,
+/// "No messages found" where no message row shows at all, else nothing.
+pub fn said_after(failed: Option<Said>, any_message: bool) -> Option<Said> {
+    failed.or((!any_message).then_some(Said::NoneFound))
+}
+
+/// Why no account's Proton answered a pause, where none did (the first's reason, or with no account asked, no
+/// answer); none where any answered.
+pub fn none_answered<T>(answers: &[(usize, Result<T, Said>)]) -> Option<Said> {
+    if answers.iter().any(|(_, answer)| answer.is_ok()) {
+        return None;
+    }
+    Some(answers.iter().find_map(|(_, answer)| answer.as_ref().err().copied()).unwrap_or(Said::NoAnswer))
+}
+
+/// The title of a list of search results.
+pub const RESULTS_TITLE: &str = "Search";
+/// What a screen reader hears for the scope's switch over the results.
+pub const SCOPE_LABEL: &str = "Search in";
+/// The tooltip of the switch's All Mailboxes.
+pub const SCOPE_ALL_TIP: &str = "Search every mailbox";
+/// What No Results offers when the scope was narrow.
+pub const SEARCH_ALL_MAILBOXES: &str = "Search All Mailboxes";
+/// Go To's message mode, opened from Calendar and Contacts: its title and what it says before anything is typed.
+pub const MESSAGE_MODE_TITLE: &str = cera_wire::search::MESSAGE_MODE_TITLE;
+pub const MESSAGE_MODE_WORDS: &str = cera_wire::search::MESSAGE_MODE_WORDS;
+
+/// The tooltip of the switch's place: "Search Receipts alone".
+pub fn scope_place_tip(title: &str) -> String {
+    format!("Search {title} alone")
+}
+
+impl Query {
+    /// A Folder or Label token names the place searched: the search has no scope to switch, and a place chosen in the
+    /// sidebar leaves it (DESIGN.md, "Search").
+    pub fn names_place(&self) -> bool {
+        self.tokens.iter().any(Token::is_place)
+    }
+
+    /// The subtitle over the results: the question, and where unless a token says where ("“budget” in All Mailboxes").
+    pub fn subtitle(&self, scope: &Scope) -> String {
+        if self.names_place() { self.describe() } else { format!("{} in {}", self.describe(), scope.words()) }
     }
 }
 
@@ -1080,6 +1153,46 @@ mod tests {
         assert_eq!(scope_name("Inbox", Some(ALL_ACCOUNTS)), "Inbox");
         assert_eq!(scope_name("Inbox", None), "Inbox");
         assert_eq!(scope_name("Receipts", Some("Work")), "Receipts · Work");
+    }
+
+    /// The field's and the results' words, one rule for GNOME's window and the Mac's.
+    #[test]
+    fn the_fields_and_the_results_words_are_the_cores() {
+        let anna = Token::From { name: "Anna".into(), address: "anna@example.org".into() };
+        assert_eq!(placeholder(&Query::new("budget")), "Search Mail");
+        assert_eq!(placeholder(&Query::new("budget").with(anna.clone())), "Add words");
+        assert_eq!(remove_words(&anna), format!("Remove {}", anna.words()));
+        assert_eq!(with_time("Anna · Work", "Anna", "09:12"), "Anna · 09:12 · Work", "the account's name last, cut first");
+        assert_eq!(with_time("Someone", "Anna", "09:12"), "Someone · 09:12");
+        assert_eq!(scope_place_tip("Receipts"), "Search Receipts alone");
+        let budget = Query::new("budget");
+        assert_eq!(budget.subtitle(&Scope::All), "“budget” in All Mailboxes");
+        let archived = Query { words: "budget".into(), tokens: vec![Token::Folder { name: "Archive".into() }] };
+        assert!(archived.names_place() && !budget.names_place());
+        assert_eq!(archived.subtitle(&Scope::All), archived.describe(), "a folder's token says where itself");
+    }
+
+    /// The line under the suggestions once Proton answered: why where it failed, "No messages found" with no message
+    /// shown, else nothing; and why none answered only where none did.
+    #[test]
+    fn the_line_after_proton_says_why_or_that_nothing_was_found() {
+        assert_eq!(said_after(Some(Said::Offline), true), Some(Said::Offline));
+        assert_eq!(said_after(None, false), Some(Said::NoneFound));
+        assert_eq!(said_after(None, true), None);
+        let answers: [(usize, Result<(), Said>); 2] = [(0, Err(Said::Offline)), (1, Ok(()))];
+        assert_eq!(none_answered(&answers), None, "one account answered");
+        let answers: [(usize, Result<(), Said>); 2] = [(0, Err(Said::Offline)), (1, Err(Said::NoAnswer))];
+        assert_eq!(none_answered(&answers), Some(Said::Offline), "the first's reason");
+        assert_eq!(none_answered::<()>(&[]), Some(Said::NoAnswer));
+    }
+
+    /// A period crosses the wire by its id and back.
+    #[test]
+    fn a_period_is_found_again_by_its_id() {
+        for period in Period::NAMED.into_iter().chain([Period::Year(2023)]) {
+            assert_eq!(Period::of_id(&period.id()), Some(period));
+        }
+        assert_eq!(Period::of_id("someday"), None);
     }
 
     fn now() -> Zoned {

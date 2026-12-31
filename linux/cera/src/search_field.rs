@@ -90,8 +90,8 @@ pub struct Hooks {
 /// Proton's answer to one pause: each account's matches, or why it gave none.
 type Answer = Rc<Vec<(usize, Result<Vec<Found>, Said>)>>;
 
-/// How long typing rests before the content index is searched (Search Message Content on), shorter than Proton's.
-const CONTENT_REST: std::time::Duration = std::time::Duration::from_millis(120);
+/// How long typing rests before the content index is searched (the core's).
+use cera_core::finding::CONTENT_REST;
 
 /// Each searched account's content index matches, by its place among the targets.
 type ContentMatches = Vec<(usize, Vec<Found>)>;
@@ -362,7 +362,7 @@ impl SearchField {
             chip.append(&gtk::Label::new(Some(&token.words())));
             let remove = gtk::Button::builder()
                 .icon_name("window-close-symbolic")
-                .tooltip_text(format!("Remove {}", token.words()))
+                .tooltip_text(finding::remove_words(token))
                 .valign(gtk::Align::Center)
                 .build();
             remove.add_css_class("flat");
@@ -384,7 +384,7 @@ impl SearchField {
             inner.chips.append(&chip);
         }
         inner.chips.set_visible(!tokens.is_empty());
-        inner.entry.set_placeholder_text(Some(if tokens.is_empty() { "Search Mail" } else { "Add words" }));
+        inner.entry.set_placeholder_text(Some(finding::placeholder(&Query { words: String::new(), tokens })));
     }
 
     /// The field changed: the suggestions for it, at once from this computer, Proton's once typing rests.
@@ -592,8 +592,7 @@ impl SearchField {
             async move { searching::ask(&parts, Source::Proton, &query, finding::ANSWER_WAIT, &Zoned::now()).await },
             move |answers| {
                 let inner = &field.inner;
-                if answers.iter().all(|(_, answer)| answer.is_err()) {
-                    let why = answers.iter().find_map(|(_, answer)| answer.as_ref().err().copied()).unwrap_or(Said::NoAnswer);
+                if let Some(why) = finding::none_answered(&answers) {
                     if inner.pacer.borrow_mut().failed(number) {
                         field.say(Some(why));
                     }
@@ -620,7 +619,7 @@ impl SearchField {
             }
         }
         let any = inner.picks.borrow().iter().any(|pick| matches!(pick, Pick::Message { .. } | Pick::Remote { .. }));
-        self.say(failed.or((!any).then_some(Said::NoneFound)));
+        self.say(finding::said_after(failed, any));
     }
 
     /// The line under the list.
@@ -730,10 +729,7 @@ fn dated(mut row: cera_core::goto::Row, pick: &Pick, merged: &Merged, accounts: 
         let sender = crate::card_names::get().senders(user_id, message);
         let sender = if sender.is_empty() { &message.from } else { &sender };
         let time = crate::message_list::when(message.time);
-        *detail = match detail.strip_prefix(sender.as_str()) {
-            Some(rest) => format!("{sender} · {time}{rest}"),
-            None => format!("{detail} · {time}"),
-        };
+        *detail = finding::with_time(detail, sender, &time);
     }
     let origin = found_of(pick).and_then(|(account, found)| merged.origin(account, found.row.id, found.remote.as_deref()));
     Shown { found: origin.map(Origin::words), ..Shown::of(row) }

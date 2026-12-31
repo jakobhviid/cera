@@ -154,6 +154,20 @@ async fn keep(inner: Weak<Inner>, key: String, whole: bool, sender: watch::Sende
         return;
     };
     let several = opens.len() > 1;
+    // A message found by a search (`remote::search::found_key`), listed in no place: read in its conversation at that
+    // message, in the place it is in, as GNOME's window opens a result (`MailWindow::open_in_its_place`).
+    let (place, conversation, id, at) = if place == 0 && !conversation {
+        let thread = open.conversation_of(id).await.ok().flatten();
+        match open.place_of(id, false).await {
+            Ok(found) => match thread {
+                Some(thread) => (found, true, thread, Some(id)),
+                None => (found, false, id, None),
+            },
+            Err(_) => (place, conversation, id, None),
+        }
+    } else {
+        (place, conversation, id, None)
+    };
     let kind = match open.places().await {
         Ok(places) => super::mailbox::find(&places.system, place)
             .or_else(|| super::mailbox::find(&places.folders, place))
@@ -191,7 +205,10 @@ async fn keep(inner: Weak<Inner>, key: String, whole: bool, sender: watch::Sende
     match first {
         Ok(messages) if !messages.is_empty() => {
             let (messages, left_out) = threads::in_place(messages, seen, whole);
-            state.first = threads::first_open(&messages);
+            state.first = match at {
+                Some(at) => threads::first_open_at(&messages, at),
+                None => threads::first_open(&messages),
+            };
             state.messages = messages;
             state.left_out = left_out;
             read_details(&open, &mut state).await;

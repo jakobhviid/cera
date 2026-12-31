@@ -49,7 +49,8 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
 /// The commands the apps can do now, through the wire. Each window's package adds those it serves (ROADMAP.md, M3):
 /// Mail's list (10A), the triage of the rows selected, on their keys; the conversation (10B), the row selected opened in
 /// a window of its own and its message's headers and original; Move to…, Label As… and Snooze… (MC), the pickers on Go
-/// To's card over the rows selected or a hover button's row.
+/// To's card over the rows selected or a hover button's row; Search Messages and the search field (MD), Mail's search
+/// field and, in Calendar and Contacts, message mode.
 pub const SERVED: &[&str] = &[
     "archive",
     "trash",
@@ -95,6 +96,8 @@ pub const SERVED: &[&str] = &[
     "next-unread",
     "previous-unread",
     "filter",
+    "search-messages",
+    "search-field",
 ];
 
 /// The served commands that act on the rows selected in a Mail window, or on the place it lists: served through the
@@ -350,7 +353,8 @@ fn apps(but: Option<App>) -> Vec<MenuItem> {
 }
 
 /// Go To… (⌘K), the app's own act: Go To's card over its window (DESIGN.md, "What Go To is for, and its rules"). In
-/// Mail's Mailbox menu (docs/design/mac.md, "The menu bar"), and at the top of Calendar's and Contacts' View menus.
+/// Mail's Mailbox menu (docs/design/mac.md, "The menu bar"), and at the top of Calendar's and Contacts' View menus,
+/// Search Messages (⇧⌘K) below it in each: Mail's search field, and message mode in the other two.
 fn go_to() -> MenuItem {
     own(act::GO_TO, "Go To…", Some("⌘K"))
 }
@@ -429,6 +433,8 @@ fn mail_menus() -> Vec<MenuRow> {
             "Mailbox",
             vec![
                 go_to(),
+                command(Table::Mail, "search-messages"),
+                command(Table::Mail, "search-field"),
                 separator(),
                 command(Table::Mail, "refresh"),
                 separator(),
@@ -486,6 +492,7 @@ fn calendar_menus() -> Vec<MenuRow> {
             "View",
             vec![
                 go_to(),
+                command(Table::Mail, "search-messages"),
                 c("go-to-date"),
                 c("find-events"),
                 separator(),
@@ -553,6 +560,7 @@ fn contacts_menus() -> Vec<MenuRow> {
             "View",
             vec![
                 go_to(),
+                command(Table::Mail, "search-messages"),
                 separator(),
                 c("sidebar"),
                 separator(),
@@ -665,12 +673,14 @@ mod tests {
     #[test]
     fn the_apps_own_acts_are_served_and_the_commands_wait_for_their_windows() {
         for item in items(App::Contacts) {
-            let in_the_menus = item.command.as_deref().is_some_and(|command| CONTACTS_IN_THE_MENUS.contains(&command));
+            // Search Messages, Mail's command, is message mode in every app (MD).
+            let in_the_menus = item.command.as_deref().is_some_and(|command| CONTACTS_IN_THE_MENUS.contains(&command) || command == "search-messages");
             assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
         }
         // Each app's own commands are its own: the Calendar's sidebar is served by the Calendar app, its New Calendar waits.
         for item in items(App::Calendar) {
-            let in_the_menus = item.command.as_deref().is_some_and(|command| CALENDAR_IN_THE_MENUS.contains(&command));
+            // Search Messages, Mail's command, is message mode in every app (MD).
+            let in_the_menus = item.command.as_deref().is_some_and(|command| CALENDAR_IN_THE_MENUS.contains(&command) || command == "search-messages");
             assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
         }
         assert!(calendar_go_to_serves("calendar-hide:a/b") && calendar_go_to_serves("date:2027-03-05") && calendar_go_to_serves("cmd:view-week"));
@@ -713,16 +723,17 @@ mod tests {
         ] {
             assert!(go_to_serves(served), "{served}");
         }
-        for waiting in ["cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
+        for searching in ["search:", "cmd:search-messages", "cmd:search-field"] {
+            assert!(go_to_serves(searching) && mail_go_to_serves(searching), "{searching}: Mail's search, from every window");
+        }
+        for waiting in ["cmd:archive", "act:show-mail", "act:open-event", "move:folder:1", "calendar-hide:a/b"] {
             assert!(!go_to_serves(waiting), "{waiting}: its window is not built, or Go To does not know the selection");
         }
         // Over the Mail window Go To knows the list's selection: its commands, moves and labels, and the window's own.
         for over_mail in ["cmd:archive", "cmd:move-to", "cmd:label-as", "cmd:snooze", "cmd:reply", "move:folder:1", "add:travel", "remove:travel"] {
             assert!(mail_go_to_serves(over_mail), "{over_mail}");
         }
-        for waiting in ["cmd:search-messages", "act:show-mail", "search:"] {
-            assert!(!mail_go_to_serves(waiting), "{waiting}: waits for Mail's search");
-        }
+        assert!(!mail_go_to_serves("act:show-mail"), "a person's Show Mail waits for its level's package");
         assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");
     }
 

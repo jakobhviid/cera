@@ -21,7 +21,7 @@ pub fn open(parent: &impl IsA<gtk::Widget>) {
 }
 
 fn over(parent: &gtk::Widget, mail: crate::mail_window::MailWindow) {
-    let dialog = adw::Dialog::builder().title("Search Mail").content_width(560).content_height(560).build();
+    let dialog = adw::Dialog::builder().title(cera_core::finding::MESSAGE_MODE_TITLE).content_width(560).content_height(560).build();
     let field = SearchField::new(Hooks {
         targets: Box::new({
             let mail = mail.clone();
@@ -59,8 +59,8 @@ fn over(parent: &gtk::Widget, mail: crate::mail_window::MailWindow) {
     toolbar.add_top_bar(&top);
     let empty = adw::StatusPage::builder()
         .icon_name("system-search-symbolic")
-        .title("Search Mail")
-        .description("Type to search every mailbox")
+        .title(cera_core::finding::MESSAGE_MODE_TITLE)
+        .description(cera_core::finding::MESSAGE_MODE_WORDS)
         .build();
     toolbar.set_content(Some(&empty));
     dialog.set_child(Some(&toolbar));

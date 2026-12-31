@@ -5300,7 +5300,7 @@ async fn go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_
     let go = async |go: GoTo| tokio::time::timeout(WAIT, mail.go_to(go)).await.expect("in time").expect("answered");
     let before = settled_count(&fake).await;
     let typing = async || {
-        let opened = go(GoTo::OpenMail { text: String::new(), view, day_first: true }).await;
+        let opened = go(GoTo::OpenMail { text: String::new(), view, day_first: true, rows: Vec::new() }).await;
         assert!(matches!(opened, GoToAnswer::Listed { .. }), "{opened:?}");
         let mut text = String::new();
         for letter in "label as travel".chars() {
@@ -6542,6 +6542,157 @@ async fn matches_of_deleted_messages_are_never_fetched_one_by_one() {
     let _ = account.search("quarterly", 10, WAIT).await;
     let _ = settled_count(&fake).await;
     assert_eq!(one_by_one(&fake).await, singles, "the SDK's search fetched a deleted match after the guard dropped it");
+}
+
+/// The Mac's search field (`cera_core::remote::search`) asks what GNOME's field asks, as `a_search_typed_keeps_to_its_budget`
+/// and `a_search_with_to_subject_and_a_folder_token_keeps_to_its_budget` measure it: one question per pause in the
+/// typing (`SEARCH_TYPED`), one per pause with each of the newer tokens (`SEARCH_TOKENS_TYPED`), and with Search Message
+/// Content on, the content index's match shown at once asks nothing beyond Proton's one question
+/// (`SEARCH_FIELD_WITH_CONTENT`). Opening the field and Enter on a message the store has ask nothing; the list Return
+/// opens asks what GNOME's list asks (`SEARCH_LISTED_FROM_BOTH`).
+const SEARCH_FIELD_WITH_CONTENT: Budget = Budget { first: 1, again: 1 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_macs_search_field_asks_what_gnomes_asks() {
+    use crate::content_search::{Mailbox, until_done};
+    use cera_client::Event;
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Find, FindAnswer, Suggestions};
+    use cera_wire::views::{SearchQuery, SearchToken, View};
+    let mailbox = Mailbox::of(30);
+    let fake = FakeProton::new().await;
+    mailbox.serve(&fake).await;
+    // Every other question Proton is asked by the field: nothing found.
+    let empty = GetMessagesResponse { total: 0, messages: Vec::new(), tasks_running: RunningTasks::none(), stale: false };
+    Mock::given(method("GET"))
+        .and(path("/api/mail/v4/messages"))
+        .and(|request: &wiremock::Request| request.url.query_pairs().any(|(name, _)| name == "Keyword" || name == "To" || name == "Subject"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty))
+        .with_priority(3)
+        .mount(fake.server())
+        .await;
+    {
+        let (core, account) = fake.sign_in().await;
+        core.content_pace().set_gap(Duration::ZERO);
+        account.start_content_search().await.expect("started");
+        until_done(&account, Duration::from_secs(60)).await;
+        proton_finds_three(&fake, &account).await;
+        fake.settled_count().await;
+        drop(account);
+        drop(core);
+    }
+    let process = remote::process(&fake).await;
+    let (mail, mut events) = remote::app(&process, App::Mail).await;
+    let find = async |find: Find| tokio::time::timeout(WAIT, mail.find(find)).await.expect("in time").expect("answered");
+    let open = |query: SearchQuery| Find::Open { query, place: Some("all:inbox".into()), narrow: false, here: "mail".into() };
+    // A pause in the typing: longer than Proton's rest and its answer.
+    let pause = || tokio::time::sleep(Duration::from_millis(900));
+    // What the field shows now: the last suggestions it pushed, or those of its last answer.
+    let mut shown = |answered: Option<Suggestions>| {
+        let mut last = answered;
+        while let Ok(event) = events.try_recv() {
+            if let Event::Suggested(suggestions) = event {
+                last = Some(suggestions);
+            }
+        }
+        last.expect("suggestions")
+    };
+
+    // Opening the field asks nothing.
+    let before = settled_count(&fake).await;
+    let opened = find(open(SearchQuery::default())).await;
+    assert!(matches!(opened, FindAnswer::Suggested(_)), "{opened:?}");
+    assert_eq!(settled_count(&fake).await, before, "opening the search field asked Proton");
+
+    // Typing: one question after each pause, never one per keystroke.
+    let mut text = String::new();
+    for typed in ["bu", "budg", "budget", "budget re", "budget review"] {
+        for letter in typed.chars().skip(text.chars().count()) {
+            text.push(letter);
+            find(Find::Type { words: text.clone() }).await;
+        }
+        pause().await;
+    }
+    let typed = settled_count(&fake).await;
+    find(Find::Close).await;
+    find(open(SearchQuery { words: "budget review".into(), tokens: Vec::new() })).await;
+    pause().await;
+    let again = settled_count(&fake).await - typed;
+    within("the Mac's search field typed", &SEARCH_TYPED, typed - before, again);
+    find(Find::Close).await;
+
+    // Each of the newer tokens: one question each, the folder's in its place.
+    let tokened = |token: SearchToken| SearchQuery { words: "budget".into(), tokens: vec![token] };
+    let queries = [
+        tokened(SearchToken::To { name: "Anna".into(), address: "anna@example.org".into() }),
+        tokened(SearchToken::Subject { words: "budget review".into() }),
+        tokened(SearchToken::Folder { name: "Archive".into() }),
+    ];
+    let before = settled_count(&fake).await;
+    for query in &queries {
+        let answer = find(open(query.clone())).await;
+        let FindAnswer::Suggested(suggestions) = answer else { panic!("{answer:?}") };
+        assert_eq!(suggestions.chips.len(), 1, "the token shows as a chip: {suggestions:?}");
+        pause().await;
+        find(Find::Close).await;
+    }
+    let typed = settled_count(&fake).await;
+    find(open(queries[2].clone())).await;
+    pause().await;
+    find(Find::Close).await;
+    let again = settled_count(&fake).await - typed;
+    within("the Mac's search field with the newer tokens", &SEARCH_TOKENS_TYPED, typed - before, again);
+
+    // Search Message Content: the content index's match shows, asking nothing of its own.
+    let before = settled_count(&fake).await;
+    let mut text = String::new();
+    let mut answered = None;
+    find(open(SearchQuery::default())).await;
+    for letter in "zebra3".chars() {
+        text.push(letter);
+        if let FindAnswer::Suggested(suggestions) = find(Find::Type { words: text.clone() }).await {
+            answered = Some(suggestions);
+        }
+    }
+    pause().await;
+    let suggestions = shown(answered);
+    let at = suggestions
+        .rows
+        .iter()
+        .position(|row| row.found.as_deref().is_some_and(|found| found.starts_with("Found on this computer")))
+        .unwrap_or_else(|| panic!("the content index's match shows: {suggestions:?}"));
+    let first = settled_count(&fake).await - before;
+
+    // Enter on it opens it from the store, asking nothing.
+    let entered = find(Find::Enter { words: text.clone(), shown_for: suggestions.shown_for.clone(), at: u32::try_from(at).expect("a row") }).await;
+    assert!(matches!(&entered, FindAnswer::Open { key } if key.contains("/0/m")), "{entered:?}");
+    let opened_at = settled_count(&fake).await;
+    assert_eq!(opened_at - before, first, "Enter on a message the store has asked Proton");
+    find(open(SearchQuery { words: text.clone(), tokens: Vec::new() })).await;
+    pause().await;
+    find(Find::Close).await;
+    let again = settled_count(&fake).await - opened_at;
+    within("the Mac's search field with Search Message Content", &SEARCH_FIELD_WITH_CONTENT, first, again);
+
+    // Return's list over the wire: what GNOME's asks.
+    let listed = find(open(SearchQuery { words: text.clone(), tokens: Vec::new() })).await;
+    assert!(matches!(listed, FindAnswer::Suggested(_)));
+    let listing = find(Find::List { query: SearchQuery { words: text.clone(), tokens: Vec::new() }, place: Some("all:inbox".into()), narrow: false }).await;
+    let FindAnswer::Listing(listing) = listing else { panic!("{listing:?}") };
+    assert_eq!(listing.scope, None, "every mailbox, the inbox a click away: {listing:?}");
+    assert!(listing.bar.as_ref().is_some_and(|bar| !bar.narrow && bar.place_key == "all:inbox"), "{listing:?}");
+    let before = settled_count(&fake).await;
+    let view = View::MailSearch { query: listing.query.clone(), scope: listing.scope.clone() };
+    let mut list = mail.open(view.clone()).await.expect("the list");
+    remote::until(&mut list, |rows| remote::messages(rows).iter().any(|line| line.subject == "Subject 00003")).await;
+    let first = settled_count(&fake).await - before;
+    drop(list);
+    let listed_at = settled_count(&fake).await;
+    let mut list = mail.open(view).await.expect("the list again");
+    remote::until(&mut list, |rows| remote::messages(rows).iter().any(|line| line.subject == "Subject 00003")).await;
+    let again = settled_count(&fake).await - listed_at;
+    within("the Mac's search list", &SEARCH_LISTED_FROM_BOTH, first, again);
+    process.quit();
 }
 
 /// The requests for messages with a `Keyword` that `fake` has had: searches.

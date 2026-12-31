@@ -62,10 +62,45 @@ pub enum View {
     /// Search Events' finds for the line `find` ([`crate::calendar::PeriodRow`]: notes, sections, days and events),
     /// from what the store holds of the shown calendars, as GNOME's search reads it: no request to Proton.
     CalendarSearch { find: String },
+    /// Every result of a search, as Mail's list draws a place's ([`MailRow`]): the head ("Search", and under it what
+    /// was asked and where), the note on what was searched, and the messages this computer's content index and Proton
+    /// found, each once and newest first, each saying where it was found (`cera_core::searching`). `scope` is the
+    /// sidebar row searched ([`PlaceRow::key`]), none for every mailbox; a Folder or Label token names its own place.
+    /// Opening it asks Proton what GNOME's search list asks (one page per account searched), more as the person scrolls
+    /// ([`crate::messages::ToCore::More`]).
+    MailSearch {
+        query: SearchQuery,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+    },
     /// A Proton Meet meeting ([`crate::meeting::MeetingRow`]), by the key [`crate::meeting::MeetingAnswer::Opened`]
     /// gave: its head, its lobby or waiting room, the people in it and asking to come in, and its chat, as the core
     /// keeps them. Opening it asks Proton nothing; joining is the person's act ([`crate::meeting::MeetingRequest`]).
     Meeting { meeting: String },
+}
+
+/// A search as the core keeps it (`cera_core::finding::Query`): its words and its tokens. The app never makes one: it
+/// echoes the one the core gave ([`crate::messages::Suggestions::query`], [`crate::messages::SearchListing::query`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SearchQuery {
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<SearchToken>,
+}
+
+/// A token of a search (`cera_core::finding::Token`), as the core gave it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "token", rename_all = "kebab-case")]
+pub enum SearchToken {
+    From { name: String, address: String },
+    To { name: String, address: String },
+    Subject { words: String },
+    Folder { name: String },
+    Label { name: String },
+    Attachments,
+    /// A period by its id: `today`, `this-week`, `last-month`, a year's number.
+    Date { period: String },
+    Account { user_id: String, name: String },
 }
 
 /// Which name the contacts list sorts by (the View menu's Sort by First Name and Sort by Surname).

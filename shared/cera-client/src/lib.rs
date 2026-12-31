@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
 use cera_wire::composer::{ComposerAnswer, ComposerId, ComposerRequest, ComposerState, Flight};
-use cera_wire::messages::{Ask, CalendarAnswer, CalendarRequest, Change, Command, ContactsAnswer, ContactsRequest, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
+use cera_wire::messages::{Ask, CalendarAnswer, CalendarRequest, Change, Command, ContactsAnswer, ContactsRequest, Drawn, Find, FindAnswer, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -73,6 +73,8 @@ pub enum Event {
     CalendarSaid { words: String, undo: bool, retry: bool },
     /// Where the move keys put an event until they rest (a Calendar app's), none once made.
     CalendarGhost { key: String, ghost: Option<cera_wire::calendar::EventGhost> },
+    /// The search field's suggestions grown since its last answer (the content index's, Proton's).
+    Suggested(cera_wire::messages::Suggestions),
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -106,6 +108,7 @@ struct State {
     views: HashMap<ViewId, watch::Sender<Option<Rows>>>,
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
+    finds: HashMap<Ask, oneshot::Sender<FindAnswer>>,
     links: HashMap<Ask, oneshot::Sender<cera_wire::messages::LinkOpening>>,
     meetings: HashMap<Ask, oneshot::Sender<cera_wire::meeting::MeetingAnswer>>,
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
@@ -206,7 +209,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), finds: HashMap::new(), links: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), drags: HashMap::new(), places: HashMap::new(), meetings: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -284,6 +287,22 @@ impl Client {
             state.goes.insert(ask, answer);
         }
         self.shared.send(&ToCore::GoTo { ask, go }).await?;
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// Asks the search field (`cera_wire::messages::Find`), and gives the core's answer; what grows later comes as
+    /// [`Event::Suggested`].
+    pub async fn find(&self, find: Find) -> Result<FindAnswer, Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.finds.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Find { ask, find }).await?;
         answered.await.map_err(|_| Lost)
     }
 
@@ -609,6 +628,14 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send(answer);
                 }
             }
+            FromCore::Find { ask, answer } => {
+                if let Some(answered) = shared.state().finds.remove(&ask) {
+                    let _ = answered.send(answer);
+                }
+            }
+            FromCore::Suggested { suggestions } => {
+                let _ = events.send(Event::Suggested(suggestions));
+            }
             FromCore::Link { ask, opening } => {
                 if let Some(answered) = shared.state().links.remove(&ask) {
                     let _ = answered.send(opening);
@@ -718,6 +745,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.views.clear();
         state.asks.clear();
         state.goes.clear();
+        state.finds.clear();
         state.links.clear();
         state.meetings.clear();
         state.contacts.clear();
