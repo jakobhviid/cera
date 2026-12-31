@@ -3261,6 +3261,21 @@ and drag and drop between the apps and out to others.
   rows selected answers `follow` first, the row to select next as Settings' After Archiving or Deleting says
   (`triage::follows`). Opening it again, selecting and the rows' changes ask Proton nothing; `more` the next page
   only (`a_mailbox_in_three_apps_asks_what_one_list_does_and_more_the_next_page`).
+  **The list completed** (MB, protocol 36; the numbers are reserved a package each, so no two agents take one): the head
+  note carries the filter and sort menu (`menu`, the core's `list_views::menu` over the kept shape and the open
+  accounts: Show, Account where there are several, Sort By, Show All Messages, each with its check, GNOME's popover
+  built from the same function), `shaped` (a filter or an order is on) and `metrics` (`ListMetrics` from
+  `Density::metrics`: the row's, the row with chips', the picture, padding and gap in points; settings joined to the
+  subscription, so a change of List Density words the list again). A shape or step command with a view and no rows
+  (`list_views::SHAPE_COMMANDS`, `mailbox::ON_THE_LIST`) is answered before `commands::run`: a shape is kept
+  (`list_views::apply`, `Shapes::set`) and reopens the list, asking the place's count once as GNOME's `reshape` does
+  (`a_macs_list_asks_only_the_places_count_when_its_order_changes_and_nothing_for_a_step_or_a_picture`); a step
+  (`list_views::step`, from the last row selected, down or up, to the next or the next unread) answers
+  `FromCore::Follow` and asks nothing. Rows carry their `initials` and name their sender by the card
+  (`card_names::CardNames`, kept by the mailbox with a settle of 400 ms after a contact changes). The pictures are
+  asked in a batch, `ContactsRequest::SenderPictures { keys, dark }` (the core's `sender_picture_in`, the store only),
+  and the Mac puts a logo on the core's plate with `picture_on_plate` (`cera_wire::picture_contrast`, shared with the
+  core) and asks again for a sender with none after `no_picture_life_seconds`.
 - **A conversation** (`View::Conversation`, a list row's key and whether to show the messages its place leaves out;
   `remote::conversation`, 10B, protocol 14): one reading for every app with the same key open, as GNOME's pane reads
   it (the thread watched before its first read, `OpenAccount::thread`, the recipients and expiry from the store). Its

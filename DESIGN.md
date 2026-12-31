@@ -561,7 +561,11 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   Then the subject with the marks at its end, in fixed places: attachment, expiring (hourglass with the time left),
   snoozed or scheduled (clock with the time), star (maintainer, 2026-12-26); label chips (Comfortable: a line under
   the subject, 20 tall and 8 apart, the first two then "+3"; Compact: one inline at the subject's end, then "+N");
-  "Not Sent" with Retry for a failed send; a clock for an action still queued.
+  "Not Sent" with Retry for a failed send; a clock for an action still queued. **On the Mac** (MB, seen on test VM 2,
+  2026-12-31) the row is the core's measures in points (the list's head carries them, `ListMetrics`), the chips are
+  pills, the sender and the time semibold while unread and the subject in full colour when unread, three-quarters
+  when read; the filter and sort menu is a button in the list's header (accent-tinted while a filter or an order is
+  on, the subtitle "Sorted by Sender") and ⌘L, the same words as GNOME's.
 - **No preview** of the body: Proton's list carries none, since bodies are end-to-end encrypted, and fetching and
   decrypting every body would go against PRINCIPLES.md, 13 (checked 2026-12-26). Rows have none, on both, as in
   Proton's apps.
