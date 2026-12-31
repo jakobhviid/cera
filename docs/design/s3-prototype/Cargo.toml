@@ -1,0 +1,13 @@
+# A throwaway prototype of Preferences' Sync page (ROADMAP.md, "Contacts across accounts", package S3): static
+# widgets only, no core. It is its own workspace so the gate never builds it. Run `render.sh` for the pictures.
+[package]
+name = "s3-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
