@@ -26,6 +26,7 @@ use cera_wire::composer::{
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
+use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBlock};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
@@ -1066,6 +1067,74 @@ pub enum ReadingAnswer {
     Link { opening: LinkOpening },
     Done { said: Option<String> },
     Refused { words: String, retry: bool },
+    Invitation { card: Option<InvitationCard>, line: Option<String> },
+    InvitationHeld { said: String, seconds: u32, hold: u64, card: InvitationCard },
+    InvitationSettled { outcome: Settled, card: InvitationCard, said: Option<String> },
+}
+
+#[uniffi::remote(Record)]
+pub struct InvitationCard {
+    pub message: u64,
+    pub title: String,
+    pub spoken: String,
+    pub when: String,
+    pub there: Option<String>,
+    pub strip: Option<DayStrip>,
+    pub meet: Option<MeetLine>,
+    pub place: Option<String>,
+    pub organiser: String,
+    pub calendar: Option<String>,
+    pub calendar_colour: Option<String>,
+    pub state: Option<String>,
+    pub given: Option<String>,
+    pub answers_label: String,
+    pub answers: Vec<PaneAct>,
+    pub remove: Option<PaneAct>,
+    pub remove_tip: Option<String>,
+    pub removed: Option<String>,
+    pub show: Option<PaneAct>,
+    pub show_route: Option<Route>,
+    pub undo: String,
+    pub try_again: String,
+    pub answering: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct MeetLine {
+    pub service: String,
+    pub join: String,
+    pub prominent: bool,
+    pub soon: Option<String>,
+    pub href: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DayStrip {
+    pub from: String,
+    pub to: String,
+    pub hours: Vec<u32>,
+    pub blocks: Vec<StripBlock>,
+    pub own_start: u32,
+    pub own_end: u32,
+    pub words: String,
+    pub clash: bool,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct StripBlock {
+    pub colour: String,
+    pub start: u32,
+    pub end: u32,
+    pub clash: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Settled {
+    Sent,
+    Undone,
+    Replaced,
+    Refused,
 }
 
 /// What a conversation view asks of one of its messages (`cera_wire::messages::ReadingRequest`, its view the
@@ -1079,6 +1148,11 @@ pub enum ReadingAsk {
     Link { message: u64, href: String },
     EditScheduled { message: u64 },
     Unsubscribe { message: u64 },
+    Invitation { message: u64, afresh: bool },
+    InvitationAnswer { message: u64, answer: String },
+    InvitationSettle { message: u64, hold: u64 },
+    InvitationUndo { message: u64, hold: u64 },
+    InvitationRemove { message: u64 },
 }
 
 impl ReadingAsk {
@@ -1091,6 +1165,11 @@ impl ReadingAsk {
             Self::Link { message, href } => ReadingRequest::Link { view, message, href },
             Self::EditScheduled { message } => ReadingRequest::EditScheduled { view, message },
             Self::Unsubscribe { message } => ReadingRequest::Unsubscribe { view, message },
+            Self::Invitation { message, afresh } => ReadingRequest::Invitation { view, message, afresh },
+            Self::InvitationAnswer { message, answer } => ReadingRequest::InvitationAnswer { view, message, answer },
+            Self::InvitationSettle { message, hold } => ReadingRequest::InvitationSettle { view, message, hold },
+            Self::InvitationUndo { message, hold } => ReadingRequest::InvitationUndo { view, message, hold },
+            Self::InvitationRemove { message } => ReadingRequest::InvitationRemove { view, message },
         }
     }
 }

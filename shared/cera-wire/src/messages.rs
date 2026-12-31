@@ -129,6 +129,20 @@ pub enum ReadingRequest {
     /// Unsubscribe on a newsletter's notice: the list's own link asked, the message marked at Proton;
     /// [`ReadingAnswer::Done`] once Proton has it.
     Unsubscribe { view: ViewId, message: u64 },
+    /// The calendar card of the message (an invitation, or an attendee's answer to an event the person organizes):
+    /// [`ReadingAnswer::Invitation`]. `afresh` the first time the conversation shows the message, which reads it
+    /// through the SDK's RSVP support; else what was read then, asking Proton nothing.
+    Invitation { view: ViewId, message: u64, afresh: bool },
+    /// Answers the invitation in the message: `accept`, `maybe` or `decline`. The answer is shown at once and waits the
+    /// account's Undo Send delay ([`ReadingAnswer::InvitationHeld`]); [`Self::InvitationSettle`] then waits for its end.
+    InvitationAnswer { view: ViewId, message: u64, answer: String },
+    /// Waits for the end of the answer held as `hold`: [`ReadingAnswer::InvitationSettled`].
+    InvitationSettle { view: ViewId, message: u64, hold: u64 },
+    /// Undo on the answer held as `hold`, inside its wait: [`ReadingAnswer::Done`], or a refusal where it has gone.
+    InvitationUndo { view: ViewId, message: u64, hold: u64 },
+    /// Remove from Calendar on a cancelled invitation still in the calendar, mailing no one:
+    /// [`ReadingAnswer::Invitation`] with the card saying it is removed, or a refusal.
+    InvitationRemove { view: ViewId, message: u64 },
 }
 
 impl ReadingRequest {
@@ -150,7 +164,12 @@ impl ReadingRequest {
             | Self::Text { view, message, .. }
             | Self::Link { view, message, .. }
             | Self::EditScheduled { view, message }
-            | Self::Unsubscribe { view, message } => (*view, *message),
+            | Self::Unsubscribe { view, message }
+            | Self::Invitation { view, message, .. }
+            | Self::InvitationAnswer { view, message, .. }
+            | Self::InvitationSettle { view, message, .. }
+            | Self::InvitationUndo { view, message, .. }
+            | Self::InvitationRemove { view, message } => (*view, *message),
         }
     }
 }
@@ -178,6 +197,25 @@ pub enum ReadingAnswer {
     },
     /// Not done, in the core's words; `retry` where trying again may help.
     Refused { words: String, retry: bool },
+    /// The message's calendar card, or the line "Anna accepted “Lunch”" for an attendee's answer put into an event the
+    /// person organizes; neither for a message that has no calendar part.
+    Invitation {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<crate::invitation::InvitationCard>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
+    /// The answer is held: `said` the words with who is told and when, `seconds` the wait, `hold` its number for Undo
+    /// and the wait's end, and the card as it shows meanwhile (the answer chosen, answering).
+    InvitationHeld { said: String, seconds: u32, hold: u64, card: crate::invitation::InvitationCard },
+    /// The held answer ended: how, the card as it now stands where it was sent (or as it was where it was not), and
+    /// what to say of it where Proton did not take it.
+    InvitationSettled {
+        outcome: crate::invitation::Settled,
+        card: crate::invitation::InvitationCard,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
 }
 
 /// A body as its card shows it besides its HTML: the lines of notices over it, its quote's button, its files, and how
@@ -839,9 +877,30 @@ mod tests {
             ToCore::Front { conversation: Some("u1/3/c7".into()) },
             ToCore::Front { conversation: None },
             ToCore::Reading { ask: 5, request: ReadingRequest::Link { view: 2, message: 9, href: "https://example.org/".into() } },
+            ToCore::Reading { ask: 6, request: ReadingRequest::Invitation { view: 2, message: 9, afresh: true } },
+            ToCore::Reading { ask: 7, request: ReadingRequest::InvitationAnswer { view: 2, message: 9, answer: "accept".into() } },
+            ToCore::Reading { ask: 8, request: ReadingRequest::InvitationSettle { view: 2, message: 9, hold: 3 } },
+            ToCore::Reading { ask: 9, request: ReadingRequest::InvitationUndo { view: 2, message: 9, hold: 3 } },
+            ToCore::Reading { ask: 10, request: ReadingRequest::InvitationRemove { view: 2, message: 9 } },
         ] {
             assert_eq!(serde_json::from_value::<ToCore>(serde_json::to_value(&said).expect("JSON")).expect("read"), said);
         }
+        let card = crate::invitation::InvitationCard {
+            message: 9,
+            title: "Lunch".into(),
+            strip: Some(crate::invitation::DayStrip {
+                from: "12:00".into(),
+                to: "17:00".into(),
+                hours: vec![0, 200],
+                blocks: vec![crate::invitation::StripBlock { colour: "#ff0000".into(), start: 0, end: 200, clash: true }],
+                own_start: 400,
+                own_end: 600,
+                ..crate::invitation::DayStrip::default()
+            }),
+            answers: vec![crate::calendar::PaneAct { act: "accept".into(), title: "Accept".into(), on: true, served: true, ..crate::calendar::PaneAct::default() }],
+            show_route: Some(Route::Event { account: "u1".into(), calendar: "c".into(), event: "e".into(), start: 1_800_000_000, all_day: false }),
+            ..crate::invitation::InvitationCard::default()
+        };
         for answer in [
             ReadingAnswer::Body {
                 body: BodyShown {
@@ -867,6 +926,10 @@ mod tests {
                 },
             },
             ReadingAnswer::Refused { words: "No.".into(), retry: true },
+            ReadingAnswer::Invitation { card: None, line: Some("Anna accepted “Lunch”".into()) },
+            ReadingAnswer::Invitation { card: Some(card.clone()), line: None },
+            ReadingAnswer::InvitationHeld { said: "Accepted “Lunch”. Jane Doe is told in 10 s".into(), seconds: 10, hold: 3, card: card.clone() },
+            ReadingAnswer::InvitationSettled { outcome: crate::invitation::Settled::Refused, card, said: Some("It is as it was".into()) },
         ] {
             let message = FromCore::Reading { ask: 4, answer };
             assert_eq!(serde_json::from_value::<FromCore>(serde_json::to_value(&message).expect("JSON")).expect("read"), message);

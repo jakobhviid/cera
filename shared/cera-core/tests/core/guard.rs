@@ -101,6 +101,11 @@ const CONVERSATION_OPENED: Budget = Budget { first: 4, again: 0 };
 const LONG_CONVERSATION_OPENED: Budget = Budget { first: 6, again: 0 };
 /// The folded twenty-five unfolded: one body each.
 const LONG_CONVERSATION_UNFOLDED: Budget = Budget { first: 25, again: 0 };
+/// A message's calendar card read once as its conversation shows it, as GNOME's card reads it (`in_message`): the
+/// message and the event it names, an attendee's answer put into the event, one request each way, the account's own
+/// number (measured in the same test, GNOME's reading first). Shown again in the Mac's Mail (a body shown another way,
+/// the card asked for once more): nothing, the card is kept with its message.
+const MESSAGE_CALENDAR_CARD_READ: Budget = Budget { first: 3, again: 0 };
 /// A search's list opened with ten results: its page and each result's body. Opened again, its page is asked afresh,
 /// and with it the page after a full one, as Proton's web app asks (WebClients `applications/mail/src/app/store/elements/
 /// helpers/elementQuery.ts`: `PAGE_FETCH_COUNT = 2`, `More: elements.length >= pageSize`, `Total` not consulted;
@@ -1302,6 +1307,55 @@ async fn a_conversation_over_the_wire_asks_what_gnomes_pane_does_in_one_app_or_t
     let again = settled_count(&fake).await - before - first;
     within("a conversation read over the wire", &CONVERSATION_OPENED, first, again);
     drop(views);
+    process.quit();
+}
+
+/// A message's calendar card read in the Mac's Mail over the wire asks Proton what GNOME's card asks of the same message
+/// (`OpenAccount::in_message`: the message's calendar part through the SDK, an attendee's answer put into the event),
+/// no more; asked for again as a body is shown again (the quote, Load, the light or dark switch), nothing; and the
+/// line it gives is GNOME's ("Someone accepted “Planning”"). The core's answering path (`hold`, `after_hold`,
+/// `answer_invitation`) is GNOME's own, which the fake cannot be given a whole invitation for: its requests are the
+/// VM's to watch, and `answer_invitation` asks nothing for an answer given already (ARCHITECTURE.md, "Using the SDK").
+#[tokio::test(flavor = "multi_thread")]
+async fn a_messages_calendar_card_over_the_wire_asks_what_gnomes_card_does() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{ReadingAnswer, ReadingRequest};
+    use cera_wire::views::View;
+    // GNOME's card: the message read through the SDK.
+    let (gnome, core, account, id, _, _) = crate::calendar::an_answer_in_the_inbox().await;
+    let before = settled_count(&gnome).await;
+    let read = account.in_message(id, true).await.expect("read");
+    assert!(matches!(read, cera_core::invitations::InMessage::Reply(_)), "an attendee's answer, put into the event: {read:?}");
+    let alone = settled_count(&gnome).await - before;
+    drop((account, core));
+
+    // The Mac's: the same message, its conversation open in Mail, its card asked for.
+    let (fake, core, account, id, _, _) = crate::calendar::an_answer_in_the_inbox().await;
+    let places = account.places().await.expect("the places");
+    let inbox = places.system.iter().find(|place| place.kind == Kind::Inbox).expect("an inbox").id;
+    let key = format!("{TEST_USER_ID}/{inbox}/m{id}");
+    fake.settled_count().await;
+    drop((account, core));
+    let process = remote::process(&fake).await;
+    let (mail, _events) = remote::app(&process, App::Mail).await;
+    let mut view = mail.open(View::Conversation { key, whole: false }).await.expect("open");
+    let rows = remote::until(&mut view, |rows| remote::cards(rows).len() == 1).await;
+    assert_eq!(remote::cards(&rows)[0].id, id);
+    let before = settled_count(&fake).await;
+    let (answer, _) = mail.reading(ReadingRequest::Invitation { view: view.view(), message: id, afresh: true }).await.expect("answered");
+    let ReadingAnswer::Invitation { card, line } = answer else { panic!("the calendar part: {answer:?}") };
+    assert_eq!((card, line.as_deref()), (None, Some("Someone accepted “Planning”")), "no card for an answer, its line GNOME's");
+    let first = settled_count(&fake).await - before;
+    assert!(first <= alone, "the Mac's card asks {first}, GNOME's {alone}");
+
+    // Shown again: the card as it was read.
+    for _ in 0..2 {
+        let (answer, _) = mail.reading(ReadingRequest::Invitation { view: view.view(), message: id, afresh: false }).await.expect("answered");
+        assert!(matches!(answer, ReadingAnswer::Invitation { card: None, line: Some(_) }), "{answer:?}");
+    }
+    let again = settled_count(&fake).await - before - first;
+    within("a message's calendar card read over the wire", &MESSAGE_CALENDAR_CARD_READ, first, again);
+    drop(view);
     process.quit();
 }
 

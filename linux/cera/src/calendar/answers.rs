@@ -17,12 +17,7 @@ pub const ANSWERS: [(Answer, &str); 3] = [(Answer::Yes, "Accept"), (Answer::Mayb
 
 /// The person's answer in a few words, as a popover or a token says it.
 pub fn answer_words(answer: Option<Answer>) -> &'static str {
-    match answer {
-        Some(Answer::Yes) => "Going",
-        Some(Answer::Maybe) => "Maybe going",
-        Some(Answer::No) => "Not going",
-        None => "Not answered yet",
-    }
+    cera_core::invitation_card::answer_words(answer)
 }
 
 /// Says `text` in the window in use (`crate::application::toast_in_front`).

@@ -61,6 +61,7 @@ pub mod core;
 pub mod identity;
 pub mod initials;
 pub mod intents;
+pub mod invitation_card;
 pub mod invitations;
 pub mod invite_names;
 pub mod keymap;

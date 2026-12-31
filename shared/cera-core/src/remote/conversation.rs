@@ -13,16 +13,20 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use cera_wire::invitation::{InvitationCard, Settled};
 use cera_wire::messages::{
     BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, Offer, Question, ReadingAnswer, ReadingRequest,
 };
 use cera_wire::views::{MenuItem, MessageCard, Person, ReadingRow};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 
 use super::{Clock, Inner, Served};
 use crate::bodies::{Background, BySender, Showing};
 use crate::card_names::CardNames;
+use crate::calendar::{Shown, Telling};
 use crate::core::OpenAccount;
+use crate::invitation_card::{self, Drawn};
+use crate::invitations::{InMessage, Invitation, When};
 use crate::mail::{MailError, MessagePerson, MessageRow};
 use crate::places::Kind;
 use crate::preferences::Preferences;
@@ -80,7 +84,16 @@ pub(super) struct Conversation {
     turns: Arc<Semaphore>,
     /// What each body shown said of its links (the warnings and whether the message is suspect), for a click.
     links: Mutex<HashMap<u64, Links>>,
+    /// The answers held on a card, by the hold's number, until the view asks how each ended
+    /// ([`ReadingRequest::InvitationSettle`]).
+    settling: Mutex<HashMap<u64, oneshot::Receiver<Ended>>>,
     task: tokio::task::AbortHandle,
+}
+
+/// How an answer given on a card ended: the invitation as it then stood, and how.
+struct Ended {
+    invitation: Invitation,
+    done: Result<Telling<()>, MailError>,
 }
 
 impl Drop for Conversation {
@@ -109,6 +122,7 @@ impl Conversations {
             current,
             turns: Arc::new(Semaphore::new(reading::BODIES_AT_ONCE)),
             links: Mutex::default(),
+            settling: Mutex::default(),
             task,
         });
         open.insert((key.to_owned(), whole), Arc::downgrade(&made));
@@ -554,10 +568,186 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
                 }
             }
         }
+        ReadingRequest::Invitation { afresh, .. } => invitation_read(inner, &state, &open, message, afresh).await,
+        ReadingRequest::InvitationAnswer { answer, .. } => Box::pin(invitation_answered(inner, conversation, &state, &open, message, &answer)).await,
+        ReadingRequest::InvitationSettle { hold, .. } => Box::pin(invitation_settled(inner, conversation, &state, &open, message, hold)).await,
+        ReadingRequest::InvitationUndo { hold, .. } => invitation_undone(&open, message, hold).await,
+        ReadingRequest::InvitationRemove { .. } => invitation_removed(inner, &state, &open, message).await,
         ReadingRequest::EditScheduled { .. } => match open.cancel_scheduled(message).await {
             Ok(_) => (ReadingAnswer::Done { said: Some(reading::EDITED_SCHEDULED.to_owned()) }, Vec::new()),
             Err(error) => refused(reading::edit_scheduled_refused(&error), false),
         },
+    }
+}
+
+// The calendar card of a message (10G3) -------------------------------------------------------------------------------
+
+/// The invitation message `message` holds as it was read for the card, kept for the account's run
+/// (`OpenAccount::in_message`, not read again: asking Proton nothing here).
+async fn invitation_kept(open: &OpenAccount, message: u64) -> Result<Invitation, (String, bool)> {
+    match open.in_message(message, false).await {
+        Ok(InMessage::Invitation(invitation)) => Ok(*invitation),
+        Ok(_) => Err((invitation_card::NOTHING_TO_ANSWER.to_owned(), false)),
+        Err(error) => {
+            open.note(&error);
+            Err((error.to_string(), reading::retry_helps(&error)))
+        }
+    }
+}
+
+/// `invitation`'s card as it stands now, the strip of the person's own day read from the store.
+async fn invitation_card_of(inner: &Inner, state: &State, open: &Arc<OpenAccount>, message: u64, invitation: &Invitation, drawn: Drawn) -> InvitationCard {
+    let zone = super::calendar::zone_shown();
+    let clock = super::calendar_edit::clock_of(inner, &zone);
+    let now = jiff::Zoned::now();
+    let names = state.names.clone().unwrap_or_default();
+    let organiser = invitation_card::organiser_named(&names, &state.user, &invitation.organizer);
+    let strip = strip_of(open, invitation, &zone, &clock).await;
+    invitation_card::card(message, &state.user, invitation, &organiser, strip, &invitation_card::In { zone: &zone, clock: &clock, now: &now }, drawn)
+}
+
+/// The strip of the person's own day around a timed invitation: read from the store alone, none where the store has not
+/// that day.
+async fn strip_of(open: &OpenAccount, invitation: &Invitation, zone: &jiff::tz::TimeZone, clock: &(impl Fn(jiff::civil::Time) -> String + Sync)) -> Option<cera_wire::invitation::DayStrip> {
+    let When::Timed { start, end } = &invitation.when else { return None };
+    let (start, end) = (start.with_time_zone(zone.clone()), end.with_time_zone(zone.clone()));
+    let (from, to) = invitation_card::strip_span(&start, &end)?;
+    let own = invitation.calendar_event().map(|(_, event_id)| event_id);
+    let day = match open.kept_day(&from, &to).await {
+        Ok(Some(day)) => day,
+        Ok(None) => return None,
+        Err(problem) => {
+            tracing::warn!(%problem, "the day around the invitation could not be read");
+            return None;
+        }
+    };
+    let others = invitation_card::others_of(day, own.as_deref());
+    let span = (start.timestamp().as_second(), end.timestamp().as_second());
+    Some(invitation_card::strip((from.timestamp().as_second(), to.timestamp().as_second()), span, &others, (&from, &to), clock))
+}
+
+/// The card of message `message`, or the line an attendee's answer put into the person's event says; read through the
+/// SDK's RSVP support `afresh` the first time the conversation shows the message, else as it was read then.
+async fn invitation_read(inner: &Inner, state: &State, open: &Arc<OpenAccount>, message: u64, afresh: bool) -> (ReadingAnswer, Vec<u8>) {
+    let answer = match open.in_message(message, afresh).await {
+        Ok(InMessage::Invitation(invitation)) => {
+            ReadingAnswer::Invitation { card: Some(invitation_card_of(inner, state, open, message, &invitation, Drawn::default()).await), line: None }
+        }
+        Ok(InMessage::Reply(reply)) => ReadingAnswer::Invitation { card: None, line: invitation_card::reply_line(&reply) },
+        Ok(InMessage::Nothing) => ReadingAnswer::Invitation { card: None, line: None },
+        Err(error) => {
+            open.note(&error);
+            tracing::warn!(%error, "the message's invitation could not be read");
+            ReadingAnswer::Invitation { card: None, line: None }
+        }
+    };
+    (answer, Vec::new())
+}
+
+/// An answer given on the card: shown at once and held for the account's Undo Send delay, as GNOME's card holds it
+/// (`OpenAccount::hold`), then sent through the SDK's RSVP answer (`answer_invitation`, which asks nothing of Proton for
+/// an answer given already) in a task of its own; [`invitation_settled`] says how it ended.
+async fn invitation_answered(inner: &Inner, conversation: &Conversation, state: &State, open: &Arc<OpenAccount>, message: u64, act: &str) -> (ReadingAnswer, Vec<u8>) {
+    let refused = |words: String, retry: bool| (ReadingAnswer::Refused { words, retry }, Vec::new());
+    let Some(chosen) = crate::calendar_pane::answer_of(act) else { return refused("That is not an answer".to_owned(), false) };
+    let invitation = match invitation_kept(open, message).await {
+        Ok(invitation) => invitation,
+        Err((words, retry)) => return refused(words, retry),
+    };
+    if !invitation_card::answerable(&invitation) {
+        return refused(invitation_card::NOTHING_TO_ANSWER.to_owned(), false);
+    }
+    let title = invitation_card::title_of(&invitation);
+    if invitation.your_answer() == Some(chosen) {
+        // Chosen again: nothing to hold or send.
+        let card = invitation_card_of(inner, state, open, message, &invitation, Drawn::default()).await;
+        return (ReadingAnswer::Invitation { card: Some(card), line: None }, Vec::new());
+    }
+    let shown = match invitation.calendar_event() {
+        Some((calendar_id, event_id)) => Shown::Answered { calendar_id, event_id, answer: chosen },
+        None => Shown::Nothing,
+    };
+    let hold = match open.hold(shown).await {
+        Ok(hold) => hold,
+        Err(problem) => return refused(crate::calendar::not_sent(&title, &problem), true),
+    };
+    let names = state.names.clone().unwrap_or_default();
+    let organiser = invitation_card::organiser_named(&names, &state.user, &invitation.organizer);
+    let said = crate::calendar::said_told(&crate::calendar::answered_words(chosen, &title), crate::calendar::told_in(std::slice::from_ref(&organiser), hold.seconds).as_deref());
+    let (sender, ended) = oneshot::channel();
+    locked(&conversation.settling).insert(hold.id, ended);
+    let (sending, writing) = (Arc::clone(open), Arc::clone(open));
+    let mut answering = invitation.clone();
+    tokio::spawn(async move {
+        let done = Box::pin(sending.after_hold(hold, async { writing.answer_invitation(&mut answering, chosen).await })).await;
+        let _ = sender.send(Ended { invitation: answering, done });
+    });
+    // Shown as chosen meanwhile.
+    let mut showing = invitation;
+    if let Some(attendee) = showing.you.and_then(|you| showing.attendees.get_mut(you)) {
+        attendee.answer = Some(chosen);
+    }
+    let card = invitation_card_of(inner, state, open, message, &showing, Drawn { answering: true, removed: false }).await;
+    (ReadingAnswer::InvitationHeld { said, seconds: hold.seconds, hold: hold.id, card }, Vec::new())
+}
+
+/// How the answer held as `hold` ended, once it has: the card as it then stands.
+async fn invitation_settled(inner: &Inner, conversation: &Conversation, state: &State, open: &Arc<OpenAccount>, message: u64, hold: u64) -> (ReadingAnswer, Vec<u8>) {
+    let Some(ended) = locked(&conversation.settling).remove(&hold) else {
+        return (ReadingAnswer::Refused { words: "This answer is not waiting.".to_owned(), retry: false }, Vec::new());
+    };
+    let Ok(Ended { invitation, done }) = ended.await else {
+        return (ReadingAnswer::Refused { words: "This answer was lost.".to_owned(), retry: false }, Vec::new());
+    };
+    let title = invitation_card::title_of(&invitation);
+    let (outcome, said, shown) = match done {
+        Ok(Telling::Sent(())) => (Settled::Sent, None, invitation),
+        Ok(Telling::Undone) => (Settled::Undone, None, kept_or(open, message, invitation).await),
+        Ok(Telling::Replaced) => (Settled::Replaced, None, kept_or(open, message, invitation).await),
+        Err(problem) => {
+            open.note(&problem);
+            (Settled::Refused, Some(crate::calendar::not_sent(&title, &problem)), kept_or(open, message, invitation).await)
+        }
+    };
+    let card = invitation_card_of(inner, state, open, message, &shown, Drawn::default()).await;
+    (ReadingAnswer::InvitationSettled { outcome, card, said }, Vec::new())
+}
+
+/// The invitation as it stands where the answer was not sent (the account's kept reading of it, else what was answered).
+async fn kept_or(open: &OpenAccount, message: u64, answered: Invitation) -> Invitation {
+    invitation_kept(open, message).await.unwrap_or(answered)
+}
+
+/// Undo on the answer held as `hold`, inside its wait: nothing is sent.
+async fn invitation_undone(open: &OpenAccount, message: u64, hold: u64) -> (ReadingAnswer, Vec<u8>) {
+    if open.undo_hold(hold) {
+        let title = invitation_kept(open, message).await.map_or_else(|_| invitation_card::NO_TITLE.to_owned(), |invitation| invitation_card::title_of(&invitation));
+        (ReadingAnswer::Done { said: Some(crate::calendar::answer_taken_back(&title)) }, Vec::new())
+    } else {
+        (ReadingAnswer::Refused { words: "The answer is on its way already.".to_owned(), retry: false }, Vec::new())
+    }
+}
+
+/// Remove from Calendar on a cancelled invitation still in the calendar: taken out with nothing mailed to anyone
+/// (`OpenAccount::remove_cancelled`), the card then saying it is removed.
+async fn invitation_removed(inner: &Inner, state: &State, open: &Arc<OpenAccount>, message: u64) -> (ReadingAnswer, Vec<u8>) {
+    let refused = |words: String, retry: bool| (ReadingAnswer::Refused { words, retry }, Vec::new());
+    let invitation = match invitation_kept(open, message).await {
+        Ok(invitation) => invitation,
+        Err((words, retry)) => return refused(words, retry),
+    };
+    let (true, Some((calendar_id, event_id))) = (matches!(invitation.state, crate::invitations::InvitationState::Cancelled { outdated: false }), invitation.calendar_event()) else {
+        return refused(invitation_card::NOTHING_TO_REMOVE.to_owned(), false);
+    };
+    match open.remove_cancelled(&calendar_id, &event_id).await {
+        Ok(()) => {
+            let card = invitation_card_of(inner, state, open, message, &invitation, Drawn { answering: false, removed: true }).await;
+            (ReadingAnswer::Invitation { card: Some(card), line: None }, Vec::new())
+        }
+        Err(problem) => {
+            open.note(&problem);
+            refused(invitation_card::not_removed(&problem), true)
+        }
     }
 }
 
