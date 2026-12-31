@@ -266,7 +266,8 @@ mod tests {
             assert!(built.line.is_visible() && built.line.label().starts_with("Not read as a time"), "{}", built.line.label());
             assert!(!built.readings.is_visible());
             // Past Schedule Send's 90 days, the button is off and the dialog says why.
-            built.typed.set_text("2027-12-01 10:00");
+            let far = jiff::Zoned::now().checked_add(jiff::Span::new().days(200)).expect("a day").strftime("%Y-%m-%d 10:00").to_string();
+            built.typed.set_text(&far);
             assert!(built.chosen.get().is_none(), "Proton schedules at most 90 days ahead");
             assert_eq!(built.said.label(), "Proton schedules a message at most 90 days ahead");
             built.typed.set_text("in 2 days at 14:30");
