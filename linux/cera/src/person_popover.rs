@@ -117,9 +117,9 @@ fn button_with(
         let (user_id, name, address) = (user_id.map(str::to_owned), name.to_owned(), address.to_owned());
         crate::card_names::follow(&button, move |button, names| {
             let shown = names.name(user_id.as_deref(), &name, &address);
-            let who = if shown.is_empty() || shown == address { address.clone() } else { format!("{shown}, {address}") };
-            button.set_tooltip_text(Some(&format!("Actions for {who}")));
-            button.update_property(&[gtk::accessible::Property::Label(&format!("Actions for {who}"))]);
+            let said = cera_core::person_card::actions_for(&shown, &address);
+            button.set_tooltip_text(Some(&said));
+            button.update_property(&[gtk::accessible::Property::Label(&said)]);
         });
     }
     let person = Rc::new(Person {

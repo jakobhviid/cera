@@ -248,6 +248,23 @@ impl Calendars {
         })
     }
 
+    /// The calendar a new event met in the account `user_id` goes to (New Event With…, New Event from Message…): that
+    /// account's default among the calendars shown, else among all it can write to, as GNOME's window chooses; where it
+    /// has none that takes new events, or none is named, the one a new event goes to.
+    pub(super) fn new_event_calendar_in(&self, user_id: Option<&str>) -> Option<(Arc<OpenAccount>, CalendarInfo, Weekday)> {
+        let own = user_id.and_then(|user_id| {
+            let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+            let lists = Arc::clone(&lists.current.borrow());
+            let week_start = lists.week_start();
+            let account = lists.accounts().iter().find(|account| account.user_id == user_id)?;
+            let all: Vec<CalendarInfo> = account.calendars.iter().flatten().cloned().collect();
+            let shown: Vec<CalendarInfo> = all.iter().filter(|calendar| lists.shows(user_id, calendar)).cloned().collect();
+            let calendar = crate::calendar::default_calendar(&shown, account.settings.as_ref()).or_else(|| crate::calendar::default_calendar(&all, account.settings.as_ref()))?;
+            Some((Arc::clone(&account.open), calendar.clone(), week_start))
+        });
+        own.or_else(|| self.new_event_calendar())
+    }
+
     /// The calendar Paste puts an event copied from `calendar_id` of `user_id` in: its own while it shows and takes
     /// events, else the one a new event goes to, as GNOME's window pastes.
     pub(super) fn paste_calendar(&self, user_id: &str, calendar_id: &str) -> Option<(Arc<OpenAccount>, CalendarInfo)> {

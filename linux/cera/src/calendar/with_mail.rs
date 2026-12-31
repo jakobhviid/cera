@@ -123,18 +123,9 @@ fn account_for(window: &CalendarWindow, user_id: Option<String>) -> Option<Strin
     user_id.filter(|user_id| calendar_of(window, user_id).is_some()).or_else(|| super::edit::new_event_calendar(window).map(|(user_id, _)| user_id))
 }
 
-/// People to invite as the card's people name them: an address once, a name only where it is not an address.
+/// People to invite as the card's people name them (`cera_core::calendar::invitees`).
 fn invitees(people: Vec<(String, String)>) -> Vec<cera_calendar::quick::Contact> {
-    let mut found: Vec<cera_calendar::quick::Contact> = Vec::new();
-    for (name, address) in people {
-        let address = address.trim().to_owned();
-        if address.is_empty() || found.iter().any(|known| known.email.eq_ignore_ascii_case(&address)) {
-            continue;
-        }
-        let name = if name.eq_ignore_ascii_case(&address) || name.contains('@') { String::new() } else { name.trim().to_owned() };
-        found.push(cera_calendar::quick::Contact { name, email: address });
-    }
-    found
+    cera_core::calendar::invitees(people)
 }
 
 /// The time an event made by dropping people at `hit` takes: in the hours, an hour from the half hour under the

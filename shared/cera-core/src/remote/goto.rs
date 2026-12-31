@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
-use cera_wire::messages::{Ask, CalendarFacts, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, Route};
+use cera_wire::messages::{Ask, CalendarFacts, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, PersonCardShown, Route};
 use cera_wire::views::PlaceRow;
 use tokio::sync::mpsc;
 
@@ -116,6 +116,11 @@ struct Level {
     typed: String,
     /// The rows it reads from the text typed (rule 8): the Calendar window's.
     reads: Reads,
+    /// A person's level: their card at its top.
+    card: Option<PersonCardShown>,
+    /// The person popover's level: its rows in the core's one order, as GNOME's popover lists them, and nothing picked
+    /// in it learned (it has no field to type in).
+    fixed: bool,
 }
 
 /// Which rows a level reads from the text typed.
@@ -130,7 +135,7 @@ enum Reads {
 
 impl Level {
     fn new(list: List, about: About) -> Self {
-        Level { order: Order::new(&list.rows), list, about, typed: String::new(), reads: Reads::Nothing }
+        Level { order: Order::new(&list.rows), list, about, typed: String::new(), reads: Reads::Nothing, card: None, fixed: false }
     }
 
     fn reading(mut self, reads: Reads) -> Self {
@@ -246,6 +251,34 @@ impl Session {
                     Err(words) => GoToAnswer::Refused { words },
                 }
             }
+            GoTo::OpenPerson { here, name, address, account, event } => {
+                let account = account.or_else(|| {
+                    let key = event?;
+                    Some(self.inner.calendars.found(crate::calendar_window::item_key(&key))?.open.user_id.clone())
+                });
+                self.here = here_of(App::Mail, Some(&here));
+                self.contacts = None;
+                self.calendar = None;
+                let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
+                let open: Vec<&Served> = served.iter().filter(|served| served.open.is_some()).collect();
+                self.read(&open).await;
+                let mut known = self.people().person(&name, &address, account.as_deref());
+                // The account it was met in: where New Message writes from and Add to Contacts… makes the card; named
+                // by none, the account whose mail or card holds the address, as Go To's own row for them has it.
+                if account.is_some() {
+                    known.user_id.clone_from(&account);
+                } else if known.user_id.is_none() {
+                    let people = self.people();
+                    let found = people.all().iter().find(|one| one.address.as_deref().is_some_and(|known| known.eq_ignore_ascii_case(address.trim())));
+                    known.user_id = found.and_then(|one| one.user_id.clone());
+                }
+                let list = person_level(&self.people(), &known, |address| self.events_with(address).len());
+                let mut level = Level::new(list, About::Person(known));
+                level.card = Some(self.person_card(&name, &address, account.as_deref()).await);
+                level.fixed = true;
+                self.levels = vec![level];
+                self.listed("")
+            }
             GoTo::Type { text } => self.listed(&text),
             GoTo::Enter { text, shown_for, at } => self.enter(&text, &shown_for, at).await,
             GoTo::Back => {
@@ -285,6 +318,9 @@ impl Session {
             *kept = Some((text.to_owned(), rows.clone(), line.clone()));
             return (rows, line);
         }
+        if level.fixed {
+            return (level.list.rows.iter().cloned().map(Shown::of).collect(), None);
+        }
         let dates = self.calendar.as_ref().map(|(_, dates)| dates);
         // Go To's date mode: every reading of the text as a day, and the dim line where there is none.
         if let (Reads::Dates, Some(dates)) = (level.reads, dates) {
@@ -305,7 +341,7 @@ impl Session {
     fn listed(&self, text: &str) -> GoToAnswer {
         let Some(level) = self.levels.last() else { return GoToAnswer::Refused { words: "Go To is not open.".to_owned() } };
         let depth = u32::try_from(self.levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
-        let head = GoToLevel { title: level.list.title.clone(), placeholder: level.list.placeholder.clone(), header: level.list.header.clone(), depth };
+        let head = GoToLevel { title: level.list.title.clone(), placeholder: level.list.placeholder.clone(), header: level.list.header.clone(), depth, card: level.card.clone().map(Box::new) };
         let (rows, line) = self.shown_with_line(text);
         GoToAnswer::Listed { level: head, text: text.to_owned(), rows: rows.iter().map(wire_row).collect(), line }
     }
@@ -379,8 +415,10 @@ impl Session {
             Some(About::Snooze(snoozing)) => Some(Arc::clone(snoozing)),
             _ => None,
         };
-        // A typed time's row is never learned: its moment is never the same twice.
-        if (snoozing.is_none() || crate::snoozing::Level::learns(&row.id))
+        // A typed time's row is never learned: its moment is never the same twice; nor is a pick in a popover.
+        let fixed = self.levels.last().is_some_and(|level| level.fixed);
+        if !fixed
+            && (snoozing.is_none() || crate::snoozing::Level::learns(&row.id))
             && let Err(error) = self.learned.learn(&row.id, text)
         {
             tracing::warn!(%error, "Go To could not keep what it learned");
@@ -418,7 +456,17 @@ impl Session {
             Picked::Level(level) => {
                 let (list, about) = *level;
                 let reads = if matches!(about, About::Dates) { Reads::Dates } else { Reads::Nothing };
-                self.levels.push(Level::new(list, about).reading(reads));
+                // A person's level has their card at its top, read from the stores as it opens.
+                let card = match &about {
+                    About::Person(known) => match &known.address {
+                        Some(address) => Some(self.person_card(&known.name, address, known.user_id.as_deref()).await),
+                        None => None,
+                    },
+                    _ => None,
+                };
+                let mut level = Level::new(list, about).reading(reads);
+                level.card = card;
+                self.levels.push(level);
                 self.listed("")
             }
             Picked::Done(then) => {
@@ -464,8 +512,12 @@ impl Session {
                         Some(card) => show(App::Contacts, Route::ShowContact { card: card.clone(), edit: row.id == "act:edit-contact" }),
                         None => Picked::Gone,
                     },
-                    "act:add-contact" => show(App::Contacts, Route::AddToContacts { name: known.name.clone(), address }),
-                    "act:new-event-with" => show(App::Calendar, Route::NewEventWith { name: known.name.clone(), address }),
+                    "act:add-contact" => show(App::Contacts, Route::AddToContacts { name: people::new_card_name(&known.name).to_owned(), address, account: known.user_id.clone() }),
+                    "act:new-message" => match &known.user_id {
+                        Some(account) => show(App::Mail, Route::NewMessageTo { account: account.clone(), to: vec![address], subject: String::new() }),
+                        None => Picked::Gone,
+                    },
+                    "act:new-event-with" => show(App::Calendar, Route::NewEventWith { name: known.name.clone(), address, account: known.user_id.clone() }),
                     _ => Picked::Gone,
                 };
             }
@@ -544,6 +596,37 @@ impl Session {
             Shared::App("preferences") => Picked::Done(Some(GoToThen::Act { act: "settings".to_owned(), value: String::new(), said: None })),
             Shared::Setting => Picked::Done(Some(GoToThen::Act { act: "settings".to_owned(), value: row.id.clone(), said: None })),
             Shared::App(_) | Shared::Search | Shared::Place(_) | Shared::Calendar | Shared::Not => Picked::Gone,
+        }
+    }
+
+    /// The person card of `address`, met as `name` in the account `user_id`: what the open accounts' stores say, the
+    /// cards' names and the contact's photo (`person_card::read_across`, `person_card::said`). Asks Proton nothing.
+    async fn person_card(&self, name: &str, address: &str, user_id: Option<&str>) -> PersonCardShown {
+        use base64::Engine as _;
+        let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
+        let open: Vec<Arc<crate::core::OpenAccount>> = served.iter().filter_map(|served| served.open.clone()).collect();
+        let account_name = (open.len() > 1).then(|| user_id.and_then(|user_id| served.iter().find(|served| served.account.user_id == user_id)).map(|served| served.label.clone())).flatten();
+        let save_in = self.inner.serving.data.as_ref().and_then(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in);
+        let names = crate::card_names::CardNames::read(&open).await.with_save_in(save_in.clone());
+        let across = crate::person_card::read_across(open, user_id, save_in.as_deref(), address).await;
+        let whom = crate::person_card::Whom { name: name.to_owned(), address: address.trim().to_owned(), user_id: user_id.map(str::to_owned), account_name };
+        let said = crate::person_card::said(&names, &whom, &across.card);
+        let picture = match &across.photo {
+            Some((account, id)) => account.stored_contact_picture(*id).await.map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes)),
+            None => None,
+        };
+        PersonCardShown {
+            spoken: said.spoken(),
+            name: said.name,
+            initials: said.initials,
+            picture,
+            title: said.title,
+            organization: said.organization,
+            address: said.address,
+            encrypted: said.encrypted.map(str::to_owned),
+            proton: said.proton.map(|(badge, tip)| (badge.to_owned(), tip.to_owned())),
+            account: said.account,
+            given: said.given,
         }
     }
 

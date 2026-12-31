@@ -43,36 +43,9 @@ impl Facts {
 /// then the account `user_id` (where the person was met, as a name is chosen: `card_names`), then the rest in order.
 /// Asks Proton nothing.
 pub async fn read(accounts: Vec<Arc<OpenAccount>>, user_id: Option<String>, address: String) -> Facts {
-    let mut accounts = accounts;
     let save_in = crate::settings::get().save_contacts_in;
-    cera_core::save_in::lookup_order(&mut accounts, |account| account.user_id.as_str(), user_id.as_deref(), save_in.as_deref());
-    let mut facts = Facts::default();
-    let mut card: Option<PersonCard> = None;
-    for account in accounts {
-        let Ok(read) = account.person_card(&address).await else { continue };
-        match &mut card {
-            None => {
-                if let Some(id) = read.contact {
-                    facts.photo = Some((Arc::clone(&account), id));
-                }
-                card = Some(read);
-            }
-            // A card in a later account fills in what the first had not: a contact, a title, Proton's word.
-            Some(kept) => {
-                if kept.contact.is_none() && read.contact.is_some() {
-                    facts.photo = read.contact.map(|id| (Arc::clone(&account), id));
-                    kept.contact = read.contact;
-                    kept.title = read.title.clone();
-                    kept.organization = read.organization.clone();
-                }
-                kept.proton |= read.proton;
-                kept.encrypted |= read.encrypted;
-            }
-        }
-    }
-    facts.card = card.unwrap_or_default();
-    facts.card.latest = None;
-    facts
+    let across = cera_core::person_card::read_across(accounts, user_id.as_deref(), save_in.as_deref(), &address).await;
+    Facts { card: across.card, photo: across.photo }
 }
 
 /// Add to Contacts… on `met`, a message from `address` in its account: the new contact's form filled from the
@@ -137,14 +110,14 @@ pub fn card(whom: &Whom) -> Card {
     // The address, with the lock and Proton's badge where mail to it is end to end encrypted.
     let line = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).margin_top(4).build();
     let lock = gtk::Image::builder().icon_name("channel-secure-symbolic").css_classes(["dimmed"]).visible(false).build();
-    lock.set_tooltip_text(Some("End-to-end encrypted"));
-    lock.update_property(&[gtk::accessible::Property::Label("End-to-end encrypted")]);
+    lock.set_tooltip_text(Some(cera_core::person_card::ENCRYPTED));
+    lock.update_property(&[gtk::accessible::Property::Label(cera_core::person_card::ENCRYPTED)]);
     line.append(&lock);
     if shown != address {
         line.append(&gtk::Label::builder().label(address).selectable(false).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(36).css_classes(["dimmed"]).build());
     }
-    let badge = gtk::Label::builder().label("Proton").css_classes(["cera-chip", "caption"]).valign(gtk::Align::Center).visible(false).build();
-    badge.set_tooltip_text(Some("A Proton address"));
+    let badge = gtk::Label::builder().label(cera_core::person_card::PROTON).css_classes(["cera-chip", "caption"]).valign(gtk::Align::Center).visible(false).build();
+    badge.set_tooltip_text(Some(cera_core::person_card::PROTON_SAID));
     line.append(&badge);
     widget.append(&line);
     if let Some(account) = &whom.account_name {
@@ -158,7 +131,7 @@ pub fn card(whom: &Whom) -> Card {
 
 /// What the card says of the name a message or an event gave, under the card's name.
 pub fn given_words(given: &str) -> String {
-    format!("Named \u{201c}{given}\u{201d} here")
+    cera_core::person_card::given_words(given)
 }
 
 impl Card {

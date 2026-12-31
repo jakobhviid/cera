@@ -372,6 +372,20 @@ pub enum GoTo {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current: Option<String>,
     },
+    /// The person popover on a name (DESIGN.md, "One person popover everywhere"): Go To's person level for `address`,
+    /// met as `name` in the account `account` (Proton's user ID: where New Message writes from and Add to Contacts…
+    /// makes the card), over the app's window `here`, its card on top ([`GoToLevel::card`]). Its rows are the person
+    /// level's, so the popover and Go To agree; Escape at it closes. From the store alone.
+    /// `event`, for a name on an event (its occurrence's key): the event's account is the one met in.
+    OpenPerson {
+        here: String,
+        name: String,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event: Option<String>,
+    },
     /// The text in the field now: the level's rows for it.
     Type { text: String },
     /// Enter, or a click, on row `at` of the rows shown for `shown_for`, the field holding `text`. Where the two
@@ -453,6 +467,43 @@ pub struct GoToLevel {
     pub header: Option<(String, String)>,
     /// How many levels are under it: none at Go To's top.
     pub depth: u32,
+    /// A person's level: their card, drawn at its top (the person popover's and Go To's alike).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Box<PersonCardShown>>,
+}
+
+/// The person card (DESIGN.md, "One person popover everywhere"; `cera_core::person_card::Said`): every line in the
+/// core's words, read from the open accounts' stores alone, in the order drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonCardShown {
+    /// The name in full: a card's where the address is on one, else the name given, else the address.
+    pub name: String,
+    /// The initials the picture shows where there is no photo.
+    pub initials: String,
+    /// The contact's photo, base64 of its bytes (a JPEG of at most 180 pixels as Proton keeps it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    /// The address, where the name is not it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The lock's words where mail to the address is end to end encrypted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<String>,
+    /// Proton's badge, and its tooltip, where the address is a Proton address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proton: Option<(String, String)>,
+    /// The account it was met in, where several are open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The name the message or event gave, where the card's differs ("Named “Anna B.” here").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<String>,
+    /// What a screen reader says for the card.
+    pub spoken: String,
 }
 
 /// One row (`cera_core::goto::Row`), as the card draws it. A row has one act, Enter's; there is no check, toggle or
@@ -695,14 +746,28 @@ pub enum Route {
     Invitations,
     /// A new message from `account` to `to` about `subject`, in a composer (Email Attendees…).
     NewMessageTo { account: String, to: Vec<String>, subject: String },
-    /// A new event with the person `address` invited (`name` their name), in Calendar's window (New Event With…).
-    NewEventWith { name: String, address: String },
+    /// A new event with the person `address` invited (`name` their name), in Calendar's window (New Event With…), in
+    /// the account `account` they were met in.
+    NewEventWith {
+        name: String,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
+    /// A new event made from the message `id` of `account` (New Event from Message…), in Calendar's window.
+    NewEventFromMessage { account: String, id: u64 },
     /// A new message, event or contact, in the window of the app that makes it.
     NewMessage,
     NewEvent,
     NewContact,
-    /// A new contact made of a name and an address (Add to Contacts… on a sender or a person), in Contacts' window.
-    AddToContacts { name: String, address: String },
+    /// A new contact made of a name and an address (Add to Contacts… on a sender or a person), in Contacts' window, in
+    /// the account `account` they were met in.
+    AddToContacts {
+        name: String,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
     /// The draft `id` of `account` in a composer window: Undo of a send or a discard, Open Draft.
     OpenDraft { account: String, id: u64 },
     /// A contact's card in Contacts' window, by its list row's key (`cera_wire::views::ContactRow::key`), in its
@@ -1131,9 +1196,24 @@ pub enum CalendarRequest {
     Duplicate { key: String },
     /// The new event's card for the sentence `text` over `start`..`end` (Quick Event, a drag across empty time, a double
     /// click): read again as the person types. Asks Proton nothing.
-    NewCard { text: String, all_day: bool, start: String, end: String },
-    /// Makes the event the new event's card shows for `text` over `start`..`end`.
-    Make { text: String, all_day: bool, start: String, end: String },
+    /// `seed` what the card began from (its [`crate::calendar::NewCard::seed`]), sent back as it came.
+    NewCard {
+        text: String,
+        all_day: bool,
+        start: String,
+        end: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<crate::calendar::NewSeed>,
+    },
+    /// Makes the event the new event's card shows for `text` over `start`..`end`, from `seed` as its card began.
+    Make {
+        text: String,
+        all_day: bool,
+        start: String,
+        end: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<crate::calendar::NewSeed>,
+    },
     /// Takes back the last change (⌘Z).
     Undo,
     /// A move key (`event-earlier`, `event-later`, `event-day-earlier`, `event-day-later`: ⌃⌥ and an arrow) on the event
@@ -1200,8 +1280,17 @@ pub enum CalendarRequest {
     ShareEdit { session: u64, edit: ShareEdit },
     /// The Share sheet `session` closed.
     ShareClose { session: u64 },
-    /// A new event with the person `address` invited (`name` as Go To showed them): the new event's card.
-    NewEventWith { name: String, address: String },
+    /// A new event with the person `address` invited (`name` as Go To showed them), in a calendar of the account
+    /// `account` they were met in where it has one that takes new events: the new event's card.
+    NewEventWith {
+        name: String,
+        address: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
+    /// New Event from Message… on the message `message` of `account` (the store's id): the new event's card, titled by
+    /// its subject, its people invited, its notes naming it. Reads the store only.
+    FromMessage { account: String, message: u64 },
 }
 
 /// What changed in Share Calendar…'s sheet.

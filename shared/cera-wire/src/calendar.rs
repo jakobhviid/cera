@@ -411,9 +411,42 @@ pub struct NewCard {
     /// Where nothing can be made from it, why (no calendar shown takes new events).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
-    /// The sentence to put in the field, where the core began it (New Event With…).
+    /// The sentence to put in the field, where the core began it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// What the card starts from besides the sentence (New Event With…, New Event from Message…): the app keeps it
+    /// and sends it back with each [`crate::messages::CalendarRequest::NewCard`] and `Make` of this card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<NewSeed>,
+}
+
+/// What a new event's card starts from besides the sentence typed (`cera_core::calendar::messages`, as GNOME's
+/// window fills its form): the account whose calendar takes it, the title where the sentence gives none (a message's
+/// subject, its words read as nothing else), those invited before any the sentence names, the line its notes begin
+/// with (naming the message), and its time where the sentence and the grid give none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewSeed {
+    /// Proton's user ID of the account met in: its default calendar where it has one that takes new events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<SeedPerson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// Its time, `YYYY-MM-DDTHH:MM` in the person's zone; none: the next whole hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+}
+
+/// Someone a new event starts with invited: their name (none where it is an address) and address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeedPerson {
+    pub name: String,
+    pub address: String,
 }
 
 /// One of the calendars' sheets (DESIGN.md, "Calendars, Proton's extras", "Get Info / Calendar Settings", "Import and

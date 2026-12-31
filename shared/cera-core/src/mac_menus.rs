@@ -61,16 +61,29 @@ pub const SERVED: &[&str] = &[
     "open-in-window",
     "show-headers",
     "show-original",
+    "new-event-from-message",
 ];
 
 /// The served commands that act on the rows selected in a Mail window: served through the window's own menus and
 /// keys, which know the selection, and out of Go To until its session knows it.
-const ON_SELECTION: &[&str] =
-    &["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar", "open-in-window", "show-headers", "show-original"];
+const ON_SELECTION: &[&str] = &[
+    "archive",
+    "trash",
+    "spam",
+    "not-spam",
+    "mark-read",
+    "mark-unread",
+    "star",
+    "unstar",
+    "open-in-window",
+    "show-headers",
+    "show-original",
+    "new-event-from-message",
+];
 
 /// The commands the Contacts app does from its menu with what it has selected or shows (10F, 10F2): enabled in its menus
-/// and, over its window, offered by Go To (`contacts_go_to_serves`). The commands that need the Mail or the Calendar app
-/// (Show Mail With, New Event With…) wait for them (10G).
+/// and, over its window, offered by Go To (`contacts_go_to_serves`); New Event With… in Cera Calendar (10G). Show Mail
+/// waits for Mail's search.
 pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
     "new-contact",
     "new-group",
@@ -86,6 +99,7 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
     "export-contacts",
     "share-contact",
     "new-message-to",
+    "new-event-with",
     "copy-address",
     "undo",
     "sidebar",
@@ -149,15 +163,20 @@ pub fn calendar_go_to_serves(id: &str) -> bool {
     }
 }
 
+/// The actions of a contact's card the Mac does now: a new message to them in Cera Mail's composer, a new event with
+/// them in Cera Calendar (10G), Copy Address. Show Mail waits for Mail's search.
+pub const CARD_ACTS: &[&str] = &["new-message", "new-event-with", "copy-address"];
+
 /// Whether Go To over the Contacts window offers the row `id`: one of the commands the Contacts app does itself.
 pub fn contacts_go_to_serves(id: &str) -> bool {
     id.strip_prefix("cmd:").is_some_and(|name| CONTACTS_IN_THE_MENUS.contains(&name))
 }
 
 /// The actions of a person's and an event's level that the Mac does now: the address put on the pasteboard, the events
-/// found with them in place, a meeting's link in the browser, and their card shown, edited or made in the Contacts
-/// window. Show Mail waits for Mail's search, New Message for the composer.
-const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact", "act:new-event-with"];
+/// found with them in place, a meeting's link in the browser, their card shown, edited or made in the Contacts window,
+/// a new event with them in the Calendar's and a new message to them in a composer. Show Mail waits for Mail's search.
+const GO_TO_OWN: &[&str] =
+    &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact", "act:new-event-with", "act:new-message"];
 
 /// The actions of the event in view the Mac's Calendar window does from Go To, on the event selected, as its menu
 /// does them (`calendar_pane::MAC_DOES`).
@@ -588,10 +607,12 @@ mod tests {
             "act:show-contact",
             "act:edit-contact",
             "act:add-contact",
+            "act:new-event-with",
+            "act:new-message",
         ] {
             assert!(go_to_serves(served), "{served}");
         }
-        for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:new-message", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
+        for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
             assert!(!go_to_serves(waiting), "{waiting}: its window is not built, or Go To does not know the selection");
         }
         assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");

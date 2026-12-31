@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use cera_calendar::quick::{self, Chosen, Contact, Directory};
 use cera_calendar::recurrence::When as Times;
-use cera_wire::calendar::{HeldBar, NewCard, PaneAct, PaneGroup};
+use cera_wire::calendar::{HeldBar, NewCard, NewSeed, PaneAct, PaneGroup};
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
 use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit, FromCore};
@@ -366,8 +366,8 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Remove { key } => Box::pin(remove(inner, &key)).await,
         CalendarRequest::Answer { key, answer: act, note } => Box::pin(answer(inner, &key, &act, note)).await,
         CalendarRequest::Duplicate { key } => Box::pin(duplicate(inner, &key)).await,
-        CalendarRequest::NewCard { text, all_day, start, end } => Box::pin(new_card(inner, &text, (all_day, &start, &end))).await,
-        CalendarRequest::Make { text, all_day, start, end } => Box::pin(make(inner, &text, (all_day, &start, &end))).await,
+        CalendarRequest::NewCard { text, all_day, start, end, seed } => Box::pin(new_card(inner, &text, (all_day, &start, &end), seed.as_ref())).await,
+        CalendarRequest::Make { text, all_day, start, end, seed } => Box::pin(make(inner, &text, (all_day, &start, &end), seed.as_ref())).await,
         CalendarRequest::Undo => Box::pin(undo(inner)).await,
         CalendarRequest::Nudge { key, by, scope } => Box::pin(nudge(inner, &key, &by, scope.as_deref())).await,
         CalendarRequest::Copy { key } => Box::pin(copy(inner, &key)).await,
@@ -378,7 +378,8 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Repeat { key, chosen } => Box::pin(super::calendar_more::repeat(inner, &key, chosen)).await,
         CalendarRequest::UpNext { date } => Box::pin(super::calendar_more::up_next(inner, &date)).await,
         CalendarRequest::Slot { view, date, chosen, at, by } => super::calendar_more::slot(inner, view, &date, chosen.as_ref(), at.as_deref(), &by),
-        CalendarRequest::NewEventWith { name, address } => Box::pin(super::calendar_more::new_event_with(inner, &name, &address)).await,
+        CalendarRequest::NewEventWith { name, address, account } => Box::pin(super::calendar_more::new_event_with(inner, &name, &address, account)).await,
+        CalendarRequest::FromMessage { account, message } => Box::pin(super::calendar_more::from_message(inner, &account, message)).await,
         CalendarRequest::Share { calendar } => Box::pin(super::calendar_share::open(inner, &calendar)).await,
         CalendarRequest::ShareEdit { session, edit } => Box::pin(super::calendar_share::edit(inner, session, edit)).await,
         CalendarRequest::ShareClose { session } => super::calendar_share::close(inner, session),
@@ -957,15 +958,50 @@ fn chosen_of((all_day, start, end): (bool, &str, &str), zone: &TimeZone) -> Opti
     Some(Some(Chosen::Slot { start: editing::zoned(first, zone).ok()?, end: editing::zoned(last, zone).ok()? }))
 }
 
-/// The new event's card for the sentence typed so far.
-pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> CalendarAnswer {
-    let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar() else {
+/// The time a seeded card takes where the grid chose none: the seed's own (a time a message's subject says).
+fn seeded_times<'a>(times: (bool, &'a str, &'a str), seed: Option<&'a NewSeed>) -> (bool, &'a str, &'a str) {
+    match seed.and_then(|seed| Some((seed.start.as_deref()?, seed.end.as_deref()?))) {
+        Some((start, end)) if times.1.is_empty() => (false, start, end),
+        _ => times,
+    }
+}
+
+/// The sentence `text` read over the time chosen, with what the card began from (`seed`): its title where the sentence
+/// gives none, its people invited first (`crate::calendar::seeded`).
+fn read_seeded(inner: &Inner, text: &str, chosen: Option<&Chosen>, directory: &Directory, week_start: jiff::civil::Weekday, zone: &TimeZone, seed: Option<&NewSeed>) -> quick::Reading {
+    let mut reading = read(inner, text, chosen, directory, week_start, zone);
+    if let Some(seed) = seed {
+        let people: Vec<Contact> = seed.people.iter().map(|person| Contact { name: person.name.clone(), email: person.address.clone() }).collect();
+        crate::calendar::seeded(&mut reading, seed.title.as_deref(), &people);
+    }
+    reading
+}
+
+/// The time a message's subject says, as New Event from Message… starts an event at (`calendar::time_in_subject`):
+/// `YYYY-MM-DDTHH:MM` in the person's zone, start and end; none where it says no time to come.
+pub(super) async fn subject_time(inner: &Arc<Inner>, open: &OpenAccount, subject: &str, account: &str) -> Option<(String, String)> {
+    let (_, _, week_start) = inner.calendars.new_event_calendar_in(Some(account))?;
+    let zone = zone_shown();
+    let directory = directory(open).await;
+    let reading = read(inner, subject, None, &directory, week_start, &zone);
+    match crate::calendar::time_in_subject(&reading, jiff::Timestamp::now())? {
+        crate::calendar::When::Timed { start, end } => {
+            let written = |at: &Zoned| at.with_time_zone(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string();
+            Some((written(&start), written(&end)))
+        }
+        crate::calendar::When::AllDay { .. } => None,
+    }
+}
+
+/// The new event's card for the sentence typed so far, from `seed` where it began from one.
+pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str), seed: Option<&NewSeed>) -> CalendarAnswer {
+    let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar_in(seed.and_then(|seed| seed.account.as_deref())) else {
         return CalendarAnswer::NewCard { card: NewCard { refused: Some(edits::NO_CALENDAR.to_owned()), ..NewCard::default() } };
     };
     let zone = zone_shown();
-    let Some(chosen) = chosen_of(times, &zone) else { return refused("That time does not read", false) };
+    let Some(chosen) = chosen_of(seeded_times(times, seed), &zone) else { return refused("That time does not read", false) };
     let directory = directory(&open).await;
-    let reading = read(inner, text, chosen.as_ref(), &directory, week_start, &zone);
+    let reading = read_seeded(inner, text, chosen.as_ref(), &directory, week_start, &zone, seed);
     let clock = clock_of(inner, &zone);
     let today = Zoned::now().with_time_zone(zone.clone()).date();
     let added = cera_calendar::new_card::Added::default();
@@ -1010,7 +1046,12 @@ pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str,
         };
         lines.push(line);
     }
-    let changed = !text.trim().is_empty();
+    // The line naming the message an event is made from, as its notes will begin.
+    if let Some(notes) = seed.and_then(|seed| seed.notes.clone()).filter(|notes| !notes.trim().is_empty()) {
+        lines.push(PaneGroup { group: "notes".into(), text: notes, ..PaneGroup::default() });
+    }
+    // A card begun from a message or a person is something to add, typed or not.
+    let changed = !text.trim().is_empty() || seed.is_some();
     let card = NewCard {
         title: reading.event_title().to_owned(),
         title_said: cera_calendar::new_card::TITLE_SAID.to_owned(),
@@ -1021,19 +1062,23 @@ pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str,
         date: first.to_string(),
         refused: None,
         text: String::new(),
+        seed: seed.cloned(),
     };
     CalendarAnswer::NewCard { card }
 }
 
 /// Makes the event the new event's card shows: with a Proton Meet link where the sentence asked for one or Proton's
 /// setting adds one; one that invites people waits for Undo before anyone is told.
-async fn make(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> CalendarAnswer {
-    let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar() else { return refused(edits::NO_CALENDAR, false) };
+async fn make(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str), seed: Option<&NewSeed>) -> CalendarAnswer {
+    let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar_in(seed.and_then(|seed| seed.account.as_deref())) else { return refused(edits::NO_CALENDAR, false) };
     let zone = zone_shown();
-    let Some(chosen) = chosen_of(times, &zone) else { return refused("That time does not read", false) };
+    let Some(chosen) = chosen_of(seeded_times(times, seed), &zone) else { return refused("That time does not read", false) };
     let directory = directory(&open).await;
-    let reading = read(inner, text, chosen.as_ref(), &directory, week_start, &zone);
-    let fields = crate::calendar::fields_of_reading(&reading);
+    let reading = read_seeded(inner, text, chosen.as_ref(), &directory, week_start, &zone, seed);
+    let mut fields = crate::calendar::fields_of_reading(&reading);
+    if let Some(notes) = seed.and_then(|seed| seed.notes.as_deref()).filter(|notes| !notes.trim().is_empty()) {
+        fields.description = if fields.description.is_empty() { notes.to_owned() } else { format!("{notes}\n\n{}", fields.description) };
+    }
     let clock = clock_of(inner, &zone);
     let said = edits::made_said(&fields.title, &reading.when, &zone, &clock);
     let names = CardNames::read(std::slice::from_ref(&open)).await;

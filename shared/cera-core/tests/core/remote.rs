@@ -647,34 +647,57 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let GoToAnswer::Listed { level: head, rows, text, .. } = &level else { panic!("{level:?}") };
     assert_eq!((head.depth, head.header.clone(), text.as_str()), (1, Some(("A".to_owned(), "a@example.com".to_owned())), ""));
     let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
-    assert_eq!(actions, ["Add to Contacts…", "New Event With…", "Copy Address"], "what the Mac does for a person now: Show Mail and New Message wait");
+    assert_eq!(actions, ["New Message", "Add to Contacts…", "New Event With…", "Copy Address"], "what the Mac does for a person now: Show Mail waits");
     let back = go(&mail, GoTo::Back).await;
     assert_eq!(listed(&back).1, "a@example.com", "the level below, with its text");
     assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "at the top, Escape closes");
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let adding = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await;
+    let adding = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 1 }).await;
+    // The account they were met in: the fake's one account, whose mail they sent.
+    let GoToAnswer::Done { then: Some(GoToThen::Show { route: Route::AddToContacts { account: Some(user), .. }, .. }) } = &adding else { panic!("{adding:?}") };
+    let user = user.clone();
     assert_eq!(
         adding,
         GoToAnswer::Done {
-            then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddToContacts { name: "A".into(), address: "a@example.com".into() } })
+            then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddToContacts { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) } })
         },
-        "a new card in Contacts, filled with their name and address"
+        "a new card in Contacts, filled with their name and address, in the account they were met in"
     );
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let with = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 1 }).await;
+    let with = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 2 }).await;
     assert_eq!(
         with,
-        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::NewEventWith { name: "A".into(), address: "a@example.com".into() } }) },
+        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::NewEventWith { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) } }) },
         "the new event's card in Cera Calendar, the person invited"
     );
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 2 }).await;
+    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 3 }).await;
     assert_eq!(
         copied,
         GoToAnswer::Done { then: Some(GoToThen::Act { act: "copy".into(), value: "a@example.com".into(), said: Some("Address copied".into()) }) }
+    );
+
+    // The person popover on a name: the person's level at once, their card on top, in the core's one order whatever
+    // Go To learned, Escape closing it.
+    let opening = GoTo::OpenPerson { here: "mail".into(), name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()), event: None };
+    let popover = go(&mail, opening.clone()).await;
+    let GoToAnswer::Listed { level: head, rows, .. } = &popover else { panic!("{popover:?}") };
+    let card = head.card.clone().expect("the person's card");
+    assert_eq!((card.name.as_str(), card.initials.as_str(), card.address.as_deref()), ("A", "A", Some("a@example.com")));
+    let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!((head.depth, actions), (0, vec!["New Message", "Add to Contacts…", "New Event With…", "Copy Address"]));
+    assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "Escape at the popover's level closes it");
+    go(&mail, opening).await;
+    let writing = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await;
+    assert_eq!(
+        writing,
+        GoToAnswer::Done {
+            then: Some(GoToThen::Show { app: App::Mail, route: Route::NewMessageTo { account: user.clone(), to: vec!["a@example.com".into()], subject: String::new() } })
+        },
+        "a composer to them, from the account they were met in"
     );
 
     // Return pressed before the rows of the text came: the text's first row, never the empty field's.
@@ -861,11 +884,12 @@ async fn go_to_over_the_contacts_window_offers_the_commands_that_apply_to_what_i
         let titles = titles_of(facts(vec![]), text).await;
         assert!(!titles.iter().any(|title| title.starts_with(absent)), "{absent}: nothing selected: {titles:?}");
     }
-    // What waits for another app's window (10G) is left out, never dimmed.
-    for text in ["show mail", "new event"] {
-        let titles = titles_of(facts(vec![bob.clone()]), text).await;
-        assert!(!titles.iter().any(|title| title.starts_with("Show Mail with") || title.starts_with("New Event With")), "{titles:?}");
-    }
+    // New Event With… opens Cera Calendar's new event's card (10G); Show Mail waits for Mail's search, left out, never
+    // dimmed.
+    let titles = titles_of(facts(vec![bob.clone()]), "new event").await;
+    assert!(titles.iter().any(|title| title.starts_with("New Event With")), "{titles:?}");
+    let titles = titles_of(facts(vec![bob.clone()]), "show mail").await;
+    assert!(!titles.iter().any(|title| title.starts_with("Show Mail with")), "{titles:?}");
     assert!(go(facts(vec![]), "import").await.iter().all(|row| !row.held), "nothing dimmed");
 
     // Two contacts selected: they can be merged, deleted and put in a group together; each row says how many.

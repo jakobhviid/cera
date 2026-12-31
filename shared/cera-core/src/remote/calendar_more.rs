@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use cera_calendar::recurrence::When as Times;
-use cera_wire::calendar::{CalendarView, ChosenTime, Invitations, NoteState, RepeatChosen};
+use cera_wire::calendar::{CalendarView, ChosenTime, Invitations, NewSeed, NoteState, RepeatChosen, SeedPerson};
 use cera_wire::hello::App;
 use cera_wire::messages::{CalendarAnswer, Route};
 use jiff::Zoned;
@@ -239,20 +239,40 @@ pub(super) fn slot(inner: &Arc<Inner>, view: CalendarView, date: &str, chosen: O
 }
 
 /// New Event With…: the new event's card with `address` (called `name`) invited, at the next whole hour, in the
-/// calendar a new event goes to, as GNOME's window opens one.
-pub(super) async fn new_event_with(inner: &Arc<Inner>, name: &str, address: &str) -> CalendarAnswer {
-    let address = address.trim();
-    if address.is_empty() {
+/// calendar of the account `account` they were met in where it has one that takes new events (else where a new event
+/// goes), as GNOME's window opens one (`crate::calendar::invitees`).
+pub(super) async fn new_event_with(inner: &Arc<Inner>, name: &str, address: &str, account: Option<String>) -> CalendarAnswer {
+    let people = crate::calendar::invitees([(name.to_owned(), address.to_owned())]);
+    if people.is_empty() {
         return refused("There is no one to invite", false);
     }
-    // The sentence the card reads, the person by their address: the card names them as their contact card does.
-    let _ = name;
-    let text = format!("with {address}");
-    match Box::pin(super::calendar_edit::new_card(inner, &text, (false, "", ""))).await {
-        CalendarAnswer::NewCard { mut card } => {
-            card.text = text;
-            CalendarAnswer::NewCard { card }
-        }
-        other => other,
-    }
+    let seed = NewSeed {
+        account,
+        people: people.into_iter().map(|person| SeedPerson { name: person.name, address: person.email }).collect(),
+        ..NewSeed::default()
+    };
+    Box::pin(super::calendar_edit::new_card(inner, "", (false, "", ""), Some(&seed))).await
+}
+
+/// New Event from Message…: the new event's card for the message `message` of `account`, read from the store
+/// (`OpenAccount::event_from_message`): titled by its subject, its people invited (the sender, To and Cc, never the
+/// person or a blind copy), its notes beginning with the line naming it, at the time its subject says or the next whole
+/// hour, in that account's calendar. Nothing is made until the card's Add.
+pub(super) async fn from_message(inner: &Arc<Inner>, account: &str, message: u64) -> CalendarAnswer {
+    let open = inner.accounts.borrow().iter().find(|served| served.account.user_id == account).and_then(|served| served.open.clone());
+    let Some(open) = open else { return refused("That account is not open", false) };
+    let made = match open.event_from_message(message, &zone_shown()).await {
+        Ok(made) => made,
+        Err(problem) => return refused(format!("The message could not be read: {problem}"), false),
+    };
+    let time = super::calendar_edit::subject_time(inner, &open, &made.subject, account).await;
+    let seed = NewSeed {
+        account: Some(account.to_owned()),
+        title: Some(made.title.clone()),
+        people: made.people.iter().map(|person| SeedPerson { name: person.name.clone(), address: person.address.clone() }).collect(),
+        notes: Some(made.line.clone()),
+        start: time.as_ref().map(|(start, _)| start.clone()),
+        end: time.map(|(_, end)| end),
+    };
+    Box::pin(super::calendar_edit::new_card(inner, "", (false, "", ""), Some(&seed))).await
 }

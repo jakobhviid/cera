@@ -398,7 +398,9 @@ fn card_rows(state: &CardState) -> Vec<CardRow> {
     head.whose = entry.whose.clone();
     head.picture = state.read.as_ref().and_then(|read| read.picture.as_deref()).map(base64);
     rows.push(head);
-    for (act, title) in [("show-mail", "Show Mail"), ("new-message", "New Message"), ("new-event-with", "New Event With…"), ("copy-address", "Copy Address")] {
+    // The card's actions the Mac does now (`mac_menus::CARD_ACTS`): Show Mail waits for Mail's search.
+    let actions = [("show-mail", "Show Mail"), ("new-message", "New Message"), ("new-event-with", "New Event With…"), ("copy-address", "Copy Address")];
+    for (act, title) in actions.into_iter().filter(|(act, _)| crate::mac_menus::CARD_ACTS.contains(act)) {
         let mut row = card_row(&format!("action:{act}"), "action");
         row.label = title.into();
         row.acts.push(act.into());
@@ -761,10 +763,13 @@ mod tests {
         let entry = Entry { user_id: "u".into(), id: 1, name: "Anna Berg".into(), emails: vec!["anna@example.org".into()], whose: None };
         let rows = card_rows(&CardState { entry: Some(entry), ..CardState::default() });
         let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
-        assert_eq!(kinds, ["head", "action", "action", "action", "action", "line"]);
+        // The card's actions the Mac does (`mac_menus::CARD_ACTS`): Show Mail waits for Mail's search.
+        assert_eq!(kinds, ["head", "action", "action", "action", "line"]);
+        let acts: Vec<&str> = rows.iter().filter(|row| row.kind == "action").map(|row| row.acts[0].as_str()).collect();
+        assert_eq!(acts, crate::mac_menus::CARD_ACTS);
         assert_eq!(rows[0].value, "Anna Berg");
         assert_eq!(rows[0].initials.as_deref(), Some("AB"));
-        assert_eq!(rows[5].acts, ["copy", "new-message"]);
+        assert_eq!(rows[4].acts, ["copy", "new-message"]);
     }
 
     #[test]

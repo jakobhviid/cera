@@ -71,7 +71,7 @@ pub(crate) use user_settings::Answer as CalendarUserSettingsAnswer;
 pub(crate) use meet::Meetings;
 pub use meet::MeetCheck;
 pub use sentence::{add_reading, fields_of_reading, reminder_of, set_people};
-pub use messages::{MessageEvent, attendee_addresses, has_attendees_to_email, message_line, named_message, time_in_subject, title_of_subject};
+pub use messages::{MessageEvent, attendee_addresses, invitees, seeded, has_attendees_to_email, message_line, named_message, time_in_subject, title_of_subject};
 
 /// What a calendar is to the person, as Proton's web calendar groups them in its sidebar (`calendarTaxonomy.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NoteField, NoteState, PaneAct, PaneGroup, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, Tint};
+use cera_wire::calendar::{CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -332,6 +332,23 @@ pub struct NewCard {
     pub date: String,
     pub refused: Option<String>,
     pub text: String,
+    pub seed: Option<NewSeed>,
+}
+
+#[uniffi::remote(Record)]
+pub struct NewSeed {
+    pub account: Option<String>,
+    pub title: Option<String>,
+    pub people: Vec<SeedPerson>,
+    pub notes: Option<String>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SeedPerson {
+    pub name: String,
+    pub address: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -345,8 +362,8 @@ pub enum CalendarRequest {
     Remove { key: String },
     Answer { key: String, answer: String, note: Option<String> },
     Duplicate { key: String },
-    NewCard { text: String, all_day: bool, start: String, end: String },
-    Make { text: String, all_day: bool, start: String, end: String },
+    NewCard { text: String, all_day: bool, start: String, end: String, seed: Option<NewSeed> },
+    Make { text: String, all_day: bool, start: String, end: String, seed: Option<NewSeed> },
     Undo,
     Nudge { key: String, by: String, scope: Option<String> },
     Copy { key: String },
@@ -370,7 +387,8 @@ pub enum CalendarRequest {
     Share { calendar: String },
     ShareEdit { session: u64, edit: ShareEdit },
     ShareClose { session: u64 },
-    NewEventWith { name: String, address: String },
+    NewEventWith { name: String, address: String, account: Option<String> },
+    FromMessage { account: String, message: u64 },
 }
 
 #[uniffi::remote(Enum)]
@@ -1121,11 +1139,12 @@ pub enum Route {
     Tomorrow,
     Invitations,
     NewMessageTo { account: String, to: Vec<String>, subject: String },
-    NewEventWith { name: String, address: String },
+    NewEventWith { name: String, address: String, account: Option<String> },
+    NewEventFromMessage { account: String, id: u64 },
     NewMessage,
     NewEvent,
     NewContact,
-    AddToContacts { name: String, address: String },
+    AddToContacts { name: String, address: String, account: Option<String> },
     OpenDraft { account: String, id: u64 },
     ShowContact { card: String, edit: bool },
     SignIn { account: String },
@@ -2058,6 +2077,12 @@ pub struct IntentWords {
     pub done: String,
 }
 
+/// A name's tooltip that opens the person popover, and what a screen reader hears of it (`cera_wire::people`).
+#[uniffi::export]
+pub fn person_actions_words(shown: String, address: String) -> String {
+    cera_wire::people::actions_for(&shown, &address)
+}
+
 /// The words of the intent called `name` (`new-message`, `new-event`, `show-accounts`, `new-contact`, `find-contact`).
 #[uniffi::export]
 pub fn intent_words(name: String) -> Option<IntentWords> {
@@ -2104,12 +2129,54 @@ pub struct GoToHead {
     pub header_detail: Option<String>,
     /// How many levels are under it: none at the top, where Escape closes the card.
     pub depth: u32,
+    /// A person's level: their card at its top (`cera_wire::messages::PersonCardShown`).
+    pub card: Option<PersonCard>,
+}
+
+/// The person card, every line the core's (`cera_wire::messages::PersonCardShown`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PersonCard {
+    pub name: String,
+    pub initials: String,
+    /// The contact's photo, base64 of a JPEG.
+    pub picture: Option<String>,
+    pub title: Option<String>,
+    pub organization: Option<String>,
+    pub address: Option<String>,
+    /// The lock's words where mail to the address is end to end encrypted.
+    pub encrypted: Option<String>,
+    /// Proton's badge and its tooltip, where the address is a Proton address.
+    pub proton: Option<String>,
+    pub proton_said: Option<String>,
+    pub account: Option<String>,
+    pub given: Option<String>,
+    pub spoken: String,
+}
+
+impl From<cera_wire::messages::PersonCardShown> for PersonCard {
+    fn from(card: cera_wire::messages::PersonCardShown) -> Self {
+        let (proton, proton_said) = card.proton.map_or((None, None), |(badge, said)| (Some(badge), Some(said)));
+        PersonCard {
+            name: card.name,
+            initials: card.initials,
+            picture: card.picture,
+            title: card.title,
+            organization: card.organization,
+            address: card.address,
+            encrypted: card.encrypted,
+            proton,
+            proton_said,
+            account: card.account,
+            given: card.given,
+            spoken: card.spoken,
+        }
+    }
 }
 
 impl From<cera_wire::messages::GoToLevel> for GoToHead {
     fn from(level: cera_wire::messages::GoToLevel) -> Self {
         let (header_title, header_detail) = level.header.map_or((None, None), |(title, detail)| (Some(title), Some(detail)));
-        GoToHead { title: level.title, placeholder: level.placeholder, header_title, header_detail, depth: level.depth }
+        GoToHead { title: level.title, placeholder: level.placeholder, header_title, header_detail, depth: level.depth, card: level.card.map(|card| PersonCard::from(*card)) }
     }
 }
 
@@ -2203,6 +2270,14 @@ impl GoToCard {
     pub fn open_zones(&self, text: String, purpose: String, current: Option<String>) {
         locked(&self.typed).clone_from(&text);
         let _ = self.asks.send(Asked::Go(GoTo::OpenZones { text, purpose, current }));
+    }
+
+    /// The person popover on a name: Go To's person level for `address`, met as `name` in the account `account` (or
+    /// the account of the event `event`, an occurrence's key), over the window `here`, its card on top. Escape at it
+    /// closes.
+    pub fn open_person(&self, here: String, name: String, address: String, account: Option<String>, event: Option<String>) {
+        locked(&self.typed).clear();
+        let _ = self.asks.send(Asked::Go(GoTo::OpenPerson { here, name, address, account, event }));
     }
 
     /// The text in the field now.

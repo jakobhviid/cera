@@ -1744,7 +1744,10 @@ newest stored message from the address that passed its check and carries the `IN
 users), and that newest message for the picture. A message sender's own `is_proton` is not that: it marks Proton's
 official mail (the pictures' verified mark), and a card that read it would call every Proton newsletter a Proton
 address and no person one. A window
-reads each open account in turn, the account the person was met in first. The picture is `sender_picture` on the
+reads each open account in turn, the account chosen in Save Contacts In first, then the one the person was met in, a
+later account's card filling in what the first lacked (`person_card::read_across`); what the card then says, line by
+line, is `person_card::said` (the card's name, the title and organisation, the address with the lock's and Proton's
+badge's words, the account, the name given aside), which GNOME's card and the Mac's draw alike. The picture is `sender_picture` on the
 message the name sits on (else that newest one): the list's rules, and the same per-message cache on GNOME, so a
 sender whose row or head showed asks nothing more; a sender the list never drew asks what the list would for them
 (Proton's logo once per organisation, as the list does). The budget test is
@@ -3373,7 +3376,13 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   Message, Email Attendees…, answered with `Show { app, route }`: Mail's message, or a composer by
   `Route::NewMessageTo`), `Repeat` (Custom…'s page, answered with `RepeatPage`), `UpNext` (the inspector in Day with
   nothing chosen: the event up next today, else `Words`), `Slot` (the empty time chosen by a click or the keys,
-  stepped by the core as GNOME's grid steps it), `NewEventWith` (Go To's person level, the new event's card),
+  stepped by the core as GNOME's grid steps it), `NewEventWith` (Go To's person level, the person popover, a
+  contact's card: the new event's card in the account the person was met in, since protocol 24), `FromMessage` (New
+  Event from Message…, protocol 24: the message read from the store by `event_from_message`, its subject's time by
+  `time_in_subject`); the card both answer with carries a `NewSeed` (the account, a title where the sentence gives
+  none, those invited first, the notes' line, a time), which the app sends back with each `NewCard` and `Make` of that
+  card, so the card is read again as the person types without the app holding any rule (`calendar::seeded`,
+  `calendar::invitees`, GNOME's `with_mail.rs` reading the same),
   `Share`, `ShareEdit` and `ShareClose` (Share Calendar…'s sheet by session, `calendar_share`, the upgrade notice on a
   free plan asking nothing). `EventEdit` gains the zone (`calendar_edits::zone_moved`, the clock kept), Repeat's
   choice and Custom…, people added and removed and the reminders one by one; `Drag` gains `start_only` (the top
@@ -3434,7 +3443,12 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   first time a session opens and in the background for the next opening, the events at most once a minute over 28
   days back and 84 ahead (`calendar::found`, as GNOME's); opening and typing ask Proton nothing
   (`GO_TO_ON_THE_MAC`). `cera-client`'s `GoToCard` sends only the newest text where keystrokes came while the core
-  answered, and `forget-go-to`, a core command, forgets both files for every app.
+  answered, and `forget-go-to`, a core command, forgets both files for every app. A person's level carries their card
+  (`GoToLevel::card`, `PersonCardShown`: `person_card::said` with the contact's photo), read from the stores as it
+  opens. **The person popover** (10G, protocol 24) is the same session opened at a person's level, `open-person` with
+  the name, the address and the account met in (or the event whose account it is): its rows in the core's one order
+  and nothing picked in it learned, as GNOME's popover lists `person_actions` (the level's `fixed`), Back at it
+  closing; Events "›" answers with a level, which the app hands to Go To's card with the person's actions behind it.
 - **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
   in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
   in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble

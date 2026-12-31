@@ -8901,18 +8901,20 @@ async fn an_agent_looking_at_the_apps_windows_asks_nothing() {
 }
 
 /// Go To in the Mac's apps (`cera_core::remote`, Go To): opening it in two apps, typing twenty keystrokes, a person's
-/// actions and back, Enter on an app's row, from the store alone: nothing, the first time and every time after (the
-/// people and the events read from the store as it opens, `GO_TO_FROM_ANYWHERE`'s reads).
+/// actions and back, Enter on an app's row, the person popover on a name with Copy Address, and New Event from Message…
+/// and New Event With… read for the new event's card (10G), from the store alone: nothing, the first time and every
+/// time after (the people and the events read from the store as it opens, `GO_TO_FROM_ANYWHERE`'s reads).
 const GO_TO_ON_THE_MAC: Budget = Budget { first: 0, again: 0 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn go_to_on_the_mac_asks_proton_nothing() {
     use cera_wire::hello::App;
-    use cera_wire::messages::GoTo;
-    let (fake, _) = remote::kept_inbox(&["m-0", "m-1"]).await;
+    use cera_wire::messages::{CalendarRequest, GoTo};
+    let (fake, ids) = remote::kept_inbox(&["m-0", "m-1"]).await;
     let process = remote::process(&fake).await;
     let (mail, _) = remote::app(&process, App::Mail).await;
     let (calendar, _) = remote::app(&process, App::Calendar).await;
+    let user = fake.user_id.clone();
     let before = settled_count(&fake).await;
     let round = async || {
         for (client, here) in [(&mail, "mail"), (&calendar, "calendar")] {
@@ -8926,7 +8928,15 @@ async fn go_to_on_the_mac_asks_proton_nothing() {
             client.go_to(GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await.expect("a level");
             client.go_to(GoTo::Back).await.expect("back");
             client.go_to(GoTo::Enter { text: "go to contacts".into(), shown_for: String::new(), at: 0 }).await.expect("done");
+            // The person popover on a name (10G): the person's card and actions, then Copy Address.
+            let opening = GoTo::OpenPerson { here: here.into(), name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()), event: None };
+            client.go_to(opening).await.expect("the popover's level");
+            client.go_to(GoTo::Enter { text: String::new(), shown_for: String::new(), at: 3 }).await.expect("done");
         }
+        // New Event from Message… (10G): the message read from the store for the new event's card.
+        let message = *ids.get("m-0").expect("a message");
+        calendar.calendar(CalendarRequest::FromMessage { account: user.clone(), message }).await.expect("answered");
+        calendar.calendar(CalendarRequest::NewEventWith { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) }).await.expect("answered");
     };
     round().await;
     let first = settled_count(&fake).await - before;
@@ -10261,13 +10271,13 @@ async fn the_calendar_apps_changes_ask_what_gnomes_window_asks() {
 
     let before = settled_count(&fake).await;
     for typed in ["Cera test: lunch", "Cera test: lunch at the lab"] {
-        let card = app.calendar(CalendarRequest::NewCard { text: typed.into(), all_day: false, start: "2026-12-29T12:00".into(), end: "2026-12-29T13:00".into() }).await.expect("answer");
+        let card = app.calendar(CalendarRequest::NewCard { text: typed.into(), all_day: false, start: "2026-12-29T12:00".into(), end: "2026-12-29T13:00".into(), seed: None }).await.expect("answer");
         let CalendarAnswer::NewCard { card } = card else { panic!("not the new card: {card:?}") };
         assert!(card.refused.is_none(), "{:?}", card.refused);
         assert_eq!(card.button, "Add");
     }
     let typed = settled_count(&fake).await - before;
-    let made = app.calendar(CalendarRequest::Make { text: "Cera test: lunch".into(), all_day: false, start: "2026-12-29T12:00".into(), end: "2026-12-29T13:00".into() }).await.expect("answer");
+    let made = app.calendar(CalendarRequest::Make { text: "Cera test: lunch".into(), all_day: false, start: "2026-12-29T12:00".into(), end: "2026-12-29T13:00".into(), seed: None }).await.expect("answer");
     assert!(matches!(&made, CalendarAnswer::Done { undo: true, .. }), "{made:?}");
     let making = settled_count(&fake).await - before - typed;
     within("the new event's card typed", &NEW_EVENT_DISMISSED, typed, 0);
@@ -10318,6 +10328,29 @@ async fn the_calendar_apps_inspector_invitations_and_empty_time_ask_what_gnomes_
         assert!(matches!(&up_next, CalendarAnswer::Words { .. } | CalendarAnswer::Pane { .. }), "{up_next:?}");
         let mail = app.calendar(CalendarRequest::Mail { key: key.clone(), act: "email-attendees".into() }).await.expect("answer");
         assert!(matches!(&mail, CalendarAnswer::Refused { words, .. } if words == "This event invites no one else"), "{mail:?}");
+        // New Event With… (10G): the new event's card with the person invited, in the account they were met in, its
+        // seed kept for the card to send back.
+        let with = app.calendar(CalendarRequest::NewEventWith { name: "Anna Berg".into(), address: " anna@example.com ".into(), account: Some(fake.user_id.clone()) }).await.expect("answer");
+        let CalendarAnswer::NewCard { card } = with else { panic!("not the new card: {with:?}") };
+        assert_eq!((card.button.as_str(), card.refused.as_deref()), ("Add and Invite Anna", None), "{card:?}");
+        let seed = card.seed.clone().expect("the card's seed");
+        assert_eq!((seed.account.as_deref(), seed.people[0].address.as_str()), (Some(fake.user_id.as_str()), "anna@example.com"));
+        // A card begun from a message: its subject the title until the sentence gives one, its people first, the line
+        // naming the message among its lines.
+        let message = cera_wire::calendar::NewSeed {
+            title: Some("Budget for 2027".into()),
+            notes: Some("From the message “Budget for 2027”".into()),
+            start: Some("2026-12-29T14:00".into()),
+            end: Some("2026-12-29T15:00".into()),
+            ..seed
+        };
+        let seeded = app.calendar(CalendarRequest::NewCard { text: String::new(), all_day: false, start: String::new(), end: String::new(), seed: Some(message.clone()) }).await.expect("answer");
+        let CalendarAnswer::NewCard { card } = seeded else { panic!("not the new card: {seeded:?}") };
+        assert_eq!((card.title.as_str(), card.date.as_str()), ("Budget for 2027", "2026-12-29"));
+        assert!(card.lines.iter().any(|line| line.group == "notes" && line.text.starts_with("From the message")), "{:?}", card.lines);
+        assert!(card.lines.iter().any(|line| line.group == "people" && line.people.iter().any(|person| person.email == "anna@example.com")), "{:?}", card.lines);
+        let typed = app.calendar(CalendarRequest::NewCard { text: "Cera test: review".into(), all_day: false, start: String::new(), end: String::new(), seed: Some(message) }).await.expect("answer");
+        assert!(matches!(&typed, CalendarAnswer::NewCard { card } if card.title == "Cera test: review"), "the sentence's own title wins: {typed:?}");
         asked.push(settled_count(&fake).await - before);
     }
     within("the Calendar app's reads from the store", &ASKS_NOTHING, asked[0], asked[1]);

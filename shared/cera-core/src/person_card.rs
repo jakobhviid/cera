@@ -1,6 +1,9 @@
 //! The person card at the top of the person popover and Go To's person level (DESIGN.md, "One person popover
 //! everywhere"): what an account's store says about an address beyond its name, read from this computer alone. A
-//! window asks for it as the card opens; nothing in it is fetched, so a card costs Proton nothing.
+//! window asks for it as the card opens; nothing in it is fetched, so a card costs Proton nothing. What it says, line by
+//! line, is [`said`], which GNOME's card and the Mac's draw alike.
+
+use std::sync::Arc;
 
 use mail_common::datatypes::{LocalConversationId, LocalMessageId, MessageFlags};
 use mail_common::models::{Message, MessageBodyMetadata, RawMessageBody};
@@ -24,6 +27,123 @@ pub fn organization_of(card: &crate::contacts::ContactCard) -> Option<String> {
     card.organizations.iter().find(|org| !org.name.trim().is_empty()).map(|org| {
         if org.department.trim().is_empty() { org.name.trim().to_owned() } else { format!("{}, {}", org.name.trim(), org.department.trim()) }
     })
+}
+
+pub use cera_wire::people::actions_for;
+
+/// The lock's words, where mail to the address is end to end encrypted.
+pub const ENCRYPTED: &str = "End-to-end encrypted";
+/// Proton's badge beside a Proton address, and its tooltip.
+pub const PROTON: &str = "Proton";
+pub const PROTON_SAID: &str = "A Proton address";
+
+/// What the card says of the name a message or an event gave, under the card's name.
+pub fn given_words(given: &str) -> String {
+    format!("Named \u{201c}{given}\u{201d} here")
+}
+
+/// Whom a card is for: the name the message or the event gave, the address, the account the person was met in, and
+/// that account's name where several are open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Whom {
+    pub name: String,
+    pub address: String,
+    pub user_id: Option<String>,
+    pub account_name: Option<String>,
+}
+
+/// What the open accounts' stores say of an address, merged: the card, and the contact whose photo shows with its
+/// account.
+#[derive(Clone, Default)]
+pub struct Across {
+    pub card: PersonCard,
+    pub photo: Option<(Arc<OpenAccount>, u64)>,
+}
+
+/// Reads what the stores of `accounts` say of `address`, the account chosen in Save Contacts In first (`save_in`), then
+/// the account `user_id` (where the person was met, as a name is chosen: `card_names`), then the rest in order: a card
+/// in a later account fills in what the first had not (a contact, a title, Proton's word). Asks Proton nothing.
+pub async fn read_across(mut accounts: Vec<Arc<OpenAccount>>, user_id: Option<&str>, save_in: Option<&str>, address: &str) -> Across {
+    crate::save_in::lookup_order(&mut accounts, |account| account.user_id.as_str(), user_id, save_in);
+    let mut across = Across::default();
+    let mut card: Option<PersonCard> = None;
+    for account in accounts {
+        let Ok(read) = account.person_card(address).await else { continue };
+        match &mut card {
+            None => {
+                if let Some(id) = read.contact {
+                    across.photo = Some((Arc::clone(&account), id));
+                }
+                card = Some(read);
+            }
+            Some(kept) => {
+                if kept.contact.is_none() && read.contact.is_some() {
+                    across.photo = read.contact.map(|id| (Arc::clone(&account), id));
+                    kept.contact = read.contact;
+                    kept.title = read.title.clone();
+                    kept.organization = read.organization.clone();
+                }
+                kept.proton |= read.proton;
+                kept.encrypted |= read.encrypted;
+            }
+        }
+    }
+    across.card = card.unwrap_or_default();
+    across.card.latest = None;
+    across
+}
+
+/// What a card says, line by line, in the order drawn: the name in full (the card's where the address is on one), the
+/// job title and organisation, the address where the name is not it, with the lock and Proton's badge where mail to it
+/// is end to end encrypted, the account it is filed under where several are open, and the name the message or event
+/// gave where it differs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub name: String,
+    pub initials: String,
+    pub title: Option<String>,
+    pub organization: Option<String>,
+    pub address: Option<String>,
+    pub encrypted: Option<&'static str>,
+    pub proton: Option<(&'static str, &'static str)>,
+    pub account: Option<String>,
+    pub given: Option<String>,
+}
+
+impl Said {
+    /// What a screen reader says for the card: its lines in order.
+    pub fn spoken(&self) -> String {
+        let mut parts: Vec<String> = vec![self.name.clone()];
+        parts.extend(self.title.clone());
+        parts.extend(self.organization.clone());
+        parts.extend(self.address.clone());
+        parts.extend(self.encrypted.map(str::to_owned));
+        parts.extend(self.proton.map(|(_, said)| said.to_owned()));
+        parts.extend(self.account.clone());
+        parts.extend(self.given.clone());
+        parts.join(", ")
+    }
+}
+
+/// The card for `whom` from the cards' names (`names`) and what the stores said (`card`; the default before they are
+/// read).
+pub fn said(names: &crate::card_names::CardNames, whom: &Whom, card: &PersonCard) -> Said {
+    let user_id = whom.user_id.as_deref();
+    let (name, address) = (whom.name.as_str(), whom.address.as_str());
+    let named = names.name(user_id, name, address);
+    let shown = if named.is_empty() { address.to_owned() } else { named };
+    let present = |text: &Option<String>| text.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
+    Said {
+        initials: crate::initials::initials(&shown),
+        address: (shown != address).then(|| address.to_owned()),
+        name: shown,
+        title: present(&card.title),
+        organization: present(&card.organization),
+        encrypted: card.encrypted.then_some(ENCRYPTED),
+        proton: card.proton.then_some((PROTON, PROTON_SAID)),
+        account: whom.account_name.clone(),
+        given: names.given_aside(user_id, name, address).map(|given| given_words(&given)),
+    }
 }
 
 /// What a card shows about an address beyond its name.
@@ -130,5 +250,47 @@ impl OpenAccount {
         let name = sender.name.as_clear_text_str().trim().to_owned();
         let read = self.read(local.as_u64()).await?;
         Ok(signature_details(&read.body, read.mime_type.contains("Html"), &name, address))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::card_names::CardNames;
+    use crate::contacts::ContactRow;
+
+    fn whom(name: &str, address: &str) -> Whom {
+        Whom { name: name.to_owned(), address: address.to_owned(), user_id: Some("u".to_owned()), account_name: None }
+    }
+
+    /// The card says, in order: the name, the title and organisation when a card has them, the address with the lock
+    /// and badge where mail to it is end to end encrypted, the account when several are open, and the name given aside.
+    #[test]
+    fn the_card_says_who_in_order() {
+        let mut anna = whom("Anna Berg", "anna@example.com");
+        anna.account_name = Some("Work".to_owned());
+        let card = PersonCard {
+            contact: Some(1),
+            title: Some("Senior Engineer".to_owned()),
+            organization: Some("Acme A/S, Research".to_owned()),
+            encrypted: true,
+            proton: true,
+            latest: None,
+        };
+        let said = said(&CardNames::default(), &anna, &card);
+        assert_eq!(said.name, "Anna Berg");
+        assert_eq!(said.initials, "AB");
+        assert_eq!(said.address.as_deref(), Some("anna@example.com"));
+        assert_eq!(said.encrypted, Some(ENCRYPTED));
+        assert_eq!(said.proton, Some((PROTON, PROTON_SAID)));
+        assert_eq!(said.spoken(), "Anna Berg, Senior Engineer, Acme A/S, Research, anna@example.com, End-to-end encrypted, A Proton address, Work");
+        // A person who is no contact, named by their address alone: the address once, nothing else.
+        let stranger = super::said(&CardNames::default(), &whom("", "bob@example.org"), &PersonCard::default());
+        assert_eq!((stranger.name.as_str(), stranger.address, stranger.encrypted, stranger.given), ("bob@example.org", None, None, None));
+        // A card's name with the given name aside.
+        let names = CardNames::of([("u".to_owned(), vec![ContactRow { id: 1, name: "Dr. Anna Berg".to_owned(), emails: vec!["anna@example.com".to_owned()] }])]);
+        let renamed = super::said(&names, &whom("Anna B.", "anna@example.com"), &PersonCard::default());
+        assert_eq!(renamed.name, "Dr. Anna Berg");
+        assert_eq!(renamed.given.as_deref(), Some("Named \u{201c}Anna B.\u{201d} here"));
     }
 }

@@ -56,6 +56,33 @@ impl MessageEvent {
     }
 }
 
+/// People to invite as a new event's card names them (New Event With…, a contact dropped on the grid): an address once,
+/// a name only where it is not an address, both trimmed; an empty address left out.
+pub fn invitees(people: impl IntoIterator<Item = (String, String)>) -> Vec<cera_calendar::quick::Contact> {
+    let mut found: Vec<cera_calendar::quick::Contact> = Vec::new();
+    for (name, address) in people {
+        let address = address.trim().to_owned();
+        if address.is_empty() || found.iter().any(|known| known.email.eq_ignore_ascii_case(&address)) {
+            continue;
+        }
+        let name = if name.trim().eq_ignore_ascii_case(&address) || name.contains('@') { String::new() } else { name.trim().to_owned() };
+        found.push(cera_calendar::quick::Contact { name, email: address });
+    }
+    found
+}
+
+/// A new event's sentence `reading` with what its card began from: `title` where the sentence gives none (a message's
+/// subject: its words read as nothing else), and `people` invited before those the sentence names, each once.
+pub fn seeded(reading: &mut cera_calendar::quick::Reading, title: Option<&str>, people: &[cera_calendar::quick::Contact]) {
+    if reading.title.trim().is_empty()
+        && let Some(title) = title.map(str::trim).filter(|title| !title.is_empty())
+    {
+        title.clone_into(&mut reading.title);
+    }
+    let read = std::mem::take(&mut reading.invitees);
+    reading.invitees = invitees(people.iter().chain(&read).map(|person| (person.name.clone(), person.email.clone())));
+}
+
 /// When an event made from a message starts, from `reading`, its subject read by the one-line field's parser: the
 /// day and clock time the subject says ("Lunch Friday 12:30"), else none, and the window takes the next whole hour.
 /// A day alone is not taken, nor a day's name inside other words ("Black Friday sale"): a subject is rarely written
@@ -234,6 +261,38 @@ impl OpenAccount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn those_invited_are_each_address_once_named_only_by_a_name() {
+        let people = invitees([
+            ("Anna Berg".to_owned(), " anna@example.com ".to_owned()),
+            ("anna@example.com".to_owned(), "ANNA@example.com".to_owned()),
+            ("bob@example.org".to_owned(), "bob@example.org".to_owned()),
+            ("Nobody".to_owned(), "  ".to_owned()),
+        ]);
+        let said: Vec<(&str, &str)> = people.iter().map(|person| (person.name.as_str(), person.email.as_str())).collect();
+        assert_eq!(said, [("Anna Berg", "anna@example.com"), ("", "bob@example.org")]);
+    }
+
+    #[test]
+    fn a_seed_titles_only_an_untitled_sentence_and_invites_first() {
+        use cera_calendar::quick::{self, Directory, Settings};
+        let contact = |name: &str, email: &str| quick::Contact { name: name.into(), email: email.into() };
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let now = jiff::civil::date(2026, 12, 30).at(10, 0, 0, 0).to_zoned(zone).expect("a time");
+        let directory = Directory::new(vec![contact("Bob", "bob@example.org")]);
+        let read = |text: &str| {
+            quick::read(text, &Settings { now: &now, week_start: jiff::civil::Weekday::Monday, twelve_hour: false, day_first: true, chosen: None, directory: &directory, dismissed: &[] })
+        };
+        let mut reading = read("with bob@example.org");
+        reading.title = String::new();
+        seeded(&mut reading, Some("Re: Budget for 2027"), &[contact("Anna", "anna@example.com"), contact("", "BOB@example.org")]);
+        assert_eq!(reading.title, "Re: Budget for 2027");
+        assert_eq!(reading.invitees.iter().map(|person| person.email.as_str()).collect::<Vec<_>>(), ["anna@example.com", "BOB@example.org"]);
+        let mut typed = read("Lunch");
+        seeded(&mut typed, Some("Budget"), &[]);
+        assert_eq!(typed.title, "Lunch", "the sentence's own title wins");
+    }
 
     #[test]
     fn a_title_leaves_out_what_only_says_the_message_was_answered() {
