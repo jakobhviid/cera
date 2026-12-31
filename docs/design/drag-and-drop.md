@@ -339,6 +339,14 @@ events and cards dragged to Finder, Mail-style, so nothing is staged (Vox Nubis'
 `dropConfiguration` choose the operation per target; `springLoadingBehavior` on buttons and the view control; the
 sandbox grants access to dropped files and received promises.
 
+As built (10G2): the private type is `dev.hviid.cera.items`, exported in each app's `Info.plist`, carrying the core's
+`Carried` strings (kind, account, key) and nothing the store can give (ARCHITECTURE.md, "The wire", Drag and drop).
+Mail's list and Calendar's grid are AppKit views and give `NSFilePromiseProvider`s, written only when the other app
+asks; Contacts' SwiftUI list gives an `NSItemProvider` (`onDrag`) whose `.vcf` is written, when asked, into the app's
+own temporary folder, since a SwiftUI list row cannot hand a file promise, emptied at the next drag and at quit. The
+refusal reason is the passing line at the window's foot, in the core's words, announced to VoiceOver; the Mac's Mail
+window has no New Message button, so that drop waits for one.
+
 ## 12. Facts checked, 2026-12-26
 
 - **GTK 4:** `GdkDragAction` is COPY, MOVE, LINK, ASK (and NONE since 4.20); `GtkDropTarget` takes GType values

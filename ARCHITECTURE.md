@@ -3103,7 +3103,8 @@ budgets in `tests/core/guard.rs`), and `cera-dev serve` and `cera-dev wire` driv
 at a time: a message comes with the view that draws it (ROADMAP.md, M3). Built so far: the frame and one slice, the
 accounts and their standing, the sidebar's places with their counts, and Mark as Read; the core process's page while
 it is not open and its own commands; signing an account in; an AI agent's look at the apps' windows; each app's
-window-level pages and menus; Go To; and the Settings window with its changes, Undo and the request guard's word.
+window-level pages and menus; Go To; the Settings window with its changes, Undo and the request guard's word;
+and drag and drop between the apps and out to others.
 
 - **A frame** (`cera_wire::frame`): eight bytes, the head's length and the tail's (each a big-endian `u32`), then the
   head, serde's JSON, then the tail, raw bytes (a picture, a body, a file; so far a window's picture for an AI agent). A head past 16 MB or a tail past
@@ -3450,7 +3451,25 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   opens. **The person popover** (10G, protocol 24) is the same session opened at a person's level, `open-person` with
   the name, the address and the account met in (or the event whose account it is): its rows in the core's one order
   and nothing picked in it learned, as GNOME's popover lists `person_actions` (the level's `fixed`), Back at it
-  closing; Events "›" answers with a level, which the app hands to Go To's card with the person's actions behind it.
+  closing; Events "›" answers with a level, which the app hands to Go To's card with the person's actions behind it. Add
+  to Existing Contact… (10G2, protocol 25) answers the same way: a level of the contacts the address may join
+  (`one_list::existing_contact_rows`, from the store, Save Contacts In's account alone where one is chosen), Return on
+  one routing to Contacts (`Route::AddAddressTo`), whose window asks `ContactsRequest::AddAddress` for the contact's
+  form with the address one more email (`ContactFields::with_email_added`, from the store; refused in GNOME's words
+  where it is there).
+- **Drag and drop** (`ToCore::Drag`, `FromCore::Drag`; `cera_wire::drag`, `remote::drag`; protocol 25): what a drag
+  carries between Cera's apps is the private pasteboard type `dev.hviid.cera.items` (exported in each app's
+  `Info.plist`), one `Carried` per item (its kind, account and key), made by the core and handed back as it is, never
+  content the store can give. `DragRequest::Out` answers a drag's start with the carried items, the files' names as
+  GNOME names them (`drag::event_file_name`, `forwarding::eml_name`, `export_file_name`), the text, a title and a count,
+  or why nothing leaves (a draft; an expiring message, `drag::EXPIRES_NOT_OUT`); `File` writes one file's bytes when
+  the other app asks (an `.eml` from the store's body, an event's `.ics`, the contacts' `.vcf`); `Over` and `Drop` give
+  what Cera's items mean over a target and dropped on it (a composer's field: tokens; its text: the messages as `.eml`
+  files, an event's details and `.ics`; the grid: `CalendarRequest::Dropped`, the new event's card with the contacts
+  invited at the core's `drag::dropped_when`), each in the words GNOME's windows read, moved into `cera_core::drag`.
+  AppKit asks for a drag's items as the drag begins, so the client's `drag_now` waits up to 1.5 s for the core
+  (`DRAG_WAIT`), on the store alone. Every drag and drop asks Proton nothing but a message's body the store lacks
+  (`guard.rs`, `drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_body`).
 - **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
   in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
   in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble
@@ -3573,7 +3592,10 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   remote content), each served by the core through the wire (`ToCore::Reading`), so the web view itself reaches no
   network; a user script in its own world measures the body's height for the card. A file is read from the core's
   memory into the app's own temporary folder for Quick Look and Open (the core's attachments folder is not the
-  app's), and Save writes it only where the person chose.
+  app's), and Save writes it only where the person chose. A drag out to another app is a file promise (`NSFilePromiseProvider`) where
+  AppKit draws the drag (Mail's list, Calendar's grid), written only when the other app asks, to the place the sandbox
+  grants it; SwiftUI's lists (Contacts') hand an item provider whose file is written, when asked, into the app's own
+  temporary folder (`CeraDrag.staging`, 0700), emptied at the next drag and at quit (no Flatpak impact: the Mac only).
   Cera Mail carries the network client entitlement for the web view alone, since without it WebKit's content process
   ends and nothing is drawn (measured, 2026-12-30); the rule list, not the sandbox, is what keeps a body from the
   network, as on Linux, and on the VM it did (docs/design/mac-process-model.md, 11, row 8).

@@ -158,5 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A link or a file opened with this app (Finder, a web page, Open With): taken to what the app does with it.
     func application(_ application: NSApplication, open urls: [URL]) { Outside.shared.take(urls) }
+
+    /// The files a drag out staged (`CeraDrag.staging`) go with the app.
+    func applicationWillTerminate(_ notification: Notification) { CeraDrag.clearStaging() }
 }
 #endif
