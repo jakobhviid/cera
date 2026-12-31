@@ -5,8 +5,13 @@ description: Use when running Cera's work through several agents at once (the or
 
 # Orchestrating Cera
 
-The paseo-orchestrator skill has the general rules (budgets, models, pausing). This page is Cera's: how its work is
-cut, gated and merged on this one machine, and what went wrong before. AGENTS.md's hard rules come first, always.
+**Read the global `paseo-orchestrator` skill first, and fresh from disk each time** (load it with the Skill tool, or
+read `~/.agents/skills/paseo-orchestrator/SKILL.md`; it is managed by ctmgr as `context-registry:jakob/paseo-orchestrator`).
+It holds the general rules: usage and budgets, models, pausing and resuming, delegating, running many agents, keeping
+unmerged work and the plan in the project. This page adds only what holds for Cera: how its work is cut, gated and
+merged on this one machine, and what went wrong before. Where the two meet, this page gives Cera's specifics of a
+general rule there; a lesson that would hold for any project goes into the global skill (`ctmgr upload
+paseo-orchestrator`), not here. AGENTS.md's hard rules come first, always.
 
 ## The work: packages in waves
 
