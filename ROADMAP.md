@@ -119,6 +119,9 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
   a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
   close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
+- **From 10G3 (the Mac's invitation card, merged 2026-12-31):** the card does not keep its place while an answer's
+  reply joins the thread above it (it moves down a row; with ME); Reply with a Note is on neither platform's Mail
+  card, only in Calendar's pane (with E6 or a later events package).
 - **The SDK's tracker pass can ask Proton's proxy twice for one message** (found with the unsteady-tests round 2,
   2026-12-31): an `open` that overlaps a pass not yet written as checked (`Privacy::checked`) starts a second, which
   asks about every picture again (`DryRun=1`, 2 more a picture). A trap of the SDK's where Cera meets it (AGENTS.md):
@@ -1748,7 +1751,7 @@ first plan had one.
 | 10F | **The Contacts app** (merged 2026-12-30 in two parts: 10F the window, the form, delete, groups and Undo, wire protocols 9 and 10; 10F2 import and export, duplicates and merge, Share, Encryption, the paste box, the list's pictures, Go To over Contacts, Save Contacts In, protocol 12) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
 | 10G | **Between the apps** (merged 2026-12-31 in part, wire protocol 24: the person popover as a Go To session at a person's level, `GoTo::OpenPerson`, on a sender, a recipient and an event's people; `person_card::read_across` and `said` and `calendar::invitees` moved into the core, GNOME reading them; New Event With… carrying the account met in; New Event from Message… as `CalendarRequest::FromMessage`; the contact card's New Message in Cera Mail, New Event With… in Cera Calendar, Add to Contacts… filled in; `mac_menus::CARD_ACTS`) | | `mac/Shared/Person/` | none | yes | Opus |
 | 10G2 | **Between the apps, the rest** (merged 2026-12-31, wire protocol 25: drops' meanings, an event's file name and which files are pictures moved into `cera_core::drag`, GNOME reading them; the drag message (what a drag carries, a file's bytes when asked, what a drop would do, the drop); the pasteboard type `dev.hviid.cera.items` holding kind, account and key alone; messages out as `.eml` and events as `.ics` by file promise, drops on the composer, contacts onto the grid and the composer's fields, Contacts' `.vcf` and text both ways, the drop line at the window's foot; the popover on the composer's tokens; Add to Existing Contact…; Contacts' rows no longer overlapping) | | `mac/Shared/Drag/` | none | yes | Opus |
-| 10G3 | **Mail's invitation as a calendar card on the Mac** | The words of `linux/cera/src/invitation_card.rs` (when, where, the organiser, the day strip and what overlaps, Accept, Maybe, Decline, Reply with a Note, Remove) moved into the core first, GNOME reading them; a wire view (the next protocol) with a budget test; drawn in the conversation | `mac/Mail/Conversation/`; the core | none | yes | Sonnet, high |
+| 10G3 | **Mail's invitation as a calendar card on the Mac** (merged 2026-12-31, wire protocol 26: `cera_core::invitation_card` holding GNOME's card's words, GNOME reading them; the card view with answer, settle, undo and remove; drawn in Cera Mail's conversation with the day strip, the answers as one control with Undo, Try Again, Remove from Calendar, Show in Calendar) | | `mac/Mail/Conversation/` | none | yes | Sonnet |
 
 10G comes last in the wave, once the windows have the views it links. The Mac's window switcher in each sidebar
 (the review `docs/design/review-finding-the-windows.md`, change 5) waits on mac-process-model.md's decision 12.
@@ -1809,9 +1812,8 @@ viewer and the contact card), the core's rules first so both draw the same.
 10E, 10F, and 10G last; then 11A to 11C.
 
 **Left before the first Mac beta** (2026-12-31; the first release comes before every extra, maintainer, 2026-12-31):
-10G3 (10G2 merged 2026-12-31); then the beta (`publish BUILD beta --mac`, on
-the maintainer's word). Beside them, as slots allow: S3 (GNOME's Sync page), "Found, to fix" defects met in daily use,
-and a round on "Tests unsteady under load". Meet (MT1, the native spike) only in slots these leave free.
+nothing to build; wave 10 is merged (10G3, 2026-12-31). The beta waits only for the maintainer's word (`ci/release.sh
+build`, then `publish BUILD beta --mac`), with "To check" and "Found, to fix" met in its use.
 
 ## Releases: build once, publish the same files (approved)
 
@@ -1868,6 +1870,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 - **Proton's web Meet showed "Reconnected" once after a native participant left** (MN1's try, 2026-12-31; cause not
   in its log): look again with MN2's and MN3's join.
+
+- **Show in Calendar and Join from Mail's invitation card on the Mac** (10G3, not checked on the VM).
 
 - **A Mac session's Keychain item stays after `brew uninstall --zap`** (11B): a cask cannot reach the Keychain; the
   cask's comment says Keychain Access removes it. Enough, or should Cera offer to remove it on Sign Out?
@@ -1961,6 +1965,8 @@ Each passes alone and has failed in a gate while other agents built on the machi
 - The GTK test of the new event's card (`calendar/new_event_tests.rs`, batch 5): in one broadway window a second
   card closed for want of room although the measured room fit (Week's pane had taken the sidebar's place after the
   first card); the test opens each way on a fresh window, and the cause is not found.
+- `go_to_over_the_wire_is_the_one_list_of_every_app` failed once in `mac/build-rust.sh test` on a tie in "used
+  most" order (10G3, 2026-12-31), passing on reruns.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
