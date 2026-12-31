@@ -561,8 +561,9 @@ published with `--mac`): `on_macos` with the disk image `cera-VERSION-BUILD-arm6
 `macos: :tahoe` (the deployment target, 26), one `app "Cera Mail.app"` (the disk image holds that bundle alone, the
 other two apps and the core inside it), `uninstall quit:` the four bundle IDs in that order, the apps first and the core
 last (a core quit alone makes the apps open it again; a quit asks the core to finish first, as Quit Cera does), and
-`zap trash:` the four containers, each by its exact name, and the group container `*.dev.hviid.Cera`, never
-`dev.hviid.Cera*`, which would take a Dev build's too. Open at Login's registration goes with the bundle. The session's
+`zap trash:` the four containers, each by its exact name, the group container `*.dev.hviid.Cera` and the empty
+Application Scripts folders macOS makes for each (their glob the same), never `dev.hviid.Cera*`, which would take a Dev
+build's too. Open at Login's registration goes with the bundle. The session's
 Keychain item is not a file: `zap` leaves it, and Keychain Access removes it. **`auto_updates true`** comes with Sparkle
 (11A): `SPARKLE` in `ci/cask.py` is False until then, so `brew upgrade` upgrades the app itself, and the one commit that
 builds Sparkle in sets it True (Sparkle then updates the app, and `brew upgrade` leaves it, as Vox Nubis's cask does).

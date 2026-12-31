@@ -29,8 +29,8 @@ LINUX_ONLY_NOTE = """\
   # Why on_linux alone: there is no Mac app yet (ROADMAP.md, M3); its part comes with it, as Vox Nubis's casks have.
 """
 BOTH_NOTE = """\
-  # Why one cask for both systems: `brew install --cask jakobhviid/tap/{token}` is the one command on either. Each part
-  # has a version of its own, as a release carries the Mac only when it was built for it.
+  # Why one cask for both systems: `brew install --cask jakobhviid/tap/{token}` is the one command on
+  # either. Each part has a version of its own, as a release carries the Mac only when it was built for it.
 """
 
 # The Mac's part (docs/design/mac-process-model.md, 7, "The Homebrew cask"). The disk image holds Cera Mail.app and
@@ -59,11 +59,16 @@ MAC_PART = """\
     ]
 
     # Why these: the apps and the core are sandboxed, so what Cera keeps (the stores, the settings, the logs, the
-    # notification permission) is in their containers, and the socket and the attachments in the App Group's. Open at
-    # Login's registration goes with the bundle. A Dev build's containers (`dev.hviid.Cera.Dev*`) are not named: each
-    # name is exact, never `dev.hviid.Cera*`. The session's Keychain item is not a file, and stays; Keychain Access
-    # removes it.
+    # notification permission) is in their containers, and the socket and the attachments in the App Group's; macOS
+    # makes an (empty) Application Scripts folder for each at the first start. Open at Login's registration goes with
+    # the bundle. A Dev build's (`dev.hviid.Cera.Dev*`) are not named: each name is exact, never `dev.hviid.Cera*`.
+    # The session's Keychain item is not a file, and stays; Keychain Access removes it.
     zap trash: [
+      "~/Library/Application Scripts/*.dev.hviid.Cera",
+      "~/Library/Application Scripts/dev.hviid.Cera",
+      "~/Library/Application Scripts/dev.hviid.Cera.Calendar",
+      "~/Library/Application Scripts/dev.hviid.Cera.Contacts",
+      "~/Library/Application Scripts/dev.hviid.Cera.Core",
       "~/Library/Containers/dev.hviid.Cera",
       "~/Library/Containers/dev.hviid.Cera.Calendar",
       "~/Library/Containers/dev.hviid.Cera.Contacts",
@@ -84,7 +89,6 @@ MAC_PART = """\
       endorsed by, or sponsored by Proton AG.
     EOS
   end
-
 """
 
 CASK = """\
@@ -229,7 +233,7 @@ end
 
 
 def kept_mac_part(text):
-    """The `on_macos` part of a cask as the tap holds it, from its first line to its `  end` and a blank line, or
+    """The `on_macos` part of a cask as the tap holds it, from its first line to its `  end`, or
     None where the cask has none."""
     lines = text.split("\n")
     start = next((index for index, line in enumerate(lines) if line == "  on_macos do"), None)
@@ -238,7 +242,7 @@ def kept_mac_part(text):
     end = next((index for index in range(start + 1, len(lines)) if lines[index] == "  end"), None)
     if end is None:
         raise SystemExit("cask.py: the cask to keep the Mac's part of has an on_macos part with no end")
-    return "\n".join(lines[start : end + 1]) + "\n\n"
+    return "\n".join(lines[start : end + 1]) + "\n"
 
 
 def cask(channel, version, build, sha256, mac_sha256=None, keep_mac_of=None):
