@@ -83,12 +83,9 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
 
-**From EV3d (the calendar in Mail, merged 2026-12-31), small:** in dark, Vivid's fills keep Proton's raw colour, and
-Mail's sidebar label dots, the label chips' text and Calendar Settings' swatches are not lifted to 3:1 as the
-calendar's marks are; a list row is named when the list is read, so a calendar-store change renames it only at the next
+**From EV3d (the calendar in Mail, merged 2026-12-31), small:** a list row is named when the list is read, so a calendar-store change renames it only at the next
 read (a row whose event was not there yet is retried after 60 s); the answer notice says "answered" without which
-answer; Proton's subjects in other languages stay generic; the Mac's lists do not draw `InviteName` yet (the words are
-in the core).
+answer; Proton's subjects in other languages stay generic.
 
 **From 10E2 (the Mac's calendars' sheets, merged 2026-12-31):** on test VM 2 the first keys typed into a sheet opened from the File menu once went to the window behind it (a Space
 pressed "+"), not seen again; Delete Calendar…'s Open in Browser, followed by a sign-in on Proton's page, lands on the
@@ -124,27 +121,17 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   `guard::the_trays_menu_with_several_accounts_asks_nothing` (found with 10B).
 - **The SDK's `get_attachment` fails in the Mac core's sandbox** ("Operation not permitted"), cause not found; it
   matters for any Mac path that still opens files through the disk (found with 10B).
-- **Mail's popovers still unparent on idle without holding their parent** (`sidebar.rs`, `message_list.rs`,
-  `person_popover.rs`, `drag.rs`), the crash EV2a fixed for the calendar's: move them to
-  `popovers::unparent_when_closed` (found with EV2a).
-- **A new event's kept copy fails to read for about 2 s** right after it is made with an optional attendee and a
-  Proton Meet link ("a kept calendar event could not be read": invalid type null, expected a string), then reads:
-  find the null field in Proton's sync answer and guard it (found with EV2a, on the VM).
 - **Flaky under a loaded gate:** `scale::a_row_that_changed_is_read_alone_and_put_in_its_place` and
   `senders::a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_nothing` (both pass alone; found with
   EV2a).
-- **From EV3c (the invitee, merged 2026-12-31):** dragging an invitation's copy to another calendar is still refused
-  (moving it from the card works); Mail's invitation card does not say what an update changed, and the Invitations
-  list does not show overlaps; Reply with a Note opens with the note already written, so typing adds to it (as the
-  web calendar does): select it on open?
-- **From EV3b (telling people with Undo, merged 2026-12-30), seen on the VM:** the Mail invitation card's refused
-  answer has no Try Again (its toast says "The answer was not sent"); the pane's This Event | All Events goes back to
-  This Event once a change is saved; the pane's held bar wraps its words narrowly beside Discard and Send Now at 360
-  wide; the Delete key acts on an invitation still selected after the pane has emptied.
-- **From EV3a (the pane, merged 2026-12-30):** the pane's person rows open no person popover yet (the card's
-  invitation list does); a person sub-page, as E4a drew it, is left. A store saved before EV3a lacks the calendar's
-  reminders until its settings are read again or change, and the card and pane say "Reminders from the calendar"
-  meanwhile.
+- **From EV3c (the invitee, merged 2026-12-31):** Mail's invitation card does not say what an update changed, and the
+  Invitations list does not show overlaps (design work, with E6 or a later events package); the Mac does not use
+  `EventDragged` yet, so its invitation-copy drag needs the core's rule (`drag::event_onto`, `own_copy`; with 10G2).
+- **Popovers still unparented on idle by hand** (Linux batch 5; found with batch 4): `composer/mod.rs`,
+  `composer/recipients.rs`, `contacts/groups.rs`, `contacts/mod.rs`, `search_field.rs`, `calendar/following.rs` and the
+  test in `person_popover.rs`; move them to `popovers::unparent_when_closed`. Raw-colour dots not yet lifted by
+  `colours::Fill::styled`: `preferences/folders.rs`, `contacts/groups.rs`.
+- **From EV3a (the pane, merged 2026-12-30):** a person sub-page, as E4a drew it, is left.
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Show Mail on the card (with Mail's search, MD, after
 the first release); drag and drop for Contacts, in 10G2 (a `.vcf` or text dropped on the list,
@@ -365,16 +352,10 @@ Each package is gated and merged alone; a beta after each wave.
     a note with the answer, the person's own reminders kept by an answer). *EV3d, The Calendar in Mail* merged 2026-12-31 (`cera_core::invite_names`, `notify::once`,
     the card kept in place while answered, the calendar's dark marks lifted to 3:1). Last, *E6, Busy Times* (Opus).
   - **The Mac:** *10D* after EV2b (the core's layout settled), *10E* after EV3.
-- **Linux batch 4, the events flow's and Mail's leftovers** (Sonnet, high; planned 2026-12-31, running): from "Found, to
-  fix": Mail's popovers moved to `popovers::unparent_when_closed` (the crash EV2a fixed for the calendar's); a new
-  event's kept copy failing to read for about 2 s (the null field in Proton's sync answer, guarded in the core and
-  recorded in "Using the SDK"); from EV3a, the pane's person rows opening the person popover and the calendar's
-  reminders read for a store saved before EV3a; from EV3b, Try Again on the card's refused answer, This Event | All
-  Events kept after a save, the held bar's words at 360 wide, the Delete key and an emptied pane; from EV3c, dragging an
-  invitation's copy to another calendar, and Reply with a Note opening with its note selected; from EV3d, the dark
-  style's leftovers (Vivid's fills, Mail's label dots, the label chips' text at 4.5:1 as text, Calendar Settings'
-  swatches). Left out on purpose: what an update changed on Mail's card and the Invitations list's overlaps (design
-  work, with E6 or a later events package).
+- **Linux batch 5, New Event and the leftovers** (Opus, medium; planned 2026-12-31): New Event showing no card on
+  the GNOME VM first (the header's "+", Ctrl+N and a drag on empty time, light and dark, seen with batch 4 on a build
+  without it too): find the cause, fix it with a GTK test that opens the card each of the three ways; then from "Found,
+  to fix" the rest of the idle-unparent popovers and the raw-colour dots (below).
 
 ## For the maintainer to check live, with the beta
 
