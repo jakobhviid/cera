@@ -73,28 +73,34 @@ fn the_new_events_card_opens_by_the_button_ctrl_n_and_a_drag() {
     crate::gtk_test::run("the_new_events_card_opens_by_the_button_ctrl_n_and_a_drag", || {
         let _animations = crate::gtk_test::Animations::set(false);
         super::edit::TEST_CALENDAR.with(|chosen| chosen.replace(Some(("u".to_owned(), "c".to_owned()))));
-        for view in [View::Day, View::Week] {
-            for how in ["the button", "Ctrl+N", "a drag on empty time"] {
-                let window = window(&format!("{view:?}{}", how.len()).to_lowercase(), view);
-                let root: gtk::Widget = window.window().clone().upcast();
-                match how {
-                    "the button" => button_for(&root, "win.new-event").expect("the header's New Event button").emit_clicked(),
-                    "Ctrl+N" => {
-                        let app = window.window().application().expect("the window's application");
-                        let actions = app.actions_for_accel("<Control>n");
-                        assert!(actions.iter().any(|action| action == "win.new-event"), "Ctrl+N runs New Event: {actions:?}");
-                        assert!(WidgetExt::activate_action(&root, "win.new-event", None).is_ok());
+        // At ten in the morning, and at half past eleven at night, when the next whole hour is midnight, tomorrow: a
+        // time the day shown has no column for. The clock is the test's, so it passes at any hour of the real one.
+        for (hour, minute) in [(10, 0), (23, 30)] {
+            super::quick::TEST_CLOCK.with(|clock| clock.set(Some((hour, minute))));
+            for view in [View::Day, View::Week] {
+                for how in ["the button", "Ctrl+N", "a drag on empty time"] {
+                    let window = window(&format!("{view:?}{}{hour}", how.len()).to_lowercase(), view);
+                    let root: gtk::Widget = window.window().clone().upcast();
+                    match how {
+                        "the button" => button_for(&root, "win.new-event").expect("the header's New Event button").emit_clicked(),
+                        "Ctrl+N" => {
+                            let app = window.window().application().expect("the window's application");
+                            let actions = app.actions_for_accel("<Control>n");
+                            assert!(actions.iter().any(|action| action == "win.new-event"), "Ctrl+N runs New Event: {actions:?}");
+                            assert!(WidgetExt::activate_action(&root, "win.new-event", None).is_ok());
+                        }
+                        _ => {
+                            let (x, y) = empty_time(&window);
+                            super::drag::drag_through(&window, x, y, 0.0, 40.0);
+                        }
                     }
-                    _ => {
-                        let (x, y) = empty_time(&window);
-                        super::drag::drag_through(&window, x, y, 0.0, 40.0);
-                    }
+                    assert_shown(&format!("{how} at {hour}:{minute:02}"), view);
+                    window.window().close();
+                    spin(100);
                 }
-                assert_shown(how, view);
-                window.window().close();
-                spin(100);
             }
         }
+        super::quick::TEST_CLOCK.with(|clock| clock.set(None));
         super::edit::TEST_CALENDAR.with(|chosen| chosen.replace(None));
     });
 }

@@ -38,11 +38,28 @@ pub struct Made {
     pub calendar: CalendarInfo,
 }
 
+// The time of day a test says it is (hour and minute, today's date): the card's default time reads the clock, and a
+// test must pass at any hour of the real one.
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_CLOCK: std::cell::Cell<Option<(i8, i8)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Now, in the window's zone.
+fn now_in(window: &CalendarWindow) -> jiff::Zoned {
+    let now = jiff::Timestamp::now().to_zoned(window.zone_of());
+    #[cfg(test)]
+    if let Some((hour, minute)) = TEST_CLOCK.with(std::cell::Cell::get) {
+        return now.with().hour(hour).minute(minute).second(0).subsec_nanosecond(0).build().unwrap_or(now);
+    }
+    now
+}
+
 /// `text` read for `user_id`'s account, `chosen` being the time the grid has chosen and `dismissed` what the person
 /// took back.
 pub(super) fn read_for(window: &CalendarWindow, user_id: &str, text: &str, chosen: Option<&Chosen>, dismissed: &[Dismissed]) -> Reading {
     let directory = CONTACTS.with(|contacts| contacts.borrow().get(user_id).cloned()).unwrap_or_default();
-    let now = jiff::Timestamp::now().to_zoned(window.zone_of());
+    let now = now_in(window);
     let settings = Settings {
         now: &now,
         week_start: window.inner().week_start.get(),
@@ -59,7 +76,7 @@ pub(super) fn read_for(window: &CalendarWindow, user_id: &str, text: &str, chose
 /// reads a day, with no contacts and nothing chosen, so "5 march" is the day a new event typed so would be on.
 pub fn date_alone(window: &CalendarWindow, text: &str) -> Option<quick::Typed> {
     let directory = Directory::default();
-    let now = jiff::Timestamp::now().to_zoned(window.zone_of());
+    let now = now_in(window);
     let settings = Settings {
         now: &now,
         week_start: window.inner().week_start.get(),

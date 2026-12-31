@@ -997,7 +997,15 @@ fn point(window: &CalendarWindow, holder: Option<&Holder>, area: AreaKind, start
     let Some(Holder::Popover(popover)) = holder else { return };
     let Some(popover) = popover.upgrade() else { return };
     let host: gtk::Widget = window.host().clone().upcast();
-    let Some(rect) = window.shown_view().as_ref().and_then(|view| view.rect(&host, area, start, end)) else { return };
+    // A time outside the period shown (a new event at 23:30 begins at midnight, tomorrow, which Day shows no column
+    // for) has no place in the grid: the card shows in the middle of it, its When line saying "not on the day shown".
+    // The same for a time the hours have not yet scrolled to (midnight, with the morning in sight): its place is off the
+    // grid until the scroll is laid out, and a card pointing off the grid is closed. It is pointed again once they have.
+    let rect = window.shown_view().as_ref().and_then(|view| view.rect(&host, area, start, end)).filter(|rect| rect.y() + rect.height() > 0.0 && rect.y() < host.height() as f32);
+    let Some(rect) = rect else {
+        point_at_middle(window, &popover);
+        return;
+    };
     let root: &gtk::Widget = window.window().upcast_ref();
     let Some(at) = host.compute_point(root, &gtk::graphene::Point::new(rect.x(), rect.y())) else { return };
     let (left, right) = (f64::from(at.x()), f64::from(root.width()) - f64::from(at.x() + rect.width()));
@@ -1005,6 +1013,15 @@ fn point(window: &CalendarWindow, holder: Option<&Holder>, area: AreaKind, start
     popover.set_position(position);
     #[allow(clippy::cast_possible_truncation, reason = "pixels")]
     popover.set_pointing_to(Some(&gdk::Rectangle::new(rect.x() as i32, rect.y() as i32, width as i32, rect.height() as i32)));
+}
+
+/// Points the card at a small place near the grid's left, to its right, for a time the grid shows no place for: the
+/// card lies over the grid there, as it does over Day's placeholder. A popover with nothing to point at has no room and
+/// GTK closes it as it opens, and one pointed at the middle with the card below it had too little height.
+fn point_at_middle(window: &CalendarWindow, popover: &gtk::Popover) {
+    let host = window.host();
+    popover.set_position(gtk::PositionType::Right);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(60, host.height() / 4, 48, 48)));
 }
 
 /// The side the card goes to of a placeholder `width` wide with `left` and `right` of room beside it in the window, and
@@ -1423,6 +1440,10 @@ fn open_card(window: &CalendarWindow, user_id: String, first: Draft, start: Star
     ghost.popover.replace(Some(holder.clone()));
     if let Some((area, start, end)) = ghost.at.get() {
         point(window, Some(&holder), area, start, end);
+    } else if let Holder::Popover(popover) = &holder
+        && let Some(popover) = popover.upgrade()
+    {
+        point_at_middle(window, &popover);
     }
     popover_of.replace(Some(holder.clone()));
     OPEN.with(|open| open.replace(Some(holder)));
