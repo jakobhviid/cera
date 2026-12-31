@@ -209,6 +209,34 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             ToCore::Command { ask, command } => {
                 // The command's name alone: what it is for is the person's.
                 tracing::debug!(name = command.name, "an app's command");
+                // A change of the list's filter or order, or a step to another row: the list's own, by its view.
+                if let Some(view) = command.view
+                    && command.rows.is_empty()
+                    && (crate::list_views::SHAPE_COMMANDS.contains(&command.name.as_str()) || super::mailbox::step_of(&command.name).is_some())
+                {
+                    let (mailbox, step) = {
+                        let lists = open.lists();
+                        let step = super::mailbox::step_of(&command.name).and_then(|(forward, unread)| lists.step(view, forward, unread));
+                        (lists.mailboxes.get(&view).map(Arc::clone), step)
+                    };
+                    if let Some(mailbox) = &mailbox
+                        && super::mailbox::step_of(&command.name).is_none()
+                    {
+                        mailbox.reshape(&command.name, command.to.clone());
+                    }
+                    if let Some(frame) = step {
+                        let _ = out.send(frame).await;
+                    }
+                    let outcome = if mailbox.is_some() {
+                        cera_wire::messages::Outcome::Done { changed: Vec::new() }
+                    } else {
+                        cera_wire::messages::Outcome::Refused { words: "That list is not open.".to_owned() }
+                    };
+                    if let Ok(frame) = Frame::of(&FromCore::Answer { ask, outcome }) {
+                        let _ = out.send(frame).await;
+                    }
+                    continue;
+                }
                 // Selected rows leaving the list by this act: the row after them is selected first, as GNOME's list
                 // does before the move is made.
                 let follow = match command.view {
@@ -399,6 +427,18 @@ impl Lists {
     /// The rows selected in `view`; none said yet, none.
     pub(super) fn selected(&self, view: u64) -> Vec<String> {
         self.selections.get(&view).cloned().unwrap_or_default()
+    }
+
+    /// The row a step from the rows selected in `view` lands on, as a frame that selects it
+    /// (`list_views::step`); none where there is none that way.
+    pub(super) fn step(&self, view: u64, forward: bool, unread: bool) -> Option<Frame> {
+        let state = self.state(view)?;
+        let keys: Vec<String> = state.rows.iter().filter_map(|feed| state.key_of(feed)).collect();
+        let flags: Vec<bool> = state.rows.iter().filter(|feed| state.key_of(feed).is_some()).map(|feed| feed.row.unread).collect();
+        let selected = self.selections.get(&view).map(Vec::as_slice).unwrap_or_default();
+        let at: Vec<usize> = keys.iter().enumerate().filter(|(_, key)| selected.contains(key)).map(|(at, _)| at).collect();
+        let to = crate::list_views::step(&flags, &at, forward, unread)?;
+        Frame::of(&FromCore::Follow { view, key: keys[to].clone(), select: true }).ok()
     }
 
     /// The row to go to in `view` once the rows `leaving` leave it, when one of them is selected there, as GNOME's list

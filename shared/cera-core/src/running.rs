@@ -40,7 +40,7 @@ pub const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 
 /// How long "no picture" for a sender holds before the core is asked again: it may have been offline, or the message
 /// not yet in the store.
-pub const NO_PICTURE_LIFE: Duration = Duration::from_secs(10 * 60);
+pub const NO_PICTURE_LIFE: Duration = Duration::from_secs(cera_wire::picture_contrast::NO_PICTURE_LIFE_SECS);
 
 /// One step of the start, once the core and its accounts are open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

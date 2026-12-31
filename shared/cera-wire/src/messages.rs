@@ -1109,6 +1109,9 @@ pub enum ContactsRequest {
     Paste { text: String, form: crate::views::ContactForm },
     /// The pictures the store holds of the contacts `keys` (the rows in sight); the store only.
     Pictures { keys: Vec<String> },
+    /// The pictures of the senders of the Mail list's rows `keys` (their keys in the list, `MessageLine::key`), as the
+    /// core's rules give them (`cera_core::senders`), for the style `dark`: the store only, never a request to Proton.
+    SenderPictures { keys: Vec<String>, dark: bool },
     /// The groups the contacts `keys` can join (Add to Group…), with the words of the sheet.
     Groups { keys: Vec<String>, style: crate::views::NameStyle },
     /// Puts every address of the contacts `keys` in the group `group`.
@@ -1182,6 +1185,20 @@ pub struct KeyedPicture {
     pub picture: String,
 }
 
+/// The picture a Mail row's sender gets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SenderPictureRow {
+    pub key: String,
+    /// The picture's bytes (PNG, JPEG, ICO and the like), base64; none for the initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// Proton's logo for the sender: drawn with the verified mark.
+    pub verified: bool,
+    /// What the sender looks like but is not (`This looks like paypal.com, but is not.`), where it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lookalike: Option<String>,
+}
+
 /// A group a contact can join.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupChoice {
@@ -1229,6 +1246,9 @@ pub enum ContactsAnswer {
     Pasted { form: crate::views::ContactForm },
     /// The pictures the store holds of the contacts asked about; a contact with none is not listed.
     Pictures { found: Vec<KeyedPicture> },
+    /// What the senders asked about get: a row not found is not listed; one with no picture is, with none, for the
+    /// initials.
+    SenderPictures { found: Vec<SenderPictureRow> },
     /// The groups to choose from, with the sheet's heading and body.
     Groups { title: String, words: String, groups: Vec<GroupChoice> },
     /// The sets of duplicates now, with the sheet's words; `empty` says so where there are none.

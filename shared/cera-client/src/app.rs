@@ -30,9 +30,9 @@ use cera_wire::invitation::{DayStrip, InvitationCard, MeetLine, Settled, StripBl
 use cera_wire::meeting::{Asking, ChatLine, Device, Lobby, MeetingAnswer, MeetingHead, MeetingNote, MeetingPerson, MeetingRequest, MeetingRow, Waiting};
 use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, SenderPictureRow, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ShapeChoice, ListMetrics, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -903,6 +903,7 @@ pub enum ContactsRequest {
     NewFrom { name: String, address: String, pasted: Option<String>, account: Option<String> },
     Paste { text: String, form: ContactForm },
     Pictures { keys: Vec<String> },
+    SenderPictures { keys: Vec<String>, dark: bool },
     Groups { keys: Vec<String>, style: NameStyle },
     AddToGroup { keys: Vec<String>, group: String },
     Duplicates,
@@ -943,6 +944,14 @@ pub struct Note {
 pub struct KeyedPicture {
     pub key: String,
     pub picture: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SenderPictureRow {
+    pub key: String,
+    pub picture: Option<String>,
+    pub verified: bool,
+    pub lookalike: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -990,6 +999,7 @@ pub enum ContactsAnswer {
     Refused { words: String, retry: bool },
     Pasted { form: ContactForm },
     Pictures { found: Vec<KeyedPicture> },
+    SenderPictures { found: Vec<SenderPictureRow> },
     Groups { title: String, words: String, groups: Vec<GroupChoice> },
     Duplicates { title: String, words: String, sets: Vec<DuplicateSet>, empty: Option<Note> },
     Shared { name: String, label: String, caption: String, side: u32, dark: Vec<bool>, note: Option<Note> },
@@ -1059,6 +1069,7 @@ pub struct MessageLine {
     pub place: u64,
     pub person: String,
     pub first: String,
+    pub initials: String,
     pub address: Option<String>,
     pub subject: String,
     pub time: String,
@@ -1094,6 +1105,31 @@ pub struct NoteLine {
     pub kind: String,
     pub title: Option<String>,
     pub words: Option<String>,
+    pub menu: Vec<ShapeChoice>,
+    pub shaped: bool,
+    pub metrics: Option<ListMetrics>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ListMetrics {
+    pub row: i32,
+    pub row_with_chips: i32,
+    pub picture: i32,
+    pub padding: i32,
+    pub gap: i32,
+    pub inset: i32,
+    pub line: i32,
+    pub mark: i32,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShapeChoice {
+    pub title: String,
+    pub command: String,
+    pub to: Option<String>,
+    pub checked: bool,
+    pub heading: bool,
+    pub separator: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -2521,6 +2557,23 @@ pub struct IntentWords {
 #[uniffi::export]
 pub fn person_actions_words(shown: String, address: String) -> String {
     cera_wire::people::actions_for(&shown, &address)
+}
+
+/// A sender's picture on its ground (`cera_wire::picture_contrast`, DESIGN.md, "Sender pictures", rule 8): `rgba` is the
+/// picture's pixels, four bytes each, not premultiplied, and `ground` the red, green and blue (0 to 1) it is drawn on.
+/// The picture drawn on the white or dark plate where it would vanish on the ground, else none (it stands out).
+#[uniffi::export]
+pub fn picture_on_plate(rgba: Vec<u8>, ground: Vec<f64>) -> Option<Vec<u8>> {
+    use cera_wire::picture_contrast::{Ink, on_plate, plate_for};
+    let ground: [f64; 3] = ground.try_into().ok()?;
+    let plate = plate_for(Ink::of_rgba(&rgba)?, ground)?;
+    Some(on_plate(&rgba, plate))
+}
+
+/// How long, in seconds, a sender with no picture is not asked about again (`cera_wire::picture_contrast`).
+#[uniffi::export]
+pub fn no_picture_life_seconds() -> u64 {
+    cera_wire::picture_contrast::NO_PICTURE_LIFE_SECS
 }
 
 /// The words of the intent called `name` (`new-message`, `new-event`, `show-accounts`, `new-contact`, `find-contact`).

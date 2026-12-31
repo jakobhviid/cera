@@ -3,6 +3,10 @@
 //! light a picture's opaque pixels are, whether that is enough against the ground it sits on (WCAG's 3:1 floor for
 //! non-text), and which plate (light or dark) to put behind it when it is not. The windows draw it.
 
+/// How long "no picture" for a sender holds before the core is asked again, in seconds: it may have been offline, or the
+/// message not yet in the store.
+pub const NO_PICTURE_LIFE_SECS: u64 = 10 * 60;
+
 /// WCAG's contrast floor for what is not text (success criterion 1.4.11).
 pub const FLOOR: f64 = 3.0;
 

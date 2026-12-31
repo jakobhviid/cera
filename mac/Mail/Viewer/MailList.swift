@@ -47,6 +47,7 @@ struct MailList: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.use(mail.head?.metrics)
         context.coordinator.apply(mail.rows.filter(\.listed))
         if let (key, select) = mail.follow {
             mail.follow = nil
@@ -62,8 +63,26 @@ struct MailList: NSViewRepresentable {
         private(set) var shown: [MailRow] = []
         /// Set while the table is changed by the core's rows, so its selection change is not the person's.
         private var applying = false
+        /// The measures of a row at the person's List Density, the core's (the head's), until the head says.
+        private(set) var metrics = ListMetrics(row: 72, rowWithChips: 96, picture: 40, padding: 14, gap: 4, inset: 12, line: 20, mark: 12)
 
-        init(mail: MailModel) { self.mail = mail }
+        init(mail: MailModel) {
+            self.mail = mail
+            super.init()
+            // A sender's picture came: its row drawn again.
+            mail.senders.arrived = { [weak self] keys in
+                guard let self, let table = self.table else { return }
+                let rows = IndexSet(self.shown.indices.filter { keys.contains(self.shown[$0].key) })
+                if !rows.isEmpty { table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0)) }
+            }
+        }
+
+        /// The head's measures taken: every row drawn again when the density changed.
+        func use(_ now: ListMetrics?) {
+            guard let now, now != metrics, let table else { return }
+            metrics = now
+            table.reloadData()
+        }
 
         // MARK: The core's rows
 
@@ -131,7 +150,7 @@ struct MailList: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             guard shown.indices.contains(row) else { return 24 }
             switch shown[row] {
-            case .message: return 46
+            case .message(let line): return CGFloat(line.chips.isEmpty ? metrics.row : metrics.rowWithChips)
             case .note(let note): return note.kind == "empty" || note.kind == "loading" ? 120 : 36
             }
         }
@@ -180,7 +199,10 @@ struct MailList: NSViewRepresentable {
             case .message(let line):
                 let cell = tableView.makeView(withIdentifier: MessageCell.identifier, owner: nil) as? MessageCell
                     ?? MessageCell()
-                cell.show(line) { [weak self] command in self?.mail.run(command, on: [line.key]) }
+                cell.show(line, metrics: metrics, picture: mail.senders.shown[line.key]) { [weak self] command in
+                    self?.mail.run(command, on: [line.key])
+                }
+                mail.senders.want([line.key])
                 return cell
             case .note(let note):
                 let cell = tableView.makeView(withIdentifier: NoteCell.identifier, owner: nil) as? NoteCell ?? NoteCell()
@@ -312,22 +334,31 @@ private final class HoverRow: NSTableRowView {
     }
 }
 
-/// A message's row, in two lines as GNOME's: who and when, then the subject, its chips and marks; the account's
-/// label where the list holds several; the hover buttons over its trailing end. Its spoken words are the core's.
+/// A message's row as GNOME's (DESIGN.md, "The list"): the sender's picture at the start, then who and when over the
+/// subject and its marks, a line of label chips under them where the density has one (inline at the subject's end in
+/// Compact); the account's label where the list holds several; the hover buttons over its trailing end. Its measures
+/// are the core's (`ListMetrics`, the person's List Density) and its spoken words too.
 private final class MessageCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("message")
+    private let avatar = AvatarView()
     private let person = NSTextField(labelWithString: "")
     private let time = NSTextField(labelWithString: "")
     private let subject = NSTextField(labelWithString: "")
     private let account = NSTextField(labelWithString: "")
-    private let chips = NSTextField(labelWithString: "")
+    private let count = PillView()
+    private let chipsBelow = NSStackView()
+    private let chipsInline = NSStackView()
     private let unread = NSImageView()
     private let star = NSImageView()
     private let paperclip = NSImageView()
-    private let count = NSTextField(labelWithString: "")
     private let buttons = NSStackView()
     private var act: ((String) -> Void)?
     private var hover: [RowAct] = []
+    private var top: NSLayoutConstraint?
+    private var gap: NSLayoutConstraint?
+    private var pictureSize: [NSLayoutConstraint] = []
+    private var textStart: NSLayoutConstraint?
+    private var pictureStart: NSLayoutConstraint?
 
     var hovering = false {
         didSet {
@@ -339,22 +370,17 @@ private final class MessageCell: NSTableCellView {
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
-        for label in [person, time, subject, account, chips, count] {
+        for label in [person, time, subject, account] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            label.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(label)
         }
         time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        count.setContentCompressionResistancePriority(.required, for: .horizontal)
         time.textColor = .secondaryLabelColor
         time.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         account.textColor = .secondaryLabelColor
         account.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        chips.textColor = .secondaryLabelColor
-        chips.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        count.textColor = .secondaryLabelColor
-        count.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         unread.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
         unread.contentTintColor = .controlAccentColor
         unread.symbolConfiguration = .init(pointSize: 7, weight: .regular)
@@ -367,52 +393,88 @@ private final class MessageCell: NSTableCellView {
         buttons.orientation = .horizontal
         buttons.spacing = 2
         buttons.isHidden = true
-        for view in [unread, star, paperclip, buttons] as [NSView] {
+        for stack in [chipsBelow, chipsInline] {
+            stack.orientation = .horizontal
+            stack.spacing = 8
+            stack.alignment = .centerY
+            stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        for view in [avatar, person, count, account, time, subject, chipsBelow, chipsInline, unread, star, paperclip, buttons] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        let size = avatar.widthAnchor.constraint(equalToConstant: 40)
+        let tall = avatar.heightAnchor.constraint(equalToConstant: 40)
+        pictureSize = [size, tall]
+        let pictureStart = avatar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+        let textStart = person.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12)
+        let top = person.topAnchor.constraint(equalTo: topAnchor, constant: 14)
+        let gap = subject.topAnchor.constraint(equalTo: person.bottomAnchor, constant: 4)
+        (self.pictureStart, self.textStart, self.top, self.gap) = (pictureStart, textStart, top, gap)
         NSLayoutConstraint.activate([
-            unread.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            unread.centerYAnchor.constraint(equalTo: person.centerYAnchor),
-            unread.widthAnchor.constraint(equalToConstant: 10),
-            person.leadingAnchor.constraint(equalTo: unread.trailingAnchor, constant: 4),
-            person.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            count.leadingAnchor.constraint(equalTo: person.trailingAnchor, constant: 4),
-            count.firstBaselineAnchor.constraint(equalTo: person.firstBaselineAnchor),
+            size, tall, pictureStart, textStart, top, gap,
+            avatar.centerYAnchor.constraint(equalTo: centerYAnchor),
+            unread.trailingAnchor.constraint(equalTo: avatar.leadingAnchor, constant: -2),
+            unread.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
+            count.leadingAnchor.constraint(equalTo: person.trailingAnchor, constant: 6),
+            count.centerYAnchor.constraint(equalTo: person.centerYAnchor),
             account.leadingAnchor.constraint(greaterThanOrEqualTo: count.trailingAnchor, constant: 6),
             account.firstBaselineAnchor.constraint(equalTo: person.firstBaselineAnchor),
             time.leadingAnchor.constraint(equalTo: account.trailingAnchor, constant: 6),
-            time.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            time.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             time.firstBaselineAnchor.constraint(equalTo: person.firstBaselineAnchor),
-            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             buttons.centerYAnchor.constraint(equalTo: person.centerYAnchor),
             subject.leadingAnchor.constraint(equalTo: person.leadingAnchor),
-            subject.topAnchor.constraint(equalTo: person.bottomAnchor, constant: 2),
-            chips.leadingAnchor.constraint(greaterThanOrEqualTo: subject.trailingAnchor, constant: 6),
-            chips.firstBaselineAnchor.constraint(equalTo: subject.firstBaselineAnchor),
-            star.leadingAnchor.constraint(equalTo: chips.trailingAnchor, constant: 4),
+            chipsInline.leadingAnchor.constraint(greaterThanOrEqualTo: subject.trailingAnchor, constant: 6),
+            chipsInline.centerYAnchor.constraint(equalTo: subject.centerYAnchor),
+            star.leadingAnchor.constraint(equalTo: chipsInline.trailingAnchor, constant: 4),
             star.centerYAnchor.constraint(equalTo: subject.centerYAnchor),
             paperclip.leadingAnchor.constraint(equalTo: star.trailingAnchor, constant: 2),
-            paperclip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            paperclip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             paperclip.centerYAnchor.constraint(equalTo: subject.centerYAnchor),
+            chipsBelow.leadingAnchor.constraint(equalTo: person.leadingAnchor),
+            chipsBelow.topAnchor.constraint(equalTo: subject.bottomAnchor, constant: 4),
+            chipsBelow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    func show(_ line: MessageLine, act: @escaping (String) -> Void) {
+    func show(_ line: MessageLine, metrics: ListMetrics, picture: SenderPictures.Shown?, act: @escaping (String) -> Void) {
         self.act = act
+        top?.constant = CGFloat(metrics.padding)
+        gap?.constant = CGFloat(metrics.gap)
+        pictureStart?.constant = CGFloat(metrics.inset)
+        textStart?.constant = CGFloat(metrics.inset)
+        pictureSize.forEach { $0.constant = CGFloat(metrics.picture) }
+        avatar.show(initials: line.initials, picture: picture?.image, verified: picture?.verified ?? false,
+                    lookalike: picture?.lookalike, size: CGFloat(metrics.picture), mark: CGFloat(metrics.mark))
+        // Unread is semibold on the sender and the time; the subject is never bold, at full colour unread and at 75 % read.
+        let weight: NSFont.Weight = line.unread ? .semibold : .regular
+        person.font = .systemFont(ofSize: NSFont.systemFontSize, weight: weight)
         person.stringValue = line.person
-        person.font = line.unread ? .boldSystemFont(ofSize: NSFont.systemFontSize) : .systemFont(ofSize: NSFont.systemFontSize)
         person.toolTip = line.address
-        count.stringValue = line.count.map { "\($0)" } ?? ""
+        count.text = line.count.map { "\($0)" }
         time.stringValue = line.time
+        time.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: weight)
+        subject.font = .systemFont(ofSize: NSFont.systemFontSize)
+        subject.textColor = line.unread ? .labelColor : NSColor.labelColor.withAlphaComponent(0.75)
         subject.stringValue = line.subject
         subject.toolTip = line.found
         account.stringValue = line.accountLabel ?? ""
         account.textColor = line.tint.flatMap { NSColor(hex: $0) } ?? .secondaryLabelColor
-        chips.stringValue = line.chips.map(\.name).joined(separator: "  ")
+        let below = metrics.rowWithChips > metrics.row
+        for (stack, here) in [(chipsBelow, below), (chipsInline, !below)] {
+            for view in stack.arrangedSubviews { view.removeFromSuperview() }
+            stack.isHidden = !here || line.chips.isEmpty
+            if here {
+                for chip in line.chips {
+                    stack.addArrangedSubview(PillView(text: chip.name, tint: chip.colour.flatMap { NSColor(hex: $0) }))
+                }
+            }
+        }
         unread.isHidden = !line.unread
         star.isHidden = !line.starred
         paperclip.isHidden = !line.attachments
@@ -459,6 +521,101 @@ private final class MessageCell: NSTableCellView {
         default: "ellipsis"
         }
     }
+}
+
+/// A sender's picture in a circle: the picture where there is one, else the initials the core chose, with the verified
+/// mark on its corner for Proton's logo.
+private final class AvatarView: NSView {
+    private let image = NSImageView()
+    private let initials = NSTextField(labelWithString: "")
+    private let mark = NSImageView()
+    private let disc = NSView()
+    private var markSize: [NSLayoutConstraint] = []
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        disc.wantsLayer = true
+        disc.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.wantsLayer = true
+        image.layer?.masksToBounds = true
+        initials.alignment = .center
+        initials.textColor = .secondaryLabelColor
+        mark.image = NSImage(systemSymbolName: "checkmark.seal.fill", accessibilityDescription: nil)
+        mark.contentTintColor = .controlAccentColor
+        for view in [disc, image, initials, mark] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        let width = mark.widthAnchor.constraint(equalToConstant: 12)
+        let height = mark.heightAnchor.constraint(equalToConstant: 12)
+        markSize = [width, height]
+        NSLayoutConstraint.activate([
+            disc.leadingAnchor.constraint(equalTo: leadingAnchor), disc.trailingAnchor.constraint(equalTo: trailingAnchor),
+            disc.topAnchor.constraint(equalTo: topAnchor), disc.bottomAnchor.constraint(equalTo: bottomAnchor),
+            image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
+            image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
+            initials.centerXAnchor.constraint(equalTo: centerXAnchor), initials.centerYAnchor.constraint(equalTo: centerYAnchor),
+            mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 2), mark.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 2),
+            width, height,
+        ])
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    func show(initials text: String, picture: NSImage?, verified: Bool, lookalike: String?, size: CGFloat, mark side: CGFloat) {
+        disc.layer?.cornerRadius = size / 2
+        image.layer?.cornerRadius = size / 2
+        initials.stringValue = text
+        initials.font = .systemFont(ofSize: size * 0.36, weight: .medium)
+        initials.isHidden = picture != nil
+        image.image = picture
+        image.isHidden = picture == nil
+        mark.isHidden = !verified
+        markSize.forEach { $0.constant = side }
+        toolTip = lookalike
+    }
+}
+
+/// A small rounded label: a conversation's count beside its senders, a label's chip under the subject.
+private final class PillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    var text: String? {
+        didSet {
+            label.stringValue = text ?? ""
+            isHidden = text == nil
+        }
+    }
+
+    init(text: String? = nil, tint: NSColor? = nil) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        let tint = tint ?? .secondaryLabelColor
+        layer?.backgroundColor = tint.withAlphaComponent(0.18).cgColor
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize - 1)
+        label.textColor = .labelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 18),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 160),
+        ])
+        self.text = text
+        if text == nil { isHidden = true }
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
 }
 
 /// A note in the list: a failed list's words, the line a held or late list says, the empty page, the spinner.

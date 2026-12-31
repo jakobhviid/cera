@@ -11572,3 +11572,44 @@ async fn new_mail_chosen_in_settings_asks_proton_nothing() {
     let first = fake.settled_count().await - before;
     within("New Mail chosen", &NEW_MAIL_CHOSEN, first, 0);
 }
+
+/// The Mac's list asks Proton what GNOME's asks: changing its order opens it anew, which asks the place's count and
+/// nothing else (the rows come from the store), a step to the next row and the senders' pictures ask nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_macs_list_asks_only_the_places_count_when_its_order_changes_and_nothing_for_a_step_or_a_picture() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, ContactsAnswer, ContactsRequest};
+    use cera_wire::views::View;
+    let fake = remote::kept_bob_inbox().await;
+    let process = remote::process(&fake).await;
+    let (mail, _events) = remote::app(&process, App::Mail).await;
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = remote::until(&mut inbox, |rows| remote::messages(rows).len() == 3).await;
+    let keys: Vec<String> = remote::messages(&rows).iter().map(|line| line.key.clone()).collect();
+    settled_count(&fake).await;
+    let asked = || async {
+        fake.server()
+            .received_requests()
+            .await
+            .expect("recorded")
+            .into_iter()
+            .filter(|request| !request.url.path().contains("/v6/events/"))
+            .map(|request| request.url.path().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let before = asked().await;
+    mail.command(Command { name: "sort-subject".into(), view: Some(inbox.view()), ..Command::default() }).await.expect("answered");
+    remote::until(&mut inbox, |rows| remote::messages(rows).len() == 3 && matches!(rows, cera_wire::views::Rows::Mailbox(rows) if rows.iter().any(|row| matches!(row, cera_wire::views::MailRow::Note(note) if note.kind == "head" && note.shaped)))).await;
+    settled_count(&fake).await;
+    let reshaped: Vec<String> = asked().await.into_iter().skip(before.len()).collect();
+    assert!(reshaped.iter().all(|path| path.ends_with("/messages/count")) && reshaped.len() <= 1, "{reshaped:?}");
+    let before = asked().await.len();
+    mail.select(inbox.view(), vec![keys[0].clone()]).await.expect("said");
+    mail.command(Command { name: "next-message".into(), view: Some(inbox.view()), ..Command::default() }).await.expect("answered");
+    let answer = mail.contacts(ContactsRequest::SenderPictures { keys, dark: true }).await.expect("answered");
+    assert!(matches!(answer, ContactsAnswer::SenderPictures { .. }));
+    settled_count(&fake).await;
+    assert_eq!(asked().await.len(), before, "a step and a picture ask Proton nothing");
+    drop(inbox);
+    process.quit();
+}

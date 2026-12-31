@@ -2502,41 +2502,28 @@ impl MailWindow {
         self.zoom_actions_follow();
     }
 
-    /// The filter's menu (DESIGN.md, "The list"): what to show, one account's mail in a merged mailbox, the order.
+    /// The filter's menu (DESIGN.md, "The list"): the core's sections (`cera_core::list_views::menu`), each choice
+    /// bound to the window's action of its command.
     fn filter_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
-        let show = gio::Menu::new();
-        show.append(Some("Unread Only"), Some("win.filter-unread"));
-        show.append(Some("Starred Only"), Some("win.filter-starred"));
-        show.append(Some("With Attachments"), Some("win.filter-attachments"));
-        show.append(Some("To Me"), Some("win.filter-to-me"));
-        menu.append_section(Some("Show"), &show);
-        let opened = self.opened.borrow();
-        if opened.len() > 1 {
-            let accounts = gio::Menu::new();
-            let all = gio::MenuItem::new(Some("All Accounts"), None);
-            all.set_action_and_target_value(Some("win.filter-account"), Some(&"".to_variant()));
-            accounts.append_item(&all);
-            for (account, _) in opened.iter() {
-                let item = gio::MenuItem::new(Some(&label(account)), None);
-                item.set_action_and_target_value(Some("win.filter-account"), Some(&account.user_id.to_variant()));
-                accounts.append_item(&item);
+        let accounts: Vec<(String, String)> = self.opened.borrow().iter().map(|(account, _)| (account.user_id.clone(), label(account))).collect();
+        // The checks are the window's stateful actions' (`show_shape`), so the menu is made from the default.
+        for section in cera_core::list_views::menu(&Saved::default(), &accounts) {
+            let part = gio::Menu::new();
+            for choice in &section.items {
+                let item = gio::MenuItem::new(Some(choice.words()), None);
+                match (choice.command, &choice.to) {
+                    ("filter-account", Some(to)) => item.set_action_and_target_value(Some("win.filter-account"), Some(&to.to_variant())),
+                    (command, _) if command.starts_with("sort-") && command != "sort-reversed" => item.set_action_and_target_value(
+                        Some("win.sort"),
+                        Some(&command.trim_start_matches("sort-").to_variant()),
+                    ),
+                    (command, _) => item.set_action_and_target_value(Some(&format!("win.{command}")), None),
+                }
+                part.append_item(&item);
             }
-            menu.append_section(Some("Account"), &accounts);
+            menu.append_section(section.heading, &part);
         }
-        let sort = gio::Menu::new();
-        for (title, by) in
-            [("Date", Sort::Date), ("Sender", Sort::Sender), ("Subject", Sort::Subject), ("Size", Sort::Size), ("Unread First", Sort::UnreadFirst)]
-        {
-            let item = gio::MenuItem::new(Some(title), None);
-            item.set_action_and_target_value(Some("win.sort"), Some(&sort_name(by).to_variant()));
-            sort.append_item(&item);
-        }
-        sort.append(Some("Reverse Order"), Some("win.sort-reversed"));
-        menu.append_section(Some("Sort By"), &sort);
-        let clear = gio::Menu::new();
-        clear.append(Some("Show All Messages"), Some("win.clear-filter"));
-        menu.append_section(None, &clear);
         menu
     }
 

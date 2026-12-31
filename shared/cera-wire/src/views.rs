@@ -647,6 +647,9 @@ pub struct MessageLine {
     pub person: String,
     /// The first person alone, for the picture's initials; empty where the row names no one.
     pub first: String,
+    /// The picture's initials (`cera_core::initials`); empty where the row names no one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub initials: String,
     /// The address beside the name, for the pointer, where a name shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
@@ -709,6 +712,49 @@ pub struct NoteLine {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
+    /// The head's filter and sort menu, in order (`cera_core::list_views::menu`); none on another note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<ShapeChoice>,
+    /// The head's list is filtered or not in its default order: the menu's button is drawn as active.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shaped: bool,
+    /// The head's measures of a row at the person's List Density (`cera_core::preferences::Density`), in points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<ListMetrics>,
+}
+
+/// How big a Mail list's rows are at the density chosen: the same numbers on both platforms (DESIGN.md, "The list").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListMetrics {
+    /// A row of two lines, and one with a line of label chips under them (the same where the chips are inline).
+    pub row: i32,
+    pub row_with_chips: i32,
+    pub picture: i32,
+    pub padding: i32,
+    pub gap: i32,
+    pub inset: i32,
+    /// Each line of text.
+    pub line: i32,
+    /// The verified mark on the picture's corner, which grows with the picture.
+    pub mark: i32,
+}
+
+/// One line of a list's filter and sort menu: a heading, a separator, or a choice with its command, and `to` where the
+/// command takes an account (`filter-account`; empty for all accounts), checked while it is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeChoice {
+    /// The words drawn; for a heading, its words; empty for a separator.
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heading: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separator: bool,
 }
 
 /// One row of a conversation read, in the order drawn (`cera_core::remote::conversation`; DESIGN.md, "The
@@ -878,7 +924,7 @@ mod tests {
     #[test]
     fn a_mailboxs_rows_are_keyed_messages_and_notes() {
         let rows = Rows::Mailbox(vec![
-            MailRow::Note(NoteLine { key: "head".into(), kind: "head".into(), title: Some("Inbox".into()), words: None }),
+            MailRow::Note(NoteLine { key: "head".into(), kind: "head".into(), title: Some("Inbox".into()), words: None, ..NoteLine::default() }),
             MailRow::Message(MessageLine { key: "u1/1/c9".into(), account: "u1".into(), id: 9, conversation: true, ..MessageLine::default() }),
         ]);
         let json = serde_json::to_value(&rows).expect("JSON");

@@ -111,6 +111,149 @@ pub fn sort_named(name: &str) -> Option<Sort> {
     [Sort::Date, Sort::Sender, Sort::Subject, Sort::Size, Sort::UnreadFirst].into_iter().find(|sort| sort_name(*sort) == name)
 }
 
+/// One choice of the list's filter and sort menu: its title, the command it sends (with `to`, the account's user ID
+/// for the account choices, empty for all of them) and whether it is on now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub title: &'static str,
+    /// The account's label for an account choice; else the title.
+    pub label: Option<String>,
+    pub command: &'static str,
+    pub to: Option<String>,
+    pub checked: bool,
+}
+
+impl Choice {
+    /// The words drawn.
+    pub fn words(&self) -> &str {
+        self.label.as_deref().unwrap_or(self.title)
+    }
+}
+
+/// A group of choices, under a heading where it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub heading: Option<&'static str>,
+    pub items: Vec<Choice>,
+}
+
+/// The commands that change a list's filter or order, by name: what GNOME's filter menu and the Mac's View menu and
+/// list header send. The `show-` and `sort-` commands set; the `filter-` ones and `sort-reversed` turn; `clear-filter`
+/// puts the list back to the default.
+pub const SHAPE_COMMANDS: [&str; 16] = [
+    "show-unread",
+    "show-starred",
+    "show-attachments",
+    "show-to-me",
+    "filter-unread",
+    "filter-starred",
+    "filter-attachments",
+    "filter-to-me",
+    "filter-account",
+    "clear-filter",
+    "sort-date",
+    "sort-sender",
+    "sort-subject",
+    "sort-size",
+    "sort-unread",
+    "sort-reversed",
+];
+
+/// The filter and sort menu of a list (DESIGN.md, "The list"), the same on GNOME and the Mac: what to show, one account's
+/// mail where the list may be merged over several (`accounts`: user ID and label, in the sidebar's order), the order,
+/// and Show All Messages. Each choice says whether it is on for `saved`.
+pub fn menu(saved: &Saved, accounts: &[(String, String)]) -> Vec<Section> {
+    let shape = &saved.shape;
+    let choice = |title: &'static str, command: &'static str, checked: bool| Choice { title, label: None, command, to: None, checked };
+    let mut sections = vec![Section {
+        heading: Some("Show"),
+        items: vec![
+            choice("Unread Only", "filter-unread", shape.unread),
+            choice("Starred Only", "filter-starred", shape.starred),
+            choice("With Attachments", "filter-attachments", shape.attachments),
+            choice("To Me", "filter-to-me", shape.to_me),
+        ],
+    }];
+    if accounts.len() > 1 {
+        let mut items = vec![Choice { to: Some(String::new()), checked: saved.account.is_none(), ..choice("All Accounts", "filter-account", false) }];
+        for (user, label) in accounts {
+            items.push(Choice {
+                label: Some(label.clone()),
+                to: Some(user.clone()),
+                checked: saved.account.as_deref() == Some(user),
+                ..choice("", "filter-account", false)
+            });
+        }
+        sections.push(Section { heading: Some("Account"), items });
+    }
+    let mut order: Vec<Choice> = [
+        ("Date", "sort-date", Sort::Date),
+        ("Sender", "sort-sender", Sort::Sender),
+        ("Subject", "sort-subject", Sort::Subject),
+        ("Size", "sort-size", Sort::Size),
+        ("Unread First", "sort-unread", Sort::UnreadFirst),
+    ]
+    .into_iter()
+    .map(|(title, command, sort)| choice(title, command, shape.sort == sort))
+    .collect();
+    order.push(choice("Reverse Order", "sort-reversed", shape.reversed));
+    sections.push(Section { heading: Some("Sort By"), items: order });
+    sections.push(Section { heading: None, items: vec![choice("Show All Messages", "clear-filter", false)] });
+    sections
+}
+
+/// `saved` after the command `name` (one of [`SHAPE_COMMANDS`]) with the account `to` for `filter-account`; none for
+/// a name that is no change of a list's shape.
+pub fn apply(saved: &Saved, name: &str, to: Option<&str>) -> Option<Saved> {
+    let mut now = saved.clone();
+    let shape = &mut now.shape;
+    match name {
+        "show-unread" => shape.unread = true,
+        "show-starred" => shape.starred = true,
+        "show-attachments" => shape.attachments = true,
+        "show-to-me" => shape.to_me = true,
+        "filter-unread" => shape.unread = !shape.unread,
+        "filter-starred" => shape.starred = !shape.starred,
+        "filter-attachments" => shape.attachments = !shape.attachments,
+        "filter-to-me" => shape.to_me = !shape.to_me,
+        "sort-reversed" => shape.reversed = !shape.reversed,
+        "filter-account" => now.account = to.filter(|user| !user.is_empty()).map(str::to_owned),
+        "clear-filter" => now = Saved::default(),
+        _ => {
+            let sort = name.strip_prefix("sort-").and_then(sort_named_command)?;
+            shape.sort = sort;
+        }
+    }
+    Some(now)
+}
+
+/// The order a `sort-…` command names.
+fn sort_named_command(rest: &str) -> Option<Sort> {
+    match rest {
+        "date" => Some(Sort::Date),
+        "sender" => Some(Sort::Sender),
+        "subject" => Some(Sort::Subject),
+        "size" => Some(Sort::Size),
+        "unread" => Some(Sort::UnreadFirst),
+        _ => None,
+    }
+}
+
+/// The row to select when the person steps through a list of `rows` (each whether it is unread): from the last row
+/// selected going down, from the first going up (from the top, or the bottom going up, with none selected), to the
+/// next row, or the next unread one. None when there is none that way.
+pub fn step(rows: &[bool], selected: &[usize], forward: bool, unread: bool) -> Option<usize> {
+    let count = rows.len();
+    let wanted = |at: usize| !unread || rows[at];
+    if forward {
+        let start = selected.iter().max().map_or(0, |at| at + 1);
+        (start..count).find(|&at| wanted(at))
+    } else {
+        let end = selected.iter().min().copied().unwrap_or(count).min(count);
+        (0..end).rev().find(|&at| wanted(at))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +289,51 @@ mod tests {
         let mut none = Shapes::load(None);
         none.set("all/Inbox", unread.clone());
         assert_eq!(none.get("all/Inbox"), unread, "held for the run with no folder");
+    }
+
+    #[test]
+    fn the_filter_menu_says_what_is_on_and_each_choice_changes_the_shape_it_names() {
+        let accounts = [("u1".to_owned(), "Work".to_owned()), ("u2".to_owned(), "Home".to_owned())];
+        let mut saved = Saved::default();
+        let words = |sections: &[Section]| -> Vec<String> { sections.iter().flat_map(|section| section.items.iter().map(|item| item.words().to_owned())).collect() };
+        let menu_now = menu(&saved, &accounts);
+        assert_eq!(
+            words(&menu_now),
+            ["Unread Only", "Starred Only", "With Attachments", "To Me", "All Accounts", "Work", "Home", "Date", "Sender", "Subject", "Size", "Unread First", "Reverse Order", "Show All Messages"]
+        );
+        assert_eq!(menu_now.iter().map(|section| section.heading).collect::<Vec<_>>(), [Some("Show"), Some("Account"), Some("Sort By"), None]);
+        let on = |sections: &[Section]| -> Vec<String> { sections.iter().flat_map(|s| s.items.iter().filter(|item| item.checked).map(|item| item.words().to_owned())).collect() };
+        assert_eq!(on(&menu_now), ["All Accounts", "Date"]);
+        for (command, to) in [("filter-unread", None), ("sort-sender", None), ("sort-reversed", None), ("filter-account", Some("u2"))] {
+            saved = apply(&saved, command, to).expect("a change of shape");
+        }
+        assert_eq!(on(&menu(&saved, &accounts)), ["Unread Only", "Home", "Sender", "Reverse Order"]);
+        assert_eq!(apply(&saved, "filter-unread", None).map(|saved| saved.shape.unread), Some(false), "a switch turns");
+        assert_eq!(apply(&saved, "show-unread", None).map(|saved| saved.shape.unread), Some(true), "a Show sets");
+        assert_eq!(apply(&saved, "filter-account", Some("")).and_then(|saved| saved.account), None, "All Accounts");
+        assert!(apply(&saved, "clear-filter", None).expect("cleared").is_default());
+        assert_eq!(apply(&saved, "archive", None), None);
+        assert_eq!(apply(&saved, "sort-nonsense", None), None);
+        assert!(menu(&saved, &accounts[..1]).iter().all(|section| section.heading != Some("Account")), "one account: no choice of account");
+        for name in SHAPE_COMMANDS {
+            assert!(apply(&Saved::default(), name, Some("u1")).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn stepping_goes_from_the_last_row_selected_down_and_the_first_up() {
+        let unread = [false, true, false, false, true, false];
+        assert_eq!(step(&unread, &[], true, false), Some(0), "nothing selected: the top");
+        assert_eq!(step(&unread, &[], false, false), Some(5), "nothing selected, going up: the bottom");
+        assert_eq!(step(&unread, &[2], true, false), Some(3));
+        assert_eq!(step(&unread, &[1, 2], true, false), Some(3), "from the last of several");
+        assert_eq!(step(&unread, &[1, 2], false, false), Some(0), "from the first of several");
+        assert_eq!(step(&unread, &[0], false, false), None, "none above the first");
+        assert_eq!(step(&unread, &[5], true, false), None, "none below the last");
+        assert_eq!(step(&unread, &[0], true, true), Some(1));
+        assert_eq!(step(&unread, &[1], true, true), Some(4));
+        assert_eq!(step(&unread, &[4], false, true), Some(1));
+        assert_eq!(step(&unread, &[5], true, true), None);
+        assert_eq!(step(&[], &[], true, false), None);
     }
 }

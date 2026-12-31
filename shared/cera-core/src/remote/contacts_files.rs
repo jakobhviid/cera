@@ -14,7 +14,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
-use cera_wire::messages::{ContactsAccount, ContactsAnswer, ContactsFacts, DuplicateSet, EncryptionAsk, GroupChoice, ImportFile, KeyedPicture, Note, Question};
+use cera_wire::messages::{ContactsAccount, ContactsAnswer, ContactsFacts, DuplicateSet, EncryptionAsk, GroupChoice, ImportFile, KeyedPicture, Note, Question, SenderPictureRow};
 use cera_wire::views::{ContactForm, NameStyle};
 use qrcode::{Color, EcLevel, QrCode};
 
@@ -119,6 +119,29 @@ pub(super) async fn pictures(inner: &Inner, keys: &[String]) -> ContactsAnswer {
         }
     }
     ContactsAnswer::Pictures { found }
+}
+
+/// The pictures of the senders of the Mail list's rows `keys`, as GNOME's list asks for them
+/// (`OpenAccount::sender_picture_in`): the contact's photo from the card that names the sender in any open account, the
+/// logo, the picture the person allowed, the website's icon, else none for the initials. The store only.
+pub(super) async fn sender_pictures(inner: &Inner, keys: &[String], dark: bool) -> ContactsAnswer {
+    let served: Vec<super::Served> = inner.accounts.borrow().iter().cloned().collect();
+    let among: Vec<Arc<crate::core::OpenAccount>> = served.iter().filter_map(|served| served.open.clone()).collect();
+    let save_in = inner.serving.data.as_ref().and_then(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in);
+    let states = inner.mailboxes.states();
+    let mut found = Vec::new();
+    for key in keys {
+        let Some((state, feed)) = states.iter().find_map(|state| state.row(key).map(|feed| (state, feed))) else { continue };
+        let Some((open, _)) = state.opened.get(feed.account) else { continue };
+        let picture = open.sender_picture_in(&feed.row, dark, &among, save_in.as_deref()).await.ok().flatten();
+        found.push(SenderPictureRow {
+            key: key.clone(),
+            verified: picture.as_ref().is_some_and(crate::senders::SenderPicture::verified),
+            lookalike: picture.as_ref().and_then(|picture| picture.lookalike.as_ref()).map(crate::senders::Lookalike::words),
+            picture: picture.and_then(|picture| picture.image).map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes)),
+        });
+    }
+    ContactsAnswer::SenderPictures { found }
 }
 
 /// The account and numbers of `keys`, all of one account, else why not.

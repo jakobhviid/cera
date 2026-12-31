@@ -532,21 +532,10 @@ impl MessageList {
     pub fn step(&self, forward: bool, unread: bool) -> bool {
         let count = self.store.n_items();
         let selected = self.selection.selection();
-        let from = match (selected.size(), forward) {
-            (0, true) => None,
-            (0, false) => Some(count),
-            (_, true) => Some(selected.maximum()),
-            (_, false) => Some(selected.minimum()),
-        };
-        let wanted = |at: u32| !unread || self.row_at(at).is_some_and(|row| row.row.unread);
-        let found = if forward {
-            let start = from.map_or(0, |at| at + 1);
-            (start..count).find(|&at| wanted(at))
-        } else {
-            (0..from.unwrap_or(count)).rev().find(|&at| wanted(at))
-        };
-        let Some(at) = found else { return false };
-        select_at(&self.view, &self.keyboard, at);
+        let chosen: Vec<usize> = if selected.is_empty() { Vec::new() } else { vec![selected.minimum() as usize, selected.maximum() as usize] };
+        let flags: Vec<bool> = (0..count).map(|at| self.row_at(at).is_some_and(|row| row.row.unread)).collect();
+        let Some(at) = cera_core::list_views::step(&flags, &chosen, forward, unread) else { return false };
+        select_at(&self.view, &self.keyboard, at as u32);
         true
     }
 

@@ -35,6 +35,10 @@ final class MailModel {
     private(set) var paneDraft: Composers.PaneDraft?
     /// Opens the row `key`'s conversation in a window of its own: set by the window, which has SwiftUI's openWindow.
     var openViewer: ((String) -> Void)?
+    /// Pops the list header's filter and sort menu (Filter and Sort…, ⌘L): set by the header's button.
+    var popFilter: (() -> Void)?
+    /// The pictures of the rows' senders, as the core's rules give them (mac/Mail/Viewer/SenderPictures.swift).
+    let senders = SenderPictures()
 
     private var placesView: OpenView?
     private var list: OpenView?
@@ -47,6 +51,14 @@ final class MailModel {
     var head: NoteLine? {
         rows.lazy.compactMap { if case .note(let note) = $0, note.kind == "head" { note } else { nil } }.first
     }
+
+    /// The commands on the list as a whole, not on its rows: its filter and order, the steps between rows.
+    private static let onTheList: Set<String> = [
+        "show-unread", "show-starred", "show-attachments", "show-to-me", "clear-filter", "sort-date", "sort-sender",
+        "sort-subject", "sort-size", "sort-unread", "filter-unread", "filter-starred", "filter-attachments",
+        "filter-to-me", "filter-account", "sort-reversed", "next-message", "previous-message", "next-unread",
+        "previous-unread",
+    ]
 
     /// The window opened: the places and the list of the place it shows.
     func open() {
@@ -182,6 +194,14 @@ final class MailModel {
 
     /// A command on rows: the selection's (a menu, a key), or one row's (a swipe, a hover button), by their keys.
     func run(_ name: String, on keys: [String]) {
+        if name == "filter" {
+            popFilter?()
+            return
+        }
+        if Self.onTheList.contains(name) {
+            onList(name, to: nil)
+            return
+        }
         guard let client = ClientModel.shared.client, !keys.isEmpty, !own(name, on: keys) else { return }
         ClientModel.shared.note("asked: \(name) on \(keys.count)")
         let command = Command(
@@ -192,6 +212,20 @@ final class MailModel {
             case .refused(let words), .lost(let words):
                 ClientModel.shared.note("\(name): \(words)")
                 ClientModel.shared.say(words)
+            }
+        }
+    }
+
+    /// A command on the list itself: its filter or order changed (kept by the core for this mailbox, the list made
+    /// anew), or a step to the row before or after (the core says which, as a follow). `to` names an account for the
+    /// account choices of the filter menu.
+    func onList(_ name: String, to: String?) {
+        guard let client = ClientModel.shared.client, let view = list?.wire() else { return }
+        let command = Command(name: name, account: nil, ids: [], threads: false, place: nil, rows: [], view: view, to: to)
+        Task {
+            switch await client.command(command: command) {
+            case .done: break
+            case .refused(let words), .lost(let words): ClientModel.shared.say(words)
             }
         }
     }
@@ -207,7 +241,10 @@ final class MailModel {
         case .mailbox(let rows):
             let chosen = Set(selected)
             let before = messages.filter { chosen.contains($0.key) }
+            let oldHead = head
             self.rows = rows
+            // The list's filter or order changed: what the menus may do (Show Unread Only, Sort by Sender) is said again.
+            if head?.menu != oldHead?.menu, selection != nil { list?.select(rows: selected) }
             let listed = Set(messages.map(\.key))
             let kept = selected.filter(listed.contains)
             if kept != selected {

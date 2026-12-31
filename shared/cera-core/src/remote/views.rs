@@ -545,11 +545,13 @@ pub(super) async fn feed<D, R>(
 pub(super) async fn subscribe_mailbox(inner: Arc<super::Inner>, view: ViewId, mailbox: Arc<super::mailbox::Mailbox>, out: mpsc::Sender<Frame>) {
     let clock = Arc::clone(&inner.serving.clock);
     let settings = inner.serving.data.as_ref().map(|data| data.join(crate::preferences::FILE));
-    let current = mailbox.current.clone();
+    // The list is worded again when a setting changes (its density, hover buttons, swipes), as GNOME's follows them.
+    let kept = inner.views.settings(&inner, false);
+    let current = joined(mailbox.current.clone(), kept.current.clone());
     feed(
         view,
         current,
-        move |state| {
+        move |(state, _)| {
             let preferences = settings.as_deref().map_or_else(crate::preferences::Preferences::default, crate::preferences::Preferences::load);
             super::mailbox::rows(state, &clock, &preferences)
         },
@@ -558,7 +560,7 @@ pub(super) async fn subscribe_mailbox(inner: Arc<super::Inner>, view: ViewId, ma
         out,
     )
     .await;
-    drop(mailbox);
+    drop((mailbox, kept));
 }
 
 /// Feeds the conversation `conversation` to one subscription, worded with the person's clock and settings.

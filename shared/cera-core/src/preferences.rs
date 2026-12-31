@@ -337,6 +337,44 @@ impl Density {
 
     /// Each line of text is this high, in every density.
     pub const LINE: i32 = 20;
+
+    /// The verified mark on a sender's picture grows with it: 14 at 48, 12 at 40, 10 at 32.
+    pub fn verified_mark(self) -> i32 {
+        match self.picture() {
+            48.. => 14,
+            40.. => 12,
+            _ => 10,
+        }
+    }
+
+    /// Whether label chips are a line under the subject (Comfortable and Relaxed), else inline at its end (Compact).
+    pub fn chips_below(self) -> bool {
+        self != Density::Compact
+    }
+
+    /// How many label chips show before "+N": two under the subject, one inline.
+    pub fn chips_shown(self) -> usize {
+        if self.chips_below() { 2 } else { 1 }
+    }
+
+    /// A row with label chips: a line and a gap taller where the chips are a line of their own (96, 112), else the same.
+    pub fn row_with_chips(self) -> i32 {
+        if self.chips_below() { self.row_height() + self.gap() + Self::LINE } else { self.row_height() }
+    }
+
+    /// The measures a list is drawn with, as the apps have them over the wire.
+    pub fn metrics(self) -> cera_wire::views::ListMetrics {
+        cera_wire::views::ListMetrics {
+            row: self.row_height(),
+            row_with_chips: self.row_with_chips(),
+            picture: self.picture(),
+            padding: self.padding(),
+            gap: self.gap(),
+            inset: self.inset(),
+            line: Self::LINE,
+            mark: self.verified_mark(),
+        }
+    }
 }
 
 /// The message text sizes, as percentages. The first and last are the limits for a value kept on this computer.

@@ -80,6 +80,21 @@ pub const SERVED: &[&str] = &[
     "go-to-favorite-7",
     "go-to-favorite-8",
     "go-to-favorite-9",
+    "show-unread",
+    "show-starred",
+    "show-attachments",
+    "show-to-me",
+    "clear-filter",
+    "sort-date",
+    "sort-sender",
+    "sort-subject",
+    "sort-size",
+    "sort-unread",
+    "next-message",
+    "previous-message",
+    "next-unread",
+    "previous-unread",
+    "filter",
 ];
 
 /// The served commands that act on the rows selected in a Mail window, or on the place it lists: served through the
@@ -115,6 +130,21 @@ const ON_SELECTION: &[&str] = &[
     "go-to-favorite-7",
     "go-to-favorite-8",
     "go-to-favorite-9",
+    "show-unread",
+    "show-starred",
+    "show-attachments",
+    "show-to-me",
+    "clear-filter",
+    "sort-date",
+    "sort-sender",
+    "sort-subject",
+    "sort-size",
+    "sort-unread",
+    "next-message",
+    "previous-message",
+    "next-unread",
+    "previous-unread",
+    "filter",
 ];
 
 /// The commands the Contacts app does from its menu with what it has selected or shows (10F, 10F2): enabled in its menus
@@ -371,6 +401,7 @@ fn mail_menus() -> Vec<MenuRow> {
             vec![
                 command(Table::Mail, "show-sidebar"),
                 separator(),
+                command(Table::Mail, "filter"),
                 command(Table::Mail, "show-unread"),
                 command(Table::Mail, "show-starred"),
                 command(Table::Mail, "show-attachments"),

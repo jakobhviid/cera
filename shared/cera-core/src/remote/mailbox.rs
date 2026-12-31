@@ -137,6 +137,11 @@ pub(super) struct State {
     /// The events Proton's invitation mails are about, by the feed's account and the row's ID, as the store names them
     /// (`invite_names`): the rows say them in place of Proton's subject.
     pub(super) invites: std::collections::HashMap<(usize, u64), crate::invite_names::InviteName>,
+    /// The open accounts' cards' names, read from the stores (no request) and again when a card changes: a row names a
+    /// person by their card before the name the mail gave (`card_names`).
+    pub(super) cards: Arc<crate::card_names::CardNames>,
+    /// The accounts the filter may choose between, as the list could be merged over them: user ID and label.
+    pub(super) choosable: Vec<(String, String)>,
 }
 
 /// How long a row the store could not name waits before it is asked again, as GNOME's rows wait (`invite_rows`).
@@ -203,6 +208,8 @@ impl State {
 pub(super) struct Mailbox {
     pub(super) current: watch::Receiver<Arc<State>>,
     more: mpsc::UnboundedSender<()>,
+    /// A change of the list's filter or order, by the command's name and its account.
+    shaped: mpsc::UnboundedSender<(String, Option<String>)>,
     task: tokio::task::AbortHandle,
 }
 
@@ -216,6 +223,12 @@ impl Mailbox {
     /// The person scrolled to the end: the next page, if the list has more.
     pub(super) fn more(&self) {
         let _ = self.more.send(());
+    }
+
+    /// The person changed the list's filter or order (`list_views::SHAPE_COMMANDS`): kept for the mailbox, and the list
+    /// made anew for every app that has it open.
+    pub(super) fn reshape(&self, command: &str, to: Option<String>) {
+        let _ = self.shaped.send((command.to_owned(), to));
     }
 }
 
@@ -235,8 +248,9 @@ impl Mailboxes {
         }
         let (sender, current) = watch::channel(Arc::new(State::default()));
         let (more, asked) = mpsc::unbounded_channel();
-        let task = tokio::spawn(keep(Arc::downgrade(inner), key.to_owned(), sender, asked)).abort_handle();
-        let made = Arc::new(Mailbox { current, more, task });
+        let (shaped, reshaped) = mpsc::unbounded_channel();
+        let task = tokio::spawn(keep(Arc::downgrade(inner), key.to_owned(), sender, asked, reshaped)).abort_handle();
+        let made = Arc::new(Mailbox { current, more, shaped, task });
         open.insert(key.to_owned(), Arc::downgrade(&made));
         made
     }
@@ -261,9 +275,58 @@ async fn accounts_now(served: &[Served]) -> Vec<(String, String, Places, Arc<Ope
     now
 }
 
+/// Rings once for every change of an open account's contacts, for as long as it is held: its watchers stop with it.
+struct CardRing {
+    rung: Arc<Notify>,
+    watchers: Vec<tokio::task::AbortHandle>,
+}
+
+impl CardRing {
+    fn of(accounts: &[Arc<OpenAccount>]) -> Self {
+        let rung = Arc::new(Notify::new());
+        let watchers = accounts
+            .iter()
+            .map(|account| {
+                let (account, rung) = (Arc::clone(account), Arc::clone(&rung));
+                tokio::spawn(async move {
+                    let Ok(mut watch) = account.watch_contacts().await else { return };
+                    while watch.next().await {
+                        rung.notify_one();
+                    }
+                })
+                .abort_handle()
+            })
+            .collect();
+        Self { rung, watchers }
+    }
+}
+
+impl Drop for CardRing {
+    fn drop(&mut self) {
+        for watcher in &self.watchers {
+            watcher.abort();
+        }
+    }
+}
+
+/// How long after a card changes the names are read again, once for a burst (GNOME's `card_names::SETTLE`).
+const CARDS_SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The cards' names of `accounts` as the person's Save Contacts In reads them.
+async fn read_cards(accounts: &[Arc<OpenAccount>], data: Option<&std::path::Path>) -> Arc<crate::card_names::CardNames> {
+    let save_in = data.and_then(|data| Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in);
+    Arc::new(crate::card_names::CardNames::read(accounts).await.with_save_in(save_in))
+}
+
 /// Keeps the list of `key` current: opened when it is first asked for and again when the accounts served change, fed
 /// by the core's `Feed`.
-async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>, mut asked: mpsc::UnboundedReceiver<()>) {
+async fn keep(
+    inner: Weak<Inner>,
+    key: String,
+    sender: watch::Sender<Arc<State>>,
+    mut asked: mpsc::UnboundedReceiver<()>,
+    mut reshaped: mpsc::UnboundedReceiver<(String, Option<String>)>,
+) {
     let Some(mut accounts) = inner.upgrade().map(|inner| inner.accounts.subscribe()) else { return };
     let mut named = Named::new();
     loop {
@@ -290,6 +353,14 @@ async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>
         let shown = if shown.is_empty() { opening.places.clone() } else { shown };
         let merged = shown.len() > 1;
         let mut state = State { opening: opening.clone(), saved: saved.clone(), ..State::default() };
+        state.choosable = opening
+            .places
+            .iter()
+            .filter_map(|(user, _)| now.iter().find(|(known, ..)| known == user).map(|(user, label, ..)| (user.clone(), label.clone())))
+            .collect();
+        let cards_of: Vec<Arc<OpenAccount>> = now.iter().map(|(.., open)| Arc::clone(open)).collect();
+        state.cards = read_cards(&cards_of, data.as_deref()).await;
+        let ring = CardRing::of(&cards_of);
         for (user, place) in &shown {
             let Some((_, label, _, open)) = now.iter().find(|(known, ..)| known == user) else { continue };
             state.users.push(user.clone());
@@ -344,6 +415,15 @@ async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>
                         feed.more();
                     }
                 }
+                () = ring.rung.notified() => {
+                    // A card changed: the names read again once the burst has settled, from the stores.
+                    tokio::time::sleep(CARDS_SETTLE).await;
+                    let read = read_cards(&cards_of, data.as_deref()).await;
+                    if *read != *state.cards {
+                        state.cards = read;
+                        sender.send_replace(Arc::new(state.clone()));
+                    }
+                }
                 () = &mut spinner, if !state.answered && !state.slow => {
                     state.slow = true;
                     sender.send_replace(Arc::new(state.clone()));
@@ -352,6 +432,15 @@ async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>
                     Some(()) => feed.more(),
                     None => return,
                 },
+                change = reshaped.recv() => {
+                    let Some((command, to)) = change else { return };
+                    // Kept for the mailbox, then the list opened anew in its new shape (GNOME's `reshape`).
+                    if let Some(now) = crate::list_views::apply(&state.saved, &command, to.as_deref()) {
+                        let mut shapes = crate::list_views::Shapes::load(data.as_deref());
+                        shapes.set(&key, now);
+                        break;
+                    }
+                }
                 changed = accounts.changed() => {
                     if changed.is_err() {
                         return;
@@ -364,7 +453,26 @@ async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>
 }
 
 fn note(key: &str, kind: &str, title: Option<&str>, words: Option<String>) -> MailRow {
-    MailRow::Note(NoteLine { key: key.to_owned(), kind: kind.to_owned(), title: title.map(str::to_owned), words })
+    MailRow::Note(NoteLine { key: key.to_owned(), kind: kind.to_owned(), title: title.map(str::to_owned), words, menu: Vec::new(), shaped: false, metrics: None })
+}
+
+/// The list's filter and sort menu (`list_views::menu`) as the wire has it: a heading for each section, a separator
+/// between them.
+fn shape_menu(saved: &Saved, accounts: &[(String, String)]) -> Vec<cera_wire::views::ShapeChoice> {
+    use cera_wire::views::ShapeChoice;
+    let mut lines = Vec::new();
+    for (at, section) in crate::list_views::menu(saved, accounts).into_iter().enumerate() {
+        if at > 0 {
+            lines.push(ShapeChoice { separator: true, ..ShapeChoice::default() });
+        }
+        if let Some(heading) = section.heading {
+            lines.push(ShapeChoice { title: heading.to_owned(), heading: true, ..ShapeChoice::default() });
+        }
+        for choice in section.items {
+            lines.push(ShapeChoice { title: choice.words().to_owned(), command: choice.command.to_owned(), to: choice.to, checked: choice.checked, ..ShapeChoice::default() });
+        }
+    }
+    lines
 }
 
 /// The list's rows for an app: its head, its notes and its messages; none until the store has answered or the
@@ -382,7 +490,13 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
         state.users.iter().position(|user| user == only).and_then(|at| state.names.get(at).cloned().flatten())
     });
     let whose = [state.opening.subtitle.clone(), crate::list_views::words(&state.saved, only.as_deref())].into_iter().flatten().collect::<Vec<_>>();
-    rows.push(note("head", "head", Some(&state.opening.title), (!whose.is_empty()).then(|| whose.join(" · "))));
+    let mut head = note("head", "head", Some(&state.opening.title), (!whose.is_empty()).then(|| whose.join(" · ")));
+    if let MailRow::Note(line) = &mut head {
+        line.menu = shape_menu(&state.saved, &state.choosable);
+        line.shaped = !state.saved.is_default();
+        line.metrics = Some(preferences.list_density.metrics());
+    }
+    rows.push(head);
     if let Some(failed) = &state.failed {
         rows.push(note("failed", "failed", None, Some(failed.clone())));
         return Some(rows);
@@ -404,13 +518,13 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
         ListState::Rows => {}
     }
     let now = jiff::Zoned::now();
-    let names = crate::card_names::CardNames::default();
+    let names = &*state.cards;
     let recipients = mail_window::names_recipients(state.opening.kind);
     for feed in &state.rows {
         let Some(key) = state.key_of(feed) else { continue };
         let (Some(user), Some((_, place))) = (state.users.get(feed.account), state.opened.get(feed.account)) else { continue };
         let time = mail_window::row_time(feed.row.time, &now, &**clock);
-        let mut words = mail_window::row_words(feed, &names, Some(user), recipients, &time);
+        let mut words = mail_window::row_words(feed, names, Some(user), recipients, &time);
         // An invitation's mail says its event where the store names it, after the row's own words (`invite_names`).
         if let Some(name) = state.invites.get(&(feed.account, feed.row.id)) {
             let said = name.row_subject(&now, &|at: &jiff::Zoned| clock(at));
@@ -434,6 +548,7 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
             conversation: feed.row.conversation,
             place: *place,
             person: words.person,
+            initials: if words.first.is_empty() { String::new() } else { crate::initials::initials(&crate::initials::avatar_name(&words.first)) },
             first: words.first,
             address: words.address,
             subject: words.subject,
@@ -442,7 +557,7 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
             unread: feed.row.unread,
             starred: feed.row.starred,
             attachments: feed.row.attachments,
-            chips: mail_window::chips(&feed.row.labels, 2).into_iter().map(|chip| Chip { name: chip.name, colour: chip.colour }).collect(),
+            chips: mail_window::chips(&feed.row.labels, preferences.list_density.chips_shown()).into_iter().map(|chip| Chip { name: chip.name, colour: chip.colour }).collect(),
             account_label: state.names.get(feed.account).cloned().flatten(),
             tint: state.tints.get(feed.account).copied().flatten().map(str::to_owned),
             hover,
@@ -457,6 +572,37 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
 
 /// The commands of a selection that move its rows out of the list: the row after them is selected next.
 pub(super) const MOVES: [&str; 5] = ["archive", "trash", "spam", "not-spam", "delete-forever"];
+
+/// The commands that act on the list as a whole: its filter and order (`list_views::SHAPE_COMMANDS`, the menu bar's
+/// and Go To's forms) and the steps from row to row.
+pub(super) const ON_THE_LIST: [&str; 15] = [
+    "show-unread",
+    "show-starred",
+    "show-attachments",
+    "show-to-me",
+    "clear-filter",
+    "sort-date",
+    "sort-sender",
+    "sort-subject",
+    "sort-size",
+    "sort-unread",
+    "next-message",
+    "previous-message",
+    "next-unread",
+    "previous-unread",
+    "filter",
+];
+
+/// Whether `name` steps through the list, and the way: forward, and to an unread row.
+pub(super) fn step_of(name: &str) -> Option<(bool, bool)> {
+    match name {
+        "next-message" => Some((true, false)),
+        "previous-message" => Some((false, false)),
+        "next-unread" => Some((true, true)),
+        "previous-unread" => Some((false, true)),
+        _ => None,
+    }
+}
 
 /// The commands the Mail list serves over the wire, on rows named by their keys.
 pub(super) const ON_ROWS: [&str; 8] = ["archive", "trash", "spam", "not-spam", "mark-read", "mark-unread", "star", "unstar"];
@@ -488,6 +634,15 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_
         }
         if let (Some(pair), false) = (other, rows.is_empty()) {
             hidden.extend(pair.into_iter().filter(|name| *name != way).map(str::to_owned));
+        }
+    }
+    // What acts on the list itself: its filter and order, and the steps between its rows, each on where it applies.
+    for name in ON_THE_LIST {
+        let applies = crate::commands::definition(name).is_some_and(|definition| (definition.applies)(&context));
+        if applies {
+            on.push(name.to_owned());
+        } else {
+            off.push(name.to_owned());
         }
     }
     let mut items: Vec<MenuItem> = Vec::new();

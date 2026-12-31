@@ -75,6 +75,7 @@ pub(super) async fn run(inner: &Inner, request: ContactsRequest, tail: Vec<u8>) 
         ContactsRequest::NewFrom { name, address, pasted, account } => files::new_from(inner, &name, &address, pasted.as_deref(), account.as_deref()).into(),
         ContactsRequest::Paste { text, form } => files::paste(&text, form).into(),
         ContactsRequest::Pictures { keys } => files::pictures(inner, &keys).await.into(),
+        ContactsRequest::SenderPictures { keys, dark } => files::sender_pictures(inner, &keys, dark).await.into(),
         ContactsRequest::Groups { keys, style } => files::groups(inner, &keys, style).await.into(),
         ContactsRequest::AddToGroup { keys, group } => files::add_to_group(inner, &keys, &group).await.into(),
         ContactsRequest::Duplicates => files::duplicates(inner).into(),

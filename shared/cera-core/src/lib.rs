@@ -101,7 +101,8 @@ pub mod remote;
 pub mod running;
 pub mod sender_actions;
 pub mod zone_picker;
-pub mod picture_contrast;
+/// The maths of a picture on its ground, in `cera-wire` so the Mac's apps use the same (`cera_wire::picture_contrast`).
+pub use cera_wire::picture_contrast;
 pub mod senders;
 pub mod save_pace;
 pub mod sending;

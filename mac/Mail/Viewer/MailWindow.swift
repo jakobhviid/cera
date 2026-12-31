@@ -50,6 +50,7 @@ struct MailWindow: View {
             .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 520)
             .navigationTitle(mail.head?.title ?? "")
             .navigationSubtitle(mail.head?.words ?? "")
+            .toolbar { ToolbarItem(placement: .automatic) { FilterButton(mail: mail) } }
         } detail: {
             Group {
                 if let draft = mail.paneDraft {

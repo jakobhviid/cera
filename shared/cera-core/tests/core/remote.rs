@@ -311,6 +311,117 @@ async fn a_mailbox_lists_its_rows_and_archive_takes_the_selected_out_with_the_ne
     process.quit();
 }
 
+/// A fake Proton whose account has a card for Bob and an inbox of three unread messages, the newest from Bob's address
+/// as "Bobby from work", signed in once and kept, its place's count answered as often as it is asked.
+pub(crate) async fn kept_bob_inbox() -> FakeProton {
+    use mail_common::datatypes::SystemLabelId as _;
+    use mail_core_api::services::proton::LabelId;
+    let fake = crate::contacts::grouped_contacts().await;
+    let sent: Vec<_> = ["m-0", "m-1", "m-2"]
+        .iter()
+        .enumerate()
+        .map(|(at, subject)| {
+            let mut message = inbox_message(subject, subject, 1_700_000_400 - at as u64 * 100, true);
+            if at == 0 {
+                message.sender.address = "bob@example.com".into();
+                message.sender.name = "Bobby from work".into();
+            }
+            message
+        })
+        .collect();
+    fake.proton.mock_get_messages().given_label_id(&LabelId::inbox()).respond_with(sent).await;
+    let (core, account) = fake.sign_in().await;
+    account.inbox(10, WAIT).await.expect("the inbox");
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/mail/v4/messages/count"))
+        .and(wiremock::matchers::query_param("LabelIDs[0]", "0"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Counts": [] })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    fake
+}
+
+/// The Mac's list as GNOME's: a sender named by the contact card that holds their address, the row measures of the
+/// person's density in the head, the filter and order changed by commands (kept per mailbox, the head saying so), a step
+/// from the row selected, and the senders' pictures asked of the store alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_names_senders_by_card_changes_its_order_steps_and_gives_pictures_asking_proton_nothing() {
+    let fake = kept_bob_inbox().await;
+    let process = process(&fake).await;
+    let (mail, mut events) = app(&process, App::Mail).await;
+
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = until(&mut inbox, |rows| messages(rows).len() == 3).await;
+    let lines = messages(&rows);
+    assert_eq!(lines[0].person, "Bob", "the card's name, not the one the mail gave");
+    assert_eq!(lines[0].initials, "B");
+    assert_eq!(lines[1].person, "A", "no card: the name given");
+    let head = |rows: &Rows| match rows {
+        Rows::Mailbox(rows) => rows
+            .iter()
+            .find_map(|row| match row {
+                cera_wire::views::MailRow::Note(note) if note.kind == "head" => Some(note.clone()),
+                _ => None,
+            })
+            .expect("the head"),
+        other => panic!("not a mailbox: {other:?}"),
+    };
+    let first = head(&rows);
+    let metrics = first.metrics.expect("the density's measures");
+    assert_eq!((metrics.row, metrics.row_with_chips, metrics.picture, metrics.line), (72, 96, 40, 20), "Comfortable, the default");
+    assert!(!first.shaped && first.words.is_none());
+    let sections: Vec<&str> = first.menu.iter().filter(|line| line.heading).map(|line| line.title.as_str()).collect();
+    assert_eq!(sections, ["Show", "Sort By"], "one account: no choice of account");
+    assert!(first.menu.iter().any(|line| line.command == "sort-date" && line.checked));
+
+    // The order changed: kept for the mailbox, the list made anew, the head saying so.
+    let keys: Vec<String> = lines.iter().map(|line| line.key.clone()).collect();
+    for name in ["sort-subject", "sort-reversed"] {
+        let (_, outcome) = mail.command(Command { name: name.into(), view: Some(inbox.view()), ..Command::default() }).await.expect("answered");
+        assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    }
+    let rows = until(&mut inbox, |rows| messages(rows).first().is_some_and(|line| line.subject == "m-2") && head(rows).shaped).await;
+    assert_eq!(messages(&rows).iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["m-2", "m-1", "m-0"]);
+    assert_eq!(head(&rows).words.as_deref(), Some("Sorted by Subject, Z to A"));
+    assert!(head(&rows).menu.iter().any(|line| line.command == "sort-reversed" && line.checked));
+    let (_, outcome) = mail.command(Command { name: "clear-filter".into(), view: Some(inbox.view()), ..Command::default() }).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    let rows = until(&mut inbox, |rows| messages(rows).first().is_some_and(|line| line.subject == "m-0") && !head(rows).shaped).await;
+    assert_eq!(messages(&rows).len(), 3);
+
+    // A step from the row selected: the next row, selected as the core says.
+    mail.select(inbox.view(), vec![keys[0].clone()]).await.expect("said");
+    let selection = next_event(&mut events, |event| match event {
+        Event::Selected { selection, .. } => Some(selection),
+        _ => None,
+    })
+    .await;
+    assert!(selection.on.iter().any(|name| name == "next-message") && selection.on.iter().any(|name| name == "sort-sender"), "{selection:?}");
+    assert!(selection.off.iter().any(|name| name == "clear-filter"), "nothing to clear: {selection:?}");
+    let step = Command { name: "next-message".into(), view: Some(inbox.view()), ..Command::default() };
+    mail.command(step).await.expect("answered");
+    let (key, select) = next_event(&mut events, |event| match event {
+        Event::Follow { key, select, .. } => Some((key, select)),
+        _ => None,
+    })
+    .await;
+    assert_eq!((key.as_str(), select), (keys[1].as_str(), true));
+
+    // The senders' pictures: the store alone, a row with none named for the initials, no request to Proton.
+    let before = fake.server().received_requests().await.expect("recorded").len();
+    let answer = mail.contacts(cera_wire::messages::ContactsRequest::SenderPictures { keys: keys.clone(), dark: false }).await.expect("answered");
+    let cera_wire::messages::ContactsAnswer::SenderPictures { found } = answer else { panic!("not the senders' pictures: {answer:?}") };
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found.iter().all(|row| !row.verified));
+    assert_eq!(fake.server().received_requests().await.expect("recorded").len(), before, "a sender's picture asks Proton nothing");
+    drop(inbox);
+    process.quit();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accounts_notice_reaches_every_app() {
     let fake = FakeProton::new().await;
