@@ -878,20 +878,20 @@ the first release keep their place ahead of all of it, and Meet takes only slots
    process's Info.plist through it; GNOME's Join and links through it in `meeting.rs`). Left: the Mac's invitation card
    in Mail routes its Join through it when the card is built; GNOME registers `proton-meet:` with GNOME's Meet window;
    the Calendar's Join sends no account (the route needs none today).
-2. *MT-native, the spike* (Opus, in MT1's slot once it merges): could Cera join Meet natively in Rust on Vox Nubis's
-   call engine (`../vox-nubis/shared/vox-call`: webrtc-rs, Opus, VP8 and VP9, screen share, calls through a media
-   server, its call windows on GTK and the Mac)? Read first, on the branch `spike/meet-native`, never merged, ending
-   in `docs/design/meet-native-spike.md`: (1) Proton's `@proton-meet/proton-meet-core`: what it is (Rust built to
-   WebAssembly, or JavaScript), whether its source and licence allow using it from Rust, and how Meet's keys are
-   exchanged; (2) LiveKit's frame encryption, its exact format, and whether Vox's engine can make it before
-   packetizing; (3) LiveKit's signalling from Rust (its protobuf over a WebSocket) and what the media server expects
-   that Talk's calls do not (simulcast, layers); (4) what Meet's own API asks for joining, the lobby, the participants
-   and chat, and how often Proton's web client has changed it; (5) what of Vox's engine and windows is taken as it is
-   (Vox Nubis is the maintainer's own: its code may be copied, its notices kept), what changes, and an estimate in
-   packages for native on both platforms against the web route (MT1b and MT2). Only if the reading says it can work:
-   one lab account joins its own Personal meeting room from a small Rust program on Vox's engine, checked against
-   Proton's own web client in a browser on the VM, every request counted, any fork ended with `Child=1`.
-3. *The maintainer decides,* per platform: native, or the web window.
+2. *MT-native, the spike:* the reading is done, `docs/design/meet-native-spike.md` (2026-12-31). Proton's Meet core
+   (`proton-meet-core`) is Rust, public under GPL-3.0 (`ProtonMeet/mobile-app`, `rust/crates/meet-core`), built natively
+   by Proton's mobile apps and `meet-cli`; keys by MLS with the meeting password as a pre-shared key; LiveKit's frame
+   encryption (AES-GCM-128, a trailer with the IV and key index) fits Vox's engine as two hooks; LiveKit's signalling
+   from Rust is `livekit-signaling` (Apache-2.0, no libwebrtc); Meet's core cannot link into Cera's binary (its pinned
+   `rusqlite` against Cera's SQLCipher), so it would run as a helper process; Meet's core changed about 60 times in
+   16 months and the public Rust lags the web client by about three months. Estimate: native about 7 packages per
+   platform (about 9 for both), against MT1b's 1 and MT2's 1 to 2. **The live try waits** for the maintainer's yes to
+   build `proton-meet-core` and its git dependencies natively in the toolbox (Proton's `meet-cli` first, then a small
+   program on Vox's engine joining lab A's Personal room, checked against Proton's web client on a GNOME VM, every
+   request counted); the answers so far are from reading only.
+3. *The maintainer decides,* per platform: native, or the web window. The spike recommends the web window on the Mac
+   (MT1b, 1 package: it works and Proton keeps its client current), and on GNOME native if the live try works (about 7
+   packages: no Chromium, a seamless window, Vox's engine), otherwise MT2 (1 to 2).
 4. Then either *the native packages* (planned from the spike's note, on MT1's route and switch), or the web route:
    *MT1b, the Mac's Meet window* (Opus: from `meet/web-window-parked`, whose core is built and unit-tested; to add: the
    Swift WKWebView window in the app mac-process-model.md says, a budget test of a whole meeting on the fake Proton,
@@ -913,12 +913,14 @@ list; a worktree is detached from them before it is released, the branch kept):
   the route's window option, the wire's `InCera` answer and the bridge's Meet window record. Clippy and its unit and
   fake-Proton tests passed before MT1's last rebase; nothing has been built on 9a8f75e8 itself since. Missing: the
   Swift window, a whole meeting's budget test, docs, the switch's words, a VM check. The source for MT1b.
-- `spike/meet-native`: the native spike's try-out, once it runs; its note goes to develop alone.
+- `spike/meet-native`: the native spike's note only so far (1b32ec0d, on develop as 3e65201f); the live try's code
+  goes here.
 
 **Traps, for ARCHITECTURE.md "Using the SDK" when it is built:** a forked session is ended with
 `DELETE core/v4/auth?Child=1`; without `Child=1` the parent session ends too (lab A's kept session was lost so for five
 minutes on 2026-12-31). Proton's web page refuses a fork under an Electron user agent (422), so a Chromium window
-presents itself as Chrome. A forked session does not appear in `GET auth/v4/sessions`.
+presents itself as Chrome. A forked session does not appear in `GET auth/v4/sessions`. The public npm package `@proton-meet/proton-meet-core` is
+a bug-bounty placeholder, not Proton's (Proton's is on its own registry); the source is `ProtonMeet/mobile-app`.
 
 ## Cera for AI agents (MCP)
 
