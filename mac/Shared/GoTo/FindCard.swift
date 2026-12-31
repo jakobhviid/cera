@@ -58,6 +58,7 @@ private struct FindCardView: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 52)
+            .background(SearchFocus(serial: model.focusSerial, first: true))
             .onAppear { fieldFocused = true }
             .onChange(of: model.focusSerial) { _, _ in fieldFocused = true }
             Divider().padding(.horizontal, 14)
@@ -90,6 +91,70 @@ enum SearchKeys {
         default: return .ignored
         }
         return .handled
+    }
+}
+
+/// Makes the search field it sits behind the window's first responder whenever `serial` changes (⇧⌘K, ⌥⌘F, message
+/// mode shown): SwiftUI's focus alone is dropped while an AppKit view holds it (the list), and a toolbar's field is
+/// outside the window's content view. The field is the editable text field nearest this view, found up its ancestors.
+struct SearchFocus: NSViewRepresentable {
+    let serial: Int
+    /// Focused as it first shows too (message mode's card).
+    var first = false
+
+    func makeNSView(context: Context) -> Focuser {
+        let focuser = Focuser()
+        focuser.focusFirst = first
+        return focuser
+    }
+
+    func updateNSView(_ view: Focuser, context: Context) {
+        if view.serial != serial {
+            let first = view.serial < 0
+            view.serial = serial
+            // Not as the field first shows in the toolbar: no window opens with the focus in a search field.
+            if !first || view.focusFirst { view.focusSoon() }
+        }
+    }
+
+    final class Focuser: NSView {
+        var serial = -1
+        var focusFirst = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func focusSoon() {
+            Task { @MainActor [weak self] in
+                for pause in [0, 50, 150] {
+                    try? await Task.sleep(for: .milliseconds(pause))
+                    self?.focus()
+                }
+            }
+        }
+
+        private func focus() {
+            guard let window, let field = nearestField() else { return }
+            if let editor = window.firstResponder as? NSTextView, editor.delegate === field { return }
+            if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+            window.makeFirstResponder(field)
+        }
+
+        private func nearestField() -> NSTextField? {
+            var ancestor: NSView? = superview
+            while let view = ancestor {
+                if let field = Self.field(in: view) { return field }
+                ancestor = view.superview
+            }
+            return nil
+        }
+
+        private static func field(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, !(field is NSSearchField), field.isEditable, !field.isHiddenOrHasHiddenAncestor {
+                return field
+            }
+            for sub in view.subviews { if let found = field(in: sub) { return found } }
+            return nil
+        }
     }
 }
 

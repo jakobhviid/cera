@@ -38,6 +38,7 @@ private struct SearchFieldView: View {
         .padding(.horizontal, 8)
         .frame(width: 300, height: 28)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .background(SearchFocus(serial: model.focusSerial))
         .onChange(of: model.focusSerial) { _, _ in focused = true }
         .onChange(of: focused) { _, now in
             // A click elsewhere closes the suggestions and keeps what is typed; a click on a row comes first.
