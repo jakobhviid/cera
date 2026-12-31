@@ -74,6 +74,9 @@ pub enum ToCore {
     /// The conversation in front of the person (its mailbox row key, [`crate::views::MessageLine::key`]), each time it
     /// changes: none while the window is not the one in front. New mail in it does not notify.
     Front { conversation: Option<String> },
+    /// A change of events asked by the Calendar app (`cera_core::remote::calendar_edit`): one [`FromCore::Calendar`]
+    /// answers it.
+    Calendar { ask: Ask, request: CalendarRequest },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
@@ -298,6 +301,12 @@ pub enum FromCore {
     Flights { flights: Vec<crate::composer::Flight> },
     /// The answer to [`ToCore::Reading`] `ask`.
     Reading { ask: Ask, answer: ReadingAnswer },
+    /// The answer to [`ToCore::Calendar`] `ask`.
+    Calendar { ask: Ask, answer: CalendarAnswer },
+    /// A change of events that ended after its answer, said to every Calendar app: one that told people sent once its
+    /// wait was over, or refused by Proton (`retry` where asking again may help). `undo` says whether Undo has
+    /// something to take back now.
+    CalendarSaid { words: String, undo: bool, retry: bool },
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
@@ -1046,4 +1055,80 @@ pub struct ContactsAccount {
 pub struct GroupColour {
     pub words: String,
     pub hex: String,
+}
+
+/// A change of events, asked by the Calendar app (DESIGN.md, "Making and changing events"; `cera_core::calendar_edits`,
+/// `cera_core::remote::calendar_edit`). An event is named by its occurrence's key, as the period's rows end theirs
+/// (`<user>/<calendar>/<event>/<minute>`), and only one the period open in the app lays out. Times are in the person's
+/// zone, `YYYY-MM-DDTHH:MM` (all day: `YYYY-MM-DD`, the end the last day). `scope` is which events of a series
+/// (`this`, `following`, `all`), once the series' question was answered; none where it was not asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "kebab-case")]
+pub enum CalendarRequest {
+    /// The card or the inspector of the event `key`. Reads the store only.
+    Pane { key: String },
+    /// A field of the event `key` changed in its card or inspector: made at once, or kept until the card leaves it
+    /// where the event repeats or has invitees (answered with the held line).
+    Edit { key: String, edit: EventEdit, scope: Option<String> },
+    /// The card or the inspector leaves the event `key` (closed, another chosen, Send Now): what it kept goes as one
+    /// change, which may ask which events first.
+    Leave { key: String, scope: Option<String> },
+    /// Lets go what the card keeps of the event `key` (Discard, or Escape closing the card).
+    Discard { key: String },
+    /// The event `key` dragged `days` days and `minutes` minutes on (back where negative), or copied there (`copy`, ⌥
+    /// held); its end alone where the bottom edge was dragged (`end_only`). The core snaps it to a quarter of an hour
+    /// and keeps its length, as GNOME's grid does (`cera_calendar::editing`).
+    Drag { key: String, days: i32, minutes: i32, end_only: bool, copy: bool, scope: Option<String> },
+    /// Deletes the event `key` (the header's icon, the Event menu, ⌫): which events asked first for a series with no one
+    /// invited.
+    Delete { key: String, scope: Option<String> },
+    /// Takes the invitation `key` off the person's calendar.
+    Remove { key: String },
+    /// Answers the invitation `key`: `accept`, `maybe` or `decline`, with a note for everyone where one was written.
+    Answer { key: String, answer: String, note: Option<String> },
+    /// A copy of the event `key` at the same time, in its calendar.
+    Duplicate { key: String },
+    /// The new event's card for the sentence `text` over `start`..`end` (Quick Event, a drag across empty time, a double
+    /// click): read again as the person types. Asks Proton nothing.
+    NewCard { text: String, all_day: bool, start: String, end: String },
+    /// Makes the event the new event's card shows for `text` over `start`..`end`.
+    Make { text: String, all_day: bool, start: String, end: String },
+    /// Takes back the last change (⌘Z).
+    Undo,
+}
+
+/// What a field of an event's card or inspector changed to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "edit", rename_all = "kebab-case")]
+pub enum EventEdit {
+    Title { text: String },
+    Place { text: String },
+    Notes { text: String },
+    When { all_day: bool, start: String, end: String },
+    /// Moved to the calendar `calendar` (its key, `<user>/<calendar>`), of the same account.
+    Calendar { calendar: String },
+}
+
+/// The core's answer to a [`CalendarRequest`].
+#[allow(clippy::large_enum_variant, reason = "the apps' bindings mirror the enum as it is; most answers are a pane")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "kebab-case")]
+pub enum CalendarAnswer {
+    /// An event's card or inspector.
+    Pane { pane: crate::calendar::EventPane },
+    /// The new event's card.
+    NewCard { card: crate::calendar::NewCard },
+    /// Done, or waiting to tell people: what the window says (with who is told and when), whether Undo has something to
+    /// take back now, and the occurrence's key of an event made, once the period lays it out; `seconds` the wait before
+    /// it is sent, where it tells people.
+    Done { said: String, undo: bool, key: Option<String>, seconds: u32 },
+    /// Kept by the card until it leaves the event: the line at its foot.
+    Held { held: crate::calendar::HeldBar },
+    /// Which events of a series the change is for, asked in a popover on the event: its heading, and the choices, the
+    /// narrowest first, which Return takes (`act` `this`, `following` or `all`).
+    Ask { heading: String, choices: Vec<crate::calendar::PaneAct> },
+    /// Not done, in the core's words; `retry` where asking again as it was may help.
+    Refused { words: String, retry: bool },
+    /// Nothing to do: nothing was kept, or nothing changed.
+    Nothing,
 }

@@ -20,13 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{CalendarAct, CalendarRow, CalendarView, DayCell, MonthRoom, PeriodRow, Tint};
+use cera_wire::calendar::{CalendarAct, CalendarRow, CalendarView, DayCell, EventPane, HeldBar, MonthRoom, NewCard, PaneAct, PaneGroup, PanePerson, PeriodRow, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, ContactsAnswer, ContactsFacts, ContactsRequest, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
@@ -103,6 +103,116 @@ pub struct PeriodRow {
     pub lines: Vec<String>,
     pub top: u32,
     pub soft: Vec<Tint>,
+}
+
+#[uniffi::remote(Record)]
+pub struct EventPane {
+    pub key: String,
+    pub title: String,
+    pub colour: Option<String>,
+    pub can_change: bool,
+    pub why_not: Option<String>,
+    pub groups: Vec<PaneGroup>,
+    pub delete: Option<PaneAct>,
+    pub menu: Vec<Vec<PaneAct>>,
+    pub scope: Vec<PaneAct>,
+    pub scope_said: String,
+    pub held: Option<HeldBar>,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct PaneGroup {
+    pub group: String,
+    pub heading: String,
+    pub text: String,
+    pub under: Option<String>,
+    pub edit: String,
+    pub value: String,
+    pub all_day: bool,
+    pub start: String,
+    pub end: String,
+    pub card: bool,
+    pub choices: Vec<PaneAct>,
+    pub people: Vec<PanePerson>,
+    pub link: Option<String>,
+    pub join: String,
+    pub prominent: bool,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct PaneAct {
+    pub act: String,
+    pub title: String,
+    pub key: Option<String>,
+    pub on: bool,
+    pub colour: Option<String>,
+    pub served: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct PanePerson {
+    pub name: String,
+    pub second: String,
+    pub mark: String,
+    pub email: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct HeldBar {
+    pub words: String,
+    pub under: String,
+    pub send: String,
+    pub discard: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct NewCard {
+    pub title: String,
+    pub title_said: String,
+    pub hint: String,
+    pub lines: Vec<PaneGroup>,
+    pub button: String,
+    pub button_said: String,
+    pub date: String,
+    pub refused: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CalendarRequest {
+    Pane { key: String },
+    Edit { key: String, edit: EventEdit, scope: Option<String> },
+    Leave { key: String, scope: Option<String> },
+    Discard { key: String },
+    Drag { key: String, days: i32, minutes: i32, end_only: bool, copy: bool, scope: Option<String> },
+    Delete { key: String, scope: Option<String> },
+    Remove { key: String },
+    Answer { key: String, answer: String, note: Option<String> },
+    Duplicate { key: String },
+    NewCard { text: String, all_day: bool, start: String, end: String },
+    Make { text: String, all_day: bool, start: String, end: String },
+    Undo,
+}
+
+#[uniffi::remote(Enum)]
+pub enum EventEdit {
+    Title { text: String },
+    Place { text: String },
+    Notes { text: String },
+    When { all_day: bool, start: String, end: String },
+    Calendar { calendar: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum CalendarAnswer {
+    Pane { pane: EventPane },
+    NewCard { card: NewCard },
+    Done { said: String, undo: bool, key: Option<String>, seconds: u32 },
+    Held { held: HeldBar },
+    Ask { heading: String, choices: Vec<PaneAct> },
+    Refused { words: String, retry: bool },
+    Nothing,
 }
 
 #[uniffi::remote(Record)]
@@ -1171,6 +1281,13 @@ pub trait ComposerListener: Send + Sync {
     fn lost(&self);
 }
 
+/// What the Calendar app's windows say of a change to events the core made or Proton refused: the words, an Undo to
+/// offer, a Try Again to offer (Undo calls [`CalendarRequest::Undo`]).
+#[uniffi::export(with_foreign)]
+pub trait EventsListener: Send + Sync {
+    fn said(&self, words: String, undo: bool, retry: bool);
+}
+
 /// What every Mail window's sidebar foot shows of the messages on their way and the drafts just discarded.
 #[uniffi::export(with_foreign)]
 pub trait FlightsListener: Send + Sync {
@@ -1213,6 +1330,7 @@ struct State {
     /// The flights as the core last said them, and who shows them.
     flights: Vec<Flight>,
     flights_listener: Option<Arc<dyn FlightsListener>>,
+    events_listener: Option<Arc<dyn EventsListener>>,
     /// The conversation in Mail's front window, as it last said: said again on each connection.
     front: Option<String>,
 }
@@ -1427,6 +1545,22 @@ impl AppClient {
         self.runtime.spawn(async move {
             let _ = client.composer_typed(composer).await;
         });
+    }
+
+    /// Asks for a change of events (the Calendar app's), and gives the core's answer; never sent again. Where the
+    /// connection ended, the answer is a refusal Try Again may mend.
+    pub async fn calendar(&self, request: CalendarRequest) -> CalendarAnswer {
+        let lost = || CalendarAnswer::Refused { words: words::LOST.to_owned(), retry: true };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.calendar(request).await }).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// Who says what the core says of the Calendar app's changes (its windows' foot line).
+    pub fn listen_events(&self, listener: Arc<dyn EventsListener>) {
+        locked(&self.inner.state).events_listener = Some(listener);
     }
 
     /// Who shows the flights (a Mail app's sidebar foot): given them now and each time they change.
@@ -1937,6 +2071,12 @@ impl Inner {
                     Event::Follow { view, key, select } => {
                         if let Some(listener) = inner.listener_of(&client, view) {
                             listener.follow(key, select);
+                        }
+                    }
+                    Event::CalendarSaid { words, undo, retry } => {
+                        let listener = locked(&inner.state).events_listener.clone();
+                        if let Some(listener) = listener {
+                            listener.said(words, undo, retry);
                         }
                     }
                     Event::Flights(flights) => {

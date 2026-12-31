@@ -95,15 +95,34 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
     "names-last-first",
 ];
 
-/// The commands the Calendar app does from its menus and Go To with what its window shows (10D): the views, the steps
-/// between periods and Go to Date, the sidebar and its checks, and Search Events. Making and changing events wait for
-/// 10E; zoom and Refresh for their own steps.
-pub const CALENDAR_IN_THE_MENUS: &[&str] =
-    &["view-day", "view-week", "view-month", "view-year", "today", "next", "previous", "go-to-date", "sidebar", "show-all-calendars", "find-events"];
+/// The commands the Calendar app does from its menus and Go To with what its window shows: the views, the steps
+/// between periods and Go to Date, the sidebar and its checks, and Search Events (10D); New Event, and on the event
+/// selected Edit Event (its inspector), Duplicate, Join Meeting and Delete, Undo, and Show or Hide Details (10E). Copy and Paste, the keys'
+/// moves, the calendars' sheets, zoom and Refresh wait for their own steps.
+pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
+    "view-day",
+    "view-week",
+    "view-month",
+    "view-year",
+    "today",
+    "next",
+    "previous",
+    "go-to-date",
+    "sidebar",
+    "show-all-calendars",
+    "find-events",
+    "new-event",
+    "edit-event",
+    "duplicate-event",
+    "join-meeting",
+    "delete-event",
+    "undo",
+    "pane",
+];
 
 /// Whether Go To over the Calendar window offers the row `id`: one of the commands the Calendar app does itself, the
 /// calendars' Show, Hide and Show Only (the core keeps which show), the date row and Search Events for “…”. Calendar
-/// Settings for a calendar waits for its sheet (10E).
+/// Settings for a calendar waits for its sheet.
 pub fn calendar_go_to_serves(id: &str) -> bool {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match kind {
@@ -339,6 +358,7 @@ fn calendar_menus() -> Vec<MenuRow> {
                 c("previous"),
                 separator(),
                 c("sidebar"),
+                c("pane"),
                 c("show-all-calendars"),
                 separator(),
                 c("zoom-in"),
@@ -506,13 +526,14 @@ mod tests {
             let in_the_menus = item.command.as_deref().is_some_and(|command| CONTACTS_IN_THE_MENUS.contains(&command));
             assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
         }
-        // Each app's own commands are its own: the Calendar's sidebar is served by the Calendar app, its New Event waits.
+        // Each app's own commands are its own: the Calendar's sidebar is served by the Calendar app, its New Calendar waits.
         for item in items(App::Calendar) {
             let in_the_menus = item.command.as_deref().is_some_and(|command| CALENDAR_IN_THE_MENUS.contains(&command));
             assert_eq!(item.served, item.act.is_some() || in_the_menus, "{}", item.title);
         }
         assert!(calendar_go_to_serves("calendar-hide:a/b") && calendar_go_to_serves("date:2027-03-05") && calendar_go_to_serves("cmd:view-week"));
-        assert!(!calendar_go_to_serves("calendar-settings:a/b") && !calendar_go_to_serves("cmd:new-event") && !calendar_go_to_serves("new:event"));
+        assert!(calendar_go_to_serves("cmd:new-event") && calendar_go_to_serves("cmd:undo"));
+        assert!(!calendar_go_to_serves("calendar-settings:a/b") && !calendar_go_to_serves("cmd:new-calendar") && !calendar_go_to_serves("new:event"));
     }
 
     #[test]

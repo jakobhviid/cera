@@ -9846,3 +9846,146 @@ async fn an_invitations_own_copy_keeps_to_its_budget() {
     let again = settled_count(&fake).await;
     within("an invitation's own reminders", &OWN_REMINDERS, set - before, again - set);
 }
+
+/// The Calendar app's changes over the wire (mac/Calendar/Event/, `remote::calendar_edit`) ask what GNOME's window asks
+/// for the same change through the core's own calls: an event's card read twice from the store alone
+/// ([`POPOVER_READ`]); a drag's move its one write ([`MOVED_AT_ONCE`]), and Undo of it the one write that puts it back;
+/// a new event from Quick Event its one write ([`NEW_EVENT_CHANGED`]: the calendar's keys are the first look's), and the
+/// new card read as the sentence is typed, nothing.
+const WIRE_UNDONE: Budget = Budget { first: 1, again: 1 };
+
+/// An event row of the week of 2026-12-28 titled `title`, once the week shows it, in the Calendar app `app`.
+async fn the_event_row(app: &cera_client::Client, title: &str) -> (cera_client::Subscription, String) {
+    use cera_wire::calendar::{CalendarView, MonthRoom};
+    use cera_wire::views::{Rows, View};
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
+    drop(sidebar);
+    let week = View::CalendarPeriod { view: CalendarView::Week, date: "2026-12-28".into(), mini: "2026-12-28".into(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 } };
+    let mut period = app.open(week).await.expect("open");
+    let shown = |rows: &Rows| matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "event" && row.title == title));
+    let rows = remote::until(&mut period, shown).await;
+    let Rows::CalendarPeriod(rows) = rows else { panic!("not the period") };
+    let key = rows.iter().find(|row| row.kind == "event" && row.title == title).expect("the event").key.clone();
+    (period, key)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_changes_ask_what_gnomes_window_asks() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&app, "Lab review").await;
+
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let pane = app.calendar(CalendarRequest::Pane { key: key.clone() }).await.expect("answer");
+        let CalendarAnswer::Pane { pane } = pane else { panic!("not a pane: {pane:?}") };
+        assert_eq!(pane.title, "Lab review");
+        assert!(pane.can_change, "the person's own event: {:?}", pane.why_not);
+        assert!(pane.delete.is_some(), "the Delete icon in the card's header");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("the Calendar app's card read", &POPOVER_READ, asked[0], asked[1]);
+
+    let mut asked = Vec::new();
+    let mut key = key;
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let moved = app.calendar(CalendarRequest::Drag { key: key.clone(), days: 0, minutes: 118, end_only: false, copy: false, scope: None }).await.expect("answer");
+        let CalendarAnswer::Done { said, undo, .. } = moved else { panic!("not moved: {moved:?}") };
+        assert!(said.starts_with("Moved “Lab review”"), "{said}");
+        assert!(undo, "Undo offered");
+        asked.push(settled_count(&fake).await - before);
+        // The occurrence's key names its new start.
+        key = the_event_row(&app, "Lab review").await.1;
+    }
+    within("an event moved over the wire", &MOVED_AT_ONCE, asked[0], asked[1]);
+
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let undone = app.calendar(CalendarRequest::Undo).await.expect("answer");
+        assert!(matches!(&undone, CalendarAnswer::Done { said, .. } if said.starts_with("Undid")), "{undone:?}");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("a move undone over the wire", &WIRE_UNDONE, asked[0], asked[1]);
+
+    let before = settled_count(&fake).await;
+    for typed in ["Cera test: lunch", "Cera test: lunch at the lab"] {
+        let card = app.calendar(CalendarRequest::NewCard { text: typed.into(), all_day: false, start: "2026-12-29T12:00".into(), end: "2026-12-29T13:00".into() }).await.expect("answer");
+        let CalendarAnswer::NewCard { card } = card else { panic!("not the new card: {card:?}") };
+        assert!(card.refused.is_none(), "{:?}", card.refused);
+        assert_eq!(card.button, "Add");
+    }
+    let typed = settled_count(&fake).await - before;
+    let made = app.calendar(CalendarRequest::Make { text: "Cera test: lunch".into(), all_day: false, start: "2026-12-29T12:00".into(), end: "2026-12-29T13:00".into() }).await.expect("answer");
+    assert!(matches!(&made, CalendarAnswer::Done { undo: true, .. }), "{made:?}");
+    let making = settled_count(&fake).await - before - typed;
+    within("the new event's card typed", &NEW_EVENT_DISMISSED, typed, 0);
+    within("a new event made over the wire", &NEW_EVENT_CHANGED, making, 0);
+    process.quit();
+}
+
+/// An invitation answered from the Calendar app over the wire: undone inside the wait it asks Proton nothing
+/// ([`HELD_AND_UNDONE`]); sent after the wait, what the same answer shown at once asks ([`ANSWERED_AT_ONCE`]).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_the_calendar_app_asks_nothing_undone_and_what_gnome_asks_sent() {
+    use crate::at_once::{Switches, an_invitation_shown, taking};
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    let fake = calendar().await;
+    taking(&fake, &Switches::default()).await;
+    crate::calendar::invitations(&fake).await;
+    {
+        let (_core, account) = fake.sign_in().await;
+        an_invitation_shown(&fake, &account).await;
+    }
+    // Listed as Proton keeps the invited one's copy for each read the process makes.
+    let syncs = fake.requests("PUT", &format!("/calendar/v1/{CALENDAR}/events/sync")).await;
+    let first: Value = syncs[0].body_json().expect("JSON");
+    let last: Value = syncs.last().expect("a change").body_json().expect("JSON");
+    let mut stored = crate::calendar::kept_event(&last["Events"][0]["Event"], &first["Events"][0]["Event"]["SharedKeyPacket"]);
+    stored["IsOrganizer"] = json!(0);
+    // The invited one's calendar, as the sidebar lists it.
+    let member = json!({ "ID": "member1", "CalendarID": CALENDAR, "AddressID": "a1", "Email": mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL,
+        "Name": "My calendar", "Color": "#273EB2", "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 });
+    let listed = json!({ "Code": 1000, "Calendars": [{ "ID": CALENDAR, "Type": 0, "CreateTime": 1, "Owner": { "Email": mail_core_common::test_utils::addresses_public::TEST_OTHER_USER_EMAIL }, "Members": [member] }] });
+    Mock::given(method("GET")).and(path("/api/calendar/v1")).respond_with(ResponseTemplate::new(200).set_body_json(listed)).with_priority(1).mount(fake.server()).await;
+    let settings = json!({ "Code": 1000, "CalendarUserSettings": { "DisplayWeekNumber": 1, "WeekLength": 7 } });
+    Mock::given(method("GET")).and(path("/api/calendar/v1/user-settings")).respond_with(ResponseTemplate::new(200).set_body_json(settings)).mount(fake.server()).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/calendar/v1/[^/]+/modelevents/m1$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1", "More": 0 })))
+        .mount(fake.server())
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/events")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [stored], "More": 0 })))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&app, "Cera test: design review").await;
+
+    let before = settled_count(&fake).await;
+    let answered = app.calendar(CalendarRequest::Answer { key: key.clone(), answer: "accept".into(), note: None }).await.expect("answer");
+    let CalendarAnswer::Done { seconds, undo, .. } = answered else { panic!("not answered: {answered:?}") };
+    assert!(seconds > 0 && undo, "waits for Undo");
+    let undone = app.calendar(CalendarRequest::Undo).await.expect("answer");
+    assert!(matches!(&undone, CalendarAnswer::Done { .. }), "{undone:?}");
+    let held = settled_count(&fake).await - before;
+    within("an answer from the Calendar app undone", &HELD_AND_UNDONE, held, 0);
+
+    let before = settled_count(&fake).await;
+    let answered = app.calendar(CalendarRequest::Answer { key, answer: "maybe".into(), note: None }).await.expect("answer");
+    let CalendarAnswer::Done { seconds, .. } = answered else { panic!("not answered: {answered:?}") };
+    tokio::time::sleep(Duration::from_secs(u64::from(seconds) + 1)).await;
+    let sent = settled_count(&fake).await - before;
+    within("an answer from the Calendar app sent", &ANSWERED_AT_ONCE, sent, 0);
+    process.quit();
+}

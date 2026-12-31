@@ -57,7 +57,7 @@ final class CalendarModel {
     var sidebarShown = true
     /// The search field is shown (⌘F, Search Events for “…”).
     var searching = false
-    /// The event whose read-only card is open, by its row's key.
+    /// The event whose card is open, by its row's key.
     var opened: String?
     /// An event to open once the period shows it (a route, a find chosen): its account, calendar and event.
     private var toOpen: String?
@@ -91,7 +91,11 @@ final class CalendarModel {
     func start() {
         guard !started else { return }
         started = true
-        ClientModel.shared.windowCommand = { [weak self] command in self?.menuCommand(command) ?? false }
+        ClientModel.shared.windowCommand = { [weak self] command in
+            self?.menuCommand(command) == true || EventModel.shared.menuCommand(command)
+        }
+        MenuServing.stands = { item in EventModel.shared.stands(item) }
+        EventModel.shared.start()
         GoToModel.calendarFacts = { CalendarModel.shared.facts }
         GoToModel.calendarAct = { act, value in CalendarModel.shared.goToAct(act, value) }
         sidebarView = ClientModel.shared.open(.calendarSidebar, listener: CalendarListener(kind: .sidebar, generation: 0))
@@ -197,6 +201,7 @@ final class CalendarModel {
         case (.period, .calendarPeriod(let rows)) where generation == periodGeneration:
             self.rows = rows
             openIfShown()
+            EventModel.shared.rowsChanged(rows)
             if let opened, !rows.contains(where: { $0.key == opened }), !found.contains(where: { $0.key == opened }) {
                 // The same event under its new place (moved by a ring), else the card closes.
                 let key = eventKey(opened)

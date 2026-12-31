@@ -177,7 +177,7 @@ pub fn calendar_menu(calendar: &CalendarInfo) -> Vec<Vec<MenuEntry>> {
     vec![vec![entry("Show Only This Calendar", "calendar-only")], settings, vec![MenuEntry { title: "Delete Calendar…", act: "calendar-delete", outside: true }]]
 }
 
-/// The acts of a calendar's menu the Mac's window does now (10D: showing; the sheets are 10E's).
+/// The acts of a calendar's menu the Mac's window does now (showing; the sheets wait).
 pub const MAC_CALENDAR_ACTS: &[&str] = &["calendar-only"];
 
 /// An account's calendars as the window lists them.
@@ -364,8 +364,8 @@ fn states_of(item: &Item, past: bool) -> Vec<String> {
     states
 }
 
-/// The read-only card's lines (10D; the card that edits is 10E's): when, the place, the calendar with its account,
-/// the notes, and the mark's words.
+/// An event row's lines: when, the place, the calendar with its account, the notes, and the mark's words (the card
+/// and the inspector are `calendar_pane::pane`'s).
 fn card_lines(item: &Item, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Vec<String> {
     let occurrence = &item.occurrence;
     let mut lines = vec![crate::calendar::found::when_words(&occurrence.occurrence.when, zone, clock)];
@@ -415,6 +415,14 @@ fn event_row(item: &Item, look: &Look<'_>, key: String, area: &str, past: bool) 
 
 /// How Soft draws `colour` in the light style and then the dark (`colours::Soft::of`), for the wire.
 #[must_use]
+/// The occurrence's key (`Item::key`) a period row's key names: `e:grid:<day>:<key>`, `e:all-day:<day>:<key>`,
+/// `e:month:<week>:<day>:<key>` and `e:dot:<week>:<day>:<key>`; a key that is no row's is taken as it is.
+pub fn item_key(row: &str) -> &str {
+    let Some(rest) = row.strip_prefix("e:") else { return row };
+    let skip = if rest.starts_with("month:") || rest.starts_with("dot:") { 3 } else { 2 };
+    rest.splitn(skip + 1, ':').nth(skip).unwrap_or(row)
+}
+
 pub fn soft_tints(colour: &str) -> Vec<cera_wire::calendar::Tint> {
     let thousandths = |part: f64| (part * 1000.0).round() as u32;
     [false, true]
@@ -433,13 +441,17 @@ pub fn soft_tints(colour: &str) -> Vec<cera_wire::calendar::Tint> {
 }
 
 /// The words of the window's own controls, in this order: the four views' names (the toolbar's Day | Week | Month |
-/// Year), the steps' ("Previous Week", "Next Week", "Today"), Search Events' field, and the mini month's arrows.
+/// Year), the steps' ("Previous Week", "Next Week", "Today"), Search Events' field, the mini month's arrows, the foot
+/// line's Undo and Try Again, the series question's Cancel, the toolbar's New Event, the inspector's title, and what
+/// the inspector says with no event chosen.
 #[must_use]
 pub fn control_words(view: View) -> Vec<String> {
     let word = crate::calendar_commands::period_word(view);
     let mut words: Vec<String> = [View::Day, View::Week, View::Month, View::Year].iter().map(|view| crate::calendar_commands::period_word(*view).to_owned()).collect();
     words.extend([format!("Previous {word}"), format!("Next {word}"), "Today".to_owned(), SEARCH_PLACEHOLDER.to_owned()]);
     words.extend(["Previous Month".to_owned(), "Next Month".to_owned()]);
+    words.extend(["Undo".to_owned(), crate::calendar_edits::TRY_AGAIN.to_owned(), "Cancel".to_owned(), cera_calendar::quick::UNTITLED.to_owned()]);
+    words.extend([cera_calendar::pane::DETAILS.to_owned(), cera_calendar::pane::CHOOSE_AN_EVENT.to_owned()]);
     words
 }
 
@@ -957,6 +969,14 @@ pub fn search_rows(searched: Option<&Searched<'_>>, find: &str, today: Date, zon
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_rows_key_names_its_occurrence() {
+        let key = "u1/cal1/ev1/1798448400";
+        for row in [format!("e:grid:3:{key}"), format!("e:all-day:2026-12-28:{key}"), format!("e:month:2:4:{key}"), format!("e:dot:2:4:{key}"), key.to_owned()] {
+            assert_eq!(super::item_key(&row), key, "{row}");
+        }
+    }
     use super::*;
     use cera_calendar::recurrence::Occurrence;
     use jiff::civil::{Weekday, date};

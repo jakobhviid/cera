@@ -238,6 +238,17 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 // A file's bytes (an import's, a key's) are the frame's tail.
                 tokio::spawn(contacts_run(Arc::clone(&inner), ask, request, std::mem::take(&mut frame.tail), out.clone()));
             }
+            ToCore::Calendar { ask, request } => {
+                // The request's kind alone: what it changes is the person's.
+                tracing::debug!("an app's change of events");
+                let (inner, out) = (Arc::clone(&inner), out.clone());
+                tokio::spawn(async move {
+                    let answer = super::calendar_edit::run(&inner, request).await;
+                    if let Ok(frame) = Frame::of(&FromCore::Calendar { ask, answer }) {
+                        let _ = out.send(frame).await;
+                    }
+                });
+            }
             ToCore::Reading { ask, request } => {
                 let Some(conversation) = open.conversations.get(&request.view()).map(Arc::clone) else {
                     let answer = cera_wire::messages::ReadingAnswer::Refused { words: "This conversation is not open.".to_owned(), retry: false };

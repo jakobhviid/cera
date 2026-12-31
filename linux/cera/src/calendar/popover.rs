@@ -41,7 +41,7 @@ use cera_calendar::pane::Group;
 
 use super::answers::ANSWERS;
 use super::line::{Does, Editor, Icon, Line, Lines, WIDTH};
-use super::views::{clock, short_day, title_of};
+use super::views::{clock, title_of};
 use super::when::WhenEditor;
 use super::{CalendarWindow, Item, answers, edit, following};
 use crate::tasks;
@@ -53,34 +53,12 @@ const HEAD_BUTTONS: i32 = 150;
 /// The notes read in the card are cut at this many lines; pressed, they show whole in their field.
 const NOTES_LINES: i32 = 4;
 
-/// The event's own zone, where it differs from the person's: "09:00 to 10:00 in New York", its day where that differs;
-/// for `when`, the times the card shows (changed in it, they are read in the event's zone all the same).
-fn other_zone(item: &Item, when: &When, zone: &jiff::tz::TimeZone) -> Option<String> {
-    let When::Timed { start: kept, .. } = &item.occurrence.occurrence.when else { return None };
-    let When::Timed { start, end } = when else { return None };
-    let own = kept.time_zone();
-    if own.iana_name().is_none() || super::views::same_zone(own, zone) {
-        return None;
-    }
-    let start = &start.with_time_zone(own.clone());
-    let name = own.iana_name().unwrap_or_default().replace('_', " ");
-    let name = name.rsplit('/').next().unwrap_or(&name).to_owned();
-    let day = if start.date() == start.with_time_zone(zone.clone()).date() { String::new() } else { format!("{}, ", short_day(start.date())) };
-    Some(format!("{day}{} to {} in {name}", clock(start.time()), clock(end.with_time_zone(own.clone()).time())))
-}
-
 /// The When line's two lines for `when`: the day, then the times, the length, the repeat (`repeat`, its words once
-/// read) and the event's own zone where it differs.
+/// read) and the event's own zone where it differs (`cera_core::calendar_pane::when_words`).
 fn when_words(item: &Item, when: &When, zone: &jiff::tz::TimeZone, repeat: Option<&str>) -> (String, String) {
     let today = jiff::Zoned::now().with_time_zone(zone.clone()).date();
-    let (day, mut times) = cera_calendar::card::when_lines(when, zone, today, clock);
-    if item.occurrence.recurring || item.occurrence.changed_occurrence {
-        times = format!("{times} · {}", cera_calendar::card::repeat_tail(repeat));
-    }
-    if let Some(there) = other_zone(item, when, zone) {
-        times = format!("{times}\n{there}");
-    }
-    (day, times)
+    let repeats = item.occurrence.recurring || item.occurrence.changed_occurrence;
+    cera_core::calendar_pane::when_words(&item.occurrence.occurrence.when, when, repeats, repeat, zone, today, &clock)
 }
 
 /// A person's name as an event's lines say it, met in the account `user_id`: the card's name where their address is on
@@ -367,7 +345,7 @@ impl Held {
 
 /// An event's change waits for the card or the pane to leave it: one that repeats or has invitees, which goes as one.
 pub(super) fn asks(item: &Item) -> bool {
-    item.occurrence.recurring || item.occurrence.changed_occurrence || !item.occurrence.attendees.is_empty()
+    cera_core::calendar_edits::holds_changes(&item.occurrence)
 }
 
 /// Saves `change` (of `what`, "the time") now, for a one-off event with no invitees; else keeps it for the card's
@@ -421,7 +399,7 @@ fn held_line(window: &CalendarWindow, item: &Item, pending: &Pending, place: Pla
         let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(pending));
         discard.connect_clicked(move |_| {
             let _ = take_changes(&pending);
-            window.toast(&format!("“{}” is as it was: the change was let go", title_of(&item)));
+            window.toast(&cera_core::calendar_edits::let_go(&title_of(&item)));
             // The pane shows the event as it is.
             super::pane::again(&window);
         });
@@ -452,7 +430,7 @@ fn leave_at(window: &CalendarWindow, item: &Item, pending: &Pending, at: Option<
     pending.people_after.replace(None);
     match to_commit(pending) {
         Some(changes) => {
-            let said = format!("Changed “{}”", title_of(item));
+            let said = cera_core::calendar_edits::changed_said(&title_of(item));
             let asked = edit::Asked { scope: pending.scope.get(), at };
             edit::change_held(window, item, said, new_rule, move |fields| {
                 for change in changes {
@@ -460,7 +438,7 @@ fn leave_at(window: &CalendarWindow, item: &Item, pending: &Pending, at: Option<
                 }
             }, adds_meet, asked);
         }
-        None if held => window.toast(&format!("“{}” is as it was: the change was let go", title_of(item))),
+        None if held => window.toast(&cera_core::calendar_edits::let_go(&title_of(item))),
         None => {}
     }
     following::hold(window, None);
@@ -612,8 +590,8 @@ impl Card {
                         let shown = if now.is_empty() { "(No Title)".to_owned() } else { now.clone() };
                         if shown != *named.borrow() {
                             named.replace(shown.clone());
-                            let said = format!("Renamed to “{now}”");
-                            save(&window, &item, &pending, "the title", said, move |fields| fields.title = now);
+                            let said = cera_core::calendar_edits::renamed_said(&now);
+                            save(&window, &item, &pending, cera_core::calendar_edits::TITLE_CHANGED, said, move |fields| fields.title = now);
                         }
                         line.set_text(&shown, "");
                     }),
@@ -678,7 +656,7 @@ impl Card {
                     let (window, item, pending, named, when_now) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&named), Rc::clone(&when_now));
                     editor.on_changed(move |when| {
                         when_now.replace(when.clone());
-                        hold_time(&window, &item, &pending, &named, when.clone(), "the time");
+                        hold_time(&window, &item, &pending, &named, when.clone(), cera_core::calendar_edits::TIME_CHANGED);
                     });
                 }
                 for entry in [&editor.start_time, &editor.end_time] {
@@ -745,12 +723,12 @@ impl Card {
         // The place.
         let place_now = occurrence.location.as_deref().map(str::trim).filter(|place| !place.is_empty()).map(str::to_owned);
         if can {
-            let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), place_now.as_deref().unwrap_or("Add Place"), None, Does::Edits);
+            let line = Line::new(Icon::Named("mark-location-symbolic", "Place"), place_now.as_deref().unwrap_or(cera_calendar::pane::ADD_PLACE), None, Does::Edits);
             line.set_hint(place_now.is_none());
             let place_now = Rc::new(RefCell::new(place_now.unwrap_or_default()));
             let (window, item, pending, named) = (window.clone(), item.clone(), Rc::clone(pending), Rc::clone(&named));
             line.edits_with(move |line| {
-                let entry = gtk::Entry::builder().text(place_now.borrow().as_str()).placeholder_text("Add Place").hexpand(true).build();
+                let entry = gtk::Entry::builder().text(place_now.borrow().as_str()).placeholder_text(cera_calendar::pane::ADD_PLACE).hexpand(true).build();
                 entry.update_property(&[gtk::accessible::Property::Label("Place")]);
                 line.closes_on_return(&entry);
                 let (window, item, pending, named, place_now, line, typed) = (window.clone(), item.clone(), Rc::clone(&pending), Rc::clone(&named), Rc::clone(&place_now), line.clone(), entry.clone());
@@ -761,11 +739,11 @@ impl Card {
                         let now = typed.text().trim().to_owned();
                         if now != *place_now.borrow() {
                             place_now.replace(now.clone());
-                            let said = format!("Changed the place of “{}”", named.borrow());
+                            let said = cera_core::calendar_edits::place_said(&named.borrow());
                             let kept = now.clone();
-                            save(&window, &item, &pending, "the place", said, move |fields| fields.location = kept);
+                            save(&window, &item, &pending, cera_core::calendar_edits::PLACE_CHANGED, said, move |fields| fields.location = kept);
                         }
-                        line.set_text(if now.is_empty() { "Add Place" } else { &now }, "");
+                        line.set_text(if now.is_empty() { cera_calendar::pane::ADD_PLACE } else { &now }, "");
                         line.set_hint(now.is_empty());
                     }),
                 }
@@ -950,7 +928,7 @@ impl Card {
 /// A change of the event's times (`what`: "the time", "the time zone"): saved, or held and shown on the grid where it
 /// puts the event.
 fn hold_time(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc<RefCell<String>>, when: When, what: &'static str) {
-    let said = format!("Moved “{}”", named.borrow());
+    let said = cera_core::calendar_edits::retimed_said(&named.borrow());
     let shown = when.clone();
     if save(window, item, pending, what, said, move |fields| fields.when = when.into()) {
         following::hold(window, Some((shown, named.borrow().clone(), item.calendar.color.clone())));
@@ -1074,26 +1052,9 @@ fn repeat_line(window: &CalendarWindow, item: &Item, pending: &Pending, read: &R
 
 /// The reminders' words for the card's line: each in words, "From the calendar" under the calendar's.
 fn reminders_said(read: &Read, all_day: bool) -> (String, String) {
-    let said = |reminders: &[cera_core::calendar::Reminder]| {
-        reminders
-            .iter()
-            .map(|reminder| {
-                let words = cera_calendar::editing::reminder_words(reminder.minutes_before, all_day, clock);
-                if reminder.by_email { format!("{words} by email") } else { words }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let none = cera_calendar::pane::NO_REMINDERS.to_owned();
-    match (&*read.reminders.borrow(), &*read.calendars.borrow()) {
-        (Some(Some(own)), _) if own.is_empty() => (none, String::new()),
-        (Some(Some(own)), _) => (said(own), String::new()),
-        (Some(None), Some(calendar)) => {
-            let theirs = if all_day { &calendar.all_day_reminders } else { &calendar.timed_reminders };
-            (if theirs.is_empty() { none } else { said(theirs) }, cera_calendar::pane::FROM_CALENDAR.to_owned())
-        }
-        _ => (cera_calendar::pane::FROM_CALENDAR_UNKNOWN.to_owned(), String::new()),
-    }
+    let own = read.reminders.borrow();
+    let calendar = read.calendars.borrow();
+    cera_core::calendar_pane::reminders_said(own.as_ref().map(|own| own.as_deref()), calendar.as_ref(), all_day, &clock)
 }
 
 /// A menu whose button cuts its words with "…" where the room ends, so a long choice ("Every week on Thursday, 3
@@ -1312,7 +1273,7 @@ fn show_people(window: &CalendarWindow, item: &Item, line: &Line, notes: HashMap
 }
 
 /// The notes' line: their words, cut at a few lines in the card (whole in the pane, `whole`), pressed to edit them
-/// whole; "Add Notes" while there are none. One that cannot be changed shows them whole, to be selected and copied.
+/// whole; "Add Notes" (`cera_calendar::pane::ADD_NOTES`) while there are none. One that cannot be changed shows them whole, to be selected and copied.
 fn notes_line(window: &CalendarWindow, item: &Item, pending: &Pending, named: &Rc<RefCell<String>>, can: bool, whole: bool) -> Option<Line> {
     let notes = item.occurrence.description.as_deref().map(str::trim).filter(|notes| !notes.is_empty()).map(str::to_owned);
     let icon = Icon::Named("document-edit-symbolic", "Notes");
@@ -1321,7 +1282,7 @@ fn notes_line(window: &CalendarWindow, item: &Item, pending: &Pending, named: &R
         line.set_selectable(true);
         return Some(line);
     }
-    let line = Line::new(icon, notes.as_deref().unwrap_or("Add Notes"), None, Does::Edits);
+    let line = Line::new(icon, notes.as_deref().unwrap_or(cera_calendar::pane::ADD_NOTES), None, Does::Edits);
     line.set_hint(notes.is_none());
     if !whole {
         cut(&line);
@@ -1339,11 +1300,11 @@ fn notes_line(window: &CalendarWindow, item: &Item, pending: &Pending, named: &R
                 let now = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_owned();
                 if now != *notes_now.borrow() {
                     notes_now.replace(now.clone());
-                    let said = format!("Changed the notes of “{}”", named.borrow());
+                    let said = cera_core::calendar_edits::notes_said(&named.borrow());
                     let kept = now.clone();
-                    save(&window, &item, &pending, "the notes", said, move |fields| fields.description = kept);
+                    save(&window, &item, &pending, cera_core::calendar_edits::NOTES_CHANGED, said, move |fields| fields.description = kept);
                 }
-                line.set_text(if now.is_empty() { "Add Notes" } else { &now }, "");
+                line.set_text(if now.is_empty() { cera_calendar::pane::ADD_NOTES } else { &now }, "");
                 line.set_hint(now.is_empty());
             }),
         }

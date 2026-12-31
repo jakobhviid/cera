@@ -3,7 +3,9 @@
 // NSView drawing the tiles side by side where they overlap, with an accessibility element for each; Month's weeks of
 // bars; Year's twelve months shaded by how busy each day is. Each place, each word and each state is the core's; this
 // file turns them into points. Past events are paler, an invitation not answered hatched, an event not yet at Proton
-// outlined with a 2 pt dash (DESIGN.md, "Grid").
+// outlined with a 2 pt dash (DESIGN.md, "Grid"). In Day and Week a click opens an event's card, a drag moves it, its
+// bottom edge resizes it and ⌥ copies it (the core snaps each, mac/Calendar/Event/); a drag or a double click over
+// empty time opens the new event's card there.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -148,24 +150,51 @@ struct EventBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(row.spoken)
-        .popover(isPresented: $open) { EventCard(row: row) }
+        .popover(isPresented: $open) { EventCardView(inspector: false) }
+        .onChange(of: open) { _, shown in if shown { EventModel.shared.open(row.key) } else { EventModel.shared.leave(row.key) } }
     }
 }
 
-/// The read-only card of an event in the time grid, as an NSPopover from its tile.
+/// The card of an event in the time grid, as an NSPopover from its tile: the core's card for it, left when it closes.
 @MainActor
 enum CardPopover {
     private static var shown: NSPopover?
+    private static var closing: Closing?
+
+    static var isShown: Bool { shown != nil }
 
     static func show(key: String, from view: NSView, at rect: NSRect) {
-        guard let row = CalendarModel.shared.rows.first(where: { $0.key == key }) else { return }
+        guard CalendarModel.shared.rows.contains(where: { $0.key == key }) else { return }
         shown?.close()
+        EventModel.shared.open(key)
+        CalendarModel.shared.opened = key
+        // With the inspector shown, a click shows the event there, as Calendar.app's does.
+        if EventModel.shared.inspectorShown { return }
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: EventCard(row: row))
+        let closing = Closing(key: key)
+        self.closing = closing
+        popover.delegate = closing
+        popover.contentViewController = NSHostingController(rootView: EventCardView(inspector: false))
         popover.show(relativeTo: rect, of: view, preferredEdge: .maxX)
         shown = popover
-        CalendarModel.shared.opened = key
+    }
+
+    static func close() {
+        shown?.close()
+    }
+
+    /// A card's close leaves its own event, never one opened since.
+    private final class Closing: NSObject, NSPopoverDelegate {
+        let key: String
+        init(key: String) { self.key = key }
+
+        func popoverDidClose(_ notification: Notification) {
+            MainActor.assumeIsolated {
+                if CardPopover.shown === notification.object as? NSPopover { CardPopover.shown = nil }
+                EventModel.shared.leave(key)
+            }
+        }
     }
 }
 
@@ -251,10 +280,105 @@ final class TimeGridView: NSView {
         open?(key, self, tile.rect)
     }
 
+    // MARK: The pointer: a click opens a card; a drag moves, resizes or (⌥) copies an event, or chooses empty time for
+    // a new one; a double click on empty time makes one there. How far it went is said to the core, which snaps it.
+
+    private enum Grab {
+        case tile(PeriodRow, NSRect, endOnly: Bool)
+        case empty(day: Int, minutes: Int)
+    }
+
+    private var grab: Grab?
+    private var down = NSPoint.zero
+    private var now: NSPoint?
+    private var copying = false
+
+    private func dayAt(_ x: CGFloat) -> Int? {
+        guard x >= left else { return nil }
+        return min(Int((x - left) / dayWidth), dayCount - 1)
+    }
+
+    private func minutesAt(_ y: CGFloat) -> Int { max(0, min(Int(y / hourHeight * 60), 24 * 60 - 1)) }
+
+    private func dateOf(day: Int) -> String? { rows.first { $0.kind == "day" && Int($0.day) == day }?.date }
+
+    /// The new event's card over `day` from `from` to `to` (minutes of the day; the same twice for a click).
+    private func newEvent(day: Int, from: Int, to: Int) {
+        guard let date = dateOf(day: day) else { return }
+        let time = { (minutes: Int) in String(format: "%@T%02d:%02d", date, minutes / 60, minutes % 60) }
+        EventModel.shared.newEvent(.init(allDay: false, start: time(from), end: time(to)))
+        let top = y(Int32(min(from, to)))
+        let bottom = max(y(Int32(max(from, to))), top + hourHeight)
+        NewEventPopover.show(from: self, at: NSRect(x: left + CGFloat(day) * dayWidth, y: top, width: dayWidth, height: bottom - top))
+    }
+
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        (down, now, copying) = (point, nil, event.modifierFlags.contains(.option))
         if let tile = tiles.last(where: { $0.rect.contains(point) }), tile.row.kind == "event" {
-            open?(tile.row.key, self, tile.rect)
+            grab = .tile(tile.row, tile.rect, endOnly: tile.rect.height > 18 && point.y > tile.rect.maxY - 6)
+        } else if let day = dayAt(point.x) {
+            grab = .empty(day: day, minutes: minutesAt(point.y))
+            if event.clickCount == 2 {
+                grab = nil
+                newEvent(day: day, from: minutesAt(point.y), to: minutesAt(point.y))
+            }
+        } else {
+            grab = nil
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard grab != nil else { return }
+        now = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let moved = hypot(point.x - down.x, point.y - down.y) > 3
+        let grabbed = grab
+        (grab, now) = (nil, nil)
+        needsDisplay = true
+        switch grabbed {
+        case .tile(let row, let rect, let endOnly):
+            guard moved else {
+                open?(row.key, self, rect)
+                return
+            }
+            let days = (dayAt(point.x) ?? 0) - (dayAt(down.x) ?? 0)
+            let minutes = Int(((point.y - down.y) / hourHeight * 60).rounded())
+            EventModel.shared.drag(row.key, days: Int32(endOnly ? 0 : days), minutes: Int32(minutes), endOnly: endOnly, copy: copying && !endOnly)
+        case .empty(let day, let from):
+            if moved { newEvent(day: day, from: from, to: minutesAt(point.y)) }
+        case nil:
+            break
+        }
+    }
+
+    /// Where the pointer holds what it grabbed: the event's place as it is dragged, or the empty time chosen.
+    private func drawGrab() {
+        guard let grab, let now else { return }
+        NSColor.controlAccentColor.withAlphaComponent(0.25).setFill()
+        NSColor.controlAccentColor.setStroke()
+        switch grab {
+        case .tile(_, let rect, let endOnly):
+            var ghost = rect
+            if endOnly {
+                ghost.size.height = max(rect.height + now.y - down.y, 8)
+            } else {
+                ghost.origin.x += CGFloat((dayAt(now.x) ?? 0) - (dayAt(down.x) ?? 0)) * dayWidth
+                ghost.origin.y += now.y - down.y
+            }
+            let shape = NSBezierPath(roundedRect: ghost, xRadius: 4, yRadius: 4)
+            shape.fill()
+            shape.lineWidth = 2
+            shape.setLineDash([4, 3], count: 2, phase: 0)
+            shape.stroke()
+        case .empty(let day, let from):
+            let top = y(Int32(min(from, minutesAt(now.y)))), bottom = y(Int32(max(from, minutesAt(now.y))))
+            NSBezierPath(roundedRect: NSRect(x: left + CGFloat(day) * dayWidth + 1, y: top, width: dayWidth - 2, height: max(bottom - top, 4)), xRadius: 4, yRadius: 4).fill()
         }
     }
 
@@ -290,6 +414,7 @@ final class TimeGridView: NSView {
             NSRect(x: left + CGFloat(day) * dayWidth, y: 0, width: 0.5, height: bounds.height).fill()
         }
         for tile in tiles { draw(tile.row, in: tile.rect) }
+        drawGrab()
         // Now, on today's column.
         if let today = rows.first(where: { $0.kind == "day" && $0.states.contains("today") }) {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: Date())
@@ -549,7 +674,8 @@ private struct DotRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(row.spoken)
-        .popover(isPresented: $open) { EventCard(row: row) }
+        .popover(isPresented: $open) { EventCardView(inspector: false) }
+        .onChange(of: open) { _, shown in if shown { EventModel.shared.open(row.key) } else { EventModel.shared.leave(row.key) } }
     }
 }
 

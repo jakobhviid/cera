@@ -19,7 +19,8 @@ use cera_calendar::editing;
 use cera_calendar::layout::{MINUTES_PER_DAY, Minutes};
 use cera_calendar::recurrence::When as Times;
 use cera_calendar::view::{View, event_of, start_of};
-use cera_core::calendar::{Asking, CalendarKind, Doing, Done, Draft, EventFields, HeldTimes, Occurrences, Shown, Target, Telling, Undo, copied, default_calendar, mailing, newly_invited, occurrences_for, series_question};
+use cera_core::calendar::{Asking, Doing, Done, Draft, EventFields, HeldTimes, Occurrences, Shown, Target, Telling, Undo, copied, default_calendar, mailing, newly_invited, occurrences_for, series_question};
+use cera_core::calendar_edits;
 use cera_core::core::OpenAccount;
 use cera_core::drag::{CalendarOnto, Carry, EventDragged, Modifier, Outcome, event_done_words, event_onto};
 use cera_core::mail::MailError;
@@ -58,48 +59,26 @@ pub fn account(window: &CalendarWindow, user_id: &str) -> Option<Arc<OpenAccount
     window.accounts().into_iter().find(|calendars| calendars.account.user_id == user_id).map(|calendars| calendars.open)
 }
 
-/// The event `item` shows, as the core names it: one that repeats (or one of a series' changed occurrences) by the
-/// occurrence too.
+/// The event `item` shows, as the core names it (`calendar_edits::target`).
 pub fn target(item: &Item) -> Target {
-    let occurrence = &item.occurrence;
-    Target {
-        calendar_id: occurrence.calendar_id.clone(),
-        event_id: occurrence.event_id.clone(),
-        moment: (occurrence.recurring || occurrence.changed_occurrence).then_some(occurrence.occurrence.moment),
-    }
+    calendar_edits::target(&item.occurrence)
 }
 
-/// Whether the person may change `item`'s event, else why not, in the words a tooltip or toast says.
+/// Whether the person may change `item`'s event, else why not, in the words a tooltip or toast says
+/// (`cera_core::calendar_edits::editable`).
 pub fn editable(item: &Item) -> Result<(), &'static str> {
-    if item.occurrence.invited.is_some() {
-        return Err("Only the organiser can change this event");
-    }
-    if !item.calendar.writable {
-        return Err(match item.calendar.kind {
-            CalendarKind::Subscribed => "A subscribed calendar is read-only",
-            CalendarKind::Holidays => "A holiday calendar is read-only",
-            _ => "This calendar is shared with you to see only",
-        });
-    }
-    Ok(())
+    calendar_edits::editable(&item.calendar, &item.occurrence)
 }
 
-/// Whether the person may take `item`'s event off their calendar: an invitation they did not organise, in a calendar
-/// they can write to (the web calendar lets an invitee delete their own copy), else why not.
+/// Whether the person may take `item`'s event off their calendar, else why not (`calendar_edits::removable`).
 pub fn removable(item: &Item) -> Result<(), &'static str> {
-    if item.occurrence.invited.is_none() {
-        return Err("You organise this event");
-    }
-    if !item.calendar.writable {
-        return Err("This calendar is shared with you to see only");
-    }
-    Ok(())
+    calendar_edits::removable(&item.calendar, &item.occurrence)
 }
 
-/// Whether `item` is the person's own copy of an invitation still standing, in a calendar they can write to: its
-/// calendar and reminders are theirs to change (DESIGN.md, "An invitation is yours"), the rest the organiser's.
+/// Whether `item` is the person's own copy of an invitation still standing, in a calendar they can write to
+/// (`calendar_edits::owns_copy`).
 pub fn owns_copy(item: &Item) -> bool {
-    item.occurrence.invited.is_some() && !item.occurrence.cancelled && item.calendar.writable
+    calendar_edits::owns_copy(&item.calendar, &item.occurrence)
 }
 
 thread_local! {
@@ -144,21 +123,16 @@ where
     run_showing(window, open, (what, named), said, change, after, None);
 }
 
-/// What a toast says when Proton refuses a change (`what`, "Move") to the event `named` (its title in quotes): the
-/// change is undone in the store, so the event is back as Proton keeps it, or a new one is not made.
+/// What a toast says when Proton refuses a change (`calendar_edits::refusal_words`).
 fn refusal_words(what: &str, named: &str, problem: &MailError) -> String {
-    match what {
-        "New Event" | "Copy" | "Paste" => format!("{named} was not made: Proton refused it ({problem})"),
-        "Delete" | "Remove from Calendar" => format!("{named} is back: Proton did not take its removal ({problem})"),
-        _ => format!("{named} is back as it was: Proton did not take the change ({problem})"),
-    }
+    calendar_edits::refusal_words(what, named, problem)
 }
 
 /// Says that Proton refused a change, `said`, in a toast with Try Again, which does `again` (the change once more, in
 /// its turn after any change on its way).
 fn refused(window: &CalendarWindow, said: &str, again: impl FnOnce() + 'static) {
     let again = Cell::new(Some(again));
-    let toast = adw::Toast::builder().title(said).button_label("Try Again").build();
+    let toast = adw::Toast::builder().title(said).button_label(calendar_edits::TRY_AGAIN).build();
     toast.connect_button_clicked(move |_| {
         if let Some(again) = again.take() {
             queued(again);
@@ -198,7 +172,7 @@ where
                     };
                     window.add_toast(toast);
                 }
-                None => window.toast(&format!("{said}. This change cannot be undone")),
+                None => window.toast(&calendar_edits::cannot_be_undone(&said)),
             }
             after(&done);
             next();
@@ -289,11 +263,15 @@ fn gone_toast(toast: &adw::Toast) {
 /// it leaves the stack.
 fn settled(window: &CalendarWindow, id: u64, undo: Option<Undo>) {
     let mut stack = window.undo_stack().borrow_mut();
-    let Some(at) = stack.iter().position(|undoable| matches!(undoable.undo, Taking::Held { id: held, .. } if held == id)) else { return };
+    let held = |undoable: &Undoable| matches!(undoable.undo, Taking::Held { id: held, .. } if held == id);
     match undo {
-        Some(undo) => stack[at].undo = Taking::Done(Box::new(undo)),
+        Some(undo) => {
+            if let Some(undoable) = stack.find_mut(held) {
+                undoable.undo = Taking::Done(Box::new(undo));
+            }
+        }
         None => {
-            stack.remove(at);
+            stack.remove(held);
         }
     }
 }
@@ -426,7 +404,7 @@ fn change_with(
         let reading = (Arc::clone(&open), target.clone());
         tasks::run(async move { reading.0.asking(&reading.1, Doing::Change, new_rule).await }, move |read| match read {
             Err(problem) => {
-                window.toast(&format!("The event could not be read: {problem}"));
+                window.toast(&calendar_edits::read_failed(&problem));
                 super::drag::release_ghost(&window);
                 next();
             }
@@ -516,7 +494,7 @@ fn change_with(
 /// Moves `item`'s event to `when` (its occurrence's new times), or with `copy` makes a copy there.
 pub fn retime(window: &CalendarWindow, item: &Item, when: Times, copy: bool) {
     let zone = window.zone_of();
-    let said = format!("{} {}, {}", if copy { "Copied" } else { "Moved" }, quoted(&title_of(item)), day_and_time(&when, &zone));
+    let said = calendar_edits::moved_said(copy, &title_of(item), &when, &zone, &super::views::clock);
     if copy {
         copy_to(window, item, when, said);
         return;
@@ -542,7 +520,7 @@ fn copy_into(window: &CalendarWindow, item: &Item, when: Times, user_id: &str, c
         let reading = (Arc::clone(&open), target);
         tasks::run(async move { reading.0.read_target(&reading.1).await }, move |read| match read {
             Err(problem) => {
-                window.toast(&format!("The event could not be read: {problem}"));
+                window.toast(&calendar_edits::read_failed(&problem));
                 super::drag::release_ghost(&window);
                 next();
             }
@@ -560,19 +538,13 @@ fn copy_into(window: &CalendarWindow, item: &Item, when: Times, user_id: &str, c
     });
 }
 
-/// "Friday 5 February, 14:15" or "Friday 5 February" for all day.
+/// "Friday 5 February, 14:15" or "Friday 5 February" for all day (`calendar_edits::day_and_time`).
 fn day_and_time(when: &Times, zone: &jiff::tz::TimeZone) -> String {
-    match when {
-        Times::AllDay { first, .. } => first.strftime("%A %-d %B").to_string(),
-        Times::Timed { start, .. } => {
-            let here = start.with_time_zone(zone.clone());
-            format!("{}, {}", here.strftime("%A %-d %B"), super::views::clock(here.time()))
-        }
-    }
+    calendar_edits::day_and_time(when, zone, &super::views::clock)
 }
 
 fn quoted(title: &str) -> String {
-    format!("“{title}”")
+    calendar_edits::quoted(title)
 }
 
 /// The calendar a new event goes to: of the first account with one that shows and can be written, its default (Proton's,
@@ -609,7 +581,7 @@ pub fn new_event_titled(window: &CalendarWindow, when: Times, title: &str) {
 /// [`new_event`] over `when` with `text` typed in its title.
 pub fn new_event_with(window: &CalendarWindow, when: Times, text: &str) {
     let Some((user_id, calendar_id)) = new_event_calendar(window) else {
-        window.toast("No calendar shown can take new events");
+        window.toast(calendar_edits::NO_CALENDAR);
         super::drag::release_ghost(window);
         return;
     };
@@ -646,7 +618,7 @@ pub fn make_draft(window: &CalendarWindow, user_id: String, draft: Draft) {
 /// "Added “Lunch”, Friday 5 February, 14:15".
 fn made_said(window: &CalendarWindow, fields: &EventFields) -> String {
     let when: Times = fields.when.clone().into();
-    format!("Added {}, {}", quoted(&fields.title), day_and_time(&when, &window.zone_of()))
+    calendar_edits::made_said(&fields.title, &when, &window.zone_of(), &super::views::clock)
 }
 
 /// The day a new event over `fields`' times starts on, where the period shown does not hold it: its toast offers Show
@@ -806,15 +778,16 @@ pub fn delete(window: &CalendarWindow, item: &Item) {
         let reading = (Arc::clone(&open), target.clone());
         tasks::run(async move { reading.0.asking(&reading.1, Doing::Delete, false).await }, move |read| match read {
             Err(problem) => {
-                window.toast(&format!("The event could not be read: {problem}"));
+                window.toast(&calendar_edits::read_failed(&problem));
                 next();
             }
             Ok((asking, _)) => {
                 let this = window.clone();
                 let named = quoted(&title);
+                let deleted = calendar_edits::deleted_said(&title);
                 let go = move |which: Occurrences| {
                     let writing = Arc::clone(&open);
-                    let said = format!("Deleted {named}");
+                    let said = deleted.clone();
                     this.select(None);
                     let shown = Shown::Deleted { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), from: target.moment, which };
                     let removing = move || {
@@ -862,7 +835,7 @@ pub fn remove_invitation(window: &CalendarWindow, item: &Item) {
     let this = window.clone();
     queued(move || {
         let writing = Arc::clone(&open);
-        let said = format!("Removed {} from your calendar", quoted(&title));
+        let said = calendar_edits::removed_said(&title);
         this.select(None);
         let shown = Shown::Deleted { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), from: None, which: Occurrences::All };
         let removing = move || {
@@ -894,7 +867,7 @@ pub fn remove_cancelled(window: &CalendarWindow, item: &Item) {
 pub fn set_own_reminders(window: &CalendarWindow, item: &Item, reminders: Option<Vec<cera_core::calendar::Reminder>>) {
     let Some(open) = account(window, &item.user_id) else { return };
     let (target, named) = (target(item), quoted(&title_of(item)));
-    let said = format!("Changed your reminders for {named}");
+    let said = calendar_edits::reminders_said(&title_of(item));
     let writing = Arc::clone(&open);
     let window = window.clone();
     let setting = move || {
@@ -914,7 +887,7 @@ pub fn move_to_calendar(window: &CalendarWindow, item: &Item, to: &str, name: &s
     let Some(open) = account(window, &item.user_id) else { return };
     let (target, to) = (target(item), to.to_owned());
     let named = quoted(&title_of(item));
-    let said = format!("Moved {named} to {name}");
+    let said = calendar_edits::moved_to_said(&title_of(item), name);
     let writing = Arc::clone(&open);
     let window = window.clone();
     let moving = move || {
@@ -984,7 +957,7 @@ pub fn onto_calendar(window: &CalendarWindow, item: &Item, user_id: &str, calend
 
 /// Duplicate (Ctrl+D): a copy at the same time, in the same calendar.
 pub fn duplicate(window: &CalendarWindow, item: &Item) {
-    let said = format!("Duplicated {}", quoted(&title_of(item)));
+    let said = calendar_edits::duplicated_said(&title_of(item));
     copy_to(window, item, item.occurrence.occurrence.when.clone(), said);
 }
 
@@ -995,7 +968,7 @@ pub fn copy(window: &CalendarWindow, item: &Item) {
     let (title, user_id, calendar_id) = (title_of(item), item.user_id.clone(), item.calendar.id.clone());
     let window = window.clone();
     tasks::run(async move { open.read_target(&target).await }, move |read| match read {
-        Err(problem) => window.toast(&format!("The event could not be read: {problem}")),
+        Err(problem) => window.toast(&calendar_edits::read_failed(&problem)),
         Ok(fields) => {
             window.toast(&format!("Copied {}", quoted(&title)));
             window.copied().replace(Some(Copied { user_id, calendar_id, fields: copied(&fields), title }));
@@ -1009,7 +982,7 @@ pub fn paste(window: &CalendarWindow) {
     let Some((user_id, calendar_id, fields, title)) =
         window.copied().borrow().as_ref().map(|copied| (copied.user_id.clone(), copied.calendar_id.clone(), copied.fields.clone(), copied.title.clone()))
     else {
-        window.toast("Copy an event first");
+        window.toast(calendar_edits::COPY_FIRST);
         return;
     };
     let zone = window.zone_of();
@@ -1036,7 +1009,7 @@ pub fn paste(window: &CalendarWindow) {
         .is_some_and(|calendar| calendar.writable && window.is_shown(&user_id, &calendar));
     let (user_id, calendar_id) = if shown { (user_id, calendar_id) } else {
         let Some(chosen) = new_event_calendar(window) else {
-            window.toast("No calendar shown can take new events");
+            window.toast(calendar_edits::NO_CALENDAR);
             return;
         };
         chosen
@@ -1063,7 +1036,7 @@ pub fn undo(window: &CalendarWindow) {
 
 fn undo_last(window: &CalendarWindow) {
     let Some(last) = window.undo_stack().borrow_mut().pop() else {
-        window.toast("Nothing to undo");
+        window.toast(calendar_edits::NOTHING_TO_UNDO);
         next();
         return;
     };
@@ -1080,8 +1053,8 @@ fn undo_last(window: &CalendarWindow) {
                 super::drag::release_ghost(window);
             } else {
                 // On its way already: once Proton has it, Ctrl+Z puts it back as any change made.
-                window.undo_stack().borrow_mut().push(Undoable { account, what, undo: Taking::Held { id, title } });
-                window.toast("On its way already: undo it again in a moment");
+                window.undo_stack().borrow_mut().put_back(Undoable { account, what, undo: Taking::Held { id, title } });
+                window.toast(calendar_edits::ON_ITS_WAY);
             }
             next();
             return;
@@ -1100,16 +1073,16 @@ fn undo_last(window: &CalendarWindow) {
             let (writing, undo, calendar_id, event_id) = (Arc::clone(&writing), undo.clone(), calendar_id.clone(), event_id.clone());
             async move { writing.undo(&undo).await.map(|()| Done { calendar_id, event_id, undo: None }) }
         };
-        run_held(window, &account, (what, &named), format!("Undid {what}"), told, shown, putting, |_| {});
+        run_held(window, &account, (what, &named), calendar_edits::undid(what), told, shown, putting, |_| {});
         return;
     }
     let window = window.clone();
     tasks::run(async move { account.undo(&undo).await }, move |done| {
         // Undone, the store rings and the window reads it; refused, it reads again.
         match done {
-            Ok(()) => window.toast(&format!("Undid {what}")),
+            Ok(()) => window.toast(&calendar_edits::undid(what)),
             Err(problem) => {
-                window.toast(&format!("Proton did not take the undo: {problem}"));
+                window.toast(&calendar_edits::undo_refused(&problem));
                 window.read();
             }
         }
@@ -1118,24 +1091,9 @@ fn undo_last(window: &CalendarWindow) {
 }
 
 /// What putting back `undo` shows while it waits, who it tells (by name, for `user_id`'s account), and the event it
-/// names.
+/// names (`calendar_edits::undo_told`).
 fn undo_told(undo: &Undo, user_id: &str) -> (Shown, Vec<String>, (String, String)) {
-    let names = |fields: &EventFields| fields.attendees.iter().map(|invitee| {
-        let name = crate::card_names::get().name(Some(user_id), "", &invitee.email);
-        if name.trim().is_empty() { invitee.email.clone() } else { name }
-    }).collect::<Vec<_>>();
-    match undo {
-        Undo::Rewrite { calendar_id, event_id, fields } => {
-            let times = if fields.repeat.is_some() { HeldTimes::Kept } else { HeldTimes::Own };
-            (Shown::Changed { calendar_id: calendar_id.clone(), event_id: event_id.clone(), fields: fields.clone(), times }, names(fields), (calendar_id.clone(), event_id.clone()))
-        }
-        Undo::Remake { calendar_id, fields } => (Shown::Made { calendar_id: calendar_id.clone(), fields: fields.clone() }, names(fields), (calendar_id.clone(), String::new())),
-        Undo::Restore { calendar_id, edit, .. } => (Shown::Nothing, edit.as_ref().map(&names).unwrap_or_default(), (calendar_id.clone(), String::new())),
-        Undo::Delete { calendar_id, event_id } | Undo::MoveBack { calendar_id, event_id, .. } | Undo::OwnReminders { calendar_id, event_id, .. } => {
-            (Shown::Nothing, Vec::new(), (calendar_id.clone(), event_id.clone()))
-        }
-        Undo::Rejoin { calendar_id, .. } => (Shown::Nothing, Vec::new(), (calendar_id.clone(), String::new())),
-    }
+    calendar_edits::undo_told(undo, |email| crate::card_names::get().name(Some(user_id), "", email))
 }
 
 /// How the keys move an event.
@@ -1410,6 +1368,7 @@ pub fn event_key(window: &CalendarWindow, item: &Item, key: gdk::Key, state: gdk
 #[cfg(test)]
 mod arrow_tests {
     use super::*;
+    use cera_core::calendar::CalendarKind;
     use gtk::gio;
 
     fn spin() {

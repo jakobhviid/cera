@@ -1,0 +1,756 @@
+//! The Calendar app's changes to events (DESIGN.md, "Making and changing events", "Telling people, with Undo";
+//! docs/design/mac.md, 3.3): an event's card and inspector, its fields changed, a drag's move, resize and copy, a new
+//! event from a sentence, a delete, an invitation answered or taken off, and Undo of them. Each goes through the core's
+//! changes as GNOME's window makes them (`calendar::changes`, `telling`) and says what happened in the words GNOME's
+//! window says (`calendar_edits`, `calendar_pane`, `cera_calendar::pane`); the app shows the card and the words and
+//! decides none of them. One change at a time, each read after the last is written, as GNOME's queue makes them, so two
+//! quick changes never cross on their way to Proton. A change that tells people waits the account's Undo Send delay,
+//! said at once with who is told and when; Undo inside the wait sends nothing. What Undo keeps is the core's: the
+//! last thirty changes, each for ten minutes (`calendar_edits::UndoStack`).
+//!
+//! Every path asks Proton what the same change asks through GNOME's window and nothing more (`tests/core/guard.rs`):
+//! a card reads the store only, a change its own requests, a held change undone none.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use cera_calendar::quick::{self, Chosen, Contact, Directory};
+use cera_calendar::recurrence::When as Times;
+use cera_wire::calendar::{HeldBar, NewCard, PaneAct, PaneGroup};
+use cera_wire::frame::Frame;
+use cera_wire::hello::App;
+use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit, FromCore};
+use jiff::Zoned;
+use jiff::civil::Time;
+use jiff::tz::TimeZone;
+use tokio::sync::mpsc;
+
+use super::Inner;
+use super::calendar::{Found, zone_shown};
+use crate::calendar::{Asking, Doing, Done, EventFields, HeldTimes, Occurrences, Shown, Telling, Undo, copied, mailing, newly_invited, occurrences_for, series_question};
+use crate::calendar_edits::{self as edits, UndoStack};
+use crate::calendar_pane::{self as pane, Making};
+use crate::calendar_window::Item;
+use crate::card_names::CardNames;
+use crate::core::OpenAccount;
+use crate::invitations::{Answer, Person};
+use crate::mail::MailError;
+
+/// A change Undo puts back: its account, what it was ("Move"), and how.
+struct Undoable {
+    open: Arc<OpenAccount>,
+    what: &'static str,
+    taking: Taking,
+}
+
+enum Taking {
+    /// Made: what writes it back.
+    Done(Box<Undo>),
+    /// Still waiting to tell people: taken back, nothing is sent. `title` as the words name it; `answer` for an
+    /// invitation's answer, whose taking back says so.
+    Held { id: u64, title: String, answer: bool },
+}
+
+/// The Calendar app's changes in the core process: one at a time, Undo, and what each card keeps.
+#[derive(Default)]
+pub(super) struct Edits {
+    turn: tokio::sync::Mutex<()>,
+    undos: Mutex<UndoStack<Undoable>>,
+    /// What each card or inspector keeps of an event that repeats or has invitees until it leaves it, by the
+    /// occurrence's key: each field changed, in the order changed.
+    kept: Mutex<HashMap<String, Vec<EventEdit>>>,
+    /// Which events of a series each inspector's changes are for, as its first control says, by the occurrence's key.
+    scopes: Mutex<HashMap<String, Occurrences>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn refused(words: impl Into<String>, retry: bool) -> CalendarAnswer {
+    CalendarAnswer::Refused { words: words.into(), retry }
+}
+
+fn gone() -> CalendarAnswer {
+    refused("That event is no longer shown", false)
+}
+
+/// The person's clock, as the core process says times (`Serving::clock`).
+fn clock_of(inner: &Inner, zone: &TimeZone) -> impl Fn(Time) -> String + use<> {
+    let (clock, zone) = (inner.serving.clock.clone(), zone.clone());
+    let day = Zoned::now().with_time_zone(zone.clone()).date();
+    move |time| day.to_datetime(time).to_zoned(zone.clone()).map(|at| clock(&at)).unwrap_or_default()
+}
+
+/// A person by the card's name where their address is on one, else the name the event gives, else their address.
+fn names_of(names: &CardNames, user_id: &str) -> impl Fn(&Person) -> String {
+    move |person: &Person| {
+        let name = names.name(Some(user_id), person.name.as_deref().unwrap_or_default(), &person.email);
+        if name.trim().is_empty() { person.email.clone() } else { name }
+    }
+}
+
+fn scope_of(scope: Option<&str>) -> Option<Occurrences> {
+    match scope? {
+        "this" => Some(Occurrences::This),
+        "following" => Some(Occurrences::ThisAndFollowing),
+        "all" => Some(Occurrences::All),
+        _ => None,
+    }
+}
+
+fn scope_act(which: Occurrences) -> &'static str {
+    match which {
+        Occurrences::This => "this",
+        Occurrences::ThisAndFollowing => "following",
+        Occurrences::All => "all",
+    }
+}
+
+fn title_of(item: &Item) -> String {
+    let title = item.occurrence.summary.trim();
+    if title.is_empty() { crate::calendar::UNNAMED.to_owned() } else { title.to_owned() }
+}
+
+/// What the held line names for a field changed.
+fn changed_name(edit: &EventEdit) -> &'static str {
+    match edit {
+        EventEdit::Title { .. } => edits::TITLE_CHANGED,
+        EventEdit::Place { .. } => edits::PLACE_CHANGED,
+        EventEdit::Notes { .. } => edits::NOTES_CHANGED,
+        EventEdit::When { .. } => edits::TIME_CHANGED,
+        EventEdit::Calendar { .. } => "the calendar",
+    }
+}
+
+/// `edit` made to `fields`; false where its times do not read.
+fn apply(fields: &mut EventFields, edit: &EventEdit, zone: &TimeZone) -> bool {
+    match edit {
+        EventEdit::Title { text } => fields.title = text.trim().to_owned(),
+        EventEdit::Place { text } => fields.location = text.trim().to_owned(),
+        EventEdit::Notes { text } => fields.description = text.trim().to_owned(),
+        EventEdit::When { all_day, start, end } => match pane::when_of(*all_day, start, end, zone) {
+            Some(when) => fields.when = when.into(),
+            None => return false,
+        },
+        EventEdit::Calendar { .. } => {}
+    }
+    true
+}
+
+/// The said words for one field's change, as GNOME's card says them.
+fn edit_said(edit: &EventEdit, title: &str) -> String {
+    match edit {
+        EventEdit::Title { text } => edits::renamed_said(text.trim()),
+        EventEdit::Place { .. } => edits::place_said(title),
+        EventEdit::Notes { .. } => edits::notes_said(title),
+        EventEdit::When { .. } | EventEdit::Calendar { .. } => edits::retimed_said(title),
+    }
+}
+
+impl Edits {
+    fn push(&self, open: &Arc<OpenAccount>, what: &'static str, taking: Taking) {
+        locked(&self.undos).push(Undoable { open: Arc::clone(open), what, taking });
+    }
+
+    fn undoable(&self) -> bool {
+        locked(&self.undos).holds_any()
+    }
+
+    /// The change held as `id` has gone: Undo puts it back as any change made, or it leaves the stack.
+    fn settled(&self, id: u64, undo: Option<Undo>) {
+        let mut undos = locked(&self.undos);
+        let held = |undoable: &Undoable| matches!(undoable.taking, Taking::Held { id: held, .. } if held == id);
+        match undo {
+            Some(undo) => {
+                if let Some(undoable) = undos.find_mut(held) {
+                    undoable.taking = Taking::Done(Box::new(undo));
+                }
+            }
+            None => {
+                undos.remove(held);
+            }
+        }
+    }
+
+    fn held_bar(&self, key: &str, item: &Item, names: &CardNames) -> Option<HeldBar> {
+        let kept = locked(&self.kept);
+        let edits = kept.get(key).filter(|edits| !edits.is_empty())?;
+        let changed: Vec<&str> = edits.iter().map(changed_name).collect();
+        Some(pane::held_bar(item, &changed, None, true, &names_of(names, &item.user_id)))
+    }
+}
+
+/// Says `words` to every Calendar app: a change that ended after its answer.
+fn say(inner: &Inner, words: String, retry: bool) {
+    let undo = inner.calendar_edits.undoable();
+    let Ok(frame) = Frame::of(&FromCore::CalendarSaid { words, undo, retry }) else { return };
+    let open: Vec<mpsc::Sender<Frame>> = inner.routes().open.iter().filter(|(_, app, _)| *app == App::Calendar).map(|(_, _, sender)| sender.clone()).collect();
+    for sender in open {
+        let frame = frame.clone();
+        tokio::spawn(async move {
+            let _ = sender.send(frame).await;
+        });
+    }
+}
+
+pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> CalendarAnswer {
+    // A period row's key or the occurrence's: what each card keeps is the occurrence's, whichever day shows it.
+    if let CalendarRequest::Pane { key }
+    | CalendarRequest::Edit { key, .. }
+    | CalendarRequest::Leave { key, .. }
+    | CalendarRequest::Discard { key }
+    | CalendarRequest::Drag { key, .. }
+    | CalendarRequest::Delete { key, .. }
+    | CalendarRequest::Remove { key }
+    | CalendarRequest::Answer { key, .. }
+    | CalendarRequest::Duplicate { key } = &mut request
+    {
+        *key = crate::calendar_window::item_key(key).to_owned();
+    }
+    match request {
+        CalendarRequest::Pane { key } => pane_of(inner, &key).await,
+        CalendarRequest::Edit { key, edit, scope } => edit_of(inner, &key, edit, scope.as_deref()).await,
+        CalendarRequest::Leave { key, scope } => leave(inner, &key, scope.as_deref()).await,
+        CalendarRequest::Discard { key } => discard(inner, &key),
+        CalendarRequest::Drag { key, days, minutes, end_only, copy, scope } => dragged(inner, &key, (days, minutes, end_only), copy, scope.as_deref()).await,
+        CalendarRequest::Delete { key, scope } => delete(inner, &key, scope.as_deref()).await,
+        CalendarRequest::Remove { key } => remove(inner, &key).await,
+        CalendarRequest::Answer { key, answer: act, note } => answer(inner, &key, &act, note).await,
+        CalendarRequest::Duplicate { key } => duplicate(inner, &key).await,
+        CalendarRequest::NewCard { text, all_day, start, end } => new_card(inner, &text, (all_day, &start, &end)).await,
+        CalendarRequest::Make { text, all_day, start, end } => make(inner, &text, (all_day, &start, &end)).await,
+        CalendarRequest::Undo => undo(inner).await,
+    }
+}
+
+/// The card of the event `key`: read from the store, with what the card keeps of it.
+async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
+    let Some(Found { item, open, calendars }) = inner.calendars.found(key) else { return gone() };
+    let zone = zone_shown();
+    let target = edits::target(&item.occurrence);
+    let fields = open.read_target(&target).await.ok();
+    let details = open.kept_calendar_details(&item.calendar.id).await;
+    let names = CardNames::read(std::slice::from_ref(&open)).await;
+    let clock = clock_of(inner, &zone);
+    let name_of = names_of(&names, &item.user_id);
+    let held = inner.calendar_edits.held_bar(key, &item, &names);
+    let scope = locked(&inner.calendar_edits.scopes).get(key).copied();
+    let now = Zoned::now().with_time_zone(zone.clone());
+    let making = Making {
+        item: &item,
+        fields: fields.as_ref(),
+        details: details.as_ref(),
+        calendars: &calendars,
+        zone: &zone,
+        now: &now,
+        week_start: inner.calendars.week_start(),
+        clock: &clock,
+        name_of: &name_of,
+        held,
+        scope,
+    };
+    CalendarAnswer::Pane { pane: pane::pane(&making) }
+}
+
+/// A field of the card changed: the calendar moved to at once; for an event that repeats or has invitees kept until the
+/// card leaves it; else made at once.
+async fn edit_of(inner: &Arc<Inner>, key: &str, edit: EventEdit, scope: Option<&str>) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let (item, title) = (found.item.clone(), title_of(&found.item));
+    if let EventEdit::Calendar { calendar } = &edit {
+        let owns = edits::owns_copy(&item.calendar, &item.occurrence);
+        if let Err(why) = edits::editable(&item.calendar, &item.occurrence).or(if owns { Ok(()) } else { Err("") }) {
+            return refused(why, false);
+        }
+        let Some((user, to)) = calendar.split_once('/') else { return refused("That calendar is gone", false) };
+        let Some(name) = found.calendars.iter().find(|each| each.id == to && user == item.user_id).map(|each| each.name.clone()) else { return refused("That calendar is gone", false) };
+        let said = edits::moved_to_said(&title, &name);
+        let target = edits::target(&item.occurrence);
+        let _turn = inner.calendar_edits.turn.lock().await;
+        return made(inner, &found.open, ("Calendar Change", &title), said, found.open.move_to(&target, to).await);
+    }
+    if let Err(why) = edits::editable(&item.calendar, &item.occurrence) {
+        return refused(why, false);
+    }
+    if let Some(which) = scope_of(scope) {
+        locked(&inner.calendar_edits.scopes).insert(key.to_owned(), which);
+    }
+    if edits::holds_changes(&item.occurrence) {
+        locked(&inner.calendar_edits.kept).entry(key.to_owned()).or_default().push(edit);
+        let names = CardNames::read(std::slice::from_ref(&found.open)).await;
+        return match inner.calendar_edits.held_bar(key, &item, &names) {
+            Some(held) => CalendarAnswer::Held { held },
+            None => CalendarAnswer::Nothing,
+        };
+    }
+    let said = edit_said(&edit, &title);
+    change(inner, &found, vec![edit], ("Change", said), Some(Occurrences::All)).await
+}
+
+/// The card leaves the event `key`: what it kept goes as one change, asking which events first where it must.
+async fn leave(inner: &Arc<Inner>, key: &str, scope: Option<&str>) -> CalendarAnswer {
+    let kept = locked(&inner.calendar_edits.kept).remove(key).unwrap_or_default();
+    let chosen = scope_of(scope).or_else(|| locked(&inner.calendar_edits.scopes).remove(key));
+    if kept.is_empty() {
+        return CalendarAnswer::Nothing;
+    }
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let said = edits::changed_said(&title_of(&found.item));
+    let answer = change(inner, &found, kept.clone(), ("Change", said), chosen).await;
+    if matches!(answer, CalendarAnswer::Ask { .. }) {
+        // Asked which events: kept until the answer comes with them.
+        locked(&inner.calendar_edits.kept).insert(key.to_owned(), kept);
+    }
+    answer
+}
+
+fn discard(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
+    locked(&inner.calendar_edits.scopes).remove(key);
+    let kept = locked(&inner.calendar_edits.kept).remove(key).unwrap_or_default();
+    if kept.is_empty() {
+        return CalendarAnswer::Nothing;
+    }
+    let title = inner.calendars.found(key).map(|found| title_of(&found.item)).unwrap_or_default();
+    CalendarAnswer::Done { said: edits::let_go(&title), undo: inner.calendar_edits.undoable(), key: None, seconds: 0 }
+}
+
+/// Where a drag leaves `when`: moved `days` and `minutes` on, its start at the nearest quarter and its length kept;
+/// or, with `end_only`, its end dragged that far, at the nearest quarter and a quarter after its start at the least
+/// (`cera_calendar::editing`, as GNOME's grid moves and resizes).
+fn dragged_to(when: &Times, (days, minutes, end_only): (i32, i32, bool), zone: &TimeZone) -> Option<Times> {
+    use cera_calendar::editing;
+    let (days, minutes) = (i64::from(days), i64::from(minutes));
+    if end_only {
+        let Times::Timed { start, end } = when else {
+            return editing::ending_at(when, editing::start_minutes(when, zone) + days * 1440, zone).ok();
+        };
+        let start_at = cera_calendar::view::minutes_of(start.with_time_zone(zone.clone()).datetime());
+        let end_at = cera_calendar::view::minutes_of(end.with_time_zone(zone.clone()).datetime());
+        return editing::ending_at(when, editing::resized(start_at, end_at + days * 1440 + minutes), zone).ok();
+    }
+    let moved = editing::by_days(when, days, zone).ok()?;
+    if matches!(moved, Times::AllDay { .. }) {
+        return Some(moved);
+    }
+    let start = editing::start_minutes(&moved, zone);
+    editing::starting_at(&moved, editing::snap(start + minutes), zone).ok()
+}
+
+/// A drag's move or resize of the event `key`, or a copy where it was dropped.
+async fn dragged(inner: &Arc<Inner>, key: &str, by: (i32, i32, bool), copy: bool, scope: Option<&str>) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let zone = zone_shown();
+    let Some(when) = dragged_to(&found.item.occurrence.occurrence.when, by, &zone) else { return refused("That time does not read", false) };
+    if when == found.item.occurrence.occurrence.when && !copy {
+        return CalendarAnswer::Nothing;
+    }
+    let title = title_of(&found.item);
+    let clock = clock_of(inner, &zone);
+    let said = edits::moved_said(copy, &title, &when, &zone, &clock);
+    if copy {
+        return copy_to(inner, &found, when, ("Copy", said)).await;
+    }
+    if let Err(why) = edits::editable(&found.item.calendar, &found.item.occurrence) {
+        return refused(why, false);
+    }
+    let (all_day, start, end) = pane::wire_when(&when, &zone);
+    change(inner, &found, vec![EventEdit::When { all_day, start, end }], ("Move", said), scope_of(scope)).await
+}
+
+/// A copy of the event `found` at `when`, in its calendar: a single event, no one invited.
+async fn copy_to(inner: &Arc<Inner>, found: &Found, when: Times, (what, said): (&'static str, String)) -> CalendarAnswer {
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let target = edits::target(&found.item.occurrence);
+    let fields = match found.open.read_target(&target).await {
+        Ok(fields) => fields,
+        Err(problem) => return refused(edits::read_failed(&problem), true),
+    };
+    let copy = EventFields { when: when.into(), ..copied(&fields) };
+    let title = copy.title.clone();
+    made(inner, &found.open, (what, &title), said, found.open.make(&found.item.calendar.id, &copy).await)
+}
+
+async fn duplicate(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    if let Err(why) = edits::editable(&found.item.calendar, &found.item.occurrence) {
+        return refused(why, false);
+    }
+    let said = edits::duplicated_said(&title_of(&found.item));
+    let when = found.item.occurrence.occurrence.when.clone();
+    copy_to(inner, &found, when, ("Copy", said)).await
+}
+
+/// A change made at once: kept for Undo and said, or Proton's refusal said.
+fn made(inner: &Arc<Inner>, open: &Arc<OpenAccount>, (what, title): (&'static str, &str), said: String, done: Result<Done, MailError>) -> CalendarAnswer {
+    match done {
+        Ok(done) => {
+            let said = match done.undo {
+                Some(undo) => {
+                    inner.calendar_edits.push(open, what, Taking::Done(Box::new(undo)));
+                    said
+                }
+                None => edits::cannot_be_undone(&said),
+            };
+            CalendarAnswer::Done { said, undo: inner.calendar_edits.undoable(), key: None, seconds: 0 }
+        }
+        Err(problem) => refused(edits::refusal_words(what, &edits::quoted(title), &problem), true),
+    }
+}
+
+/// Holds a change that tells `told` (by name), shown meanwhile as `shown`, said at once with who is told and when, and
+/// sends it once the wait is over (`making`), its end said to the Calendar apps where Proton refuses it.
+async fn held<F>(inner: &Arc<Inner>, open: &Arc<OpenAccount>, (what, title, answer): (&'static str, &str, bool), said: String, told: Vec<String>, shown: Shown, making: F) -> CalendarAnswer
+where
+    F: std::future::Future<Output = Result<Done, MailError>> + Send + 'static,
+{
+    let hold = match open.hold(shown).await {
+        Ok(hold) => hold,
+        Err(problem) => return refused(edits::refusal_words(what, &edits::quoted(title), &problem), true),
+    };
+    inner.calendar_edits.push(open, what, Taking::Held { id: hold.id, title: title.to_owned(), answer });
+    let words = crate::calendar::said_told(&said, crate::calendar::told_in(&told, hold.seconds).as_deref());
+    let (weak, sending, title) = (Arc::downgrade(inner), Arc::clone(open), title.to_owned());
+    tokio::spawn(async move {
+        let ended = sending.after_hold(hold, making).await;
+        let Some(inner) = Weak::upgrade(&weak) else { return };
+        match ended {
+            Ok(Telling::Sent(done)) => inner.calendar_edits.settled(hold.id, done.undo),
+            Ok(Telling::Undone | Telling::Replaced) => {}
+            Err(problem) => {
+                inner.calendar_edits.settled(hold.id, None);
+                let words = if answer { crate::calendar::not_sent(&title, &problem) } else { edits::refusal_words(what, &edits::quoted(&title), &problem) };
+                say(&inner, words, true);
+            }
+        }
+    });
+    CalendarAnswer::Done { said: words, undo: true, key: None, seconds: hold.seconds }
+}
+
+/// Changes the event `found` as `edits` say, asking first which events of a series where the core's question says so
+/// (`chosen` once answered); one that tells people waits for Undo.
+async fn change(inner: &Arc<Inner>, found: &Found, changes: Vec<EventEdit>, (what, said): (&'static str, String), chosen: Option<Occurrences>) -> CalendarAnswer {
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let zone = zone_shown();
+    let (open, item) = (&found.open, &found.item);
+    let target = edits::target(&item.occurrence);
+    let (asking, mut fields) = match open.asking(&target, Doing::Change, false).await {
+        Ok(read) => read,
+        Err(problem) => return refused(edits::read_failed(&problem), true),
+    };
+    let before = fields.clone();
+    for each in &changes {
+        if !apply(&mut fields, each, &zone) {
+            return refused("That time does not read", false);
+        }
+    }
+    let asking = Asking { mailing: Some(mailing(&before, &fields)), ..asking };
+    let named = if fields.title.trim().is_empty() { title_of(item) } else { fields.title.trim().to_owned() };
+    let names = CardNames::read(std::slice::from_ref(open)).await;
+    let told = crate::calendar::told(&before, &fields, |email| names.name(Some(&item.user_id), "", email));
+    let with_people = !before.attendees.is_empty() || !fields.attendees.is_empty();
+    let verb = if what == "Move" { "Move" } else { "Change" };
+    let which = match chosen.or_else(|| occurrences_for(asking)) {
+        Some(which) => which,
+        None => match series_question(asking, &named, verb) {
+            Some(question) => return asked(&question),
+            None => Occurrences::All,
+        },
+    };
+    let times = match (asking.repeats, asking.new_rule) {
+        (false, _) => HeldTimes::Own,
+        (true, true) => HeldTimes::Kept,
+        (true, false) => HeldTimes::Moved { was: before.when.clone() },
+    };
+    if told.is_empty() {
+        let said = crate::calendar::said_told(&said, crate::calendar::told_words(&told, with_people).as_deref());
+        return made(inner, open, (what, &named), said, open.change(&target, which, &fields).await);
+    }
+    let shown = Shown::Changed { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), fields: fields.clone(), times };
+    let writing = Arc::clone(open);
+    held(inner, open, (what, &named, false), said, told, shown, async move { writing.change(&target, which, &fields).await }).await
+}
+
+/// The series' question as the app asks it, in a popover on the event.
+fn asked(question: &crate::calendar::SeriesQuestion) -> CalendarAnswer {
+    let choices = question.choices.iter().map(|(which, words)| PaneAct { act: scope_act(*which).to_owned(), title: (*words).to_owned(), ..PaneAct::default() }).collect();
+    CalendarAnswer::Ask { heading: question.heading.clone(), choices }
+}
+
+/// Deletes the event `key`: which events asked first for a series with no one invited; one whose people are told, or a
+/// series deleted whole, which nothing could put back, waits for Undo.
+async fn delete(inner: &Arc<Inner>, key: &str, scope: Option<&str>) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let item = &found.item;
+    if edits::editable(&item.calendar, &item.occurrence).is_err() && edits::removable(&item.calendar, &item.occurrence).is_ok() {
+        return remove(inner, key).await;
+    }
+    if let Err(why) = edits::editable(&item.calendar, &item.occurrence) {
+        return refused(why, false);
+    }
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let (open, title) = (&found.open, title_of(item));
+    let target = edits::target(&item.occurrence);
+    let asking = match open.asking(&target, Doing::Delete, false).await {
+        Ok((asking, _)) => asking,
+        Err(problem) => return refused(edits::read_failed(&problem), true),
+    };
+    let which = match scope_of(scope) {
+        Some(which) => which,
+        None => match series_question(asking, &title, "Delete") {
+            Some(question) => return asked(&question),
+            None => occurrences_for(asking).unwrap_or(Occurrences::All),
+        },
+    };
+    let names = CardNames::read(std::slice::from_ref(open)).await;
+    let name_of = names_of(&names, &item.user_id);
+    let people: Vec<String> = item.occurrence.attendees.iter().map(|attendee| name_of(&attendee.person)).collect();
+    let said = edits::deleted_said(&title);
+    if !people.is_empty() || (asking.repeats && which == Occurrences::All) {
+        let shown = Shown::Deleted { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), from: target.moment, which };
+        let writing = Arc::clone(open);
+        return held(inner, open, ("Delete", &title, false), said, people, shown, async move { writing.remove(&target, which).await }).await;
+    }
+    made(inner, open, ("Delete", &title), said, open.remove(&target, which).await)
+}
+
+/// Takes the invitation `key` off the person's calendar: a cancelled one at once, telling no one; else waiting for Undo,
+/// the organiser told that the person declines where they had said yes or maybe.
+async fn remove(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let item = &found.item;
+    if let Err(why) = edits::removable(&item.calendar, &item.occurrence) {
+        return refused(why, false);
+    }
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let (open, title) = (&found.open, title_of(item));
+    let target = edits::target(&item.occurrence);
+    if item.occurrence.cancelled {
+        let said = cera_calendar::invitee::removed_words(&title);
+        return made(inner, open, ("Remove from Calendar", &title), said, open.remove_cancelled_copy(&target).await);
+    }
+    let answer = item.occurrence.invited.and_then(|invited| invited.answer);
+    let tells = matches!(answer, Some(Answer::Yes | Answer::Maybe));
+    let names = CardNames::read(std::slice::from_ref(open)).await;
+    let name_of = names_of(&names, &item.user_id);
+    let organiser: Vec<String> = item.occurrence.organizer.iter().filter(|_| tells).map(name_of).collect();
+    let shown = Shown::Deleted { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), from: None, which: Occurrences::All };
+    let writing = Arc::clone(open);
+    held(inner, open, ("Remove from Calendar", &title, false), edits::removed_said(&title), organiser, shown, async move { writing.remove_from_calendar(&target).await }).await
+}
+
+/// Answers the invitation `key`, shown at once and waiting for Undo, the organiser named.
+async fn answer(inner: &Arc<Inner>, key: &str, act: &str, note: Option<String>) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let Some(answer) = pane::answer_of(act) else { return refused("That is not an answer", false) };
+    let item = &found.item;
+    if item.occurrence.invited.is_none() || item.occurrence.cancelled {
+        return refused("There is nothing to answer", false);
+    }
+    let note = note.map(|note| note.trim().chars().take(cera_calendar::invitee::NOTE_LONGEST).collect::<String>()).filter(|note| !note.is_empty());
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let (open, title) = (&found.open, title_of(item));
+    let names = CardNames::read(std::slice::from_ref(open)).await;
+    let organiser = open.invitation_organiser(&item.calendar, &item.occurrence.event_id).await.map(|person| names_of(&names, &item.user_id)(&person));
+    let answered = crate::calendar::answered_words(answer, &title);
+    let said = if note.is_some() { cera_calendar::invitee::with_note(&answered) } else { answered };
+    let shown = Shown::Answered { calendar_id: item.calendar.id.clone(), event_id: item.occurrence.event_id.clone(), answer };
+    let (writing, calendar, event) = (Arc::clone(open), item.calendar.clone(), item.occurrence.event_id.clone());
+    let sending = async move {
+        writing.answer_event_noted(&calendar, &event, answer, note).await?;
+        Ok(Done { calendar_id: calendar.id.clone(), event_id: event, undo: None })
+    };
+    held(inner, open, ("Answer", &title, true), said, organiser.into_iter().collect(), shown, sending).await
+}
+
+/// The account's contacts as the sentence reads names, from the store (no request), as GNOME's window keeps them.
+async fn directory(open: &OpenAccount) -> Directory {
+    let suggestions = open.recipient_suggestions().await.unwrap_or_default();
+    Directory::new(edits::contacts_of(suggestions).into_iter().map(|(name, email)| Contact { name, email }).collect())
+}
+
+/// The sentence `text` read for `open`'s account over the time chosen.
+fn read(inner: &Inner, text: &str, chosen: Option<&Chosen>, directory: &Directory, week_start: jiff::civil::Weekday, zone: &TimeZone) -> quick::Reading {
+    let now = Zoned::now().with_time_zone(zone.clone());
+    // The clock's words for three in the afternoon say whether it is a 12-hour clock.
+    let afternoon = jiff::civil::date(2026, 1, 1).at(15, 0, 0, 0).to_zoned(zone.clone()).map(|at| (inner.serving.clock)(&at)).unwrap_or_default();
+    let settings = quick::Settings { now: &now, week_start, twelve_hour: !afternoon.contains("15"), day_first: true, chosen, directory, dismissed: &[] };
+    quick::read(text, &settings)
+}
+
+/// The time the grid chose, `start` and `end` where the pointer went down and came up (`Some(None)` where none was:
+/// the sentence's own, else an hour from the next whole hour); none where the times do not read.
+fn chosen_of((all_day, start, end): (bool, &str, &str), zone: &TimeZone) -> Option<Option<Chosen>> {
+    if start.is_empty() {
+        return Some(None);
+    }
+    if all_day {
+        let first = start.get(..10)?.parse().ok()?;
+        return Some(Some(Chosen::Day(first)));
+    }
+    // The grid's pointer: a drag across empty time takes every quarter it touched; a click (the same time twice) an
+    // hour from its quarter (`cera_calendar::editing`, as GNOME's grid makes them).
+    use cera_calendar::editing;
+    let read = |text: &str| -> Option<i64> { Some(cera_calendar::view::minutes_of(text.get(..16)?.parse().ok()?)) };
+    let (from, to) = (read(start)?, read(end)?);
+    let (first, last) = if from == to { editing::hour_at(from) } else { editing::swept(from, to) };
+    Some(Some(Chosen::Slot { start: editing::zoned(first, zone).ok()?, end: editing::zoned(last, zone).ok()? }))
+}
+
+/// The new event's card for the sentence typed so far.
+async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> CalendarAnswer {
+    let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar() else {
+        return CalendarAnswer::NewCard { card: NewCard { refused: Some(edits::NO_CALENDAR.to_owned()), ..NewCard::default() } };
+    };
+    let zone = zone_shown();
+    let Some(chosen) = chosen_of(times, &zone) else { return refused("That time does not read", false) };
+    let directory = directory(&open).await;
+    let reading = read(inner, text, chosen.as_ref(), &directory, week_start, &zone);
+    let clock = clock_of(inner, &zone);
+    let today = Zoned::now().with_time_zone(zone.clone()).date();
+    let added = cera_calendar::new_card::Added::default();
+    let people = added.people(&reading);
+    let meet = cera_calendar::new_card::meet(&reading, &added, false, people.len(), reading.place.as_deref().unwrap_or_default(), "");
+    let first = crate::calendar::found::first_day(&reading.when, &zone);
+    let from_words = |read: bool| read.then(|| cera_calendar::new_card::FROM_WORDS.to_owned());
+    let mut lines = Vec::new();
+    for kind in cera_calendar::new_card::lines(&reading) {
+        use cera_calendar::new_card::LineKind;
+        let line = match kind {
+            LineKind::When => {
+                let (day, times) = cera_calendar::card::when_lines(&reading.when, &zone, today, &clock);
+                PaneGroup { group: "when".into(), text: day, under: Some(times), ..PaneGroup::default() }
+            }
+            LineKind::Repeat => PaneGroup { group: "repeat".into(), text: reading.repeat.as_ref().map(|repeat| repeat.words(first)).unwrap_or_default(), under: from_words(true), ..PaneGroup::default() },
+            LineKind::People => PaneGroup {
+                group: "people".into(),
+                heading: cera_calendar::pane::PEOPLE.into(),
+                text: if people.is_empty() { cera_calendar::new_card::ADD_PEOPLE.to_owned() } else { String::new() },
+                people: people.iter().map(|person| {
+                    let (name, second) = person.words();
+                    cera_wire::calendar::PanePerson { name, second, mark: "waiting".into(), email: person.email.clone() }
+                }).collect(),
+                ..PaneGroup::default()
+            },
+            LineKind::Reminders => {
+                let all_day = matches!(reading.when, Times::AllDay { .. });
+                let said = reading.reminders.iter().map(|minutes| cera_calendar::editing::reminder_words(*minutes, all_day, &clock)).collect::<Vec<_>>().join(", ");
+                PaneGroup { group: "reminders".into(), heading: cera_calendar::pane::REMINDERS.into(), text: said, under: from_words(true), ..PaneGroup::default() }
+            }
+            LineKind::Calendar => PaneGroup { group: "calendar".into(), text: calendar.name.clone(), spoken: format!("Calendar: {}", calendar.name), ..PaneGroup::default() },
+            LineKind::Meet => {
+                let (said, under) = meet.words();
+                PaneGroup { group: "meet".into(), text: said.to_owned(), under: (!under.is_empty()).then(|| under.to_owned()), ..PaneGroup::default() }
+            }
+            LineKind::Place => {
+                let Some(place) = reading.place.clone() else { continue };
+                PaneGroup { group: "place".into(), text: place, under: from_words(true), ..PaneGroup::default() }
+            }
+            LineKind::Notes => continue,
+        };
+        lines.push(line);
+    }
+    let changed = !text.trim().is_empty();
+    let card = NewCard {
+        title: reading.event_title().to_owned(),
+        title_said: cera_calendar::new_card::TITLE_SAID.to_owned(),
+        hint: cera_calendar::new_card::HINT.to_owned(),
+        lines,
+        button: cera_calendar::new_card::add_words(&people),
+        button_said: cera_calendar::new_card::add_said(changed, &people, meet),
+        date: first.to_string(),
+        refused: None,
+    };
+    CalendarAnswer::NewCard { card }
+}
+
+/// Makes the event the new event's card shows: with a Proton Meet link where the sentence asked for one or Proton's
+/// setting adds one; one that invites people waits for Undo before anyone is told.
+async fn make(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> CalendarAnswer {
+    let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar() else { return refused(edits::NO_CALENDAR, false) };
+    let zone = zone_shown();
+    let Some(chosen) = chosen_of(times, &zone) else { return refused("That time does not read", false) };
+    let directory = directory(&open).await;
+    let reading = read(inner, text, chosen.as_ref(), &directory, week_start, &zone);
+    let fields = crate::calendar::fields_of_reading(&reading);
+    let clock = clock_of(inner, &zone);
+    let said = edits::made_said(&fields.title, &reading.when, &zone, &clock);
+    let names = CardNames::read(std::slice::from_ref(&open)).await;
+    let nobody = EventFields { attendees: Vec::new(), ..fields.clone() };
+    let invited = newly_invited(&nobody, &fields, |email| names.name(Some(&open.user_id), "", email));
+    let asked_meet = reading.meet;
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let (writing, calendar_id, title) = (Arc::clone(&open), calendar.id.clone(), fields.title.clone());
+    let making = {
+        let mut fields = fields.clone();
+        async move {
+            let meet = if asked_meet { fields.conference.is_none() } else { !fields.attendees.is_empty() && writing.adds_meet_link(&calendar_id, &[], &fields).await.unwrap_or(false) };
+            if meet {
+                fields.conference = Some(writing.create_meet_link(&calendar_id, &fields.title).await?);
+            }
+            writing.make(&calendar_id, &fields).await
+        }
+    };
+    if invited.is_empty() {
+        let answer = made(inner, &open, ("New Event", &title), said, making.await);
+        return answer;
+    }
+    let shown = Shown::Made { calendar_id: calendar.id.clone(), fields };
+    held(inner, &open, ("New Event", &title, false), said, invited, shown, making).await
+}
+
+/// Takes back the last change: one still waiting to tell people with nothing sent; one made that told people tells them
+/// again, waiting as any such change does.
+async fn undo(inner: &Arc<Inner>) -> CalendarAnswer {
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let Some(last) = locked(&inner.calendar_edits.undos).pop() else { return refused(edits::NOTHING_TO_UNDO, false) };
+    let Undoable { open, what, taking } = last;
+    let undo = match taking {
+        Taking::Held { id, title, answer } => {
+            if open.undo_hold(id) {
+                let said = if answer { crate::calendar::answer_taken_back(&title) } else { crate::calendar::put_back(&title) };
+                return CalendarAnswer::Done { said, undo: inner.calendar_edits.undoable(), key: None, seconds: 0 };
+            }
+            // On its way already: once Proton has it, Undo puts it back as any change made.
+            locked(&inner.calendar_edits.undos).put_back(Undoable { open, what, taking: Taking::Held { id, title, answer } });
+            return refused(edits::ON_ITS_WAY, true);
+        }
+        Taking::Done(undo) => *undo,
+    };
+    if undo.invitees() > 0 {
+        let names = CardNames::read(std::slice::from_ref(&open)).await;
+        let (shown, told, (calendar_id, event_id)) = edits::undo_told(&undo, |email| names.name(Some(&open.user_id), "", email));
+        let title = match &undo {
+            Undo::Rewrite { fields, .. } | Undo::Remake { fields, .. } => fields.title.clone(),
+            _ => String::new(),
+        };
+        let writing = Arc::clone(&open);
+        drop(_turn);
+        let putting = async move { writing.undo(&undo).await.map(|()| Done { calendar_id, event_id, undo: None }) };
+        return held(inner, &open, (what, &title, false), edits::undid(what), told, shown, putting).await;
+    }
+    match open.undo(&undo).await {
+        Ok(()) => CalendarAnswer::Done { said: edits::undid(what), undo: inner.calendar_edits.undoable(), key: None, seconds: 0 },
+        Err(problem) => refused(edits::undo_refused(&problem), true),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(hour: i8, minute: i8) -> Zoned {
+        jiff::civil::date(2026, 12, 28).at(hour, minute, 0, 0).to_zoned(TimeZone::UTC).expect("a time")
+    }
+
+    #[test]
+    fn a_drag_snaps_to_a_quarter_and_keeps_the_length_or_moves_the_end_alone() {
+        let zone = TimeZone::UTC;
+        let when = Times::Timed { start: at(10, 0), end: at(11, 0) };
+        assert_eq!(dragged_to(&when, (0, 118, false), &zone), Some(Times::Timed { start: at(12, 0), end: at(13, 0) }));
+        assert_eq!(dragged_to(&when, (1, -7, false), &zone), Some(Times::Timed { start: at(10, 0).checked_add(jiff::Span::new().days(1)).expect("a day"), end: at(11, 0).checked_add(jiff::Span::new().days(1)).expect("a day") }));
+        assert_eq!(dragged_to(&when, (0, 22, true), &zone), Some(Times::Timed { start: at(10, 0), end: at(11, 15) }));
+        assert_eq!(dragged_to(&when, (0, -120, true), &zone), Some(Times::Timed { start: at(10, 0), end: at(10, 15) }), "a quarter at the least");
+    }
+}

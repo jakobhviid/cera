@@ -19,6 +19,11 @@ struct CalendarApp: App {
                 CoreMenus(model: model)
                 CoreMenu(model: model, key: "file")
                 CoreMenu(model: model, key: "event")
+                CommandGroup(replacing: .undoRedo) {
+                    Button(CalendarWords.undo) { EventModel.shared.undo() }
+                        .keyboardShortcut("z")
+                        .disabled(!EventModel.shared.canUndo)
+                }
             }
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)

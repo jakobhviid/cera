@@ -76,7 +76,8 @@ pub struct CalendarAct {
 ///   `start`..`end` are the day's hours (minutes, tinted outside them), `count` how many hours the time grid shows in
 ///   its height; `labels` the days the steps go to: the period before, the period after, and today.
 /// - `words`: the words of the window's own controls in `labels` (`cera_core::calendar_window::control_words`): the
-///   four views' names, Previous and Next of the view's period, Today, Search Events' field, the mini month's arrows.
+///   four views' names, Previous and Next of the view's period, Today, Search Events' field, the mini month's arrows,
+///   the foot line's Undo and Try Again, the series question's Cancel, New Event, and the inspector's title.
 /// - `note`: the window's one banner (offline, Proton out of reach), in `title`.
 /// - `day`: a day's head in Day and Week (`day` its place; `title` the weekday, `detail` the date's number), or a
 ///   Month cell (`row` its week, `day` its place in the week, `title` its number); `states`: `today`, `other-month`.
@@ -200,6 +201,168 @@ pub struct DayCell {
     pub heat: u8,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spoken: String,
+}
+
+/// An event's card and the Calendar window's inspector (DESIGN.md, "The event's card", "The event's pane";
+/// `cera_core::remote::calendar_edit`), every word, order and rule the core's (`cera_calendar::pane`, `card`,
+/// `invitee`, `links`): its groups in the pane's order, the header's delete button, the event's menu, and the line that
+/// says what the card keeps until it leaves the event. Read from the store only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPane {
+    /// The occurrence's key, as the period's rows end theirs (`<user>/<calendar>/<event>/<minute>`).
+    pub key: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+    /// The person may change its fields (the title, when, the place, the notes, the calendar).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_change: bool,
+    /// Why it reads only, where it cannot be changed: said at the card's foot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_not: Option<String>,
+    /// Its groups, in the pane's order (`cera_calendar::pane::ORDER`), those the event has; the card shows those with
+    /// `card` set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<PaneGroup>,
+    /// The header's delete icon (`cera_calendar::pane::delete_button_of`): its words, its act (`delete`, `delete-asking`,
+    /// `remove`, `remove-cancelled`) and the command whose key it shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete: Option<PaneAct>,
+    /// The event's menu, its groups in the core's order (`one_list::event_menu`), each entry's act (`open-event`,
+    /// `join`, `edit`, `duplicate`, `copy`, `accept`, `maybe`, `decline`, `show-invitation`, `show-message`,
+    /// `email-attendees`, `delete`, `remove`) and key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<Vec<PaneAct>>,
+    /// For a series with no one invited, the inspector's first control: which events its changes are for, This Event
+    /// first (`act` `this` or `all`, `on` the one chosen), and `scope_said` its name to a screen reader.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<PaneAct>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope_said: String,
+    /// What the card keeps until it leaves the event, where it keeps anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<HeldBar>,
+    /// What a screen reader calls the card ("Details", the inspector's name).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spoken: String,
+}
+
+/// One group of an event's card or inspector (`cera_calendar::pane::Group`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneGroup {
+    /// `title`, `answer`, `when`, `zone`, `repeat`, `meeting`, `place`, `calendar`, `people`, `reminders`, `notes`.
+    pub group: String,
+    /// The group's heading in the inspector, where it has one ("People", "Reminders").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub heading: String,
+    /// Its line as the card reads it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// The line under it, dimmed ("Optional · Going", "From the calendar", "Yours to move").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    /// How it is changed in place: `text` (one line), `notes` (several), `when`, `calendar`, `answer`; none where it
+    /// reads only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edit: String,
+    /// What it edits as kept: the title, the place or the notes; the calendar's key for `calendar`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    /// For `when`: all day, and the start and end in the person's zone, `YYYY-MM-DDTHH:MM` (for all day `YYYY-MM-DD`,
+    /// the end the last day).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub end: String,
+    /// The card shows it, not only the inspector.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub card: bool,
+    /// Its choices: the answers (`accept`, `maybe`, `decline`, the one given `on`), the calendars it may move to (the
+    /// act each calendar's key, `colour` its colour, the event's `on`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<PaneAct>,
+    /// The people, a row each, the organiser first (`cera_calendar::pane::PersonRow`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<PanePerson>,
+    /// A meeting's link, which Join opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// Join's words ("Join Zoom"), and whether it is the card's prominent button now (from ten minutes before).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub join: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prominent: bool,
+    /// What a screen reader says of it ("Calendar: Work").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spoken: String,
+}
+
+/// An act of an event's card: a button, a menu entry or a choice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneAct {
+    pub act: String,
+    pub title: String,
+    /// Its key, as the menus write keys (`⌘D`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+    /// The Mac does it now; else its entry is dimmed until its package.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub served: bool,
+}
+
+/// Someone on an event, as their row says them: the name ("Jane Doe (you)"), the line under it ("Organiser",
+/// "Optional · Going", a note sent with an answer after it), their mark (`organiser`, `going`, `maybe`, `not-going`,
+/// `waiting`) and their address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanePerson {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub second: String,
+    pub mark: String,
+    pub email: String,
+}
+
+/// The line at the foot of the card and the inspector while it keeps changes (`cera_calendar::pane::held_words`,
+/// `held_under`, `held_button`): what waits, who is told and when, Send Now (or Save Now) and Discard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldBar {
+    pub words: String,
+    pub under: String,
+    pub send: String,
+    pub discard: String,
+}
+
+/// The new event's card (DESIGN.md, "The new event's card"; `cera_calendar::new_card`): the title it will save, read
+/// from the sentence typed, its lines in their order, and its default button naming what Return does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewCard {
+    /// The title it will save, and what a screen reader says of it.
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title_said: String,
+    /// The field's words while nothing is typed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+    /// Its lines, in the card's order (`new_card::lines`): `when`, `repeat`, `people`, `reminders`, `calendar`, `meet`,
+    /// `place`, `notes`, each as an event's card says it; one read from the words says so in `under`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<PaneGroup>,
+    /// The default button's words ("Add and Invite Jane"), its tooltip saying the whole of it.
+    pub button: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub button_said: String,
+    /// The day the event starts, `YYYY-MM-DD`, for the grid to show it there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub date: String,
+    /// Where nothing can be made from it, why (no calendar shown takes new events).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 #[cfg(test)]

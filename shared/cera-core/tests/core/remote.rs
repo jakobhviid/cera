@@ -1151,7 +1151,7 @@ async fn go_to_over_the_calendar_window_hides_a_calendar_shows_a_date_and_search
     assert!(!rows.iter().any(|(title, _)| title.starts_with("Calendar Settings")), "its sheet waits: {rows:?}");
     let rows = titled(&go(open("month")).await);
     assert!(rows.iter().any(|(title, _)| title == "Month View"), "{rows:?}");
-    assert!(!titled(&go(open("new event")).await).iter().any(|(title, _)| title.starts_with("New Event")), "making events waits for 10E");
+    assert!(titled(&go(open("new event")).await).iter().any(|(title, _)| title.starts_with("New Event")), "the Calendar app makes events (10E)");
 
     // Enter on Hide cal1: done in the core, the sidebar's check follows.
     let rows = titled(&go(open("hide cal1")).await);

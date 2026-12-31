@@ -174,6 +174,51 @@ impl Calendars {
     }
 }
 
+/// An event a period open in an app lays out, as a change names it, with what its account has.
+pub(super) struct Found {
+    pub(super) item: Item,
+    pub(super) open: Arc<OpenAccount>,
+    /// The account's calendars.
+    pub(super) calendars: Vec<CalendarInfo>,
+}
+
+impl Calendars {
+    /// The event the occurrence's key `key` names (`<user>/<calendar>/<event>/<minute>`), among the periods open.
+    pub(super) fn found(&self, key: &str) -> Option<Found> {
+        let zone = zone();
+        let item = {
+            let readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
+            readings.values().filter_map(|(reading, _)| reading.upgrade()).find_map(|reading| reading.current.borrow().items.iter().find(|item| item.key(&zone) == key).cloned())
+        }?;
+        let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+        let lists = Arc::clone(&lists.current.borrow());
+        let account = lists.accounts().iter().find(|account| account.user_id == item.user_id)?;
+        Some(Found { open: Arc::clone(&account.open), calendars: account.calendars.clone().unwrap_or_default(), item })
+    }
+
+    /// The calendar a new event goes to: of the first account with one that shows and can be written, its default
+    /// (Proton's, else the first of the person's own), as GNOME's window chooses with no calendar chosen.
+    pub(super) fn new_event_calendar(&self) -> Option<(Arc<OpenAccount>, CalendarInfo, Weekday)> {
+        let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+        let lists = Arc::clone(&lists.current.borrow());
+        let week_start = lists.week_start();
+        lists.accounts().iter().find_map(|account| {
+            let shown: Vec<CalendarInfo> = account.calendars.iter().flatten().filter(|calendar| lists.shows(&account.user_id, calendar)).cloned().collect();
+            crate::calendar::default_calendar(&shown, account.settings.as_ref()).map(|calendar| (Arc::clone(&account.open), calendar.clone(), week_start))
+        })
+    }
+
+    /// The day weeks start on, as the period's rows have it.
+    pub(super) fn week_start(&self) -> Weekday {
+        self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade().map_or(Weekday::Monday, |lists| lists.current.borrow().week_start())
+    }
+}
+
+/// The person's zone, as the Calendar's rows are laid out in.
+pub(super) fn zone_shown() -> TimeZone {
+    zone()
+}
+
 /// Lists every open account's calendars, again when an account comes or goes and when Proton says a calendar is gone;
 /// when only which show changes, the lists stand and ask nothing.
 async fn keep_lists(

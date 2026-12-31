@@ -15,7 +15,6 @@ use adw::prelude::*;
 use cera_calendar::quick::{self, Chosen, Contact, Directory, Dismissed, PartKind, Reading, Settings};
 use cera_core::calendar::{CalendarInfo, EventFields, fields_of_reading};
 use cera_core::goto::{Row, RowKind};
-use cera_core::recipients::SuggestionKind;
 use gtk::{glib, pango};
 
 use super::views::clock;
@@ -108,13 +107,7 @@ pub fn load_contacts(window: &CalendarWindow) {
     let Some(open) = edit::account(window, &user_id) else { return };
     tasks::run(async move { (user_id, open.recipient_suggestions().await.unwrap_or_default()) }, move |(user_id, suggestions)| {
         SUGGESTIONS.with(|kept| kept.borrow_mut().insert(user_id.clone(), Rc::new(suggestions.clone())));
-        let contacts: Vec<Contact> = suggestions
-            .into_iter()
-            .filter_map(|suggestion| match suggestion.kind {
-                SuggestionKind::Person { email, .. } if !suggestion.name.contains('@') && suggestion.name != email => Some(Contact { name: suggestion.name, email }),
-                _ => None,
-            })
-            .collect();
+        let contacts: Vec<Contact> = cera_core::calendar_edits::contacts_of(suggestions).into_iter().map(|(name, email)| Contact { name, email }).collect();
         CONTACTS.with(|kept| kept.borrow_mut().insert(user_id, Rc::new(Directory::new(contacts))));
         // A sentence typed meanwhile is read again with them.
         if let Some(refresh) = REFRESH.with(|refresh| refresh.borrow().clone()) {

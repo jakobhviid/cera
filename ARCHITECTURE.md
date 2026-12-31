@@ -3248,6 +3248,27 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   what GNOME's opening asks, its steps only for days not read, its checks and search nothing
   (`the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`).
   Flatpak: no change.
+- **Making and changing events** (10E; wire protocol 18; `remote::calendar_edit`, `cera_core::calendar_edits`,
+  `cera_core::calendar_pane`). One message, `ToCore::Calendar { ask, request }`, answered by `FromCore::Calendar`:
+  `Pane` (the event's card and inspector, `calendar_pane::pane`, the groups, sub-pages, held bar and header Delete of
+  `cera_calendar::pane`, the menu's items marked served by `calendar_pane::MAC_DOES`), `Edit` (title, place, notes,
+  times, calendar), `Leave` and `Discard` (a change kept for an event that repeats or has people goes when the card
+  closes, as GNOME's popover keeps it), `Drag { days, minutes, end_only, copy }` (how far the pointer went, snapped by
+  the core with `cera_calendar::editing` to a quarter, the length kept unless only the end moved; nothing asked when
+  it lands where it was), `Delete`, `Remove`, `Answer` (with a note), `Duplicate`, `NewCard` (the new event's card,
+  `cera_calendar::new_card`, read as it is typed, over the empty time chosen or the quick reader's default), `Make`
+  and `Undo`. A row's key from the period (`e:grid:…`) is the occurrence's (`calendar_window::item_key`). A series
+  asks first: the answer `Ask` carries the core's question (`series_question`) and the app sends the request again
+  with the scope chosen. A change that tells people waits the account's Undo Send delay (`Held`), and Undo inside it
+  sends nothing. What happened is said once in the core's words (`calendar_edits`, the words GNOME's toasts say),
+  in the answer's `Done { said, undo }` or later, for a change Proton refused or one let go, in `FromCore::CalendarSaid`
+  to every Calendar app. Undo is the core's stack (`calendar_edits::UndoStack`, the last 30 changes, each for ten
+  minutes), GNOME's window reading the same words and rules. Changes go one at a time. They ask Proton what GNOME's
+  window asks (`the_calendar_apps_changes_ask_what_gnomes_window_asks`,
+  `an_answer_from_the_calendar_app_asks_nothing_undone_and_what_gnome_asks_sent`): a card read nothing, a move one
+  request, its Undo one, a new card typed nothing, a new event one, an answer undone nothing. On the Mac the card is
+  an `NSPopover` over the grid's event, the inspector SwiftUI's (⌥⌘I), the question a sheet, what is said a line at the
+  window's foot with Undo; Swift draws them and decides nothing. Flatpak: no change.
 - **Undo** is the command `undo`: a message on its way or a draft just discarded taken back first (the composer's
   flights, above), else the last mark the core did put back (`triage::Undo::Marks`), or the last move taken back to
   where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo" otherwise; ten

@@ -504,8 +504,7 @@ pub fn when_text(when: &When, zone: &TimeZone) -> String {
 
 /// Whether two zones are the same as Proton names them (`Etc/UTC`, a system's with none chosen, is Proton's UTC).
 pub fn same_zone(first: &TimeZone, second: &TimeZone) -> bool {
-    let name = |zone: &TimeZone| cera_calendar::zones::proton_zone(zone.iana_name().unwrap_or("UTC")).to_owned();
-    name(first) == name(second)
+    cera_core::calendar_pane::same_zone(first, second)
 }
 
 /// The day an occurrence starts on, in `zone`.

@@ -1,8 +1,8 @@
 // Cera Calendar's window (docs/design/mac.md, 3.3; DESIGN.md, "The Calendar window"): the sidebar with each account's
 // calendars and the mini month, the toolbar's Day | Week | Month | Year, ‹ Today › and the search field, and the period
 // the core lays out (View::CalendarPeriod) or Search Events' finds (View::CalendarSearch). Every word, every row and
-// every place is the core's (cera_core::calendar_window); this file draws them. Making and changing events is 10E's:
-// an event's card is read-only here.
+// every place is the core's (cera_core::calendar_window); this file draws them. An event's card, its inspector, the
+// new event's card and the foot line's Undo are mac/Calendar/Event/'s.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -25,6 +25,10 @@ struct CalendarWindow: View {
                         if let said = model.said { SaidLine(model: model, words: said) }
                         if let notice = model.pages["signed-out"] ?? model.pages["notice"] { NoticeLine(page: notice) }
                         CalendarSplit(calendar: calendar)
+                            // Over the grid's foot, so the grid does not move under the pointer when it shows.
+                            .overlay(alignment: .bottom) {
+                                if let said = EventModel.shared.said { EventSaidLine(said: said, events: EventModel.shared) }
+                            }
                     }
                 }
             } else {
@@ -60,6 +64,7 @@ func calendarNSColour(_ hex: String?) -> NSColor {
 
 private struct CalendarSplit: View {
     @Bindable var calendar: CalendarModel
+    @Bindable var events = EventModel.shared
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -85,7 +90,13 @@ private struct CalendarSplit: View {
                     }
                 }
             }
+            .inspector(isPresented: $events.inspectorShown) {
+                ScrollView { EventCardView(inspector: true) }
+                    .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+                    .accessibilityLabel(CalendarWords.details)
+            }
         }
+        .sheet(item: $events.question) { question in SeriesQuestion(question: question, events: events) }
         .navigationTitle(calendar.head?.steps.first ?? "")
         .searchable(text: $calendar.find, isPresented: $calendar.searching, placement: .toolbar,
                     prompt: Text(CalendarWords.searchPrompt))
@@ -99,6 +110,12 @@ private struct CalendarSplit: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+            }
+            ToolbarItem(placement: .navigation) {
+                Button { events.newEvent() } label: { Image(systemName: "plus") }
+                    .help(CalendarWords.newEvent)
+                    .accessibilityLabel(CalendarWords.newEvent)
+                    .popover(isPresented: Binding(get: { events.newShown }, set: { if !$0 { events.dismissNew() } })) { NewEventCard() }
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { calendar.step(false) } label: { Image(systemName: "chevron.left") }
@@ -138,6 +155,12 @@ enum CalendarWords {
     static var searchPrompt: String { word(7) }
     static var previousMonth: String { word(8) }
     static var nextMonth: String { word(9) }
+    static var undo: String { word(10) }
+    static var tryAgain: String { word(11) }
+    static var cancel: String { word(12) }
+    static var newEvent: String { word(13) }
+    static var details: String { word(14) }
+    static var chooseEvent: String { word(15) }
 }
 
 // MARK: The sidebar
@@ -276,29 +299,6 @@ private struct MiniDay: View {
         }
         .frame(maxWidth: .infinity)
         .background(cell.states.contains("band") ? Color.accentColor.opacity(0.15) : Color.clear)
-    }
-}
-
-// MARK: An event's card, read-only
-
-/// An event's card as the core says it: its title and its lines (when, place, calendar, an invitation, notes).
-struct EventCard: View {
-    let row: PeriodRow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Circle().fill(calendarColour(row.colour)).frame(width: 9, height: 9)
-                Text(row.title).font(.headline).textSelection(.enabled)
-            }
-            ForEach(Array(row.lines.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .frame(minWidth: 240, maxWidth: 340, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 

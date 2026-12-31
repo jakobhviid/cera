@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use cera_wire::frame::{self, Frame, FrameError};
 use cera_wire::hello::{self, App, Hello, Refusal};
 use cera_wire::composer::{ComposerAnswer, ComposerId, ComposerRequest, ComposerState, Flight};
-use cera_wire::messages::{Ask, Change, Command, ContactsAnswer, ContactsRequest, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
+use cera_wire::messages::{Ask, CalendarAnswer, CalendarRequest, Change, Command, ContactsAnswer, ContactsRequest, Drawn, FromCore, GoTo, GoToAnswer, Look, Outcome, Page, Route, SignInEnd, ToCore, ViewId, Window};
 use cera_wire::views::{Rows, View};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -69,6 +69,8 @@ pub enum Event {
     Follow { view: ViewId, key: String, select: bool },
     /// The messages on their way and the drafts just discarded, whole (a Mail app's).
     Flights(Vec<Flight>),
+    /// What the core says of a change to events, made or refused (a Calendar app's), with an Undo or Try Again.
+    CalendarSaid { words: String, undo: bool, retry: bool },
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -100,6 +102,7 @@ struct State {
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
+    calendar: HashMap<Ask, oneshot::Sender<CalendarAnswer>>,
     readings: HashMap<Ask, oneshot::Sender<(cera_wire::messages::ReadingAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>)>>,
@@ -194,7 +197,7 @@ impl Client {
             hello::Answer::Refused { why, words, .. } => return Err(ConnectError::Refused { why, words }),
         }
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), contacts: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
+            state: Mutex::new(State { views: HashMap::new(), asks: HashMap::new(), goes: HashMap::new(), contacts: HashMap::new(), calendar: HashMap::new(), readings: HashMap::new(), sign_ins: HashMap::new(), composers: HashMap::new(), composer_events: HashMap::new(), ended: false }),
             writer: tokio::sync::Mutex::new(writing),
             next: AtomicU64::new(1),
         });
@@ -298,6 +301,22 @@ impl Client {
             let mut writer = self.shared.writer.lock().await;
             frame::write(&mut *writer, &frame).await.map_err(|_| Lost)?;
         }
+        answered.await.map_err(|_| Lost)
+    }
+
+    /// Asks for a change of events (`cera_wire::messages::CalendarRequest`), and gives the core's answer; never sent
+    /// again.
+    pub async fn calendar(&self, request: CalendarRequest) -> Result<CalendarAnswer, Lost> {
+        let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
+        let (answer, answered) = oneshot::channel();
+        {
+            let mut state = self.shared.state();
+            if state.ended {
+                return Err(Lost);
+            }
+            state.calendar.insert(ask, answer);
+        }
+        self.shared.send(&ToCore::Calendar { ask, request }).await?;
         answered.await.map_err(|_| Lost)
     }
 
@@ -503,6 +522,14 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
                 }
             }
+            FromCore::Calendar { ask, answer } => {
+                if let Some(answered) = shared.state().calendar.remove(&ask) {
+                    let _ = answered.send(answer);
+                }
+            }
+            FromCore::CalendarSaid { words, undo, retry } => {
+                let _ = events.send(Event::CalendarSaid { words, undo, retry });
+            }
             FromCore::Reading { ask, answer } => {
                 if let Some(answered) = shared.state().readings.remove(&ask) {
                     let _ = answered.send((answer, std::mem::take(&mut tail)));
@@ -577,6 +604,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
         state.asks.clear();
         state.goes.clear();
         state.contacts.clear();
+        state.calendar.clear();
         state.readings.clear();
         state.sign_ins.clear();
         state.composers.clear();

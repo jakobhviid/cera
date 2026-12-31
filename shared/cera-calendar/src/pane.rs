@@ -57,6 +57,10 @@ pub const ORDER: [Group; 11] = [
 pub const DETAILS: &str = "Details";
 /// The People group's heading.
 pub const PEOPLE: &str = "People";
+/// An empty place's line, where it can be given.
+pub const ADD_PLACE: &str = "Add Place";
+/// Empty notes' line, where they can be written.
+pub const ADD_NOTES: &str = "Add Notes";
 /// The Reminders group's heading.
 pub const REMINDERS: &str = "Reminders";
 /// Under the reminders while they are the calendar's own.

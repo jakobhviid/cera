@@ -146,7 +146,7 @@ pub struct Inner {
     /// Each account's calendar settings at Proton (its default calendar), by user ID.
     calendar_settings: RefCell<HashMap<String, CalendarSettings>>,
     /// What Ctrl+Z puts back, the last change last.
-    undo: RefCell<Vec<edit::Undoable>>,
+    undo: RefCell<cera_core::calendar_edits::UndoStack<edit::Undoable>>,
     /// The event Ctrl+C copied, for Paste.
     copied: RefCell<Option<edit::Copied>>,
     /// The main menu's Show One Account, filled with the accounts when there are two or more (`show_sidebar`).
@@ -2285,7 +2285,7 @@ impl CalendarWindow {
         self.inner().accounts.borrow().clone()
     }
 
-    pub fn undo_stack(&self) -> &RefCell<Vec<edit::Undoable>> {
+    pub fn undo_stack(&self) -> &RefCell<cera_core::calendar_edits::UndoStack<edit::Undoable>> {
         &self.inner().undo
     }
 
@@ -2361,7 +2361,7 @@ impl CalendarWindow {
         let selected = any_selected.filter(|item| edit::editable(item).is_ok());
         let selected_title = selected.as_ref().map(views::title_of);
         let copied = inner.copied.borrow().as_ref().map(|copied| copied.title.clone());
-        let undo = inner.undo.borrow().last().map(|undo| undo.what);
+        let undo = inner.undo.borrow_mut().last().map(|undo| undo.what);
         let joinable = meet::to_join(self).map(|item| views::title_of(&item));
         let context = cera_core::calendar_commands::Context {
             view: self.view(),

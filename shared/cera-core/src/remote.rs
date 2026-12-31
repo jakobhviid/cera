@@ -16,6 +16,7 @@
 pub mod agents;
 mod background;
 mod calendar;
+mod calendar_edit;
 mod commands;
 mod composer;
 mod connection;
@@ -205,6 +206,8 @@ pub(crate) struct Inner {
     flying: composer::Flying,
     /// The Calendar app's calendars and periods, each read once for every app that has it open.
     calendars: calendar::Calendars,
+    /// The Calendar app's changes to events: one at a time, their Undo, what each card keeps.
+    calendar_edits: calendar_edit::Edits,
 }
 
 impl Inner {
@@ -379,6 +382,7 @@ impl Service {
             imports: Mutex::new(contacts_files::Imports::default()),
             flying: composer::Flying::default(),
             calendars: calendar::Calendars::default(),
+            calendar_edits: calendar_edit::Edits::default(),
         });
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
@@ -773,6 +777,7 @@ impl Process {
             imports: Mutex::new(contacts_files::Imports::default()),
             flying: composer::Flying::default(),
             calendars: calendar::Calendars::default(),
+            calendar_edits: calendar_edit::Edits::default(),
             conversations: conversation::Conversations::default(),
             front: watch::channel(None).0,
             front_by: Mutex::new(None),
