@@ -959,7 +959,7 @@ impl Menus {
 /// Gives `glyph` (a folder's icon, a label's dot) the colour's glyph class, which draws it in the colour, lifted to 3:1
 /// on the window in the dark style as the calendar's marks are (`calendar::style`, `cera_core::colours`), and takes the
 /// class of the colour it had off.
-fn colour_glyph(glyph: &impl IsA<gtk::Widget>, colour: Option<&str>) {
+pub(crate) fn colour_glyph(glyph: &impl IsA<gtk::Widget>, colour: Option<&str>) {
     for class in glyph.css_classes() {
         if class.starts_with("cera-cal-") || class == "cera-glyph" {
             glyph.remove_css_class(&class);

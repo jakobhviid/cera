@@ -273,8 +273,6 @@ thread_local! {
     /// The pictures the store gave, by contact: kept across reads, so a row shows its picture at once and never goes
     /// back to initials while it is looked at again.
     static PHOTOS: RefCell<HashMap<String, Photo>> = RefCell::default();
-    /// The colours the groups' dots have a style for, and the one style sheet that holds them.
-    static DOTS: RefCell<(Option<gtk::CssProvider>, Vec<String>)> = const { RefCell::new((None, Vec::new())) };
 }
 
 /// The avatar a contact's picture was put in, and its row.
@@ -286,32 +284,6 @@ struct Photo {
     texture: Option<gdk::Texture>,
     /// Asked of the store since the contacts were last read; a stale one is shown and checked in the same moment.
     fresh: bool,
-}
-
-/// The style class of a group's dot in `color`, one per colour (Proton's palette is fixed) in one style sheet.
-fn dot_class(color: &str) -> Option<String> {
-    let parsed = gdk::RGBA::parse(color).ok()?;
-    let part = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let class = format!("cera-dot-{:02x}{:02x}{:02x}", part(parsed.red()), part(parsed.green()), part(parsed.blue()));
-    DOTS.with(|dots| {
-        let mut dots = dots.borrow_mut();
-        if !dots.1.contains(&class) {
-            dots.1.push(class.clone());
-            let rules: String = dots.1.iter().map(|name| format!("image.{name} {{ color: #{}; }}\n", &name["cera-dot-".len()..])).collect();
-            if dots.0.is_none() {
-                let provider = gtk::CssProvider::new();
-                if let Some(display) = gdk::Display::default() {
-                    #[allow(deprecated)]
-                    gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-                }
-                dots.0 = Some(provider);
-            }
-            if let Some(provider) = &dots.0 {
-                provider.load_from_string(&rules);
-            }
-        }
-    });
-    Some(class)
 }
 
 /// Contacts being dragged out of the list, while the drag lasts: what a drop in Cera's own windows reads, so it knows
@@ -1378,9 +1350,7 @@ impl ContactsWindow {
                 SideLine::Group { key, name, color } => {
                     let line = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(4).margin_end(4).build();
                     let dot = gtk::Image::from_icon_name("media-record-symbolic");
-                    if let Some(class) = dot_class(color) {
-                        dot.add_css_class(&class);
-                    }
+                    crate::sidebar::colour_glyph(&dot, Some(color));
                     line.append(&dot);
                     line.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
                     let members = counts.iter().find(|(kept, _)| kept == key).map(|(_, members)| members.as_str()).unwrap_or_default();
@@ -2215,10 +2185,7 @@ impl ContactsWindow {
         popover.set_parent(row);
         popover.set_has_arrow(false);
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.connect_closed(|popover| {
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
-        });
+        crate::popovers::unparent_when_closed(&popover);
         popover.popup();
     }
 

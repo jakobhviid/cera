@@ -1601,10 +1601,7 @@ impl Composer {
             });
             column.append(&button);
         }
-        popover.connect_closed(|popover| {
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
-        });
+        crate::popovers::unparent_when_closed(&popover);
         popover.popup();
     }
 
@@ -2131,11 +2128,8 @@ impl Composer {
         let anchor: gtk::Widget = if self.extras.password.is_visible() { self.extras.password.clone().upcast() } else { self.extras.menu.clone().upcast() };
         let popover = gtk::Popover::builder().child(&content).build();
         popover.set_parent(&anchor);
-        popover.connect_closed(|popover| {
-            // Gone once closed: the next one is made afresh.
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
-        });
+        // Gone once closed: the next one is made afresh.
+        crate::popovers::unparent_when_closed(&popover);
         // What Set would do, said before it is pressed.
         let check = {
             let (password, repeat, said, set) = (password.clone(), repeat.clone(), said.clone(), set.clone());

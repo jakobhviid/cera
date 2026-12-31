@@ -85,14 +85,10 @@ pub fn stop(window: &CalendarWindow) -> Option<gtk::Widget> {
     if let Some(tile) = &tile {
         tile.remove_css_class("carded");
     }
-    // The card goes from the anchor once it has closed, then the anchor.
-    let (window, anchor, popover) = (window.clone(), following.anchor.clone(), following.popover.clone());
+    // The anchor goes once the card has closed. The card is taken off it by `popovers::unparent_when_closed`, which
+    // holds the anchor until then, so the anchor taken out of the ghost layer first is not freed under it.
+    let (window, anchor) = (window.clone(), following.anchor.clone());
     glib::idle_add_local_once(move || {
-        if let Some(popover) = popover.upgrade()
-            && popover.parent().is_some()
-        {
-            popover.unparent();
-        }
         if anchor.parent().is_some() {
             window.ghost_layer().remove(&anchor);
         }

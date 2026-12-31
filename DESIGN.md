@@ -1646,7 +1646,8 @@ dragging mail in.
   colour in the dark** (`Fill::styled(colour, dark)`: `#273eb2` is `#5265c1` there, its text, hover and edge made of
   that, the text at 4.58:1 or more as before, tested over the whole sRGB cube and Proton's twenty; Proton's colour
   itself in the light style); a **label's dot in Mail's sidebar**, a folder's coloured icon and the colour menu's
-  swatches there, and the **swatches in Calendar Settings**, are graphics and drawn in the lifted colour (3:1 on
+  swatches there, the **swatches in Calendar Settings**, and the **dots of Preferences' Folders and Labels and of
+  Contacts' groups** and their editors' swatches (2026-12-31), are graphics and drawn in the lifted colour (3:1 on
   the window, the lowest of the twenty-one 3.01:1); and a **label's name on its chip is text**, so in either style it is
   the label's colour moved toward the window's text colour (black in light, white in dark) by the least step that
   gives it **4.5:1** on the chip at its worst (a row selected and hovered, 13% of the text colour under the chip's

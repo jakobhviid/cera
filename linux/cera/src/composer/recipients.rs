@@ -806,10 +806,7 @@ impl Recipients {
         if let Some((x, y)) = at {
             popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         }
-        popover.connect_closed(|popover| {
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
-        });
+        crate::popovers::unparent_when_closed(&popover);
         popover.popup();
     }
 

@@ -140,14 +140,11 @@ fn fill(page: &Rc<Page>) {
     *page.rows.borrow_mut() = rows;
 }
 
-/// A dot in a place's colour.
+/// A dot in a place's colour, drawn in the colour's glyph class: lifted to 3:1 on the window in the dark style, as the
+/// sidebar's are (`sidebar::colour_glyph`).
 fn dot(hex: Option<&str>, kind: Kind) -> gtk::Label {
-    let dot = gtk::Label::new(None);
-    let mark = if kind == Kind::Label { "●" } else { "■" };
-    match hex {
-        Some(hex) => dot.set_markup(&format!("<span foreground=\"{}\">{mark}</span>", glib::markup_escape_text(hex))),
-        None => dot.set_text(mark),
-    }
+    let dot = gtk::Label::new(Some(if kind == Kind::Label { "●" } else { "■" }));
+    crate::sidebar::colour_glyph(&dot, hex);
     dot
 }
 
@@ -177,7 +174,8 @@ fn editor(page: &Rc<Page>, kind: Kind, place: Option<&Place>) {
     let mut group_of: Option<gtk::ToggleButton> = None;
     for (words, hex) in palette() {
         let dot = gtk::Label::new(None);
-        dot.set_markup(&format!("<span foreground=\"{hex}\" size=\"large\">●</span>"));
+        dot.set_markup("<span size=\"large\">●</span>");
+        crate::sidebar::colour_glyph(&dot, Some(hex));
         let own = first.as_deref().is_some_and(|first| first.eq_ignore_ascii_case(hex));
         let button = gtk::ToggleButton::builder().child(&dot).tooltip_text(words).active(own).css_classes(["flat", "circular"]).build();
         button.update_property(&[gtk::accessible::Property::Label(words)]);
@@ -283,4 +281,23 @@ fn ask_delete(page: &Rc<Page>, place: &Place) {
         });
         dialog.present(Some(&here.rules.dialog));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::prelude::*;
+
+    /// A place's dot is drawn in its colour's glyph class (lifted to 3:1 on the window in the dark style), never in the
+    /// raw colour written into its text; one with no colour has none.
+    #[test]
+    fn a_places_dot_is_drawn_in_its_colours_glyph_class() {
+        crate::gtk_test::run("a_places_dot_is_drawn_in_its_colours_glyph_class", || {
+            let dot = super::dot(Some("#273EB2"), super::Kind::Folder);
+            assert_eq!(dot.label(), "■");
+            assert!(dot.has_css_class("cera-glyph") && dot.has_css_class("cera-cal-273eb2"), "{:?}", dot.css_classes());
+            let plain = super::dot(None, super::Kind::Label);
+            assert_eq!(plain.label(), "●");
+            assert!(!plain.has_css_class("cera-glyph"));
+        });
+    }
 }

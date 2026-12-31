@@ -16,7 +16,7 @@ use cera_core::places::palette;
 use gtk::{gdk, gio, glib};
 
 use super::edit::{retry_helps, why};
-use super::{ContactsWindow, Filter, dot_class};
+use super::{ContactsWindow, Filter};
 use crate::model::label;
 use crate::tasks;
 
@@ -119,10 +119,7 @@ impl ContactsWindow {
             popover.set_parent(groups);
             popover.set_has_arrow(false);
             popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            popover.connect_closed(|popover| {
-                let popover = popover.clone();
-                glib::idle_add_local_once(move || popover.unparent());
-            });
+            crate::popovers::unparent_when_closed(&popover);
             popover.popup();
         });
         inner.groups.add_controller(click);
@@ -163,9 +160,7 @@ impl ContactsWindow {
         for group in &groups {
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&group.name).as_str()).activatable(true).build();
             let dot = gtk::Image::from_icon_name("media-record-symbolic");
-            if let Some(class) = dot_class(&group.color) {
-                dot.add_css_class(&class);
-            }
+            crate::sidebar::colour_glyph(&dot, Some(&group.color));
             row.add_prefix(&dot);
             row.add_suffix(&gtk::Label::builder().label(group.members.to_string()).css_classes(["dimmed", "numeric"]).build());
             row.set_widget_name(&group.id);
@@ -279,7 +274,8 @@ impl ContactsWindow {
         let mut first_button: Option<gtk::ToggleButton> = None;
         for (words, hex) in palette() {
             let dot = gtk::Label::new(None);
-            dot.set_markup(&format!("<span foreground=\"{hex}\" size=\"large\">●</span>"));
+            dot.set_markup("<span size=\"large\">●</span>");
+            crate::sidebar::colour_glyph(&dot, Some(hex));
             let button = gtk::ToggleButton::builder().child(&dot).tooltip_text(words).active(first_colour.eq_ignore_ascii_case(hex)).css_classes(["flat", "circular"]).build();
             button.update_property(&[gtk::accessible::Property::Label(words)]);
             match &first_button {

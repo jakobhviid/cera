@@ -316,6 +316,9 @@ mod tests {
                 let anchor = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 let window = gtk::Window::builder().child(&anchor).build();
                 popover.set_parent(&anchor);
+                crate::popovers::unparent_when_closed(&popover);
+                window.present();
+                popover.popup();
                 let (list, ids) = rows_of(&popover);
                 let core: Vec<String> = person_actions(facts("anna@example.com", in_contacts)).into_iter().map(|row| row.id).collect();
                 assert_eq!(ids, core);
@@ -323,7 +326,14 @@ mod tests {
                 let last = list.row_at_index(i32::try_from(ids.len()).expect("a few rows") - 1).expect("a last row");
                 last.emit_activate();
                 assert_eq!(*acted.borrow(), vec!["act:copy-address".to_owned()]);
-                popover.unparent();
+                // Closed by the row, and taken off its anchor after.
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(200);
+                while std::time::Instant::now() < until {
+                    gtk::glib::MainContext::default().iteration(false);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                assert!(!popover.is_visible(), "a row acting closes the popover");
+                assert!(popover.parent().is_none(), "taken off its anchor once closed");
                 window.destroy();
             }
         });
