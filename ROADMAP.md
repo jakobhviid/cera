@@ -823,15 +823,15 @@ and wants the others to have them as well, for the web interface used now and th
 
 **The packages.** *S1*, the core, merged 2026-12-30 (`cera_core::contacts::bond`, ARCHITECTURE.md "Contacts across
 accounts: the bond"; `cera-dev bond-*`). *S2*, the one area, merged 2026-12-30 (`contacts/area.rs`, ARCHITECTURE.md
-"The one contacts area", the runner per follower). Before it, as planned, *S2* (Opus): the one area: the person card, sender pictures, the suggestions, Go To's
-people and the Contacts window reading the area, not each account. *S3* (Sonnet, beside S2): Preferences, Sync, its
-preview and progress, and moving the system calendar's and the DAV server's rows there; DESIGN.md and docs/parity.md.
-The Mac's Settings row comes with the Mac's Settings follow-ups, the bond's page through the bridge. Left for S3:
-`area::settle` called after a bond is joined or left (the Mac's core process settles only when the accounts or Save
-Contacts In change, so a join made there needs it too); another computer's Cera shows a follower's copies until the
-bond is made there too (S3 could know another computer's bond by the copies' IDs); the local CardDAV server and the
-system's contacts still serve a follower's copies (outside the area); the Sync page checking that the recorded main account
-is still Save Contacts In's, offering to turn the follower off when it is not. Groups copied by name are tested on
+"The one contacts area", the runner per follower). *S3*, Preferences' Sync page on GNOME, merged 2026-12-31 (the plain page, the maintainer's choice of 2026-12-31;
+`cera_core::contacts::bond::page` holds its words, what applies and the drawing; the preview as an `AdwAlertDialog`
+with the core's pace line; the Contacts page dropped into it; `contacts_area::bond_changed` settling the area; another
+computer's bond shown by the copies' IDs; the recorded main account checked against Save Contacts In's;
+`CERA_DEV_BOND_ONLY` limiting a dev bond to test contacts). Left: the Mac's Sync page (the bond's bridge and the
+preview sheet, and a Settings tab icon; the Mac shows only Main Contacts Account until then), with the Mac's Settings
+follow-ups; Restore… of a backup checked live on the VM with a lab backup; a clearer title than "moved: 1 contact" for
+the backup a Move makes. The local CardDAV server and the system's contacts still serve a follower's copies (outside
+the area). Groups copied by name are tested on
 the fake Proton only (the lab accounts are free): for the maintainer's live check.
 
 ## Typed times in Go To and the pickers (approved 2026-12-30)
