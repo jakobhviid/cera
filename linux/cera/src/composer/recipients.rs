@@ -774,32 +774,28 @@ impl Recipients {
             Wanted::Group { .. } => (true, None, None),
             Wanted::Person(address) => (false, self.is_contact(&address.email).then(|| address.email.clone()), Some(address.email.clone())),
         };
+        let attendee = contact_email.as_ref().filter(|_| self.inner.answers.borrow().is_some()).map(|email| self.is_optional(email));
+        let others: Vec<Field> = self.relatives().iter().map(Recipients::field).collect();
+        // The core's menu: its words, its order and its sections.
         let model = gio::Menu::new();
-        let first = gio::Menu::new();
-        first.append(Some("Edit"), Some("token.edit"));
-        first.append(Some(if group { "Copy Addresses" } else { "Copy Address" }), Some("token.copy"));
-        if contact.is_some() {
-            first.append(Some("Show Contact"), Some("token.show-contact"));
+        let mut section = gio::Menu::new();
+        let mut current = 0;
+        for entry in cera_core::recipients::typing::token_menu(group, contact.is_some(), attendee, &others) {
+            if entry.section != current {
+                model.append_section(None, &section);
+                section = gio::Menu::new();
+                current = entry.section;
+            }
+            match entry.target {
+                Some(name) => {
+                    let item = gio::MenuItem::new(Some(&entry.words), None);
+                    item.set_action_and_target_value(Some("token.move-to"), Some(&name.to_variant()));
+                    section.append_item(&item);
+                }
+                None => section.append(Some(&entry.words), Some(&format!("token.{}", entry.act))),
+            }
         }
-        // An event's attendee: the role Proton keeps for each (Make Optional, Make Required).
-        if self.inner.answers.borrow().is_some()
-            && let Some(email) = &contact_email
-        {
-            first.append(Some(if self.is_optional(email) { "Make Required" } else { "Make Optional" }), Some("token.optional"));
-        }
-        model.append_section(None, &first);
-        // Move to the composer's other fields: the keys' way to what a drag does.
-        let moves = gio::Menu::new();
-        for other in self.relatives() {
-            let name = field_name(other.field());
-            let item = gio::MenuItem::new(Some(&format!("Move to {name}")), None);
-            item.set_action_and_target_value(Some("token.move-to"), Some(&name.to_variant()));
-            moves.append_item(&item);
-        }
-        model.append_section(None, &moves);
-        let last = gio::Menu::new();
-        last.append(Some("Remove"), Some("token.remove"));
-        model.append_section(None, &last);
+        model.append_section(None, &section);
         let popover = gtk::PopoverMenu::from_model(Some(&model));
         popover.set_parent(token);
         popover.set_has_arrow(false);

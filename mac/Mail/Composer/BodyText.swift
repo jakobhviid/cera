@@ -68,6 +68,15 @@ final class BodyText: NSTextView {
     var escaped: (@MainActor () -> Void)?
     /// The text's height or its width changed: an inline card measures how tall to be.
     var resized: (@MainActor () -> Void)?
+    /// The links in a word or a pasted text, from the core (`cera_core::linkify`, Proton's composer's rules): given the
+    /// text and a way to hand the answer back.
+    var findLinks: (@MainActor (String, @escaping @MainActor ([LinkFound]) -> Void) -> Void)?
+    /// A picture of the text not drawn yet, by its content ID: the model reads it from the core (the draft's own copy)
+    /// and gives it back through `draw(_:cid:most:)`.
+    var needsPicture: (@MainActor (String) -> Void)?
+    /// The pictures read, by content ID, scaled to the longest side the core says they show at.
+    private var pictures: [String: NSImage] = [:]
+    private var asked: Set<String> = []
 
     static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize + 1)
     static let indent: CGFloat = 26
@@ -112,7 +121,37 @@ final class BodyText: NSTextView {
         undoManager?.removeAllActions()
         typingAttributes = Self.attributes(.paragraph)
         setSelectedRange(NSRange(location: 0, length: 0))
+        drawPictures()
         resized?()
+    }
+
+    /// Draws every picture of the text that has been read, and asks for the rest once each.
+    func drawPictures() {
+        guard let storage = textStorage else { return }
+        var changed = false
+        storage.enumerateAttribute(.ceraPicture, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let cid = value as? String else { return }
+            if let image = pictures[cid], let attachment = storage.attribute(.attachment, at: range.location, effectiveRange: nil) as? NSTextAttachment, attachment.image !== image {
+                attachment.image = image
+                attachment.bounds = CGRect(origin: .zero, size: image.size)
+                storage.edited(.editedAttributes, range: range, changeInLength: 0)
+                changed = true
+            } else if pictures[cid] == nil, asked.insert(cid).inserted {
+                needsPicture?(cid)
+            }
+        }
+        if changed { resized?() }
+    }
+
+    /// A picture the core gave: shown at its size, no side longer than `most` points, never scaled up.
+    func draw(_ data: Data, cid: String, most: CGFloat) {
+        asked.remove(cid)
+        guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return }
+        let longest = max(source.size.width, source.size.height)
+        let scale = longest > most ? most / longest : 1
+        source.size = NSSize(width: (source.size.width * scale).rounded(), height: (source.size.height * scale).rounded())
+        pictures[cid] = source
+        drawPictures()
     }
 
     private func separator(after line: TextLine, in text: NSAttributedString) -> [NSAttributedString.Key: Any] {
@@ -353,6 +392,66 @@ final class BodyText: NSTextView {
         return super.shouldChangeText(in: range, replacementString: replacementString)
     }
 
+    // MARK: Addresses made links as they are written
+
+    /// A space or a line's end after an address finishes it as a link, and each address in text pasted becomes one, as in
+    /// Proton's composer (GNOME's `link_written`): the finding is the core's.
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let at = replacementRange.location == NSNotFound ? selectedRange().location : replacementRange.location
+        super.insertText(string, replacementRange: replacementRange)
+        let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        guard isRichText, typed.utf16.count == 1, let letter = typed.unicodeScalars.first,
+              CharacterSet.whitespacesAndNewlines.contains(letter) || typed == "\u{2028}" else { return }
+        link(wordBefore: at)
+    }
+
+    override func paste(_ sender: Any?) {
+        let length = textStorage?.length ?? 0
+        let at = selectedRange()
+        super.paste(sender)
+        let added = (textStorage?.length ?? 0) - length + at.length
+        guard isRichText, added > 1 else { return }
+        link(range: NSRange(location: at.location, length: added))
+    }
+
+    private func link(wordBefore end: Int) {
+        guard let storage = textStorage, end <= storage.length else { return }
+        let string = storage.string as NSString
+        var start = end
+        while start > 0 {
+            let letter = string.character(at: start - 1)
+            if CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(letter) ?? " ") || letter == 0x2028 || letter == 0xFFFC { break }
+            start -= 1
+        }
+        if end > start { link(range: NSRange(location: start, length: end - start)) }
+    }
+
+    /// The core finds the links of the text in `range`; each is put on the text as it still stands, never over a link
+    /// or a kept block.
+    private func link(range: NSRange) {
+        guard let storage = textStorage, NSMaxRange(range) <= storage.length else { return }
+        let word = (storage.string as NSString).substring(with: range)
+        findLinks?(word) { [weak self] found in
+            guard let self, let storage = self.textStorage, NSMaxRange(range) <= storage.length,
+                  (storage.string as NSString).substring(with: range) == word else { return }
+            var made = false
+            for one in found {
+                let place = NSRange(location: range.location + Int(one.start), length: Int(one.end - one.start))
+                var guarded = false
+                storage.enumerateAttributes(in: place) { attributes, _, stop in
+                    if attributes[.link] != nil || attributes[.ceraKept] != nil {
+                        guarded = true
+                        stop.pointee = true
+                    }
+                }
+                if guarded { continue }
+                storage.addAttribute(.link, value: one.href, range: place)
+                made = true
+            }
+            if made { self.typed?() }
+        }
+    }
+
     override func didChangeText() {
         super.didChangeText()
         resized?()
@@ -487,10 +586,31 @@ final class BodyText: NSTextView {
         }
     }
 
+    /// Indent or Outdent (Tab, ⇧Tab) on the selected items: the depth is the core's (`composerIndented`: never more than
+    /// one past the item above, an item at depth 0 leaving its list).
     func deeper(_ by: Int) {
+        guard let storage = textStorage, storage.length > 0 else { return }
+        let first = (storage.string as NSString).paragraphRange(for: selectedRange())
+        var above: UInt8?
+        if first.location > 0 {
+            let before = shape(atParagraph: (storage.string as NSString).paragraphRange(for: NSRange(location: first.location - 1, length: 0)).location)
+            if before.kind == "item" { above = before.depth }
+        }
         reshape { shape in
             guard shape.kind == "item" else { return shape }
-            return shape.with(depth: UInt8(max(0, min(5, Int(shape.depth) + by))))
+            guard let depth = composerIndented(depth: shape.depth, deeper: by > 0, above: above) else {
+                return shape.with(kind: "paragraph", depth: 0)
+            }
+            return shape.with(depth: depth)
+        }
+    }
+
+    /// Quote More or Less (⌘', ⌥⌘') on the selected lines; the level is the core's (`composerQuoted`).
+    func quote(more: Bool) {
+        reshape { shape in
+            guard shape.kind != "kept" else { return shape }
+            return LineShape(kind: shape.kind, ordered: shape.ordered, depth: shape.depth,
+                             quote: composerQuoted(quote: shape.quote, more: more), style: shape.style)
         }
     }
 
@@ -579,6 +699,7 @@ final class BodyText: NSTextView {
         let text = NSMutableAttributedString()
         for run in runs { text.append(Self.attributed(run, Self.attributes(currentShape))) }
         insertText(text, replacementRange: selectedRange())
+        drawPictures()
     }
 
     // MARK: Drops and pastes

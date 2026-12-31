@@ -73,7 +73,27 @@ final class ComposerModel {
         text.typed = { [weak self] in self?.typed() }
         text.listsChanged = { [weak self] in self?.markLists() }
         text.resized = { [weak self] in self?.measure() }
+        text.needsPicture = { [weak self] cid in self?.readPicture(cid) }
+        text.findLinks = { [weak self] word, found in
+            guard let self, let client = self.client else { return }
+            Task {
+                if case .links(let links) = await client.composer(request: .links(text: word)) { found(links) }
+            }
+        }
         if host != .window { text.escaped = { [weak self] in self?.leaveCard() } }
+    }
+
+    /// A picture of the text, from the core's copy of the draft (nothing asked of Proton): drawn when it arrives.
+    private func readPicture(_ cid: String) {
+        guard let client, let composer else {
+            // Not open yet: asked again once the text is shown (`show` runs after `composer` is set).
+            return
+        }
+        Task {
+            let picture = await client.composerPicture(composer: composer, cid: cid)
+            guard !picture.data.isEmpty else { return }
+            text.draw(Data(picture.data), cid: cid, most: CGFloat(picture.most))
+        }
     }
 
     private func measure() {
@@ -353,6 +373,12 @@ final class ComposerModel {
         ask(.move(composer: composer, field: field, at: UInt32(at), to: to))
     }
 
+    /// Show Contact: Contacts' window at the person's card, routed by the core.
+    func showContact(_ field: RecipientField, at: Int) {
+        guard let composer else { return }
+        ask(.showContact(composer: composer, field: field, at: UInt32(at)))
+    }
+
     func tokens(_ field: RecipientField) -> [RecipientToken] {
         state?.fields.first(where: { $0.field == field })?.tokens ?? []
     }
@@ -401,9 +427,17 @@ final class ComposerModel {
         case "format": format(plain: offer.target == "plain")
         case "public-key": publicKey(!offer.checked)
         case "password": openPassword()
+        case "booking-link": if let target = offer.target { insertBooking(target) }
         case "delete-draft": discard()
         default: ClientModel.shared.note("an act this build does not know: \(offer.act)")
         }
+    }
+
+    /// Insert ▸ Booking Link: the core's line, put in the text where the caret is.
+    func insertBooking(_ page: String) {
+        guard let composer else { return }
+        ask(.bookingLink(composer: composer, page: page))
+        text.window?.makeFirstResponder(text)
     }
 
     // MARK: Expiration and the time dialog

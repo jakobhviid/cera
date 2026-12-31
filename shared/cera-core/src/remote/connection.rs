@@ -335,8 +335,8 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 let (inner, sessions, out) = (Arc::clone(&inner), Arc::clone(&open.composers), out.clone());
                 let tail = std::mem::take(&mut frame.tail);
                 tokio::spawn(async move {
-                    let answer = super::composer::run(&inner, &sessions, &out, request, tail).await;
-                    if let Ok(frame) = Frame::of(&FromCore::Composer { ask, answer }) {
+                    let (answer, tail) = super::composer::answer(&inner, &sessions, &out, request, tail).await;
+                    if let Ok(frame) = Frame::with_tail(&FromCore::Composer { ask, answer }, tail) {
                         let _ = out.send(frame).await;
                     }
                 });

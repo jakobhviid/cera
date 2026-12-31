@@ -75,7 +75,7 @@ const NARROW: &str = "max-width: 540sp";
 /// How often the files' uploads are looked at while one is on its way.
 const FILES_EVERY: Duration = Duration::from_millis(700);
 /// The widest or tallest a picture shows in the text, and a chip's thumbnail.
-const PICTURE_MOST: i32 = 480;
+const PICTURE_MOST: i32 = cera_core::composer::window::PICTURE_MOST as i32;
 const THUMBNAIL_MOST: i32 = 40;
 
 /// The account a draft is in, and the draft.

@@ -220,6 +220,37 @@ pub fn token_words(wanted: &Wanted, protection: &super::Protection, members: &[s
     TokenWords { title, tip, spoken, look }
 }
 
+/// A choice of a token's menu: its words, its act (`edit`, `copy`, `show-contact`, `optional`, `move-to`, `remove`),
+/// the field a Move to goes to, and its section (a line between sections).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub words: String,
+    pub act: &'static str,
+    pub target: Option<&'static str>,
+    pub section: u32,
+}
+
+/// A token's menu, the one order and the one set of words on every platform (a secondary click, the menu key): Edit,
+/// Copy Address (Copy Addresses for a group), Show Contact for a person who is a contact; for an event's attendee
+/// (`attendee`: whether they are optional now) Make Optional or Make Required; then Move to each of the composer's
+/// `others` fields, and Remove.
+pub fn token_menu(group: bool, contact: bool, attendee: Option<bool>, others: &[super::Field]) -> Vec<MenuEntry> {
+    let entry = |words: &str, act: &'static str, target: Option<&'static str>, section: u32| MenuEntry { words: words.to_owned(), act, target, section };
+    let mut menu = vec![entry("Edit", "edit", None, 0), entry(if group { "Copy Addresses" } else { "Copy Address" }, "copy", None, 0)];
+    if contact && !group {
+        menu.push(entry("Show Contact", "show-contact", None, 0));
+    }
+    if let Some(optional) = attendee.filter(|_| !group) {
+        menu.push(entry(if optional { "Make Required" } else { "Make Optional" }, "optional", None, 0));
+    }
+    for other in others {
+        let name = other.name();
+        menu.push(entry(&format!("Move to {name}"), "move-to", Some(name), 1));
+    }
+    menu.push(entry("Remove", "remove", None, 2));
+    menu
+}
+
 /// What a field holds a token as: the person or group it names, from the token the draft has.
 pub fn wanted_of(token: &super::Token) -> Wanted {
     match token {
@@ -264,6 +295,19 @@ pub async fn merged_suggestions(accounts: &[Arc<OpenAccount>], save_in: Option<&
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tokens_menu_is_one_order_in_three_sections() {
+        use super::token_menu;
+        use crate::recipients::Field;
+        let words = |menu: Vec<super::MenuEntry>| menu.into_iter().map(|entry| (entry.section, entry.words)).collect::<Vec<_>>();
+        let person = token_menu(false, false, None, &[Field::Cc, Field::Bcc]);
+        assert_eq!(words(person), [(0, "Edit".into()), (0, "Copy Address".into()), (1, "Move to Cc".into()), (1, "Move to Bcc".into()), (2, "Remove".into())]);
+        let contact = token_menu(false, true, Some(false), &[Field::To]);
+        assert_eq!(words(contact), [(0, "Edit".into()), (0, "Copy Address".into()), (0, "Show Contact".into()), (0, "Make Optional".into()), (1, "Move to To".into()), (2, "Remove".into())]);
+        let group = token_menu(true, true, Some(true), &[]);
+        assert_eq!(words(group), [(0, "Edit".into()), (0, "Copy Addresses".into()), (2, "Remove".into())], "a group has no contact and no role");
+    }
+
     use super::*;
 
     #[test]

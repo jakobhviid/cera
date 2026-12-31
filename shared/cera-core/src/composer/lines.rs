@@ -12,6 +12,8 @@
 
 use super::{Block, Document, Inline, Item, Kept, List, Paragraph, QUOTE_STYLE, Quote};
 
+pub use cera_wire::composer::{DEEPEST, indented, quoted};
+
 /// One line of a text view: a paragraph, an item, or a kept block's text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -173,6 +175,21 @@ impl Line {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quote_and_indent_stop_where_gnome_stopped() {
+        use super::{DEEPEST, indented, quoted};
+        assert_eq!(quoted(0, true), 1);
+        assert_eq!(quoted(DEEPEST, true), DEEPEST);
+        assert_eq!(quoted(0, false), 0);
+        assert_eq!(indented(0, true, None), Some(0), "the first item has nothing to nest under");
+        assert_eq!(indented(0, true, Some(0)), Some(1), "one past the item above");
+        assert_eq!(indented(1, true, Some(0)), Some(1), "not two past");
+        assert_eq!(indented(2, true, Some(5)), Some(3));
+        assert_eq!(indented(DEEPEST, true, Some(DEEPEST)), Some(DEEPEST));
+        assert_eq!(indented(2, false, None), Some(1));
+        assert_eq!(indented(0, false, None), None, "out of the list");
+    }
+
     use super::*;
     use crate::composer::{KeptKind, Marks, Text};
 

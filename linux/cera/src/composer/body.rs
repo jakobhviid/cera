@@ -24,8 +24,6 @@ use super::table::{Kind, Shape, Table};
 const MARGIN: i32 = 12;
 const QUOTE_STEP: i32 = 16;
 const ITEM_STEP: i32 = 26;
-/// The deepest quote and list.
-const DEEPEST: u8 = 8;
 /// A line break within a paragraph, and the character an embedded picture is.
 const LINE_BREAK: char = '\u{2028}';
 const OBJECT: char = '\u{fffc}';
@@ -1018,7 +1016,7 @@ impl Body {
     pub fn quote(&self, more: bool) {
         self.reshape(|shape| Shape {
             kind: shape.kind.clone(),
-            quote: if more { (shape.quote + 1).min(DEEPEST) } else { shape.quote.saturating_sub(1) },
+            quote: cera_core::composer::lines::quoted(shape.quote, more),
         });
     }
 
@@ -1031,17 +1029,16 @@ impl Body {
             return false;
         }
         let first = *lines.start();
-        // Never deeper than one past the item before.
-        let limit = first.checked_sub(1).map_or(0, |before| match table.get(before).kind {
-            Kind::Item { depth, .. } => depth + 1,
-            _ => 0,
+        // Never deeper than one past the item before (the core's rule).
+        let above = first.checked_sub(1).and_then(|before| match table.get(before).kind {
+            Kind::Item { depth, .. } => Some(depth),
+            _ => None,
         });
         self.reshape(|shape| match shape.kind {
-            Kind::Item { ordered, depth } if deeper => {
-                Shape { kind: Kind::Item { ordered, depth: (depth + 1).min(limit.max(depth)).min(DEEPEST) }, quote: shape.quote }
-            }
-            Kind::Item { ordered, depth } if depth > 0 => Shape { kind: Kind::Item { ordered, depth: depth - 1 }, quote: shape.quote },
-            Kind::Item { .. } => Shape { kind: Kind::Paragraph(None), quote: shape.quote },
+            Kind::Item { ordered, depth } => match cera_core::composer::lines::indented(depth, deeper, above) {
+                Some(depth) => Shape { kind: Kind::Item { ordered, depth }, quote: shape.quote },
+                None => Shape { kind: Kind::Paragraph(None), quote: shape.quote },
+            },
             _ => shape.clone(),
         });
         true

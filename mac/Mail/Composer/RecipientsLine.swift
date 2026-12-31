@@ -2,7 +2,7 @@
 // the lock or the problem, the tooltip, what VoiceOver says), and the text being typed, which the core turns into
 // tokens at a comma or a semicolon and answers with the list under the field, Go To's rules (DESIGN.md, "What Go To is
 // for, and its rules"): the first row highlighted, ↑ and ↓ move, Return takes it, Escape closes the list. ⌫ at the
-// field's start gives the last token back to edit. A token's menu: Copy Address, Move to To, Cc or Bcc, Remove; a click
+// field's start gives the last token back to edit. A token's menu is the core's (Edit, Copy Address, Show Contact, Move to, Remove); a click
 // on a person's token opens the person popover (mac/Shared/Person/). Contacts dragged from Cera Contacts become tokens.
 #if CERA_MAIL
 import AppKit
@@ -118,21 +118,31 @@ struct RecipientsLine: View {
         .shadow(radius: 6, y: 2)
     }
 
+    /// The token's menu as the core words and orders it: sections divided by a line.
     @ViewBuilder
     private func menu(_ token: RecipientToken, at: Int) -> some View {
-        if let email = token.email {
-            Button("Copy Address") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(email, forType: .string)
+        let sections = Dictionary(grouping: token.menu, by: \.section).sorted { $0.key < $1.key }
+        ForEach(sections, id: \.key) { section, offers in
+            if section != sections.first?.key { Divider() }
+            ForEach(Array(offers.enumerated()), id: \.offset) { _, offer in
+                Button(offer.words, role: offer.act == "remove" ? .destructive : nil) { act(offer, token, at: at) }
             }
         }
-        Button("Edit") { model.remove(field, at: at, edit: true) }
-        Divider()
-        ForEach([RecipientField.to, .cc, .bcc].filter { $0 != field }, id: \.self) { to in
-            Button("Move to \(to == .to ? "To" : to == .cc ? "Cc" : "Bcc")") { model.move(field, at: at, to: to) }
+    }
+
+    private func act(_ offer: ComposerOffer, _ token: RecipientToken, at: Int) {
+        switch offer.act {
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(token.copy, forType: .string)
+        case "edit": model.remove(field, at: at, edit: true)
+        case "show-contact": model.showContact(field, at: at)
+        case "move-to":
+            let to: RecipientField? = switch offer.target { case "To": .to; case "Cc": .cc; case "Bcc": .bcc; default: nil }
+            if let to { model.move(field, at: at, to: to) }
+        case "remove": model.remove(field, at: at, edit: false)
+        default: break
         }
-        Divider()
-        Button("Remove", role: .destructive) { model.remove(field, at: at, edit: false) }
     }
 }
 

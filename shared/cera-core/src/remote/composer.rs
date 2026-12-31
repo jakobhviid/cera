@@ -237,6 +237,12 @@ struct Held {
     /// shown (one account with one address).
     senders: Vec<SenderRow>,
     completion: Arc<Completion>,
+    /// The open accounts' cards' names, read once at the opening: a token is named by its card (the writing account's
+    /// first), and Show Contact is in the menu of one that has a card.
+    names: crate::card_names::CardNames,
+    /// The writing account's booking pages, for Insert ▸ Booking Link: kept by the core, so none is asked for on a
+    /// plan without them (`OpenAccount::composer_booking_pages`).
+    bookings: Vec<crate::booking::BookingPage>,
     closed: bool,
     /// The draft's local ID, once it has one (`ComposerState::draft`).
     draft_id: Option<u64>,
@@ -276,7 +282,6 @@ impl Held {
         let several = accounts.iter().filter(|served| served.open.is_some()).count() > 1;
         let label = accounts.iter().find(|served| served.account.user_id == self.user_id).map(|served| served.label.clone());
         let send = window::send_state(false, self.can_send(), window::files_hold_send(self.attaching, &self.files));
-        let names = crate::card_names::CardNames::default();
         let fields = Field::ALL
             .iter()
             .map(|&field| FieldTokens {
@@ -285,7 +290,7 @@ impl Held {
                     Field::Cc => RecipientField::Cc,
                     Field::Bcc => RecipientField::Bcc,
                 },
-                tokens: self.wanted[slot(field)].iter().map(|wanted| token_row(wanted, &self.tokens[slot(field)], &names, &self.user_id)).collect(),
+                tokens: self.wanted[slot(field)].iter().map(|wanted| token_row(wanted, &self.tokens[slot(field)], &self.names, &self.user_id, field)).collect(),
             })
             .collect();
         let schedule = self.schedule.map(|times| window::schedule_choices(&times, &zoned, clock)).unwrap_or_default();
@@ -297,7 +302,8 @@ impl Held {
         if self.expiry != Expiry::Never {
             expiration.push(ComposerOffer { words: window::REMOVE_EXPIRATION.into(), act: "remove-expiry".into(), target: None, section: 1, checked: false });
         }
-        let menu = window::menu_offers(false, self.expiry != Expiry::Never, &[], &[])
+        let pages: Vec<(String, String)> = self.bookings.iter().map(|page| (page.id.clone(), page.name().to_owned())).collect();
+        let menu = window::menu_offers(false, self.expiry != Expiry::Never, &pages, &[])
             .into_iter()
             .enumerate()
             .flat_map(|(section, offers)| {
@@ -415,7 +421,7 @@ fn asked(asked: window::Question) -> ComposerAnswer {
     ComposerAnswer::Asked { question: question(asked), other, other_act }
 }
 
-fn token_row(wanted: &Wanted, tokens: &[Token], names: &crate::card_names::CardNames, account: &str) -> RecipientToken {
+fn token_row(wanted: &Wanted, tokens: &[Token], names: &crate::card_names::CardNames, account: &str, field: Field) -> RecipientToken {
     let token = typing::token_for(wanted, tokens);
     let protection = token.map_or(crate::recipients::Protection::Checking, Token::protection);
     let members = match token {
@@ -424,7 +430,19 @@ fn token_row(wanted: &Wanted, tokens: &[Token], names: &crate::card_names::CardN
     };
     let named = |address: &Address| names.name(Some(account), &address.name, &address.email);
     let words = typing::token_words(wanted, &protection, &members, &named);
+    let contact = matches!(wanted, Wanted::Person(address) if names.card_name(Some(account), &address.email).is_some());
+    let others: Vec<Field> = Field::ALL.into_iter().filter(|other| *other != field).collect();
+    let menu = typing::token_menu(matches!(wanted, Wanted::Group { .. }), contact, None, &others)
+        .into_iter()
+        .map(|entry| ComposerOffer { words: entry.words, act: entry.act.to_owned(), target: entry.target.map(str::to_owned), section: entry.section, checked: false })
+        .collect();
+    let copy = match wanted {
+        Wanted::Person(address) => address.email.clone(),
+        Wanted::Group { members, .. } => members.iter().map(|member| member.email.clone()).collect::<Vec<_>>().join(", "),
+    };
     RecipientToken {
+        menu,
+        copy,
         title: words.title,
         tip: words.tip,
         spoken: words.spoken,
@@ -571,6 +589,20 @@ fn refused(words: impl Into<String>) -> ComposerAnswer {
     ComposerAnswer::Refused { words: words.into() }
 }
 
+/// Answers one request of a connection's composers, and what the answer carries in the frame's tail (a picture's
+/// bytes). A picture is read from the draft's own copy, which asks Proton nothing.
+pub(super) async fn answer(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<Frame>, request: ComposerRequest, tail: Vec<u8>) -> (ComposerAnswer, Vec<u8>) {
+    if let ComposerRequest::Picture { composer, cid } = &request {
+        let Some(session) = sessions.get(*composer) else { return (refused("This message is no longer open."), Vec::new()) };
+        let draft = session.held.lock().await.draft.clone();
+        return match draft.picture(&format!("cid:{cid}")).await {
+            Ok(loaded) => (ComposerAnswer::Picture { mime: loaded.mime, most: window::PICTURE_MOST }, loaded.data),
+            Err(error) => (refused(error.to_string()), Vec::new()),
+        };
+    }
+    (run(inner, sessions, out, request, tail).await, Vec::new())
+}
+
 /// Answers one request of a connection's composers; `tail` is an Attach's files.
 pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<Frame>, request: ComposerRequest, tail: Vec<u8>) -> ComposerAnswer {
     use ComposerRequest as R;
@@ -581,6 +613,18 @@ pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc
             return ComposerAnswer::Markers { markers: crate::composer::lines::markers(shapes) };
         }
         R::Link { typed } => return ComposerAnswer::Link { address: window::link_address(typed) },
+        R::Links { text } => {
+            let found = crate::linkify::find(text)
+                .into_iter()
+                .map(|found| cera_wire::composer::LinkFound {
+                    start: u32::try_from(text[..found.range.start].encode_utf16().count()).unwrap_or(u32::MAX),
+                    end: u32::try_from(text[..found.range.end].encode_utf16().count()).unwrap_or(u32::MAX),
+                    href: found.href,
+                })
+                .collect();
+            return ComposerAnswer::Links { found };
+        }
+        R::Picture { .. } => return refused("A picture is asked for by its own call."),
         R::Flight { key, act } => return inner.flying.act(inner, *key, act).await,
         R::Save { composer, .. }
         | R::Type { composer, .. }
@@ -603,7 +647,8 @@ pub(super) async fn run(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc
         | R::Attach { composer, .. }
         | R::Detach { composer, .. }
         | R::Retry { composer, .. }
-        | R::BookingLink { composer, .. } => *composer,
+        | R::BookingLink { composer, .. }
+        | R::ShowContact { composer, .. } => *composer,
     };
     let Some(session) = sessions.get(composer) else { return refused("This message is no longer open.") };
     let answer = act(inner, sessions, &session, request, tail).await;
@@ -711,6 +756,8 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
         senders.clear();
     }
     let accounts: Vec<Arc<OpenAccount>> = served.into_iter().map(|(_, _, open)| open).collect();
+    let bookings = open.composer_booking_pages().await;
+    let names = crate::card_names::CardNames::read(&accounts).await.with_save_in(prefs.save_contacts_in.clone());
     let suggestions = typing::merged_suggestions(&accounts, prefs.save_contacts_in.as_deref()).await;
     let times = open.schedule_times().await.ok();
     let files = draft.files().await.unwrap_or_default();
@@ -743,6 +790,8 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
         sender,
         senders,
         completion: Arc::new(Completion::new(suggestions)),
+        names,
+        bookings,
         closed: false,
         draft_id: None,
     };
@@ -938,6 +987,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                         }
                         held.files = held.draft.files().await.unwrap_or_default();
                         held.schedule = held.open.schedule_times().await.ok();
+                        held.bookings = held.open.composer_booking_pages().await;
                         let lines = lines_to_wire(&held.body.clone(), &mut held.kept);
                         let draft = Arc::clone(&held.draft);
                         drop(held);
@@ -1114,6 +1164,24 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             held.files = held.draft.files().await.unwrap_or_default();
             ComposerAnswer::Done
         }
+        R::ShowContact { field, at, .. } => {
+            let (wanted, accounts, user_id, save_in) = {
+                let held = session.held.lock().await;
+                let wanted = held.wanted[slot(field_of(field))].get(at as usize).cloned();
+                let accounts: Vec<Arc<OpenAccount>> = inner.accounts.borrow().iter().filter_map(|served| served.open.clone()).collect();
+                (wanted, accounts, held.user_id.clone(), preferences(inner).save_contacts_in)
+            };
+            let Some(Wanted::Person(address)) = wanted else { return refused("That is not a person.") };
+            // The store's own read of the cards: asks Proton nothing.
+            let across = crate::person_card::read_across(accounts, Some(&user_id), save_in.as_deref(), &address.email).await;
+            match across.photo {
+                Some((account, id)) => {
+                    inner.route(App::Contacts, Route::ShowContact { card: format!("{}/{id}", account.user_id), edit: false });
+                    ComposerAnswer::Done
+                }
+                None => refused("That person is not in your contacts."),
+            }
+        }
         R::Attach { names, sizes, inline, .. } => attach(session, names, sizes, inline, tail).await,
         R::Detach { file, .. } => {
             let mut held = session.held.lock().await;
@@ -1137,8 +1205,19 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
             held.files = held.draft.files().await.unwrap_or_default();
             ComposerAnswer::Done
         }
-        R::BookingLink { .. } => refused("Booking pages are not offered on this Mac yet."),
-        R::Open { .. } | R::Markers { .. } | R::Link { .. } | R::Flight { .. } => ComposerAnswer::Done,
+        R::BookingLink { page, .. } => {
+            let held = session.held.lock().await;
+            let Some(found) = held.bookings.iter().find(|found| found.id == page) else { return refused("That booking page is not there.") };
+            // The web composer's line (`insert_line`): in rich text the page's name linked to it, in plain text its link.
+            let (lead, name, link) = found.insert_line();
+            let runs = if held.plain {
+                vec![TextRun { text: format!("{lead} {link}"), ..TextRun::default() }]
+            } else {
+                vec![TextRun { text: format!("{lead} "), ..TextRun::default() }, TextRun { text: name.to_owned(), link: Some(link.to_owned()), ..TextRun::default() }]
+            };
+            ComposerAnswer::Insert { runs }
+        }
+        R::Open { .. } | R::Markers { .. } | R::Link { .. } | R::Links { .. } | R::Picture { .. } | R::Flight { .. } => ComposerAnswer::Done,
     }
 }
 

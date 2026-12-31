@@ -50,6 +50,15 @@ pub enum Field {
 impl Field {
     pub const ALL: [Field; 3] = [Field::To, Field::Cc, Field::Bcc];
 
+    /// The field's name as a window says it ("To", "Cc", "Bcc").
+    pub fn name(self) -> &'static str {
+        match self {
+            Field::To => "To",
+            Field::Cc => "Cc",
+            Field::Bcc => "Bcc",
+        }
+    }
+
     fn of(group: RecipientGroupId) -> Self {
         match group {
             RecipientGroupId::To => Field::To,

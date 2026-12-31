@@ -292,6 +292,13 @@ private struct Foot: View {
                 .disabled(!state.canSend || !live)
             Button("Send") { model.send() }.keyboardShortcut("d", modifiers: [.command, .shift]).hidden()
                 .disabled(!state.canSend || !live)
+            // Quote More and Less (Mail's ⌘' and ⌥⌘'), on the lines of the text that has the focus.
+            Button("Quote More") { if model.text.window?.firstResponder === model.text { model.text.quote(more: true) } }
+                .keyboardShortcut("'", modifiers: .command).hidden()
+                .disabled(!live || state.plain)
+            Button("Quote Less") { if model.text.window?.firstResponder === model.text { model.text.quote(more: false) } }
+                .keyboardShortcut("'", modifiers: [.command, .option]).hidden()
+                .disabled(!live || state.plain)
             Button("Plain Text or Rich") { model.format(plain: !state.plain) }
                 .keyboardShortcut("t", modifiers: [.command, .shift]).hidden()
                 .disabled(!live)

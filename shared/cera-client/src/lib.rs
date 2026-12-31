@@ -111,7 +111,7 @@ struct State {
     places: HashMap<Ask, oneshot::Sender<(cera_wire::places::PlaceAnswer, Ask)>>,
     readings: HashMap<Ask, oneshot::Sender<(cera_wire::messages::ReadingAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
-    composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>)>>,
+    composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>, Vec<u8>)>>,
     /// Each composer's events, and the end not yet claimed by its opening's answer (a state can come before it).
     composer_events: HashMap<ComposerId, (mpsc::UnboundedSender<ComposerHeard>, Option<mpsc::UnboundedReceiver<ComposerHeard>>)>,
     ended: bool,
@@ -402,6 +402,11 @@ impl Client {
     /// Asks a composer's session (`cera_wire::composer`), `tail` a request's files, and gives the core's answer; never
     /// sent again. An opening's answer brings what the core says of the composer from then on.
     pub async fn composer(&self, request: ComposerRequest, tail: Vec<u8>) -> Result<(ComposerAnswer, Option<ComposerEvents>), Lost> {
+        self.composer_with(request, tail).await.map(|(answer, events, _)| (answer, events))
+    }
+
+    /// [`Client::composer`], and what the answer carries in its tail (a picture's bytes).
+    pub async fn composer_with(&self, request: ComposerRequest, tail: Vec<u8>) -> Result<(ComposerAnswer, Option<ComposerEvents>, Vec<u8>), Lost> {
         let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
         let (answer, answered) = oneshot::channel();
         {
@@ -678,7 +683,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
                     _ => None,
                 };
                 if let Some(answered) = state.composers.remove(&ask) {
-                    let _ = answered.send((answer, events));
+                    let _ = answered.send((answer, events, std::mem::take(&mut tail)));
                 }
             }
             FromCore::ComposerState { composer, state: now } => {

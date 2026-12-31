@@ -8,6 +8,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::messages::Question;
 
+/// The deepest a line is quoted or a list item nested.
+pub const DEEPEST: u8 = 8;
+
+/// A line's quote level one more (Quote More) or one less, never past [`DEEPEST`] or below none.
+pub fn quoted(quote: u8, more: bool) -> u8 {
+    if more { quote.saturating_add(1).min(DEEPEST) } else { quote.saturating_sub(1) }
+}
+
+/// The depth an item takes on Indent (`deeper`) or Outdent, given the depth of the item just above it (none where the
+/// line above is no item): never more than one past that item's, never past [`DEEPEST`]. None where an item at depth 0
+/// leaves its list by Outdent.
+pub fn indented(depth: u8, deeper: bool, above: Option<u8>) -> Option<u8> {
+    if deeper {
+        let limit = above.map_or(0, |above| above.saturating_add(1));
+        Some(depth.saturating_add(1).min(limit.max(depth)).min(DEEPEST))
+    } else {
+        depth.checked_sub(1)
+    }
+}
+
+/// A link found in a text: where it starts and ends, in UTF-16 units as a text view counts, and the address it takes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkFound {
+    pub start: u32,
+    pub end: u32,
+    pub href: String,
+}
+
 /// A composer session's number, the core's.
 pub type ComposerId = u64;
 
@@ -112,6 +140,13 @@ pub struct RecipientToken {
     /// A person's address (for Copy Address and the person popover); none for a group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// The token's menu, the core's words and order (`cera_core::recipients::typing::token_menu`): its acts are
+    /// `edit`, `copy`, `show-contact`, `move-to` (its target the field) and `remove`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<ComposerOffer>,
+    /// What Copy Address puts on the pasteboard: the address, or a group's addresses one after another.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub copy: String,
 }
 
 /// A field and its tokens.
@@ -301,6 +336,13 @@ pub enum ComposerRequest {
     Markers { lines: Vec<TextLine> },
     /// The address a link typed in Link… takes, or none.
     Link { typed: String },
+    /// The links in `text` as Proton's composer makes them (`cera_core::linkify`): answered [`ComposerAnswer::Links`].
+    Links { text: String },
+    /// The picture `cid` of the text, from the draft's own copy (nothing asked of Proton): answered
+    /// [`ComposerAnswer::Picture`], its bytes the frame's tail.
+    Picture { composer: ComposerId, cid: String },
+    /// Show Contact on the token `at` of `field`: Contacts' window at the person's card.
+    ShowContact { composer: ComposerId, field: RecipientField, at: u32 },
     /// An act on a message on its way, by its key in [`crate::messages::FromCore::Flights`]: `undo`, `open-draft`,
     /// `retry`, `dismiss`.
     Flight { key: u64, act: String },
@@ -343,8 +385,12 @@ pub enum ComposerAnswer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<String>,
     },
+    Links { found: Vec<LinkFound> },
     /// Runs to insert at the caret (a booking link).
     Insert { runs: Vec<TextRun> },
+    /// A picture of the text: its type, the bytes the frame's tail; `most` is the longest side it is shown at
+    /// (`cera_core::composer::window::PICTURE_MOST`).
+    Picture { mime: String, most: u32 },
 }
 
 /// A message on its way, or a draft just discarded, as every Mail window's sidebar foot shows it: the words, whether

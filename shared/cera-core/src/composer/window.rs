@@ -12,6 +12,10 @@ use crate::drafts::{DraftFields, DraftFile, FileState};
 use crate::extras::{Expiry, ExpiryReach};
 use crate::sending::ScheduleTimes;
 
+/// The longest side, in points, an inline picture is shown at in the text (one of the draft or one just put in): the
+/// window scales it down to this, never up. Both platforms read it here.
+pub const PICTURE_MOST: u32 = 480;
+
 /// How long a discarded draft can be had back (the Mail window's "Draft discarded" with Undo); it goes, at Proton too,
 /// at the latest this long after.
 pub const DISCARD_UNDO: Duration = Duration::from_secs(8);

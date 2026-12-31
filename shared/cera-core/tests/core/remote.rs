@@ -1281,6 +1281,25 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
     assert_eq!(to.len(), 1);
     assert_eq!(to[0].email.as_deref(), Some(crate::mail::OUTSIDE));
     assert!(!to[0].spoken.is_empty() && !to[0].look.is_empty(), "{:?}", to[0]);
+    // The token's menu is the core's: its words, its order and its sections (GNOME's menu reads the same).
+    let menu: Vec<(u32, &str, Option<&str>)> = to[0].menu.iter().map(|offer| (offer.section, offer.words.as_str(), offer.target.as_deref())).collect();
+    assert_eq!(
+        menu,
+        [(0, "Edit", None), (0, "Copy Address", None), (1, "Move to Cc", Some("Cc")), (1, "Move to Bcc", Some("Bcc")), (2, "Remove", None)],
+        "an address that is no contact has no Show Contact"
+    );
+    assert_eq!(to[0].copy, crate::mail::OUTSIDE);
+    let (shown, _) = ask(ComposerRequest::ShowContact { composer, field: RecipientField::To, at: 0 }).await;
+    assert!(matches!(shown, ComposerAnswer::Refused { .. }), "no card, no route: {shown:?}");
+
+    // A picture the draft does not have is refused, asking Proton nothing; the links of a text are the core's, in UTF-16
+    // units as the text view counts them.
+    let (picture, _) = ask(ComposerRequest::Picture { composer, cid: "nobody".into() }).await;
+    assert!(matches!(picture, ComposerAnswer::Refused { .. }), "{picture:?}");
+    let (links, _) = ask(ComposerRequest::Links { text: "é write to jane@example.com now".into() }).await;
+    let ComposerAnswer::Links { found } = links else { panic!("not links") };
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].start, found[0].end, found[0].href.as_str()), (11, 27, "mailto:jane@example.com"));
 
     // Taken off again: Send is held once more.
     let (removed, _) = ask(ComposerRequest::Remove { composer, field: RecipientField::To, at: 0, edit: false }).await;

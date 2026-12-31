@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint};
 use cera_wire::composer::{
-    ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
+    ComposerAnswer, LinkFound, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
@@ -1460,6 +1460,14 @@ impl ReadingAsk {
     }
 }
 
+/// A picture of a composer's text: empty where the core has none.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ComposerPicture {
+    pub mime: String,
+    pub most: u32,
+    pub data: Vec<u8>,
+}
+
 /// The core's answer to a [`ReadingAsk`], with what it carries: a body's HTML, a picture's or a file's bytes, a
 /// message's text.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -1626,6 +1634,8 @@ pub struct RecipientToken {
     pub spoken: String,
     pub look: String,
     pub email: Option<String>,
+    pub menu: Vec<ComposerOffer>,
+    pub copy: String,
 }
 
 #[uniffi::remote(Record)]
@@ -1731,6 +1741,9 @@ pub enum ComposerRequest {
     BookingLink { composer: u64, page: String },
     Markers { lines: Vec<TextLine> },
     Link { typed: String },
+    Links { text: String },
+    Picture { composer: u64, cid: String },
+    ShowContact { composer: u64, field: RecipientField, at: u32 },
     Flight { key: u64, act: String },
 }
 
@@ -1747,7 +1760,9 @@ pub enum ComposerAnswer {
     Said { words: String, allowed: bool },
     Markers { markers: Vec<Option<String>> },
     Link { address: Option<String> },
+    Links { found: Vec<LinkFound> },
     Insert { runs: Vec<TextRun> },
+    Picture { mime: String, most: u32 },
 }
 
 #[uniffi::remote(Record)]
@@ -2268,6 +2283,18 @@ impl AppClient {
         }
     }
 
+    /// The picture `cid` of a composer's text: its type and bytes (the draft's own copy, nothing asked of Proton),
+    /// `most` the longest side it is shown at.
+    pub async fn composer_picture(&self, composer: u64, cid: String) -> ComposerPicture {
+        let none = || ComposerPicture { mime: String::new(), most: 0, data: Vec::new() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return none() };
+        let request = ComposerRequest::Picture { composer, cid };
+        match self.runtime.spawn(async move { client.composer_with(request, Vec::new()).await }).await {
+            Ok(Ok((ComposerAnswer::Picture { mime, most }, _, data))) => ComposerPicture { mime, most, data },
+            _ => none(),
+        }
+    }
+
     /// The person changed the composer's text (each keystroke): the core's save pace counts it.
     pub fn composer_typed(&self, composer: u64) {
         let Some(client) = locked(&self.inner.state).client.clone() else { return };
@@ -2551,6 +2578,26 @@ pub struct IntentWords {
     pub title: String,
     pub description: String,
     pub done: String,
+}
+
+/// A line's quote level one more or one less (`cera_wire::composer::quoted`).
+#[uniffi::export]
+pub fn composer_quoted(quote: u8, more: bool) -> u8 {
+    cera_wire::composer::quoted(quote, more)
+}
+
+/// The depth an item takes on Indent or Outdent, given the depth of the item above it (`cera_wire::composer::indented`);
+/// none where it leaves its list.
+#[uniffi::export]
+pub fn composer_indented(depth: u8, deeper: bool, above: Option<u8>) -> Option<u8> {
+    cera_wire::composer::indented(depth, deeper, above)
+}
+
+#[uniffi::remote(Record)]
+pub struct LinkFound {
+    pub start: u32,
+    pub end: u32,
+    pub href: String,
 }
 
 /// A name's tooltip that opens the person popover, and what a screen reader hears of it (`cera_wire::people`).
