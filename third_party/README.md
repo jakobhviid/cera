@@ -75,7 +75,8 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 
 Proton Meet's core, `proton-meet-core`, with the git dependencies it builds on, for native Meet (ROADMAP.md, "Proton
 Meet inside Cera"; docs/design/meet-native-spike.md). It builds into `shared/cera-meet` behind that crate's feature
-`meet`, which the app does not turn on yet; the gate builds it once (`cera-dev --features meet`).
+`meet`, which the app does not turn on yet; the gate builds it once (`cargo clippy -p cera-meet --features meet
+--all-targets`, `tools/agents/gate.sh`).
 
 - **From:** [ProtonMeet/mobile-app](https://github.com/ProtonMeet/mobile-app) `094c1b85` (2026-10-23), the public
   mirror of Proton Meet's mobile apps, whose Rust workspace (`rust/`) holds the core (1.3.11) beside the Flutter app.
@@ -109,6 +110,14 @@ The lock is Cera's. The crates the core adds are at the versions Proton's own lo
 0.2.9 (0.2.10 breaks `meet-identifiers`); Proton's crypto stays at the SDK's versions (patch `meet/0005`); and a few
 of Cera's crates moved within their semver range because the core asks for it: anyhow 1.0.104, regex 1.13.1, rand
 0.9.5, getrandom 0.4.3 and typenum 1.20.1, and the wasm crates Cera never builds.
+
+What it costs the build (measured 2026-12-31 in the toolbox, 14 cores, a target folder of its own): the gate's
+clippy of the workspace took 126 s clean with its tests and 65 s without; the feature's line after them added 67 s
+clean (the core and the 150 or so crates it adds, checked, not linked). Incrementally it adds little: nothing changed, under a
+second; `cera-meet` changed, under a second; `cera-core` changed, 4 s beside the workspace's 7. The workspace's own
+builds are unchanged, since no member but `cera-meet` with its feature names the core. Its line shows the copy's
+own warnings (dead code, a deprecated alias in Proton's crates): Cargo holds back lints only for registry and git
+crates, never a path's, and they fail nothing, as `-D warnings` is Cera's own crates'.
 
 ### Cera's patches to Meet's core
 

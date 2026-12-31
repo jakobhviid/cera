@@ -230,3 +230,58 @@ builds into `shared/cera-meet` behind the feature `meet`. Four things stopped th
 pin: `email_address` 0.2.10 breaks `meet-identifiers` (pinned at Proton's 0.2.9); the default gopenpgp backend wants
 Go and libclang (Rust OpenPGP instead, as the SDK); `rusqlite` 0.38's value conversion cannot fail where 0.39's can
 (one line); and the core's default feature, muon's `unsealed`, is needed for `Environment::new_custom`.
+
+**The glue.** `shared/cera-meet` (feature `meet`) makes the core for one account and nothing more yet:
+`Identity::cera` (`linux-mail-cera@<version>`, the user agent `Cera/<version> (linux)`); `Meet::open` (Cera's
+identity, the stores under a key, the key passphrase in memory alone, rustls's provider chosen, every request asked
+of a count first); `Meet::take_fork` and `Meet::end_fork` (`DELETE core/v4/auth?Child=1`, never `App::logout`);
+and `Requests`, the count each request is asked of through patch `meet/0006`, which stops at its limits
+(`Limits::JOIN`: 40 a minute, 80 in all) and stays stopped. Without the feature the crate is the identity and the
+count, and builds nothing of Proton's.
+
+**The live try** (`tools/meet-try`, its own workspace, so webrtc-rs and Vox's engine stay out of Cera's lock; its
+header says how to build and run it). Lab A, on `cera-dev`'s kept session, joined its own Personal room natively on
+2026-12-31: Cera's core opened the account; a fork of its session for `linux-mail-cera` went to Meet's core; the
+core read the user, found the Personal room among the upcoming meetings, proved the link's password, got LiveKit's
+token, made its MLS session and joined the group; Vox's engine (`PeerLink`, VP8 and Opus, no libvpx: the media were
+encoded beforehand with ffmpeg) joined the LiveKit room on its own signalling (`livekit-protocol` over a WebSocket,
+not LiveKit's crate, which asks its own region and validate requests) and sent a test pattern and a tone,
+encrypted with the epoch's frame key (PBKDF2 over the group key, as `frames.rs` has it). Then it left the room, left
+the group over the MLS socket, and ended the fork.
+
+Proton's web client checked it, on the GNOME VM `ind-cera-gnome-1` in an Electron window with fake devices (as the
+first spike's), joined as a guest from the room's link: it showed the native tile "Jane Doe (Cera)" decrypted, with
+Meet's shield, and two participants (review/cera/mn1-c.png, mn1-d.png); its log said end-to-end encryption on for
+each, and no frame it could not open. The native side opened the web's frames: in two minutes it sent 6050 audio and
+1834 video frames and opened 5823 and 2313 of the web's, 14 failing (most likely the web's first frames at epoch 2,
+before the native side had that key; not looked into), none with a key index it did not hold. The group moved from epoch 1 to 2 as the web joined,
+and the native key followed. After the native side left, the web was alone in the room and showed "Reconnected" once
+(mn1-e.png; its cause not in its log).
+
+Every request of the native run with the web (`--stage media --seconds 120`):
+
+| Who | Requests |
+|---|---|
+| Cera's core, opening the account and its event loop for the run's two minutes (its guard) | `GET core/v4/features` ×2, `GET feature/v2/frontend`, `POST data/v1/stats/multiple`, `GET core/v6/events/{id}`, `mail/v6/events/{id}`, `contacts/v6/events/{id}` ×5 each: 19 |
+| The try, on the account's session (auth paths, which Cera's guard does not count) | `POST auth/v4/sessions/forks`: 1 |
+| Meet's core through muon (all at `mail-api.proton.me`) | `GET auth/v4/sessions/forks/{selector}`, `GET core/v4/users`, `GET core/v4/addresses`, `GET meet/v1/meetings/upcoming`, `GET meet/v1/meetings/links/{link}/info`, `POST .../links/{link}/auth`, `GET .../links/{link}`, `POST .../links/{link}/access-tokens`, and at the end `DELETE core/v4/auth?Child=1`: 9 |
+| Meet's core to the MLS service (`meet.proton.me/meet/api`) | `POST v1/session`, `GET .well-known/cks`, `GET v1/groupInfo`, `POST v1/groupInfo`, and the MLS WebSocket `v1/ws`: 5 |
+| Vox's engine | LiveKit's signalling WebSocket: 1 (then ICE and media to LiveKit's server, no HTTP) |
+
+muon made no request of its own (no token refresh in two minutes); its wire list and the observer's agree. Leaving
+sent nothing over HTTP. The web guest, for comparison, made 53 in about seven minutes, among them `GET
+meet/api/v1/groupInfo` ×18 (it polls), `POST meet/api/v1/metrics` ×8 and `GET tests/ping` ×6: Meet's own apps ask
+more than the native join.
+
+Eight runs in all, each its own fork of lab A's session: the first stopped on rustls's two providers after its fork
+was made, before it was taken, so that fork lapsed unused; the seven after each took their fork and ended it with
+`Child=1`, and lab A's own session stayed signed in throughout. Two read the API alone (`--stage api`, 5 requests
+of the core); three joined and met LiveKit's DTLS trap (the subscriber link never connected and LiveKit sent `Leave`,
+reason 14, a third of a second after the publisher connected); the last two joined with both links connected, the
+last with the web check.
+
+**Traps met** (ARCHITECTURE.md, "Using the SDK"): rustls's two providers once the core is in the build (`Meet::open`
+chooses aws-lc-rs); LiveKit's ICE-lite server wants the client `active` in DTLS where webrtc-rs answers `passive`
+(the try puts `a=setup:passive` in LiveKit's offer, for the engine's package to make a setting); the core's
+`JoinRequestChange` is private, so a waiting room's request is told by its name alone (the try admits at most two;
+the Personal room had no waiting room).
