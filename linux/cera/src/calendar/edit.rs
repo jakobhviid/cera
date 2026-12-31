@@ -550,6 +550,10 @@ fn quoted(title: &str) -> String {
 /// The calendar a new event goes to: of the first account with one that shows and can be written, its default (Proton's,
 /// else the first of the person's own).
 pub(super) fn new_event_calendar(window: &CalendarWindow) -> Option<(String, String)> {
+    #[cfg(test)]
+    if let Some(chosen) = TEST_CALENDAR.with(|chosen| chosen.borrow().clone()) {
+        return Some(chosen);
+    }
     let mut accounts = window.accounts();
     // With several accounts, the one whose calendar was chosen last in the sidebar comes first, as the account of the
     // selected place does for a new message (DESIGN.md, "Accounts"); the popover names the calendar before it saves.
@@ -564,6 +568,12 @@ pub(super) fn new_event_calendar(window: &CalendarWindow) -> Option<(String, Str
         let settings = window.calendar_settings_of(&user);
         default_calendar(&shown, settings.as_ref()).map(|calendar| (user.clone(), calendar.id.clone()))
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The account and calendar a new event goes to in a GTK test, which has no account open.
+    pub(super) static TEST_CALENDAR: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Makes an event over `when` in the default calendar: a placeholder in the grid with the new event's card waiting

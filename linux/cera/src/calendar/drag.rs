@@ -1017,6 +1017,15 @@ impl CalendarWindow {
     }
 }
 
+/// A drag on the grid from `x`, `y` of its host by `dx`, `dy`, as the person's: its begin, one update and its end.
+#[cfg(test)]
+pub(super) fn drag_through(window: &CalendarWindow, x: f64, y: f64, dx: f64, dy: f64) {
+    let gesture = gtk::GestureDrag::new();
+    begin(window, &gesture, x, y);
+    update(window, &gesture, dx, dy);
+    end(window, &gesture, dx, dy);
+}
+
 fn end(window: &CalendarWindow, gesture: &gtk::GestureDrag, _dx: f64, _dy: f64) {
     let modifier = crate::drag::modifier(gesture, None);
     let copy = modifier == Modifier::Copy;

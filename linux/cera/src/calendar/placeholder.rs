@@ -984,16 +984,41 @@ impl Holder {
     }
 }
 
-/// Points the card at the placeholder's place, `start` to `end` of `area`. The card is the grid host's, not the
-/// placeholder's: a popover whose parent is in the ghost layer (which takes no input) closed as it grew on the VM. A
-/// bottom sheet points at nothing.
+/// Points the card at the placeholder's place, `start` to `end` of `area`, on a side of it with room for the card
+/// (`popover::side`): its right, else its left. Where neither has room, as in Day, where the placeholder spans the
+/// grid, the card points at the placeholder's left part and lies over the rest of it, its title still showing: below
+/// it there is seldom room for the card's height either, and to a side GTK slides it up or down to fit. The card is
+/// the grid host's, not the placeholder's: a popover whose parent is in the ghost layer (which takes no input) closed
+/// as it grew on the VM. A bottom sheet points at nothing.
+///
+/// A popover given less room than its least size is closed by GTK at once (`gtk_popover_native_layout`), so a card
+/// always placed to the right was never shown in Day (2026-12-31).
 fn point(window: &CalendarWindow, holder: Option<&Holder>, area: AreaKind, start: i64, end: i64) {
     let Some(Holder::Popover(popover)) = holder else { return };
     let Some(popover) = popover.upgrade() else { return };
     let host: gtk::Widget = window.host().clone().upcast();
-    if let Some(rect) = window.shown_view().as_ref().and_then(|view| view.rect(&host, area, start, end)) {
-        #[allow(clippy::cast_possible_truncation, reason = "pixels")]
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(rect.x() as i32, rect.y() as i32, rect.width() as i32, rect.height() as i32)));
+    let Some(rect) = window.shown_view().as_ref().and_then(|view| view.rect(&host, area, start, end)) else { return };
+    let root: &gtk::Widget = window.window().upcast_ref();
+    let Some(at) = host.compute_point(root, &gtk::graphene::Point::new(rect.x(), rect.y())) else { return };
+    let (left, right) = (f64::from(at.x()), f64::from(root.width()) - f64::from(at.x() + rect.width()));
+    let (position, width) = beside(left, right, f64::from(rect.width()), super::popover::needs(&popover));
+    popover.set_position(position);
+    #[allow(clippy::cast_possible_truncation, reason = "pixels")]
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(rect.x() as i32, rect.y() as i32, width as i32, rect.height() as i32)));
+}
+
+/// The side the card goes to of a placeholder `width` wide with `left` and `right` of room beside it in the window, and
+/// the width of the placeholder it points at: all of it beside it, or only its left part where no side has room for
+/// the `needs` of the card, which then lies over the rest (Day's placeholder spans the grid).
+fn beside(left: f64, right: f64, width: f64, needs: f64) -> (gtk::PositionType, f64) {
+    /// The least of the placeholder left showing beside the card that lies over it.
+    const SHOWING: f64 = 48.0;
+    match super::popover::side(left, right, needs) {
+        gtk::PositionType::Bottom => {
+            let showing = width - (needs - right.max(0.0));
+            if showing >= SHOWING { (gtk::PositionType::Right, showing) } else { (gtk::PositionType::Bottom, width) }
+        }
+        side => (side, width),
     }
 }
 
@@ -1161,6 +1186,24 @@ thread_local! {
     static OPEN: RefCell<Option<Holder>> = const { RefCell::new(None) };
     /// The placeholder of the card shown, and the card, for a drag of the placeholder in the grid.
     static PLACED: RefCell<Option<(Weak<Ghost>, Weak<Inner>)>> = const { RefCell::new(None) };
+}
+
+/// Whether the new event's card is open as a popover on the screen (shown and mapped, not closed by GTK for want of
+/// room), for a GTK test.
+#[cfg(test)]
+pub(super) fn card_on_screen() -> bool {
+    OPEN.with(|open| match open.borrow().as_ref() {
+        Some(Holder::Popover(popover)) => popover.upgrade().is_some_and(|popover| popover.is_visible() && popover.is_mapped()),
+        _ => false,
+    })
+}
+
+/// Closes the new event's card, if one is open, for a GTK test.
+#[cfg(test)]
+pub(super) fn close_card() {
+    if let Some(holder) = OPEN.with(|open| open.borrow_mut().take()) {
+        holder.close();
+    }
 }
 
 /// The placeholder at the point `x`, `y` of the grid's host, while its card is open beside it (not as a bottom sheet):
@@ -1731,6 +1774,17 @@ mod tests {
             let Times::Timed { start, .. } = card.state().when() else { panic!("timed") };
             assert_eq!(start.time(), jiff::civil::time(15, 0, 0, 0), "the sentence says another");
         });
+    }
+
+    /// The card goes beside its placeholder where a side has room, and over the right of one that spans the grid
+    /// (Day's), pointing at its left part; below only one too narrow for that.
+    #[test]
+    fn the_card_goes_beside_its_placeholder_or_over_a_wide_one() {
+        assert_eq!(super::beside(200.0, 600.0, 100.0, 444.0), (gtk::PositionType::Right, 100.0));
+        assert_eq!(super::beside(600.0, 100.0, 100.0, 444.0), (gtk::PositionType::Left, 100.0));
+        assert_eq!(super::beside(361.0, 2.0, 917.0, 444.0), (gtk::PositionType::Right, 475.0), "Day on the VM");
+        assert_eq!(super::beside(425.0, -44.0, 643.0, 444.0), (gtk::PositionType::Right, 199.0), "the grid wider than the window");
+        assert_eq!(super::beside(300.0, 300.0, 100.0, 444.0), (gtk::PositionType::Bottom, 100.0));
     }
 
     /// Under 600sp the new event's card is a bottom sheet in the window, not a popover pointing off it (A's defect 2,

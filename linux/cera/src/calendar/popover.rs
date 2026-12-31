@@ -243,12 +243,14 @@ fn open(window: &CalendarWindow, item: &Item, at: &gtk::Widget, autohide: bool) 
             glib::idle_add_local_once(move || give_back_focus(&window, &key, at));
         }
     };
-    let popover = gtk::Popover::builder().child(&card.content).position(side_of(window, at)).autohide(autohide).css_classes(["cera-card"]).build();
+    let popover = gtk::Popover::builder().child(&card.content).autohide(autohide).css_classes(["cera-card"]).build();
     if follows {
         popover.set_parent(&following::start(window, item, at, Some(&popover), true));
     } else {
         popover.set_parent(at);
     }
+    // Measured once it has its parent, and so its style.
+    popover.set_position(side_of(window, at, &popover));
     {
         let popover = popover.downgrade();
         window.editing_for(&item.user_id, move || {
@@ -282,18 +284,29 @@ fn give_back_focus(window: &CalendarWindow, key: &str, at: Option<gtk::Widget>) 
 /// Where the popover goes about `at`: to its right, else its left, where either has room for it; below it (GTK moves it
 /// above near the window's bottom) where the event spans the grid, as one does in Day, where neither side has room and
 /// a popover placed to a side was never shown.
-fn side_of(window: &CalendarWindow, at: &gtk::Widget) -> gtk::PositionType {
+fn side_of(window: &CalendarWindow, at: &gtk::Widget, popover: &gtk::Popover) -> gtk::PositionType {
     let root = window.window();
     match at.compute_bounds(root) {
-        Some(bounds) => side(f64::from(bounds.x()), f64::from(root.width()) - f64::from(bounds.x() + bounds.width())),
+        Some(bounds) => side(f64::from(bounds.x()), f64::from(root.width()) - f64::from(bounds.x() + bounds.width()), needs(popover)),
         None => gtk::PositionType::Right,
     }
 }
 
-/// The side of an event the popover goes to, from the room left and right of the event in the window.
-fn side(left: f64, right: f64) -> gtk::PositionType {
-    // The card's width, its margins and the arrow.
-    let needs = f64::from(WIDTH) + 40.0;
+/// The width `popover` needs beside what it points at: its least width as GTK measures it, with its padding, shadow
+/// and arrow (the card's 360 px come to 444 under Adwaita). GTK closes a popover given less room than its least size
+/// as it opens (`gtk_popover_native_layout`). A popover not yet shown measures nothing, so then its child is measured
+/// and the popover's own part added.
+pub(super) fn needs(popover: &gtk::Popover) -> f64 {
+    /// What a popover adds about its child: its padding, its shadow's margin and its arrow, under Adwaita.
+    const CHROME: i32 = 84;
+    let least = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Horizontal, -1).0;
+    let measured = if popover.is_visible() { least(popover.upcast_ref()) } else { popover.child().map_or(0, |child| least(&child)) + CHROME };
+    f64::from(measured.max(WIDTH + CHROME))
+}
+
+/// The side of an event the popover goes to, from the room left and right of the event in the window and the width
+/// the popover `needs`; the new event's card's too (`placeholder::point`).
+pub(super) fn side(left: f64, right: f64, needs: f64) -> gtk::PositionType {
     if right >= needs {
         gtk::PositionType::Right
     } else if left >= needs {
@@ -1429,10 +1442,11 @@ mod tests {
     /// week-long event in Month), so it is never placed where no side has room.
     #[test]
     fn the_popover_goes_beside_its_event_or_below_a_wide_one() {
-        assert_eq!(side(200.0, 600.0), gtk::PositionType::Right);
-        assert_eq!(side(600.0, 100.0), gtk::PositionType::Left, "no room on the right");
-        assert_eq!(side(360.0, 2.0), gtk::PositionType::Bottom, "Day's event spans the window: 360 px of sidebar on the left is too little");
-        assert_eq!(side(0.0, 0.0), gtk::PositionType::Bottom);
+        assert_eq!(side(200.0, 600.0, 444.0), gtk::PositionType::Right);
+        assert_eq!(side(600.0, 100.0, 444.0), gtk::PositionType::Left, "no room on the right");
+        assert_eq!(side(360.0, 2.0, 444.0), gtk::PositionType::Bottom, "Day's event spans the window: 360 px of sidebar on the left is too little");
+        assert_eq!(side(425.0, 0.0, 444.0), gtk::PositionType::Bottom, "425 px is less than the card with its padding, shadow and arrow");
+        assert_eq!(side(0.0, 0.0, 444.0), gtk::PositionType::Bottom);
     }
 
     /// The keys the card takes are the core's, each with its key on GNOME.

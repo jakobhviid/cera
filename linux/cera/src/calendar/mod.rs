@@ -23,6 +23,8 @@ mod header_tests;
 #[cfg(test)]
 mod month_tests;
 #[cfg(test)]
+mod new_event_tests;
+#[cfg(test)]
 mod start_tests;
 pub mod goto;
 mod invitations;

@@ -149,10 +149,13 @@ pub fn open(window: &CalendarWindow) {
 /// The new event's card with `text` typed: text dropped on the grid that reads as a time of its own, or a line whose
 /// question of inviting people was cancelled, to be answered again.
 pub(super) fn open_with(window: &CalendarWindow, text: &str) {
-    match read(window, "") {
-        Some(made) => edit::new_event_with(window, made.reading.when, text),
-        None => window.toast("No calendar shown can take new events"),
-    }
+    let Some((user_id, _)) = edit::new_event_calendar(window) else {
+        window.toast("No calendar shown can take new events");
+        return;
+    };
+    let chosen = edit::chosen_time(window);
+    let reading = read_for(window, &user_id, "", chosen.as_ref(), &[]);
+    edit::new_event_with(window, reading.when, text);
 }
 
 /// Go To's "New Event “…”" row (DESIGN.md, "What Go To is for, and its rules", rules 8 and 9): there where the text

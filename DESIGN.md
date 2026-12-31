@@ -2316,7 +2316,10 @@ dragging mail in.
 - **The new event's card, built on GNOME (2026-12-30; the review's Decision 3):** one card to create, whichever
   way an event is begun: a drag across empty time, a double click, Return on a chosen time, the header's "+" (at the
   header's start since 2026-12-29) and Ctrl+N all make the placeholder and open the same card beside it, 360 pixels
-  wide and made of the event line, as the event's own card is; under 600sp it is a bottom sheet inside the window, as
+  wide and made of the event line, as the event's own card is. It goes to the placeholder's right, else its left,
+  where that side has room for the card whole; where neither has, as in Day, where the placeholder spans the grid, it
+  lies over the placeholder's right part, pointing at its left, whose title still shows (a card placed where it does
+  not fit is closed by GTK as it opens, and in Day none showed, 2026-12-31); under 600sp it is a bottom sheet inside the window, as
   the event's card is, never a popover pointing off it (2026-12-30). A time chosen in another week, or one let go
   when an event was selected, is no time a new event begins at (the next whole hour, or 9:00 of a day shown, instead),
   and a new event added takes the focus in the grid, never a day's header. Its **title reads a sentence**, in English or Danish
