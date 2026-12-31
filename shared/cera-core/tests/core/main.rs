@@ -22,6 +22,7 @@ mod exporting;
 mod importing;
 mod invitee;
 mod locating;
+mod lock;
 mod extras;
 mod files;
 mod filters;

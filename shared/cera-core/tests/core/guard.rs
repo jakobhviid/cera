@@ -11613,3 +11613,61 @@ async fn a_macs_list_asks_only_the_places_count_when_its_order_changes_and_nothi
     drop(inbox);
     process.quit();
 }
+
+/// A message's lock read for its head (`OpenAccount::message_lock`, DESIGN.md, "A message's head"): the SDK checks the
+/// signature against the sender's keys, one `keys/all` for the address as Proton's web app asks when it verifies, kept
+/// while the SDK's cache is valid; read again, and by a second head of the same sender, nothing. The badge is the
+/// message's own flags and asks nothing.
+const LOCK_READ: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_messages_lock_keeps_to_its_budget() {
+    use mail_core_common::test_utils::addresses_public::{TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user};
+    let fake = crate::lock::inbox_from(TEST_OTHER_USER_EMAIL).await;
+    fake.proton.mock_get_keys_all(TEST_OTHER_USER_EMAIL, testdata_address_keys_other_user()).await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    let before = settled_count(&fake).await;
+    account.message_lock(inbox[0].id).await.expect("the lock");
+    let first = settled_count(&fake).await;
+    account.message_lock(inbox[0].id).await.expect("the lock again");
+    let again = settled_count(&fake).await - first;
+    within("a message's lock read", &LOCK_READ, first - before, again);
+}
+
+/// Trust This Key for someone outside Proton with no contact yet: the sender's keys looked up once where the web app
+/// looks (`keys/all`, outside keys included), and a contact made with the key already in its card, one request and
+/// the store's read of it; a contact there already takes the card read fresh and written back (the contacts' own
+/// budget). Undo deletes the contact Trust This Key made, one request. The lock read before it asked its own lookup
+/// (`LOCK_READ`).
+const KEY_TRUSTED: Budget = Budget { first: 3, again: 0 };
+const KEY_TRUSTED_TAKEN_BACK: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trust_this_key_keeps_to_its_budget() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    const OUTSIDE: &str = "ada@example.com";
+    let fake = crate::lock::inbox_from(OUTSIDE).await;
+    fake.proton.mock_get_keys_all(OUTSIDE, crate::lock::outside_key_published()).await;
+    let kept = crate::contacts::Kept::default();
+    Mock::given(method("POST")).and(path("/api/contacts/v4/contacts")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("PUT")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(kept.clone()).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/contacts/v4/contacts/c-new")).respond_with(crate::contacts::Serve(kept.clone())).mount(fake.server()).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/contacts/v4/contacts/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1001, "Responses": [{ "ID": "c-new", "Response": { "Code": 1000 } }] })))
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let inbox = account.inbox(10, WAIT).await.expect("the inbox");
+    account.open(inbox[0].id, Showing::default()).await.expect("opened");
+    let before = settled_count(&fake).await;
+    let trusted = account.trust_sender_key(inbox[0].id).await.expect("trusted");
+    let after = settled_count(&fake).await;
+    within("a key trusted", &KEY_TRUSTED, after - before, 0);
+    account.untrust_sender_key(&trusted).await.expect("taken back");
+    let taken = settled_count(&fake).await - after;
+    within("a trusted key taken back", &KEY_TRUSTED_TAKEN_BACK, taken, 0);
+}

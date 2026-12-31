@@ -165,6 +165,7 @@ pub fn action_of(name: &str) -> &str {
         "unstar" => "star",
         "search-messages" | "search-field" => "search",
         "hide-sidebar" | "show-sidebar" => "sidebar",
+        "hide-person-pane" | "show-person-pane" => "person-pane",
         other => other,
     }
 }
@@ -214,6 +215,65 @@ pub fn triage_menu(rows: &[FeedRow], here: Option<Kind>, context: &Context, view
         }
     }
     parts
+}
+
+/// What the list's header says of how much is in the place, under its title (DESIGN.md, "The list", Header): unread
+/// mail where the place counts it, the drafts and the scheduled messages, which count all; none when the count is
+/// nothing.
+pub fn count_words(kind: Option<Kind>, count: u64) -> Option<String> {
+    if count == 0 {
+        return None;
+    }
+    Some(match kind {
+        Some(Kind::Drafts) => format!("{count} {}", if count == 1 { "draft" } else { "drafts" }),
+        Some(Kind::Scheduled) => format!("{count} scheduled"),
+        Some(Kind::Outbox) => format!("{count} waiting"),
+        _ => format!("{count} unread"),
+    })
+}
+
+/// The list header's subtitle: whose the place is ("All Accounts" when merged, the account's label for one account's
+/// place among several), then how much is in it ("All Accounts, 21 unread"; with one account "21 unread"; nothing
+/// unread drops the count), then what the filter and the order hide or change ([`crate::list_views::words`]), after a
+/// dot. Empty when there is nothing to say. GNOME sets it under the place's title; the Mac reads the same words.
+pub fn list_subtitle(whose: Option<&str>, kind: Option<Kind>, count: u64, shape: Option<&str>) -> String {
+    let first = match (whose, count_words(kind, count)) {
+        (Some(whose), Some(count)) => Some(format!("{whose}, {count}")),
+        (Some(whose), None) => Some(whose.to_owned()),
+        (None, count) => count,
+    };
+    [first, shape.map(str::to_owned)].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+/// What the commands acting on a whole selection are, by the core's command names (a verb with an opposite as the way
+/// that applies): the marks, the moves and the two ways of "done with this", in the message's one order. The replies, the
+/// message's tools and what is done to the newest message alone (a block, a report) act on one message and are not here.
+const ON_SEVERAL: [&str; 13] = [
+    "mark-read", "mark-unread", "star", "unstar", "move-to", "label-as", "snooze", "unsnooze", "spam", "not-spam", "archive", "trash",
+    "delete-forever",
+];
+
+/// The pane for several rows selected (DESIGN.md, "The list", "Several selected"): how many, in words, and the actions
+/// for all of them, each as the triage menu words it for these rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Several {
+    /// "3 Messages Selected", or "3 Conversations Selected" where every row is a conversation.
+    pub title: String,
+    /// The actions that apply to the whole selection, in the menu's order, each with its title for these rows.
+    pub actions: Vec<Entry>,
+}
+
+/// What the pane for `rows` selected in `here` says and offers.
+pub fn several_selected(rows: &[FeedRow], here: Option<Kind>, context: &Context) -> Several {
+    let threads = !rows.is_empty() && rows.iter().all(|row| row.row.conversation);
+    let title = format!("{} {} Selected", rows.len(), if threads { "Conversations" } else { "Messages" });
+    let mut actions = Vec::new();
+    for part in triage_menu(rows, here, context, false, true) {
+        if let Part::Section(entries) = part {
+            actions.extend(entries.into_iter().filter(|entry| ON_SEVERAL.contains(&entry.command)));
+        }
+    }
+    Several { title, actions }
 }
 
 /// What is said of an account Proton signed out: the messages being written from it closed, with how many of their
@@ -495,6 +555,48 @@ mod tests {
         assert_eq!(list_note(&[], None, None), None);
         assert_eq!(empty_page(Listing::Place { filtered: false }), ("No Messages", None));
         assert_eq!(empty_page(Listing::Place { filtered: true }).1, Some("Nothing here matches the filter."));
+    }
+
+    #[test]
+    fn the_headers_subtitle_says_whose_and_how_many_unread() {
+        assert_eq!(list_subtitle(Some("All Accounts"), Some(Kind::Inbox), 21, None), "All Accounts, 21 unread");
+        assert_eq!(list_subtitle(Some("Jane Doe"), Some(Kind::Inbox), 8, None), "Jane Doe, 8 unread");
+        assert_eq!(list_subtitle(None, Some(Kind::Inbox), 21, None), "21 unread");
+        assert_eq!(list_subtitle(Some("All Accounts"), Some(Kind::Inbox), 0, None), "All Accounts", "nothing unread drops the count");
+        assert_eq!(list_subtitle(None, Some(Kind::Inbox), 0, None), "");
+        assert_eq!(list_subtitle(None, Some(Kind::Inbox), 3, Some("Unread · Oldest First")), "3 unread \u{b7} Unread · Oldest First");
+        assert_eq!(list_subtitle(Some("Work"), Some(Kind::Folder), 0, Some("Starred")), "Work \u{b7} Starred");
+        assert_eq!(list_subtitle(None, Some(Kind::Drafts), 1, None), "1 draft");
+        assert_eq!(list_subtitle(None, Some(Kind::Drafts), 4, None), "4 drafts");
+        assert_eq!(list_subtitle(None, Some(Kind::Scheduled), 2, None), "2 scheduled");
+        assert_eq!(list_subtitle(None, None, 2, None), "2 unread", "a place of no known kind counts unread, as the sidebar does");
+    }
+
+    #[test]
+    fn several_selected_say_how_many_and_offer_what_acts_on_all() {
+        let context = Context::default();
+        let mut one = feed("a", true, false);
+        one.row.conversation = true;
+        let mut two = feed("b", false, true);
+        two.row.conversation = true;
+        let rows = [one.clone(), two.clone(), one.clone()];
+        let several = several_selected(&rows, Some(Kind::Inbox), &context);
+        assert_eq!(several.title, "3 Conversations Selected");
+        let titles: Vec<&str> = several.actions.iter().map(|entry| entry.title).collect();
+        assert!(titles.contains(&"Archive") && titles.contains(&"Move to Trash") && titles.contains(&"Move to…") && titles.contains(&"Label As…"));
+        assert!(!titles.iter().any(|title| title.starts_with("Reply") || title.starts_with("Forward") || title.starts_with("Open in")), "{titles:?}");
+        assert!(!titles.iter().any(|title| title.starts_with("Block") || title.starts_with("Report")), "what acts on one message is not offered: {titles:?}");
+        let read = several.actions.iter().find(|entry| entry.action == "read").expect("a mark");
+        assert_eq!(read.command, "mark-read", "one is unread, so the way is Mark as Read");
+        let mixed = [feed("a", false, false), feed("b", false, false)];
+        let messages = several_selected(&mixed, Some(Kind::Inbox), &context);
+        assert_eq!(messages.title, "2 Messages Selected");
+        assert_eq!(messages.actions.iter().find(|entry| entry.action == "read").expect("a mark").command, "mark-unread", "all read: the way is Mark as Unread");
+        // What moves nothing in the place is not offered, and Trash deletes for good.
+        let in_archive = several_selected(&mixed, Some(Kind::Archive), &context);
+        assert!(!in_archive.actions.iter().any(|entry| entry.command == "archive"));
+        let in_trash = several_selected(&mixed, Some(Kind::Trash), &context);
+        assert!(in_trash.actions.iter().any(|entry| entry.command == "delete-forever") && !in_trash.actions.iter().any(|entry| entry.command == "trash"));
     }
 
     #[test]

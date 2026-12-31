@@ -1549,3 +1549,15 @@ paths = [
     "rust/vendor/tokio-tungstenite-wasm/LICENSE",
     "rust/vendor/tokio-tungstenite-wasm/src",
 ]
+
+[[uses]]
+cera = "shared/cera-core/src/lock.rs"
+source = "sdk"
+how = "follows"
+# A message's lock and the sender's key: the lock the SDK builds from a body and the keys its signature was checked
+# against, and the key lookup behind it and its caching.
+paths = [
+    "project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs",
+    "project/mail/rust/crypto/crypto-inbox/src/lock_icon.rs",
+    "project/mail/rust/core/core-key-manager/src/manager.rs",
+]

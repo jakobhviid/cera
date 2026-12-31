@@ -23,7 +23,7 @@ mod fill;
 mod follow;
 pub mod form;
 mod groups;
-mod keys;
+pub(crate) mod keys;
 mod merge;
 mod name;
 pub mod page;

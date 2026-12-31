@@ -390,6 +390,12 @@ impl Windows {
         self.layouts.entry(kind).or_default().sidebar = shown;
     }
 
+    /// `kind`'s side pane outside Day as the person last left it: closed until shown (Mail's person pane, the Calendar's
+    /// event pane in its other views).
+    pub fn pane_of(&self, kind: Kind) -> bool {
+        self.layout(kind).pane.unwrap_or(false)
+    }
+
     /// The person showed or hid the event pane of `kind`'s window, in Day (`day`) or the other views.
     pub fn set_pane(&mut self, kind: Kind, day: bool, shown: bool) {
         let layout = self.layouts.entry(kind).or_default();
@@ -551,6 +557,10 @@ mod tests {
     #[test]
     fn the_layout_of_each_window_is_kept_and_a_width_stays_in_its_limits() {
         let mut windows = Windows::default();
+        assert!(!windows.pane_of(Kind::Mail), "the person pane is closed until shown");
+        windows.set_pane(Kind::Mail, false, true);
+        assert!(windows.pane_of(Kind::Mail) && !windows.pane_of(Kind::Calendar), "kept for Mail alone");
+        windows.set_pane(Kind::Mail, false, false);
         assert!(windows.layout(Kind::Contacts).sidebar, "shown until hidden");
         assert_eq!(windows.list_width(Kind::Mail), Some(380));
         assert_eq!(windows.list_width(Kind::Contacts), Some(320));

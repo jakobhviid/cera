@@ -198,6 +198,15 @@ fn key_value<P: PGPProviderSync>(pgp: &P, file: &[u8]) -> Result<(String, String
     Ok((value, shown(key.key_fingerprint().as_ref())))
 }
 
+/// The lines of a new card that pin the key in `file` for its one address, which a card made by Cera gives the group
+/// `ITEM1`: the key, and encryption and signing turned on with it, as [`changed`] writes them. A contact made for a key
+/// trusted is made with them in one request, not made and then changed (`crate::lock`).
+pub(crate) fn pinned_lines(file: &[u8]) -> Result<String, MailError> {
+    let pgp = mail_crypto_inbox::proton_crypto::new_pgp_provider();
+    let (value, _) = key_value(&pgp, file)?;
+    Ok(format!("ITEM1.KEY;PREF=1:{value}\r\nITEM1.X-PM-ENCRYPT:true\r\nITEM1.X-PM-SIGN:true\r\n"))
+}
+
 fn refused(words: &str) -> MailError {
     MailError::Proton(Problem::Refused { code: 0, message: words.to_owned() })
 }

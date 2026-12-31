@@ -53,6 +53,9 @@ pub struct Context {
     pub viewer: bool,
     /// The folders sidebar shows (it is hidden and shown with F9, and kept per window).
     pub sidebar: bool,
+    /// The person pane beside the conversation (`person_pane`): none where it has no place (no message shown, a window
+    /// too narrow for four panes, a viewer), else whether it shows.
+    pub person_pane: Option<bool>,
     /// How many Favorites the sidebar lists now, of which the first nine are on keys (`favorites`).
     pub favorites: usize,
 }
@@ -538,6 +541,20 @@ pub const COMMANDS: &[Definition] = &[
         ..command("show-sidebar", "Show Sidebar", |context| !context.sidebar)
     },
     Definition {
+        aliases: "hide inspector, hide sender, hide person",
+        linux: &["<Control><Alt>i"],
+        mac: Some("⌥⌘I"),
+        places: &[Menu, Key],
+        ..command("hide-person-pane", "Hide Person Pane", |context| context.person_pane == Some(true))
+    },
+    Definition {
+        aliases: "inspector, sender, person",
+        linux: &["<Control><Alt>i"],
+        mac: Some("⌥⌘I"),
+        places: &[Menu, Key],
+        ..command("show-person-pane", "Show Person Pane", |context| context.person_pane == Some(false))
+    },
+    Definition {
         places: &[Menu],
         ..command("show-unread", "Show Unread Only", |context| listing(context) && !context.shape.unread)
     },
@@ -860,9 +877,9 @@ mod tests {
                 unsubscribable: true,
                 ..inbox(3, 3, 0)
             },
-            Context { can_undo: true, conversation: true, dark: true, sidebar: true, ..inbox(3, 0, 3) },
+            Context { can_undo: true, conversation: true, dark: true, sidebar: true, person_pane: Some(true), ..inbox(3, 0, 3) },
             Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, favorites: 9, ..inbox(3, 3, 3) },
-            Context { place: Some(PlaceKind::Trash), conversation: true, ..inbox(1, 0, 0) },
+            Context { place: Some(PlaceKind::Trash), conversation: true, person_pane: Some(false), ..inbox(1, 0, 0) },
         ];
         for definition in COMMANDS.iter().filter(|definition| !definition.linux.is_empty()) {
             let shown_with_key = contexts.iter().any(|context| {
@@ -957,6 +974,20 @@ mod tests {
         assert!(row(&show, "Hide Sidebar").is_none());
         assert_eq!(COMMANDS.iter().filter(|definition| definition.linux.contains(&"F9")).count(), 2, "the two ways of one key");
         assert!(!in_viewer("hide-sidebar") && !in_viewer("show-sidebar"), "a viewer has no sidebar");
+    }
+
+    /// Ctrl+Alt+I shows and hides the person pane where the window has one, the one that applies in Go To with the key;
+    /// not where it has no place (no message, a narrow window) and not in a viewer.
+    #[test]
+    fn the_person_pane_is_shown_and_hidden_by_one_key_where_it_has_a_place() {
+        let at = |person_pane| shown(&Context { person_pane, ..Context::default() });
+        assert_eq!(row(&at(Some(false)), "Show Person Pane").expect("show").key.as_deref(), Some("<Control><Alt>i"));
+        assert!(row(&at(Some(false)), "Hide Person Pane").is_none());
+        assert_eq!(row(&at(Some(true)), "Hide Person Pane").expect("hide").key.as_deref(), Some("<Control><Alt>i"));
+        assert!(row(&at(Some(true)), "Show Person Pane").is_none());
+        let none = at(None);
+        assert!(row(&none, "Show Person Pane").is_none() && row(&none, "Hide Person Pane").is_none());
+        assert!(!in_viewer("hide-person-pane") && !in_viewer("show-person-pane"), "a viewer has no pane");
     }
 
     #[test]
