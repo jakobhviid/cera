@@ -252,7 +252,7 @@ maintainer says; each with where it is and how it shows):
 - **A second account's folders offer no Colour** (the maintainer, in the current release, 2026-12-31: the Work
   account's folders' menu has no Colour, the Private account's has). Cause: the Work account has Proton's "Use folder
   colors" off (`EnableFolderColor`), and the menu offers Colour only when it is on (`sidebar.rs`, as the web app's
-  editor does), with nothing saying why. Fix (the orchestrator's choice, reversible): Colour is always in a folder's
+  editor does), with nothing saying why. Fix (approved by the maintainer, 2026-12-31): Colour is always in a folder's
   menu; choosing a colour on an account with folder colours off sets it and turns "Use folder colors" on for that
   account (`settings::set_folder_colour`, one request), with a toast naming it and Undo, so the folders draw their
   colours at once; a subfolder that inherits its parent's says so in the submenu instead of hiding it. The Mac's half
