@@ -114,8 +114,8 @@ main checkout's repository on this workstation only.
 A brief is the agent's only context. Every Cera brief carried, and should carry:
 - the package's row from ROADMAP.md and the DESIGN.md sections to follow, the files, and what not to touch (another
   agent's files, the Go To rules, quoting DESIGN.md's test for Go To when a picker or list is involved);
-- AGENTS.md's rules that bite: request budgets in `tests/core/guard.rs` matched to Proton's web app's own count for the
-  same step, SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
+- AGENTS.md's rules that bite: what a new flow asks Proton, tested (until GT merges, a budget in `tests/core/guard.rs`
+  as before; after it, the new flow joins GT's properties: ROADMAP.md, "Request tests"), SDK changes only through numbered patches, shared logic in `shared/`, docs with the change, no
   em-dashes, no AI attribution, Conventional Commits, commit on the branch and never push;
 - **agents never edit ROADMAP.md** (2026-12-29: every branch editing its wave list and "Found, to fix" made a
   conflict on every merge): the report ends with "ROADMAP: remove ..." for each entry the work finishes and "ROADMAP:
@@ -172,8 +172,11 @@ prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` 
 ## Flaky tests
 
 ROADMAP.md, "Tests unsteady under load", lists tests seen failing only under load (each passing alone). Collect them as gates
-meet them and fix them in rounds (a Sonnet agent, the brief: find what the test races, wait for it properly with
-`settled_count` or `waits_for`, never weaken the test).
+meet them and fix them in rounds. A test that fails only under load measures by time, which is a design defect: the
+brief asks to fix what it measures (a signal from the code that its work is done, a clock the test drives), never a
+longer wait, a quiet period or a looser bound (maintainer, 2026-12-31: the budget tests that settled on 100 to 400 ms
+of quiet failed on every loaded day). The same test failing twice on one branch is run alone on that branch before it
+is called unsteady: on 2026-12-31 MG1 was queued three times on a "flake" that failed there 3 of 3.
 
 ## Starting as a new orchestrator
 

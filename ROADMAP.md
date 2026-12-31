@@ -81,6 +81,10 @@ unread), no folders or labels, and Archive, Spam and Trash empty.
 Defects found in use or review are written here first, each with where it is and how it shows, and built in planned
 packages of related fixes, never one agent per defect (maintainer, 2026-12-29). A package leaves this list when merged.
 
+**From the 2.5.0 beta checks (2026-12-31):** GNOME has no way to open About while signed out (the sign-in window has
+no menu, the tray's menu has no About), so the non-affiliation notice is not reachable before signing in; the Mac's
+start after a day away goes into GT ("Request tests" below).
+
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
 
 **From EV3d (the calendar in Mail, merged 2026-12-31), small:** a list row is named when the list is read, so a calendar-store change renames it only at the next
@@ -434,6 +438,36 @@ it off once it is checked.
   opening; the list's and a page's shapes recorded (`cera-dev booking-pages <account> record`, and the
   `calendar-booking-page` probe of `cera-dev contract`). Each is tested against the fake Proton only, the lab
   accounts being free (a free plan lists none and may make none).
+
+## Request tests: properties, not per-flow budgets (approved 2026-12-31, started)
+
+The maintainer (2026-12-31), on the request guard, the budget tests and the Mac's start burst: "In the tests, and
+guards and the fix, i agree. Approved." What stays: the request guard (`cera-core`'s `guard`, the net under a loop)
+and the rule that a window reads the store only and fetching is its own step. What goes: the per-flow budget tests in
+`tests/core/guard.rs` (about 480 tests, 11,500 lines), each a ceiling for one flow matched to Proton's web app's
+count, which tax every feature, break on any legitimate new request, and fail under load because they measure by
+time (a baseline taken before the SDK's background work, settled by 100 to 400 ms of quiet). In their place,
+properties:
+- **Again asks nothing:** every window and flow opened twice asks Proton nothing the second time.
+- **Idle is quiet:** a running core with nothing happening makes only the event loops' polls.
+- **A few whole scenarios with ceilings:** the first start, a start after a day away, the calendar's fill, a large
+  move.
+- **The guard is never tripped** in any test, as now.
+
+The measurement never depends on time or the machine's load: the counts stay exact, no limit is raised, and the SDK's
+background work (the event loops, the prefetch, the fill) is measured, not hidden. `cera-call`'s tests that count
+frames in a window of time are made the same way.
+
+The fix with it: the Mac's start after a day away (2.5.0 beta checks, test VM 1) asked Proton about 205 times in its
+first minute against about 20 expected, settling at 8 to 9 a minute after; 30 of them were the SDK's mail scroller
+refreshing two counts (`conversations/count`, `messages/count`) for each page of events caught up (`mail_scroller.rs`,
+"Refresh stats"). Guarded in `cera-core` ("Guard every trap in Proton's SDK") and shown by the start-after-a-day
+scenario.
+
+**GT** (Opus, high; worktree claude-four, started 2026-12-31): first the measurement and the properties beside the old
+tests, merged alone; then the per-flow tests the properties cover removed, with AGENTS.md's rule ("Every path that
+reads from Proton has a request-budget test"), ARCHITECTURE.md's "The request guard" and "Using the SDK", and the
+`orchestrate` skill's briefs rewritten to match. Wire protocol: none expected (38 reserved).
 
 ## Priority: following Proton's changes, the API's part
 
@@ -1820,8 +1854,8 @@ the beta.
 Waves: **P1** MG1, MP (MA, MH and MC merged); **P2** MB, MD, MG2, MR, MI2 (MI merged) (each after the P1 package that owns its files); **P3**
 ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
-**Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37; the next
-free is 38.
+**Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37, GT 38;
+the next free is 39.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first), Favorites in the sidebar,
@@ -1845,11 +1879,8 @@ rule is the core's already (`cera_core::favorites`, `go-to-favorite-N`), so GNOM
 4. **An audit that proves it:** a script lists any app of the project's that Spotlight finds, any of its bundles in Launch Services, a running process of it, and a checkout with no worktree; every Mac package runs it before its report, and anything it finds is cleaned at once. For Cera: `ci/mac.sh audit`, also run by the orchestrator at each heartbeat.
 Not chosen: a separate macOS user for building (the maintainer, 2026-12-31: no). Considered by the maintainer: a build VM just for building, which would take the builds off the work computer altogether. Vox Nubis and Verso have the same exposure and the same items in their ROADMAPs.
 
-**Left before the first Mac beta** (2026-12-31; the first release comes before every extra, maintainer, 2026-12-31):
-nothing to build; wave 10 is merged (10G3, 2026-12-31). Apple's side is ready (the Developer ID certificate, the
-core's App ID and profile, the App Store Connect key: `mac/release-profile.py check`, 2026-12-31) and Sparkle's key is
-backed up (maintainer, 2026-12-31). Left: `ci/release.sh build --mac`, with the build Mac awake in the maintainer's
-session for signing and notarising, and `publish BUILD beta --mac`, with "To check" and "Found, to fix" met in its use.
+**The first Mac beta is out:** 2.5.0 (build 202612312139), published on beta with GNOME's from one build
+(2026-12-31), after its checks on a GNOME VM (tarball and Flatpak) and Mac test VM 1 (the notarised disk image).
 
 ## Releases: build once, publish the same files (approved)
 
@@ -1991,18 +2022,21 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 - **EAGAIN in the core tests** (`views::`, `public_key::`, 2026-12-30): the gate's toolbox reached podman's 2048
   tasks (the SDK's runtimes start blocking threads for SQLite). The gate toolboxes now allow 8192 (`gate.sh`); seen
   green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
-Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
-`orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
+Each passes alone and has failed in a gate while other agents built on the machine. A test that fails only under
+load measures by time: it is fixed by what it measures (a signal from the code that its work is done, a clock the
+test drives), never by a longer wait or a looser bound (maintainer, 2026-12-31). The budget tests in `guard.rs` that
+race the event loops and the prefetch wait for GT ("Request tests" above), which replaces them. A test fixed leaves
+this list.
 
-- **To watch:** other tests in `guard.rs` take a `settled_count` baseline right after sign-in and a listing, before
-  the event loops' first polls and the bodies' prefetch have come; under load those land late and count against
-  the test (round 2, 2026-12-31, fixed four this way). A test that fails so is fixed with
-  `FakeProton::waits_for_first_polls` and `views::bodies_asked` before its baseline.
 - `cera-call`'s `frames::tests::a_vp9_frame_keeps_nothing_clear` failed once in MG1's gate (2026-12-31).
 - `at_once::a_meeting_changed_shows_at_once_and_goes_back_if_refused` (`at_once.rs:155`) failed once in a merge gate
   (2026-12-31, the room test's fix, a tree that did not touch it).
 - `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
-  gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); likely the baseline race above.
+  gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); the baseline race GT replaces.
+- `guard::accounts_and_their_lists_opened_at_once_keep_to_their_budget`,
+  `guard::a_list_held_offline_asks_nothing_and_asks_once_when_back` (MF's gate) and
+  `guard::the_calendar_apps_changes_ask_what_gnomes_window_asks` (guard.rs:417, MG1's) failed their counts in gates
+  (2026-12-31); the same race.
 - The GTK test of the new event's card (`calendar/new_event_tests.rs`, batch 5): in one broadway window a second
   card closed for want of room although the measured room fit (Week's pane had taken the sidebar's place after the
   first card); the test opens each way on a fresh window, and the cause is not found.
@@ -2013,10 +2047,6 @@ Each passes alone and has failed in a gate while other agents built on the machi
   time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
-
-- **Back up Cera's Sparkle key** (11A, 2026-12-31): `~/.config/cera-release/sparkle-ed25519.pem` on the workstation
-  (mode 600; its public half in `mac/Config/Base.xcconfig`), made as Vox Nubis's is. Keep it where the signing
-  certificates are kept: if it is lost, every installed copy stops trusting updates. Only the maintainer can do this.
 
 - **A change waiting to tell people is lost if Cera crashes** (EV3b, 2026-12-30): the wait is Cera's, in memory, so
   nothing reached Proton and nothing is half done, but the change is gone. Keep it so, or keep waiting changes on
