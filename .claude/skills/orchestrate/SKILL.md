@@ -30,6 +30,16 @@ tools/agents/worktree.sh release <worktree>                # after its merge: de
 None spare: make one with Paseo's `create_workspace` (isolation worktree, branch-off from `refs/heads/develop`).
 A fresh agent per task, in a freed worktree; archive an agent once its work is merged (Nano's too).
 
+**Work that is not merged is never lost.** A spike's try-out code, or work stopped because a decision changed (a
+package cut down mid-course), stays on a named local branch: `spike/<topic>` for a spike, `<area>/<topic>-parked`
+for parked work, each commit's message saying what it holds, what is tested and what is missing. The agent parks it
+itself (told in one message); nothing written is deleted. ROADMAP.md names each such branch with its commits where
+the work it serves is planned ("Where ... unmerged work is kept"), and a branch is deleted only once ROADMAP no
+longer names it. `worktree.sh release` refuses an unmerged branch: detach the worktree first
+(`git -C <worktree> checkout --detach develop`), then release; the branch stays. A spike's note reaches develop as
+its own commit, cherry-picked under the merge lock; the rest of the branch never merges. The branches live in the
+main checkout's repository on this workstation only.
+
 ## The gate and the merge train
 
 - `tools/agents/gate.sh` (in a worktree) is AGENTS.md's green gate under the machine's one gate lock, with the GTK

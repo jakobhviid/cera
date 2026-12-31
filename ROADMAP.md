@@ -870,30 +870,45 @@ meeting's session); it opens and closes as part of Cera, never as a second app i
 Flatpak impact: the helper is an optional download into Cera's own data folder, run under zypak; the Flatpak needs the
 camera, microphone and screen portals it already asks for, and nothing more.
 
-**The packages** (each its budget test for the session fork: one request at joining, one at closing, and the guard
-counting them):
-- *MT1, the Mac's Meet window* (Opus): the core's session fork and its ending with `Child=1`, through the wire; the
-  opt-in switch with its Beta mark (Settings, words from the core); Cera Meet's window on WKWebView in the core
-  process's app or the app that opened it (decide by mac-process-model.md), permissions for `meet.proton.me` only,
-  links out to the browser; Join on an event, a Meet link in a message and the invitation card opening it when on;
-  `proton-meet:` in the Info.plist; DESIGN.md, ARCHITECTURE.md ("Using the SDK": the fork's traps), parity rows.
-- *MT-native, a spike before MT2* (Opus; maintainer, 2026-12-31; runs only when no package for the first release is
-  ready): could Cera join Meet natively in Rust on Vox Nubis's call engine (`../vox-nubis/shared/vox-call`: webrtc-rs,
-  Opus, VP8 and VP9, screen share, calls through a media server, its call windows on GTK and the Mac) instead of the
-  Electron helper? Read first, on its own branch, never merged, ending in `docs/design/meet-native-spike.md`:
-  (1) Proton's `@proton-meet/proton-meet-core`: what it is (Rust built to WebAssembly, or JavaScript), whether its
-  source and licence allow using it from Rust, and how Meet's keys are exchanged; (2) LiveKit's frame encryption, its
-  exact format, and whether Vox's engine can make it before packetizing; (3) LiveKit's signalling from Rust (its
-  protobuf over a WebSocket) and what the media server expects that Talk's calls do not (simulcast, layers);
-  (4) what Meet's own API asks for joining, the lobby, the participants and chat, and how often Proton's web client has
-  changed it; (5) what of Vox's engine and windows is taken as it is, what changes, and an estimate in packages
-  against MT2. Only if the reading says it can work: one lab account joins its own Personal meeting room from a small
-  Rust program on Vox's engine, seen from MT1's Mac window, every request counted, forks ended with `Child=1`. The
-  maintainer then chooses native or the helper for GNOME.
-- *MT2, GNOME's Meet helper* (Opus, after MT1 and the native spike's decision): the Electron helper as an optional download, fetched on the opt-in
-  and verified (its checksum in Cera's release), updated with Cera's releases; the window with no menu bar and no
-  Electron chrome, presenting itself as Chrome to Proton's page; the same switch, links and `proton-meet:` handler on
-  GNOME; the Flatpak's zypak; the release skill's step for following Electron's security releases.
+**The order** (maintainer, 2026-12-31: the native spike before any web window, so no work is built twice; packages for
+the first release keep their place ahead of all of it, and Meet takes only slots they leave free):
+1. *MT1, what both routes need* (Opus, running): Meet's opt-in with its Beta mark (the Settings switch, off by
+   default, words from the core); one route in the core for every Meet link (`cera_core::meet`), opening the browser
+   until a window is chosen; Join on an event, a Meet link in a message and the invitation card going through it;
+   `proton-meet:` registered and routed the same way; DESIGN.md, ARCHITECTURE.md, parity rows. Its window and session
+   fork, if begun, are parked (below), not merged.
+2. *MT-native, the spike* (Opus, in MT1's slot once it merges): could Cera join Meet natively in Rust on Vox Nubis's
+   call engine (`../vox-nubis/shared/vox-call`: webrtc-rs, Opus, VP8 and VP9, screen share, calls through a media
+   server, its call windows on GTK and the Mac)? Read first, on the branch `spike/meet-native`, never merged, ending
+   in `docs/design/meet-native-spike.md`: (1) Proton's `@proton-meet/proton-meet-core`: what it is (Rust built to
+   WebAssembly, or JavaScript), whether its source and licence allow using it from Rust, and how Meet's keys are
+   exchanged; (2) LiveKit's frame encryption, its exact format, and whether Vox's engine can make it before
+   packetizing; (3) LiveKit's signalling from Rust (its protobuf over a WebSocket) and what the media server expects
+   that Talk's calls do not (simulcast, layers); (4) what Meet's own API asks for joining, the lobby, the participants
+   and chat, and how often Proton's web client has changed it; (5) what of Vox's engine and windows is taken as it is
+   (Vox Nubis is the maintainer's own: its code may be copied, its notices kept), what changes, and an estimate in
+   packages for native on both platforms against the web route (MT1b and MT2). Only if the reading says it can work:
+   one lab account joins its own Personal meeting room from a small Rust program on Vox's engine, checked against
+   Proton's own web client in a browser on the VM, every request counted, any fork ended with `Child=1`.
+3. *The maintainer decides,* per platform: native, or the web window.
+4. Then either *the native packages* (planned from the spike's note, on MT1's route and switch), or the web route:
+   *MT1b, the Mac's Meet window* (Opus: WKWebView in the app mac-process-model.md says, permissions for
+   `meet.proton.me` only, links out to the browser, the session fork with one request at joining and one at closing
+   and its budget test, taken from `meet/web-window-parked` if MT1 parked any) and *MT2, GNOME's Meet helper* (Opus:
+   the Electron helper as an optional download, fetched on the opt-in and verified by its checksum in Cera's release,
+   updated with Cera's releases; the window with no menu bar and no Electron chrome, presenting itself as Chrome to
+   Proton's page; the same switch, links and `proton-meet:` on GNOME; zypak in the Flatpak; the release skill's step
+   for Electron's security releases).
+
+**Where Meet's unmerged work is kept** (local branches in the main checkout's repository, on this workstation only;
+never deleted while this section names them; a worktree is detached from them before it is released, the branch
+kept):
+- `spike/meet-window`: the first spike's try-out code (95d4f733 the WebKitGTK, WKWebView and fork tries; b9ab73de the
+  Electron helper and `proton-meet:` on GNOME). Its note is on develop, `docs/design/meet-spike.md`. The source for
+  MT1b and MT2 if the web route is chosen.
+- `meet/web-window-parked`: whatever MT1 had begun of the window and the session fork, if anything (its commit
+  message says what is tested and what is missing).
+- `spike/meet-native`: the native spike's try-out, once it runs; its note goes to develop alone.
 
 **Traps, for ARCHITECTURE.md "Using the SDK" when it is built:** a forked session is ended with
 `DELETE core/v4/auth?Child=1`; without `Child=1` the parent session ends too (lab A's kept session was lost so for five
@@ -1698,6 +1713,11 @@ date.
 
 7A, 7B, 7C and 7D; then 8A, then 8B, 8C and 8E (8D beside them); then 9A to 9D; then 10A, then 10B and 10C, 10D then
 10E, 10F, and 10G last; then 11A to 11C.
+
+**Left before the first Mac beta** (2026-12-31; the first release comes before every extra, maintainer, 2026-12-31):
+10E3, then 10G (both in Cera Calendar's files, so one after the other); then the beta (`publish BUILD beta --mac`, on
+the maintainer's word). Beside them, as slots allow: S3 (GNOME's Sync page), "Found, to fix" defects met in daily use,
+and a round on "Tests unsteady under load". Meet (MT1, the native spike) only in slots these leave free.
 
 ## Releases: build once, publish the same files (approved)
 
