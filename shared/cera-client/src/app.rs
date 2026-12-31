@@ -26,6 +26,7 @@ use cera_wire::composer::{
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
+use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
@@ -41,6 +42,8 @@ pub const START_PATIENCE: Duration = Duration::from_secs(10);
 /// made again until Try Again: a core that takes each app in and drops it must not be met by a loop.
 pub const SHORT_LIVED: Duration = Duration::from_secs(5);
 pub const SHORT_LIVES: usize = 5;
+/// How long a drag begun waits for the core's answer on the caller's thread ([`AppClient::drag_now`]).
+pub const DRAG_WAIT: Duration = Duration::from_millis(1500);
 
 // The wire's records as Swift has them (UniFFI's remote types: the same fields as cera-wire's).
 
@@ -389,6 +392,46 @@ pub enum CalendarRequest {
     ShareClose { session: u64 },
     NewEventWith { name: String, address: String, account: Option<String> },
     FromMessage { account: String, message: u64 },
+    Dropped { carried: Vec<String>, at: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum DragKind {
+    Messages,
+    Events,
+    Contacts,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DragRequest {
+    Out { kind: DragKind, keys: Vec<String> },
+    File { kind: DragKind, keys: Vec<String>, index: u32 },
+    Over { carried: Vec<String>, onto: DropOnto },
+    Drop { carried: Vec<String>, onto: DropOnto },
+}
+
+#[uniffi::remote(Enum)]
+pub enum DropOnto {
+    Grid { at: String },
+    Field { field: RecipientField },
+    Composer,
+    NewMessage,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DragAnswer {
+    Out { carried: Vec<String>, files: Vec<String>, text: String, title: String, badge: Option<String>, refused: Option<String> },
+    File { name: String },
+    Over { words: String, refused: bool },
+    Dropped { then: DropThen },
+    Refused { words: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum DropThen {
+    Tokens { field: RecipientField, text: String },
+    Attach { names: Vec<String>, sizes: Vec<u64>, text: Option<String>, said: String },
+    Route { route: Route },
 }
 
 #[uniffi::remote(Enum)]
@@ -1885,6 +1928,33 @@ impl AppClient {
         }
     }
 
+    /// Asks of a drag (`cera_wire::drag`): what a drag begun carries and gives, a file it promised, what Cera's items
+    /// mean over or dropped on a target. Where the connection ended, a refusal.
+    pub async fn drag(&self, request: DragRequest) -> DragFiled {
+        let lost = || DragFiled { answer: DragAnswer::Refused { words: words::LOST.to_owned() }, file: Vec::new() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.drag(request).await }).await {
+            Ok(Ok((answer, file))) => DragFiled { answer, file },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
+    /// [`AppClient::drag`] waited for on the caller's thread, for what AppKit asks synchronously as a drag begins (the
+    /// pasteboard's items, a promised file's name): the core reads what it holds, with no request, so it answers at
+    /// once; past [`DRAG_WAIT`] it is a refusal and no drag begins.
+    pub fn drag_now(&self, request: DragRequest) -> DragFiled {
+        let lost = || DragFiled { answer: DragAnswer::Refused { words: words::LOST.to_owned() }, file: Vec::new() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        let (sent, answered) = std::sync::mpsc::channel();
+        self.runtime.spawn(async move {
+            let _ = sent.send(client.drag(request).await);
+        });
+        match answered.recv_timeout(DRAG_WAIT) {
+            Ok(Ok((answer, file))) => DragFiled { answer, file },
+            _ => lost(),
+        }
+    }
+
     /// Who says what the core says of the Calendar app's changes (its windows' foot line).
     pub fn listen_events(&self, listener: Arc<dyn EventsListener>) {
         locked(&self.inner.state).events_listener = Some(listener);
@@ -2227,6 +2297,14 @@ enum Asked {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ContactsFiled {
     pub answer: ContactsAnswer,
+    pub file: Vec<u8>,
+}
+
+/// The core's answer to a drag's request, with the file it brings (a file promised to another app, attached to a
+/// composer).
+#[derive(uniffi::Record)]
+pub struct DragFiled {
+    pub answer: DragAnswer,
     pub file: Vec<u8>,
 }
 

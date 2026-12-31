@@ -567,10 +567,112 @@ pub fn files_on_card(names: &[String]) -> Result<(), String> {
     }
 }
 
+/// Whether a file is a picture by its name, which is all a drag over a window can tell before it is dropped: on a
+/// contact's card it is the photo.
+pub fn is_picture(name: &str) -> bool {
+    ends_with(name, PICTURES)
+}
+
+// ---- out to other apps (section 8) ----
+
+/// An event's `.ics` dragged out: "Design review.ics", its title with what a file name cannot hold taken out.
+pub fn event_file_name(title: &str) -> String {
+    let clean: String = title.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { ' ' } else { c }).collect();
+    let clean = clean.trim().trim_start_matches('.');
+    let clean: String = clean.chars().take(120).collect();
+    format!("{}.ics", if clean.is_empty() { "Event" } else { clean.as_str() })
+}
+
+/// Why an expiring message does not drag out of Cera (section 8, limit 3): a copy would outlive it.
+pub const EXPIRES_NOT_OUT: &str = "An expiring message is not copied out: use Save as File…";
+/// Why a draft does not drag out: it is not a message yet.
+pub const DRAFTS_NOT_OUT: &str = "A draft is not a message yet: it does not drag out";
+
+// ---- onto Calendar's grid (section 4) ----
+
+/// Where on Calendar's grid a drop lands: a minute of the hours, in the person's zone as the grid's minutes are, or a
+/// day (the all-day row, a Month cell).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridAt {
+    Time(cera_calendar::layout::Minutes),
+    Day(jiff::civil::Date),
+}
+
+/// The time an event made by dropping people at `at` takes: in the hours, an hour from the half hour under the
+/// pointer; on a day (the all-day row, Month), that day, all day, as a double click there makes. `zone` is the
+/// person's, in which the grid's minutes are.
+pub fn dropped_when(at: GridAt, zone: &jiff::tz::TimeZone) -> Option<cera_calendar::recurrence::When> {
+    match at {
+        GridAt::Time(minute) => {
+            let start = minute.div_euclid(30) * 30;
+            cera_calendar::editing::timed(start, start + cera_calendar::editing::DEFAULT_LENGTH, zone).ok()
+        }
+        GridAt::Day(day) => Some(cera_calendar::recurrence::When::AllDay { first: day, last: day }),
+    }
+}
+
+/// Whom an event made by dropping people invites, as its ghost says it: "With Anna Berg", "With Anna Berg and 2
+/// others"; a person with no name by their address.
+pub fn with_whom(people: &[(String, String)]) -> String {
+    let first = people.first().map(|(name, address)| if name.trim().is_empty() { address.as_str() } else { name.as_str() }).unwrap_or_default();
+    match people.len() {
+        0 | 1 => format!("With {first}"),
+        2 => format!("With {first} and 1 other"),
+        count => format!("With {first} and {} others", count - 1),
+    }
+}
+
+/// What the grid says while Cera's items other than contacts hover over it: only contacts are invited there (a
+/// message's event is New Event from Message…, an `.ics` is imported).
+pub const GRID_TAKES_CONTACTS: &str = "Only contacts can be dropped here, to invite them";
+/// What a contact with no address says where it would be invited or written to.
+pub fn no_address(name: &str) -> String {
+    if name.trim().is_empty() { "This contact has no email address".to_owned() } else { format!("{} has no email address", name.trim()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::places::Limits;
+
+    /// An event's file is named by its title, with what a file name cannot hold taken out; a picture is known by its
+    /// name.
+    #[test]
+    fn an_events_file_is_named_by_its_title() {
+        assert_eq!(event_file_name("Design review"), "Design review.ics");
+        assert_eq!(event_file_name("a/b\\c"), "a b c.ics");
+        assert_eq!(event_file_name("  ..hidden"), "hidden.ics");
+        assert_eq!(event_file_name(""), "Event.ics");
+        assert!(is_picture("/tmp/a.PNG") && is_picture("b.heic"));
+        assert!(!is_picture("a.vcf"));
+    }
+
+    /// A drop in the hours makes an hour from the half hour under the pointer, in the person's zone; a drop on a day
+    /// (the all-day row, Month) that day, all day; the ghost says whom.
+    #[test]
+    fn a_drop_on_the_grid_takes_the_half_hour_under_it_or_the_day() {
+        use cera_calendar::recurrence::When;
+        let zone = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let day = jiff::civil::date(2027, 1, 29);
+        let at = |hour: i64, minute: i64| cera_calendar::view::start_of(day) + hour * 60 + minute;
+        for (minute, start) in [(0, 0), (14, 0), (29, 0), (30, 30), (59, 30)] {
+            let Some(When::Timed { start: from, end }) = dropped_when(GridAt::Time(at(14, minute)), &zone) else { panic!("a timed hour") };
+            assert_eq!((from.hour(), from.minute()), (14, start));
+            assert_eq!(end.duration_since(&from).as_mins(), 60);
+            assert_eq!(from.time_zone(), &zone);
+        }
+        assert_eq!(dropped_when(GridAt::Day(day), &zone), Some(When::AllDay { first: day, last: day }));
+        let people = vec![
+            ("Anna Berg".to_owned(), "anna@example.com".to_owned()),
+            (String::new(), "bob@example.com".to_owned()),
+            ("Carl".to_owned(), "carl@example.com".to_owned()),
+        ];
+        assert_eq!(with_whom(&people[..1]), "With Anna Berg");
+        assert_eq!(with_whom(&people[1..2]), "With bob@example.com");
+        assert_eq!(with_whom(&people[..2]), "With Anna Berg and 1 other");
+        assert_eq!(with_whom(&people), "With Anna Berg and 2 others");
+        assert_eq!(no_address("Anna "), "Anna has no email address");
+    }
 
     fn place(id: u64, kind: Kind, name: &str) -> Place {
         Place { id, name: name.into(), kind, color: None, count: 0, children: Vec::new() }

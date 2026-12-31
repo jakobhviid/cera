@@ -24,10 +24,9 @@ use super::{ContactsWindow, photo};
 use crate::model::label;
 use crate::tasks;
 
-/// Whether `file` is a picture by its name, which is all a drop can tell before it is read.
+/// Whether `file` is a picture by its name, which is all a drop can tell before it is read (`cera_core::drag::is_picture`).
 fn is_picture(file: &gio::File) -> bool {
-    const KINDS: [&str; 10] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif"];
-    file.basename().and_then(|name| name.extension().map(|extension| KINDS.contains(&extension.to_string_lossy().to_ascii_lowercase().as_str()))).unwrap_or(false)
+    file.basename().is_some_and(|name| cera_core::drag::is_picture(&name.to_string_lossy()))
 }
 
 impl ContactsWindow {

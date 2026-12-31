@@ -128,17 +128,15 @@ fn invitees(people: Vec<(String, String)>) -> Vec<cera_calendar::quick::Contact>
     cera_core::calendar::invitees(people)
 }
 
-/// The time an event made by dropping people at `hit` takes: in the hours, an hour from the half hour under the
-/// pointer; on a day (the all-day row, Month), that day, all day, as a double click there makes. `zone` is the
-/// person's, in which the grid's minutes are.
+/// The time an event made by dropping people at `hit` takes, as the core says (`cera_core::drag::dropped_when`): an
+/// hour from the half hour under the pointer, or the day, all day. `zone` is the person's, in which the grid's minutes
+/// are.
 pub(super) fn dropped_when(hit: Hit, zone: &jiff::tz::TimeZone) -> Option<Times> {
-    match hit {
-        Hit::Time(at) => {
-            let start = at.div_euclid(30) * 30;
-            cera_calendar::editing::timed(start, start + cera_calendar::editing::DEFAULT_LENGTH, zone).ok()
-        }
-        Hit::Day(_, day) => Some(Times::AllDay { first: day, last: day }),
-    }
+    let at = match hit {
+        Hit::Time(at) => cera_core::drag::GridAt::Time(at),
+        Hit::Day(_, day) => cera_core::drag::GridAt::Day(day),
+    };
+    cera_core::drag::dropped_when(at, zone)
 }
 
 /// Cera's own drag of contacts, when it holds anyone with an address.
@@ -201,7 +199,7 @@ fn show_ghost(window: &CalendarWindow, ghost: &Rc<RefCell<Option<gtk::Label>>>, 
     let colour = account_for(window, dragged.user_id.clone())
         .and_then(|user_id| calendar_of(window, &user_id))
         .map_or_else(|| "#273EB2".to_owned(), |calendar| calendar.color);
-    let words = format!("{}\n{}", with_whom(&dragged.people), when_text(times, &window.zone_of()));
+    let words = format!("{}\n{}", cera_core::drag::with_whom(&dragged.people), when_text(times, &window.zone_of()));
     let (area, start, end) = super::drag::area_of(window, times);
     super::drag::place_label(window, &label, area, start, end, &words, &colour);
 }
@@ -211,16 +209,6 @@ fn hide_ghost(window: &CalendarWindow, ghost: &Rc<RefCell<Option<gtk::Label>>>) 
         && label.parent().is_some()
     {
         window.ghost_layer().remove(&label);
-    }
-}
-
-/// Whom a dropped event invites, as its ghost says it: "With Anna Berg", "With Anna Berg and 2 others".
-fn with_whom(people: &[(String, String)]) -> String {
-    let first = people.first().map(|(name, address)| if name.trim().is_empty() { address.as_str() } else { name.as_str() }).unwrap_or_default();
-    match people.len() {
-        0 | 1 => format!("With {first}"),
-        2 => format!("With {first} and 1 other"),
-        count => format!("With {first} and {} others", count - 1),
     }
 }
 
@@ -361,8 +349,7 @@ mod tests {
         }
     }
 
-    /// People dropped are invited once each by address, named only where the name is no address; the ghost says
-    /// whom.
+    /// People dropped are invited once each by address, named only where the name is no address.
     #[test]
     fn people_dropped_are_invited_once_each() {
         let people = vec![
@@ -372,9 +359,6 @@ mod tests {
         ];
         let found: Vec<(String, String)> = invitees(people.clone()).into_iter().map(|person| (person.name, person.email)).collect();
         assert_eq!(found, [("Anna Berg".to_owned(), "anna@example.com".to_owned()), (String::new(), "bob@example.com".to_owned())]);
-        assert_eq!(with_whom(&people[..1]), "With Anna Berg");
-        assert_eq!(with_whom(&people[..2]), "With Anna Berg and 1 other");
-        assert_eq!(with_whom(&people), "With Anna Berg and 2 others");
     }
 
     /// Show Message is offered only where the notes carry Cera's line with a Message-ID; Email Attendees… only where

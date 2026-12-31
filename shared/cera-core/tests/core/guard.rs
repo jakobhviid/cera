@@ -10915,3 +10915,132 @@ async fn a_colour_chosen_with_folder_colours_off_turns_them_on_once() {
     assert!(!account.folder_colours().await.0, "off again");
     within("a colour chosen with folder colours off", &FOLDER_COLOUR_TURNED_ON, first, again);
 }
+
+/// Drag and drop on the Mac (10G2, `remote::drag`): a drag begun of contacts, an event or messages, what Cera's items
+/// say over a target and mean dropped on a composer's field, New Message and the grid, and contacts' `.vcf` and an
+/// event's `.ics` promised to another app, all read from the views and the store as GNOME's drags read them: nothing,
+/// the first time and every time after.
+const DRAGS_ASK_NOTHING: Budget = Budget { first: 0, again: 0 };
+/// A message's `.eml` written for another app, as Save as File… writes it: its body read once where the store lacks
+/// it, and nothing the next time.
+const A_MESSAGE_DRAGGED_OUT: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_body() {
+    use cera_wire::composer::RecipientField;
+    use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    use cera_wire::views::{ListOrder, NameStyle, Rows, View};
+
+    // Contacts: a row dragged out, onto a composer's field, onto New Message and onto the grid.
+    let fake = crate::contacts::duplicate_contacts().await;
+    let (core, account) = fake.sign_in().await;
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    let process = remote::process(&fake).await;
+    let (contacts, _) = remote::app(&process, App::Contacts).await;
+    let (calendar, _) = remote::app(&process, App::Calendar).await;
+    let list = View::Contacts { place: "all".into(), find: String::new(), order: ListOrder::FirstName, style: NameStyle::FirstLast };
+    let mut all = contacts.open(list).await.expect("open");
+    let rows = remote::until(&mut all, |rows| matches!(rows, Rows::Contacts(rows) if rows.iter().any(|row| row.kind == "contact"))).await;
+    let Rows::Contacts(rows) = rows else { panic!("the list") };
+    let key = rows.iter().find(|row| row.kind == "contact").expect("a contact").key.clone();
+    // Its cards on this computer first (an export fetches them): a drag out gives only what the store holds.
+    let request = cera_wire::messages::ContactsRequest::Export { keys: vec![key.clone()], file: "Cera test.vcf".into() };
+    let (exported, _) = contacts.contacts_with(request, Vec::new()).await.expect("exported");
+    assert!(matches!(exported, cera_wire::messages::ContactsAnswer::Exported { count: 1, .. }), "{exported:?}");
+    let before = settled_count(&fake).await;
+    let round = async || {
+        let (out, _) = contacts.drag(DragRequest::Out { kind: DragKind::Contacts, keys: vec![key.clone()] }).await.expect("answered");
+        let DragAnswer::Out { carried, files, text, refused, .. } = out else { panic!("a drag: {out:?}") };
+        assert_eq!((carried.len(), files.len(), refused), (1, 1, None));
+        assert!(files[0].ends_with(".vcf") && text.contains('<'), "{files:?} {text}");
+        let (file, vcf) = contacts.drag(DragRequest::File { kind: DragKind::Contacts, keys: vec![key.clone()], index: 0 }).await.expect("answered");
+        assert!(matches!(file, DragAnswer::File { .. }) && String::from_utf8_lossy(&vcf).contains("BEGIN:VCARD"), "{file:?}");
+        let field = DropOnto::Field { field: RecipientField::Cc };
+        let (over, _) = contacts.drag(DragRequest::Over { carried: carried.clone(), onto: field.clone() }).await.expect("answered");
+        assert!(matches!(&over, DragAnswer::Over { refused: false, words } if words.ends_with("to Cc")), "{over:?}");
+        let (dropped, _) = contacts.drag(DragRequest::Drop { carried: carried.clone(), onto: field }).await.expect("answered");
+        assert!(matches!(&dropped, DragAnswer::Dropped { then: DropThen::Tokens { field: RecipientField::Cc, text } } if text.contains('@')), "{dropped:?}");
+        let (dropped, _) = contacts.drag(DragRequest::Drop { carried: carried.clone(), onto: DropOnto::NewMessage }).await.expect("answered");
+        assert!(matches!(dropped, DragAnswer::Dropped { then: DropThen::Route { .. } }), "{dropped:?}");
+        let card = calendar.calendar(CalendarRequest::Dropped { carried: carried.clone(), at: "2026-12-29T14:20".into() }).await.expect("answered");
+        // The fixture's account has no calendar: the card says so, as GNOME's would, having asked nothing.
+        assert!(matches!(card, CalendarAnswer::NewCard { .. }), "the new event's card: {card:?}");
+        let (over, _) = contacts.drag(DragRequest::Over { carried, onto: DropOnto::Composer }).await.expect("answered");
+        assert!(matches!(over, DragAnswer::Over { refused: true, .. }), "contacts go on To, Cc or Bcc: {over:?}");
+    };
+    round().await;
+    let first = settled_count(&fake).await - before;
+    round().await;
+    within("contacts dragged and dropped", &DRAGS_ASK_NOTHING, first, settled_count(&fake).await - before - first);
+    drop(all);
+    process.quit();
+
+    // An event: dragged out as its `.ics` and text, onto a composer as its details and `.ics`.
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (calendar, _) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&calendar, "Lab review").await;
+    let before = settled_count(&fake).await;
+    let round = async || {
+        let (out, _) = calendar.drag(DragRequest::Out { kind: DragKind::Events, keys: vec![key.clone()] }).await.expect("answered");
+        let DragAnswer::Out { carried, files, text, .. } = out else { panic!("a drag: {out:?}") };
+        assert_eq!(files, ["Lab review.ics"]);
+        assert!(text.starts_with("Lab review, "), "{text}");
+        let (file, ics) = calendar.drag(DragRequest::File { kind: DragKind::Events, keys: vec![key.clone()], index: 0 }).await.expect("answered");
+        assert!(matches!(file, DragAnswer::File { .. }) && String::from_utf8_lossy(&ics).contains("BEGIN:VCALENDAR"), "{file:?}");
+        let (over, _) = calendar.drag(DragRequest::Over { carried: carried.clone(), onto: DropOnto::Grid { at: "2026-12-29".into() } }).await.expect("answered");
+        assert!(matches!(over, DragAnswer::Over { refused: true, .. }), "only contacts are invited on the grid: {over:?}");
+        let (dropped, tail) = calendar.drag(DragRequest::Drop { carried, onto: DropOnto::Composer }).await.expect("answered");
+        let DragAnswer::Dropped { then: DropThen::Attach { names, sizes, text, .. } } = dropped else { panic!("attached: {dropped:?}") };
+        assert_eq!((names.len(), sizes[0] as usize, text.is_some()), (1, tail.len(), true));
+    };
+    round().await;
+    let first = settled_count(&fake).await - before;
+    round().await;
+    within("an event dragged and dropped", &DRAGS_ASK_NOTHING, first, settled_count(&fake).await - before - first);
+    process.quit();
+
+    // Messages: a row dragged out (nothing), and its `.eml` written for another app (its body, once).
+    let mut message = mail_common::test_utils::message_body::message_body_test_message_simple();
+    message.metadata.id = "dragged-1".into();
+    message.metadata.subject = "Budget for 2027".to_owned();
+    let fake = crate::mail::one_in_the_inbox(&message).await;
+    let (core, account) = fake.sign_in().await;
+    account.inbox(10, crate::mail::WAIT).await.expect("the inbox");
+    fake.settled_count().await;
+    drop(account);
+    drop(core);
+    remote::recounts_the_inbox(&fake).await;
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let _slice = the_slice_open(&mail, 0).await;
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = remote::until(&mut inbox, |rows| remote::messages(rows).len() == 1).await;
+    let keys: Vec<String> = remote::messages(&rows).iter().map(|line| line.key.clone()).collect();
+    let before = settled_count(&fake).await;
+    for _ in 0..2 {
+        let (out, _) = mail.drag(DragRequest::Out { kind: DragKind::Messages, keys: keys.clone() }).await.expect("answered");
+        let DragAnswer::Out { carried, files, title, refused, .. } = out else { panic!("a drag: {out:?}") };
+        assert_eq!((carried.len(), title.as_str(), refused), (1, "Budget for 2027", None));
+        assert_eq!(files, ["Budget for 2027.eml"]);
+        let (over, _) = mail.drag(DragRequest::Over { carried: carried.clone(), onto: DropOnto::Field { field: RecipientField::To } }).await.expect("answered");
+        assert!(matches!(over, DragAnswer::Over { refused: true, .. }), "{over:?}");
+        let (over, _) = mail.drag(DragRequest::Over { carried, onto: DropOnto::Composer }).await.expect("answered");
+        assert!(matches!(over, DragAnswer::Over { refused: false, .. }), "{over:?}");
+    }
+    within("messages dragged", &DRAGS_ASK_NOTHING, settled_count(&fake).await - before, 0);
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let (file, eml) = mail.drag(DragRequest::File { kind: DragKind::Messages, keys: keys.clone(), index: 0 }).await.expect("answered");
+        assert!(matches!(&file, DragAnswer::File { name } if name == "Budget for 2027.eml") && !eml.is_empty(), "{file:?}");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("a message's .eml for another app", &A_MESSAGE_DRAGGED_OUT, asked[0], asked[1]);
+    drop(inbox);
+    process.quit();
+}

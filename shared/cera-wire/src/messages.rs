@@ -85,6 +85,9 @@ pub enum ToCore {
     /// the core's choice): the core says where it goes ([`FromCore::Link`]), by the one route every Proton Meet link
     /// takes (`cera_core::meet::route`). Asks Proton nothing.
     Link { ask: Ask, account: Option<String>, href: String },
+    /// A drag begun, a file it promised, or Cera's items over or dropped on a target (`crate::drag`): one
+    /// [`FromCore::Drag`] answers it, a file's bytes in its tail.
+    Drag { ask: Ask, request: crate::drag::DragRequest },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
@@ -292,6 +295,8 @@ pub enum FromCore {
     GoTo { ask: Ask, answer: GoToAnswer },
     /// The answer to [`ToCore::Link`] `ask`.
     Link { ask: Ask, opening: LinkOpening },
+    /// The answer to [`ToCore::Drag`] `ask`, a file's bytes the frame's tail.
+    Drag { ask: Ask, answer: crate::drag::DragAnswer },
     /// The answer to [`ToCore::Contacts`] `ask`.
     Contacts { ask: Ask, answer: ContactsAnswer },
     /// What the rows selected in the mailbox `view` can have done to them now (`cera_core::mail_window`).
@@ -1291,6 +1296,11 @@ pub enum CalendarRequest {
     /// New Event from Message… on the message `message` of `account` (the store's id): the new event's card, titled by
     /// its subject, its people invited, its notes naming it. Reads the store only.
     FromMessage { account: String, message: u64 },
+    /// Cera's items `carried` (`crate::drag::DragAnswer::Out`'s) dropped on the grid at `at` (`YYYY-MM-DDTHH:MM` in the
+    /// hours, `YYYY-MM-DD` a day): contacts open the new event's card at that time with them invited
+    /// (`cera_core::drag::dropped_when`), in their account's calendar where it takes new events. Nothing is made until
+    /// its Add. Reads the store only.
+    Dropped { carried: Vec<String>, at: String },
 }
 
 /// What changed in Share Calendar…'s sheet.

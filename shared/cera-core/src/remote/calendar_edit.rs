@@ -380,6 +380,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Slot { view, date, chosen, at, by } => super::calendar_more::slot(inner, view, &date, chosen.as_ref(), at.as_deref(), &by),
         CalendarRequest::NewEventWith { name, address, account } => Box::pin(super::calendar_more::new_event_with(inner, &name, &address, account)).await,
         CalendarRequest::FromMessage { account, message } => Box::pin(super::calendar_more::from_message(inner, &account, message)).await,
+        CalendarRequest::Dropped { carried, at } => Box::pin(super::drag::on_grid(inner, &carried, &at)).await,
         CalendarRequest::Share { calendar } => Box::pin(super::calendar_share::open(inner, &calendar)).await,
         CalendarRequest::ShareEdit { session, edit } => Box::pin(super::calendar_share::edit(inner, session, edit)).await,
         CalendarRequest::ShareClose { session } => super::calendar_share::close(inner, session),

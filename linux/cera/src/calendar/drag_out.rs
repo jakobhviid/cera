@@ -96,12 +96,9 @@ impl EventContent {
     }
 }
 
-/// "Design review.ics": the title, with what a file name cannot hold taken out.
+/// "Design review.ics": the title, with what a file name cannot hold taken out (`cera_core::drag::event_file_name`).
 pub fn file_name(title: &str) -> String {
-    let clean: String = title.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { ' ' } else { c }).collect();
-    let clean = clean.trim().trim_start_matches('.');
-    let clean: String = clean.chars().take(120).collect();
-    format!("{}.ics", if clean.is_empty() { "Event" } else { clean.as_str() })
+    cera_core::drag::event_file_name(title)
 }
 
 /// Writes `ics` as `name` in the runtime folder's drag folder, where only the last event dragged out stays: a drop

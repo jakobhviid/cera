@@ -303,6 +303,17 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 });
             }
             ToCore::ComposerTyped { composer } => open.composers.typed(composer),
+            ToCore::Drag { ask, request } => {
+                // The request's kind alone: what is dragged is the person's.
+                tracing::debug!("an app's drag");
+                let (inner, out) = (Arc::clone(&inner), out.clone());
+                tokio::spawn(async move {
+                    let (answer, tail) = Box::pin(super::drag::answer(&inner, request)).await;
+                    if let Ok(frame) = Frame::with_tail(&FromCore::Drag { ask, answer }, tail) {
+                        let _ = out.send(frame).await;
+                    }
+                });
+            }
         }
     }
     // Its views close with it (`Open`'s drop).
