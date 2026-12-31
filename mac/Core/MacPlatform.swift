@@ -28,6 +28,20 @@ final class MacPlatform: Platform, @unchecked Sendable {
         Date(timeIntervalSince1970: TimeInterval(unix)).formatted(date: .omitted, time: .shortened)
     }
 
+    /// The month and weekday names of the person's language, as the Mac's date formatter writes them (Monday first):
+    /// the Calendar's titles and spoken dates are made of them (`cera_calendar::view::DateNames`).
+    func dateWords() -> DateWords {
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        // Foundation's weekdays start on Sunday; the core's on Monday.
+        let monday = { (names: [String]) in Array(names.dropFirst()) + names.prefix(1) }
+        return DateWords(
+            months: formatter.monthSymbols ?? [],
+            shortMonths: formatter.shortMonthSymbols ?? [],
+            shortWeekdays: monday(formatter.shortWeekdaySymbols ?? []),
+            weekdays: monday(formatter.weekdaySymbols ?? []))
+    }
+
     func checkPeer(fd: Int32) -> PeerAnswer {
         let allowed = Kind.apps.map { tree.identifier(of: $0) }
         switch PeerCheck.check(fd: fd, team: tree.team, identifiers: allowed) {

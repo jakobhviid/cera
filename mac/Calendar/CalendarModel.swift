@@ -45,6 +45,10 @@ final class CalendarModel {
     var hour: UInt32 = 48 {
         didSet { if hour != oldValue { openPeriod() } }
     }
+    /// A zoom of the hours is on its way (the core's answer shows as a new height), and the point down the viewport that
+    /// keeps its hour where it is: none for the keys and the menu, which keep the view's centre.
+    var zooming = false
+    var zoomAnchor: CGFloat?
     /// The room under a Month day's number, in points, where the core lays out its bars and dot rows.
     var monthRoom: UInt32 = 100 {
         didSet { if monthRoom != oldValue, view == .month { openPeriod() } }
@@ -96,7 +100,8 @@ final class CalendarModel {
         ClientModel.shared.windowCommand = { [weak self] command in
             self?.menuCommand(command) == true || EventModel.shared.menuCommand(command)
         }
-        MenuServing.stands = { item in EventModel.shared.stands(item) }
+        MenuServing.stands = { item in CalendarModel.shared.stands(item) ?? EventModel.shared.stands(item) }
+        MenuServing.title = { item in CalendarModel.shared.title(item) }
         EventModel.shared.start()
         GoToModel.calendarFacts = { CalendarModel.shared.facts }
         GoToModel.calendarAct = { act, value in CalendarModel.shared.goToAct(act, value) }
@@ -121,10 +126,19 @@ final class CalendarModel {
         let before = periodView
         periodView = ClientModel.shared.open(
             .calendarPeriod(view: view, date: date, mini: mini, hour: hour,
-                            month: MonthRoom(room: monthRoom, bar: UInt32(MonthView.bar), dot: UInt32(MonthView.dot))),
+                            month: MonthRoom(room: monthRoom, bar: UInt32(MonthView.bar), dot: UInt32(MonthView.dot)),
+                            font: Self.tileFont),
             listener: CalendarListener(kind: .period, generation: periodGeneration))
         before?.close()
     }
+
+    /// The height of a line of a tile's title and of its time as the grid draws them (`TimeGridView.draw`), in tenths of a
+    /// point, for the core to count the lines each tile holds.
+    static let tileFont: TileFont = {
+        let layout = NSLayoutManager()
+        let line = { (font: NSFont) in UInt32((layout.defaultLineHeight(for: font) * 10).rounded()) }
+        return TileFont(title: line(NSFont.systemFont(ofSize: 11, weight: .semibold)), time: line(NSFont.systemFont(ofSize: 10)))
+    }()
 
     private func openSearch() {
         searchView?.close()
@@ -239,6 +253,11 @@ final class CalendarModel {
     func toggle(_ row: CalendarRow) {
         guard let calendar = row.calendar else { return }
         chosenCalendar = calendar
+        // ⌥⌘-click shows only this calendar, as Calendar.app's does; the act is the one the row's own menu offers.
+        if NSEvent.modifierFlags.isSuperset(of: [.option, .command]), row.menu.contains(where: { $0.act == "calendar-only" && $0.served }) {
+            calendarCommand("calendar-only", calendar: calendar)
+            return
+        }
         calendarCommand(row.shown ? "calendar-hide" : "calendar-show", calendar: calendar)
     }
 
@@ -318,9 +337,47 @@ final class CalendarModel {
         case "go-to-date": GoToModel.shared.openDates()
         case "new-calendar", "subscribe-calendar", "add-holidays": CalendarSheets.shared.open(name)
         case "import-events": CalendarSheets.shared.open("import")
+        case "zoom-in", "zoom-out", "zoom-reset": zoom(name)
+        case "refresh": calendarCommand("refresh")
         default: return false
         }
         return true
+    }
+
+    // MARK: The zoom of the hours
+
+    /// The View menu's zoom commands, in the order the core words them in the head's `lines` (`calendar_window::ZOOM_COMMANDS`).
+    private static let zoomCommands = ["zoom-in", "zoom-out", "zoom-reset"]
+
+    /// What the core says a zoom item does now ("Zoom In to 10 Hours"), empty where it would do nothing.
+    private func zoomWords(_ command: String?) -> String? {
+        guard let command, let at = Self.zoomCommands.firstIndex(of: command) else { return nil }
+        let lines = head?.lines ?? []
+        return lines.indices.contains(at) ? lines[at] : ""
+    }
+
+    /// A zoom item of the View menu is dimmed where the core says it would do nothing (Month and Year have no hours).
+    func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
+        zoomWords(item.command).map { (true, !$0.isEmpty) }
+    }
+
+    /// The zoom item's title as the core words it for the hours shown.
+    func title(_ item: MenuItem) -> String? {
+        zoomWords(item.command).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// A zoom command sent to the core (kept on this computer, shown at once), the hour under `anchor` (points down the
+    /// viewport) staying where it is, the view's centre where none.
+    func zoom(_ command: String, anchor: CGFloat? = nil) {
+        zooming = true
+        zoomAnchor = anchor
+        calendarCommand(command)
+        // A step that does nothing changes no height: the wait for one ends.
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            zooming = false
+            zoomAnchor = nil
+        }
     }
 
     /// Go To's acts over this window: a day shown, Search Events with the words typed.

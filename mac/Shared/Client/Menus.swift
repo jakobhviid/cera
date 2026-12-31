@@ -46,6 +46,9 @@ func groups(_ items: [MenuItem]) -> [[MenuItem]] {
 @MainActor
 enum MenuServing {
     static var stands: ((MenuItem) -> (shown: Bool, enabled: Bool)?)?
+    /// The title the core words an item with for the window's state ("Zoom In to 10 Hours"), where the menu's own is its
+    /// fixed one.
+    static var title: ((MenuItem) -> String?)?
 }
 
 /// One item of a menu: the core's title and key, dimmed until its command is served, or as the window's selection
@@ -56,7 +59,7 @@ struct MenuEntry: View {
     var body: some View {
         let stands = MenuServing.stands?(item)
         if stands?.shown != false {
-            let button = Button(item.title) { ClientModel.shared.choose(item) }
+            let button = Button(MenuServing.title?(item) ?? item.title) { ClientModel.shared.choose(item) }
                 .disabled(!(stands?.enabled ?? (item.command == nil || item.served)))
             if let key = shortcut(item.key) { button.keyboardShortcut(key) } else { button }
         }

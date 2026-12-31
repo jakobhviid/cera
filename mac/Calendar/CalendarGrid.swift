@@ -36,33 +36,59 @@ struct DaysView: View {
             allDayStrip
             Divider()
             GeometryReader { geometry in
-                let shown = CGFloat(max(4, calendar.head?.count ?? 12))
-                let hour = max(20, (geometry.size.height / shown).rounded())
+                // The hours shown, the grid as tall as the day needs for them and never shorter than the window, so the
+                // day ends at the foot (the core's sums, `cera_wire::zoom`, which GNOME's grid reads too).
+                let shown = Int32(calendar.head?.count ?? 12)
+                let page = geometry.size.height
+                let total = CGFloat(calendarGridHeight(viewport: Double(page), hours: shown))
+                let hour = total / 24
                 ScrollView(.vertical) {
                     TimeGrid(rows: calendar.rows, secondary: secondary, hourHeight: hour,
-                             ghost: EventModel.shared.ghost, slot: EventModel.shared.slot) { key, view, rect in
+                             ghost: EventModel.shared.ghost, slot: EventModel.shared.slot,
+                             pinch: { scale, y in pinched(scale, at: y - offset) }) { key, view, rect in
                         CardPopover.show(key: key, from: view, at: rect)
                     }
-                    .frame(height: hour * 24)
+                    .frame(height: total)
                 }
                 .scrollPosition($scrolled)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, now in offset = now }
                 .onAppear {
-                    calendar.hour = UInt32(hour)
-                    scrollToDayStart(hour)
+                    calendar.hour = UInt32(hour.rounded())
+                    scrollToOpening(total)
                 }
-                .onChange(of: hour) { _, now in
-                    calendar.hour = UInt32(now)
-                    scrollToDayStart(now)
+                .onChange(of: total) { before, now in
+                    calendar.hour = UInt32(hour.rounded())
+                    // A zoom keeps the hour under the pointer (or the view's centre, for the keys) where it is; a window
+                    // made taller or shorter keeps the hour at the top at the top.
+                    let anchor = calendar.zooming ? (calendar.zoomAnchor ?? page / 2) : nil
+                    let value = calendarScrollAfterZoom(old: Double(before), new: Double(now), value: Double(offset),
+                                                        anchor: anchor.map(Double.init), page: Double(page))
+                    scrolled.scrollTo(y: CGFloat(value))
+                    (calendar.zooming, calendar.zoomAnchor) = (false, nil)
                 }
-                .onChange(of: calendar.head?.start) { scrollToDayStart(hour) }
+                .onChange(of: calendar.head?.start) { scrollToOpening(total) }
             }
         }
     }
 
-    /// The day's first hour at the top, half an hour above it showing so its label is whole (the core's `start`).
-    private func scrollToDayStart(_ hour: CGFloat) {
-        let start = CGFloat(calendar.head?.start ?? 480) / 60
-        scrolled.scrollTo(y: max(0, (start - 0.5) * hour))
+    @State private var offset: CGFloat = 0
+
+    /// A pinch on the grid, `scale` since it began: each step the core counts (`cera_wire::zoom::pinch_command`) is a
+    /// zoom command, the hour under the pointer (`y` down the viewport) kept where it is. What is left of the scale is
+    /// counted from again, which the grid keeps (`TimeGridView.pinching`).
+    private func pinched(_ scale: Double, at y: CGFloat) -> Double {
+        let step = calendarPinch(scale: scale)
+        if let command = step.command { calendar.zoom(command, anchor: y) }
+        return step.rest
+    }
+
+    /// The scroll Day and Week open at: the whole hour before now on a period holding today, never before Day Starts,
+    /// the hour's label whole (the core's `cera_wire::zoom::opening_scroll`).
+    private func scrollToOpening(_ total: CGFloat) {
+        let today = calendar.head?.states.contains("today-shown") == true
+        let hour = today ? Calendar.current.component(.hour, from: Date()) : nil
+        let start = Int32((calendar.head?.start ?? 480) / 60)
+        scrolled.scrollTo(y: CGFloat(calendarOpeningScroll(nowHour: hour.map(Int32.init), dayStarts: start, gridHeight: Double(total))))
     }
 
     private var heads: some View {
@@ -155,7 +181,7 @@ struct EventBar: View {
         let fill = Double((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
         Button { open = true } label: {
             HStack(spacing: 3) {
-                Text(row.title).strikethrough(row.states.contains("cancelled")).lineLimit(1)
+                Text(row.title).strikethrough(row.states.contains("cancelled") || row.states.contains("declined")).lineLimit(1)
                 Spacer(minLength: 0)
                 if row.states.contains("waiting") { Image(systemName: "clock") }
                 if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle") }
@@ -257,24 +283,31 @@ private struct TimeGrid: NSViewRepresentable {
     let hourHeight: CGFloat
     let ghost: EventGhost?
     let slot: ChosenTime?
+    /// A pinch's scale since it began and where the pointer is (points down the grid): what is left of the scale.
+    let pinch: @MainActor (Double, CGFloat) -> Double
     let open: @MainActor (String, NSView, NSRect) -> Void
 
     func makeNSView(context: Context) -> TimeGridView {
         let view = TimeGridView()
         view.open = open
+        view.pinch = pinch
         return view
     }
 
     func updateNSView(_ view: TimeGridView, context: Context) {
         view.open = open
+        view.pinch = pinch
         view.update(rows: rows, secondary: secondary, hourHeight: hourHeight, ghost: ghost, slot: slot)
     }
 }
 
 /// Draws the hours, the day's hours untinted, the now line and the tiles where the core placed them, and gives each
 /// tile an accessibility element saying what the core says of it.
-final class TimeGridView: NSView {
+final class TimeGridView: NSView, NSViewToolTipOwner {
     var open: (@MainActor (String, NSView, NSRect) -> Void)?
+    var pinch: (@MainActor (Double, CGFloat) -> Double)?
+    /// The scale of a pinch (the product of its changes since it began) not yet counted as a step.
+    private var pinching = 1.0
     private var rows: [PeriodRow] = []
     private var secondary = false
     private var hourHeight: CGFloat = 48
@@ -331,11 +364,17 @@ final class TimeGridView: NSView {
             let x = left + CGFloat(row.day) * dayWidth + CGFloat(row.left) / 10_000 * dayWidth
             let width = CGFloat(row.width) / 10_000 * dayWidth
             let top = y(row.start)
-            let height = max(y(row.end) - top, 16)
-            return (row, NSRect(x: x + 1, y: top + 1, width: max(width - 2, 4), height: height - 2))
+            // A tile's height is the core's (never under 20 points, so its title is a readable line); a "+3" count has none.
+            let height = row.height > 0 ? CGFloat(row.height) : max(y(row.end) - top - 2, 14)
+            return (row, NSRect(x: x + 1, y: top + 1, width: max(width - 2, 4), height: height))
         }
         // Later tiles drawn over earlier: the deeper one is on top.
         tiles.sort { $0.row.depth < $1.row.depth }
+        // A tile with a change waiting to be sent, or refused, says so (the clock and the warning are not words).
+        removeAllToolTips()
+        for tile in tiles where tile.row.states.contains("waiting") || tile.row.states.contains("refused") {
+            addToolTip(tile.rect, owner: self, userData: nil)
+        }
         setAccessibilityChildren(tiles.map { tile in
             let element = TileElement(key: tile.row.key, grid: self)
             element.setAccessibilityLabel(tile.row.spoken)
@@ -344,6 +383,18 @@ final class TimeGridView: NSView {
             element.setAccessibilityParent(self)
             return element
         })
+    }
+
+    /// A touchpad pinch zooms the hours: the core says when it has passed a step, the hour under the pointer staying.
+    override func magnify(with event: NSEvent) {
+        if event.phase == .began { pinching = 1.0 }
+        pinching *= 1.0 + Double(event.magnification)
+        pinching = pinch?(pinching, convert(event.locationInWindow, from: nil).y) ?? 1.0
+    }
+
+    /// What the core says of the tile under the pointer: its words, which name the wait or the refusal.
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        tiles.last { $0.rect.contains(point) && ($0.row.states.contains("waiting") || $0.row.states.contains("refused")) }?.row.spoken ?? ""
     }
 
     override func isAccessibilityElement() -> Bool { true }
@@ -603,13 +654,20 @@ final class TimeGridView: NSView {
         let past = row.states.contains("past")
         let fill = CGFloat((past ? tint?.pastFill : tint?.fill) ?? 220) / 1000
         let shape = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-        if row.states.contains("invitation") || row.states.contains("declined") {
-            // Hatched, the colour as an outline, until answered.
+        if row.states.contains("declined") {
+            // Outlined on the window's ground with its title struck through, never faded (fading drops the words under AA).
+            NSColor.windowBackgroundColor.setFill()
+            shape.fill()
+            colour.setStroke()
+            shape.lineWidth = 2
+            shape.stroke()
+        } else if row.states.contains("invitation") {
+            // Not answered: hatched at 30% of the colour with a heavier outline, 2 points and 4 on the edge.
             NSColor.windowBackgroundColor.setFill()
             shape.fill()
             NSGraphicsContext.saveGraphicsState()
             shape.addClip()
-            colour.withAlphaComponent(fill).setStroke()
+            colour.withAlphaComponent(0.3).setStroke()
             let hatch = NSBezierPath()
             var x = rect.minX - rect.height
             while x < rect.maxX {
@@ -621,8 +679,10 @@ final class TimeGridView: NSView {
             hatch.stroke()
             NSGraphicsContext.restoreGraphicsState()
             colour.setStroke()
-            shape.lineWidth = 1
+            shape.lineWidth = 2
             shape.stroke()
+            colour.setFill()
+            NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: 4, height: rect.height), xRadius: 2, yRadius: 2).fill()
         } else {
             NSColor.windowBackgroundColor.setFill()
             shape.fill()
@@ -642,21 +702,27 @@ final class TimeGridView: NSView {
         let ink = NSColor.labelColor
         let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
         var titleAttributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: ink]
-        if row.states.contains("cancelled") { titleAttributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if row.states.contains("cancelled") || row.states.contains("declined") { titleAttributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         let inner = rect.insetBy(dx: 6, dy: 2)
-        let oneLine = rect.height < 30
+        // The lines the tile holds are the core's: none (`line` 0) is the title and its start on one line, else the title
+        // wrapped over `line` lines and the time on one of its own (`cera_wire::zoom::tile_lines`).
+        let oneLine = row.line == 0
         let title = NSMutableAttributedString(string: row.title, attributes: titleAttributes)
         let timeAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
         if oneLine {
             if let start = row.startWords { title.append(NSAttributedString(string: " · \(start)", attributes: timeAttributes)) }
             title.draw(with: inner, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         } else {
-            let titleHeight = title.boundingRect(with: NSSize(width: inner.width, height: inner.height - 13), options: [.usesLineFragmentOrigin]).height
-            title.draw(with: NSRect(x: inner.minX, y: inner.minY, width: inner.width, height: min(titleHeight, inner.height - 13)),
+            let titleLine = CGFloat(CalendarModel.tileFont.title) / 10
+            let timeLine = CGFloat(CalendarModel.tileFont.time) / 10
+            let room = min(CGFloat(row.line) * titleLine, inner.height - timeLine)
+            let wanted = title.boundingRect(with: NSSize(width: inner.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height
+            let titleHeight = min(wanted, max(room, titleLine))
+            title.draw(with: NSRect(x: inner.minX, y: inner.minY, width: inner.width, height: titleHeight),
                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             if let detail = row.detail {
                 NSAttributedString(string: detail, attributes: timeAttributes)
-                    .draw(with: NSRect(x: inner.minX, y: inner.minY + min(titleHeight, inner.height - 13), width: inner.width, height: 13),
+                    .draw(with: NSRect(x: inner.minX, y: inner.minY + titleHeight, width: inner.width, height: timeLine),
                           options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             }
         }
