@@ -916,8 +916,12 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      the lobby, the grid, chat, mute, camera; `proton-meet:` registered on GNOME. With it, on both platforms, MT1's
      switch becomes the person's choice **"Open Meet links in"** (maintainer, 2026-12-31: "Let's have it on both
      platforms. Approved."): the default browser (the default), Cera (marked Beta, offered once Cera's window exists on
-     that platform), or the Proton Meet app (offered only where it is installed: it handles `proton-meet:` on Linux
-     and the Mac; it signs in on its own). One setting in the core, its words and what is offered decided there, the
+     that platform), or the Proton Meet app (offered only where it is installed, found by asking the system which apps
+     open `proton-meet:` rather than where it lives, so the Homebrew tap's install, a Flatpak or a download all count:
+     GIO's `AppInfo::all_for_type("x-scheme-handler/proton-meet")` on GNOME, `NSWorkspace.urlsForApplications(toOpen:)`
+     on the Mac; Cera leaves itself out of that list, since it registers the scheme too, and launches that app by name,
+     never "the default", so a link is never handed back to Cera; on Linux an app without a desktop file declaring the
+     scheme is not found, and the fix then belongs in its package, the tap's cask included; it signs in on its own). One setting in the core, its words and what is offered decided there, the
      route following it; Settings on the Mac and Preferences on GNOME draw it.
    - *MN5, the Mac's Meet window* (Sonnet, medium, after MN4): from Vox's SwiftUI call window, through the wire; "Cera"
      offered in the Mac's "Open Meet links in" once it is built.
