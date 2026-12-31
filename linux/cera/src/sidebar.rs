@@ -34,10 +34,27 @@ pub struct Selected {
     pub unread: u64,
     /// A folder's or label's colour (`#rrggbb`), for the menu's Colour.
     pub colour: Option<String>,
-    /// The colour is one the sidebar shows (a label's always; a folder's while folder colours are on, and for a
-    /// subfolder not while it inherits its parent's): the menu offers Colour only then, as the web app's editor does,
-    /// so a choice is never made that changes nothing in sight.
-    pub colour_shows: bool,
+    /// What the menu's Colour offers: always a folder's and a label's, saying what a choice does where the colour is
+    /// not shown ([`ColourOffer`]).
+    pub colour_offer: ColourOffer,
+}
+
+/// What a folder's or label's Colour submenu holds (DESIGN.md, "The sidebar", "Context menus"; maintainer,
+/// 2026-12-31). Colour is always in a folder's menu, so an account with Proton's "Use folder colors" off
+/// (`EnableFolderColor`) never leaves the person wondering why it is missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ColourOffer {
+    /// No Colour: a system place, a heading.
+    #[default]
+    None,
+    /// Proton's colours, the colour shown (a label's; a folder's while folder colours are on).
+    Shows,
+    /// Proton's colours under a line saying the account's folder colours are off: a choice sets the colour and turns
+    /// them on for the account, with Undo.
+    Off,
+    /// A subfolder that takes the colour of the folder at its top (named) while "Inherit color from parent folder" is
+    /// on: the submenu says so, with no colours to choose.
+    Inherited(String),
 }
 
 impl Selected {
@@ -119,8 +136,8 @@ pub struct Entry {
     kind: Option<Kind>,
     /// A folder's or label's colour.
     colour: Option<String>,
-    /// Whether the row shows its own colour ([`Selected::colour_shows`]).
-    colour_shows: bool,
+    /// What its Colour offers ([`Selected::colour_offer`]).
+    colour_offer: ColourOffer,
     children: Vec<Entry>,
     /// Open when first shown.
     open_at_first: bool,
@@ -636,7 +653,7 @@ impl Entry {
             && self.recipients == other.recipients
             && self.kind == other.kind
             && self.colour == other.colour
-            && self.colour_shows == other.colour_shows
+            && self.colour_offer == other.colour_offer
             && self.problem == other.problem
     }
 
@@ -650,7 +667,7 @@ impl Entry {
             kind: self.kind,
             unread: self.count,
             colour: self.colour,
-            colour_shows: self.colour_shows,
+            colour_offer: self.colour_offer,
         }
     }
 }
@@ -703,7 +720,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                         recipients,
                         kind: Some(place.kind),
                         colour: None,
-                        colour_shows: false,
+                        colour_offer: ColourOffer::None,
                         children: Vec::new(),
                         open_at_first: false,
                         problem: None,
@@ -722,7 +739,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
                 recipients,
                 kind: Some(place.kind),
                 colour: None,
-                colour_shows: false,
+                colour_offer: ColourOffer::None,
                 children,
                 open_at_first: false,
                 problem: None,
@@ -746,7 +763,7 @@ fn entries(accounts: &[(String, Places)]) -> Vec<Entry> {
             recipients: false,
             kind: None,
             colour: None,
-            colour_shows: false,
+            colour_offer: ColourOffer::None,
             children,
             open_at_first: true,
             problem: None,
@@ -772,10 +789,24 @@ fn place_entry(account: usize, places: &Places, place: &Place, root: &Place, who
         recipients: false,
         kind: Some(place.kind),
         colour: place.color.clone(),
-        colour_shows: place.kind == Kind::Label || (places.folder_colours.shown && !(places.folder_colours.inherited && !std::ptr::eq(place, root))),
+        colour_offer: colour_offer(places, place, root),
         children: place.children.iter().map(|child| place_entry(account, places, child, root, whose)).collect(),
         open_at_first: true,
         problem: None,
+    }
+}
+
+/// What `place`'s Colour offers, `root` the folder at the top it is in: a label's colour always shows; a folder's
+/// while the account's folder colours are on, a subfolder's then unless it takes `root`'s.
+fn colour_offer(places: &Places, place: &Place, root: &Place) -> ColourOffer {
+    if place.kind == Kind::Label {
+        ColourOffer::Shows
+    } else if !places.folder_colours.shown {
+        ColourOffer::Off
+    } else if places.folder_colours.inherited && !std::ptr::eq(place, root) {
+        ColourOffer::Inherited(root.name.clone())
+    } else {
+        ColourOffer::Shows
     }
 }
 
@@ -830,9 +861,7 @@ fn sections(target: &Selected) -> Vec<Vec<Item>> {
                 Item::Act("Rename…", "rename"),
                 Item::Act("Move to Folder…", "move-folder"),
             ]);
-            if target.colour_shows {
-                sections[1].push(Item::Colour);
-            }
+            sections[1].push(Item::Colour);
             sections.push(vec![Item::Act("Delete…", "delete")]);
         }
         Some(Kind::Label) => {
@@ -917,7 +946,7 @@ impl Menus {
         }
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         if items_have_colour(&sections) {
-            popover.add_child(&self.swatches(&popover, target.colour.as_deref()), "colours");
+            popover.add_child(&self.colours(&popover, &target), "colours");
         }
         self.target.replace(Some(target));
         popover.set_parent(parent);
@@ -929,6 +958,24 @@ impl Menus {
         crate::popovers::unparent_when_closed(&popover);
         popover.popup();
         true
+    }
+
+    /// The Colour submenu's content for `target` ([`ColourOffer`]): Proton's colours, under a line saying the
+    /// account's folder colours are off where they are; or for a subfolder taking its parent's colour, a line saying so.
+    fn colours(self: &Rc<Self>, popover: &gtk::PopoverMenu, target: &Selected) -> gtk::Box {
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let note = |words: &str| {
+            gtk::Label::builder().label(words).wrap(true).max_width_chars(28).xalign(0.0).margin_top(6).margin_start(8).margin_end(8).css_classes(["dimmed", "caption"]).build()
+        };
+        match &target.colour_offer {
+            ColourOffer::Inherited(parent) => content.append(&note(&inherited_words(parent))),
+            ColourOffer::Off => {
+                content.append(&note(COLOURS_OFF));
+                content.append(&self.swatches(popover, target.colour.as_deref()));
+            }
+            ColourOffer::Shows | ColourOffer::None => content.append(&self.swatches(popover, target.colour.as_deref())),
+        }
+        content
     }
 
     /// Proton's colours as a grid of dots, the folder's or label's own marked; one chosen asks for it and closes the menu.
@@ -969,6 +1016,14 @@ pub(crate) fn colour_glyph(glyph: &impl IsA<gtk::Widget>, colour: Option<&str>) 
         glyph.add_css_class("cera-glyph");
         glyph.add_css_class(&crate::calendar::colour_class(colour));
     }
+}
+
+/// The Colour submenu's line on an account with folder colours off.
+pub const COLOURS_OFF: &str = "Folder colours are off in this account. Choosing one turns Use Folder Colours on.";
+
+/// The Colour submenu's line for a subfolder taking the colour of `parent`, the folder at its top.
+pub fn inherited_words(parent: &str) -> String {
+    format!("Takes the colour of “{parent}”. Change it there, or turn Inherit Colour from Parent Folder off in Preferences, Folders and Labels.")
 }
 
 fn items_have_colour(sections: &[Vec<Item>]) -> bool {
@@ -1481,9 +1536,10 @@ mod tests {
         let receipts = tree[2].children[0].clone().selected();
         assert_eq!(
             labelled(&receipts),
-            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Move to Folder…"], vec!["Delete…"]],
-            "folder colours are off: a folder's colour shows nowhere, so Colour is not offered"
+            [vec!["Mark All as Read"], vec!["New Subfolder…", "Rename…", "Move to Folder…", "Colour"], vec!["Delete…"]],
+            "Colour is always in a folder's menu"
         );
+        assert_eq!(receipts.colour_offer, ColourOffer::Off, "folder colours are off: its Colour says so");
         assert_eq!(receipts.unread, 1);
         let travel = tree[2].children[1].clone().selected();
         assert_eq!(labelled(&travel), [vec!["Mark All as Read"], vec!["Rename…", "Colour"], vec!["Delete…"]], "no subfolder in a label");
@@ -1500,12 +1556,12 @@ mod tests {
         assert_eq!(labelled(&named("Sent")), [["Mark All as Read"]]);
     }
 
-    /// A recolour reaches the row in place, and the menu offers Colour only where the colour shows (the web app's editor
-    /// hides the picker otherwise): folders with colours on, a subfolder not while it inherits its parent's, a label
-    /// always.
+    /// A recolour reaches the row in place, and Colour is always offered, saying what a choice does where the colour
+    /// does not show: in an account with folder colours off, that choosing turns them on; for a subfolder taking its
+    /// parent's colour, whose it takes, with nothing to choose (maintainer, 2026-12-31).
     #[test]
-    fn a_recolour_reaches_the_row_and_colour_is_offered_only_where_it_shows() {
-        crate::gtk_test::run("a_recolour_reaches_the_row_and_colour_is_offered_only_where_it_shows", || {
+    fn a_recolour_reaches_the_row_and_colour_is_always_offered() {
+        crate::gtk_test::run("a_recolour_reaches_the_row_and_colour_is_always_offered", || {
             let with = |colour: &str, inherited: bool| {
                 let mut jane = places(1);
                 jane.folder_colours = cera_core::places::FolderColours { shown: true, inherited };
@@ -1516,10 +1572,13 @@ mod tests {
             let offered = |jane: Places| {
                 let tree = entries(&[("Jane".into(), jane)]);
                 let folder = tree[2].children[0].clone();
-                (labelled(&folder.clone().selected())[1].contains(&"Colour"), labelled(&folder.children[0].clone().selected())[1].contains(&"Colour"))
+                let (top, sub) = (folder.clone().selected(), folder.children[0].clone().selected());
+                assert!(labelled(&top)[1].contains(&"Colour") && labelled(&sub)[1].contains(&"Colour"), "always in a folder's menu");
+                (top.colour_offer, sub.colour_offer)
             };
-            assert_eq!(offered(with("#8080FF", false)), (true, true), "colours on, each its own");
-            assert_eq!(offered(with("#8080FF", true)), (true, false), "a subfolder that inherits has no colour of its own to choose");
+            assert_eq!(offered(with("#8080FF", false)), (ColourOffer::Shows, ColourOffer::Shows), "colours on, each its own");
+            assert_eq!(offered(with("#8080FF", true)), (ColourOffer::Shows, ColourOffer::Inherited("Receipts".into())), "a subfolder that inherits says whose");
+            assert_eq!(offered(places(1)), (ColourOffer::Off, ColourOffer::Off), "colours off");
 
             let sidebar = Sidebar::new(|_| {}, |_, _| {});
             sidebar.show(&[("Jane".to_owned(), with("#8080FF", false))]);
@@ -1533,6 +1592,53 @@ mod tests {
             sidebar.show(&[("Jane".to_owned(), with("#EC3E7C", false))]);
             assert_eq!(heard.get(), 1, "the row hears its colour change once");
             assert!(matches!(receipts.entry().mark, Mark::Folder(Some(ref colour)) if colour == "#EC3E7C"), "and draws the new colour");
+        });
+    }
+
+    /// Two accounts, one with folder colours on and one with them off (the maintainer's Private and Work, 2026-12-31):
+    /// each folder's menu has Colour; the first's submenu is Proton's colours, the second's the same under a line
+    /// saying choosing one turns folder colours on; an inheriting subfolder's says whose colour it takes and offers none.
+    #[test]
+    fn both_accounts_folders_offer_colour_saying_what_it_does() {
+        crate::gtk_test::run("both_accounts_folders_offer_colour_saying_what_it_does", || {
+            let mut private = places(1);
+            private.folder_colours = cera_core::places::FolderColours { shown: true, inherited: true };
+            private.folders[0].color = Some("#8080FF".into());
+            let work = places(100);
+            let tree = entries(&[("Private".into(), private), ("Work".into(), work)]);
+            let folder_of = |name: &str| tree.iter().find(|entry| entry.name == name).expect(name).children[0].clone();
+            let menus = Menus::new(Rc::new(|_, _| {}));
+            let popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+            let shown = |target: &Selected| {
+                let content = menus.colours(&popover, target);
+                let mut words = Vec::new();
+                let mut swatches = 0;
+                let mut child = content.first_child();
+                while let Some(widget) = child {
+                    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                        words.push(label.label().to_string());
+                    }
+                    if let Some(grid) = widget.downcast_ref::<gtk::Grid>() {
+                        let mut button = grid.first_child();
+                        while let Some(each) = button {
+                            swatches += 1;
+                            button = each.next_sibling();
+                        }
+                    }
+                    child = widget.next_sibling();
+                }
+                (words, swatches)
+            };
+            let all = palette().len();
+            for (account, offer) in [("Private", ColourOffer::Shows), ("Work", ColourOffer::Off)] {
+                let target = folder_of(account).selected();
+                assert!(labelled(&target)[1].contains(&"Colour"), "{account}'s folder offers Colour");
+                assert_eq!(target.colour_offer, offer, "{account}");
+            }
+            assert_eq!(shown(&folder_of("Private").selected()), (Vec::new(), all), "colours on: Proton's colours");
+            assert_eq!(shown(&folder_of("Work").selected()), (vec![COLOURS_OFF.to_owned()], all), "colours off: said, and still chosen");
+            let inheriting = folder_of("Private").children[0].clone().selected();
+            assert_eq!(shown(&inheriting), (vec![inherited_words("Receipts")], 0), "a subfolder taking its parent's says so");
         });
     }
 

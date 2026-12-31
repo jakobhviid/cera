@@ -17,7 +17,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-fn label(id: &str, name: &str, kind: ApiLabelType, color: &str, parent: Option<&str>) -> ApiLabel {
+pub(crate) fn label(id: &str, name: &str, kind: ApiLabelType, color: &str, parent: Option<&str>) -> ApiLabel {
     ApiLabel {
         id: LabelId::from(id),
         name: name.to_owned(),
@@ -33,7 +33,7 @@ fn count(id: LabelId, total: u64, unread: u64) -> MessageCount {
 }
 
 /// An account with a folder inside a folder, and a label, each with mail.
-fn with_places() -> Params {
+pub(crate) fn with_places() -> Params {
     let mut labels = HashMap::new();
     labels.insert(
         ApiLabelType::Folder,
@@ -116,7 +116,7 @@ async fn a_place_lists_its_own_messages() {
 }
 
 /// Proton answers a new or changed place with the place as it keeps it.
-fn answer(label: &ApiLabel) -> ResponseTemplate {
+pub(crate) fn answer(label: &ApiLabel) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Code": 1000, "Label": label }))
 }
 

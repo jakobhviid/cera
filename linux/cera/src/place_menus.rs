@@ -16,7 +16,7 @@ use cera_core::places::{Kind, Places, name_problem};
 use gtk::gio;
 
 use crate::mail_window::MailWindow;
-use crate::sidebar::{PlaceAction, Selected};
+use crate::sidebar::{ColourOffer, PlaceAction, Selected};
 use crate::tasks;
 use crate::triage::{self, Group, Undo};
 
@@ -285,15 +285,51 @@ pub fn ask_parent(parent: &impl IsA<gtk::Widget>, title: &str, places: &Places, 
     dialog.present(Some(parent));
 }
 
-/// Colour: gives the folder or label one of Proton's colours.
+/// Colour: gives the folder or label one of Proton's colours. On an account with folder colours off it also turns
+/// "Use folder colors" on (one request), so the folders draw their colours at once, and a toast naming the account
+/// offers Undo, which turns it off again (DESIGN.md, "The sidebar", "Context menus"; maintainer, 2026-12-31).
 fn recolour(window: &MailWindow, target: &Selected, hex: &str) {
     let Some(&(account, id)) = target.places.first() else { return };
     let Some(open) = window.open_account(account) else { return };
+    let turn_on = target.colour_offer == ColourOffer::Off;
     let (window, hex) = (window.clone(), hex.to_owned());
-    tasks::run(async move { open.recolour_place(id, &hex).await.map_err(|error| error.to_string()) }, move |result| match result {
-        Ok(pending) => triage::hear(&window, vec![pending]),
+    tasks::run(async move { open.recolour_place(id, &hex).await.map_err(|error| error.to_string()).map(|pending| (pending, open)) }, move |result| match result {
+        Ok((pending, open)) => {
+            triage::hear(&window, vec![pending]);
+            if turn_on {
+                turn_folder_colours_on(&window, account, open);
+            }
+        }
         Err(problem) => window.toast(&format!("Could not change the colour: {problem}")),
     });
+}
+
+/// "Use folder colors" turned on for the account at `account`, with a toast naming it whose Undo turns it off again.
+fn turn_folder_colours_on(window: &MailWindow, account: usize, open: Arc<OpenAccount>) {
+    let window = window.clone();
+    let asked = Arc::clone(&open);
+    tasks::run(async move { asked.set_folder_colour(false, true).await.map_err(|error| error.to_string()) }, move |result| {
+        if let Err(problem) = result {
+            window.toast(&format!("Could not turn folder colours on: {problem}"));
+            return;
+        }
+        let toast = adw::Toast::builder().title(folder_colours_on_words(&window.account_label(account))).button_label("Undo").build();
+        let again = window.clone();
+        toast.connect_button_clicked(move |_| {
+            let (window, open) = (again.clone(), Arc::clone(&open));
+            tasks::run(async move { open.set_folder_colour(false, false).await.map_err(|error| error.to_string()) }, move |result| {
+                if let Err(problem) = result {
+                    window.toast(&format!("Could not turn folder colours off: {problem}"));
+                }
+            });
+        });
+        window.add_toast(&toast);
+    });
+}
+
+/// The toast's words when a colour chosen turned folder colours on for the account named `account`.
+pub fn folder_colours_on_words(account: &str) -> String {
+    format!("Folder colours turned on for {account}")
 }
 
 /// What deleting a folder or label does to its `count` messages, for the question asked first. Proton keeps the

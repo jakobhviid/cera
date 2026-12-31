@@ -274,7 +274,7 @@ mod tests {
             kind: None,
             unread: 0,
             colour: None,
-            colour_shows: false,
+            colour_offer: crate::sidebar::ColourOffer::None,
         }
     }
 

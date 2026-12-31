@@ -10860,3 +10860,58 @@ async fn the_meet_switch_and_its_route_ask_proton_nothing() {
     let again = fake.settled_count().await - again_before;
     within("the Meet switch and its route", &MEET_SWITCHED_AND_ROUTED, first, again);
 }
+
+/// A colour chosen for a folder on an account with "Use folder colors" off (the sidebar's Colour, which is always
+/// offered): the folder's update and the setting turned on, one request each (`PUT core/v4/labels/{id}`,
+/// `PUT mail/v4/settings/enablefoldercolor`); the toast's Undo turns the setting off again with one more, and asks
+/// nothing for a setting already as asked.
+const FOLDER_COLOUR_TURNED_ON: Budget = Budget { first: 2, again: 1 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_colour_chosen_with_folder_colours_off_turns_them_on_once() {
+    use crate::places::{answer, label, with_places};
+    use mail_core_api::services::proton::LabelType as ApiLabelType;
+    let mut params = with_places();
+    let mut off = params.mail_settings.clone().expect("mail settings");
+    off.enable_folder_color = false;
+    params.mail_settings = Some(off.clone());
+    let fake = FakeProton::with(params).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/core/v4/labels/f-work"))
+        .respond_with(answer(&label("f-work", "Work", ApiLabelType::Folder, "#179FD9", None)))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let mut on = off.clone();
+    on.enable_folder_color = true;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/settings/enablefoldercolor"))
+        .and(wiremock::matchers::body_json(json!({ "EnableFolderColor": 1 })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": on })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/mail/v4/settings/enablefoldercolor"))
+        .and(wiremock::matchers::body_json(json!({ "EnableFolderColor": 0 })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "MailSettings": off })))
+        .expect(1)
+        .mount(fake.server())
+        .await;
+    let (_core, account) = fake.sign_in().await;
+    let work = account.places().await.expect("the places").folders[0].id;
+    assert!(!account.folder_colours().await.0, "colours off");
+    let before = settled_count(&fake).await;
+
+    account.recolour_place(work, "#179FD9").await.expect("recoloured").done(WAIT).await.expect("Proton has it");
+    account.set_folder_colour(false, true).await.expect("turned on");
+    account.set_folder_colour(false, true).await.expect("on already: nothing asked");
+    let first = settled_count(&fake).await - before;
+    assert!(account.folder_colours().await.0, "colours on");
+
+    let undoing = settled_count(&fake).await;
+    account.set_folder_colour(false, false).await.expect("Undo");
+    let again = settled_count(&fake).await - undoing;
+    assert!(!account.folder_colours().await.0, "off again");
+    within("a colour chosen with folder colours off", &FOLDER_COLOUR_TURNED_ON, first, again);
+}

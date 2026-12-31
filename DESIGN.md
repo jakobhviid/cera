@@ -448,10 +448,15 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   and Ctrl+Z, as triage's marks are. Rename… and New Subfolder… ask for a name in a small dialog that refuses an empty
   name or one a folder (or label) already has; Colour opens a grid of Proton's twenty colours (a colour off Proton's
   palette becomes the nearest one when edited); the current colour is marked when the store has it (not for a folder
-  while folder colours are off). **Colour is offered only where it shows** (maintainer, 2026-12-29: a folder's colour
-  "does not update"; found on the VM that a recolour reaches the row at once, folders, subfolders and labels, but
-  that choosing a colour for a folder while folder colours are off, or for a subfolder that inherits its parent's,
-  changes nothing in sight): the web app's editor hides the picker there, and so does the menu. Delete…, Empty Spam… and Empty Trash… ask first, with no default button, and say how
+  while folder colours are off). **Colour is always in a folder's menu, and says what a choice does where the colour
+  does not show** (maintainer, 2026-12-31, replacing 2026-12-29's "offered only where it shows", under which an
+  account with Proton's Use Folder Colours off, `EnableFolderColor`, showed no Colour and nothing said why): on such
+  an account the submenu's colours sit under "Folder colours are off in this account. Choosing one turns Use Folder
+  Colours on."; choosing one sets it and turns Use Folder Colours on for that account (one request), so its folders
+  draw their colours at once, and a toast, "Folder colours turned on for Work", offers Undo, which turns it off again.
+  A subfolder that takes its top folder's colour (Inherit Colour from Parent Folder) has in its submenu, in place of
+  the colours, "Takes the colour of “Receipts”. Change it there, or turn Inherit Colour from Parent Folder off in
+  Preferences, Folders and Labels." A label's colour always shows. Delete…, Empty Spam… and Empty Trash… ask first, with no default button, and say how
   many messages: a label is taken off its messages, which stay where they are; a folder is deleted with its subfolders
   and its messages stay in All Mail; Empty is for good. An empty place says so in a toast instead of asking.
   **New Folder… and New Label…** are a "+" button at their section's header (shown on hover and focus, as the
