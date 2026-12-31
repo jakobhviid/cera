@@ -1,0 +1,215 @@
+diff --git a/rust/crates/meet-core/Cargo.toml b/rust/crates/meet-core/Cargo.toml
+index ea9ffea4..236ff118 100644
+--- a/rust/crates/meet-core/Cargo.toml
++++ b/rust/crates/meet-core/Cargo.toml
+@@ -139,7 +139,9 @@ muon = { workspace = true, features = [
+     "transport-reqwest-rustls",
+     "transport-hyper",
+ ] }
+-rusqlite = { version = "=0.39.0", features = ["bundled", "serde_json"] }
++# Cera's SQLite: the rusqlite of Proton's Mail SDK, over Cera's SQLCipher build (libsqlite3-sys with
++# bundled-sqlcipher, from Cera's workspace), since one binary links one sqlite3.
++rusqlite = { version = "0.38", features = ["serde_json"] }
+ tokio = { workspace = true }
+ tempfile = "3"
+ http = "1"
+diff --git a/rust/crates/meet-core/src/app/mod.rs b/rust/crates/meet-core/src/app/mod.rs
+index 20d46d0d..3c9b9606 100644
+--- a/rust/crates/meet-core/src/app/mod.rs
++++ b/rust/crates/meet-core/src/app/mod.rs
+@@ -148,6 +148,36 @@ impl App {
+         ws_host: String,
+         user_state: Option<UserState>,
+         user_key_provider: Arc<dyn UserKeyProvider>,
++    ) -> Result<Self, MeetCoreError> {
++        Self::new_with_store_key(
++            env,
++            app_version,
++            user_agent,
++            db_path,
++            auth_store,
++            http_host,
++            ws_host,
++            user_state,
++            user_key_provider,
++            None,
++        )
++        .await
++    }
++
++    /// [`App::new`], with the stores under `db_path` encrypted under `store_key` (Cera, whose SQLite is SQLCipher).
++    #[cfg(not(target_family = "wasm"))]
++    #[allow(clippy::too_many_arguments)]
++    pub async fn new_with_store_key(
++        env: String,
++        app_version: String,
++        user_agent: String,
++        db_path: String,
++        auth_store: AuthStore,
++        http_host: String,
++        ws_host: String,
++        user_state: Option<UserState>,
++        user_key_provider: Arc<dyn UserKeyProvider>,
++        store_key: Option<crate::infra::storage::StoreKey>,
+     ) -> Result<Self, MeetCoreError> {
+         let app_version_clone = app_version.clone();
+         let user_agent_clone = user_agent.clone();
+@@ -160,9 +190,10 @@ impl App {
+             proxy: None,
+         };
+         let http_client = Arc::new(ProtonHttpClient::new(config, auth_store, http_host).await?);
++        let persister = Persister::new_keyed(db_path, store_key).await?;
+         Self::from_http_client(
+             http_client,
+-            db_path,
++            persister,
+             ws_host,
+             is_prod_env,
+             user_state,
+@@ -207,10 +238,11 @@ impl App {
+         let user_agent = config.spec.1.clone();
+ 
+         let http_client = Arc::new(ProtonHttpClient::new(config, http_host).await?);
++        let persister = Persister::new(db_path).await?;
+ 
+         Self::from_http_client(
+             http_client,
+-            db_path,
++            persister,
+             ws_host,
+             is_prod_env,
+             None,
+@@ -224,7 +256,7 @@ impl App {
+     #[allow(clippy::too_many_arguments)]
+     async fn from_http_client(
+         http_client: Arc<ProtonHttpClient>,
+-        db_path: String,
++        persister: Persister,
+         ws_host: String,
+         is_prod_env: bool,
+         user_state: Option<UserState>,
+@@ -232,8 +264,6 @@ impl App {
+         app_version: String,
+         user_agent: String,
+     ) -> Result<Self, MeetCoreError> {
+-        let persister = Persister::new(db_path).await?;
+-
+         let ws_client = Arc::new(WsClient::new_with_prod_tls_pinning(ws_host, is_prod_env));
+         let mls_store = Arc::new(RwLock::new(MlsStore {
+             clients: HashMap::new(),
+diff --git a/rust/crates/meet-core/src/infra/storage/mod.rs b/rust/crates/meet-core/src/infra/storage/mod.rs
+index 0c87a0d2..7b14c0aa 100644
+--- a/rust/crates/meet-core/src/infra/storage/mod.rs
++++ b/rust/crates/meet-core/src/infra/storage/mod.rs
+@@ -7,6 +7,8 @@ mod idb;
+ #[cfg(not(target_family = "wasm"))]
+ mod sqlite;
+ #[cfg(not(target_family = "wasm"))]
++pub use sqlite::StoreKey;
++#[cfg(not(target_family = "wasm"))]
+ mod sqlite_test;
+ 
+ pub mod error;
+diff --git a/rust/crates/meet-core/src/infra/storage/persister.rs b/rust/crates/meet-core/src/infra/storage/persister.rs
+index 9e296cde..a183d800 100644
+--- a/rust/crates/meet-core/src/infra/storage/persister.rs
++++ b/rust/crates/meet-core/src/infra/storage/persister.rs
+@@ -38,6 +38,9 @@ pub struct Persister {
+     db_cache: Arc<RwLock<HashMap<String, Arc<Mutex<Db>>>>>,
+     #[allow(dead_code)]
+     db_path: String,
++    /// The key each store is encrypted under (Cera); `None` keeps them plain.
++    #[cfg(not(target_family = "wasm"))]
++    key: Option<super::StoreKey>,
+ }
+ 
+ impl Persister {
+@@ -46,9 +49,19 @@ impl Persister {
+         Ok(Self {
+             db_cache: Arc::new(cache),
+             db_path,
++            #[cfg(not(target_family = "wasm"))]
++            key: None,
+         })
+     }
+ 
++    /// The same, each store encrypted under `key` (Cera).
++    #[cfg(not(target_family = "wasm"))]
++    pub async fn new_keyed(db_path: String, key: Option<super::StoreKey>) -> Result<Self, StorageError> {
++        let mut persister = Self::new(db_path).await?;
++        persister.key = key;
++        Ok(persister)
++    }
++
+     /// Best-effort removal of on-disk SQLite files for [safe_name] (main + WAL/SHM/journal).
+     #[cfg(not(target_family = "wasm"))]
+     fn remove_user_sqlite_bundle(db_path: &str, safe_name: &str) {
+@@ -132,7 +145,10 @@ impl Persister {
+         // Sanitize the filename to prevent path traversal attacks
+         let safe_name = Self::sanitize_filename(name)?;
+         let path = format!("{}/{}.sqlite", self.db_path, safe_name);
+-        let mut db = Db::open(&path).await?;
++        let mut db = match &self.key {
++            Some(key) => Db::open_keyed(&path, key)?,
++            None => Db::open(&path).await?,
++        };
+         db.init_tables()?;
+         {
+             let mut guard = self.db_cache.write()?;
+diff --git a/rust/crates/meet-core/src/infra/storage/sqlite.rs b/rust/crates/meet-core/src/infra/storage/sqlite.rs
+index 8dec85b5..af72b66e 100644
+--- a/rust/crates/meet-core/src/infra/storage/sqlite.rs
++++ b/rust/crates/meet-core/src/infra/storage/sqlite.rs
+@@ -19,6 +19,42 @@ impl Deref for Db {
+     }
+ }
+ 
++/// A raw 256-bit SQLCipher key for a store on disk (Cera): given as is, with no passphrase stretching, and zeroed
++/// when dropped. Cera builds SQLite as SQLCipher, so a store opened without one is plain SQLite.
++#[derive(Clone)]
++pub struct StoreKey(zeroize::Zeroizing<[u8; 32]>);
++
++impl StoreKey {
++    #[must_use]
++    pub fn new(bytes: [u8; 32]) -> Self {
++        Self(zeroize::Zeroizing::new(bytes))
++    }
++
++    /// The statements that open an encrypted store: the key first, then the page size, which SQLCipher keeps per
++    /// connection (as Cera's patch to Proton's Mail SDK does for its own stores).
++    fn pragmas(&self) -> zeroize::Zeroizing<String> {
++        let hex: String = self.0.iter().map(|byte| format!("{byte:02x}")).collect();
++        zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{hex}'\";\nPRAGMA cipher_page_size = 8192;\n"))
++    }
++}
++
++impl std::fmt::Debug for StoreKey {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("StoreKey(..)")
++    }
++}
++
++impl Db {
++    /// Opens a store encrypted under `key`, making it if it is not there. A store made under another key, or a plain
++    /// one, fails at its first read.
++    pub fn open_keyed(path: &str, key: &StoreKey) -> Result<Self, StorageError> {
++        let conn = rusqlite::Connection::open(path).map_err(|error| StorageError::Db { source: error })?;
++        conn.execute_batch(&key.pragmas())
++            .map_err(|error| StorageError::Db { source: error })?;
++        Ok(Self(conn))
++    }
++}
++
+ impl Database for Db {
+     async fn open(path: &str) -> Result<Self, StorageError> {
+         let conn =
+@@ -292,7 +328,8 @@ impl Db {
+         let mut raw_blob = HashMap::<String, Value>::with_capacity(count);
+         for i in 0..count {
+             let col = row.as_ref().column_name(i)?;
+-            let sql_value = SqlValue::try_from(row.get_ref(i)?).map_err(rusqlite::Error::from)?;
++            // Cera: rusqlite 0.38, where reading a value cannot fail (0.39 made it a `TryFrom`).
++            let sql_value = SqlValue::from(row.get_ref(i)?);
+             let value = match sql_value {
+                 SqlValue::Null => Value::Null,
+                 SqlValue::Integer(i) => Value::Number(Number::from(i)),

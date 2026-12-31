@@ -1,0 +1,15 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index fffbaba5..2cc1153e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -26,7 +26,9 @@ mls-utils = { path = "./mls-utils" }
+ actix-web = { version = "4.10", default-features = false }
+ async-nats = { version = "0.45", features = ["server_2_10", "aws-lc-rs"] }
+ base64 = "0.22"
+-ciborium = "0.2"
++# Cera: beltram's fork by path, which Proton's workspaces patch crates.io's with; named here alone, so Proton's Mail
++# SDK in Cera keeps crates.io's.
++ciborium = { path = "../ciborium/ciborium" }
+ color-eyre = "0.6"
+ deadpool = "0.12"
+ email_address = { version = "0.2", default-features = false }

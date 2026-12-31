@@ -38,6 +38,9 @@ pub struct Persister {
     db_cache: Arc<RwLock<HashMap<String, Arc<Mutex<Db>>>>>,
     #[allow(dead_code)]
     db_path: String,
+    /// The key each store is encrypted under (Cera); `None` keeps them plain.
+    #[cfg(not(target_family = "wasm"))]
+    key: Option<super::StoreKey>,
 }
 
 impl Persister {
@@ -46,7 +49,17 @@ impl Persister {
         Ok(Self {
             db_cache: Arc::new(cache),
             db_path,
+            #[cfg(not(target_family = "wasm"))]
+            key: None,
         })
+    }
+
+    /// The same, each store encrypted under `key` (Cera).
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn new_keyed(db_path: String, key: Option<super::StoreKey>) -> Result<Self, StorageError> {
+        let mut persister = Self::new(db_path).await?;
+        persister.key = key;
+        Ok(persister)
     }
 
     /// Best-effort removal of on-disk SQLite files for [safe_name] (main + WAL/SHM/journal).
@@ -132,7 +145,10 @@ impl Persister {
         // Sanitize the filename to prevent path traversal attacks
         let safe_name = Self::sanitize_filename(name)?;
         let path = format!("{}/{}.sqlite", self.db_path, safe_name);
-        let mut db = Db::open(&path).await?;
+        let mut db = match &self.key {
+            Some(key) => Db::open_keyed(&path, key)?,
+            None => Db::open(&path).await?,
+        };
         db.init_tables()?;
         {
             let mut guard = self.db_cache.write()?;

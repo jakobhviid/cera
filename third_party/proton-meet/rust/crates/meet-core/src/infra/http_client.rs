@@ -122,9 +122,21 @@ pub struct ProtonHttpClient {
     cks_cache: Arc<RwLock<Option<Vec<u8>>>>,
     external_sender_cache: Arc<RwLock<Option<Vec<u8>>>>,
     server_time: ServerTimeTracker,
+    /// Cera: asked before each request (`infra::request_observer`).
+    observer: crate::infra::request_observer::ObserverCell,
 }
 
 impl ProtonHttpClient {
+    /// Cera: sets the observer asked before each request this client and its clones send.
+    pub fn set_request_observer(&self, observer: Option<crate::infra::request_observer::RequestObserver>) {
+        self.observer.set(observer);
+    }
+
+    /// Cera: the observer's cell, for the WebSocket client beside this one.
+    pub(crate) fn observer_cell(&self) -> crate::infra::request_observer::ObserverCell {
+        self.observer.clone()
+    }
+
     /// Helper function to build a URL from http_host and a path
     pub(crate) fn build_http_url(&self, path: &str) -> Result<Url, HttpClientError> {
         let mut base = self.http_host.trim_end_matches('/').to_string();
@@ -160,7 +172,12 @@ impl ProtonHttpClient {
         // through. It works on both native and wasm (browser fetch via
         // AbortController), so no MLS call can hang forever. A timeout surfaces
         // as `HttpClientError::MlsNetworkTimeout` (see `From<reqwest::Error>`).
-        let response = request.timeout(MLS_REQUEST_TIMEOUT).send().await?;
+        let (client, request) = request.timeout(MLS_REQUEST_TIMEOUT).build_split();
+        let request = request?;
+        self.observer
+            .ask(request.method().as_str(), request.url().path())
+            .map_err(HttpClientError::Refused)?;
+        let response = client.execute(request).await?;
         self.observe_server_time_headers(response.headers());
         Ok(response)
     }
@@ -199,6 +216,9 @@ impl ProtonHttpClient {
         session: &MeetSession,
         req: ProtonRequest,
     ) -> Result<ProtonResponse, HttpClientError> {
+        self.observer
+            .ask(&req.get_method().to_string(), &req.get_path().join("/"))
+            .map_err(HttpClientError::Refused)?;
         let res = if let Some(sdk) = &self.meet_sdk {
             session.send_with_sdk(req, sdk).await
         } else {
@@ -491,6 +511,7 @@ impl ProtonHttpClient {
             cks_cache: Arc::new(RwLock::new(None)),
             external_sender_cache: Arc::new(RwLock::new(None)),
             server_time: ServerTimeTracker::new(),
+            observer: Default::default(),
         })
     }
 }

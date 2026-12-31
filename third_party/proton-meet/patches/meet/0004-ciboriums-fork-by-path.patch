@@ -1,0 +1,15 @@
+diff --git a/rust/crates/meet-core/Cargo.toml b/rust/crates/meet-core/Cargo.toml
+index 5a3f5073..ef37fca0 100644
+--- a/rust/crates/meet-core/Cargo.toml
++++ b/rust/crates/meet-core/Cargo.toml
+@@ -47,7 +47,9 @@ mls-trait.workspace = true
+ mls-rs-crypto-rustcrypto.workspace = true
+ url = "2.5.4"
+ rand.workspace = true
+-ciborium = "0.2.2"
++# beltram's fork, which Proton's workspace patches crates.io's with; Cera names it here alone, so Proton's Mail SDK
++# keeps crates.io's.
++ciborium = { path = "../../../deps/ciborium/ciborium" }
+ serde_bytes = "0.11"
+ zstd = "0.13"
+ ed25519-dalek = { version = "2.1", features = ["pem", "pkcs8", "rand_core"] }

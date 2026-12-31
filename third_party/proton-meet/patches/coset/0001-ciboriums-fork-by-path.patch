@@ -1,0 +1,17 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index df17afe1..b09ce8be 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -15,8 +15,10 @@ default = []
+ std = []
+ 
+ [dependencies]
+-ciborium = { version = "^0.2.1", default-features = false }
+-ciborium-io = { version = "^0.2.0", features = ["alloc"] }
++# Cera: beltram's fork by path, which Proton's workspaces patch crates.io's with; named here alone, so Proton's Mail
++# SDK in Cera keeps crates.io's.
++ciborium = { path = "../ciborium/ciborium", default-features = false }
++ciborium-io = { path = "../ciborium/ciborium-io", features = ["alloc"] }
+ 
+ [dev-dependencies]
+ hex = "^0.4.2"

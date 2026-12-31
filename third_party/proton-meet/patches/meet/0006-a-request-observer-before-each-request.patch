@@ -1,0 +1,201 @@
+diff --git a/rust/crates/meet-core/src/app/mod.rs b/rust/crates/meet-core/src/app/mod.rs
+index 3c9b9606..8d790c2b 100644
+--- a/rust/crates/meet-core/src/app/mod.rs
++++ b/rust/crates/meet-core/src/app/mod.rs
+@@ -264,7 +264,10 @@ impl App {
+         app_version: String,
+         user_agent: String,
+     ) -> Result<Self, MeetCoreError> {
+-        let ws_client = Arc::new(WsClient::new_with_prod_tls_pinning(ws_host, is_prod_env));
++        let ws_client = Arc::new(
++            WsClient::new_with_prod_tls_pinning(ws_host, is_prod_env)
++                .with_observer(http_client.observer_cell()),
++        );
+         let mls_store = Arc::new(RwLock::new(MlsStore {
+             clients: HashMap::new(),
+             group_map: HashMap::new(),
+@@ -375,6 +378,18 @@ impl App {
+         })
+     }
+ 
++    /// Cera: sets the observer asked before each request the core sends (its API, the MLS service and the MLS
++    /// WebSocket), which may refuse one (`infra::request_observer`). Requests `muon` makes on its own (a token's
++    /// refresh, an unauthenticated session) are not seen.
++    pub fn set_request_observer(
++        &self,
++        observer: Option<crate::infra::request_observer::RequestObserver>,
++    ) {
++        if let Some(http) = &self.proton_http {
++            http.set_request_observer(observer);
++        }
++    }
++
+     pub async fn fetch_toggles(&self) -> Result<UnleashResponse, MeetCoreError> {
+         let response = self
+             .unleash_api
+diff --git a/rust/crates/meet-core/src/errors/http_client.rs b/rust/crates/meet-core/src/errors/http_client.rs
+index a2449453..5c089f48 100644
+--- a/rust/crates/meet-core/src/errors/http_client.rs
++++ b/rust/crates/meet-core/src/errors/http_client.rs
+@@ -53,6 +53,9 @@ pub enum HttpClientError {
+     MlsNetworkTimeout,
+     #[error("Mls HTTP error: {message}")]
+     MlsHttpError { message: String },
++    /// Cera: refused unsent by the app's request observer (`infra::request_observer`).
++    #[error("Refused unsent: {0}")]
++    Refused(String),
+     #[error("GroupInfo is empty")]
+     GroupInfoEmpty,
+     #[error("GroupInfo summary is empty")]
+diff --git a/rust/crates/meet-core/src/infra/http_client.rs b/rust/crates/meet-core/src/infra/http_client.rs
+index 093c0452..83195b3e 100644
+--- a/rust/crates/meet-core/src/infra/http_client.rs
++++ b/rust/crates/meet-core/src/infra/http_client.rs
+@@ -122,9 +122,21 @@ pub struct ProtonHttpClient {
+     cks_cache: Arc<RwLock<Option<Vec<u8>>>>,
+     external_sender_cache: Arc<RwLock<Option<Vec<u8>>>>,
+     server_time: ServerTimeTracker,
++    /// Cera: asked before each request (`infra::request_observer`).
++    observer: crate::infra::request_observer::ObserverCell,
+ }
+ 
+ impl ProtonHttpClient {
++    /// Cera: sets the observer asked before each request this client and its clones send.
++    pub fn set_request_observer(&self, observer: Option<crate::infra::request_observer::RequestObserver>) {
++        self.observer.set(observer);
++    }
++
++    /// Cera: the observer's cell, for the WebSocket client beside this one.
++    pub(crate) fn observer_cell(&self) -> crate::infra::request_observer::ObserverCell {
++        self.observer.clone()
++    }
++
+     /// Helper function to build a URL from http_host and a path
+     pub(crate) fn build_http_url(&self, path: &str) -> Result<Url, HttpClientError> {
+         let mut base = self.http_host.trim_end_matches('/').to_string();
+@@ -160,7 +172,12 @@ impl ProtonHttpClient {
+         // through. It works on both native and wasm (browser fetch via
+         // AbortController), so no MLS call can hang forever. A timeout surfaces
+         // as `HttpClientError::MlsNetworkTimeout` (see `From<reqwest::Error>`).
+-        let response = request.timeout(MLS_REQUEST_TIMEOUT).send().await?;
++        let (client, request) = request.timeout(MLS_REQUEST_TIMEOUT).build_split();
++        let request = request?;
++        self.observer
++            .ask(request.method().as_str(), request.url().path())
++            .map_err(HttpClientError::Refused)?;
++        let response = client.execute(request).await?;
+         self.observe_server_time_headers(response.headers());
+         Ok(response)
+     }
+@@ -199,6 +216,9 @@ impl ProtonHttpClient {
+         session: &MeetSession,
+         req: ProtonRequest,
+     ) -> Result<ProtonResponse, HttpClientError> {
++        self.observer
++            .ask(&req.get_method().to_string(), &req.get_path().join("/"))
++            .map_err(HttpClientError::Refused)?;
+         let res = if let Some(sdk) = &self.meet_sdk {
+             session.send_with_sdk(req, sdk).await
+         } else {
+@@ -491,6 +511,7 @@ impl ProtonHttpClient {
+             cks_cache: Arc::new(RwLock::new(None)),
+             external_sender_cache: Arc::new(RwLock::new(None)),
+             server_time: ServerTimeTracker::new(),
++            observer: Default::default(),
+         })
+     }
+ }
+diff --git a/rust/crates/meet-core/src/infra/mod.rs b/rust/crates/meet-core/src/infra/mod.rs
+index 29756385..24b29128 100644
+--- a/rust/crates/meet-core/src/infra/mod.rs
++++ b/rust/crates/meet-core/src/infra/mod.rs
+@@ -17,6 +17,7 @@ pub mod mls_response_ext;
+ pub mod muon;
+ pub mod ports;
+ pub mod proton_response_ext;
++pub mod request_observer;
+ pub mod storage;
+ pub mod tls_pinning;
+ pub mod unleash_api;
+diff --git a/rust/crates/meet-core/src/infra/request_observer.rs b/rust/crates/meet-core/src/infra/request_observer.rs
+new file mode 100644
+index 00000000..05f3ee54
+--- /dev/null
++++ b/rust/crates/meet-core/src/infra/request_observer.rs
+@@ -0,0 +1,35 @@
++//! Cera: an observer asked before each request the core sends to Proton, so the app it runs in can count them, log
++//! them and refuse one (Cera's request guard). Proton's apps set none.
++
++use std::sync::{Arc, RwLock};
++
++/// Asked with a request's method and path (`GET`, `core/v4/users`; `POST`, `/meet/api/v1/join`; `GET`, `v1/ws` for
++/// the MLS WebSocket) before it is sent. An `Err` refuses it unsent, its words the error's.
++pub type RequestObserver = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
++
++/// Where a client keeps the observer, shared by its clones.
++#[derive(Clone, Default)]
++pub struct ObserverCell(Arc<RwLock<Option<RequestObserver>>>);
++
++impl ObserverCell {
++    pub fn set(&self, observer: Option<RequestObserver>) {
++        if let Ok(mut cell) = self.0.write() {
++            *cell = observer;
++        }
++    }
++
++    /// Asks the observer, if there is one, about a request.
++    pub fn ask(&self, method: &str, path: &str) -> Result<(), String> {
++        let observer = self.0.read().ok().and_then(|cell| cell.clone());
++        match observer {
++            Some(observer) => observer(method, path),
++            None => Ok(()),
++        }
++    }
++}
++
++impl std::fmt::Debug for ObserverCell {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("ObserverCell(..)")
++    }
++}
+diff --git a/rust/crates/meet-core/src/infra/ws_client.rs b/rust/crates/meet-core/src/infra/ws_client.rs
+index 7127b314..e0f4c1f0 100644
+--- a/rust/crates/meet-core/src/infra/ws_client.rs
++++ b/rust/crates/meet-core/src/infra/ws_client.rs
+@@ -288,6 +288,8 @@ pub struct WsClient {
+     listener_generation: Arc<StdMutex<u64>>,
+     #[allow(unused)]
+     enable_prod_tls_pinning: bool,
++    /// Cera: asked before each connection (`infra::request_observer`).
++    observer: crate::infra::request_observer::ObserverCell,
+ }
+ 
+ impl WsClient {
+@@ -322,9 +324,17 @@ impl WsClient {
+             pong_timeout_seconds: Arc::new(Mutex::new(None)),
+             listener_generation: Arc::new(StdMutex::new(0)),
+             enable_prod_tls_pinning,
++            observer: Default::default(),
+         }
+     }
+ 
++    /// Cera: shares the observer of the HTTP client beside it, so one observer sees both.
++    #[must_use]
++    pub fn with_observer(mut self, observer: crate::infra::request_observer::ObserverCell) -> Self {
++        self.observer = observer;
++        self
++    }
++
+     pub fn set_worker_cookie_bridge_enabled(&self, enabled: bool) {
+         self.worker_cookie_bridge_enabled
+             .store(enabled, Ordering::Relaxed);
+@@ -504,6 +514,9 @@ impl WsClient {
+ #[async_trait]
+ impl WebSocketClient for WsClient {
+     async fn connect(&self, base64_sd_kbt: &str) -> Result<(), anyhow::Error> {
++        self.observer
++            .ask("GET", "v1/ws")
++            .map_err(|refused| anyhow::anyhow!("Refused unsent: {refused}"))?;
+         let _connect_guard = self.connect_lock.lock().await;
+ 
+         #[cfg(all(target_family = "wasm", feature = "insecure-tls"))]

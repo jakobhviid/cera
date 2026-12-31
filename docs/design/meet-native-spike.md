@@ -204,3 +204,29 @@ security releases on GNOME, while Proton keeps its page current.
    release's packages.
 3. **To allow the live try:** build `proton-meet-core` and its git dependencies natively in the toolbox (Proton's
    `meet-cli` first, then the try). That is the step auto mode refused.
+
+## MN1: the copy, the build and the live try (2026-12-31)
+
+The first native package (ROADMAP.md, "Proton Meet inside Cera", step 4), on the branch `meet/mn1-core`.
+
+**The copy.** Proton's Meet core and every git dependency it builds on, in `third_party/proton-meet/`, only the paths
+Cera builds (each crate's manifest and sources, the workspace roots, the licences), each at the revision Proton's
+`rust/Cargo.lock` pins: `ProtonMeet/mobile-app` 094c1b85 (the core 1.3.11, still the mirror's newest on
+2026-12-31), its submodule `vendor/client` from `ProtonMeet/meet-client` e613e48 (the mirror leaves the submodule's
+pointer out; e613e48 is the last commit before the mirror's, and its crates' dependencies are those the mirror's
+lock lists), `meet-common`, `meet-type`, `esdicawt`, nexun's `mls-rs` and `mimi-rs`, OtaK's `mls-spec`, beltram's
+`ciborium` and `coset`. 806 files, 8 MB, in a commit of its own; recorded in `third_party/upstream.toml` (ten
+sources, one use). Layout and patches: third_party/README.md, "proton-meet".
+
+**The patches,** fourteen, each checked to apply in order to a fresh export of the import and give the tree: the
+trimmed workspaces' members; the core's store on Cera's SQLCipher under a key (`rusqlite` 0.38, the SDK's, without
+the core's own bundled SQLite, so **one binary holds both and no helper process is needed**); the core as a library
+alone; beltram's `ciborium` named by path in Meet's crates alone; Proton's crypto at the SDK's versions and on its
+Rust OpenPGP; a request observer before each request the core sends, so Cera counts and guards them; and mls-rs's
+async flag set by each crate's `build.rs`.
+
+**The build.** With the maintainer's yes to building Proton's copied code in the toolbox (2026-12-31), the core
+builds into `shared/cera-meet` behind the feature `meet`. Four things stopped the first builds, each now a patch or a
+pin: `email_address` 0.2.10 breaks `meet-identifiers` (pinned at Proton's 0.2.9); the default gopenpgp backend wants
+Go and libclang (Rust OpenPGP instead, as the SDK); `rusqlite` 0.38's value conversion cannot fail where 0.39's can
+(one line); and the core's default feature, muon's `unsealed`, is needed for `Environment::new_custom`.

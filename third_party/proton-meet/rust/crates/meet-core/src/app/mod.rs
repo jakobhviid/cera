@@ -149,6 +149,36 @@ impl App {
         user_state: Option<UserState>,
         user_key_provider: Arc<dyn UserKeyProvider>,
     ) -> Result<Self, MeetCoreError> {
+        Self::new_with_store_key(
+            env,
+            app_version,
+            user_agent,
+            db_path,
+            auth_store,
+            http_host,
+            ws_host,
+            user_state,
+            user_key_provider,
+            None,
+        )
+        .await
+    }
+
+    /// [`App::new`], with the stores under `db_path` encrypted under `store_key` (Cera, whose SQLite is SQLCipher).
+    #[cfg(not(target_family = "wasm"))]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new_with_store_key(
+        env: String,
+        app_version: String,
+        user_agent: String,
+        db_path: String,
+        auth_store: AuthStore,
+        http_host: String,
+        ws_host: String,
+        user_state: Option<UserState>,
+        user_key_provider: Arc<dyn UserKeyProvider>,
+        store_key: Option<crate::infra::storage::StoreKey>,
+    ) -> Result<Self, MeetCoreError> {
         let app_version_clone = app_version.clone();
         let user_agent_clone = user_agent.clone();
         let is_prod_env = is_prod_environment(&env);
@@ -160,9 +190,10 @@ impl App {
             proxy: None,
         };
         let http_client = Arc::new(ProtonHttpClient::new(config, auth_store, http_host).await?);
+        let persister = Persister::new_keyed(db_path, store_key).await?;
         Self::from_http_client(
             http_client,
-            db_path,
+            persister,
             ws_host,
             is_prod_env,
             user_state,
@@ -207,10 +238,11 @@ impl App {
         let user_agent = config.spec.1.clone();
 
         let http_client = Arc::new(ProtonHttpClient::new(config, http_host).await?);
+        let persister = Persister::new(db_path).await?;
 
         Self::from_http_client(
             http_client,
-            db_path,
+            persister,
             ws_host,
             is_prod_env,
             None,
@@ -224,7 +256,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     async fn from_http_client(
         http_client: Arc<ProtonHttpClient>,
-        db_path: String,
+        persister: Persister,
         ws_host: String,
         is_prod_env: bool,
         user_state: Option<UserState>,
@@ -232,9 +264,10 @@ impl App {
         app_version: String,
         user_agent: String,
     ) -> Result<Self, MeetCoreError> {
-        let persister = Persister::new(db_path).await?;
-
-        let ws_client = Arc::new(WsClient::new_with_prod_tls_pinning(ws_host, is_prod_env));
+        let ws_client = Arc::new(
+            WsClient::new_with_prod_tls_pinning(ws_host, is_prod_env)
+                .with_observer(http_client.observer_cell()),
+        );
         let mls_store = Arc::new(RwLock::new(MlsStore {
             clients: HashMap::new(),
             group_map: HashMap::new(),
@@ -343,6 +376,18 @@ impl App {
             event_api: http_client,
             user_key_provider,
         })
+    }
+
+    /// Cera: sets the observer asked before each request the core sends (its API, the MLS service and the MLS
+    /// WebSocket), which may refuse one (`infra::request_observer`). Requests `muon` makes on its own (a token's
+    /// refresh, an unauthenticated session) are not seen.
+    pub fn set_request_observer(
+        &self,
+        observer: Option<crate::infra::request_observer::RequestObserver>,
+    ) {
+        if let Some(http) = &self.proton_http {
+            http.set_request_observer(observer);
+        }
     }
 
     pub async fn fetch_toggles(&self) -> Result<UnleashResponse, MeetCoreError> {

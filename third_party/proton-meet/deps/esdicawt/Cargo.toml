@@ -1,5 +1,6 @@
 [workspace]
-members = ["cose-key-confirmation", "cose-key", "cose-key-set", "cose-key-thumbprint", "esdicawt", "esdicawt-spec", "spice-oidc-cwt", "status-list"]
+# Cera: only the members Cera builds, the ones it copies (third_party/README.md, "How a copy is held").
+members = ["cose-key-confirmation", "cose-key", "cose-key-set", "cose-key-thumbprint", "esdicawt", "esdicawt-spec", "spice-oidc-cwt"]
 resolver = "2"
 
 [workspace.package]
@@ -23,7 +24,9 @@ status-list = { path = "status-list" }
 
 # CBOR
 coset = { version = "0.3", git = "https://github.com/beltram/coset.git", branch = "status-list" }
-ciborium = "0.2"
+# Cera: beltram's fork by path, which Proton's workspaces patch crates.io's with; named here alone, so Proton's Mail
+# SDK in Cera keeps crates.io's.
+ciborium = { path = "../ciborium/ciborium" }
 
 # crypto
 signature = "2.2"

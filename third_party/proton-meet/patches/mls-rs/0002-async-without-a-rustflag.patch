@@ -1,0 +1,169 @@
+diff --git a/mls-rs-core/Cargo.toml b/mls-rs-core/Cargo.toml
+index 6e5779d8..4b4accc7 100644
+--- a/mls-rs-core/Cargo.toml
++++ b/mls-rs-core/Cargo.toml
+@@ -37,7 +37,8 @@ hex = { version = "^0.4.3", default-features = false, features = ["alloc"] }
+ itertools = { version = "0.14", optional = true }
+ serde_bytes = { version = "0.11", optional = true }
+ 
+-[target.'cfg(mls_build_async)'.dependencies]
++# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
++[target.'cfg(all())'.dependencies]
+ async-trait = "0.1.74"
+ 
+ [dev-dependencies]
+diff --git a/mls-rs-core/build.rs b/mls-rs-core/build.rs
+new file mode 100644
+index 00000000..c917efe0
+--- /dev/null
++++ b/mls-rs-core/build.rs
+@@ -0,0 +1,6 @@
++// Cera: Proton's workspaces build mls-rs async with `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo
++// does not read for a dependency, so each crate of mls-rs that reads the flag sets it for itself.
++fn main() {
++    println!("cargo::rustc-check-cfg=cfg(mls_build_async)");
++    println!("cargo::rustc-cfg=mls_build_async");
++}
+diff --git a/mls-rs-crypto-hpke/Cargo.toml b/mls-rs-crypto-hpke/Cargo.toml
+index 06f0c31d..ff370514 100644
+--- a/mls-rs-crypto-hpke/Cargo.toml
++++ b/mls-rs-crypto-hpke/Cargo.toml
+@@ -34,10 +34,11 @@ mls-rs-crypto-traits = { path = "../mls-rs-crypto-traits", features = ["mock"],
+ wasm-bindgen-test = { version = "0.3" }
+ getrandom = { version = "0.2", features = ["js"] }
+ 
+-[target.'cfg(mls_build_async)'.dependencies]
++# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
++[target.'cfg(all())'.dependencies]
+ async-trait = "0.1.74"
+ 
+-[target.'cfg(mls_build_async)'.dev-dependencies]
++[target.'cfg(all())'.dev-dependencies]
+ futures-test = "0.3.25"
+ 
+ [lints.rust]
+diff --git a/mls-rs-crypto-hpke/build.rs b/mls-rs-crypto-hpke/build.rs
+new file mode 100644
+index 00000000..c917efe0
+--- /dev/null
++++ b/mls-rs-crypto-hpke/build.rs
+@@ -0,0 +1,6 @@
++// Cera: Proton's workspaces build mls-rs async with `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo
++// does not read for a dependency, so each crate of mls-rs that reads the flag sets it for itself.
++fn main() {
++    println!("cargo::rustc-check-cfg=cfg(mls_build_async)");
++    println!("cargo::rustc-cfg=mls_build_async");
++}
+diff --git a/mls-rs-crypto-rustcrypto/Cargo.toml b/mls-rs-crypto-rustcrypto/Cargo.toml
+index cb8a83a4..2b7bb6e3 100644
+--- a/mls-rs-crypto-rustcrypto/Cargo.toml
++++ b/mls-rs-crypto-rustcrypto/Cargo.toml
+@@ -73,7 +73,8 @@ assert_matches = "1.5.0"
+ mls-rs-core = { path = "../mls-rs-core", version = "0.27.0", features = ["test_suite"] }
+ mls-rs-crypto-hpke = { path = "../mls-rs-crypto-hpke", default-features = false, version = "0.21.0", features = ["test_utils"] }
+ 
+-[target.'cfg(mls_build_async)'.dependencies]
++# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
++[target.'cfg(all())'.dependencies]
+ async-trait = "0.1.74"
+ 
+ [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+diff --git a/mls-rs-crypto-rustcrypto/build.rs b/mls-rs-crypto-rustcrypto/build.rs
+new file mode 100644
+index 00000000..c917efe0
+--- /dev/null
++++ b/mls-rs-crypto-rustcrypto/build.rs
+@@ -0,0 +1,6 @@
++// Cera: Proton's workspaces build mls-rs async with `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo
++// does not read for a dependency, so each crate of mls-rs that reads the flag sets it for itself.
++fn main() {
++    println!("cargo::rustc-check-cfg=cfg(mls_build_async)");
++    println!("cargo::rustc-cfg=mls_build_async");
++}
+diff --git a/mls-rs-crypto-traits/Cargo.toml b/mls-rs-crypto-traits/Cargo.toml
+index c9f82037..b3cf8f94 100644
+--- a/mls-rs-crypto-traits/Cargo.toml
++++ b/mls-rs-crypto-traits/Cargo.toml
+@@ -19,7 +19,8 @@ mockall = { version = "0.14", optional = true }
+ maybe-async = "0.2.10"
+ zeroize = { version = "1", default-features = false, features = ["alloc", "zeroize_derive"] }
+ 
+-[target.'cfg(mls_build_async)'.dependencies]
++# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
++[target.'cfg(all())'.dependencies]
+ async-trait = "0.1.74"
+ 
+ [lints.rust]
+diff --git a/mls-rs-crypto-traits/build.rs b/mls-rs-crypto-traits/build.rs
+new file mode 100644
+index 00000000..c917efe0
+--- /dev/null
++++ b/mls-rs-crypto-traits/build.rs
+@@ -0,0 +1,6 @@
++// Cera: Proton's workspaces build mls-rs async with `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo
++// does not read for a dependency, so each crate of mls-rs that reads the flag sets it for itself.
++fn main() {
++    println!("cargo::rustc-check-cfg=cfg(mls_build_async)");
++    println!("cargo::rustc-cfg=mls_build_async");
++}
+diff --git a/mls-rs-identity-x509/Cargo.toml b/mls-rs-identity-x509/Cargo.toml
+index 0dd699ff..867e1845 100644
+--- a/mls-rs-identity-x509/Cargo.toml
++++ b/mls-rs-identity-x509/Cargo.toml
+@@ -18,7 +18,8 @@ maybe-async = "0.2.10"
+ thiserror = { version = "2", optional = true }
+ 
+ # Async mode dependencies
+-[target.'cfg(mls_build_async)'.dependencies]
++# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
++[target.'cfg(all())'.dependencies]
+ async-trait = "0.1.74"
+ 
+ [dev-dependencies]
+diff --git a/mls-rs-identity-x509/build.rs b/mls-rs-identity-x509/build.rs
+new file mode 100644
+index 00000000..c917efe0
+--- /dev/null
++++ b/mls-rs-identity-x509/build.rs
+@@ -0,0 +1,6 @@
++// Cera: Proton's workspaces build mls-rs async with `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo
++// does not read for a dependency, so each crate of mls-rs that reads the flag sets it for itself.
++fn main() {
++    println!("cargo::rustc-check-cfg=cfg(mls_build_async)");
++    println!("cargo::rustc-cfg=mls_build_async");
++}
+diff --git a/mls-rs/Cargo.toml b/mls-rs/Cargo.toml
+index d702b978..d5fff075 100644
+--- a/mls-rs/Cargo.toml
++++ b/mls-rs/Cargo.toml
+@@ -83,7 +83,8 @@ hex = { version = "^0.4.3", default-features = false, features = ["serde", "allo
+ mls-rs-crypto-awslc = { path = "../mls-rs-crypto-awslc", optional = true, version = "0.25" }
+ 
+ # Async mode dependencies
+-[target.'cfg(mls_build_async)'.dependencies]
++# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
++[target.'cfg(all())'.dependencies]
+ futures = { version = "0.3.25", default-features = false, features = ["alloc"]}
+ async-trait = "0.1.74"
+ 
+@@ -92,7 +93,7 @@ portable-atomic = { version = "1.5.1", default-features = false, features = ["cr
+ portable-atomic-util = { version = "0.2", default-features = false, features = ["alloc"] }
+ spin = { version = "0.10", default-features = false, features = ["portable_atomic"] }
+ 
+-[target.'cfg(mls_build_async)'.dev-dependencies]
++[target.'cfg(all())'.dev-dependencies]
+ futures-test = "0.3.25"
+ 
+ [dev-dependencies]
+diff --git a/mls-rs/build.rs b/mls-rs/build.rs
+new file mode 100644
+index 00000000..c917efe0
+--- /dev/null
++++ b/mls-rs/build.rs
+@@ -0,0 +1,6 @@
++// Cera: Proton's workspaces build mls-rs async with `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo
++// does not read for a dependency, so each crate of mls-rs that reads the flag sets it for itself.
++fn main() {
++    println!("cargo::rustc-check-cfg=cfg(mls_build_async)");
++    println!("cargo::rustc-cfg=mls_build_async");
++}

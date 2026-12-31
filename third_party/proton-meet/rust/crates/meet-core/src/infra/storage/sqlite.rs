@@ -19,6 +19,42 @@ impl Deref for Db {
     }
 }
 
+/// A raw 256-bit SQLCipher key for a store on disk (Cera): given as is, with no passphrase stretching, and zeroed
+/// when dropped. Cera builds SQLite as SQLCipher, so a store opened without one is plain SQLite.
+#[derive(Clone)]
+pub struct StoreKey(zeroize::Zeroizing<[u8; 32]>);
+
+impl StoreKey {
+    #[must_use]
+    pub fn new(bytes: [u8; 32]) -> Self {
+        Self(zeroize::Zeroizing::new(bytes))
+    }
+
+    /// The statements that open an encrypted store: the key first, then the page size, which SQLCipher keeps per
+    /// connection (as Cera's patch to Proton's Mail SDK does for its own stores).
+    fn pragmas(&self) -> zeroize::Zeroizing<String> {
+        let hex: String = self.0.iter().map(|byte| format!("{byte:02x}")).collect();
+        zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{hex}'\";\nPRAGMA cipher_page_size = 8192;\n"))
+    }
+}
+
+impl std::fmt::Debug for StoreKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StoreKey(..)")
+    }
+}
+
+impl Db {
+    /// Opens a store encrypted under `key`, making it if it is not there. A store made under another key, or a plain
+    /// one, fails at its first read.
+    pub fn open_keyed(path: &str, key: &StoreKey) -> Result<Self, StorageError> {
+        let conn = rusqlite::Connection::open(path).map_err(|error| StorageError::Db { source: error })?;
+        conn.execute_batch(&key.pragmas())
+            .map_err(|error| StorageError::Db { source: error })?;
+        Ok(Self(conn))
+    }
+}
+
 impl Database for Db {
     async fn open(path: &str) -> Result<Self, StorageError> {
         let conn =
@@ -292,7 +328,8 @@ impl Db {
         let mut raw_blob = HashMap::<String, Value>::with_capacity(count);
         for i in 0..count {
             let col = row.as_ref().column_name(i)?;
-            let sql_value = SqlValue::try_from(row.get_ref(i)?).map_err(rusqlite::Error::from)?;
+            // Cera: rusqlite 0.38, where reading a value cannot fail (0.39 made it a `TryFrom`).
+            let sql_value = SqlValue::from(row.get_ref(i)?);
             let value = match sql_value {
                 SqlValue::Null => Value::Null,
                 SqlValue::Integer(i) => Value::Number(Number::from(i)),

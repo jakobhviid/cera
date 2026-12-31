@@ -71,6 +71,62 @@ Cargo prunes it after 0001 (no version moved), used only when the SDK is built o
 | `0029-an-answer-keeps-the-persons-reminders.patch` | Sends the reminders an invitation's copy has back with an answer where the SDK's plan skipped them (`plan_event`, `CalendarNotificationsUpdate::Skip`): Proton takes a personal part without `Notifications` as asking for the calendar's, so a first Accept or Maybe, or Yes after Maybe, set the calendar's reminders in place of the ones the person set (found on the VM, 2026-12-31). The web calendar's answer sends the ones the event has (`getChangePartstatActions.ts`). Its tests are the SDK's `rsvp::answer::basic` (a case with the person's own) and Cera's `an_invitations_reminders_are_the_persons_own` (ARCHITECTURE.md, "Using the SDK") |
 | `0030-a-sandboxed-files-quarantine-kept.patch` | Keeps the quarantine mark the system gives a file a sandboxed process writes (`FileQuarantineXattr::set_quarantine_xattr`, macOS only): the sandbox refuses a change to `com.apple.quarantine` (EPERM), so the SDK's own mark failed every attachment it wrote in Cera's core process on the Mac, an invitation's, a reply's, an update's and a cancellation's `invite.ics` among them, and none of those mails went, nor the change that waited on its mail (found on test VM 2, 10E3). A file already marked is left as it is; one with no mark gets the SDK's. Nothing changes on Linux, where the setter does nothing (ARCHITECTURE.md, "Using the SDK") |
 
+## proton-meet
+
+Proton Meet's core, `proton-meet-core`, with the git dependencies it builds on, for native Meet (ROADMAP.md, "Proton
+Meet inside Cera"; docs/design/meet-native-spike.md). It builds into `shared/cera-meet` behind that crate's feature
+`meet`, which the app does not turn on yet; the gate builds it once (`cera-dev --features meet`).
+
+- **From:** [ProtonMeet/mobile-app](https://github.com/ProtonMeet/mobile-app) `094c1b85` (2026-10-23), the public
+  mirror of Proton Meet's mobile apps, whose Rust workspace (`rust/`) holds the core (1.3.11) beside the Flutter app.
+- **License:** GPL-3.0 (`proton-meet/LICENSE`), compatible with Cera's AGPL-3.0. The dependencies keep their own
+  notices beside them: Proton's `meet-client`, `meet-common` and `meet-type` GPL-3.0; `esdicawt`, `mimi-rs`,
+  beltram's `ciborium` and `coset` forks Apache-2.0; nexun-foundation's `mls-rs` and OtaK's `mls-spec` Apache-2.0
+  or MIT.
+- **What was taken:** only the paths Cera builds, each source at the revision Proton's `rust/Cargo.lock` pins, with
+  `git archive` (`taken` in `upstream.toml`): each crate's `Cargo.toml` and `src`, each workspace's root manifest, the
+  licences and the READMEs a manifest names. Never the mobile apps' bindings (`frb`, uniffi, the FFI), the CLI, the
+  fuzzers, benches, examples, tests or test vectors, or mls-rs's other crypto backends.
+
+| Folder | Source, revision |
+|---|---|
+| `proton-meet/` (`LICENSE`, `rust/`) | `ProtonMeet/mobile-app` 094c1b85 |
+| `proton-meet/vendor/client` | `ProtonMeet/meet-client` e613e48: the mobile app's submodule `vendor/client`, whose pointer the mirror leaves out (its URL is Proton's internal GitLab); e613e48 is the last commit before the mirror's, and its crates' dependencies are the ones the mirror's `Cargo.lock` lists |
+| `proton-meet/deps/meet-common`, `meet-type`, `esdicawt` | `ProtonMeet/...` 37f4b951, 17ffbe38, 3437489 |
+| `proton-meet/deps/mls-rs`, `mimi-rs` | `nexun-foundation/...` df9f89a, d33c7e0 |
+| `proton-meet/deps/mls-spec` | `OtaK/mls-spec` a91b04a, branch `feat/draft-galore` |
+| `proton-meet/deps/ciborium`, `coset` | `beltram/...` b5eb16c (`simple-value+cde`), 26e0d90 (`status-list`) |
+
+Cargo loads every member a workspace root lists, so each trimmed workspace's members are trimmed to the ones copied
+(patch `0001` of `meet`, `mls-rs`, `esdicawt` and `meet-common`); the targets a manifest declares from files not
+copied (an mls-rs bench, say) are never loaded for a dependency, and stay. Cera's root `Cargo.toml` excludes
+`third_party/proton-meet` from Cera's workspace, depends on `proton-meet-core` by path with its default feature
+(muon's `unsealed`, as Proton's apps build it, which lets a test point it at a fake Proton), and sends each git URL
+Proton's manifests name to its copy (`[patch."https://github.com/..."]`), so a build fetches no git repository;
+`.cargo/config.toml` gives Proton's registry the name these manifests use, `proton_public`, beside `proton`.
+
+The lock is Cera's. The crates the core adds are at the versions Proton's own lock has, but for `email_address`
+0.2.9 (0.2.10 breaks `meet-identifiers`); Proton's crypto stays at the SDK's versions (patch `meet/0005`); and a few
+of Cera's crates moved within their semver range because the core asks for it: anyhow 1.0.104, regex 1.13.1, rand
+0.9.5, getrandom 0.4.3 and typenum 1.20.1, and the wasm crates Cera never builds.
+
+### Cera's patches to Meet's core
+
+Each source's are in `proton-meet/patches/<source>/`, applied in order from inside that source's copy with `git
+apply` (for `meet`, from `proton-meet/` itself); the tree here has them applied. A source with none has a README
+there saying so.
+
+| Patch | What and why |
+|---|---|
+| `meet/0001`, `mls-rs/0001`, `esdicawt/0001`, `meet-common/0001` `-only-the-members-cera-builds.patch` | Lists only the workspace members copied: Cargo loads every member of a workspace whose crate it builds, and would fail on one left out |
+| `meet/0002-the-store-is-ceras-sqlcipher-under-a-key.patch` | The core's store (each user's record and encrypted keys, `infra/storage`) on Cera's SQLite: `rusqlite` 0.38 without `bundled`, the version Proton's Mail SDK in Cera has, so its `libsqlite3-sys` is Cera's SQLCipher build and one `sqlite3` links into Cera's binary (the core pinned `=0.39.0` with its own bundled SQLite, which Cargo refuses beside Cera's: two packages link `sqlite3`). And the store encrypted: `App::new_with_store_key` takes an optional raw 256-bit key (`StoreKey`), given first on each connection with the page size, as Cera's SDK patch 0008 does; `App::new` keeps a plain store, as Proton's apps have it |
+| `meet/0003-a-library-alone.patch` | Builds the core as a Rust library alone: the `cdylib` is the mobile apps' and the web's, and would be linked for nothing in each of Cera's builds |
+| `meet/0004-ciboriums-fork-by-path.patch` | Names beltram's `ciborium` fork by path (with `esdicawt/0002`, `meet-common/0002`, `mimi-rs/0001`, `coset/0001`): Proton's workspaces patch crates.io's `ciborium` with the fork for everything, which in Cera's workspace would swap it under Proton's Mail SDK too (its search index). By path, only Meet's crates use the fork |
+| `meet/0005-protons-crypto-at-ceras-versions-and-backend.patch` | Asks for `proton-crypto` 0.13.0, `proton-crypto-account` 0.19.0 and `proton-srp` 0.8.2 with Proton's Rust OpenPGP (`rustpgp`), as Cera's SDK has them, where the core asked for 0.13.2, 0.19.2 and 0.8.3 on the default gopenpgp (Go, and libclang to bind it): a newer requirement would move the SDK's crypto in Cera's lock, and one copy of Proton's crypto serves both. The core uses only the backend-agnostic providers |
+| `meet/0006-a-request-observer-before-each-request.patch` | `App::set_request_observer`: a function asked before each request the core sends (its API through muon, the MLS service through reqwest, the MLS WebSocket), which may refuse it (`HttpClientError::Refused`), so Cera counts and guards Meet's requests as it does the SDK's. Requests muon makes on its own (a token's refresh, an unauthenticated session) pass it by |
+| `mls-rs/0002-async-without-a-rustflag.patch` | Gives each crate of mls-rs that reads `cfg(mls_build_async)` a `build.rs` that sets it, and its async-only dependencies as `cfg(all())`: Proton's workspaces pass `--cfg mls_build_async` in their `.cargo/config.toml`, which Cargo reads only from where it runs, never for a dependency, and a flag in Cera's own config would rebuild all of Cera (and leave a build with `RUSTFLAGS` set without it) |
+| `esdicawt/0002`, `meet-common/0002`, `mimi-rs/0001`, `coset/0001` `-ciboriums-fork-by-path.patch` | As `meet/0004` |
+
 ## Following Proton's changes
 
 `cera-upstream` (`tools/upstream`) compares the revision recorded for a source with a newer one. Clones live in

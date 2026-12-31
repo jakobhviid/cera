@@ -19,7 +19,8 @@ mockall = { version = "0.14", optional = true }
 maybe-async = "0.2.10"
 zeroize = { version = "1", default-features = false, features = ["alloc", "zeroize_derive"] }
 
-[target.'cfg(mls_build_async)'.dependencies]
+# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
+[target.'cfg(all())'.dependencies]
 async-trait = "0.1.74"
 
 [lints.rust]

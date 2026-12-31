@@ -17,6 +17,7 @@ pub mod mls_response_ext;
 pub mod muon;
 pub mod ports;
 pub mod proton_response_ext;
+pub mod request_observer;
 pub mod storage;
 pub mod tls_pinning;
 pub mod unleash_api;

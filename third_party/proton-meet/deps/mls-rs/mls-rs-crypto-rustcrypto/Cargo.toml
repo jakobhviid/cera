@@ -73,7 +73,8 @@ assert_matches = "1.5.0"
 mls-rs-core = { path = "../mls-rs-core", version = "0.27.0", features = ["test_suite"] }
 mls-rs-crypto-hpke = { path = "../mls-rs-crypto-hpke", default-features = false, version = "0.21.0", features = ["test_utils"] }
 
-[target.'cfg(mls_build_async)'.dependencies]
+# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
+[target.'cfg(all())'.dependencies]
 async-trait = "0.1.74"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

@@ -7,6 +7,8 @@ mod idb;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
 #[cfg(not(target_family = "wasm"))]
+pub use sqlite::StoreKey;
+#[cfg(not(target_family = "wasm"))]
 mod sqlite_test;
 
 pub mod error;

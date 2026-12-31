@@ -1,0 +1,12 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 28098a02..2bcac927 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,5 +1,6 @@
+ [workspace]
+-members = ["cose-key-confirmation", "cose-key", "cose-key-set", "cose-key-thumbprint", "esdicawt", "esdicawt-spec", "spice-oidc-cwt", "status-list"]
++# Cera: only the members Cera builds, the ones it copies (third_party/README.md, "How a copy is held").
++members = ["cose-key-confirmation", "cose-key", "cose-key-set", "cose-key-thumbprint", "esdicawt", "esdicawt-spec", "spice-oidc-cwt"]
+ resolver = "2"
+ 
+ [workspace.package]

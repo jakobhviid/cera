@@ -1,0 +1,17 @@
+[package]
+name = "cera-meet"
+description = "Proton Meet in Cera: the glue between Cera's core and Proton's Meet core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cera-core = { workspace = true }
+# Proton's Meet core, vendored and patched (third_party/README.md, "proton-meet"): only with `meet`, which the gate
+# builds once (tools/agents/gate.sh), so the rest of Cera's builds and tests never wait for it.
+proton-meet-core = { workspace = true, optional = true }
+
+[features]
+meet = ["dep:proton-meet-core"]

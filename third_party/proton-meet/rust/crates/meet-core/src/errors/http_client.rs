@@ -53,6 +53,9 @@ pub enum HttpClientError {
     MlsNetworkTimeout,
     #[error("Mls HTTP error: {message}")]
     MlsHttpError { message: String },
+    /// Cera: refused unsent by the app's request observer (`infra::request_observer`).
+    #[error("Refused unsent: {0}")]
+    Refused(String),
     #[error("GroupInfo is empty")]
     GroupInfoEmpty,
     #[error("GroupInfo summary is empty")]

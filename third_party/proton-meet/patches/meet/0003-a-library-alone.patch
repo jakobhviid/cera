@@ -1,0 +1,14 @@
+diff --git a/rust/crates/meet-core/Cargo.toml b/rust/crates/meet-core/Cargo.toml
+index 236ff118..5a3f5073 100644
+--- a/rust/crates/meet-core/Cargo.toml
++++ b/rust/crates/meet-core/Cargo.toml
+@@ -4,7 +4,8 @@ version = "1.3.11"
+ edition = "2024"
+ 
+ [lib]
+-crate-type = ["rlib", "cdylib"]
++# Cera links the core into its own binary as a library alone; the cdylib is the mobile apps' and the web's.
++crate-type = ["rlib"]
+ 
+ [dependencies]
+ base64 = { workspace = true }

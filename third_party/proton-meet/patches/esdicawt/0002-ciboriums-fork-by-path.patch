@@ -1,0 +1,15 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 2bcac927..81d4e420 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -24,7 +24,9 @@ status-list = { path = "status-list" }
+ 
+ # CBOR
+ coset = { version = "0.3", git = "https://github.com/beltram/coset.git", branch = "status-list" }
+-ciborium = "0.2"
++# Cera: beltram's fork by path, which Proton's workspaces patch crates.io's with; named here alone, so Proton's Mail
++# SDK in Cera keeps crates.io's.
++ciborium = { path = "../ciborium/ciborium" }
+ 
+ # crypto
+ signature = "2.2"

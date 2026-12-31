@@ -34,10 +34,11 @@ mls-rs-crypto-traits = { path = "../mls-rs-crypto-traits", features = ["mock"], 
 wasm-bindgen-test = { version = "0.3" }
 getrandom = { version = "0.2", features = ["js"] }
 
-[target.'cfg(mls_build_async)'.dependencies]
+# Cera: async always (build.rs), so these always: a target's cfg is read from the flags, never from build.rs.
+[target.'cfg(all())'.dependencies]
 async-trait = "0.1.74"
 
-[target.'cfg(mls_build_async)'.dev-dependencies]
+[target.'cfg(all())'.dev-dependencies]
 futures-test = "0.3.25"
 
 [lints.rust]

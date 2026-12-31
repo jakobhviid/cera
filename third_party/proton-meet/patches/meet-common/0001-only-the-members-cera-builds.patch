@@ -1,0 +1,14 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 8c88f354..fffbaba5 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,8 +1,7 @@
+ [workspace]
++# Cera: only the members Cera builds, the ones it copies (third_party/README.md, "How a copy is held").
+ members = [
+     "meet-identifiers",
+-    "meet-app-components",
+-    "meet-app-components-macros",
+     "meet-mls",
+     "meet-policy",
+     "proton-claims",

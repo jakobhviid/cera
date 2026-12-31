@@ -288,6 +288,8 @@ pub struct WsClient {
     listener_generation: Arc<StdMutex<u64>>,
     #[allow(unused)]
     enable_prod_tls_pinning: bool,
+    /// Cera: asked before each connection (`infra::request_observer`).
+    observer: crate::infra::request_observer::ObserverCell,
 }
 
 impl WsClient {
@@ -322,7 +324,15 @@ impl WsClient {
             pong_timeout_seconds: Arc::new(Mutex::new(None)),
             listener_generation: Arc::new(StdMutex::new(0)),
             enable_prod_tls_pinning,
+            observer: Default::default(),
         }
+    }
+
+    /// Cera: shares the observer of the HTTP client beside it, so one observer sees both.
+    #[must_use]
+    pub fn with_observer(mut self, observer: crate::infra::request_observer::ObserverCell) -> Self {
+        self.observer = observer;
+        self
     }
 
     pub fn set_worker_cookie_bridge_enabled(&self, enabled: bool) {
@@ -504,6 +514,9 @@ impl WsClient {
 #[async_trait]
 impl WebSocketClient for WsClient {
     async fn connect(&self, base64_sd_kbt: &str) -> Result<(), anyhow::Error> {
+        self.observer
+            .ask("GET", "v1/ws")
+            .map_err(|refused| anyhow::anyhow!("Refused unsent: {refused}"))?;
         let _connect_guard = self.connect_lock.lock().await;
 
         #[cfg(all(target_family = "wasm", feature = "insecure-tls"))]

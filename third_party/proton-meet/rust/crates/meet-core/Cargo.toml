@@ -4,7 +4,8 @@ version = "1.3.11"
 edition = "2024"
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+# Cera links the core into its own binary as a library alone; the cdylib is the mobile apps' and the web's.
+crate-type = ["rlib"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -46,7 +47,9 @@ mls-trait.workspace = true
 mls-rs-crypto-rustcrypto.workspace = true
 url = "2.5.4"
 rand.workspace = true
-ciborium = "0.2.2"
+# beltram's fork, which Proton's workspace patches crates.io's with; Cera names it here alone, so Proton's Mail SDK
+# keeps crates.io's.
+ciborium = { path = "../../../deps/ciborium/ciborium" }
 serde_bytes = "0.11"
 zstd = "0.13"
 ed25519-dalek = { version = "2.1", features = ["pem", "pkcs8", "rand_core"] }
@@ -139,7 +142,9 @@ muon = { workspace = true, features = [
     "transport-reqwest-rustls",
     "transport-hyper",
 ] }
-rusqlite = { version = "=0.39.0", features = ["bundled", "serde_json"] }
+# Cera's SQLite: the rusqlite of Proton's Mail SDK, over Cera's SQLCipher build (libsqlite3-sys with
+# bundled-sqlcipher, from Cera's workspace), since one binary links one sqlite3.
+rusqlite = { version = "0.38", features = ["serde_json"] }
 tokio = { workspace = true }
 tempfile = "3"
 http = "1"

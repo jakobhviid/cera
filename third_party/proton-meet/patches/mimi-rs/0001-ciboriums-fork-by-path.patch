@@ -1,0 +1,15 @@
+diff --git a/mimi-content/Cargo.toml b/mimi-content/Cargo.toml
+index fcf2cbd6..388250bc 100644
+--- a/mimi-content/Cargo.toml
++++ b/mimi-content/Cargo.toml
+@@ -25,7 +25,9 @@ comrak = { version = "0.49", default-features = false, features = [
+ ], optional = true }
+ hmac = { version = "0.12", optional = true }
+ sha2 = { version = "0.10", optional = true }
+-ciborium = "0.2"
++# Cera: beltram's fork by path, which Proton's workspaces patch crates.io's with; named here alone, so Proton's Mail
++# SDK in Cera keeps crates.io's.
++ciborium = { path = "../../ciborium/ciborium" }
+ 
+ [dev-dependencies]
+ pretty_assertions = "1.4"

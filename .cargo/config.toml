@@ -1,3 +1,6 @@
 # Proton's public Cargo registry, which the SDK's crates depend on (ARCHITECTURE.md, "Proton's SDK").
 [registries.proton]
 index = "sparse+https://rust-registry.proton.me/index/"
+# The same registry under the name Proton's Meet core gives it (third_party/README.md, "proton-meet").
+[registries.proton_public]
+index = "sparse+https://rust-registry.proton.me/index/"
