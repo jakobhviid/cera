@@ -95,16 +95,17 @@ web calendar's view rather than the calendar's settings (to check with a web ses
 services, but `cera_calendar::links` recognises only Proton Meet, Zoom, Google Meet, Teams and Slack huddles, so an
 event with a Webex link shows no Join: built with *Meeting links* ("After the basics").
 
-**From 10E3 (the Mac's Calendar, part 3, merged 2026-12-31):** a drag or a move key on the Mac sets the event's zone to
-the Mac's own (the update mail says GMT-08:00); people added to one event of a series (This Event) are dropped without
-a word, since the core's `single_edit` keeps the series' people, and the Mac's card offers no This Event | All Events
-there (both platforms); a holiday calendar's Delete Calendar… sends the person to Proton's page on both platforms,
-though Proton asks no password for it and `remove_holidays` exists (only `cera-dev` uses it); Show Invitation in Mail
-does not select the message in conversation mode on the Mac (`MailModel.takePending` matches a message ID, the rows
-carry conversation IDs); an invitation's own reminders cannot be edited on the Mac; events found by search have no
-Open in their Go To level; GNOME's zone page does not call the core's `zone_moved`; the Mac has no end-zone choice
-when both ends share a zone; the zone picker's rows show a ⌘ icon; the Invitations popover's rows carry no note, the
-core giving none; minor: the inspector widens with a long repeat label, and the empty time stays drawn after a paste.
+**From 10E3 (the Mac's Calendar, part 3, merged 2026-12-31), left by MI:** events found by search have no Open in
+their Go To level, and the zone picker's rows show a ⌘ icon (Go To's files, with MD or MR); GNOME's zone page does not
+call the core's `zone_moved`; the Invitations popover's rows carry no note, the core giving none, and GNOME has none
+either (a design question for the maintainer before it is built); minor: the inspector widens with a long repeat
+label, and the empty time stays drawn after a paste.
+
+**From MI (the Mac's Calendar events and booking pages, merged 2026-12-31, wire protocol 32):** "Invitees" is said
+in the Mac's pane only, not yet in its alert ("Send Update to 3 Invitees"), Email Attendees… or the person popover;
+`found::short_day` (English `strftime`) still feeds the Invitations rows and `found::when_words`; Show Message
+selects only Inbox messages, since the Mac's Mail list opens only `all:inbox` (with MB); the booking page's dialog
+has no Delete button, only the row's menu (which asks first): GNOME's dialog is the reference.
 
 **From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
@@ -122,8 +123,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From MN2 (native Meet, merged 2026-12-31):** Proton's Meet core (1.3.11, `fetch_access_token`) sends the joining
   name in the clear (`DisplayName`) beside `EncryptedDisplayName` when it asks for the call's token: Proton's, to
   report or patch with MN4.
-- **From MH (the Mac's Calendar grid, merged 2026-12-31), with MI:** the English dates left in `cera_calendar::card`
-  and the refused change's "Dismiss" line; plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
+- **From MH (the Mac's Calendar grid, merged 2026-12-31):** plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
   unshifted on a Danish one).
 - **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the Colour submenu names its colours with a
   check, no swatches (SwiftUI's context menus draw no coloured images: an `NSMenu` may); dragging a row up to pin it
@@ -387,6 +387,8 @@ it off once it is checked.
   a reply's background the window's own; Go To one list in every window (built on GNOME, 2026-12-28; left: the
   composer's recipient menu and the event popover's own layout still in their own order, the Mac); the tray
   icon telling new mail at a glance, and its click showing what it should with no second step.
+- **Booking pages on the Mac** (MI, 2026-12-31): made, edited, copied and deleted from Cera Calendar's sidebar,
+  the booked mark and "Booked through…" line on an event booked through one (a paid plan; checked on the fake only).
 - **Calendar sharing** (2B): Share… with a Proton user and by link, the invitation accepted, a link's access changed
   and revoked; then, as the one it was shared with (read-only and with Edit), Calendar Settings… changing its name,
   colour, description and notifications, the owner's own unchanged (built on GNOME, 2026-12-29; seen on the VM on a
@@ -1806,16 +1808,16 @@ the beta.
 | ME | **The conversation, completed** | New Viewer Window and tabs, the trackers shield, text zoom, the lock's words and popover, the Proton badge, a link's address on hover, the person pane beside the conversation, attachments' thumbnails, print, and the 10B and 10B2 left lines | `mac/Mail/Conversation/` | MC | L | Sonnet, high |
 | MF | **The composer, completed** | Recipient tokens' menus, signatures, inline pictures, spelling, and the 10C left lines | `mac/Mail/Composer/` | none | M | Sonnet, medium |
 | MG1 | **Settings and accounts, the rest** | The 9A left lines, New Mail notifications per account, About's notice, the Sync page's Mac half (S3) | `mac/Shared/Settings/`, `mac/Shared/Accounts/`; core `settings_page` | none | M | Sonnet, medium |
-| MG2 | **Mail rules and Proton's address settings** | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line) | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
+| MG2 | **Mail rules and Proton's address settings** | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line); the rest of Calendar's settings (left by MI) | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
 | MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
-| MI | **Calendar's events and booking pages** | "From 10E3" in Found, to fix; booking pages (built on GNOME, 4C); the rest of Calendar's settings; Invitees named; Recent Mail and Upcoming Events on the contact card | `mac/Calendar/Event/`, `mac/Calendar/Sheets/`, `mac/Contacts/`; core `calendar_pane`, `booking` | MH | L | Sonnet, high |
+| MI2 | **Recent Mail and Upcoming Events on the contact card**, both platforms (left by MI, merged 2026-12-31: booking pages, the 10E3 fixes and the pane's Invitees are built) | The card's two lists (DESIGN.md, the contact card), their rules and store queries in the core with tests first, then GNOME's card and the Mac's; the rest of "Invitees named" ("From MI") | core `contacts`, `cards`; `linux/`'s contact card; `mac/Contacts/` | GD | M | Sonnet, high |
 | MP | **The system's calendars and contacts, and the local DAV server** | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
 | MR | **The frame** | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MG1, MP (MA, MH and MC merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
+Waves: **P1** MG1, MP (MA, MH and MC merged); **P2** MB, MD, MG2, MR, MI2 (MI merged) (each after the P1 package that owns its files); **P3**
 ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
 **Wire protocol numbers reserved** (the `orchestrate` skill): MI 32, MG1 33, MF 34, GD 35, MB 36, MD 37; the next
@@ -1996,6 +1998,7 @@ Each passes alone and has failed in a gate while other agents built on the machi
   the event loops' first polls and the bodies' prefetch have come; under load those land late and count against
   the test (round 2, 2026-12-31, fixed four this way). A test that fails so is fixed with
   `FakeProton::waits_for_first_polls` and `views::bodies_asked` before its baseline.
+- `cera-call`'s `frames::tests::a_vp9_frame_keeps_nothing_clear` failed once in MG1's gate (2026-12-31).
 - `at_once::a_meeting_changed_shows_at_once_and_goes_back_if_refused` (`at_once.rs:155`) failed once in a merge gate
   (2026-12-31, the room test's fix, a tree that did not touch it).
 - `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
