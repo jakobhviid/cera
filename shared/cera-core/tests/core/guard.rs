@@ -2360,6 +2360,9 @@ async fn an_update_said_and_its_restart_ask_proton_nothing() {
     let mut process = remote::process(&fake).await;
     let (mail, mut heard) = remote::app(&process, App::Mail).await;
     let _pages = mail.open(View::Pages).await.expect("the pages");
+    // The event loops' first polls come in the background, late on a loaded machine: waited for, so the count below is
+    // of the update and its restart alone.
+    fake.waits_for_first_polls().await;
     let before = settled_count(&fake).await;
     process.update_found(Some(cera_core::updates::Found { version: "0.2.0".into(), build: "202701051230".into() }));
     tokio::time::sleep(Duration::from_millis(300)).await;
