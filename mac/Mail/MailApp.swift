@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 struct MailApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @NSApplicationDelegateAdaptor(MailAppDelegate.self) private var delegate
     private let model = ClientModel.shared
 
     init() {
@@ -43,4 +43,13 @@ struct MailApp: App {
         KeyboardShortcutsWindow(model: model)
         SettingsWindow(model: model)
     }
+}
+
+/// Mail's app delegate: Edit ▸ Undo (⌘Z) reaches it from whatever window is in front when no text being edited takes
+/// the key first (the list has its own, the conversation and the sidebar have none), and the core takes back the last
+/// thing done that it can take back (a mark, a move, a snooze, a send still waiting; `undo` in `cera_core::remote`),
+/// or says there is nothing to undo. The core decides what and whether; this only sends the command.
+@MainActor
+final class MailAppDelegate: AppDelegate {
+    @objc func undo(_ sender: Any?) { ClientModel.shared.command("undo") }
 }

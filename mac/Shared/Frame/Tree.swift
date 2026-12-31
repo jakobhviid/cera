@@ -113,7 +113,3 @@ struct Tree: Sendable {
 
     var log: Logger { Logger(subsystem: identity.isEmpty ? "dev.hviid.Cera" : identity, category: kind.rawValue) }
 }
-
-/// The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the Info.plists carry it for About.
-let unofficialNotice =
-    "Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG."

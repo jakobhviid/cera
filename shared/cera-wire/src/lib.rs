@@ -18,6 +18,7 @@
 //! It grows one window at a time: a message is added with the view that draws it, never ahead of it (ROADMAP.md, M3).
 //! Every change to a message after hello raises [`PROTOCOL`].
 
+pub mod about;
 pub mod calendar;
 pub mod composer;
 pub mod drag;

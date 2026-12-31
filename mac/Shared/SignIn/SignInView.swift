@@ -17,7 +17,7 @@ struct SignInView: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
                 .accessibilityHidden(true)
             step
-            Text(unofficialNotice).font(.footnote).foregroundStyle(.secondary)
+            Text(aboutNotice()).font(.footnote).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)

@@ -9,9 +9,7 @@
 pub const PRODUCT_NAME: &str = "Cera";
 
 /// The non-affiliation notice, shown in the About window on every platform (AGENTS.md, "Hard rules").
-pub const NOTICE: &str = "Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or \
-sponsored by Proton AG. \"Proton\", \"Proton Mail\" and \"Proton Calendar\" are used only to describe the service \
-this software works with, and remain the marks of their owner.";
+pub use cera_wire::about::NOTICE;
 
 pub mod account_names;
 pub mod account_picture;

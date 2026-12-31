@@ -30,6 +30,9 @@ final class ClientModel {
     private(set) var settings: [SettingsRow] = []
     /// Cera's own settings alone, always: what follows them outside the window (the style, Open at Login's offer).
     private(set) var preferences: [SettingsRow] = []
+    /// The icon the Dock shows now, and what watches the system's style for the look chosen for it.
+    private var shownIcon = ""
+    private var iconWatch: NSKeyValueObservation?
     /// Words the core said once, to the window in use (the request guard stopped a kind of request), shown over the
     /// window until dismissed.
     var said: String?
@@ -114,6 +117,7 @@ final class ClientModel {
         case .preferences(let rows):
             preferences = rows
             applyStyle()
+            applyIcon()
         case .places, .mailbox, .conversation: break
         // The Contacts app's views are opened by its own model, each with a listener of its own (mac/Contacts/).
         case .contactsSidebar, .contacts, .card: break
@@ -164,6 +168,25 @@ final class ClientModel {
         default: nil
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
+    }
+
+    /// The Dock's and the app switcher's icon while the app runs: the look chosen for the system's style (App Icon in
+    /// the Light Style, in the Dark Style), the picture the core names from the app's assets.
+    func applyIcon() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        guard let row = preferences.first(where: { $0.setting == (dark ? "app-icon-dark" : "app-icon-light") }),
+              case .pictures(let options, let selected)? = row.slots.first?.control,
+              let option = options.first(where: { $0.key == selected }) else { return }
+        let name = Tree.current.nameSuffix.isEmpty ? option.image : option.devImage
+        if shownIcon != name, let image = NSImage(named: name) {
+            shownIcon = name
+            NSApp.applicationIconImage = image
+        }
+        if iconWatch == nil {
+            iconWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+                Task { @MainActor in self?.applyIcon() }
+            }
+        }
     }
 
     /// The core said something once: the request guard stopped a kind of request.
@@ -343,7 +366,7 @@ final class ClientModel {
             openWindow?("signin")
         case "about":
             NSApp.activate()
-            NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: unofficialNotice)])
+            NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: aboutNotice())])
         case "quit-cera": command("quit-cera")
         case "check-for-updates":
             // Sparkle's window is the core's (mac-process-model.md, 7): this app yields its activation to it, as Go To

@@ -11,7 +11,8 @@
 //! Nothing here asks Proton: the rows are made from what the caller read ([`Accounts`]).
 
 use cera_wire::messages::{Question, Value};
-use cera_wire::views::{Choice, Control, SettingsRow, Slot};
+use cera_wire::views::{Choice, Control, Picture, SettingsRow, Slot};
+use crate::app_icon::{AppIcon, Ground, Wax};
 use serde::Serialize;
 
 use crate::account_names::Tint;
@@ -121,9 +122,9 @@ fn controlled(platform: Platform, id: SettingId) -> bool {
     platform != Platform::Mac
         || !matches!(
             id,
-            // The secondary time zone and the default calendar (their pickers), the blocked senders (a list with the
-            // Mail window's sender dialogs), and the app icon (the Mac's own, 8D's).
-            SecondaryZone | DefaultCalendar | BlockedSenders | AppIconLight | AppIconDark | SealWax
+            // The secondary time zone and the default calendar (their pickers) and the blocked senders (a list with the
+            // Mail window's sender dialogs).
+            SecondaryZone | DefaultCalendar | BlockedSenders
         )
 }
 
@@ -286,6 +287,21 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         KeepRunning => switch(now.run_in_background),
         // Off until it is decided, the first time Sparkle reads the feed (`updates::beta_by_default`).
         GetBetaVersions => switch(now.get_beta_versions.unwrap_or(false)),
+        AppIconLight | AppIconDark => {
+            let dark = id == AppIconDark;
+            let look = now.app_icon(Platform::Mac, dark);
+            Control::Pictures {
+                options: Ground::ALL
+                    .iter()
+                    .map(|ground| {
+                        let each = AppIcon { ground: *ground, ..look };
+                        Picture { key: ground.key().to_owned(), title: ground.title().to_owned(), image: each.mac_image(), dev_image: each.mac_dev_image() }
+                    })
+                    .collect(),
+                selected: look.ground.key().to_owned(),
+            }
+        }
+        SealWax => choice_of(&Wax::ALL, Wax::title, now.seal_wax),
         ShowInMenuBar => switch(now.show_in_top_bar),
         ShowNextEventInMenuBar => switch(now.next_event_in_menu_bar),
         Style => choice_of(&pref::Style::ALL, pref::Style::title, now.style),
@@ -746,6 +762,12 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
         ShowNextEventInMenuBar => after.next_event_in_menu_bar = on(value)?,
         Style => after.style = parse(&chosen(value)?)?,
         Colours => after.colours = parse(&chosen(value)?)?,
+        AppIconLight | AppIconDark => {
+            let key = chosen(value)?;
+            let ground = Ground::parse(&key).ok_or_else(|| format!("Cera has no icon {key}."))?;
+            if id == AppIconDark { after.app_icon_dark = Some(ground) } else { after.app_icon_light = Some(ground) }
+        }
+        SealWax => after.seal_wax = parse(&chosen(value)?)?,
         NewestFirst => after.newest_first = on(value)?,
         AfterMove => after.after_move = parse(&chosen(value)?)?,
         MarkRead => after.mark_read = parse(&chosen(value)?)?,
@@ -1140,5 +1162,51 @@ mod tests {
         assert!(!linux.is_empty());
         assert!(pages(Platform::Mac).contains(&Page::Notifications), "the Mac's reminders and invitations are on it");
         assert!(!pages(Platform::Mac).contains(&Page::Shortcuts), "Shortcuts Outside Cera is GNOME's");
+    }
+
+    #[test]
+    fn the_macs_app_icon_is_three_pictures_for_each_style_and_a_wax_kept_as_chosen() {
+        let rows = made(&Preferences::default(), &[]);
+        let light = rows.iter().find(|row| row.key == "set:app-icon-light").expect("App Icon in the Light Style");
+        let Control::Pictures { options, selected } = &light.slots[0].control else { panic!("pictures: {light:?}") };
+        assert_eq!(selected, "ivory", "Ivory until chosen");
+        let images: Vec<(&str, &str)> = options.iter().map(|each| (each.image.as_str(), each.dev_image.as_str())).collect();
+        assert_eq!(
+            images,
+            [("AppIconImage-ivory", "AppIconImageDev-ivory"), ("AppIconImage-ink", "AppIconImageDev-ink"), ("AppIconImage-red", "AppIconImageDev-red")]
+        );
+        assert!(rows.iter().any(|row| row.key == "set:seal-wax") && rows.iter().all(|row| row.key != "set:app-icon-frame"), "the Mac keeps the rounded square");
+
+        // A violet wax shows on the grounds that take it, and a choice is kept for its style alone.
+        let after = set(&Preferences::default(), SettingId::SealWax, &Value::Choice("violet".into())).expect("a wax");
+        let after = set(&after, SettingId::AppIconDark, &Value::Choice("ink".into())).expect("a ground");
+        let rows = made(&after, &[]);
+        let Control::Pictures { options, selected } = &rows.iter().find(|row| row.key == "set:app-icon-dark").expect("dark").slots[0].control else { panic!("pictures") };
+        assert_eq!(selected, "ink");
+        assert_eq!(options.iter().map(|each| each.image.as_str()).collect::<Vec<_>>(), ["AppIconImage-ivory-violet", "AppIconImage-ink-violet", "AppIconImage-red"]);
+        let Control::Pictures { selected, .. } = &rows.iter().find(|row| row.key == "set:app-icon-light").expect("light").slots[0].control else { panic!("pictures") };
+        assert_eq!(selected, "ivory");
+        assert!(set(&after, SettingId::AppIconLight, &Value::Choice("green".into())).is_err());
+    }
+
+    #[test]
+    fn new_mail_has_a_choice_for_each_account_and_folder_switches_only_for_inbox_and_chosen_folders() {
+        use crate::notify::{Choices, NewMail};
+        let mut work = account("u1", "Work", false);
+        work.new_mail = Some(NewMailInput { choices: Choices::default(), places: vec![(7, "Receipts".into()), (9, "Work / Clients".into())] });
+        let mut home = account("u2", "Home", false);
+        home.new_mail = Some(NewMailInput {
+            choices: Choices { new_mail: NewMail::InboxAndChosen, chosen: [9].into() },
+            places: vec![(9, "Family".into())],
+        });
+        let rows = made(&Preferences::default(), &[work, home]);
+        let new_mail = rows.iter().find(|row| row.key == "set:new-mail-notifies").expect("New Mail");
+        assert_eq!(new_mail.slots.iter().map(|slot| slot.label.as_deref()).collect::<Vec<_>>(), [Some("Work"), Some("Home")]);
+        let places: Vec<(&str, &str, bool)> = rows
+            .iter()
+            .filter(|row| row.group.starts_with("Chosen Folders"))
+            .map(|row| (row.group.as_str(), row.title.as_str(), matches!(row.slots[0].control, Control::Switch { on: true, .. })))
+            .collect();
+        assert_eq!(places, [("Chosen Folders · Home", "Family", true)], "only Home chose folders");
     }
 }

@@ -203,7 +203,43 @@ private struct SlotControl: View {
                 Spacer()
                 Text(words).foregroundStyle(.secondary)
             }
+        case .pictures(let options, let selected):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                HStack(spacing: 14) {
+                    ForEach(options, id: \.key) { option in
+                        PictureButton(option: option, chosen: option.key == selected) {
+                            model.change(row.setting, account: slot.account, to: .choice(option.key))
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+/// One picture of a choice among pictures (App Icon's grounds): the app's own asset the core names, outlined in the
+/// accent colour while it is the one chosen.
+private struct PictureButton: View {
+    let option: Picture
+    let chosen: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 4) {
+                Image(Tree.current.nameSuffix.isEmpty ? option.image : option.devImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 56, height: 56)
+                    .padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(chosen ? Color.accentColor : .clear, lineWidth: 2))
+                Text(option.title).font(.caption)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.title)
+        .accessibilityAddTraits(chosen ? [.isSelected] : [])
     }
 }
 

@@ -84,6 +84,20 @@ impl Wax {
     }
 }
 
+impl AppIcon {
+    /// The name of the Mac's picture of this look in the apps' assets: `AppIconImage-` and the ground, with `-violet`
+    /// where the ground takes the wax (`mac/make-icons.py`; the rounded square is the only frame there).
+    pub fn mac_image(self) -> String {
+        let drawn = self.drawn();
+        format!("AppIconImage-{}{}", drawn.ground.key(), if drawn.wax == Wax::Violet { "-violet" } else { "" })
+    }
+
+    /// The Dev build's picture of the ground: its blue dot stands for every wax.
+    pub fn mac_dev_image(self) -> String {
+        format!("AppIconImageDev-{}", self.ground.key())
+    }
+}
+
 /// The frame the three drawings stand in: on GNOME each is its own object with a lower edge (a landscape letter, a
 /// page, a portrait card); on the Mac all three are in Apple's rounded square. Linux offers both; the Mac is held to its
 /// rounded square by Apple's design (maintainer, 2026-12-29).

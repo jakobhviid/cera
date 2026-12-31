@@ -32,7 +32,7 @@ use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, Picture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1475,6 +1475,15 @@ pub enum Control {
     Text { value: String, placeholder: String },
     Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<Question> },
     Note { words: String },
+    Pictures { options: Vec<Picture>, selected: String },
+}
+
+#[uniffi::remote(Record)]
+pub struct Picture {
+    pub key: String,
+    pub title: String,
+    pub image: String,
+    pub dev_image: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -2531,6 +2540,13 @@ pub fn intent_not_ready_words() -> String {
 #[uniffi::export]
 pub fn focus_accounts_command() -> String {
     cera_wire::intents::FOCUS_ACCOUNTS.to_owned()
+}
+
+/// The non-affiliation notice, as GNOME's About window shows it (AGENTS.md, "Say that we are unofficial"): the Mac's
+/// About panel and sign-in page show these words, never their own.
+#[uniffi::export]
+pub fn about_notice() -> String {
+    cera_wire::about::NOTICE.to_owned()
 }
 
 #[uniffi::export]

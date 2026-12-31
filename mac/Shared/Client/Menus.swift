@@ -149,7 +149,7 @@ private final class DockTarget: NSObject {
 /// The app's life (docs/design/mac.md, "The Dock and the app's life"): closing the last window does not quit it; a
 /// click on its Dock icon with no window opens one; the Dock menu is the core's.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
