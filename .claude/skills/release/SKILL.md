@@ -33,8 +33,8 @@ debug build and the release build), the Flatpak's runtime, SDK and downloads in 
 `ci/release.sh vm [BUILD]`); run it there with `lab/gnome-vm/run-in-session.sh -d /home/tester/.local/opt/cera/bin/cera`.
 
 **The Mac's part is opt-in: only `build --mac` makes it** (`--no-mac` is the default, kept as a no-op for old habits). The Mac
-app is not released before 11B, so a build without `--mac` is exactly the Linux files, as before 8E, and takes no time on
-the maintainer's laptop. With `--mac` it runs beside those from the start (`logs/mac.log`): the worktree is copied to a checkout of its own on
+app is not released yet (the maintainer's word; `--mac` goes away then, the Mac part the default again), so a build without
+`--mac` is exactly the Linux files, as before 8E, and takes no time on the maintainer's laptop. With `--mac` it runs beside those from the start (`logs/mac.log`): the worktree is copied to a checkout of its own on
 the build Mac (`Developer/Private/cera-release`, `CERA_MAC_CHECKOUT`; never the everyday one), the signing team
 (`mac/Config/Local.xcconfig`) and the App Store Connect key's IDs (`mac/.env.local`) are copied there on the Mac from a
 checkout that has them, never through the workstation, and `ci/mac.sh release VERSION BUILD` runs `mac/release.sh` in a
@@ -49,9 +49,12 @@ the signing lines. **The Mac may be away:** with no `MAC_HOST` (`ci/.env.local`)
 Linux's alone and says in capitals that the Mac's part was skipped; a Mac build that fails says so, with `logs/mac.log`
 and `logs/mac-release.log`. Neither fails the Linux build. A build made with `--mac` has `mac` in its manifest, and a disk image if the Mac part was
 built. **`publish` refuses a build whose manifest holds the disk image unless it is given `--mac` too** (and refuses
-`--mac` for a build with none), since the Mac app is not released before 11B: until then publish a build made without
-`--mac`. Until 11B the casks and the release's text have no Mac part, so a `.dmg` published with `--mac` is only
-uploaded, not offered. The core's Developer ID profile: `mac/release-profile.py check` shows what the team has,
+`--mac` for a build with none), since the Mac app is not released yet: until the maintainer says so, publish a build made
+without `--mac`. **With `--mac`, `publish` also writes the casks' Mac part** (11B; `ci/cask.py --mac-sha256`: `on_macos`
+at the build's version, the disk image's URL and sha256, `app "Cera Mail.app"`, `uninstall quit:` the four bundle IDs,
+`zap`) and the release's text offers the image. **Without `--mac`, the tap's cask keeps its Mac part as it stands**
+(`--keep-mac-of`), each part with a version of its own, so a Linux-only publish never takes the Mac's away. `auto_updates
+true` joins the Mac part with Sparkle (11A sets `SPARKLE` in `ci/cask.py`). The core's Developer ID profile: `mac/release-profile.py check` shows what the team has,
 `make` registers the App ID (App Groups, communication and time-sensitive notifications) and makes the profile; a
 release fetches the active one by itself when none is saved or the saved one has expired. A capability turned on after a
 profile was made needs a new profile (delete the old in the developer portal, `make`).

@@ -24,7 +24,7 @@
 # target/release-cache and the Flatpak's runtime, SDK and state in ~/.cache/cera-flatpak (CERA_FLATPAK_HOME), so a
 # build after another takes minutes.
 #
-# With --mac, and only then (the Mac app is not released before 11B, so a build is the Linux files alone and takes no
+# With --mac, and only then (the Mac app is not released yet, so a build is the Linux files alone and takes no
 # time on the maintainer's laptop), the Mac's disk image is made beside the others, on the build Mac: the worktree is
 # copied to a checkout of its own there (CERA_MAC_CHECKOUT, default Developer/Private/cera-release, never the everyday
 # one), mac/release.sh runs in a Terminal window of the maintainer's session (`ci/mac.sh release`: Developer ID,
@@ -33,7 +33,9 @@
 # alone and says the Mac's part was skipped, and a Mac build that fails says so and keeps its log (logs/mac.log);
 # neither fails the Linux build. The manifest's "mac" says which, and is there only for a build made with --mac.
 # --no-mac is the default, kept as a no-op. `publish` refuses a build that holds a disk image unless it is given --mac
-# too.
+# too, and with --mac writes the casks' Mac part at the build's version (`ci/cask.py --mac-sha256`); without it a cask
+# the tap holds with a Mac part keeps that part as it stands (`--keep-mac-of`), so a Linux-only release never takes the
+# Mac's away.
 #
 # Publishing a beta holds each file to the manifest; tags the commit `vVERSION-build.BUILD` (signed by the SSH agent's
 # key; the commit must be on origin/develop) and pushes the tag; makes the release as a draft titled
@@ -320,9 +322,9 @@ cmd_publish() {
   version=$(manifest "$out" version)
   build=$(manifest "$out" build)
   commit=$(manifest "$out" commit)
-  # The Mac app is not released before 11B: a build that holds its disk image goes out only when asked for by name.
+  # The Mac app is not released yet (the maintainer's word): a build that holds its disk image goes out only when asked for by name.
   if grep -q '"cera-[^"]*-arm64\.dmg"' "$out/manifest.json"; then
-    [ "$mac" = 1 ] || die "this build holds the Mac's disk image, and the Mac app is not released before 11B (ROADMAP.md): publish it with --mac to put the image on the release, or make a build without --mac"
+    [ "$mac" = 1 ] || die "this build holds the Mac's disk image: publish it with --mac to put the image on the release and the Mac's part in the casks, or make a build without --mac"
   elif [ "$mac" = 1 ]; then
     die "--mac: this build has no Mac disk image (ci/release.sh build --mac)"
   fi
@@ -342,9 +344,14 @@ PY
   local files=()
   while IFS= read -r name; do files+=("$out/$name"); done < <(python3 -I -c \
     'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["files"]))' "$out/manifest.json")
-  local tarball=cera-$version-$build-x86_64.tar.gz sha
+  local tarball=cera-$version-$build-x86_64.tar.gz sha dmg=cera-$version-$build-arm64.dmg mac_sha="" mac_cask=()
   sha=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]]["sha256"])' \
     "$out/manifest.json" "$tarball")
+  if [ "$mac" = 1 ]; then
+    mac_sha=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]]["sha256"])' \
+      "$out/manifest.json" "$dmg")
+    mac_cask=(--mac-sha256 "$mac_sha")
+  fi
 
   git fetch --quiet origin develop --tags
   git merge-base --is-ancestor "$commit" origin/develop || die "the build's commit $commit is not on origin/develop: push it first"
@@ -373,7 +380,12 @@ PY
     printf 'Linux (x86_64): `brew install --cask jakobhviid/tap/%s`, or unpack `%s` anywhere and run `cera/bin/cera`. ' "$([ "$channel" = beta ] && echo cera@beta || echo cera)" "$tarball"
     printf 'The Flatpak, `%s`, runs on any distribution with Flatpak: `flatpak install --user %s` (GNOME'"'"'s runtime comes from Flathub). ' "${tarball%.tar.gz}.flatpak" "${tarball%.tar.gz}.flatpak"
     printf 'Cera needs glibc 2.43, GNOME 49'"'"'s libraries (libadwaita 1.8, GTK 4.18) and WebKitGTK 6.0 or newer: Fedora 44 and newer, Ubuntu 26.04 LTS and newer, Arch. '
-    printf '`SHA256SUMS` holds the checksum. The Mac app is not built yet.\n\n'
+    printf '`SHA256SUMS` holds the checksum. '
+    if [ "$mac" = 1 ]; then
+      printf 'Mac (Apple silicon, macOS 26 or newer): `brew install --cask jakobhviid/tap/%s`, or open `%s` and drag Cera Mail onto Applications.\n\n' "$([ "$channel" = beta ] && echo cera@beta || echo cera)" "$dmg"
+    else
+      printf 'The Mac app is not built yet.\n\n'
+    fi
     printf 'Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.\n'
   } > "$body"
 
@@ -381,8 +393,8 @@ PY
     echo "dry run: would tag $commit as $tag, push it, release \"$title\" ($channel) with:"
     printf '  %s\n' "${files[@]##*/}"
     echo "--- notes ---"; cat "$body"; echo "---"
-    python3 -I ci/cask.py --channel "$channel" --version "$version" --build "$build" --sha256 "$sha" > "$TMPDIR/cask.rb"
-    echo "would write cera@beta$([ "$channel" = stable ] && echo ' and cera') in the tap: $TMPDIR/cask.rb"
+    python3 -I ci/cask.py --channel "$channel" --version "$version" --build "$build" --sha256 "$sha" ${mac_cask[@]+"${mac_cask[@]}"} > "$TMPDIR/cask.rb"
+    echo "would write cera@beta$([ "$channel" = stable ] && echo ' and cera') in the tap: $TMPDIR/cask.rb$([ "$mac" = 1 ] || echo ' (a Mac part the tap holds is kept as it stands)')"
     echo "would build the page from the releases with this one added and push it to gh-pages (ci/release.sh page)"
     return
   fi
@@ -427,10 +439,19 @@ PY
   local clone=$TMPDIR/tap-$build
   rm -rf "$clone"
   git clone --quiet --depth 1 "$tap_url" "$clone"
-  python3 -I ci/cask.py --channel beta --version "$version" --build "$build" --sha256 "$sha" > "$clone/Casks/cera@beta.rb"
+  # A cask is written whole, from the new version: the Mac's part is at this version with --mac, else the tap's own
+  # (if it has one) is carried over, and a Linux-only release takes nothing away.
+  local casks_folder=$clone/Casks
+  cask_for() { # CHANNEL FILE: the cask made into a file beside the old, then put in its place
+    local keep=()
+    [ "$mac" = 1 ] || keep=(--keep-mac-of "$2")
+    python3 -I ci/cask.py --channel "$1" --version "$version" --build "$build" --sha256 "$sha" \
+      ${mac_cask[@]+"${mac_cask[@]}"} ${keep[@]+"${keep[@]}"} > "$2.new" && mv "$2.new" "$2"
+  }
+  cask_for beta "$casks_folder/cera@beta.rb"
   local moved="cera@beta"
   if [ "$channel" = stable ]; then
-    python3 -I ci/cask.py --channel stable --version "$version" --build "$build" --sha256 "$sha" > "$clone/Casks/cera.rb"
+    cask_for stable "$casks_folder/cera.rb"
     moved="cera, cera@beta"
   fi
   # The tap's README lists every cask; its own script keeps the list (the tap's checks fail a change that leaves it).

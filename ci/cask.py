@@ -1,19 +1,95 @@
 #!/usr/bin/env python3
 """Write Cera's Homebrew cask for a build, as `ci/release.sh publish` puts it in the tap (jakobhviid/homebrew-tap):
-`cera@beta` for the beta channel, `cera` for stable. Linux alone while there is no Mac app (ROADMAP.md, M3); the
-Mac's part comes with it, as Vox Nubis's casks have one. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md), which edits
-its casks in place; Cera's is written whole, being one part. Standard library only.
+`cera@beta` for the beta channel, `cera` for stable. Adapted from Vox Nubis's (THIRD-PARTY-NOTICES.md), which edits
+its casks in place; Cera's is written whole. Standard library only.
 
     ci/cask.py --channel beta|stable --version 0.1.0 --build 202612261800 --sha256 HEX
+               [--mac-sha256 HEX | --keep-mac-of CASK]
+
+`--sha256` is x86_64's tarball, the `on_linux` part. The `on_macos` part, the disk image for Apple silicon, is written
+first (as Vox Nubis's casks have it) in one of two cases: `--mac-sha256` gives the build's own disk image's, and the
+part is at this version; `--keep-mac-of` names the cask the tap holds now, and its `on_macos` part is carried over as
+it stands (a release made without the Mac's part must not take the Mac's away from a cask that has it). With neither
+the cask is Linux's alone, exactly as it was before the Mac app was released. Each part has a version of its own, as
+in Vox Nubis's, since a release carries the Mac only when it was built for it (`ci/release.sh publish --mac`).
 """
 
 import argparse
 import re
+import sys
+from pathlib import Path
+
+# Whether the Mac part has `auto_updates true`: Sparkle updates the app by itself, so `brew upgrade` leaves it be. A
+# cask without the line is upgraded by `brew upgrade` as any other, which is right until Sparkle is there. 11A (Sparkle
+# and the restart, ROADMAP.md) sets this True in the commit that builds Sparkle in, and nothing else here changes.
+SPARKLE = False
+
+# The cask's first lines: why it is Linux's alone (until a release has a Mac part), or one for both.
+LINUX_ONLY_NOTE = """\
+  # Why on_linux alone: there is no Mac app yet (ROADMAP.md, M3); its part comes with it, as Vox Nubis's casks have.
+"""
+BOTH_NOTE = """\
+  # Why one cask for both systems: `brew install --cask jakobhviid/tap/{token}` is the one command on either. Each part
+  # has a version of its own, as a release carries the Mac only when it was built for it.
+"""
+
+# The Mac's part (docs/design/mac-process-model.md, 7, "The Homebrew cask"). The disk image holds Cera Mail.app and
+# nothing else, the other two apps and the core inside it (Contents/Applications, Contents/Helpers), so there is one
+# `app` stanza.
+MAC_PART = """\
+  on_macos do
+    version "{version},{build}"
+    sha256 "{sha256}"
+
+    # The notarized app, for Apple silicon alone.
+    url "https://github.com/jakobhviid/cera/releases/download/{tag}/cera-#{{version.csv.first}}-#{{version.csv.second}}-arm64.dmg"
+
+{auto_updates}    depends_on arch: :arm64
+    depends_on macos: :tahoe
+
+    app "Cera Mail.app"
+
+    # Why: an upgrade or an uninstall quits a running Cera first, the three apps and then the core last (a core quit
+    # alone makes the apps open it again), so the old version does not run on, and the files are free to be replaced.
+    uninstall quit: [
+      "dev.hviid.Cera",
+      "dev.hviid.Cera.Calendar",
+      "dev.hviid.Cera.Contacts",
+      "dev.hviid.Cera.Core",
+    ]
+
+    # Why these: the apps and the core are sandboxed, so what Cera keeps (the stores, the settings, the logs, the
+    # notification permission) is in their containers, and the socket and the attachments in the App Group's. Open at
+    # Login's registration goes with the bundle. A Dev build's containers (`dev.hviid.Cera.Dev*`) are not named: each
+    # name is exact, never `dev.hviid.Cera*`. The session's Keychain item is not a file, and stays; Keychain Access
+    # removes it.
+    zap trash: [
+      "~/Library/Containers/dev.hviid.Cera",
+      "~/Library/Containers/dev.hviid.Cera.Calendar",
+      "~/Library/Containers/dev.hviid.Cera.Contacts",
+      "~/Library/Containers/dev.hviid.Cera.Core",
+      "~/Library/Group Containers/*.dev.hviid.Cera",
+    ]
+
+    caveats <<~EOS
+      Open Cera Mail, Cera Calendar or Cera Contacts and sign in to your Proton
+      account in the browser. Your session is kept in the Mac's keychain, never
+      your password.
+
+      Cera keeps running in the background when its windows are closed, for
+      notifications; Quit Cera in its menu bar item ends it. An upgrade quits a
+      running Cera first.
+
+      Cera is an independent, unofficial project, not affiliated with,
+      endorsed by, or sponsored by Proton AG.
+    EOS
+  end
+
+"""
 
 CASK = """\
 cask "{token}" do
-  # Why on_linux alone: there is no Mac app yet (ROADMAP.md, M3); its part comes with it, as Vox Nubis's casks have.
-  on_linux do
+{note}{mac_part}  on_linux do
     version "{version},{build}"
     sha256 "{sha256}"
 
@@ -152,21 +228,52 @@ end
 """
 
 
-def cask(channel, version, build, sha256):
+def kept_mac_part(text):
+    """The `on_macos` part of a cask as the tap holds it, from its first line to its `  end` and a blank line, or
+    None where the cask has none."""
+    lines = text.split("\n")
+    start = next((index for index, line in enumerate(lines) if line == "  on_macos do"), None)
+    if start is None:
+        return None
+    end = next((index for index in range(start + 1, len(lines)) if lines[index] == "  end"), None)
+    if end is None:
+        raise SystemExit("cask.py: the cask to keep the Mac's part of has an on_macos part with no end")
+    return "\n".join(lines[start : end + 1]) + "\n\n"
+
+
+def cask(channel, version, build, sha256, mac_sha256=None, keep_mac_of=None):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit(f"cask.py: {version} is not a version (X.Y.Z)")
     if not re.fullmatch(r"\d{12}", build):
         raise SystemExit(f"cask.py: {build} is not a build number (YYYYMMDDHHMM)")
-    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
-        raise SystemExit("cask.py: the sha256 is not 64 hex digits")
+    for digest in (sha256, mac_sha256):
+        if digest is not None and not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise SystemExit("cask.py: the sha256 is not 64 hex digits")
+    if mac_sha256 is not None and keep_mac_of is not None:
+        raise SystemExit("cask.py: --mac-sha256 and --keep-mac-of are two ways to the same part: give one")
     beta = channel == "beta"
+    token = "cera@beta" if beta else "cera"
+    # A beta's files are under its own tag; a stable release's are the same files under vX.Y.Z.
+    tag = "v#{version.csv.first}-build.#{version.csv.second}" if beta else "v#{version.csv.first}"
+    mac_part = ""
+    if mac_sha256 is not None:
+        mac_part = MAC_PART.format(
+            version=version,
+            build=build,
+            sha256=mac_sha256,
+            tag=tag,
+            auto_updates="    auto_updates true\n" if SPARKLE else "",
+        )
+    elif keep_mac_of is not None and Path(keep_mac_of).is_file():
+        mac_part = kept_mac_part(Path(keep_mac_of).read_text()) or ""
     return CASK.format(
-        token="cera@beta" if beta else "cera",
+        token=token,
+        note=BOTH_NOTE.format(token=token) if mac_part else LINUX_ONLY_NOTE,
+        mac_part=mac_part,
         version=version,
         build=build,
         sha256=sha256,
-        # A beta's files are under its own tag; a stable release's are the same files under vX.Y.Z.
-        tag=f"v#{{version.csv.first}}-build.#{{version.csv.second}}" if beta else "v#{version.csv.first}",
+        tag=tag,
         name="Cera for Proton (beta)" if beta else "Cera for Proton",
         desc="Proton Mail, Calendar and Contacts (unofficial, beta channel)"
         if beta
@@ -180,8 +287,19 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--build", required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--mac-sha256")
+    parser.add_argument("--keep-mac-of", metavar="CASK")
     arguments = parser.parse_args()
-    print(cask(arguments.channel, arguments.version, arguments.build, arguments.sha256), end="")
+    sys.stdout.write(
+        cask(
+            arguments.channel,
+            arguments.version,
+            arguments.build,
+            arguments.sha256,
+            arguments.mac_sha256,
+            arguments.keep_mac_of,
+        )
+    )
 
 
 if __name__ == "__main__":

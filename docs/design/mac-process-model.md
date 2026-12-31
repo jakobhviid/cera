@@ -556,10 +556,18 @@ installs; the new core starts and opens again each app that had a window shown (
 the place the core kept, each composer on its draft. An app that was not open is not started; a core that ran alone
 comes back alone.
 
-**The Homebrew cask:** the Mac's part of `jakobhviid/tap/cera` and `cera@beta` (`ci/cask.py`): `app "Cera Mail.app"`,
-`auto_updates true` (Sparkle updates it), `uninstall quit:` the four bundle IDs (a quit asks the core to finish
-first, as Quit Cera does), and `zap` the containers and the group container. Open at Login's registration goes with
-the bundle.
+**The Homebrew cask:** the Mac's part of `jakobhviid/tap/cera` and `cera@beta` (`ci/cask.py`, written when a release is
+published with `--mac`): `on_macos` with the disk image `cera-VERSION-BUILD-arm64.dmg`, `depends_on arch: :arm64` and
+`macos: :tahoe` (the deployment target, 26), one `app "Cera Mail.app"` (the disk image holds that bundle alone, the
+other two apps and the core inside it), `uninstall quit:` the four bundle IDs in that order, the apps first and the core
+last (a core quit alone makes the apps open it again; a quit asks the core to finish first, as Quit Cera does), and
+`zap trash:` the four containers, each by its exact name, and the group container `*.dev.hviid.Cera`, never
+`dev.hviid.Cera*`, which would take a Dev build's too. Open at Login's registration goes with the bundle. The session's
+Keychain item is not a file: `zap` leaves it, and Keychain Access removes it. **`auto_updates true`** comes with Sparkle
+(11A): `SPARKLE` in `ci/cask.py` is False until then, so `brew upgrade` upgrades the app itself, and the one commit that
+builds Sparkle in sets it True (Sparkle then updates the app, and `brew upgrade` leaves it, as Vox Nubis's cask does).
+A release made without the Mac's part (`publish` with no `--mac`) carries the tap's Mac part over as it stands
+(`--keep-mac-of`), so it never takes the Mac's away. The Linux part is as it was.
 
 ### Names fixed for good
 
