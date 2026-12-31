@@ -38,6 +38,10 @@ final class GoToModel {
     /// `search-events`, `calendar-settings`, `event`, `zone`).
     static var calendarFacts: (@MainActor () -> CalendarFacts)?
     static var calendarAct: (@MainActor (String, String) -> Bool)?
+    /// The Mail window's list, its number on the wire, set by that app's model: the core reads the list's selection
+    /// from it, for the commands on the selection, Move to… and Label As… (cera_core::remote, Go To over the Mail
+    /// window). None before the list is open.
+    static var mailView: (@MainActor () -> UInt64?)?
     /// The window and the view that had the focus before the card showed, given it back when it closes.
     private weak var window: NSWindow?
     private weak var responder: NSResponder?
@@ -67,6 +71,8 @@ final class GoToModel {
             card?.openContacts(text: text, facts: facts)
         } else if here == "calendar", let facts = Self.calendarFacts?() {
             card?.openCalendar(text: text, facts: facts, dates: dates)
+        } else if here == "mail", !overViewer, let view = Self.mailView?() {
+            card?.openMail(text: text, view: view, dayFirst: Self.dayFirst)
         } else {
             card?.open(here: here, text: text)
         }
@@ -77,6 +83,14 @@ final class GoToModel {
     func openZones(purpose: String, current: String?) {
         guard prepare(text: "") else { return }
         card?.openZones(text: "", purpose: purpose, current: current)
+    }
+
+    /// A row's Move to, Label As or Snooze (`command`: `move-to`, `label-as`, `snooze`), from its hover button, a menu
+    /// or the viewer's toolbar: the core's picker alone, on the rows `rows` of the list `view` (none from a viewer
+    /// window), named in its title when they are not the list's selection.
+    func openPicker(_ command: String, rows: [String], view: UInt64?) {
+        guard prepare(text: "") else { return }
+        card?.openPicker(command: command, rows: rows, view: view, dayFirst: Self.dayFirst)
     }
 
     /// The person popover's Events "›" (PersonModel): the card shows the level it opened, the person's actions behind it
@@ -202,6 +216,19 @@ final class GoToModel {
         }
     }
 
+    /// The card shows over a conversation's own window (Open in New Window), which has no selection of the list's.
+    private var overViewer: Bool {
+        window?.identifier?.rawValue.hasPrefix("conversation") == true
+    }
+
+    /// The locale writes numeric dates day first, for a time typed in Snooze's picker (as the Calendar window reads
+    /// one).
+    private static var dayFirst: Bool {
+        let format = DateFormatter.dateFormat(fromTemplate: "dMy", options: 0, locale: .current) ?? "d/M/y"
+        guard let day = format.firstIndex(of: "d"), let month = format.firstIndex(of: "M") else { return true }
+        return day < month
+    }
+
     private static func kind(_ app: AppKind) -> Kind {
         switch app {
         case .calendar: .calendar
@@ -210,9 +237,9 @@ final class GoToModel {
         }
     }
 
-    /// The acts Go To's rows name (cera_core::remote, Go To): `copy`, `open-link`, `command`, `settings`, and the
-    /// Calendar window's `show-date`, `search-events`, `calendar-settings`, `event` (an act on the event in view) and
-    /// `zone` (the zone picked for the event's start or end).
+    /// The acts Go To's rows name (cera_core::remote, Go To): `copy`, `open-link`, `command`, `said`, `settings`, and
+    /// the Calendar window's `show-date`, `search-events`, `calendar-settings`, `event` (an act on the event in view)
+    /// and `zone` (the zone picked for the event's start or end).
     private func perform(_ act: String, _ value: String) {
         switch act {
         case "copy":
@@ -230,6 +257,9 @@ final class GoToModel {
             if Self.calendarAct?(act, value) != true {
                 ClientModel.shared.note("Go To: an act this window does not do: \(act)")
             }
+        case "said":
+            // Done in the core (a move, a label, a snooze): its words are said, nothing more to do here.
+            break
         case "settings":
             ClientModel.shared.note("Go To: settings \(value)")
             NSApp.activate()

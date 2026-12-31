@@ -367,6 +367,11 @@ final class ConversationModel {
 
     /// The core's command on a mailbox row by its key: a message's, or the conversation's own (its window's toolbar).
     func run(_ name: String, onRow key: String) {
+        if ["move-to", "label-as", "snooze"].contains(name) {
+            // Go To's card with the core's picker, on this row alone, named in its title.
+            GoToModel.shared.openPicker(name, rows: [key], view: nil)
+            return
+        }
         guard let client = ClientModel.shared.client else { return }
         ClientModel.shared.note("asked: \(name) on a message")
         let command = Command(

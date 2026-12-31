@@ -53,6 +53,7 @@ final class MailModel {
         guard let client = ClientModel.shared.client else { return }
         let listening = self.listening ?? Listening()
         self.listening = listening
+        GoToModel.mailView = { MailModel.shared.list?.wire() }
         if placesView == nil { placesView = client.open(what: .places, listener: listening) }
         if list == nil { show(place) }
     }
@@ -163,6 +164,9 @@ final class MailModel {
         case "show-headers", "show-original":
             guard let conversation, let newest = conversation.newest else { return true }
             conversation.text(of: newest, original: name == "show-original")
+        case "move-to", "label-as", "snooze":
+            // Go To's card with the core's picker, on these rows (GNOME's hover buttons and menus open the same).
+            GoToModel.shared.openPicker(name, rows: keys, view: list?.wire())
         case "new-event-from-message":
             // On the conversation's newest message, as Reply answers it (GNOME's `with_mail::from_mail_window`).
             guard let conversation, let newest = conversation.newest else { return true }
