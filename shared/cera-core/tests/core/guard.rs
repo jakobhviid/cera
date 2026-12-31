@@ -10324,6 +10324,36 @@ async fn the_calendar_apps_inspector_invitations_and_empty_time_ask_what_gnomes_
     process.quit();
 }
 
+/// A change held on the card of an event that repeats (`remote::calendar_edit`): the card comes again with it drawn (a
+/// reminder more) over the held bar, read from the store alone ([`ASKS_NOTHING`]), as GNOME's card keeps it in its
+/// rows (found on test VM 2: a held reminder, zone or rule left the Mac's card as it was).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_change_comes_back_drawn_on_the_card_asking_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit};
+    let event = cera_core::calendar::EventFields { repeat: Some("FREQ=DAILY".into()), ..crate::calendar::fields("Lab review", 10, 11) };
+    let fake = remote::kept_calendars_holding(event).await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&app, "Lab review").await;
+    let reminders = |pane: &CalendarAnswer| match pane {
+        CalendarAnswer::Pane { pane } => pane.groups.iter().find(|group| group.group == "reminders").map(|group| group.reminders.len()),
+        _ => None,
+    };
+    let shown = app.calendar(CalendarRequest::Pane { key: key.clone() }).await.expect("answer");
+    assert!(matches!(&shown, CalendarAnswer::Pane { pane } if pane.held.is_none() && !pane.scope.is_empty()), "{shown:?}");
+    let before = settled_count(&fake).await;
+    let held = app.calendar(CalendarRequest::Edit { key: key.clone(), edit: EventEdit::AddReminder, scope: None }).await.expect("answer");
+    assert!(matches!(&held, CalendarAnswer::Pane { pane } if pane.held.is_some()), "{held:?}");
+    assert_eq!(reminders(&held), reminders(&shown).map(|count| count + 1), "{held:?}");
+    within("a held change drawn on the card", &ASKS_NOTHING, settled_count(&fake).await - before, 0);
+    let let_go = app.calendar(CalendarRequest::Discard { key: key.clone() }).await.expect("answer");
+    assert!(matches!(&let_go, CalendarAnswer::Done { .. }), "{let_go:?}");
+    let again = app.calendar(CalendarRequest::Pane { key }).await.expect("answer");
+    assert_eq!(reminders(&again), reminders(&shown), "let go: {again:?}");
+    process.quit();
+}
+
 /// The Calendar app's move keys, Copy and Paste over the wire (`remote::calendar_edit`), as GNOME's window makes them: a
 /// burst of two presses one move ([`MOVED_AT_ONCE`]), the first press answered with nothing; Copy read from the store
 /// ([`EVENT_COPIED`]); each Paste one event made ([`EVENT_PASTED`]).

@@ -35,6 +35,9 @@ struct InvitationsButton: View {
 
 private struct InvitationsList: View {
     let events: EventModel
+    /// The rows' height, measured: a popover gives a scroll view no height of its own, so it is as tall as its rows
+    /// up to 420 points, and scrolls beyond.
+    @State private var rowsHeight: CGFloat = 80
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -51,8 +54,9 @@ private struct InvitationsList: View {
                                 InvitationLine(row: row, events: events)
                             }
                         }
+                        .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { rowsHeight = $0 }
                     }
-                    .frame(maxHeight: 420)
+                    .frame(height: min(rowsHeight, 420))
                 }
             } else {
                 ProgressView().controlSize(.small).padding(20)

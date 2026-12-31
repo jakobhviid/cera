@@ -550,6 +550,7 @@ budget (below, "The request guard"). Should a loop slip through all the same, th
 | The SDK's feature flag task asks for the flags of no account as soon as the context starts, before a kept account has opened, then the account's own when it opens: Unleash's flags (`/feature/v2/frontend`) twice at every start; and each account opened made it ask every open account's flags again (`OnUserContextMapChanged`), so a second account asked the first one's twice (found 2026-12-30: the fake's `/feature/v2/frontend`, the lab accounts' `/core/v4/features`) | Patch 0026: the task waits five seconds for an account before it asks the flags of no account, and asks each open account once a round (every ten minutes, or back in the foreground after a minute), an account added asking its own alone. A start with a kept account asks Unleash's flags and the legacy ones once each, as Proton's web app does once a load (`guard.rs`, `FLAGS_AT_A_START`: 2, and `CORE_PROCESS_STARTED` 6 where it was 7). The fake holds one account to a core, so the second account's part is read, not run |
 | The SDK's answering sends no note with an answer, though Proton keeps one per attendee and its web calendar sends it (Reply with a Note), and the event's session key it needs is private to the SDK's decryptor | Patch 0028: `RsvpEvent::answer_with_note` seals the note with the event's session key (`CalendarEventDecryptor::session_key`, made public), signs it as the web calendar does and sends it as the attendee's `Comment` in the answer's own request; the reply mailed carries it too. A note that cannot be sealed is `RsvpError::NoteNotSealed`, never an answer sent without it (tested: `an_update_says_what_changed_and_an_answer_carries_a_note`) |
 | The SDK's answering leaves the reminders out of the personal part it sends when it plans to keep them (`CalendarNotificationsUpdate::Skip`), and Proton takes a personal part without them as asking for the calendar's: a first Accept or Maybe, or Yes after Maybe, put the calendar's reminders in place of the ones the person set on their copy (found on the VM, 2026-12-31) | Patch 0029: a skipped update sends back the reminders the event has, as the web calendar's answer does; and Cera hands the SDK the store's copy's own reminders where the event it fetched by UID has none (`answer::keep_own_reminders`). Same one request (tested: `an_invitations_reminders_are_the_persons_own`, and the SDK's `rsvp::answer::basic`) |
+| On the Mac every file the SDK writes in the core's sandbox is quarantined by the system as it is written, and the SDK then sets `com.apple.quarantine` itself (`set_quarantine_xattr`), which the sandbox refuses (EPERM): every attachment it wrote failed, an invitation's, a reply's, an update's and a cancellation's `invite.ics` among them, so none of those mails went, an answer reached Proton's event without its reply to the organiser, and a change that tells people was lost with its mail; the error came after the Undo wait, so the foot line said it only once, after the card had moved on (found on test VM 2, 10E3, 2026-12-31) | Patch 0030: a file already quarantined keeps the system's mark. Nothing changes on Linux, where the setter does nothing. Seen working on test VM 2 (2026-12-31: an answer's reply, a held change and its update, an invitation and a cancellation, each at the other lab account) |
 
 ### The request guard
 
@@ -3355,6 +3356,26 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   `the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_ask`). On the Mac a sheet over the window,
   drawn from the fields (`mac/Calendar/Sheets/`), the open and save panels moving the files; Cera Calendar declares
   `.ics` and `webcal:`, handed to Import… and Subscribe to Calendar…. Flatpak: no change.
+- **The rest of making events** (10E3; wire protocol 23; `remote::calendar_more`, `remote::calendar_share`,
+  `cera_core::calendar_invitations`, `calendar_repeat`, `calendar_share`). The same `ToCore::Calendar` message:
+  `Invitations` (the toolbar's inbox, read from the store with no request, since the calendars are filled whole by
+  their own step), `Note` (Reply with a Note's count and whether Send may go), `Mail { act }` (Show Invitation, Show
+  Message, Email Attendees…, answered with `Show { app, route }`: Mail's message, or a composer by
+  `Route::NewMessageTo`), `Repeat` (Custom…'s page, answered with `RepeatPage`), `UpNext` (the inspector in Day with
+  nothing chosen: the event up next today, else `Words`), `Slot` (the empty time chosen by a click or the keys,
+  stepped by the core as GNOME's grid steps it), `NewEventWith` (Go To's person level, the new event's card),
+  `Share`, `ShareEdit` and `ShareClose` (Share Calendar…'s sheet by session, `calendar_share`, the upgrade notice on a
+  free plan asking nothing). `EventEdit` gains the zone (`calendar_edits::zone_moved`, the clock kept), Repeat's
+  choice and Custom…, people added and removed and the reminders one by one; `Drag` gains `start_only` (the top
+  edge) and `to` (onto the all-day row, or an all-day event to a time); `FromCore::CalendarGhost` draws where the move
+  keys put an event until they rest; Go To opens the zone picker for the event open (`Route::OpenZones`). A change
+  held on the card (an event that repeats or has people) comes back as the card again with the held edits drawn on
+  it as they will be made and the held bar under it (`held_shown`), as GNOME's card keeps them in its rows; the held
+  bar is made from the event as stored, so it names who is told. Each reads the store only or asks what GNOME asks
+  (`the_calendar_apps_inspector_invitations_and_empty_time_ask_what_gnomes_window_asks`,
+  `a_held_change_comes_back_drawn_on_the_card_asking_nothing`). On the Mac the Invitations button and popover, the
+  Share sheet, the Custom… sheet, the zone picker in Go To, the slot and the ghost drawn on the grid; Swift decides
+  nothing. Flatpak: no change.
 - **Undo** is the command `undo`: a message on its way or a draft just discarded taken back first (the composer's
   flights, above), else the last mark the core did put back (`triage::Undo::Marks`), or the last move taken back to
   where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo" otherwise; ten

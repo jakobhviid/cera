@@ -398,16 +398,23 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
 
 /// The card of the event `key`: read from the store, with what the card keeps of it.
 async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
-    let Some(Found { item, open, calendars }) = inner.calendars.found(key) else { return gone() };
+    let Some(Found { mut item, open, calendars }) = inner.calendars.found(key) else { return gone() };
     let zone = zone_shown();
     let target = edits::target(&item.occurrence);
-    let fields = open.read_target(&target).await.ok();
+    let mut fields = open.read_target(&target).await.ok();
     let details = open.kept_calendar_details(&item.calendar.id).await;
     let names = CardNames::read(std::slice::from_ref(&open)).await;
     let clock = clock_of(inner, &zone);
-    let name_of = names_of(&names, &item.user_id);
     let held = inner.calendar_edits.held_bar(key, &item, &names);
     let scope = locked(&inner.calendar_edits.scopes).get(key).copied();
+    // What the card holds is drawn as it will be made: a time, zone, rule, person or reminder changed shows changed
+    // while the held bar (made from the event as stored) waits, as GNOME's card keeps it in its rows.
+    let kept = locked(&inner.calendar_edits.kept).get(key).cloned().unwrap_or_default();
+    if let Some(fields) = fields.as_mut().filter(|_| !kept.is_empty()) {
+        let applying = Applying { zone: zone.clone(), week_start: inner.calendars.week_start(), details: details.clone() };
+        held_shown(&mut item, fields, &kept, &applying);
+    }
+    let name_of = names_of(&names, &item.user_id);
     let now = Zoned::now().with_time_zone(zone.clone());
     // An invitation standing: the person's copy as the store keeps it (no request), for their note and what the
     // organiser's last update changed, as GNOME's card reads it.
@@ -432,6 +439,35 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
         changed,
     };
     CalendarAnswer::Pane { pane: pane::pane(&making) }
+}
+
+/// The edits `kept` for the event `item` made to its `fields` and to what the card reads of the occurrence (its title,
+/// place, times and people), so the card shows what is held.
+fn held_shown(item: &mut Item, fields: &mut EventFields, kept: &[EventEdit], applying: &Applying) {
+    for edit in kept {
+        apply(fields, edit, applying);
+    }
+    let occurrence = &mut item.occurrence;
+    for edit in kept {
+        match edit {
+            EventEdit::Title { .. } => occurrence.summary.clone_from(&fields.title),
+            EventEdit::Place { .. } => occurrence.location = Some(fields.location.clone()).filter(|place| !place.is_empty()),
+            EventEdit::When { .. } | EventEdit::Zone { .. } => occurrence.occurrence.when = fields.when.clone().into(),
+            EventEdit::AddPeople { .. } | EventEdit::RemovePerson { .. } => {
+                occurrence.attendees.retain(|attendee| fields.attendees.iter().any(|invitee| invitee.email.eq_ignore_ascii_case(&attendee.person.email)));
+                for invitee in &fields.attendees {
+                    if !occurrence.attendees.iter().any(|attendee| attendee.person.email.eq_ignore_ascii_case(&invitee.email)) {
+                        let person = crate::invitations::Person { name: None, email: invitee.email.clone() };
+                        occurrence.attendees.push(crate::calendar::Attendee { person, answer: None });
+                    }
+                }
+                if occurrence.organizer.is_none() && !occurrence.attendees.is_empty() {
+                    occurrence.organizer = Some(crate::invitations::Person { name: None, email: item.calendar.email.clone() });
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// A field of the card changed: the calendar moved to at once; for an event that repeats or has invitees kept until the
@@ -459,11 +495,8 @@ async fn edit_of(inner: &Arc<Inner>, key: &str, edit: EventEdit, scope: Option<&
     }
     if edits::holds_changes(&item.occurrence) {
         locked(&inner.calendar_edits.kept).entry(key.to_owned()).or_default().push(edit);
-        let names = CardNames::read(std::slice::from_ref(&found.open)).await;
-        return match inner.calendar_edits.held_bar(key, &item, &names) {
-            Some(held) => CalendarAnswer::Held { held },
-            None => CalendarAnswer::Nothing,
-        };
+        // The card again, with what it holds drawn and the held bar under it (read from the store).
+        return Box::pin(pane_of(inner, key)).await;
     }
     let said = edit_said(&edit, &title);
     change(inner, &found, vec![edit], ("Change", said), Some(Occurrences::All)).await

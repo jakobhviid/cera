@@ -647,7 +647,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let GoToAnswer::Listed { level: head, rows, text, .. } = &level else { panic!("{level:?}") };
     assert_eq!((head.depth, head.header.clone(), text.as_str()), (1, Some(("A".to_owned(), "a@example.com".to_owned())), ""));
     let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
-    assert_eq!(actions, ["Add to Contacts…", "Copy Address"], "what the Mac does for a person now: Show Mail and New Message wait");
+    assert_eq!(actions, ["Add to Contacts…", "New Event With…", "Copy Address"], "what the Mac does for a person now: Show Mail and New Message wait");
     let back = go(&mail, GoTo::Back).await;
     assert_eq!(listed(&back).1, "a@example.com", "the level below, with its text");
     assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "at the top, Escape closes");
@@ -663,7 +663,15 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     );
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 1 }).await;
+    let with = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 1 }).await;
+    assert_eq!(
+        with,
+        GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::NewEventWith { name: "A".into(), address: "a@example.com".into() } }) },
+        "the new event's card in Cera Calendar, the person invited"
+    );
+    go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
+    go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
+    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 2 }).await;
     assert_eq!(
         copied,
         GoToAnswer::Done { then: Some(GoToThen::Act { act: "copy".into(), value: "a@example.com".into(), said: Some("Address copied".into()) }) }
@@ -1055,13 +1063,18 @@ async fn a_composer_over_the_wire_makes_tokens_and_closes_unwritten_with_nothing
 /// A fake Proton whose account has two calendars of its own, shown, and in the first an event on Monday 28 December
 /// 2026, 10 to 11 in Copenhagen, which Proton lists for every range asked; signed in once and kept, as [`kept`].
 pub(crate) async fn kept_calendars() -> FakeProton {
-    use crate::calendar::{CALENDAR, fields, kept, sent};
+    kept_calendars_holding(crate::calendar::fields("Lab review", 10, 11)).await
+}
+
+/// As [`kept_calendars`], the one event made as `event` says (one that repeats, say).
+pub(crate) async fn kept_calendars_holding(event: cera_core::calendar::EventFields) -> FakeProton {
+    use crate::calendar::{CALENDAR, kept, sent};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
     let fake = crate::calendar::calendar().await;
     crate::guard::two_calendars_listed(&fake).await;
     let (core, account) = fake.sign_in().await;
-    account.create_event(CALENDAR, &fields("Lab review", 10, 11)).await.expect("made");
+    account.create_event(CALENDAR, &event).await.expect("made");
     let created = sent(&fake, 0).await;
     let event = kept(&created, &created["Events"][0]["Event"]["SharedKeyPacket"]);
     Mock::given(method("GET"))

@@ -2186,7 +2186,7 @@ dragging mail in.
   keeps are offered (`cera_calendar::zones::offered`); the zone data is local, so the picker asks Proton for nothing.
   The picker is a function of a row that holds a zone (`crate::zones::ZoneRow`) and gives the zone chosen to whatever
   asked, the event's pane's Time Zone page among them. On the Mac the picker is Go To's list on the same
-  rows (M3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
+  rows, opened from the inspector's Time Zone link (built 2026-12-31, 10E3). Flatpak impact: none (the zone data is in the build, the clock the desktop's).
 - **Repeating events** ask "Only This Event", "All Future Events", "All Events" (where Proton allows each), in a
   popover on the event, and **people are told with Undo**, never asked ("Telling people, with Undo").
 - **Join Meeting** on every event with a meeting link (Proton Meet, Zoom, Teams, Google Meet, Slack, Webex and the
@@ -2213,7 +2213,12 @@ dragging mail in.
 - **On GNOME:** the event's pane is an `AdwOverlaySplitView`'s end sidebar, its sub-pages an `AdwNavigationView`,
   under 600sp an `AdwDialog` bottom sheet; Ctrl+Alt+I; "Attendees" as GNOME Calendar names them on the card.
 - **On the Mac:** the pane is Calendar.app's inspector beside the grid (⌥⌘I, remembered per window); Calendar.app's
-  Get Info (⌘I); "Invitees" as Calendar.app names them.
+  Get Info (⌘I: the inspector with an event open, else the sidebar's calendar's settings); "Invitees" as Calendar.app
+  names them. Its sub-pages are the Mac's own kinds (built 2026-12-31, 10E3): the time zone a link to Go To's zone
+  picker, Repeat a menu of the core's named choices with Custom… as a sheet, the people and reminders as rows with
+  remove buttons under Add People and Add Reminder; a held change shows on the card as it will be made, over the held
+  line. The toolbar's Invitations button (with the count) opens a popover of the core's rows, each answered there;
+  the new event's card's More… moves it into the inspector; the move keys draw a dashed ghost until they rest.
 - **Built on GNOME (2026-12-27):** a drag across empty time in Day or Week makes an event of the quarters it
   touches, its ghost in the default calendar's colour showing its time as it goes ("10:00 to 11:30"); across the
   all-day row or Month's days an all-day event; a double click on empty time an hour from the quarter clicked, in

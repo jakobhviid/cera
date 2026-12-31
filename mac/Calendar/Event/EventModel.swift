@@ -197,6 +197,8 @@ final class EventModel {
     /// The card of the event `key` (a period row's key or the occurrence's), read from the store.
     func open(_ key: String) {
         if newInInspector { dismissNew() }
+        // An event chosen: the empty time chosen before is no longer what the keys act on.
+        slot = nil
         if let paneKey, paneKey != key { leave() }
         if paneKey != key { scopeChosen = nil }
         paneKey = key
