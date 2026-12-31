@@ -249,6 +249,14 @@ measurement shows it matters.
 
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
+- **A second account's folders offer no Colour** (the maintainer, in the current release, 2026-12-31: the Work
+  account's folders' menu has no Colour, the Private account's has). Cause: the Work account has Proton's "Use folder
+  colors" off (`EnableFolderColor`), and the menu offers Colour only when it is on (`sidebar.rs`, as the web app's
+  editor does), with nothing saying why. Fix (the orchestrator's choice, reversible): Colour is always in a folder's
+  menu; choosing a colour on an account with folder colours off sets it and turns "Use folder colors" on for that
+  account (`settings::set_folder_colour`, one request), with a toast naming it and Undo, so the folders draw their
+  colours at once; a subfolder that inherits its parent's says so in the submenu instead of hiding it. The Mac's half
+  rides with MA. With Linux batch 5.
 - **Done (Settings frame): a calendar's own settings by kind.** Every member changes their own, as the web calendar
   offers them for the kind (`CalendarInfo::changeable`; DESIGN.md, "Get Info / Calendar Settings"). Left: "Show
   others when I'm busy", which the web calendar offers only on a plan with busy slots, waits for Cera to read the
@@ -933,6 +941,9 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      choice, the camera and microphone permissions, the Flatpak's portals.
    - *MN7, following Meet's core* (Sonnet, medium): `cera-upstream` and the `follow-proton` skill taught the Meet core
      and the Meet web client as sources; the first round worked through.
+   **The release that first ships native Meet is 3.0.0** (maintainer, 2026-12-31: "once meet is released natively,
+   that will be a marker for v3.0"): built with `ci/release.sh build --version 3.0.0`, whatever the commit subjects
+   since the last stable would count to.
    The web route stays the fallback, not planned: *MT1b* (the Mac's WKWebView window, from `meet/web-window-parked`)
    and *MT2* (GNOME's Electron helper), if MN1's live try fails or the maintainer chooses again.
 
