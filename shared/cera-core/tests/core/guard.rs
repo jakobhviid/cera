@@ -10036,10 +10036,12 @@ const THE_CALENDAR_APP: Budget = Budget { first: 14, again: 0 };
 /// Stepping quickly through twelve weeks, then through six months (each step a view of its own, the one before
 /// closed, as the Mac's toolbar makes them, sent back to back): the days stopped on (each step reads its period and
 /// mini month), each calendar's four kinds of event once for each run, as `QUICK_STEPS` holds GNOME's window to, never
-/// the days passed; and stepped back over them, at most the days it stops on that the first run passed (a step's read
-/// is cut short once the next comes, `calendar::while_wanted`), once. A view closed leaves its days read a moment for
-/// the next view of them, from the store alone.
-const THE_CALENDAR_APPS_STEPS: Budget = Budget { first: 16, again: 8 };
+/// the days passed; and stepped back over them, the days it stops on that the first run passed (a step's read is cut
+/// short once the next comes, `calendar::while_wanted`): the first month and the first week, 8 requests each, since a
+/// period stepped back to shows its events, never an empty period. A view closed leaves its days read a moment for the
+/// next view of them, from the store alone. Proton's web calendar asks every period it passes, and those beside each,
+/// so it asks none of these again, having asked them all the first time.
+const THE_CALENDAR_APPS_STEPS: Budget = Budget { first: 16, again: 16 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread() {
@@ -10093,29 +10095,42 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
 
     // Steps: each a view of its own, the one before closed once the next is open, as a held key makes them. They are
     // sent back to back, so the core's settle is the only clock: a pause of the test's own on a loaded machine would
-    // be a slow step, which rightly asks for its days.
+    // be a slow step, which rightly asks for its days. Each run starts from a period already read, shown read first,
+    // as the person looks at one and then holds the key: the first step after a pause asks at once (`Steps::settle`),
+    // so a run started cold would ask for the period it first passes, or not, as its read and the next step race.
     let (app, _, _) = &apps[0];
-    let walk = |view: CalendarView, dates: Vec<jiff::civil::Date>| async move {
-        let mut open = None;
+    let walk = |view: CalendarView, from: jiff::civil::Date, dates: Vec<jiff::civil::Date>| async move {
+        let mut open = app.open(period(view, from)).await.expect("open");
+        remote::until(&mut open, read).await;
         for date in dates {
             let next = app.open(period(view, date)).await.expect("open");
-            drop(open.replace(next));
+            drop(std::mem::replace(&mut open, next));
         }
-        let mut last = open.expect("a step");
-        remote::until(&mut last, read).await;
+        remote::until(&mut open, read).await;
     };
-    let weeks: Vec<_> = (1..=12).map(|at| today.checked_add((7 * at).days()).expect("a week on")).collect();
-    let months: Vec<_> = (4..=9).map(|at| today.checked_add(at.months()).expect("a month on")).collect();
+    // Away from today, so the count is the same on any day: from the first of the month after next (whose six weeks
+    // share no day with the first look's mini month), twelve weeks; then six months from two months past the last
+    // week's (whose six weeks share none with it). Each period stopped on is then six weeks the store lacks whole: one
+    // part a calendar, its four kinds, 8 requests for the two calendars.
+    let anchor = today.first_of_month().checked_add(2.months()).expect("two months on");
+    let weeks: Vec<_> = (0..12).map(|at| anchor.checked_add((7 * at).days()).expect("a week on")).collect();
+    let months: Vec<_> = (4..=9).map(|at| anchor.checked_add(at.months()).expect("a month on")).collect();
+    let (last_week, last_month) = (*weeks.last().expect("a week"), *months.last().expect("a month"));
     let before = settled_count(&fake).await;
-    walk(CalendarView::Week, weeks.clone()).await;
-    walk(CalendarView::Month, months.clone()).await;
+    // From today's week (the first look's), and then from the last week's month (its mini month's six weeks).
+    walk(CalendarView::Week, today, weeks.clone()).await;
+    walk(CalendarView::Month, last_week, months.clone()).await;
     let stepped = settled_count(&fake).await;
-    // Back over the same: the days stopped on are kept, the days passed are not asked for.
-    walk(CalendarView::Month, months.into_iter().rev().collect()).await;
-    walk(CalendarView::Week, weeks.into_iter().rev().collect()).await;
+    // Back over the same, from the period each run stopped on: the days stopped on are kept, the days passed are not
+    // asked for.
+    walk(CalendarView::Month, last_month, months.into_iter().rev().skip(1).collect()).await;
+    walk(CalendarView::Week, last_week, weeks.into_iter().rev().skip(1).collect()).await;
     tokio::time::sleep(STEP_SETTLE_AND_A_BIT).await;
     let back = settled_count(&fake).await - stepped;
     within("the Calendar app's quick steps", &THE_CALENDAR_APPS_STEPS, stepped - before, back);
+    // Exactly the two periods stopped on that the first run passed, read for real: fewer is a period stepped back to
+    // shown empty as if read (a read cut short taken for complete), more is a period passed asked for.
+    assert_eq!(back, 16, "stepped back over, the two periods stopped on that the first run passed, 8 requests each");
 
     // The sidebar's checks, kept on this computer: hiding a calendar asks nothing, showing it again reads the days the
     // store has.

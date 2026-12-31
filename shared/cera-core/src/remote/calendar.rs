@@ -181,10 +181,12 @@ impl Calendars {
     fn reading(&self, lists: &Arc<Shared<Arc<Lists>>>, days: (Date, Date)) -> (Arc<Shared<Arc<Reading>>>, Viewing) {
         let mut readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
         readings.retain(|_, (reading, _)| reading.strong_count() > 0);
-        if let Some((open, viewers)) = readings.get(&days).and_then(|(reading, viewers)| Some((reading.upgrade()?, Arc::clone(viewers)))) {
-            return (open, Viewing::new(viewers));
-        }
+        // Every step is a step, onto days still read or not: a run of steps through readings kept a moment, and the
+        // step after it, settle as any quick step does.
         let settle = self.steps.settle();
+        if let Some((open, viewers)) = readings.get(&days).and_then(|(reading, viewers)| Some((reading.upgrade()?, Arc::clone(viewers)))) {
+            return (open, Viewing::back(viewers, settle));
+        }
         let lists_now = lists.current.clone();
         let kept = Mutex::new(Weak::new());
         let first = Arc::new(Reading { loading: true, ..Reading::default() });
@@ -480,11 +482,19 @@ fn zone() -> TimeZone {
 pub(super) struct Viewers {
     count: std::sync::atomic::AtomicUsize,
     back: tokio::sync::Notify,
+    /// The settle of the step that last brought a view back ([`Steps::settle`]), in milliseconds: a reading kept from
+    /// the store alone waits it out before reading again, so a held key stepping back over such readings asks Proton
+    /// only for the one it stops on.
+    settle: std::sync::atomic::AtomicU64,
 }
 
 impl Viewers {
     fn wanted(&self) -> bool {
         self.count.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    fn settle(&self) -> Duration {
+        Duration::from_millis(self.settle.load(std::sync::atomic::Ordering::SeqCst))
     }
 }
 
@@ -493,6 +503,12 @@ pub(super) struct Viewing(Arc<Viewers>);
 
 impl Viewing {
     fn new(viewers: Arc<Viewers>) -> Self {
+        Self::back(viewers, Duration::ZERO)
+    }
+
+    /// A view of days already being read, come by a step that settles `settle`.
+    fn back(viewers: Arc<Viewers>, settle: Duration) -> Self {
+        viewers.settle.store(u64::try_from(settle.as_millis()).unwrap_or(u64::MAX), std::sync::atomic::Ordering::SeqCst);
         if viewers.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
             viewers.back.notify_one();
         }
@@ -575,7 +591,12 @@ async fn keep_reading(
                 read_now = true;
             }
             () = viewers.back.notified() => {
-                read_now = store_only;
+                // Come back to by a quick step, the reading waits as a new one would, and reads again only if a view
+                // still wants it then: a step passed by the next asks nothing (the store says nothing new meanwhile).
+                if store_only {
+                    tokio::time::sleep(viewers.settle()).await;
+                    read_now = viewers.wanted();
+                }
             }
             _ = minute.tick() => {
                 sender.send_modify(|reading| Arc::make_mut(reading).minute += 1);

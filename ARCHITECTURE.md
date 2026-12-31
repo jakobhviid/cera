@@ -1654,7 +1654,8 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   of whether it is still the one it wants, which the store's read asks before each range part it would fetch; a read
   stepped past gives what is kept and is dropped, so ten quick steps through cold months ask only for the weeks the
   person stops on (tested, `tests/core/guard.rs`). A step within 300 ms of the one before waits that long before its
-  read starts (`calendar::Steps::settle`), so a held key or quick clicks start no read for the periods passed, which
+  read starts (`calendar::Steps::settle`; in the core's readings for the apps every step counts, onto days still read
+  too), so a held key or quick clicks start no read for the periods passed, which
   the check alone could not stop once a read had begun: thirteen months stepped 30 ms apart ask for the first and the
   last (`quick_steps_through_periods_ask_only_for_the_one_stopped_on`, 8 events requests where the check alone made 36;
   one account's events had been asked 64 times in a minute on the VM). A read superseded for the same days (a ring during a read) is
@@ -3301,7 +3302,14 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   a quick step back, finds the days read; while no view wants it, or once none does part way through a read (the next
   step closed the view the read began for), it reads the store only (`while_wanted`) and says it is loading, so a view
   that comes back within the linger waits for the days to be read again, Proton included, never showing the period
-  empty as if read (`keep_reading`; the quick steps stepped back over in `guard.rs`). `View::CalendarSearch { find }` searches what the store holds (`loaded_occurrences`,
+  empty as if read (`keep_reading`). Every step is settled, onto days still read too, and a view come back to such a
+  reading by a quick step waits out the settle before the reading reads again, and only if a view still wants it then
+  (`Viewers::settle`): a held key stepping back over periods kept a moment asks only for the one it stops on. Stepping
+  through twelve weeks and six months and back costs the two periods stopped on each way, 8 requests each, the way
+  back's being the first week and month, passed the first time (the quick steps in `guard.rs`, `assert_eq!`); with steps
+  30 ms apart, as a held key makes them, the first step after a pause asks at once, so the way there asks for those two as well (32) and
+  the way back nothing. Proton's web calendar asks every period it shows and the ones beside it, so it asks the
+  way back nothing, having asked it all the way there. `View::CalendarSearch { find }` searches what the store holds (`loaded_occurrences`,
   `cera_calendar::search`), never Proton, in GNOME's words (`SEARCH_*`, `search_scope`), at most 200 finds. Go To over
   the window is `GoTo::OpenCalendar { text, facts, dates }`: the app sends what it shows (`CalendarFacts`: view, date,
   sidebar, whether a date is written day first) and the core lists the calendars' Show, Hide and Show Only rows, the
