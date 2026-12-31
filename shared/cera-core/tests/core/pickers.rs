@@ -97,9 +97,9 @@ pub(crate) async fn threads_with(folders: Vec<ApiLabel>) -> FakeProton {
     fake
 }
 
-/// Proton takes every label and unlabel of conversations it is asked.
-async fn proton_labels(fake: &FakeProton) {
-    for at in ["/api/mail/v4/conversations/label", "/api/mail/v4/conversations/unlabel"] {
+/// Proton takes every label and unlabel of conversations or messages it is asked.
+pub(crate) async fn proton_labels(fake: &FakeProton) {
+    for at in ["/api/mail/v4/conversations/label", "/api/mail/v4/conversations/unlabel", "/api/mail/v4/messages/label", "/api/mail/v4/messages/unlabel"] {
         Mock::given(method("PUT"))
             .and(path(at))
             .respond_with(move |request: &wiremock::Request| {

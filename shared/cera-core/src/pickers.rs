@@ -324,6 +324,119 @@ pub fn colour_for(name: &str) -> &'static str {
     colours[sum % colours.len()].1
 }
 
+// What a pick does, and what its list says ------------------------------------------------------------------------
+//
+// Decided here for both apps (ROADMAP.md, M3, "Nothing in Swift decides"): GNOME's window and the Mac's core process
+// read the same words and send the rows to the same places.
+
+/// Move to…'s list over the rows selected: its title, and the field's words before anything is typed.
+pub const MOVE_TITLE: &str = "Move to…";
+pub const MOVE_PLACEHOLDER: &str = "Move to a folder";
+/// Label As…'s list over the rows selected.
+pub const LABEL_TITLE: &str = "Label As…";
+pub const LABEL_PLACEHOLDER: &str = "Label as";
+
+/// What a row is called in a list that acts on it alone (a hover button's, so not the rows selected): its subject in
+/// quotes, shortened to forty characters.
+pub fn called(subject: &str) -> String {
+    let subject = if subject.trim().is_empty() { "(No Subject)" } else { subject.trim() };
+    let mut name: String = subject.chars().take(40).collect();
+    if subject.chars().count() > 40 {
+        name.push('…');
+    }
+    format!("“{name}”")
+}
+
+/// Move to…'s title and placeholder over one row that is not the selection, named as [`called`] names it (DESIGN.md,
+/// "Move to… and Label As…", from a row's hover button): the screen says what Enter will move.
+pub fn move_one(subject: &str) -> (String, String) {
+    let name = called(subject);
+    (format!("Move {name} to…"), format!("Move {name} to a folder"))
+}
+
+/// Snooze's title and placeholder over one row that is not the selection.
+pub fn snooze_one(subject: &str) -> (String, String) {
+    let name = called(subject);
+    (format!("Snooze {name}…"), format!("Snooze {name} until a time"))
+}
+
+/// Where each group of rows goes for `target` (`touched`, the groups as Move to… took them), as a move takes it: the
+/// account's own Inbox, Archive, Spam or Trash; else each group to its account's own folder, or the folder that
+/// account makes first. None while an account cannot make it (the row is held: a move is never half done).
+pub fn move_to(touched: &[Touched], target: &Target) -> Option<crate::triage::To> {
+    use crate::triage::{Dest, To};
+    if !target.blocked.is_empty() {
+        return None;
+    }
+    if matches!(target.kind, Kind::Inbox | Kind::Archive | Kind::Spam | Kind::Trash) {
+        return Some(To::System(target.kind));
+    }
+    let dests = touched
+        .iter()
+        .map(|group| {
+            if let Some((_, id)) = target.each.iter().find(|(account, _)| *account == group.account) {
+                return Some(Dest::Has(*id));
+            }
+            let make = target.make.iter().find(|make| make.account == group.account)?;
+            Some(Dest::Make { parent: make.parent, path: make.path.clone() })
+        })
+        .collect::<Option<Vec<Dest>>>()?;
+    Some(To::Each { dests, name: target.name.clone() })
+}
+
+/// Each of `groups` (in the order of `touched`, one for one) with what `changes` does in its account; an account with no
+/// change keeps its labels.
+pub fn grouped(groups: &[crate::triage::Group], touched: &[Touched], changes: &[(usize, LabelChange)]) -> Changes {
+    groups
+        .iter()
+        .zip(touched)
+        .map(|(group, touched)| {
+            let change = changes.iter().find(|(account, _)| *account == touched.account).map(|(_, change)| change.clone()).unwrap_or_default();
+            (group.clone(), change)
+        })
+        .collect()
+}
+
+/// A change of labels' toast: "Conversation labelled Travel", "Travel taken off 3 messages".
+pub fn label_words(way: crate::goto::Way, name: &str, count: usize, threads: bool) -> String {
+    use crate::triage::counted;
+    match way {
+        crate::goto::Way::Add => format!("{} labelled {name}", counted(count, threads, false)),
+        crate::goto::Way::Remove => format!("{name} taken off {}", counted(count, threads, true).to_lowercase()),
+    }
+}
+
+/// Each group of rows with the change of labels it takes ([`grouped`]).
+pub type Changes = Vec<(crate::triage::Group, LabelChange)>;
+
+/// What a label row does, as the rows selected stand: the change for each group, the name of the label an account
+/// lacks and makes first, and the toast's words; none where Enter does nothing (an account at its plan's limit).
+pub fn labelled(
+    groups: &[crate::triage::Group],
+    touched: &[Touched],
+    target: &LabelTarget,
+    way: crate::goto::Way,
+    count: usize,
+    threads: bool,
+) -> Option<(Changes, Option<String>, String)> {
+    let adding = way == crate::goto::Way::Add;
+    if adding && !target.blocked.is_empty() {
+        return None;
+    }
+    let groups = grouped(groups, touched, &crate::goto::label_change(target, way));
+    let made = (adding && !target.make.is_empty()).then(|| target.name.clone());
+    Some((groups, made, label_words(way, &target.name, count, threads)))
+}
+
+/// New Label “…”: the label made (or found by its name) in each account the rows are of and added to every row, and
+/// the toast's words; none for a name of nothing.
+pub fn new_label(groups: &[crate::triage::Group], touched: &[Touched], name: &str, count: usize, threads: bool) -> Option<(Changes, String)> {
+    if fold_name(name).is_empty() {
+        return None;
+    }
+    Some((grouped(groups, touched, &[]), label_words(crate::goto::Way::Add, name.trim(), count, threads)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +590,60 @@ mod tests {
         assert_eq!(named(&jane, Kind::Folder, "Travel"), None, "a label is not a folder");
         assert_eq!(colour_for("Receipts"), colour_for("receipts"));
         assert!(palette().iter().any(|(_, hex)| *hex == colour_for("Anything")));
+    }
+
+    #[test]
+    fn a_list_over_one_row_not_selected_names_it_shortened() {
+        assert_eq!(called("  Lunch  "), "“Lunch”");
+        assert_eq!(called(""), "“(No Subject)”");
+        let long = "a".repeat(45);
+        assert_eq!(called(&long), format!("“{}…”", "a".repeat(40)));
+        assert_eq!(move_one("Lunch"), ("Move “Lunch” to…".to_owned(), "Move “Lunch” to a folder".to_owned()));
+        assert_eq!(snooze_one("Lunch").0, "Snooze “Lunch”…");
+        assert_eq!(label_words(crate::goto::Way::Add, "Travel", 1, true), "Conversation labelled Travel");
+        assert_eq!(label_words(crate::goto::Way::Remove, "Travel", 3, false), "Travel taken off 3 messages");
+    }
+
+    #[test]
+    fn a_move_goes_to_each_accounts_own_place_or_one_it_makes_and_never_half() {
+        use crate::triage::{Dest, To};
+        let jane = account(0, vec![place(20, Kind::Folder, "Receipts")], Vec::new());
+        let john = account(100, Vec::new(), Vec::new());
+        let touched = [Touched { account: 0, shown_in: 1, threads: true }, Touched { account: 1, shown_in: 101, threads: true }];
+        let targets = move_targets(&[&jane, &john], &touched);
+        let receipts = targets.iter().find(|target| target.key == "folder:receipts").expect("offered");
+        let Some(To::Each { dests, name }) = move_to(&touched, receipts) else { panic!("each account's own") };
+        assert_eq!(name, "Receipts");
+        assert!(matches!(dests.as_slice(), [Dest::Has(20), Dest::Make { parent: None, path }] if path == &["Receipts".to_owned()]));
+        let archive = targets.iter().find(|target| target.kind == Kind::Archive).expect("offered");
+        assert!(matches!(move_to(&touched, archive), Some(To::System(Kind::Archive))));
+
+        let mut full = account(100, vec![place(120, Kind::Folder, "A"), place(121, Kind::Folder, "B"), place(122, Kind::Folder, "C")], Vec::new());
+        full.limits = Limits::of_plan(false);
+        let targets = move_targets(&[&jane, &full], &touched);
+        let receipts = targets.iter().find(|target| target.key == "folder:receipts").expect("offered");
+        assert!(move_to(&touched, receipts).is_none(), "John cannot make it: nothing moves");
+    }
+
+    #[test]
+    fn go_tos_verbs_on_the_selection_leave_the_commands_own_places_out_and_labels_until_counted() {
+        use crate::commands::Platform;
+        use crate::goto::{Row, RowKind, below_verbs, selection_verbs};
+        let jane = account(0, vec![place(20, Kind::Folder, "Receipts")], vec![place(30, Kind::Label, "Travel")]);
+        let touched = [Touched { account: 0, shown_in: 1, threads: true }];
+        let moves = move_targets(&[&jane], &touched);
+        let labels = label_targets(&[AccountLabels { account: 0, places: &jane, counts: &[] }]);
+        let titles = |rows: &[Row]| rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>();
+
+        let (verbs, twins) = selection_verbs(moves.clone(), &labels, None, Platform::Mac, &[]);
+        assert_eq!(titles(&verbs), ["Move to Receipts"], "Archive, Trash and Spam are commands; labels wait to be counted");
+        assert!(twins.contains(&"travel".to_owned()) && twins.contains(&"archive".to_owned()));
+        let (verbs, _) = selection_verbs(moves, &labels, Some(2), Platform::Mac, &[]);
+        assert_eq!(titles(&verbs), ["Move to Receipts", "Label As Travel"]);
+
+        let places = vec![crate::goto::place_row("0:20", "Receipts", Some(Kind::Folder), None), crate::goto::place_row("0:1", "Inbox", Some(Kind::Inbox), None)];
+        let ranked = below_verbs(places.clone(), &twins);
+        assert!(ranked[0].kind == RowKind::Folder && ranked[0] != places[0], "Go to Receipts ranks below Move to Receipts");
+        assert!(ranked[1] == places[1], "a place no verb names is left as it is");
     }
 }

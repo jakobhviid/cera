@@ -466,19 +466,9 @@ pub(super) const ON_ROWS: [&str; 8] = ["archive", "trash", "spam", "not-spam", "
 /// left out, and the rows' context menu.
 pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_wire::messages::Selection {
     use cera_wire::views::MenuItem;
-    let rows: Vec<FeedRow> = keys.iter().filter_map(|key| state.row(key).cloned()).collect();
+    let rows = rows_of(state, keys);
     let here = state.opening.kind;
-    let context = crate::commands::Context {
-        selected: rows.len(),
-        unread: rows.iter().filter(|row| row.row.unread).count(),
-        starred: rows.iter().filter(|row| row.row.starred).count(),
-        place: here,
-        shape: state.saved.shape,
-        shaped: !state.saved.is_default(),
-        can_undo,
-        threads: !rows.is_empty() && rows.iter().all(|row| row.row.conversation),
-        ..crate::commands::Context::default()
-    };
+    let context = context(state, &rows, can_undo);
     let menu = mail_window::triage_menu(&rows, here, &context, false, true);
     // A verb that turns is on by the way that applies, its other way left out while rows are selected.
     let mut on: Vec<String> = Vec::new();
@@ -518,6 +508,28 @@ pub(super) fn selection(state: &State, keys: &[String], can_undo: bool) -> cera_
         }
     }
     cera_wire::messages::Selection { on, off, hidden, menu: items }
+}
+
+/// The rows of `keys` the list `state` holds, in the order of the keys.
+pub(super) fn rows_of(state: &State, keys: &[String]) -> Vec<FeedRow> {
+    keys.iter().filter_map(|key| state.row(key).cloned()).collect()
+}
+
+/// What the commands' "applies when" is decided over for `rows` selected in the list `state`, as GNOME's window fills
+/// it in (`commands::Context`): what the window alone knows (a conversation shown, the dark style, the sidebar, the
+/// Favorites) is the caller's to add.
+pub(super) fn context(state: &State, rows: &[FeedRow], can_undo: bool) -> crate::commands::Context {
+    crate::commands::Context {
+        selected: rows.len(),
+        unread: rows.iter().filter(|row| row.row.unread).count(),
+        starred: rows.iter().filter(|row| row.row.starred).count(),
+        place: state.opening.kind,
+        shape: state.saved.shape,
+        shaped: !state.saved.is_default(),
+        can_undo,
+        threads: !rows.is_empty() && rows.iter().all(|row| row.row.conversation),
+        ..crate::commands::Context::default()
+    }
 }
 
 /// The row to select once the rows `leaving` (keys) leave `state`'s list, as Settings' After Archiving or Deleting

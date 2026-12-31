@@ -395,6 +395,34 @@ pub fn move_rows(targets: &[Target], platform: Platform, accounts: &[String]) ->
         .collect()
 }
 
+/// Go To's verbs on the rows selected (rule 4), as GNOME's window and the Mac's core both offer them: where the rows
+/// can go, "Move to Receipts" (Archive, Trash and Spam are commands of their own, so their targets give no row here),
+/// and the labels they can be given or have taken off, "Label As Travel", "Remove Label Travel", only once the labels
+/// are counted (`labels`, with how many rows are selected): unread, a row could not say which way Enter goes. With
+/// them the names a place of the same name must rank below ([`below_verbs`]): every target's and every label's.
+pub fn selection_verbs(
+    moves: Vec<Target>,
+    labels: &[LabelTarget],
+    counted: Option<usize>,
+    platform: Platform,
+    accounts: &[String],
+) -> (Vec<Row>, Vec<String>) {
+    let mut twins: Vec<String> = moves.iter().map(|target| fold_name(&target.name)).collect();
+    twins.extend(labels.iter().map(|target| fold_name(&target.name)));
+    let moves: Vec<Target> = moves.into_iter().filter(|target| !matches!(target.kind, PlaceKind::Archive | PlaceKind::Trash | PlaceKind::Spam)).collect();
+    let mut verbs = move_rows(&moves, platform, accounts);
+    if let Some(of) = counted {
+        verbs.extend(label_rows(labels, of, accounts));
+    }
+    (verbs, twins)
+}
+
+/// The place rows, each whose name a verb has (`twins`, [`selection_verbs`]) ranked a coarse tier below it (rule 4: a
+/// move, Archive, Move to Trash or a label first, then "Go to …").
+pub fn below_verbs(places: Vec<Row>, twins: &[String]) -> Vec<Row> {
+    places.into_iter().map(|row| if row.name.as_deref().is_some_and(|name| twins.contains(&fold_name(name))) { row.rank_offset(1) } else { row }).collect()
+}
+
 /// A place's row in Go To: "Go to Receipts", found by its name; `whose` (the account, in a list of several) under it.
 pub fn place_row(key: &str, name: &str, kind: Option<PlaceKind>, whose: Option<&str>) -> Row {
     let kind = match kind {

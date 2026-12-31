@@ -2701,6 +2701,27 @@ impl GoToCard {
         let _ = self.asks.send(Asked::Go(GoTo::Open { here, text }));
     }
 
+    /// [`GoToCard::open`] over the Mail window whose list is the view `view` ([`OpenView::wire`]): the rows selected in
+    /// it give Go To their verbs and commands. `day_first`, the locale's numeric dates, for Snooze's level.
+    pub fn open_mail(&self, text: String, view: u64, day_first: bool) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::OpenMail { text, view, day_first }));
+    }
+
+    /// Move to… (`move-to`), Label As… (`label-as`) or Snooze… (`snooze`) over the Mail list's rows `rows`, by their
+    /// keys, in the list `view` where they are a list's (the row after them is selected once they leave it). The
+    /// targets, the words and what Enter does are the core's.
+    pub fn open_picker(&self, command: String, rows: Vec<String>, view: Option<u64>, day_first: bool) {
+        locked(&self.typed).clear();
+        let text = String::new();
+        let go = match command.as_str() {
+            "snooze" => GoTo::OpenSnooze { rows, text, day_first, view },
+            "label-as" => GoTo::OpenPicker { picker: cera_wire::messages::Picker::Label, rows, text, view },
+            _ => GoTo::OpenPicker { picker: cera_wire::messages::Picker::Move, rows, text, view },
+        };
+        let _ = self.asks.send(Asked::Go(go));
+    }
+
     /// [`GoToCard::open`] over the Contacts window, with what it shows and has selected, for the commands that act on it.
     pub fn open_contacts(&self, text: String, facts: ContactsFacts) {
         locked(&self.typed).clone_from(&text);

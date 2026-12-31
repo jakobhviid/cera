@@ -602,6 +602,93 @@ pub(crate) fn listed(answer: &cera_wire::messages::GoToAnswer) -> (Vec<&str>, &s
     }
 }
 
+/// Go To over the Mac's Mail window (cera_core::remote, Go To over the Mail window): the core reads the list's
+/// selection, so its commands, Move to… and Label As… are rows on it, each saying what Enter does to how many (rule 5);
+/// Enter on "Label As Travel" labels the rows selected, and a hover button's Move to… names its row in the title when
+/// it is not the selection, the next row selected before the moved one leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_over_the_mail_window_acts_on_the_selection_and_a_hover_rows_picker_names_its_row() {
+    use cera_core::places::Kind;
+    use cera_wire::messages::{GoTo, GoToAnswer, GoToThen, Picker};
+    use mail_core_api::services::proton::LabelType;
+    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder)]).await;
+    crate::pickers::proton_labels(&fake).await;
+    {
+        let (core, account) = fake.sign_in().await;
+        account.threads(10, WAIT).await.expect("the threads");
+        assert!(account.system_place(Kind::Inbox).await.expect("the store").is_some());
+        fake.settled_count().await;
+        drop(account);
+        drop(core);
+    }
+    let process = process(&fake).await;
+    let (mail, mut events) = app(&process, App::Mail).await;
+    let go = async |go: GoTo| tokio::time::timeout(WAIT, mail.go_to(go)).await.expect("in time").expect("answered");
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = until(&mut inbox, |rows| messages(rows).len() == 2).await;
+    let lines = messages(&rows);
+    // The Mac's list shows messages here: First's message has Later and Bills, Second's Bills alone.
+    let later = |line: &&cera_wire::views::MessageLine| line.chips.iter().any(|chip| chip.name == "Later");
+    let first = lines.iter().find(later).expect("First").key.clone();
+    let second = lines.iter().find(|line| !later(line)).expect("Second").key.clone();
+
+    // Nothing selected: the selection's verbs are left out, never dimmed (rule 10); New Message joins Go To.
+    let view = inbox.view();
+    let open = |text: &str| GoTo::OpenMail { text: text.into(), view, day_first: true };
+    let answer = go(open("label")).await;
+    let (titles, _, _) = listed(&answer);
+    assert!(!titles.iter().any(|title| title.starts_with("Label As")), "{titles:?}");
+    let answer = go(open("new message")).await;
+    let (titles, _, _) = listed(&answer);
+    assert_eq!(titles.first().copied(), Some("New Message"), "{titles:?}");
+    go(GoTo::Close).await;
+
+    // First selected: its labels counted, the rows say what Enter does.
+    mail.select(view, vec![first.clone()]).await.expect("said");
+    next_event(&mut events, |event| matches!(event, Event::Selected { .. }).then_some(())).await;
+    let answer = go(open("label")).await;
+    let (titles, _, _) = listed(&answer);
+    for present in ["Label As…", "Label As Travel", "Remove Label Later", "Remove Label Bills"] {
+        assert!(titles.contains(&present), "{present}: {titles:?}");
+    }
+    assert!(!titles.contains(&"Label As Later"), "Later is on the one row selected already: {titles:?}");
+    let answer = go(GoTo::Type { text: "move".into() }).await;
+    let (titles, _, _) = listed(&answer);
+    assert!(titles.contains(&"Move to…"), "{titles:?}");
+    let answer = go(GoTo::Type { text: "label as travel".into() }).await;
+    let (titles, _, _) = listed(&answer);
+    assert_eq!(titles.first().copied(), Some("Label As Travel"), "{titles:?}");
+    let done = go(GoTo::Enter { text: "label as travel".into(), shown_for: "label as travel".into(), at: 0 }).await;
+    let GoToAnswer::Done { then: Some(GoToThen::Act { act, said, .. }) } = &done else { panic!("not done: {done:?}") };
+    assert_eq!((act.as_str(), said.as_deref()), ("said", Some("Message labelled Travel")), "{done:?}");
+    fake.waits_for("the label", |request| request.url.path().ends_with("/mail/v4/messages/label")).await;
+
+    // Move to… from Second's hover button, First still selected: the title names the row it acts on.
+    let opened = go(GoTo::OpenPicker { picker: Picker::Move, rows: vec![second.clone()], text: String::new(), view: Some(view) }).await;
+    let GoToAnswer::Listed { level, rows, .. } = &opened else { panic!("not a list: {opened:?}") };
+    assert_eq!(level.title, "Move “Mail with test body” to…", "the row named, not the selection");
+    let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+    assert!(titles.contains(&"Move to Receipts") && !titles.contains(&"Move to Inbox"), "not where the row is: {titles:?}");
+    let answer = go(GoTo::Type { text: "receipts".into() }).await;
+    let (titles, _, _) = listed(&answer);
+    assert_eq!(titles.first().copied(), Some("Move to Receipts"), "{titles:?}");
+    let done = go(GoTo::Enter { text: "receipts".into(), shown_for: "receipts".into(), at: 0 }).await;
+    assert!(matches!(&done, GoToAnswer::Done { then: Some(GoToThen::Act { act, .. }) } if act == "said"), "{done:?}");
+    until(&mut inbox, |rows| messages(rows).len() == 1).await;
+    fake.waits_for("the move", |request| {
+        request.url.path().ends_with("/mail/v4/messages/label")
+            && serde_json::from_slice::<serde_json::Value>(&request.body).is_ok_and(|body| body["LabelID"] == "f-receipts")
+    })
+    .await;
+
+    // The same picker on the selection itself names nothing: the selection is what the list shows selected.
+    let opened = go(GoTo::OpenPicker { picker: Picker::Label, rows: vec![first.clone()], text: String::new(), view: Some(view) }).await;
+    let GoToAnswer::Listed { level, .. } = &opened else { panic!("not a list: {opened:?}") };
+    assert_eq!(level.title, "Label As…");
+    go(GoTo::Close).await;
+    process.quit();
+}
+
 /// Go To in one app's window over the wire (docs/design/mac-process-model.md, 4): the core's rows, ranked and learned
 /// as GNOME's, a person's actions in place, Escape back, Enter acting on the rows of the text in the field (rule 7),
 /// the other apps reached by a route, a pick known in every app, and Forget What Go To Has Learned.
@@ -625,7 +712,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     assert!(titles.contains(&"Go to Inbox"), "the places: {titles:?}");
     assert!(!titles.contains(&"Go to Mail"), "not the window it is in");
     // What waits for a window not built on the Mac is left out, never dimmed (rule 10).
-    assert!(!titles.contains(&"New Message") && !titles.iter().any(|title| title.starts_with("Search Mail")), "{titles:?}");
+    assert!(!titles.iter().any(|title| title.starts_with("Search Mail")), "{titles:?}");
     let GoToAnswer::Listed { rows, .. } = &top else { unreachable!() };
     assert!(rows.iter().all(|row| !row.held), "nothing dimmed");
 

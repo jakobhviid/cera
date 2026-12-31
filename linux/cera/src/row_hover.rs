@@ -134,33 +134,19 @@ pub fn act(window: &MailWindow, action: HoverAction, feed: FeedRow) {
     });
 }
 
-/// What a row is called in a bar that acts on it: its subject, shortened.
-fn called(row: &FeedRow) -> String {
-    let subject = if row.row.subject.trim().is_empty() { "(No Subject)" } else { row.row.subject.trim() };
-    let mut name: String = subject.chars().take(40).collect();
-    if subject.chars().count() > 40 {
-        name.push('…');
-    }
-    format!("“{name}”")
-}
-
 /// Move to… over `row` alone: the same picker as Ctrl+Shift+M, whose title and placeholder name what Enter will move,
 /// since the row is not selected (Go To's test: what is on the screen says what Enter does). Escape leaves with
 /// nothing moved, the keyboard's focus on the list.
 fn move_to(window: &MailWindow, row: &FeedRow) {
     let Some(mut level) = crate::pickers::move_level(window) else { return };
-    let name = called(row);
-    level.title = format!("Move {name} to…");
-    level.placeholder = format!("Move {name} to a folder");
+    (level.title, level.placeholder) = cera_core::pickers::move_one(&row.row.subject);
     window.with_list(crate::message_list::MessageList::focus);
     window.goto().open(window.window(), level, "");
 }
 
 /// Opens Go To's `level` for `row` alone, its title naming the row.
 fn open_level(window: &MailWindow, mut level: crate::goto::Level, row: &FeedRow) {
-    let name = called(row);
-    level.title = format!("Snooze {name}…");
-    level.placeholder = format!("Snooze {name} until a time");
+    (level.title, level.placeholder) = cera_core::pickers::snooze_one(&row.row.subject);
     window.with_list(crate::message_list::MessageList::focus);
     window.goto().open(window.window(), level, "");
 }

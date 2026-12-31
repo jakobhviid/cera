@@ -12,12 +12,19 @@
 //! nothing (`tests/core/guard.rs`, `GO_TO_ON_THE_MAC`). Everyone known and the events are read as Go To opens the first
 //! time, then kept for every app and read again in the background at most once a minute, so the next opening finds
 //! what a read brings (rule 7). One Go To per connection, its asks answered in the order they came.
+//!
+//! **Over the Mail window** (`GoTo::OpenMail`) Go To knows the window's list and the rows selected in it, as the
+//! connection last heard them (`connection::Lists`), so it offers what GNOME's Go To offers on a selection (rule 4):
+//! the message in view's actions and its sender first, "Move to Receipts" before "Go to Receipts", "Label As Travel"
+//! or "Remove Label Travel" (rule 5), and the window's commands that apply; Move to…, Label As… and Snooze… open
+//! their lists in its place (`GoTo::OpenPicker` and `GoTo::OpenSnooze` open them alone, over the selection or a hover
+//! button's row). Moving, labelling and snoozing ask Proton what GNOME's do (`triage`), with their Undo on ⌘Z.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cera_wire::frame::Frame;
 use cera_wire::hello::App;
-use cera_wire::messages::{Ask, CalendarFacts, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, PersonCardShown, Route};
+use cera_wire::messages::{Ask, CalendarFacts, ContactsFacts, FromCore, GoTo, GoToAnswer, GoToLevel, GoToRow, GoToThen, PersonCardShown, Picker, Route};
 use cera_wire::views::PlaceRow;
 use tokio::sync::mpsc;
 
@@ -25,9 +32,11 @@ use super::{Inner, Served};
 use crate::calendar::found::{self, Kept, Paced};
 use crate::calendar::shown::{FILE as SHOWN_FILE, Shown as ShownCalendars};
 use crate::commands::Platform;
-use crate::goto::learned::{GO_TO, Learned};
-use crate::goto::order::{List, Order, Shown};
-use crate::goto::{Row, RowKind, event_row, place_row};
+use crate::goto::learned::{GO_TO, Learned, PICKERS};
+use crate::goto::order::{Before, Create, List, Order, Shown};
+use crate::goto::{Creates, Row, RowKind, event_row, place_row};
+use crate::pickers::Touched;
+use crate::places::{Kind as PlaceKind, Places};
 use crate::one_list::people::{self, Known, People, Shared};
 use crate::one_list::{self, EventFacts, Here, Parts, PersonFacts};
 
@@ -96,12 +105,19 @@ enum About {
     Zone(String),
     /// Snooze's level over the conversations selected: the core's level (`snoozing::Level`), and each account's rows.
     Snooze(Arc<Snoozing>),
+    /// Move to… over the rows picked.
+    Move(Arc<Picking>),
+    /// Label As… over the rows picked, their labels counted.
+    Label(Arc<Picking>),
 }
 
 /// Snooze's level as the Mac's Mail list opened it.
 pub(super) struct Snoozing {
     level: crate::snoozing::Level,
     groups: Vec<crate::triage::Group>,
+    /// The rows, by their keys, and the list they are in, for the row selected once they leave it.
+    keys: Vec<String>,
+    view: Option<u64>,
     /// The rows last shown, for their text: read again only when the text changes, never by the clock, so Enter does
     /// the moment the row showed (a "2 hours" row does not move a minute under the highlight).
     shown: Mutex<Option<ShownFor>>,
@@ -123,6 +139,8 @@ struct Level {
     /// The person popover's level: its rows in the core's one order, as GNOME's popover lists them, and nothing picked
     /// in it learned (it has no field to type in).
     fixed: bool,
+    /// What it learns in, where not Go To's own (`goto.json`): Move to…'s and Label As…'s `pickers.json`.
+    learned: Option<Arc<Learned>>,
 }
 
 /// Which rows a level reads from the text typed.
@@ -137,7 +155,7 @@ enum Reads {
 
 impl Level {
     fn new(list: List, about: About) -> Self {
-        Level { order: Order::new(&list.rows), list, about, typed: String::new(), reads: Reads::Nothing, card: None, fixed: false }
+        Level { order: Order::new(&list.rows), list, about, typed: String::new(), reads: Reads::Nothing, card: None, fixed: false, learned: None }
     }
 
     fn reading(mut self, reads: Reads) -> Self {
@@ -158,13 +176,130 @@ struct Session {
     calendar: Option<(CalendarFacts, super::calendar::Dates)>,
     /// Proton's answers to what the last Enter did (a snooze), heard once the answer is sent.
     pending: Vec<(Arc<crate::core::OpenAccount>, crate::actions::Pending)>,
+    /// The connection's Mail lists and the rows selected in each.
+    lists: Arc<Mutex<super::connection::Lists>>,
+    /// The connection's queue, for the row selected once rows leave a list ([`FromCore::Follow`]).
+    out: mpsc::Sender<Frame>,
+    /// The Mail window Go To was opened over (`GoTo::OpenMail`), with its list and selection as they stood.
+    mail: Option<Arc<MailHere>>,
+    /// What Move to… and Label As… learn (`pickers.json`).
+    pickers: Arc<Learned>,
+}
+
+/// The Mail window Go To is over: its list's view, the sidebar row it lists, the rows selected (`picking`, none with
+/// none selected) and what the commands are decided over.
+pub(super) struct MailHere {
+    view: u64,
+    context: crate::commands::Context,
+    picking: Option<Arc<Picking>>,
+    /// The one row selected, its account and its sender's address and name, for the sender's row (rule 3).
+    sender: Option<(String, String, String)>,
+    day_first: bool,
+}
+
+/// Rows of the Mail list a verb is for: the selection, or a hover button's row (DESIGN.md, "Move to… and Label As…").
+pub(super) struct Picking {
+    /// The list they are in, where they are a list's.
+    view: Option<u64>,
+    keys: Vec<String>,
+    groups: Vec<crate::triage::Group>,
+    /// Each group as `pickers` takes it, its account by its place in `places`.
+    touched: Vec<Touched>,
+    threads: bool,
+    /// Every open account's places and label, in the accounts' order.
+    places: Vec<Places>,
+    names: Vec<String>,
+    /// How many rows have each label, per account (`triage::label_counts`), where read.
+    labels: Option<Vec<crate::triage::AccountCounts>>,
+    /// The one row's subject, where the rows are not the list's selection: the list names what Enter acts on.
+    named: Option<String>,
+}
+
+impl Picking {
+    fn accounts(&self) -> Vec<&Places> {
+        self.places.iter().collect()
+    }
+
+    fn move_targets(&self) -> Vec<crate::pickers::Target> {
+        crate::pickers::move_targets(&self.accounts(), &self.touched)
+    }
+
+    /// The labels offered, with how many rows have each; none until counted.
+    fn label_targets(&self) -> Option<Vec<crate::pickers::LabelTarget>> {
+        let counts = self.labels.as_ref()?;
+        let mut accounts: Vec<usize> = Vec::new();
+        for touched in &self.touched {
+            if !accounts.contains(&touched.account) {
+                accounts.push(touched.account);
+            }
+        }
+        let none = Vec::new();
+        let labels: Vec<crate::pickers::AccountLabels<'_>> = accounts
+            .iter()
+            .filter_map(|&account| {
+                let counts = counts.iter().find(|(known, _)| *known == account).map_or(&none, |(_, counts)| counts);
+                self.places.get(account).map(|places| crate::pickers::AccountLabels { account, places, counts })
+            })
+            .collect();
+        Some(crate::pickers::label_targets(&labels))
+    }
+
+    /// Move to…'s list over the rows (DESIGN.md, "Move to… and Label As…"): the targets, "Suggested" on the first row
+    /// once one is used, New Folder “…” last; named for a row that is not the selection.
+    fn move_level(&self) -> List {
+        let targets = self.move_targets();
+        let names = targets.iter().map(|target| target.name.clone()).collect();
+        let rows = crate::goto::move_rows(&targets, Platform::Mac, &self.names);
+        let full = crate::pickers::without_room(&self.accounts(), &self.touched, PlaceKind::Folder);
+        let (title, placeholder) = match &self.named {
+            Some(subject) => crate::pickers::move_one(subject),
+            None => (crate::pickers::MOVE_TITLE.to_owned(), crate::pickers::MOVE_PLACEHOLDER.to_owned()),
+        };
+        let mut list = List::new(people::LevelWords { title, placeholder, header: None }, rows);
+        list.before = Before::All;
+        list.create = Some(Create { note: crate::goto::creation_note(&full, Creates::Folder, &self.names), ..Create::new(Creates::Folder, names) });
+        list.suggest = true;
+        list
+    }
+
+    /// Label As…'s list over the rows: each label's way as they stand (rule 5), New Label “…” last; none until the
+    /// labels are counted, since a row could not say which way Enter goes.
+    fn label_level(&self) -> Option<List> {
+        let targets = self.label_targets()?;
+        let names = targets.iter().map(|target| target.name.clone()).collect();
+        let rows = crate::goto::label_rows(&targets, self.keys.len(), &self.names);
+        let full = crate::pickers::without_room(&self.accounts(), &self.touched, PlaceKind::Label);
+        let words = people::LevelWords { title: crate::pickers::LABEL_TITLE.to_owned(), placeholder: crate::pickers::LABEL_PLACEHOLDER.to_owned(), header: None };
+        let mut list = List::new(words, rows);
+        list.before = Before::All;
+        list.create = Some(Create { note: crate::goto::creation_note(&full, Creates::Label, &self.names), ..Create::new(Creates::Label, names) });
+        Some(list)
+    }
 }
 
 /// Serves the Go To asks of one connection of `app`, in the order they come, until the connection closes.
-pub(super) async fn session(inner: Arc<Inner>, app: App, mut asked: mpsc::UnboundedReceiver<(Ask, GoTo)>, out: mpsc::Sender<Frame>) {
+pub(super) async fn session(
+    inner: Arc<Inner>,
+    app: App,
+    lists: Arc<Mutex<super::connection::Lists>>,
+    mut asked: mpsc::UnboundedReceiver<(Ask, GoTo)>,
+    out: mpsc::Sender<Frame>,
+) {
     let learned = Learned::of(inner.serving.data.as_deref(), GO_TO);
-    let mut session =
-        Session { inner, here: here_of(app, None), levels: Vec::new(), learned, contacts: None, calendar: None, pending: Vec::new() };
+    let pickers = Learned::of(inner.serving.data.as_deref(), PICKERS);
+    let mut session = Session {
+        inner,
+        here: here_of(app, None),
+        levels: Vec::new(),
+        learned,
+        contacts: None,
+        calendar: None,
+        pending: Vec::new(),
+        lists,
+        out: out.clone(),
+        mail: None,
+        pickers,
+    };
     while let Some((ask, go)) = asked.recv().await {
         let answer = session.answer(go).await;
         let Ok(frame) = Frame::of(&FromCore::GoTo { ask, answer }) else { continue };
@@ -207,7 +342,45 @@ fn here_of(app: App, here: Option<&str>) -> Here {
 
 impl Session {
     async fn answer(&mut self, go: GoTo) -> GoToAnswer {
+        if matches!(
+            go,
+            GoTo::Open { .. }
+                | GoTo::OpenMail { .. }
+                | GoTo::OpenContacts { .. }
+                | GoTo::OpenCalendar { .. }
+                | GoTo::OpenZones { .. }
+                | GoTo::OpenSnooze { .. }
+                | GoTo::OpenPicker { .. }
+                | GoTo::OpenPerson { .. }
+        ) {
+            self.mail = None;
+        }
         match go {
+            GoTo::OpenMail { text, view, day_first } => {
+                self.here = Here::Mail;
+                self.contacts = None;
+                self.calendar = None;
+                self.mail = Some(Arc::new(self.mail_here(view, day_first).await));
+                let top = self.top().await;
+                self.levels = vec![Level::new(top, About::Top)];
+                self.listed(&text)
+            }
+            GoTo::OpenPicker { picker, rows, text, view } => {
+                self.here = Here::Mail;
+                self.contacts = None;
+                self.calendar = None;
+                let picking = match self.picking(&rows, view, picker == Picker::Label).await {
+                    Ok(picking) => Arc::new(picking),
+                    Err(words) => return GoToAnswer::Refused { words },
+                };
+                match self.picker_level(picker, picking) {
+                    Ok(level) => {
+                        self.levels = vec![level];
+                        self.listed(&text)
+                    }
+                    Err(words) => GoToAnswer::Refused { words },
+                }
+            }
             GoTo::Open { here, text } => {
                 self.here = here_of(App::Mail, Some(&here));
                 self.contacts = None;
@@ -240,11 +413,11 @@ impl Session {
                 self.levels = vec![Level::new(zone_level(&self.inner, &purpose, current.as_deref()), About::Zone(purpose))];
                 self.listed(&text)
             }
-            GoTo::OpenSnooze { rows, text, day_first } => {
+            GoTo::OpenSnooze { rows, text, day_first, view } => {
                 self.here = Here::Mail;
                 self.contacts = None;
                 self.calendar = None;
-                match self.snoozing(&rows, day_first).await {
+                match self.snoozing(&rows, day_first, view).await {
                     Ok(snoozing) => {
                         let list = snoozing.level.list.clone();
                         self.levels = vec![Level::new(list, About::Snooze(Arc::new(snoozing)))];
@@ -333,7 +506,7 @@ impl Session {
             (Reads::CalendarTop, Some(dates)) => dates.typed(typed),
             _ => Vec::new(),
         };
-        let mut of = level.list.of(&self.learned);
+        let mut of = level.list.of(level.learned.as_deref().unwrap_or(&self.learned));
         if level.reads != Reads::Nothing {
             of.reads = Some(&reads);
         }
@@ -350,7 +523,7 @@ impl Session {
 
     /// Snooze's level over the Mail list's rows `keys`: each account's plan and week from the SDK's store (no
     /// request), Custom… left out (the Mac has no window for it yet: a row only where the Mac can do it now).
-    async fn snoozing(&self, keys: &[String], day_first: bool) -> Result<Snoozing, String> {
+    async fn snoozing(&self, keys: &[String], day_first: bool, view: Option<u64>) -> Result<Snoozing, String> {
         use crate::triage::Group;
         let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
         let mut groups: Vec<Group> = Vec::new();
@@ -388,8 +561,12 @@ impl Session {
             day_first,
             week_start: plans.first().and_then(|(_, plan)| plan.week_start).unwrap_or(jiff::civil::Weekday::Monday),
         };
-        let level = crate::snoozing::Level::new(choices, custom, writing, &now, &time_words(&clock, &now)).without_custom();
-        Ok(Snoozing { level, groups, shown: Mutex::new(None) })
+        let mut level = crate::snoozing::Level::new(choices, custom, writing, &now, &time_words(&clock, &now)).without_custom();
+        // A hover button's row, not the selection: the list names it.
+        if let Some(subject) = self.named(keys, view) {
+            (level.list.title, level.list.placeholder) = crate::pickers::snooze_one(&subject);
+        }
+        Ok(Snoozing { level, groups, keys: keys.to_vec(), view, shown: Mutex::new(None) })
     }
 
     /// Enter on a row of Snooze's level: the snooze until the row's moment, one request per account, its Undo kept for
@@ -419,15 +596,20 @@ impl Session {
         };
         // A typed time's row is never learned: its moment is never the same twice; nor is a pick in a popover.
         let fixed = self.levels.last().is_some_and(|level| level.fixed);
+        let learned = self.levels.last().and_then(|level| level.learned.clone()).unwrap_or_else(|| Arc::clone(&self.learned));
         if !fixed
             && (snoozing.is_none() || crate::snoozing::Level::learns(&row.id))
-            && let Err(error) = self.learned.learn(&row.id, text)
+            && let Err(error) = learned.learn(&row.id, text)
         {
             tracing::warn!(%error, "Go To could not keep what it learned");
         }
         let Some(level) = self.levels.last_mut() else { return GoToAnswer::Closed };
         level.typed = text.to_owned();
         let about = level.about.clone();
+        // What the Mail window's Go To and its pickers do on the rows: a move, a label, a command on them, a picker.
+        if let Some(answer) = self.on_mail(&about, &row, text).await {
+            return answer;
+        }
         // The Calendar window's calendars are shown and hidden by the core, which keeps which show.
         if self.here == Here::Calendar && self.calendar.is_some() {
             for name in ["calendar-show", "calendar-hide", "calendar-only"] {
@@ -449,7 +631,7 @@ impl Session {
             Picked::Snooze(until) => {
                 let Some(snoozing) = snoozing else { return GoToAnswer::Closed };
                 self.levels.clear();
-                match self.snooze_until(&snoozing.groups, until).await {
+                match self.snooze_until(&snoozing, until).await {
                     Ok(said) => GoToAnswer::Done { then: Some(GoToThen::Act { act: "said".to_owned(), value: String::new(), said: Some(said) }) },
                     Err(words) => GoToAnswer::Refused { words },
                 }
@@ -481,7 +663,10 @@ impl Session {
 
     /// Snoozes each account's conversations until `until` (Unix seconds): one `PUT mail/v4/conversations/snooze` per
     /// account however many, its Undo (Unsnooze) kept for ⌘Z; the toast's words, or why it was not done.
-    async fn snooze_until(&mut self, groups: &[crate::triage::Group], until: u64) -> Result<String, String> {
+    async fn snooze_until(&mut self, snoozing: &Snoozing, until: u64) -> Result<String, String> {
+        let groups = &snoozing.groups;
+        // Snoozed conversations leave the Inbox: the row after them is selected first, as GNOME's list does.
+        self.follow(snoozing.view, &snoozing.keys).await;
         let mut undo = Vec::new();
         let mut count = 0;
         for group in groups {
@@ -561,7 +746,11 @@ impl Session {
                     None => Picked::Gone,
                 };
             }
-            About::Top | About::EventsWith | About::Snooze(_) => {}
+            About::Top | About::EventsWith | About::Snooze(_) | About::Move(_) | About::Label(_) => {}
+        }
+        // New Message from every window: a composer in Cera Mail, alone (DESIGN.md, "Go To from anywhere").
+        if row.id == "cmd:new-message" {
+            return show(App::Mail, Route::NewMessage);
         }
         if let Some(key) = row.id.strip_prefix("place:") {
             return show(App::Mail, Route::ShowPlace { key: key.to_owned() });
@@ -704,13 +893,20 @@ impl Session {
         let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
         let open: Vec<&Served> = served.iter().filter(|served| served.open.is_some()).collect();
         self.read(&open).await;
-        let places = place_rows(&super::views::places_now(&served).await, open.len() > 1);
+        let sidebar = super::views::places_now(&served).await;
+        // Over the Mail window: the message in view first, the verbs on the rows selected, the window's commands.
+        let (in_view, verbs, twins, calendar_commands) = match &self.mail {
+            Some(mail) => self.mail_parts(mail).await,
+            None => (in_view, Vec::new(), Vec::new(), calendar_commands),
+        };
+        let places = crate::goto::below_verbs(place_rows(&sidebar, open.len() > 1), &twins);
         let people = self.people();
         let events = self.events();
         let accounts: Vec<(String, String)> = open.iter().map(|served| (served.account.user_id.clone(), served.label.clone())).collect();
         let parts = Parts {
             in_view,
             places,
+            verbs,
             people: people
                 .all()
                 .iter()
@@ -729,20 +925,327 @@ impl Session {
                 _ => calendar_commands,
             },
             settings: crate::settings_rows::goto_rows_for(Platform::Mac, &accounts),
-            ..Parts::default()
         };
         let mut top = one_list::top(self.here, Platform::Mac, parts);
         let over_contacts = self.here == Here::Contacts && self.contacts.is_some();
         let over_calendar = self.here == Here::Calendar && self.calendar.is_some();
+        let over_mail = self.here == Here::Mail && self.mail.is_some();
         top.rows.retain(|row| {
             crate::mac_menus::go_to_serves(&row.id)
                 || (over_contacts && crate::mac_menus::contacts_go_to_serves(&row.id))
                 || (over_calendar && crate::mac_menus::calendar_go_to_serves(&row.id))
+                || (over_mail && crate::mac_menus::mail_go_to_serves(&row.id))
         });
         if !crate::mac_menus::go_to_serves("search:") || over_calendar {
             top.search = None;
         }
         top
+    }
+
+    // Over the Mail window -------------------------------------------------------------------------------------------
+
+    /// The Mail window whose list is `view`, as the connection last heard of it: what its commands are decided over,
+    /// the rows selected with their labels counted (one read of the store per group, no request), and the sender of
+    /// the one row selected.
+    async fn mail_here(&self, view: u64, day_first: bool) -> MailHere {
+        let (state, keys, place) = {
+            let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
+            (lists.state(view), lists.selected(view), lists.places.get(&view).cloned())
+        };
+        let can_undo = self.inner.undos.lock().unwrap_or_else(PoisonError::into_inner).has();
+        let (mut context, sender) = match &state {
+            Some(state) => {
+                let rows = super::mailbox::rows_of(state, &keys);
+                let mut context = super::mailbox::context(state, &rows, can_undo);
+                // The Mac shows the conversation of the one row selected beside the list; under Drafts its composer.
+                context.conversation = rows.len() == 1 && state.opening.kind != Some(PlaceKind::Drafts);
+                let sender = match rows.as_slice() {
+                    [one] => state.users.get(one.account).map(|user| {
+                        let given = one.row.senders.first().map(|sender| sender.name.clone()).filter(|name| !name.trim().is_empty());
+                        let given = given.unwrap_or_else(|| if one.row.from_name.trim().is_empty() { one.row.from.clone() } else { one.row.from_name.clone() });
+                        (user.clone(), one.row.from.clone(), given)
+                    }),
+                    _ => None,
+                };
+                (context, sender)
+            }
+            None => (crate::commands::Context { can_undo, ..crate::commands::Context::default() }, None),
+        };
+        // Its place's unread count and the Favorites, as the sidebar has them now (no request).
+        let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
+        let sidebar = super::views::places_now(&served).await;
+        if let Some(place) = &place {
+            context.unread_here = sidebar.iter().find(|row| &row.key == place).map_or(0, |row| usize::try_from(row.count).unwrap_or(usize::MAX));
+        }
+        let present: Vec<String> = sidebar.iter().map(|row| row.key.clone()).filter(|key| crate::favorites::can_pin(key)).collect();
+        context.favorites = self.inner.favorites.borrow().listed(&present).len();
+        let picking = if keys.is_empty() { None } else { self.picking(&keys, Some(view), true).await.ok().map(Arc::new) };
+        MailHere { view, context, picking, sender, day_first }
+    }
+
+    /// The Mail window's parts of Go To's top level (DESIGN.md, "One list, everywhere"; rule 4), as GNOME's window
+    /// gathers them: the message in view's actions in the one order and its sender (named by their card, read from the
+    /// stores), the verbs on the rows selected and the names a place must rank below, and the window's commands that
+    /// apply.
+    async fn mail_parts(&self, mail: &MailHere) -> (Vec<Row>, Vec<Row>, Vec<String>, Vec<Row>) {
+        let mut near = one_list::message_actions(Platform::Mac, &mail.context);
+        if let Some((user, address, given)) = &mail.sender {
+            let open: Vec<Arc<crate::core::OpenAccount>> = self.inner.accounts.borrow().iter().filter_map(|served| served.open.clone()).collect();
+            let name = crate::card_names::CardNames::read(&open).await.name(Some(user), given, address);
+            near.extend(one_list::sender_row(&name, address));
+        }
+        let in_view = one_list::in_view(near, None);
+        let (verbs, twins) = match &mail.picking {
+            Some(picking) => {
+                let labels = picking.label_targets().unwrap_or_default();
+                let counted = picking.labels.as_ref().map(|_| picking.keys.len());
+                crate::goto::selection_verbs(picking.move_targets(), &labels, counted, Platform::Mac, &picking.names)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        (in_view, verbs, twins, crate::commands::rows(Platform::Mac, &mail.context))
+    }
+
+    /// The rows `keys` of the Mail list as the verbs take them: in groups of one account, one place and one kind, each
+    /// open account's places read from the store, and their labels counted where `count` (a read of the store per
+    /// group, no request). `view`, the list they are in.
+    async fn picking(&self, keys: &[String], view: Option<u64>, count: bool) -> Result<Picking, String> {
+        use crate::triage::Group;
+        if keys.is_empty() {
+            return Err("Nothing is selected.".to_owned());
+        }
+        let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
+        let open: Vec<(&Served, Arc<crate::core::OpenAccount>)> = served.iter().filter_map(|served| Some((served, Arc::clone(served.open.as_ref()?)))).collect();
+        let mut places = Vec::new();
+        for (_, account) in &open {
+            places.push(account.places().await.map_err(|error| error.to_string())?);
+        }
+        let names: Vec<String> = open.iter().map(|(served, _)| served.label.clone()).collect();
+        let mut by: std::collections::BTreeMap<(usize, bool, u64), Vec<u64>> = std::collections::BTreeMap::new();
+        for key in keys {
+            let Some((user, place, conversation, id)) = super::mailbox::read_key(key) else { return Err("Cera does not know that row.".to_owned()) };
+            let Some(at) = open.iter().position(|(served, _)| served.account.user_id == user) else {
+                let label = served.iter().find(|served| served.account.user_id == user).map(|served| served.label.clone());
+                return Err(label.map_or_else(|| "Cera has no such account.".to_owned(), |label| crate::tray::sign_in_words(&label)));
+            };
+            by.entry((at, conversation, place)).or_default().push(id);
+        }
+        let groups: Vec<Group> =
+            by.iter().map(|(&(at, threads, place), ids)| Group { account: Arc::clone(&open[at].1), place, threads, ids: ids.clone() }).collect();
+        let touched: Vec<Touched> = by.keys().map(|&(account, threads, shown_in)| Touched { account, shown_in, threads }).collect();
+        let threads = by.keys().all(|&(_, threads, _)| threads);
+        let labels = if count {
+            let reads = touched.iter().map(|touched| touched.account).zip(groups.iter().cloned()).collect();
+            match crate::triage::label_counts(reads).await {
+                Ok(counts) => Some(counts),
+                Err(problem) => {
+                    tracing::warn!(%problem, "the labels of the rows could not be read");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Picking { view, keys: keys.to_vec(), groups, touched, threads, places, names, labels, named: self.named(keys, view) })
+    }
+
+    /// The subject of the one row `keys` names where it is not the selection of `view` (a hover button's, a message's
+    /// own menu): the list over it names it, so the screen says what Enter acts on.
+    fn named(&self, keys: &[String], view: Option<u64>) -> Option<String> {
+        let [key] = keys else { return None };
+        if let Some(view) = view
+            && self.lists.lock().unwrap_or_else(PoisonError::into_inner).selected(view) == keys
+        {
+            return None;
+        }
+        self.inner.mailboxes.states().iter().find_map(|state| state.row(key).map(|feed| feed.row.subject.clone()))
+    }
+
+    /// Move to…'s or Label As…'s level over `picking`, learning in `pickers.json`; Label As… only with the labels
+    /// counted.
+    fn picker_level(&self, picker: Picker, picking: Arc<Picking>) -> Result<Level, String> {
+        let (list, about) = match picker {
+            Picker::Move => (picking.move_level(), About::Move(picking)),
+            Picker::Label => match picking.label_level() {
+                Some(list) => (list, About::Label(picking)),
+                None => return Err(crate::triage::labels_unread_words("the store did not say")),
+            },
+        };
+        let mut level = Level::new(list, about);
+        level.learned = Some(Arc::clone(&self.pickers));
+        Ok(level)
+    }
+
+    /// What Enter on `row` does on the Mail list's rows, in Go To over the Mail window and in its pickers: a move, a
+    /// change of labels, a command on the rows, a picker in place, or the window's own command; none for any other row.
+    async fn on_mail(&mut self, about: &About, row: &Row, text: &str) -> Option<GoToAnswer> {
+        let gone = || GoToAnswer::Refused { words: "That is no longer here.".to_owned() };
+        match about {
+            About::Move(picking) => {
+                let picking = Arc::clone(picking);
+                let to = if row.id == "new:" {
+                    Some(crate::triage::To::New(text.trim().to_owned()))
+                } else {
+                    let key = row.id.strip_prefix("move:")?;
+                    picking.move_targets().iter().find(|target| target.key == key).and_then(|target| crate::pickers::move_to(&picking.touched, target))
+                };
+                return Some(match to {
+                    Some(to) => self.moved(&picking, to).await,
+                    None => gone(),
+                });
+            }
+            About::Label(picking) => {
+                let picking = Arc::clone(picking);
+                return Some(self.label_row(&picking, row, text).await.unwrap_or_else(gone));
+            }
+            About::Top => {}
+            _ => return None,
+        }
+        let mail = self.mail.clone()?;
+        let (kind, rest) = row.id.split_once(':')?;
+        match kind {
+            "move" => {
+                let picking = mail.picking.clone()?;
+                // Learned as Move to…'s too, as GNOME's Go To does: the next Move to… suggests it.
+                let _ = self.pickers.learn(&row.id, "");
+                let to = picking.move_targets().iter().find(|target| target.key == rest).and_then(|target| crate::pickers::move_to(&picking.touched, target));
+                Some(match to {
+                    Some(to) => self.moved(&picking, to).await,
+                    None => gone(),
+                })
+            }
+            "add" | "remove" => {
+                let picking = mail.picking.clone()?;
+                let _ = self.pickers.learn(&row.id, "");
+                Some(self.label_row(&picking, row, text).await.unwrap_or_else(gone))
+            }
+            "cmd" => match rest {
+                "move-to" | "label-as" => {
+                    let picking = mail.picking.clone()?;
+                    let picker = if rest == "move-to" { Picker::Move } else { Picker::Label };
+                    Some(match self.picker_level(picker, picking) {
+                        Ok(level) => {
+                            self.levels.push(level);
+                            self.listed("")
+                        }
+                        Err(words) => GoToAnswer::Refused { words },
+                    })
+                }
+                "snooze" => {
+                    let picking = mail.picking.clone()?;
+                    Some(match self.snoozing(&picking.keys, mail.day_first, Some(mail.view)).await {
+                        Ok(snoozing) => {
+                            let list = snoozing.level.list.clone();
+                            self.levels.push(Level::new(list, About::Snooze(Arc::new(snoozing))));
+                            self.listed("")
+                        }
+                        Err(words) => GoToAnswer::Refused { words },
+                    })
+                }
+                name if super::mailbox::ON_ROWS.contains(&name) => {
+                    let picking = mail.picking.clone()?;
+                    Some(self.on_rows(name, &picking.keys, mail.view).await)
+                }
+                name if crate::favorites::number_of(name).is_some() => {
+                    self.levels.clear();
+                    let command = cera_wire::messages::Command { name: name.to_owned(), ..cera_wire::messages::Command::default() };
+                    Some(match super::commands::run(&self.inner, command).await.outcome {
+                        cera_wire::messages::Outcome::Refused { words } => GoToAnswer::Refused { words },
+                        _ => GoToAnswer::Done { then: None },
+                    })
+                }
+                // The window's own, as its menus do them (a composer's replies, a conversation's window, the place's).
+                name if !one_list::is_app_command(name) && crate::mac_menus::mail_go_to_serves(&row.id) => {
+                    self.levels.clear();
+                    Some(GoToAnswer::Done { then: Some(GoToThen::Act { act: "command".to_owned(), value: name.to_owned(), said: None }) })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A label row of Go To or Label As… over `picking`: "Label As Travel", "Remove Label Travel", or New Label “…”
+    /// with `text` its name; none where the row names nothing offered or Enter does nothing (an account at its limit).
+    async fn label_row(&mut self, picking: &Picking, row: &Row, text: &str) -> Option<GoToAnswer> {
+        let (count, threads) = (picking.keys.len(), picking.threads);
+        if row.id == "new:" {
+            let (groups, words) = crate::pickers::new_label(&picking.groups, &picking.touched, text, count, threads)?;
+            return Some(self.relabelled(picking, groups, Some(text.trim().to_owned()), words).await);
+        }
+        let (way, key) = crate::goto::label_pick(&row.id)?;
+        let target = picking.label_targets()?.into_iter().find(|target| target.key == key)?;
+        let (groups, made, words) = crate::pickers::labelled(&picking.groups, &picking.touched, &target, way, count, threads)?;
+        Some(self.relabelled(picking, groups, made, words).await)
+    }
+
+    /// Moves `picking`'s rows `to` a place, as GNOME's window does (`triage::move_to`): the row after them selected
+    /// first, a folder an account lacks made before any row moves, its Undo kept for ⌘Z, and the toast's words said.
+    async fn moved(&mut self, picking: &Picking, to: crate::triage::To) -> GoToAnswer {
+        use crate::triage;
+        self.follow(picking.view, &picking.keys).await;
+        let (words, name) = triage::move_words(&to, picking.keys.len(), picking.threads);
+        let mut done = triage::move_to(&picking.groups, &to).await;
+        self.levels.clear();
+        self.keep(&mut done, picking, name);
+        match done.failed {
+            Some(problem) => GoToAnswer::Refused { words: triage::failed_words(triage::Failed::Move, &problem) },
+            None => said(words),
+        }
+    }
+
+    /// Changes the labels of `picking`'s rows as `groups` say, `made` a label found or made in each account first, as
+    /// GNOME's window does (`triage::label`): rows taken out of the list shown hand the selection on, one Undo for ⌘Z.
+    async fn relabelled(&mut self, picking: &Picking, groups: crate::pickers::Changes, made: Option<String>, words: String) -> GoToAnswer {
+        use crate::triage;
+        if triage::labels_take_rows_out(&groups) {
+            self.follow(picking.view, &picking.keys).await;
+        }
+        let mut done = triage::label(groups, made).await;
+        self.levels.clear();
+        self.keep(&mut done, picking, triage::LABEL_CHANGE.to_owned());
+        match done.failed {
+            Some(problem) => GoToAnswer::Refused { words: triage::failed_words(triage::Failed::Label, &problem) },
+            None => said(words),
+        }
+    }
+
+    /// A change's Undo kept for ⌘Z (`name` what it says when undone), and Proton's answers heard once Enter is
+    /// answered.
+    fn keep(&mut self, done: &mut crate::triage::Done, picking: &Picking, name: String) {
+        let back = std::mem::take(&mut done.back);
+        if !back.is_empty() {
+            let undo = crate::triage::Undo::TakeBack { back, first: None, name, count: picking.keys.len(), threads: picking.threads };
+            self.inner.undos.lock().unwrap_or_else(PoisonError::into_inner).push(undo);
+        }
+        if let Some(group) = picking.groups.first() {
+            self.pending.extend(std::mem::take(&mut done.pending).into_iter().map(|pending| (Arc::clone(&group.account), pending)));
+        }
+    }
+
+    /// A command of the Mail list on the rows `keys` of `view` (Archive, Mark as Read, Star, ...), as the wire's
+    /// commands do it (`commands::run`), the row after them selected first where they leave the list.
+    async fn on_rows(&mut self, name: &str, keys: &[String], view: u64) -> GoToAnswer {
+        if super::mailbox::MOVES.contains(&name) {
+            self.follow(Some(view), keys).await;
+        }
+        let command = cera_wire::messages::Command { name: name.to_owned(), rows: keys.to_vec(), view: Some(view), ..cera_wire::messages::Command::default() };
+        let ran = super::commands::run(&self.inner, command).await;
+        self.pending.extend(ran.pending);
+        self.levels.clear();
+        match ran.outcome {
+            cera_wire::messages::Outcome::Refused { words } => GoToAnswer::Refused { words },
+            _ => GoToAnswer::Done { then: None },
+        }
+    }
+
+    /// Tells the app the row to go to in `view` once `keys` leave it, where one of them is selected there.
+    async fn follow(&self, view: Option<u64>, keys: &[String]) {
+        let Some(view) = view else { return };
+        let frame = self.lists.lock().unwrap_or_else(PoisonError::into_inner).follow(&self.inner, view, keys);
+        if let Some(frame) = frame {
+            let _ = self.out.send(frame).await;
+        }
     }
 
     /// Reads everyone known and the events from the stores of the `open` accounts: at once the first time, then in
@@ -807,6 +1310,11 @@ fn date_level() -> Level {
         header: None,
     };
     Level::new(List::new(words, Vec::new()), About::Dates).reading(Reads::Dates)
+}
+
+/// Enter done, with the toast's words said (VoiceOver's announcement on the Mac).
+fn said(words: String) -> GoToAnswer {
+    GoToAnswer::Done { then: Some(GoToThen::Act { act: "said".to_owned(), value: String::new(), said: Some(words) }) }
 }
 
 enum Picked {

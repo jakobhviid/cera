@@ -407,15 +407,39 @@ pub enum GoTo {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dates: bool,
     },
+    /// [`GoTo::Open`] over the Mail window whose list is the view `view` (DESIGN.md, "What Go To is for, and its
+    /// rules", rule 4): the rows selected in it, as the core last heard them ([`ToCore::Select`]), give Go To their
+    /// verbs ("Move to Receipts", "Label As Travel"), the message in view's actions and sender first, and the
+    /// window's commands that apply to them. `day_first`, for Snooze's level opened from it, as
+    /// [`GoTo::OpenSnooze`]'s.
+    OpenMail {
+        text: String,
+        view: ViewId,
+        #[serde(default = "day_first")]
+        day_first: bool,
+    },
+    /// Move to… or Label As… over the Mail list's rows `rows` (by their keys), `text` in its field: the targets and
+    /// labels the core offers for them, read from the store; Enter moves or labels, and ⌘Z takes it back. `view`, the
+    /// list they are in, where they are a list's: the row after them is selected once they leave it
+    /// ([`FromCore::Follow`]), and rows that are not its selection (a hover button's) are named in the title.
+    OpenPicker {
+        picker: Picker,
+        rows: Vec<String>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<ViewId>,
+    },
     /// Snooze's level over the Mail list's rows `rows` (by their keys, [`crate::views::MessageLine::key`]), `text` in
     /// its field (docs/design/typed-times.md): Proton's times, and a time typed read into rows by the core, from the
     /// store alone; Enter snoozes until the row's moment, one request to Proton, and ⌘Z takes it back. `day_first`:
-    /// the locale writes numeric dates day first ("3/4" is 3 April first).
+    /// the locale writes numeric dates day first ("3/4" is 3 April first). `view`, as [`GoTo::OpenPicker`]'s.
     OpenSnooze {
         rows: Vec<String>,
         text: String,
         #[serde(default = "day_first")]
         day_first: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<ViewId>,
     },
     /// The time zone picker (`cera_core::zone_picker`) for the event open (`purpose` `start` or `end`, its zone
     /// `current`), `text` in its field: Enter chooses the zone (an act `zone`, its value `<purpose> <zone>`).
@@ -449,6 +473,16 @@ pub enum GoTo {
     Back,
     /// Closed: ⌘K again, a click outside the card, the window gone.
     Close,
+}
+
+/// Which picker [`GoTo::OpenPicker`] opens (DESIGN.md, "Move to… and Label As…").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Picker {
+    /// Move to… (⇧⌘M).
+    Move,
+    /// Label As… (⌃⌘L).
+    Label,
 }
 
 /// What the Calendar window is showing, for Go To's commands over it (`cera_core::calendar_commands::Context` is made

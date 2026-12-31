@@ -5215,7 +5215,7 @@ async fn typing_in_snoozes_level_asks_nothing_and_return_one_snooze() {
     let (mail, _) = remote::app(&process, App::Mail).await;
     let before = settled_count(&fake).await;
     let typing = async || -> String {
-        let opened = mail.go_to(GoTo::OpenSnooze { rows: vec![key.clone()], text: String::new(), day_first: true }).await.expect("answered");
+        let opened = mail.go_to(GoTo::OpenSnooze { rows: vec![key.clone()], text: String::new(), day_first: true, view: None }).await.expect("answered");
         let GoToAnswer::Listed { rows, .. } = &opened else { panic!("not a list: {opened:?}") };
         assert_eq!(rows.first().map(|row| row.title.as_str()), Some("Snooze Until Tomorrow"), "Proton's times as always");
         let mut text = String::new();
@@ -5258,6 +5258,82 @@ async fn typing_in_snoozes_level_asks_nothing_and_return_one_snooze() {
     let unsnoozed = settled_count(&fake).await - before - opened - again - snoozed;
     within("a time typed in Snooze's level", &SNOOZE_TYPED, snoozed, again);
     within("its undo", &SNOOZE_TYPED_UNDONE, unsnoozed, 0);
+    process.quit();
+}
+
+/// Go To over the Mac's Mail window (cera_core::remote, Go To over the Mail window) asks what GNOME's Go To and pickers
+/// ask: opening it over a selection, its labels counted, and typing in it ask Proton nothing (the rows, the places and
+/// the labels are the store's), however often; Enter on "Label As Travel" over one message is the one
+/// `PUT mail/v4/messages/label` GNOME's row makes, and a hover button's Move to… into a folder the one of any move.
+const GO_TO_MAIL_LABELLED: Budget = Budget { first: 1, again: 0 };
+const GO_TO_MAIL_MOVED: Budget = Budget { first: 1, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_or_label() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{GoTo, GoToAnswer, Picker};
+    use cera_wire::views::View;
+    use mail_core_api::services::proton::LabelType;
+    let fake = crate::pickers::threads_with(vec![crate::pickers::label("f-receipts", "Receipts", LabelType::Folder)]).await;
+    crate::pickers::proton_labels(&fake).await;
+    {
+        let (core, account) = fake.sign_in().await;
+        account.threads(10, WAIT).await.expect("the threads");
+        fake.settled_count().await;
+        drop(account);
+        drop(core);
+    }
+    let process = remote::process(&fake).await;
+    let (mail, _events) = remote::app(&process, App::Mail).await;
+    let mut inbox = mail.open(View::Mailbox { place: "all:inbox".into() }).await.expect("open");
+    let rows = remote::until(&mut inbox, |rows| remote::messages(rows).len() == 2).await;
+    let lines = remote::messages(&rows);
+    // The Mac's list shows messages here: First's message has Later and Bills, Second's Bills alone.
+    let later = |line: &&cera_wire::views::MessageLine| line.chips.iter().any(|chip| chip.name == "Later");
+    let first = lines.iter().find(later).expect("First").key.clone();
+    let second = lines.iter().find(|line| !later(line)).expect("Second").key.clone();
+    let view = inbox.view();
+    mail.select(view, vec![first.clone()]).await.expect("said");
+    let go = async |go: GoTo| tokio::time::timeout(WAIT, mail.go_to(go)).await.expect("in time").expect("answered");
+    let before = settled_count(&fake).await;
+    let typing = async || {
+        let opened = go(GoTo::OpenMail { text: String::new(), view, day_first: true }).await;
+        assert!(matches!(opened, GoToAnswer::Listed { .. }), "{opened:?}");
+        let mut text = String::new();
+        for letter in "label as travel".chars() {
+            text.push(letter);
+            go(GoTo::Type { text: text.clone() }).await;
+        }
+        let answer = go(GoTo::Type { text: text.clone() }).await;
+        let (titles, _, _) = remote::listed(&answer);
+        assert_eq!(titles.first().copied(), Some("Label As Travel"), "{titles:?}");
+    };
+    typing().await;
+    go(GoTo::Close).await;
+    let opened = settled_count(&fake).await - before;
+    for _ in 0..3 {
+        typing().await;
+        go(GoTo::Close).await;
+        let picker = go(GoTo::OpenPicker { picker: Picker::Label, rows: vec![second.clone()], text: String::new(), view: Some(view) }).await;
+        assert!(matches!(picker, GoToAnswer::Listed { .. }), "{picker:?}");
+        go(GoTo::Close).await;
+    }
+    let again = settled_count(&fake).await - before - opened;
+    assert_eq!((opened, again), (0, 0), "opening Go To over a selection and its pickers, and typing, ask Proton nothing");
+
+    typing().await;
+    go(GoTo::Enter { text: "label as travel".into(), shown_for: "label as travel".into(), at: 0 }).await;
+    fake.waits_for("the label", |request| request.url.path().ends_with("/mail/v4/messages/label")).await;
+    let labelled = settled_count(&fake).await - before;
+    within("Label As Travel from Go To over the Mail window", &GO_TO_MAIL_LABELLED, labelled, again);
+
+    go(GoTo::OpenPicker { picker: Picker::Move, rows: vec![second.clone()], text: String::new(), view: Some(view) }).await;
+    go(GoTo::Type { text: "receipts".into() }).await;
+    go(GoTo::Enter { text: "receipts".into(), shown_for: "receipts".into(), at: 0 }).await;
+    remote::until(&mut inbox, |rows| remote::messages(rows).len() == 1).await;
+    fake.waits_for_count("the move", 2, |request| request.url.path().ends_with("/mail/v4/messages/label")).await;
+    let moved = settled_count(&fake).await - before - labelled;
+    within("a hover button's Move to… into a folder", &GO_TO_MAIL_MOVED, moved, 0);
     process.quit();
 }
 

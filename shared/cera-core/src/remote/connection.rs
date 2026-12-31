@@ -91,7 +91,7 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
     let mut open = Open::new(Arc::clone(&inner), connection, hello.app, writer.abort_handle());
     // Go To's asks, answered in the order they come on a task of their own, so the app's other frames go on meanwhile.
     let (go_to, going) = mpsc::unbounded_channel();
-    open.go_to = Some(tokio::spawn(super::goto::session(Arc::clone(&inner), hello.app, going, out.clone())).abort_handle());
+    open.go_to = Some(tokio::spawn(super::goto::session(Arc::clone(&inner), hello.app, Arc::clone(&open.lists), going, out.clone())).abort_handle());
     if let Some(page) = inner.serving.page.clone()
         && let Ok(frame) = Frame::of(&FromCore::Holding { page })
     {
@@ -130,9 +130,9 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
         match message {
             ToCore::Open { view, what } => {
                 // A mailbox is kept here too, for the person's scrolling, selection and the row after a move.
-                let mailbox = match &what {
-                    cera_wire::views::View::Mailbox { place } => Some(inner.mailboxes.open(&inner, place)),
-                    _ => None,
+                let (mailbox, listed) = match &what {
+                    cera_wire::views::View::Mailbox { place } => (Some(inner.mailboxes.open(&inner, place)), Some(place.clone())),
+                    _ => (None, None),
                 };
                 // A conversation too, for what the app asks of its messages and which of them show.
                 let conversation = match &what {
@@ -149,12 +149,21 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 if let Some(old) = open.views.insert(view, task.abort_handle()) {
                     old.abort();
                 }
-                open.selections.remove(&view);
                 open.reads.closed(view);
-                match mailbox {
-                    Some(mailbox) => open.mailboxes.insert(view, mailbox),
-                    None => open.mailboxes.remove(&view),
-                };
+                {
+                    let mut lists = open.lists();
+                    lists.selections.remove(&view);
+                    match (mailbox, listed) {
+                        (Some(mailbox), Some(place)) => {
+                            lists.mailboxes.insert(view, mailbox);
+                            lists.places.insert(view, place);
+                        }
+                        _ => {
+                            lists.mailboxes.remove(&view);
+                            lists.places.remove(&view);
+                        }
+                    }
+                }
                 match conversation {
                     Some(conversation) => open.conversations.insert(view, conversation),
                     None => open.conversations.remove(&view),
@@ -164,13 +173,18 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 if let Some(task) = open.views.remove(&view) {
                     task.abort();
                 }
-                open.mailboxes.remove(&view);
-                open.selections.remove(&view);
+                {
+                    let mut lists = open.lists();
+                    lists.mailboxes.remove(&view);
+                    lists.places.remove(&view);
+                    lists.selections.remove(&view);
+                }
                 open.conversations.remove(&view);
                 open.reads.closed(view);
             }
             ToCore::More { view } => {
-                if let Some(mailbox) = open.mailboxes.get(&view) {
+                let mailbox = open.lists().mailboxes.get(&view).map(Arc::clone);
+                if let Some(mailbox) = mailbox {
                     mailbox.more();
                 }
             }
@@ -184,11 +198,10 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 inner.windows_of(open.connection, Some(windows), true);
             }
             ToCore::Select { view, rows } => {
-                let Some(mailbox) = open.mailboxes.get(&view) else { continue };
-                let state = Arc::clone(&mailbox.current.borrow());
+                let Some(state) = open.lists().state(view) else { continue };
                 let can_undo = inner.undos.lock().unwrap_or_else(std::sync::PoisonError::into_inner).has();
                 let selection = super::mailbox::selection(&state, &rows, can_undo);
-                open.selections.insert(view, rows);
+                open.lists().selections.insert(view, rows);
                 if let Ok(frame) = Frame::of(&FromCore::Selected { view, selection }) {
                     let _ = out.send(frame).await;
                 }
@@ -198,20 +211,12 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 tracing::debug!(name = command.name, "an app's command");
                 // Selected rows leaving the list by this act: the row after them is selected first, as GNOME's list
                 // does before the move is made.
-                if let Some(view) = command.view
-                    && super::mailbox::MOVES.contains(&command.name.as_str())
-                    && let (Some(mailbox), Some(selected)) = (open.mailboxes.get(&view), open.selections.get(&view))
-                    && command.rows.iter().any(|key| selected.contains(key))
-                {
-                    let state = Arc::clone(&mailbox.current.borrow());
-                    let after = inner.serving.data.as_deref().map_or_else(crate::preferences::Preferences::default, |data| {
-                        crate::preferences::Preferences::load(&data.join(crate::preferences::FILE))
-                    });
-                    if let Some((key, select)) = super::mailbox::follows(&state, &command.rows, after.after_move)
-                        && let Ok(frame) = Frame::of(&FromCore::Follow { view, key, select })
-                    {
-                        let _ = out.send(frame).await;
-                    }
+                let follow = match command.view {
+                    Some(view) if super::mailbox::MOVES.contains(&command.name.as_str()) => open.lists().follow(&inner, view, &command.rows),
+                    _ => None,
+                };
+                if let Some(frame) = follow {
+                    let _ = out.send(frame).await;
                 }
                 // Its own task, so a command on its way when the app goes is done, its answer going nowhere, and
                 // never done again (rule 7).
@@ -339,9 +344,8 @@ struct Open {
     connection: u64,
     writer: tokio::task::AbortHandle,
     views: HashMap<u64, tokio::task::AbortHandle>,
-    /// Its mailboxes open, by view, and the rows selected in each.
-    mailboxes: HashMap<u64, Arc<super::mailbox::Mailbox>>,
-    selections: HashMap<u64, Vec<String>>,
+    /// Its mailboxes open, by view, and the rows selected in each: its Go To reads them too.
+    lists: Arc<std::sync::Mutex<Lists>>,
     /// Its conversations open, by view, and the bodies shown in them, read as they show.
     conversations: HashMap<u64, Arc<super::conversation::Conversation>>,
     reads: super::conversation::Reads,
@@ -361,13 +365,57 @@ impl Open {
             connection,
             writer,
             views: HashMap::new(),
-            mailboxes: HashMap::new(),
-            selections: HashMap::new(),
+            lists: Arc::default(),
             conversations: HashMap::new(),
             reads: super::conversation::Reads::default(),
             go_to: None,
             composers,
         }
+    }
+}
+
+impl Open {
+    fn lists(&self) -> std::sync::MutexGuard<'_, Lists> {
+        self.lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// A connection's Mail lists open, by view, and the rows selected in each as the app last said ([`ToCore::Select`]):
+/// what a command on them selects next, and what its Go To offers verbs for (`remote::goto`).
+#[derive(Default)]
+pub(super) struct Lists {
+    pub(super) mailboxes: HashMap<u64, Arc<super::mailbox::Mailbox>>,
+    /// The sidebar row each lists (`View::Mailbox`'s `place`).
+    pub(super) places: HashMap<u64, String>,
+    pub(super) selections: HashMap<u64, Vec<String>>,
+}
+
+impl Lists {
+    /// The list of `view` as it stands now.
+    pub(super) fn state(&self, view: u64) -> Option<Arc<super::mailbox::State>> {
+        self.mailboxes.get(&view).map(|mailbox| Arc::clone(&mailbox.current.borrow()))
+    }
+
+    /// The rows selected in `view`; none said yet, none.
+    pub(super) fn selected(&self, view: u64) -> Vec<String> {
+        self.selections.get(&view).cloned().unwrap_or_default()
+    }
+
+    /// The row to go to in `view` once the rows `leaving` leave it, when one of them is selected there, as GNOME's list
+    /// does before the move is made: the row After Archiving or Deleting names (`mailbox::follows`), as a frame.
+    pub(super) fn follow(&self, inner: &Inner, view: u64, leaving: &[String]) -> Option<Frame> {
+        let selected = self.selections.get(&view)?;
+        if !leaving.iter().any(|key| selected.contains(key)) {
+            return None;
+        }
+        let state = self.state(view)?;
+        let after = inner
+            .serving
+            .data
+            .as_deref()
+            .map_or_else(crate::preferences::Preferences::default, |data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)));
+        let (key, select) = super::mailbox::follows(&state, leaving, after.after_move)?;
+        Frame::of(&FromCore::Follow { view, key, select }).ok()
     }
 }
 

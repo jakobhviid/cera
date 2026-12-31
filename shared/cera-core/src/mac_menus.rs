@@ -48,7 +48,8 @@ fn from_table(table: Table, name: &str) -> Option<(String, Option<String>)> {
 
 /// The commands the apps can do now, through the wire. Each window's package adds those it serves (ROADMAP.md, M3):
 /// Mail's list (10A), the triage of the rows selected, on their keys; the conversation (10B), the row selected opened in
-/// a window of its own and its message's headers and original.
+/// a window of its own and its message's headers and original; Move to…, Label As… and Snooze… (MC), the pickers on Go
+/// To's card over the rows selected or a hover button's row.
 pub const SERVED: &[&str] = &[
     "archive",
     "trash",
@@ -62,6 +63,9 @@ pub const SERVED: &[&str] = &[
     "show-headers",
     "show-original",
     "new-event-from-message",
+    "move-to",
+    "label-as",
+    "snooze",
     "mark-all-read",
     "new-folder",
     "new-label",
@@ -78,8 +82,9 @@ pub const SERVED: &[&str] = &[
     "go-to-favorite-9",
 ];
 
-/// The served commands that act on the rows selected in a Mail window: served through the window's own menus and
-/// keys, which know the selection, and out of Go To until its session knows it.
+/// The served commands that act on the rows selected in a Mail window, or on the place it lists: served through the
+/// window's own menus and keys, and in Go To over that window, whose session knows its list and selection
+/// ([`mail_go_to_serves`]); out of Go To elsewhere.
 const ON_SELECTION: &[&str] = &[
     "archive",
     "trash",
@@ -93,6 +98,9 @@ const ON_SELECTION: &[&str] = &[
     "show-headers",
     "show-original",
     "new-event-from-message",
+    "move-to",
+    "label-as",
+    "snooze",
     "mark-all-read",
     "new-folder",
     "new-label",
@@ -214,16 +222,35 @@ const GO_TO_OWN: &[&str] =
 /// does them (`calendar_pane::MAC_DOES`).
 pub const CALENDAR_EVENT_ACTS: &[&str] = &["open-event", "join", "accept", "maybe", "decline", "duplicate", "show-invitation", "show-message", "email-attendees"];
 
+/// The commands of a message the Mac's Mail window does itself from Go To, as its menus do them: the replies, in a
+/// composer (10C), on the one row selected.
+pub const MAIL_WINDOW_DOES: &[&str] = &["reply", "reply-all", "forward"];
+
+/// Whether Go To over the Mail window, which knows the window's list and the rows selected in it (`GoTo::OpenMail`),
+/// offers the row `id`: what [`go_to_serves`] offers everywhere, the commands on the rows selected and on the place
+/// listed ([`SERVED`]), the replies ([`MAIL_WINDOW_DOES`]), and the verbs on the selection, "Move to Receipts", "Label
+/// As Travel" and "Remove Label Travel" (DESIGN.md, "What Go To is for, and its rules", rules 4 and 5).
+pub fn mail_go_to_serves(id: &str) -> bool {
+    let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
+    match kind {
+        "cmd" => SERVED.contains(&rest) || MAIL_WINDOW_DOES.contains(&rest) || go_to_serves(id),
+        "move" | "add" | "remove" => true,
+        _ => go_to_serves(id),
+    }
+}
+
 /// Whether Go To on the Mac offers the row `id` now: the places (Cera Mail at the place), people and events (their
-/// levels in place), the three apps, and what their levels do with no window; a command, a setting (Settings, at
-/// `preferences`), the search row (Mail's search field, at `search-messages`) and a thing's other actions once
-/// [`SERVED`] has their command. A row whose window is missing is left out, never dimmed (rule 10: a row is dimmed only
+/// levels in place), the three apps and New Message (a composer in Cera Mail), and what their levels do with no
+/// window; a command, a setting (Settings, at `preferences`), the search row (Mail's search field, at
+/// `search-messages`) and a thing's other actions once [`SERVED`] has their command. A row whose window is missing is left out, never dimmed (rule 10: a row is dimmed only
 /// while it waits).
 pub fn go_to_serves(id: &str) -> bool {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match kind {
         "place" | "person" | "contact" | "event" => true,
-        "cmd" => matches!(rest, "mail-window" | "calendar-window" | "contacts-window") || (SERVED.contains(&rest) && !ON_SELECTION.contains(&rest)),
+        "cmd" => {
+            matches!(rest, "mail-window" | "calendar-window" | "contacts-window" | "new-message") || (SERVED.contains(&rest) && !ON_SELECTION.contains(&rest))
+        }
         "set" => SERVED.contains(&"preferences"),
         "search" => SERVED.contains(&"search-messages"),
         "act" => GO_TO_OWN.contains(&id) || SERVED.contains(&rest),
@@ -651,11 +678,19 @@ mod tests {
             "act:add-contact",
             "act:new-event-with",
             "act:new-message",
+            "cmd:new-message",
         ] {
             assert!(go_to_serves(served), "{served}");
         }
-        for waiting in ["cmd:new-message", "cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
+        for waiting in ["cmd:archive", "act:show-mail", "act:open-event", "search:", "move:folder:1", "calendar-hide:a/b"] {
             assert!(!go_to_serves(waiting), "{waiting}: its window is not built, or Go To does not know the selection");
+        }
+        // Over the Mail window Go To knows the list's selection: its commands, moves and labels, and the window's own.
+        for over_mail in ["cmd:archive", "cmd:move-to", "cmd:label-as", "cmd:snooze", "cmd:reply", "move:folder:1", "add:travel", "remove:travel"] {
+            assert!(mail_go_to_serves(over_mail), "{over_mail}");
+        }
+        for waiting in ["cmd:search-messages", "act:show-mail", "search:"] {
+            assert!(!mail_go_to_serves(waiting), "{waiting}: waits for Mail's search");
         }
         assert_eq!(go_to_serves("set:forget-go-to"), SERVED.contains(&"preferences"), "settings with the Settings window");
     }

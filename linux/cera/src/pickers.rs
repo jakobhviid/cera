@@ -16,32 +16,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use cera_core::commands::Platform;
-use cera_core::goto::{Creates, Way, creation_note, label_change, label_pick, label_rows, move_rows};
-use cera_core::pickers::{AccountLabels, LabelTarget, Target, fold_name, label_targets, move_targets, without_room};
+use cera_core::goto::{Creates, Way, creation_note, label_pick, label_rows, move_rows};
+use cera_core::pickers::{AccountLabels, LabelTarget, Target, label_targets, move_targets, without_room};
 use cera_core::places::{Kind as PlaceKind, Places};
 
 use crate::goto::{Before, Create, Level};
 use crate::mail_window::MailWindow;
-use crate::triage::{self, Dest, Group, Selection, To, counted};
-
-/// Where each group goes for a target, in the order of the groups: the account's own folder, or the folder it makes
-/// first. None while an account cannot make it (the row is held).
-fn dests_of(selection: &Selection, target: &Target) -> Option<Vec<Dest>> {
-    if !target.blocked.is_empty() {
-        return None;
-    }
-    selection
-        .touched
-        .iter()
-        .map(|touched| {
-            if let Some((_, id)) = target.each.iter().find(|(account, _)| *account == touched.account) {
-                return Some(Dest::Has(*id));
-            }
-            let make = target.make.iter().find(|make| make.account == touched.account)?;
-            Some(Dest::Make { parent: make.parent, path: make.path.clone() })
-        })
-        .collect()
-}
+use crate::triage::{self, Selection, To};
 
 /// The open accounts' labels, by their place, as the rows' notes name them.
 pub fn account_names(window: &MailWindow) -> Vec<String> {
@@ -81,13 +62,9 @@ pub fn label_targets_for(window: &MailWindow, selection: &Selection) -> Vec<Labe
     label_targets(&labels)
 }
 
-/// Moves the rows selected to `target`, making it first in an account that lacks it.
+/// Moves the rows selected to `target`, making it first in an account that lacks it (`cera_core::pickers::move_to`).
 fn move_into(window: &MailWindow, selection: Selection, target: &Target) {
-    let Some(dests) = dests_of(&selection, target) else { return };
-    let to = match target.kind {
-        PlaceKind::Inbox | PlaceKind::Archive | PlaceKind::Spam | PlaceKind::Trash => To::System(target.kind),
-        _ => To::Each { dests, name: target.name.clone() },
-    };
+    let Some(to) = cera_core::pickers::move_to(&selection.touched, target) else { return };
     triage::move_to(window, selection.groups, selection.keys, to, selection.threads);
 }
 
@@ -103,8 +80,8 @@ pub fn move_level(window: &MailWindow) -> Option<Level> {
     let create = Create { note: creation_note(&full, Creates::Folder, &accounts), ..Create::new(Creates::Folder, names) };
     let (target_window, selection) = (window.clone(), RefCell::new(Some(selection)));
     Some(Level {
-        title: "Move to…".to_owned(),
-        placeholder: "Move to a folder".to_owned(),
+        title: cera_core::pickers::MOVE_TITLE.to_owned(),
+        placeholder: cera_core::pickers::MOVE_PLACEHOLDER.to_owned(),
         header: None,
         person_card: None,
         rows,
@@ -144,8 +121,8 @@ pub fn label_level(window: &MailWindow, selection: Selection) -> Option<Level> {
     let create = Create { note: creation_note(&full, Creates::Label, &accounts), ..Create::new(Creates::Label, names) };
     let (target_window, selection) = (window.clone(), RefCell::new(Some(selection)));
     Some(Level {
-        title: "Label As…".to_owned(),
-        placeholder: "Label as".to_owned(),
+        title: cera_core::pickers::LABEL_TITLE.to_owned(),
+        placeholder: cera_core::pickers::LABEL_PLACEHOLDER.to_owned(),
         header: None,
         person_card: None,
         rows,
@@ -211,41 +188,15 @@ pub fn label_by_row(window: &MailWindow, id: &str) {
     apply_label(window, selection, target, way);
 }
 
-/// Each group with what `changes` does in its account.
-fn grouped(selection: &Selection, changes: &[(usize, cera_core::pickers::LabelChange)]) -> Vec<(Group, cera_core::pickers::LabelChange)> {
-    selection
-        .groups
-        .iter()
-        .zip(&selection.touched)
-        .map(|(group, touched)| {
-            let change = changes.iter().find(|(account, _)| *account == touched.account).map(|(_, change)| change.clone()).unwrap_or_default();
-            (group.clone(), change)
-        })
-        .collect()
-}
-
-/// Adds `target` to every row selected, or takes it from every row: one change, one Undo.
+/// Adds `target` to every row selected, or takes it from every row: one change, one Undo (`cera_core::pickers::labelled`).
 fn apply_label(window: &MailWindow, selection: Selection, target: &LabelTarget, way: Way) {
     let (count, threads) = (selection.keys.len(), selection.threads);
-    let words = match way {
-        Way::Add => format!("{} labelled {}", counted(count, threads, false), target.name),
-        Way::Remove => format!("{} taken off {}", target.name, counted(count, threads, true).to_lowercase()),
-    };
-    let groups = grouped(&selection, &label_change(target, way));
-    // An account that lacks the label makes it first, found by its name where the others have it.
-    let made = (way == Way::Add && !target.make.is_empty()).then(|| target.name.clone());
-    if way == Way::Add && !target.blocked.is_empty() {
-        return;
-    }
+    let Some((groups, made, words)) = cera_core::pickers::labelled(&selection.groups, &selection.touched, target, way, count, threads) else { return };
     triage::label(window, groups, made, selection.keys, words);
 }
 
 /// New Label “…”: made in each account the selection touches (or found there by its name) and added to every row.
 fn new_label(window: &MailWindow, selection: Selection, name: &str) {
-    if fold_name(name).is_empty() {
-        return;
-    }
-    let words = format!("{} labelled {name}", counted(selection.keys.len(), selection.threads, false));
-    let groups = grouped(&selection, &[]);
+    let Some((groups, words)) = cera_core::pickers::new_label(&selection.groups, &selection.touched, name, selection.keys.len(), selection.threads) else { return };
     triage::label(window, groups, Some(name.to_owned()), selection.keys, words);
 }

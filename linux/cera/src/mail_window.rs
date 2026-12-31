@@ -33,9 +33,8 @@ use crate::triage::{Undo, Verb};
 use crate::{sender, sign_in, snooze, tasks, triage};
 use cera_core::actions::Act;
 use cera_core::commands::{self, COMMANDS, Context, Platform};
-use cera_core::goto::{Row, label_rows, move_rows, place_row};
+use cera_core::goto::{Row, below_verbs, place_row, selection_verbs};
 use cera_core::one_list::Here;
-use cera_core::pickers::fold_name;
 use cera_core::places::{Kind, Places};
 use cera_core::threads::Stored;
 use cera_core::views::feed::FeedRow;
@@ -870,30 +869,18 @@ impl MailWindow {
         // Receipts", "Label As Travel", "Remove Label Travel". Archive, Trash and Spam are commands of their own.
         // Label rows only with the labels read: unread, a row could not say which way Enter goes.
         // A place with a verb of its name (a move, Archive, Move to Trash, a label) ranks below the verb (rule 4).
-        let mut twins: Vec<String> = Vec::new();
-        let (moves, labels) = match &selection {
+        let (verbs, twins) = match &selection {
             Some(selection) => {
-                let (moves, system): (Vec<_>, Vec<_>) = pickers::move_targets_for(self, selection)
-                    .into_iter()
-                    .partition(|target| !matches!(target.kind, Kind::Archive | Kind::Trash | Kind::Spam));
-                let targets = pickers::label_targets_for(self, selection);
-                twins.extend(moves.iter().chain(&system).map(|target| fold_name(&target.name)));
-                twins.extend(targets.iter().map(|target| fold_name(&target.name)));
-                let labels = match selection.labels {
-                    Some(_) => label_rows(&targets, selection.keys.len(), &pickers::account_names(self)),
-                    None => Vec::new(),
-                };
-                (moves, labels)
+                let moves = pickers::move_targets_for(self, selection);
+                let labels = pickers::label_targets_for(self, selection);
+                let counted = selection.labels.as_ref().map(|_| selection.keys.len());
+                selection_verbs(moves, &labels, counted, Platform::Linux, &pickers::account_names(self))
             }
             None => (Vec::new(), Vec::new()),
         };
         let mut parts = one_list::gather(here);
         if !viewer {
-            parts.places = self
-                .place_rows()
-                .into_iter()
-                .map(|row| if row.name.as_deref().is_some_and(|name| twins.contains(&fold_name(name))) { row.rank_offset(1) } else { row })
-                .collect();
+            parts.places = below_verbs(self.place_rows(), &twins);
         }
         // The message in view: its actions, and its sender.
         let mut near = cera_core::one_list::message_actions(Platform::Linux, &context);
@@ -922,8 +909,7 @@ impl MailWindow {
             }
         }
         parts.in_view = cera_core::one_list::in_view(near, None);
-        parts.verbs = move_rows(&moves, Platform::Linux, &pickers::account_names(self));
-        parts.verbs.extend(labels);
+        parts.verbs = verbs;
         parts.commands = commands::rows(Platform::Linux, &context);
         // `snooze fri 14` typed whole gives the rows Snooze's level shows for `fri 14` (never a bare `fri 14`), where
         // Snooze applies to the selection (docs/design/typed-times.md, "Decided", 3).
