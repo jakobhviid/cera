@@ -134,7 +134,9 @@ opencode config): both only slow it down. It is about Haiku's level but good at 
 2026-12-31): fit for less demanding tasks of every kind, not tests alone: a small, well-specified implementation
 inside existing patterns (a screen drawn from rules the core already has, a `cera-dev` command, a docs check), tests
 at the edges of what a package just added, small tools, read-only research written up as a note. Not for judgment
-work, Proton's API, the lab accounts, the VMs or publishing. Review all of it as any agent's. Brief it to test the code's actual behaviour and to report what it thinks is wrong instead of
+work, Proton's API, the lab accounts, the VMs or publishing. It needs a well-defined task and exact instructions
+(maintainer, 2026-12-31): the files it owns, an existing example to follow, what done means, the commands to run and
+what to report; leave nothing to discover or decide. Review all of it as any agent's. Brief it to test the code's actual behaviour and to report what it thinks is wrong instead of
 writing a test that records it: about half its findings are real bugs worth fixing (a parser's lines, a title's
 prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` waits by itself.
 
