@@ -221,7 +221,7 @@ private struct SlotControl: View {
 /// One picture of a choice among pictures (App Icon's grounds): the app's own asset the core names, outlined in the
 /// accent colour while it is the one chosen.
 private struct PictureButton: View {
-    let option: Picture
+    let option: ChoicePicture
     let chosen: Bool
     let choose: () -> Void
 

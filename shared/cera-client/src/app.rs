@@ -32,7 +32,7 @@ use cera_wire::drag::{DragAnswer, DragKind, DragRequest, DropOnto, DropThen};
 use cera_wire::places::{ColourMenu, NamePrompt, Naming, ParentChoice, PlaceAct, PlaceAnswer, PlaceItem, PlaceRequest, PlaceThen, Swatch};
 use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
-use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, Picture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
+use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ChoicePicture, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
 
 use crate::{Client, ComposerHeard, ConnectError, Event, Lost, SignInHeard, words};
@@ -1475,11 +1475,11 @@ pub enum Control {
     Text { value: String, placeholder: String },
     Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<Question> },
     Note { words: String },
-    Pictures { options: Vec<Picture>, selected: String },
+    Pictures { options: Vec<ChoicePicture>, selected: String },
 }
 
 #[uniffi::remote(Record)]
-pub struct Picture {
+pub struct ChoicePicture {
     pub key: String,
     pub title: String,
     pub image: String,

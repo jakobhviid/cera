@@ -492,13 +492,13 @@ pub enum Control {
     Button { title: String, act: Option<String>, url: Option<String>, words: Option<String>, destructive: bool, asks: Option<crate::messages::Question> },
     /// Words alone, where the setting cannot be changed now.
     Note { words: String },
-    /// A choice among pictures, each drawn as the app has it: the App Icon's grounds. `selected` is a [`Picture`]'s key.
-    Pictures { options: Vec<Picture>, selected: String },
+    /// A choice among pictures, each drawn as the app has it: the App Icon's grounds. `selected` is a [`ChoicePicture`]'s key.
+    Pictures { options: Vec<ChoicePicture>, selected: String },
 }
 
 /// One picture of a [`Control::Pictures`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Picture {
+pub struct ChoicePicture {
     pub key: String,
     pub title: String,
     /// The release build's picture, by the name the app's assets give it.

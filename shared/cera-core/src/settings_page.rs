@@ -11,7 +11,7 @@
 //! Nothing here asks Proton: the rows are made from what the caller read ([`Accounts`]).
 
 use cera_wire::messages::{Question, Value};
-use cera_wire::views::{Choice, Control, Picture, SettingsRow, Slot};
+use cera_wire::views::{Choice, Control, ChoicePicture, SettingsRow, Slot};
 use crate::app_icon::{AppIcon, Ground, Wax};
 use serde::Serialize;
 
@@ -297,7 +297,7 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
                     .iter()
                     .map(|ground| {
                         let each = AppIcon { ground: *ground, ..look };
-                        Picture { key: ground.key().to_owned(), title: ground.title().to_owned(), image: each.mac_image(), dev_image: each.mac_dev_image() }
+                        ChoicePicture { key: ground.key().to_owned(), title: ground.title().to_owned(), image: each.mac_image(), dev_image: each.mac_dev_image() }
                     })
                     .collect(),
                 selected: look.ground.key().to_owned(),
@@ -459,12 +459,12 @@ fn new_mail_rows(accounts: &[&AccountInput]) -> Vec<SettingsRow> {
                 page: Page::Notifications.key().to_owned(),
                 head: false,
                 group,
-                title: "No folders or labels yet".to_owned(),
+                title: "Folders and Labels".to_owned(),
                 setting: String::new(),
                 meaning: String::new(),
                 proton: None,
                 mark: None,
-                slots: Vec::new(),
+                slots: vec![Slot { account: None, label: None, control: Control::Note { words: "None yet".to_owned() } }],
             });
             continue;
         }
@@ -729,6 +729,7 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
         if page == Page::Accounts && !inputs.proton {
             continue;
         }
+        let start = rows.len();
         rows.push(head(page));
         if page == Page::Accounts {
             rows.extend(accounts_page(inputs.accounts));
@@ -773,6 +774,10 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
         }
         if page == Page::Agents {
             rows.extend(agents_rows(inputs));
+        }
+        // A page with nothing to show now (Sync with one account: it is about telling accounts apart) is no tab.
+        if rows.len() == start + 1 {
+            rows.pop();
         }
     }
     rows
@@ -1003,9 +1008,12 @@ mod tests {
     fn the_pages_are_gnomes_by_name_in_gnomes_order() {
         let titles: Vec<&str> = pages(Platform::Mac).into_iter().map(Page::title).collect();
         assert_eq!(titles, ["Accounts", "General", "Appearance", "Notifications", "Mail", "Calendar", "Sync", "Privacy and Security", "AI Agents"]);
-        let all = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let all = made(&Preferences::default(), &[account("u1", "Work", false), account("u2", "Home", false)]);
         let heads: Vec<&str> = all.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
         assert_eq!(heads, titles);
+        let alone = made(&Preferences::default(), &[account("u1", "Work", false)]);
+        let heads: Vec<&str> = alone.iter().filter(|row| row.head).map(|row| row.title.as_str()).collect();
+        assert!(!heads.contains(&"Sync"), "Sync tells accounts apart: with one account it has nothing, and is no tab");
     }
 
     #[test]
