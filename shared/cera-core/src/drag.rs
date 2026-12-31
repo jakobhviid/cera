@@ -457,6 +457,9 @@ pub struct EventDragged {
     pub with_people: bool,
     /// Why it cannot be changed (only the organiser changes it, a calendar it may not write), when it cannot.
     pub unchangeable: Option<String>,
+    /// It is the person's own copy of an invitation still standing, in a calendar they can write to
+    /// (`calendar_edits::owns_copy`): which calendar it is in is theirs to change, though nothing else of it is.
+    pub own_copy: bool,
 }
 
 /// The calendar an event is dropped on.
@@ -472,7 +475,8 @@ pub struct CalendarOnto {
 
 /// What an event dropped on a calendar does with `modifier` held: moved there within its account (Copy held: copied),
 /// copied as new into another account, never moved (Move held is refused); a read-only calendar takes none, nor does
-/// an event with people invited go to another account.
+/// an event with people invited go to another account. An invitation's own copy moves between the account's calendars
+/// though only the organiser changes the rest of it.
 pub fn event_onto(event: &EventDragged, onto: &CalendarOnto, modifier: Modifier) -> Outcome {
     let title = format!("\u{201c}{}\u{201d}", event.title);
     if onto.holds_it {
@@ -487,8 +491,8 @@ pub fn event_onto(event: &EventDragged, onto: &CalendarOnto, modifier: Modifier)
         Some(account) => Outcome::Do(Carry::CopyAcross, format!("Copy {title} to {} ({account})", onto.name)),
         None if modifier == Modifier::Copy => Outcome::Do(Carry::Copy, format!("Copy {title} to {}", onto.name)),
         None => match &event.unchangeable {
-            Some(why) => Outcome::Refused(why.clone()),
-            None => Outcome::Do(Carry::Move, format!("Move {title} to {}", onto.name)),
+            Some(why) if !event.own_copy => Outcome::Refused(why.clone()),
+            _ => Outcome::Do(Carry::Move, format!("Move {title} to {}", onto.name)),
         },
     }
 }
@@ -1132,7 +1136,7 @@ mod tests {
     }
 
     fn event(with_people: bool, unchangeable: Option<&str>) -> EventDragged {
-        EventDragged { title: "Review".to_owned(), with_people, unchangeable: unchangeable.map(str::to_owned) }
+        EventDragged { title: "Review".to_owned(), with_people, unchangeable: unchangeable.map(str::to_owned), own_copy: false }
     }
 
     fn calendar(other: Option<&str>, writable: bool, holds_it: bool) -> CalendarOnto {
@@ -1158,6 +1162,12 @@ mod tests {
         assert_eq!(event_onto(&event(false, Some("not yours")), &other, Modifier::Copy), Outcome::Do(Carry::CopyAcross, "Copy \u{201c}Review\u{201d} to Team (Work)".to_owned()));
         assert_eq!(event_onto(&event(false, None), &other, Modifier::Move), Outcome::Refused(EVENTS_ACROSS.to_owned()));
         assert_eq!(event_onto(&event(true, None), &other, Modifier::Plain), Outcome::Refused(SECOND_ORGANISER.to_owned()));
+        // An invitation's own copy moves between the account's calendars (the organiser's the rest), never across accounts.
+        let invitation = EventDragged { own_copy: true, ..event(true, Some("Only the organiser can change the time")) };
+        assert_eq!(event_onto(&invitation, &own, Modifier::Plain), Outcome::Do(Carry::Move, "Move \u{201c}Review\u{201d} to Team".to_owned()), "the calendar is the person's to change");
+        assert_eq!(event_onto(&invitation, &calendar(None, false, false), Modifier::Plain), Outcome::Refused("\u{201c}Team\u{201d} is read-only".to_owned()));
+        assert_eq!(event_onto(&invitation, &calendar(None, true, true), Modifier::Plain), Outcome::Refused("The event is in this calendar".to_owned()));
+        assert_eq!(event_onto(&invitation, &other, Modifier::Plain), Outcome::Refused(SECOND_ORGANISER.to_owned()));
         assert_eq!(event_done_words(Carry::CopyAcross, "Review", "Team", Some("Work")), "Copied \u{201c}Review\u{201d} to Team (Work)");
         assert_eq!(event_done_words(Carry::Move, "Review", "Team", None), "Moved \u{201c}Review\u{201d} to Team");
     }

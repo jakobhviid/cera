@@ -93,12 +93,15 @@ pub(super) fn swatches(current: &str, chosen: &Rc<RefCell<String>>) -> gtk::Flow
         Rc::new(move || {
             for (dot, hex) in dots.borrow().iter() {
                 let own = chosen.borrow().eq_ignore_ascii_case(hex);
-                dot.set_markup(&format!("<span foreground=\"{hex}\" size=\"x-large\">{}</span>", if own { "◉" } else { "●" }));
+                dot.set_markup(&format!("<span size=\"x-large\">{}</span>", if own { "◉" } else { "●" }));
             }
         })
     };
     for hex in colours {
+        // In the colour's glyph class: lifted to 3:1 on the window in the dark style (`style`, `cera_core::colours`).
         let dot = gtk::Label::new(None);
+        dot.add_css_class("cera-glyph");
+        dot.add_css_class(&super::style::class(&hex));
         let button = gtk::Button::builder().child(&dot).css_classes(["flat", "circular"]).tooltip_text(&hex).build();
         button.update_property(&[gtk::accessible::Property::Label(&format!("{} {hex}", cera_core::calendar_sheets::COLOUR))]);
         {

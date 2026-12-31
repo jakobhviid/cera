@@ -51,7 +51,10 @@ fn digits(colour: &str) -> String {
 
 /// The styles of the class named `name` for the colour `hex` (six digits), drawn `how`, in the dark style when `dark`.
 fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
-    let fill = Fill::of(hex);
+    // Vivid's fill: Proton's colour in the light style, lifted to 3:1 on the window in the dark one.
+    let fill = Fill::styled(hex, dark);
+    // A label's name on its chip is text: its colour moved toward the window's text until it has 4.5:1 on the chip.
+    let chip_text = colours::hex(colours::chip_text(colours::parse(hex).unwrap_or(colours::DEFAULT), dark));
     // Soft's colour: Proton's own in the light style, lifted in the dark one (the edge and every fill are made of it).
     let soft = colours::Soft::of(hex, dark);
     let lifted = colours::hex(soft.edge);
@@ -91,7 +94,7 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
                background-image: {hatch}; }}
              .{name}.cera-event.sending, .{name}.cera-ghost.held {{ border: 2px dashed {lifted}; border-left: 3px dashed {lifted}; }}
              {ghost}
-             .{name}.cera-chip {{ color: #{hex}; }}",
+             .{name}.cera-chip {{ color: {chip_text}; }}",
             fill = ground(soft.fill),
             hover = ground(soft.hover),
             ghost = opaque_ghost(name, &ground(soft.fill))
@@ -129,6 +132,7 @@ fn css(name: &str, hex: &str, how: Colours, dark: bool) -> String {
          {maybe}
          {dotted}
          .{name}.cera-dot {{ background-color: {lifted}; }}
+         .{name}.cera-glyph {{ color: {lifted}; }}
          checkbutton.{name} check {{ border-color: {lifted}; }}
          checkbutton.{name} check:checked {{ background-color: {lifted}; color: {check_text}; }}"
     )
@@ -348,7 +352,12 @@ mod tests {
         assert!(past(&soft).contains("mix(@window_bg_color, #5265c1, 0.1)") && past(&soft).contains("border-left: 3px solid #5265c1"), "{soft}");
         let vivid = css("cera-cal-273eb2", "273eb2", Colours::Vivid, true);
         assert!(past(&vivid).contains("mix(@window_bg_color, #5265c1, 0.1)"), "{vivid}");
-        assert!(vivid.contains(".cera-cal-273eb2.cera-event { background-color: #273eb2; color: white;"), "Vivid is the colour itself in the dark: {vivid}");
+        assert!(vivid.contains(".cera-cal-273eb2.cera-event { background-color: #5265c1; color: white;"), "Vivid's fill is the lifted colour in the dark, 3:1 on the window: {vivid}");
+        assert!(vivid.contains(".cera-cal-273eb2.cera-chip { background-color: #5265c1; color: white; }"), "{vivid}");
+        assert!(vivid.contains("border: 2px solid #5265c1") && !vivid.contains("#273eb2"), "an invitation's outline is a graphic too: {vivid}");
+        assert!(soft.contains(".cera-cal-273eb2.cera-glyph { color: #5265c1; }"), "a dot or swatch drawn as a glyph is lifted: {soft}");
+        let named = colours::hex(colours::chip_text([0x27, 0x3e, 0xb2], true));
+        assert!(named != "#273eb2" && soft.contains(&format!(".cera-cal-273eb2.cera-chip {{ color: {named}; }}")), "a label's name in the dark is text, moved toward white for 4.5:1: {soft}");
         assert!(soft.contains(".cera-cal-273eb2.cera-dot { background-color: #5265c1; }"), "a list's dot is a graphic and is lifted too: {soft}");
         assert!(
             soft.contains("checkbutton.cera-cal-273eb2 check:checked { background-color: #5265c1; color: white; }") && soft.contains("check { border-color: #5265c1; }"),
@@ -361,6 +370,9 @@ mod tests {
         let light = css("cera-cal-273eb2", "273eb2", Colours::Soft, false);
         assert!(!light.contains("5265c1"), "{light}");
         assert!(light.contains(".cera-cal-273eb2.cera-dot { background-color: #273eb2; }"), "{light}");
+        assert!(light.contains(".cera-cal-273eb2.cera-glyph { color: #273eb2; }") && light.contains(".cera-cal-273eb2.cera-chip { color: #273eb2; }"), "{light}");
+        let vivid_light = css("cera-cal-273eb2", "273eb2", Colours::Vivid, false);
+        assert!(vivid_light.contains(".cera-cal-273eb2.cera-event { background-color: #273eb2; color: white;"), "the light style keeps Proton's colour: {vivid_light}");
         assert!(light.contains("checkbutton.cera-cal-273eb2 check:checked { background-color: #273eb2; color: white; }"), "the light style keeps the colour itself: {light}");
     }
 

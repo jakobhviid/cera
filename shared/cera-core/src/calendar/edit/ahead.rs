@@ -476,10 +476,60 @@ fn provisional(item: &Value, previous: Option<&Value>, id: &str, calendar_id: &s
         raw["Attendees"] = answers
             .iter()
             .map(|answer| {
-                let id = kept.iter().find(|attendee| attendee["Token"] == answer["Token"]).map_or(Value::Null, |attendee| attendee["ID"].clone());
+                // Proton's own ID for them, once it has given one. Until then one of Cera's (as for the event itself): the
+                // SDK's `CalendarAttendee::id` is a string, so a null here made the whole copy unreadable ("a kept
+                // calendar event could not be read: invalid type null, expected a string") until Proton's answer
+                // replaced it, a couple of seconds, and no window drew the new event meanwhile (ARCHITECTURE.md,
+                // "Using the SDK").
+                let id = kept
+                    .iter()
+                    .find(|attendee| attendee["Token"] == answer["Token"])
+                    .map(|attendee| attendee["ID"].clone())
+                    .filter(Value::is_string)
+                    .unwrap_or_else(|| json!(format!("{PENDING}{}", answer["Token"].as_str().unwrap_or_default())));
                 json!({ "ID": id, "Token": answer["Token"], "Status": answer["Status"] })
             })
             .collect();
     }
     Some(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change as the request carries it: one card of signed ICS, the people with their answers.
+    fn item(attendees: &[&str]) -> Value {
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Cera//test//EN\r\nBEGIN:VEVENT\r\nUID:cera-test-1\r\nDTSTAMP:20261231T100000Z\r\n\
+                   DTSTART:20270105T100000Z\r\nDTEND:20270105T110000Z\r\nSUMMARY:Cera test: kept copy\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        json!({
+            "Event": {
+                "SharedEventContent": [{ "Type": 2, "Data": ics, "Signature": "sig" }],
+                "CalendarEventContent": [],
+                "SharedKeyPacket": "packet",
+                "Attendees": attendees.iter().map(|token| json!({ "Token": token, "Status": 0 })).collect::<Vec<_>>(),
+                "AttendeesEventContent": [],
+            }
+        })
+    }
+
+    /// The copy of a new event with people, kept until Proton answers, reads as the SDK's `CalendarEvent`: every
+    /// attendee has a string for their ID (a null made it unreadable for about two seconds after a new event with an
+    /// optional attendee and a Meet link was made), and a change to it keeps the ID it had.
+    #[test]
+    fn the_copy_of_a_new_event_with_people_reads_as_the_sdks_event() {
+        let made = provisional(&item(&["tok-a", "tok-b"]), None, "cera-pending-1", "cal", "me@example.com").expect("a copy");
+        let read = serde_json::from_value::<mail_calendar_api_v1::CalendarEvent>(made.clone()).expect("the SDK reads the copy");
+        assert_eq!(read.attendees.len(), 2);
+        assert!(made["Attendees"].as_array().unwrap().iter().all(|attendee| attendee["ID"].is_string()), "{made}");
+
+        // Once Proton gave an ID it is kept through a change, and a null one in a store saved before is mended.
+        let mut kept = made;
+        kept["Attendees"][0]["ID"] = json!("proton-id");
+        kept["Attendees"][1]["ID"] = Value::Null;
+        let changed = provisional(&item(&["tok-a", "tok-b"]), Some(&kept), "cera-pending-1", "cal", "me@example.com").expect("a copy");
+        assert_eq!(changed["Attendees"][0]["ID"], "proton-id");
+        assert!(changed["Attendees"][1]["ID"].is_string());
+        serde_json::from_value::<mail_calendar_api_v1::CalendarEvent>(changed).expect("the SDK reads it");
+    }
 }

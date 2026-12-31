@@ -177,10 +177,7 @@ fn open(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, facts: &Facts, i
     };
     let popover = popover(&person.whom, facts, in_contacts, acting);
     popover.set_parent(anchor);
-    popover.connect_closed(|popover| {
-        let popover = popover.clone();
-        gtk::glib::idle_add_local_once(move || popover.unparent());
-    });
+    crate::popovers::unparent_when_closed(&popover);
     popover.popup();
 }
 

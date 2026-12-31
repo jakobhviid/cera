@@ -134,6 +134,10 @@ pub(crate) struct KeptList {
     /// Each calendar's passphrase ID, read with its own settings: the SDK's bootstrap drops it, and a full link to the
     /// calendar names it (`sharing`).
     passphrase_ids: std::sync::Mutex<HashMap<String, String>>,
+    /// The calendars whose own settings were asked for this run because the kept bootstrap lacked them (a store saved
+    /// before they were kept): once each, so a bootstrap Proton gives without them is never asked again and again
+    /// (`own_settings`).
+    settings_asked: std::sync::Mutex<std::collections::HashSet<String>>,
     /// When each calendar's change log was last asked (a poll, or its starting point as a range was first fetched),
     /// for the account's timer, Refresh and warm-up to go by (`poll`, `background`, `warm`).
     polled: std::sync::Mutex<HashMap<String, Instant>>,

@@ -916,6 +916,7 @@ pub fn onto_outcome(window: &CalendarWindow, item: &Item, user_id: &str, calenda
         title: title_of(item),
         with_people: item.occurrence.invited.is_some() || !item.occurrence.attendees.is_empty(),
         unchangeable: editable(item).err().map(str::to_owned),
+        own_copy: owns_copy(item),
     };
     let onto = CalendarOnto {
         name: calendar.name.clone(),

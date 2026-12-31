@@ -168,6 +168,34 @@ impl OpenAccount {
         Some(details_of(&settings))
     }
 
+    /// Reads the settings of a calendar whose kept bootstrap has none (a store saved before they were kept with it),
+    /// so the card and the pane can say its reminders: one request, once a run for each such calendar, which keeps
+    /// them with the bootstrap (an answer with none is marked as asked), so no later start asks. A calendar with no
+    /// bootstrap kept asks nothing (its first read brings the settings with the bootstrap), nor one that has its
+    /// settings. A failure is only logged: the card says "Reminders from the calendar" meanwhile.
+    pub(crate) async fn read_missing_settings(&self, calendar_id: &str) {
+        let mut tether = self.context().user_stash().connection();
+        let lacking = match super::store::bootstrap(&mut tether, calendar_id).await {
+            Ok(kept) => kept.is_some_and(|kept| kept.get("CalendarSettings").is_none() && kept.get("SettingsAsked").is_none()),
+            Err(_) => false,
+        };
+        if !lacking || !self.calendar_list().settings_asked.lock().expect("not poisoned").insert(calendar_id.to_owned()) {
+            return;
+        }
+        if let Err(error) = self.calendar_details(calendar_id).await {
+            tracing::info!(calendar = calendar_id, %error, "a calendar's own settings could not be read");
+            return;
+        }
+        // An answer with no settings in it is not asked for again on a later start.
+        if let Ok(Some(mut kept)) = super::store::bootstrap(&mut tether, calendar_id).await
+            && kept.get("CalendarSettings").is_none()
+            && let Some(fields) = kept.as_object_mut()
+        {
+            fields.insert("SettingsAsked".to_owned(), true.into());
+            let _ = super::store::keep_bootstrap(&mut tether, calendar_id, &kept).await;
+        }
+    }
+
     /// What the calendar `calendar_id` gives its new events, from Proton once, then kept a few minutes as the list of
     /// calendars is: Calendar Settings opening again within them asks Proton nothing.
     pub async fn calendar_details(&self, calendar_id: &str) -> Result<CalendarDetails, MailError> {

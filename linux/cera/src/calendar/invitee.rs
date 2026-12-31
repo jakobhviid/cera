@@ -257,6 +257,16 @@ fn note_editor(window: &CalendarWindow, item: &Item, line: &Line, noting: &Rc<No
         };
         noting.heard.replace(Some(Rc::clone(&heard)));
         heard();
+        // A note already written opens selected, so typing replaces it as it does in the web calendar, and the
+        // arrow keys keep it to add to (the line focuses its field without selecting, once it is in the card).
+        if !start.is_empty() {
+            let entry = entry.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(entry) = entry.upgrade() {
+                    entry.select_region(0, -1);
+                }
+            });
+        }
         {
             let heard = Rc::clone(&heard);
             entry.connect_changed(move |_| heard());

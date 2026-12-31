@@ -468,6 +468,8 @@ fn info(id: &str) -> CalendarInfo {
 pub(crate) async fn calendars_on(fake: &FakeProton) {
     let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
     answer["Code"] = json!(1000);
+    // Proton's bootstrap carries the calendar's own settings, which Cera keeps with it (so the warm-up reads none).
+    answer["CalendarSettings"] = json!({ "ID": "s", "CalendarID": "x", "DefaultEventDuration": 30, "MakesUserBusy": 0, "DefaultPartDayNotifications": [], "DefaultFullDayNotifications": [] });
     let answers = [
         (r"^/api/calendar/v1/[^/]+/bootstrap$", answer),
         (r"^/api/calendar/v1/[^/]+/modelevents/latest$", json!({ "Code": 1000, "CalendarModelEventID": "m1" })),
@@ -4262,6 +4264,120 @@ async fn the_calendars_reminders_come_with_its_bootstrap_and_ask_nothing() {
     let kept = account.kept_calendar_details(CALENDAR).await.expect("still kept");
     assert_eq!(kept.timed_reminders, vec![Reminder { minutes_before: 30, by_email: false }], "as the change log gave them");
     assert_eq!(settled_count(&fake).await - before, 0);
+}
+
+/// A store saved before the calendar's own settings were kept with its bootstrap has a bootstrap without them, so the
+/// card and the pane could not say the calendar's reminders ("Reminders from the calendar") until a settings page was
+/// opened. The warm-up reads them once: one request for each such calendar, the bootstrap Proton gives kept whole, and
+/// no more on the next warm-up, a later start, or for a calendar whose store has them (LB4, from EV3a).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bootstrap_kept_without_the_calendars_settings_has_them_read_once_by_the_warm_up() {
+    use cera_core::calendar::Reminder;
+    use cera_core::calendar::shown::Shown;
+    use crate::calendar::next_made;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    let answers = [
+        (
+            "/api/calendar/v1",
+            json!({ "Code": 1000, "Calendars": [{
+                "ID": CALENDAR, "Type": 0, "CreateTime": 1, "Owner": { "Email": email },
+                "Members": [{ "ID": "member1", "CalendarID": CALENDAR, "AddressID": "a1", "Email": email, "Name": "My calendar", "Color": "#273EB2",
+                              "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 }],
+            }] }),
+        ),
+        ("/api/calendar/v1/user-settings", json!({ "Code": 1000, "CalendarUserSettings": { "DisplayWeekNumber": 1, "WeekLength": 7 } })),
+        (&format!("/api/calendar/v1/{CALENDAR}/events"), json!({ "Code": 1000, "Events": [], "More": 0 })),
+        (&format!("/api/calendar/v1/{CALENDAR}/modelevents/m1"), json!({ "Code": 1000, "CalendarModelEventID": "m1", "More": 0 })),
+    ];
+    for (at, body) in answers {
+        Mock::given(method("GET")).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(fake.server()).await;
+    }
+    let (core, account) = fake.sign_in().await;
+    // The store as an earlier version left it: the bootstrap kept, its settings not.
+    next_made(&fake, "ev7", serde_json::Value::Null).await;
+    account.make(CALENDAR, &fields("Lab", 10, 11)).await.expect("made");
+    assert!(account.kept_calendar_details(CALENDAR).await.is_none(), "kept without the calendar's reminders");
+    async fn bootstraps(fake: &FakeProton) -> usize {
+        fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/bootstrap")).await.len()
+    }
+    let asked = bootstraps(&fake).await;
+    // Proton's bootstrap, as it answers now, with them.
+    let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
+    answer["Code"] = json!(1000);
+    answer["CalendarSettings"] = json!({
+        "ID": "settings1", "CalendarID": CALENDAR, "DefaultEventDuration": 30,
+        "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }],
+        "DefaultFullDayNotifications": [],
+    });
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+
+    account.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    assert_eq!(bootstraps(&fake).await, asked + 1, "the settings read once, in the one request the bootstrap is");
+    let kept = account.kept_calendar_details(CALENDAR).await.expect("the calendar's reminders, now kept");
+    assert_eq!(kept.timed_reminders, vec![Reminder { minutes_before: 15, by_email: false }]);
+    account.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed again");
+    assert_eq!(bootstraps(&fake).await, asked + 1, "never asked again");
+
+    // A later start, with nothing in memory: the store has them, so nothing is asked.
+    let again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    again.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed on a later start");
+    assert_eq!(bootstraps(&fake).await, asked + 1, "a later start asks nothing for them");
+    assert!(again.kept_calendar_details(CALENDAR).await.is_some());
+}
+
+/// A bootstrap Proton answers with no settings in it is asked for them once and marked: the warm-up of a later start
+/// asks nothing more, so a calendar like that costs one request, never one for each start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bootstrap_answered_with_no_settings_is_asked_for_them_once_across_starts() {
+    use cera_core::calendar::shown::Shown;
+    use crate::calendar::next_made;
+    let zone = jiff::tz::TimeZone::system();
+    let fake = calendar().await;
+    calendars_on(&fake).await;
+    let email = message_body_test_addresses()[0].email.clone();
+    let answers = [
+        (
+            "/api/calendar/v1",
+            json!({ "Code": 1000, "Calendars": [{
+                "ID": CALENDAR, "Type": 0, "CreateTime": 1, "Owner": { "Email": email },
+                "Members": [{ "ID": "member1", "CalendarID": CALENDAR, "AddressID": "a1", "Email": email, "Name": "My calendar", "Color": "#273EB2",
+                              "Description": "", "Display": 1, "Flags": 1, "Permissions": 127, "Priority": 1 }],
+            }] }),
+        ),
+        ("/api/calendar/v1/user-settings", json!({ "Code": 1000, "CalendarUserSettings": { "DisplayWeekNumber": 1, "WeekLength": 7 } })),
+        (&format!("/api/calendar/v1/{CALENDAR}/events"), json!({ "Code": 1000, "Events": [], "More": 0 })),
+        (&format!("/api/calendar/v1/{CALENDAR}/modelevents/m1"), json!({ "Code": 1000, "CalendarModelEventID": "m1", "More": 0 })),
+    ];
+    for (at, body) in answers {
+        Mock::given(method("GET")).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(fake.server()).await;
+    }
+    let (core, account) = fake.sign_in().await;
+    next_made(&fake, "ev8", serde_json::Value::Null).await;
+    account.make(CALENDAR, &fields("Lab", 10, 11)).await.expect("made");
+    // Proton's answer has no settings in it.
+    let mut answer = serde_json::to_value(bootstrap()).expect("JSON");
+    answer["Code"] = json!(1000);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/bootstrap")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .with_priority(1)
+        .mount(fake.server())
+        .await;
+    let count = || async { fake.requests("GET", &format!("/calendar/v1/{CALENDAR}/bootstrap")).await.len() };
+    let asked = count().await;
+    account.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed");
+    assert_eq!(count().await, asked + 1, "asked once for the settings");
+    let again = core.open_account(TEST_USER_ID, false).await.expect("opened again");
+    again.warm_calendar(&Shown::default(), false, jiff::civil::Weekday::Monday, &zone).await.expect("warmed on a later start");
+    assert_eq!(count().await, asked + 1, "a later start does not ask again");
 }
 
 /// Remove from Calendar on a cancelled invitation's card deletes the event in one request and mails no one: no

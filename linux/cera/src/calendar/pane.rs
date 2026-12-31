@@ -22,6 +22,7 @@ use adw::prelude::*;
 use cera_calendar::pane::{self as words, Group};
 use cera_calendar::recurrence::When;
 use cera_calendar::view::View;
+use cera_core::calendar::Occurrences;
 use gtk::glib;
 
 use super::popover::{self, Pending, Place};
@@ -271,9 +272,16 @@ fn show_nothing(window: &CalendarWindow) {
 /// Shows `item` in the pane, at `group` (its line focused) where given; `up_next`: shown by itself in Day, nothing
 /// being chosen. What the pane held before is settled first.
 pub fn show_event(window: &CalendarWindow, item: &Item, group: Option<Group>, up_next: bool) {
+    show_event_with(window, item, group, up_next, None);
+}
+
+/// [`show_event`] for the event the pane already shows, read again (it followed the store after a change, or Discard):
+/// the scope chosen at its top, This Event or All Events, stays as it was chosen.
+pub(super) fn show_event_with(window: &CalendarWindow, item: &Item, group: Option<Group>, up_next: bool, scope: Option<Occurrences>) {
     leave(window);
     let pane = window.pane();
     let pending: Pending = Rc::default();
+    pending.scope.set(scope);
     let card = popover::Card::new(window, item, &pending, Place::Pane, group);
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     if up_next {
@@ -332,23 +340,26 @@ pub fn follow(window: &CalendarWindow) {
             let busy = shown.pending.holds() || shown.lines.lines().iter().any(super::line::Line::is_editing);
             let item = &shown.item;
             let now = items.iter().filter(|each| each.event_key() == item.event_key()).min_by_key(|each| (each.laid.start - item.laid.start).abs()).cloned();
-            Some((busy, now, shown.said.clone(), shown.up_next))
+            Some((busy, now, shown.said.clone(), shown.up_next, shown.pending.scope.get()))
         }
         Showing::New { .. } => return,
         Showing::Nothing => None,
     };
     match state {
-        Some((true, _, _, _)) => {}
-        Some((false, Some(now), said, up_next)) => {
+        Some((true, ..)) => {}
+        Some((false, Some(now), said, up_next, scope)) => {
             if signature(&now) != said {
                 // The focus kept in the pane where it was there.
                 let focused = gtk::prelude::GtkWindowExt::focus(window.window()).is_some_and(|focus| focus.is_ancestor(&pane.holder));
-                show_event(window, &now, focused.then_some(Group::Title), up_next);
+                show_event_with(window, &now, focused.then_some(Group::Title), up_next, scope);
             }
         }
-        Some((false, None, _, true)) | None => show_up_next(window, &items),
-        Some((false, None, _, false)) => {
+        Some((false, None, _, true, _)) | None => show_up_next(window, &items),
+        Some((false, None, _, false, _)) => {
             leave(window);
+            // The pane has emptied: the event it showed is no longer chosen, so Delete and the other keys that act on
+            // the chosen event do not reach it unseen should it come back (another week shown again, Undo).
+            window.select(None);
             show_up_next(window, &items);
         }
     }
@@ -373,17 +384,26 @@ fn show_up_next(window: &CalendarWindow, items: &[Item]) {
     }
 }
 
+/// The scope the pane's changes go by, where the event shown has the scope chosen at its top.
+#[cfg(test)]
+pub(super) fn scope_of(window: &CalendarWindow) -> Option<Occurrences> {
+    match &*window.pane().showing.borrow() {
+        Showing::Event(shown) => shown.pending.scope.get(),
+        _ => None,
+    }
+}
+
 /// Discard in the pane's bar: the event shown again as the store has it.
 pub fn again(window: &CalendarWindow) {
-    let item = match &*window.pane().showing.borrow() {
-        Showing::Event(shown) => shown.item.clone(),
+    let (item, scope) = match &*window.pane().showing.borrow() {
+        Showing::Event(shown) => (shown.item.clone(), shown.pending.scope.get()),
         _ => return,
     };
     following::hold(window, None);
     window.pane().showing.replace(Showing::Nothing);
     following::stop(window);
     let now = window.items_snapshot().into_iter().find(|each| each.key() == item.key()).unwrap_or(item);
-    show_event(window, &now, Some(Group::Title), false);
+    show_event_with(window, &now, Some(Group::Title), false, scope);
 }
 
 /// An event just made shows in the pane where it is open (`edit::focus_made`).

@@ -387,7 +387,20 @@ fn say_held(item: &Item, pending: &Pending) {
 /// and when, and Send Now (Save Now where no one is told), which sends it now; the card stays open. The pane adds
 /// Discard, which lets it go.
 fn held_line(window: &CalendarWindow, item: &Item, pending: &Pending, place: Place) -> gtk::Box {
-    let line = gtk::Box::builder().spacing(8).margin_start(8).margin_end(4).margin_top(2).margin_bottom(4).visible(false).css_classes(["cera-held"]).build();
+    // The pane is 360 wide: Discard and Send Now beside the words left them a few letters to a line, so there the
+    // buttons are a row of their own under the words, at the end.
+    let in_pane = place == Place::Pane;
+    let line = gtk::Box::builder()
+        .orientation(if in_pane { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal })
+        .spacing(if in_pane { 6 } else { 8 })
+        .margin_start(8)
+        .margin_end(4)
+        .margin_top(2)
+        .margin_bottom(4)
+        .visible(false)
+        .css_classes(["cera-held"])
+        .build();
+    let buttons = gtk::Box::builder().spacing(8).halign(if in_pane { gtk::Align::End } else { gtk::Align::Fill }).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
     let words = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["heading"]).build();
     texts.append(&words);
@@ -403,14 +416,19 @@ fn held_line(window: &CalendarWindow, item: &Item, pending: &Pending, place: Pla
             // The pane shows the event as it is.
             super::pane::again(&window);
         });
-        line.append(&discard);
+        buttons.append(&discard);
     }
     let send = gtk::Button::builder().label(cera_calendar::pane::held_button(true)).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
     {
         let (window, item, pending) = (window.clone(), item.clone(), Rc::clone(pending));
         send.connect_clicked(move |send| leave_at(&window, &item, &pending, Some(send.clone().upcast())));
     }
-    line.append(&send);
+    if in_pane {
+        buttons.append(&send);
+        line.append(&buttons);
+    } else {
+        line.append(&send);
+    }
     line.update_property(&[gtk::accessible::Property::Label("Changes not sent yet")]);
     pending.line.replace(Some(HeldLine { line: line.clone(), words, under, send, pane: place == Place::Pane }));
     line
@@ -483,8 +501,11 @@ fn scope_line(pending: &Pending) -> adw::ToggleGroup {
         group.add(adw::Toggle::builder().name(name).label(words).build());
     }
     group.upcast_ref::<gtk::Widget>().update_property(&[gtk::accessible::Property::Label("Changes apply to")]);
-    group.set_active_name(Some("this"));
-    pending.scope.set(Some(Occurrences::This));
+    // This Event as the pane opens; the choice already made stays while the pane shows the same event again after a
+    // change was saved (`pane::show_event_with`).
+    let chosen = pending.scope.get().filter(|scope| *scope == Occurrences::All).unwrap_or(Occurrences::This);
+    group.set_active_name(Some(if chosen == Occurrences::All { "all" } else { "this" }));
+    pending.scope.set(Some(chosen));
     let pending = Rc::clone(pending);
     group.connect_active_name_notify(move |group| {
         pending.scope.set(Some(if group.active_name().as_deref() == Some("all") { Occurrences::All } else { Occurrences::This }));
@@ -1721,6 +1742,166 @@ mod tests {
             assert_eq!(entry.text(), "Might be late");
             let send = all::<gtk::Button>(&card).into_iter().find(|button| button.label().as_deref() == Some(cera_calendar::invitee::SEND_NOTE)).expect("Send");
             assert!(send.is_sensitive(), "Send goes with the answer chosen");
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
+    /// The pane's person rows open the person popover, as a name does everywhere (LB4, from EV3a): pressing a row of the
+    /// organiser's own event opens it (the row's menu is its ⋮, the Menu key and Shift+F10), and so does one of an
+    /// invitation, whose rows read only.
+    #[test]
+    fn the_panes_person_rows_open_the_person_popover() {
+        crate::gtk_test::run("the_panes_person_rows_open_the_person_popover", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("person-rows");
+            for invited in [false, true] {
+                let (shown, card) = open_in(&window, &meeting(invited), Place::Pane);
+                crate::gtk_test::spin(std::time::Duration::from_millis(300));
+                for name in ["Anna Berg", "Bo Lund"] {
+                    let row = all::<gtk::ListBoxRow>(&card).into_iter().find(|row| all::<gtk::Label>(row).iter().any(|label| label.label() == name)).expect("the person's row");
+                    assert!(row.is_activatable(), "{name}: a row that opens something (invited: {invited})");
+                    row.emit_by_name::<()>("activate", &[]);
+                    // The popover is made once the store has been read for the card, then taken off its row once it closes,
+                    // which a display with no input does at once: watch for it.
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                    let mut opened = false;
+                    while !opened && std::time::Instant::now() < until {
+                        glib::MainContext::default().iteration(false);
+                        opened = row.observe_children().into_iter().flatten().any(|child| child.downcast_ref::<gtk::Popover>().is_some());
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                    assert!(opened, "{name}: pressing the row opens the person popover (invited: {invited})");
+                    spin();
+                }
+                if !invited {
+                    let menus = all::<gtk::MenuButton>(&card).into_iter().filter(|button| button.tooltip_text().as_deref() == Some("Make Optional or Required, Remove")).count();
+                    assert_eq!(menus, 2, "the organiser's menu stays on each row's own button");
+                }
+                shown.destroy();
+            }
+            window.window().close();
+        });
+    }
+
+    /// The pane's held bar keeps its words wide at 360: Discard and Send Now are a row of their own under them, so the
+    /// words are not squeezed to a few letters a line beside two buttons (seen on the VM, EV3b).
+    #[test]
+    fn the_panes_held_bar_keeps_its_words_wide_at_360() {
+        crate::gtk_test::run("the_panes_held_bar_keeps_its_words_wide_at_360", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("held-bar");
+            let item = meeting(false);
+            let pending: Pending = Rc::default();
+            let card = Card::new(&window, &item, &pending, Place::Pane, None);
+            let shown = gtk::Window::builder().child(&card.content).default_width(360).default_height(700).build();
+            shown.present();
+            spin();
+            assert!(save(&window, &item, &pending, "the time", String::new(), |_| {}), "a meeting's change waits");
+            assert!(save(&window, &item, &pending, "the place", String::new(), |_| {}));
+            spin();
+            let (words, under, send, line) = pending.line.borrow().as_ref().map(|held| (held.words.clone(), held.under.clone(), held.send.clone(), held.line.clone())).expect("the held line");
+            let discard = all::<gtk::Button>(&card.content).into_iter().find(|button| button.label().as_deref() == Some(cera_calendar::pane::DISCARD)).expect("Discard");
+            assert!(line.is_visible() && words.is_mapped());
+            // Laid out so the words have the whole width (a display with no client ticks no frames, so the shape is what
+            // is checked): the words over the buttons, the buttons a row of their own at the end.
+            assert_eq!(line.orientation(), gtk::Orientation::Vertical, "the pane's bar stacks its words over its buttons");
+            let buttons = send.parent().expect("a row of buttons");
+            assert!(buttons != line && discard.parent().as_ref() == Some(&buttons), "Discard and Send Now in a row of their own");
+            assert_eq!(buttons.parent().as_ref(), Some(line.upcast_ref::<gtk::Widget>()));
+            assert_eq!(buttons.halign(), gtk::Align::End);
+            assert!(buttons.prev_sibling().is_some_and(|texts| under.is_ancestor(&texts) && words.is_ancestor(&texts)), "under the words");
+            assert!(discard.prev_sibling().is_none() && discard.next_sibling().as_ref() == Some(send.upcast_ref::<gtk::Widget>()), "Discard, then Send Now at the end");
+            // The card's own bar (a popover, 360 wide too) has only Send Now, beside its words.
+            let pending: Pending = Rc::default();
+            let popover = Card::new(&window, &item, &pending, Place::Popover, None);
+            let beside = pending.line.borrow().as_ref().map(|held| (held.line.clone(), held.send.clone())).expect("the card's held line");
+            assert_eq!(beside.0.orientation(), gtk::Orientation::Horizontal);
+            assert_eq!(beside.1.parent().as_ref(), Some(beside.0.upcast_ref::<gtk::Widget>()));
+            drop(popover);
+            shown.destroy();
+            window.window().close();
+        });
+    }
+
+    /// A pane that shows the same event again (it followed the store after a change was saved, or Discard) keeps the
+    /// scope chosen at its top, This Event or All Events; another event opens with This Event (LB4, from EV3b).
+    #[test]
+    fn the_panes_scope_stays_where_it_was_put_when_the_same_event_is_shown_again() {
+        crate::gtk_test::run("the_panes_scope_stays_where_it_was_put_when_the_same_event_is_shown_again", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("scope");
+            let mut series = meeting(false);
+            series.occurrence.attendees.clear();
+            series.occurrence.organizer = None;
+            series.occurrence.recurring = true;
+            super::super::pane::set_shown(&window, true, false);
+            let toggles = |window: &CalendarWindow| all::<adw::ToggleGroup>(window.pane().split()).into_iter().find(|group| group.n_toggles() == 2 && group.toggle(0).is_some_and(|toggle| toggle.name().as_str() == "this"));
+            super::super::pane::show_event(&window, &series, None, false);
+            spin();
+            let group = toggles(&window).expect("the scope at the pane's top for a series with no one invited");
+            assert_eq!(group.active_name().as_deref(), Some("this"), "This Event as the pane opens");
+            group.set_active_name(Some("all"));
+            // Discard shows the event as the store has it, All Events still chosen.
+            super::super::pane::again(&window);
+            spin();
+            let group = toggles(&window).expect("the scope again");
+            assert_eq!(group.active_name().as_deref(), Some("all"), "kept through Discard");
+            assert_eq!(super::super::pane::scope_of(&window), Some(Occurrences::All), "and what the changes held will go by");
+            // Another event: This Event again.
+            let mut other = series.clone();
+            other.occurrence.event_id = "other".into();
+            super::super::pane::show_event(&window, &other, None, false);
+            spin();
+            assert_eq!(toggles(&window).expect("the scope").active_name().as_deref(), Some("this"), "another event starts at This Event");
+            window.window().close();
+        });
+    }
+
+    /// The pane that empties because its event is gone leaves nothing chosen, so Delete, which acts on the event chosen,
+    /// does not reach it unseen should it come back (LB4, from EV3b).
+    #[test]
+    fn an_emptied_pane_leaves_no_event_chosen_for_the_delete_key() {
+        crate::gtk_test::run("an_emptied_pane_leaves_no_event_chosen_for_the_delete_key", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("emptied");
+            let invitation = meeting(true);
+            super::super::pane::set_shown(&window, true, false);
+            super::super::pane::show_event(&window, &invitation, None, false);
+            spin();
+            assert_eq!(window.inner().selected.borrow().as_deref(), Some(invitation.key().as_str()), "the pane's event is the one chosen");
+            // The store has no such event any more (removed elsewhere, or another week shown): the grid is drawn again.
+            super::super::pane::follow(&window);
+            spin();
+            assert!(window.inner().selected.borrow().is_none(), "nothing chosen once the pane has emptied");
+            window.window().close();
+        });
+    }
+
+    /// Reply with a Note opens with a note already written selected, so typing replaces it as in the web calendar (LB4,
+    /// from EV3c); one never written opens empty.
+    #[test]
+    fn reply_with_a_note_opens_with_its_note_selected() {
+        crate::gtk_test::run("reply_with_a_note_opens_with_its_note_selected", || {
+            let _animations = crate::gtk_test::Animations::set(false);
+            let window = window("note-selected");
+            let (shown, card) = open_in(&window, &meeting(true), Place::Pane);
+            let note_row = |card: &gtk::Box| all::<gtk::ListBoxRow>(card).into_iter().find(|row| all::<gtk::Label>(row).iter().any(|label| label.label() == "Reply with a Note")).expect("Reply with a Note");
+            let field = |card: &gtk::Box| all::<gtk::Entry>(card).into_iter().find(|entry| entry.placeholder_text().as_deref() == Some(cera_calendar::invitee::NOTE_PLACEHOLDER)).expect("the note's field");
+            note_row(&card).emit_by_name::<()>("activate", &[]);
+            spin();
+            let first = field(&card);
+            assert!(first.selection_bounds().is_none() && first.text().is_empty(), "nothing written: an empty field");
+            first.set_text("Might be late");
+            // Leaving the field keeps what was typed for the next time it opens.
+            all::<gtk::ListBoxRow>(&card)[0].grab_focus();
+            spin();
+            assert!(!first.is_mapped(), "the field closed");
+            note_row(&card).emit_by_name::<()>("activate", &[]);
+            spin();
+            let again = field(&card);
+            assert_eq!(again.text(), "Might be late", "kept");
+            assert_eq!(again.selection_bounds(), Some((0, 13)), "and selected, so typing replaces it");
             shown.destroy();
             window.window().close();
         });

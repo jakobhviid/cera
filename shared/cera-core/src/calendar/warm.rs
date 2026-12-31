@@ -49,6 +49,9 @@ impl OpenAccount {
             if polled.get(&calendar.id).is_none_or(|at| at.elapsed() >= KEPT_INTERVAL) {
                 self.poll_calendar(&calendar.id).await?;
             }
+            // A bootstrap kept before the calendar's own settings were kept with it gets them once, so the card and the
+            // pane can say the calendar's reminders (one request, once; none for a store that has them).
+            self.read_missing_settings(&calendar.id).await;
             // One calendar at a time: a window opening meanwhile waits at most for one calendar's read, then finds it
             // kept (`kept_events` holds each calendar's lock while it fetches).
             self.period(std::slice::from_ref(calendar), &from, &to).await?;

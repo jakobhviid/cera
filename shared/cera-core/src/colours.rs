@@ -8,6 +8,11 @@
 //! walks the whole sRGB cube). What does need care is what is drawn on the fill besides the text: the hovered fill
 //! moves *away* from the text (darker under white text, lighter under black), so it only gains contrast, and no text
 //! is drawn at less than full opacity on a fill.
+//!
+//! **In the dark style** a colour is first lifted toward white until it has [`GRAPHIC_FLOOR`] (3:1) against the dark
+//! window ([`lifted`]), so a dark colour is never a dark shape on a dark ground: Soft's edge and fills, Vivid's fills
+//! ([`Fill::styled`]), the dots, checks and swatches of a calendar or a label. A label's name drawn in its colour is
+//! text and needs [`TEXT_FLOOR`] (4.5:1) on its chip, in either style ([`chip_text`]).
 
 use crate::picture_contrast::{Colour, contrast, luminance};
 
@@ -99,6 +104,14 @@ impl Fill {
         Fill { fill, text, hover: mix(fill, away, 0.12), edge: mix(fill, [0, 0, 0], 0.25) }
     }
 
+    /// The vivid fill for `colour` in the style drawn: Proton's colour itself in the light style, and in the dark one
+    /// the colour [`lifted`] to 3:1 on the window, so the fill is no dark shape on a dark ground; its text, hover and
+    /// edge are made of what the fill is, so the text keeps its 4.58:1 either way.
+    pub fn styled(colour: &str, dark: bool) -> Fill {
+        let rgb = parse(colour).unwrap_or(DEFAULT);
+        Fill::of(&hex(if dark { lifted(rgb) } else { rgb }))
+    }
+
     /// The contrast of the text on the fill, and on the hovered fill (the lower of the two).
     pub fn contrast(&self) -> f64 {
         contrast_of(self.text.rgb(), self.fill).min(contrast_of(self.text.rgb(), self.hover))
@@ -176,6 +189,29 @@ pub fn lifted(rgb: [u8; 3]) -> [u8; 3] {
         .map(|percent| mix(rgb, [255, 255, 255], f64::from(percent) / 100.0))
         .find(|lifted| contrast_of(*lifted, DARK_GROUND) >= GRAPHIC_FLOOR)
         .unwrap_or([255, 255, 255])
+}
+
+/// libadwaita's light window ground (`@window_bg_color`), which a label's chip is drawn on in the light style.
+pub const LIGHT_GROUND: [u8; 3] = [0xfa, 0xfa, 0xfb];
+
+/// The ground a label's chip is the worst case on: a row at its most tinted (selected and hovered, libadwaita's 13% of
+/// the text colour over the window) with the chip's own pill (10% of the text colour, `.cera-chip`) over it. The window's
+/// text colour is white in the dark style and black at 80% in the light one.
+fn chip_ground(dark: bool) -> [u8; 3] {
+    let (window, text, alpha) = if dark { (DARK_GROUND, [255, 255, 255], 1.0) } else { (LIGHT_GROUND, [0, 0, 0], 0.8) };
+    mix(mix(window, text, 0.13 * alpha), text, 0.10 * alpha)
+}
+
+/// The colour a label's name is drawn in on its chip: the label's own colour moved toward the window's text colour
+/// (black in the light style, white in the dark one) by the least whole percent that gives it [`TEXT_FLOOR`] (4.5:1,
+/// success criterion 1.4.3, it being text) on the chip's worst ground ([`chip_ground`]); itself when it has that
+/// already. A graphic (the dot) needs only 3:1 and is [`lifted`].
+pub fn chip_text(rgb: [u8; 3], dark: bool) -> [u8; 3] {
+    let (ground, toward) = (chip_ground(dark), if dark { [255, 255, 255] } else { [0, 0, 0] });
+    (0..=100)
+        .map(|percent| mix(rgb, toward, f64::from(percent) / 100.0))
+        .find(|text| contrast_of(*text, ground) >= TEXT_FLOOR)
+        .unwrap_or(toward)
 }
 
 #[cfg(test)]
@@ -354,5 +390,91 @@ mod tests {
         let soft = Soft::of("#273eb2", false);
         assert_eq!((soft.fill, soft.hover), (SOFT_FILL, SOFT_HOVER));
         assert_eq!(soft.over([0xfa, 0xfa, 0xfb], soft.fill), mix([0xfa, 0xfa, 0xfb], [0x27, 0x3e, 0xb2], 0.22));
+    }
+    /// Vivid's fills in the dark are lifted to 3:1 on the window as Soft's edge is, for each of Proton's twenty and the
+    /// default blue; the text on them keeps 4.5:1, the hovered fill too, for every colour of the cube; and the light
+    /// style keeps Proton's colour itself. The figures are in the failure messages of a change that loses them.
+    #[test]
+    fn vivid_fills_in_the_dark_have_three_to_one_and_their_text_four_and_a_half() {
+        let mut colours: Vec<(&str, &str)> = crate::places::palette();
+        colours.push(("default blue", "#273eb2"));
+        let (mut raw_worst, mut fill_worst) = ((f64::MAX, ""), (f64::MAX, ""));
+        for (name, colour) in &colours {
+            let raw = contrast_of(parse(colour).unwrap(), DARK_GROUND);
+            let fill = Fill::styled(colour, true);
+            let at = contrast_of(fill.fill, DARK_GROUND);
+            assert!(at >= GRAPHIC_FLOOR, "{name} {colour}: Vivid's fill {} is at {at:.2} on the dark window", hex(fill.fill));
+            assert!(fill.contrast() >= TEXT_FLOOR, "{name}: its text at {:.2}", fill.contrast());
+            if raw < raw_worst.0 {
+                raw_worst = (raw, name);
+            }
+            if at < fill_worst.0 {
+                fill_worst = (at, name);
+            }
+            assert_eq!(Fill::styled(colour, false), Fill::of(colour), "the light style keeps Proton's colour");
+        }
+        eprintln!("Vivid fills on the dark window: Proton's colours from {:.2} ({}); lifted from {:.2} ({})", raw_worst.0, raw_worst.1, fill_worst.0, fill_worst.1);
+        assert!(raw_worst.0 < GRAPHIC_FLOOR, "the lift is needed: the darkest colour is at {:.2}", raw_worst.0);
+        let mut values: Vec<u8> = (0..=255u8).step_by(15).collect();
+        values.push(255);
+        for &r in &values {
+            for &g in &values {
+                for &b in &values {
+                    let fill = Fill::styled(&hex([r, g, b]), true);
+                    assert!(fill.contrast() >= TEXT_FLOOR, "{r} {g} {b}: {:.2}", fill.contrast());
+                    assert!(contrast_of(fill.fill, DARK_GROUND) >= GRAPHIC_FLOOR, "{r} {g} {b}: {:.2}", contrast_of(fill.fill, DARK_GROUND));
+                }
+            }
+        }
+    }
+
+    /// A label's name on its chip is text: its colour moved toward the window's text colour until it has 4.5:1 on the
+    /// chip's worst ground, in both styles, for each of Proton's twenty and the default blue; one that has it already
+    /// stays as it is. The figures are in the failure message of a change that loses it.
+    #[test]
+    fn a_labels_name_on_its_chip_has_four_and_a_half_to_one() {
+        let mut colours: Vec<(&str, &str)> = crate::places::palette();
+        colours.push(("default blue", "#273eb2"));
+        for dark in [false, true] {
+            let ground = chip_ground(dark);
+            let (mut raw_worst, mut text_worst, mut under) = ((f64::MAX, ""), (f64::MAX, ""), 0);
+            for (name, colour) in &colours {
+                let raw = parse(colour).unwrap();
+                let text = chip_text(raw, dark);
+                let (before, after) = (contrast_of(raw, ground), contrast_of(text, ground));
+                assert!(after >= TEXT_FLOOR, "{name} {colour} ({}): its name at {after:.2} on the chip", if dark { "dark" } else { "light" });
+                if before >= TEXT_FLOOR {
+                    assert_eq!(text, raw, "{name} {colour} has 4.5:1 already and stays");
+                }
+                under += usize::from(before < TEXT_FLOOR);
+                if before < raw_worst.0 {
+                    raw_worst = (before, name);
+                }
+                if after < text_worst.0 {
+                    text_worst = (after, name);
+                }
+            }
+            eprintln!(
+                "label names on the {} chip: the colours themselves from {:.2} ({}), under 4.5:1 for {under} of {}; moved from {:.2} ({})",
+                if dark { "dark" } else { "light" },
+                raw_worst.0,
+                raw_worst.1,
+                colours.len(),
+                text_worst.0,
+                text_worst.1
+            );
+            assert!(under > 0, "the move is needed in the {} style", if dark { "dark" } else { "light" });
+        }
+        let mut values: Vec<u8> = (0..=255u8).step_by(15).collect();
+        values.push(255);
+        for &r in &values {
+            for &g in &values {
+                for &b in &values {
+                    for dark in [false, true] {
+                        assert!(contrast_of(chip_text([r, g, b], dark), chip_ground(dark)) >= TEXT_FLOOR, "{r} {g} {b} dark={dark}");
+                    }
+                }
+            }
+        }
     }
 }

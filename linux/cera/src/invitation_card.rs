@@ -240,7 +240,7 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
                 let hold = match hold {
                     Ok(hold) => hold,
                     Err(problem) => {
-                        toast(&format!("The answer was not sent: {problem}"));
+                        refused(&frame, &title, chosen, &problem);
                         fill(&account, &frame, &held);
                         answered_in_a_while(&frame);
                         return;
@@ -277,7 +277,7 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
                                 held.replace(answered);
                             }
                             Ok(Telling::Undone | Telling::Replaced) => return,
-                            Err(problem) => toast(&format!("The answer was not sent: {problem}")),
+                            Err(problem) => refused(&frame, &title, chosen, &problem),
                         }
                         fill(&account, &frame, &held);
                         answered_in_a_while(&frame);
@@ -315,6 +315,35 @@ fn fill(account: &Arc<OpenAccount>, frame: &gtk::Box, held: &Rc<std::cell::RefCe
             }
         });
     }
+}
+
+/// Says Proton did not take the answer `chosen`, in a toast with Try Again (as the Calendar window's answers have it),
+/// which chooses the answer once more on the card: the same wait, Undo and send as the first time.
+fn refused(frame: &gtk::Box, title: &str, chosen: Answer, problem: &cera_core::mail::MailError) {
+    let toast = adw::Toast::builder().title(cera_core::calendar::not_sent(title, problem)).button_label(cera_core::calendar_edits::TRY_AGAIN).priority(adw::ToastPriority::High).build();
+    let frame = frame.downgrade();
+    toast.connect_button_clicked(move |_| {
+        let group = frame.upgrade().and_then(|frame| answers_in(frame.upcast_ref()));
+        if let Some(group) = group {
+            group.set_active_name(Some(name_of(chosen)));
+        }
+    });
+    crate::application::toast_in_front_with(toast);
+}
+
+/// The card's three answers as they are drawn now.
+fn answers_in(widget: &gtk::Widget) -> Option<adw::ToggleGroup> {
+    if let Some(group) = widget.downcast_ref::<adw::ToggleGroup>() {
+        return Some(group.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(each) = child {
+        if let Some(found) = answers_in(&each) {
+            return Some(found);
+        }
+        child = each.next_sibling();
+    }
+    None
 }
 
 /// Whether the focus is in `frame` (a button of the card).
@@ -581,6 +610,33 @@ fn show_in_calendar(user_id: &str, calendar_id: &str, event_id: &str, when: &Whe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Try Again on a refused answer chooses the answer once more on the card as it is drawn now: the card was drawn
+    /// again when the answer was refused, so the answers are found by looking, and choosing one is what sends it, with
+    /// the same wait and Undo as the first time (LB4, from EV3b).
+    #[test]
+    fn try_again_chooses_the_answer_on_the_card_as_drawn_now() {
+        crate::gtk_test::run("try_again_chooses_the_answer_on_the_card_as_drawn_now", || {
+            let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            frame.append(&inner);
+            assert!(answers_in(frame.upcast_ref()).is_none(), "no answers on a card that offers none");
+            let group = adw::ToggleGroup::new();
+            for (answer, words) in ANSWERS {
+                group.add(adw::Toggle::builder().name(name_of(answer)).label(words).build());
+            }
+            inner.append(&group);
+            group.set_active_name(Some("yes"));
+            let chosen = Rc::new(std::cell::RefCell::new(Vec::new()));
+            {
+                let chosen = Rc::clone(&chosen);
+                group.connect_active_name_notify(move |group| chosen.borrow_mut().push(group.active_name().map(|name| name.to_string())));
+            }
+            let found = answers_in(frame.upcast_ref()).expect("the card's answers");
+            found.set_active_name(Some(name_of(Answer::No)));
+            assert_eq!(*chosen.borrow(), [Some("no".to_owned())], "choosing it again is what sends it");
+        });
+    }
 
     #[test]
     fn the_strip_reaches_two_hours_either_side_within_the_day() {

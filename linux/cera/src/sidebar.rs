@@ -926,10 +926,7 @@ impl Menus {
         if let Some((x, y)) = at {
             popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         }
-        popover.connect_closed(|popover| {
-            let popover = popover.clone();
-            glib::idle_add_local_once(move || popover.unparent());
-        });
+        crate::popovers::unparent_when_closed(&popover);
         popover.popup();
         true
     }
@@ -939,11 +936,11 @@ impl Menus {
         let grid = gtk::Grid::builder().row_spacing(2).column_spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         for (at, (name, hex)) in palette().into_iter().enumerate() {
             let own = current.is_some_and(|current| current.eq_ignore_ascii_case(hex));
+            // Drawn in the colour's glyph class: lifted to 3:1 on the window in the dark style (`calendar::style`).
             let dot = gtk::Label::new(None);
-            dot.set_markup(&format!(
-                "<span foreground=\"{hex}\" size=\"x-large\">{}</span>",
-                if own { "◉" } else { "●" }
-            ));
+            dot.set_markup(&format!("<span size=\"x-large\">{}</span>", if own { "◉" } else { "●" }));
+            dot.add_css_class("cera-glyph");
+            dot.add_css_class(&crate::calendar::colour_class(hex));
             let button = gtk::Button::builder().child(&dot).tooltip_text(name).css_classes(["flat", "circular"]).build();
             button.update_property(&[gtk::accessible::Property::Label(&if own { format!("{name}, current") } else { name.to_owned() })]);
             let (weak, popover, hex) = (Rc::downgrade(self), popover.clone(), hex.to_owned());
@@ -959,14 +956,19 @@ impl Menus {
     }
 }
 
-/// The style class that colours a folder's icon: one per colour of Proton's palette, the nearest for another.
-fn folder_class(hex: &str) -> String {
-    format!("cera-folder-{}", cera_core::places::nearest_colour(hex).trim_start_matches('#').to_lowercase())
-}
-
-/// The style for [`folder_class`]'s classes, added once to the application's.
-pub fn folder_style() -> String {
-    palette().into_iter().map(|(_, hex)| format!(".cera-folder-{} {{ color: {hex}; }}\n", hex.trim_start_matches('#').to_lowercase())).collect()
+/// Gives `glyph` (a folder's icon, a label's dot) the colour's glyph class, which draws it in the colour, lifted to 3:1
+/// on the window in the dark style as the calendar's marks are (`calendar::style`, `cera_core::colours`), and takes the
+/// class of the colour it had off.
+fn colour_glyph(glyph: &impl IsA<gtk::Widget>, colour: Option<&str>) {
+    for class in glyph.css_classes() {
+        if class.starts_with("cera-cal-") || class == "cera-glyph" {
+            glyph.remove_css_class(&class);
+        }
+    }
+    if let Some(colour) = colour {
+        glyph.add_css_class("cera-glyph");
+        glyph.add_css_class(&crate::calendar::colour_class(colour));
+    }
 }
 
 fn items_have_colour(sections: &[Vec<Item>]) -> bool {
@@ -1223,21 +1225,17 @@ fn fill(item: &gtk::ListItem) {
     let (Some(icon), Some(dot), Some(name), _, _, _) = parts(&line) else { return };
     icon.set_visible(matches!(entry.mark, Mark::Icon(_) | Mark::Folder(_)));
     dot.set_visible(matches!(entry.mark, Mark::Dot(_)));
-    for class in icon.css_classes() {
-        if class.starts_with("cera-folder-") {
-            icon.remove_css_class(&class);
-        }
-    }
+    colour_glyph(&icon, None);
+    colour_glyph(&dot, None);
     match &entry.mark {
         Mark::Icon(named) => icon.set_icon_name(Some(named)),
         Mark::Folder(colour) => {
             icon.set_icon_name(Some("folder-symbolic"));
-            if let Some(colour) = colour {
-                icon.add_css_class(&folder_class(colour));
-            }
+            colour_glyph(&icon, colour.as_deref());
         }
         Mark::Dot(color) => {
-            dot.set_markup(&format!("<span foreground=\"{}\">●</span>", glib::markup_escape_text(color)));
+            dot.set_label("●");
+            colour_glyph(&dot, Some(color));
         }
         Mark::None => {}
     }
@@ -1368,6 +1366,23 @@ pub fn renumber_key(key: &str, moved: &[Option<usize>]) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A folder's icon or a label's dot is drawn in its colour's glyph class (lifted to 3:1 on the window in the dark
+    /// style by `calendar::style`), the class of the colour it had before taken off when it is rebound (LB4, from EV3d).
+    #[test]
+    fn a_glyph_takes_its_colours_class_and_lets_the_last_one_go() {
+        crate::gtk_test::run("a_glyph_takes_its_colours_class_and_lets_the_last_one_go", || {
+            let dot = gtk::Label::new(Some("●"));
+            dot.add_css_class("dim-label");
+            colour_glyph(&dot, Some("#273EB2"));
+            let classes = |dot: &gtk::Label| dot.css_classes().iter().map(|class| class.to_string()).collect::<Vec<_>>();
+            assert!(classes(&dot).contains(&"cera-glyph".to_owned()) && classes(&dot).contains(&"cera-cal-273eb2".to_owned()), "{:?}", classes(&dot));
+            colour_glyph(&dot, Some("#DB60D6"));
+            assert!(classes(&dot).contains(&"cera-cal-db60d6".to_owned()) && !classes(&dot).contains(&"cera-cal-273eb2".to_owned()), "{:?}", classes(&dot));
+            colour_glyph(&dot, None);
+            assert_eq!(classes(&dot), ["dim-label"], "a row bound to a place with no colour keeps none");
+        });
+    }
+
     fn place(id: u64, kind: Kind, name: &str, count: u64) -> Place {
         Place { id, name: name.into(), kind, color: None, count, children: Vec::new() }
     }
@@ -1414,7 +1429,6 @@ mod tests {
         assert_eq!(marks(&jane), (Some("#8080FF".into()), Some("#DB60D6".into())), "each its own");
         jane.folder_colours.inherited = true;
         assert_eq!(marks(&jane), (Some("#8080FF".into()), Some("#8080FF".into())), "the top folder's");
-        assert_eq!(folder_class("#8080ff"), folder_class("#8080FF"));
     }
 
     #[test]

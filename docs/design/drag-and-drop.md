@@ -162,6 +162,7 @@ Facts and their sources are in section 12; anything not read there is marked unv
 | A timed event onto the all-day row, and back | All-day, or timed at the drop time with its former length (or the default) | | | All Day in the popover |
 | An event held at the grid's side edge, over ‹ ›, over Day/Week/Month/Year, or over a mini-month day | Springs: the next period, the view, or that day, so the drag goes on there (Calendar.app, Apple HIG) | | | Go to Date… ⇧⌘T, Ctrl+Shift+T |
 | An event onto another calendar of the same account | Moves it to that calendar | ⌥, Ctrl: copies | Read-only target; with invitees (unverified that Proton allows) | Move to Calendar ▸ (context menu, Go To) |
+| An invitation's own copy onto another calendar of the same account | Moves the person's copy there (the calendar is theirs to change); dropped anywhere else it does nothing, its time being the organiser's | Ctrl: copies | Read-only target; another account's calendar ("would make a second organiser") | The card's calendar line, Move to Calendar ▸ |
 | An event onto another account's calendar | Copies it as a new event (Finder's rule across volumes) | ⌘, Shift: refused (never a move) | Invitees or an invitation: refused, "would make a second organiser" | Copy to Account ▸ *new* |
 | Calendars within an account's section | Reorders them, a view kept on this computer (Calendar.app) | | Across accounts | Move Up, Move Down |
 | Copy and paste | Copy ⌘C, Ctrl+C on an event, Paste at the focused slot (Calendar.app's) *new* | | | Duplicate ⌘D, Ctrl+D |
@@ -172,8 +173,11 @@ Facts and their sources are in section 12; anything not read there is marked unv
 - **Invitees:** nothing asks: the move shows at once and its update waits the account's Undo Send delay, the toast
   naming who is told, "Anna Berg is told in 10 s", with Undo, which sends nothing (DESIGN.md, "Telling people, with
   Undo"). Ctrl+Z after the wait moves it back and tells them again, waiting the same way.
-- **An invitation from someone else** does not drag: the pointer shows no grab and the tooltip says "Only the
-  organiser can change the time". Subscribed, holiday and see-only shared calendars likewise.
+- **An invitation from someone else** does not move in time: dragged across the grid it shows no ghost and lands
+  nowhere, and its edges do not resize (the organiser's to change). Its own copy does drag onto another calendar of
+  the person's account in the sidebar, which moves it as the card's calendar line does (built on GNOME, LB4,
+  2026-12-31; the rule is `cera_core::drag::event_onto`'s `own_copy`, so the Mac's is the same). A press that does not
+  move still opens its card. Subscribed, holiday and see-only shared calendars cannot be dragged.
 - **Escape** during a drag cancels it, on both. The time being set shows beside the event as it moves ("14:15 to
   15:15"), and the accessible element says it.
 - **On GNOME** the grid is custom drawing with a `GtkGestureDrag`, not a system drag, inside the window; a drag

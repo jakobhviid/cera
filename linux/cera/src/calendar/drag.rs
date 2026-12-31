@@ -368,6 +368,25 @@ fn begin(window: &CalendarWindow, gesture: &gtk::GestureDrag, x: f64, y: f64) {
                         offset: (0.0, 0.0),
                     })
                 }
+                // An invitation's own copy is dragged to another calendar alone: its calendar is the person's to change,
+                // its time the organiser's (`planned` gives it no time; the grid takes no drop of it).
+                Some(item) if edit::owns_copy(&item) => Some(Drag {
+                    kind: Kind::Move,
+                    from: (x, y),
+                    grabbed: hit,
+                    item: Some(item),
+                    widget: Some(widget),
+                    placeholder: None,
+                    moving: false,
+                    current: None,
+                    cancelled: false,
+                    spring: None,
+                    push: Push::default(),
+                    onto: None,
+                    ics: Default::default(),
+                    gesture: gesture.clone(),
+                    offset: (0.0, 0.0),
+                }),
                 // One that cannot be changed is left to its own click, which opens its popover.
                 _ => None,
             },
@@ -551,6 +570,8 @@ fn planned(window: &CalendarWindow) -> Option<(Times, AreaKind)> {
             let Hit::Time(to) = current else { return None };
             editing::starting_only(&when, editing::resized_start(laid.end, to), &zone).ok()?
         }
+        // An invitation's own copy has no time to move to: only a calendar's row takes it (`over_calendar`).
+        (Kind::Move, Some(_)) if drag.item.as_ref().is_some_and(|item| edit::editable(item).is_err()) => return None,
         (Kind::Move, Some((when, laid))) => moved(&when, &laid, drag.grabbed, current, &zone)?,
         _ => return None,
     };

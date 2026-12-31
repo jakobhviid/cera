@@ -1635,16 +1635,24 @@ dragging mail in.
   `#273eb2` becomes `#5265c1`), and **the lifted colour makes every Soft fill**: the edge and its 3 point line, **32%**
   of it in the window's ground as the fill (**37%** hovered, as far as white text allows at AA), 10% (18% hovered) of it
   for an event that has ended, the opaque ghost's fill, and the dot of a list row and a Month dot row. The words are
-  the theme's, which keep AA on every colour (tested over the whole sRGB cube). Light Soft, Vivid and the colours'
-  other uses are as they were: the mini month and a label's chip keep the colour itself, and Vivid's fill is the
-  colour itself in the dark too. **Every other mark of a calendar's colour on the dark window is the lifted colour
+  the theme's, which keep AA on every colour (tested over the whole sRGB cube). Light Soft and the colours' other
+  uses are as they were (the mini month keeps the colour itself). **Every other mark of a calendar's colour on the dark window is the lifted colour
   too** (the events flow review, D18; built on GNOME 2026-12-31): the sidebar's check (its box and tick), an unanswered
   invitation's hatching and outline, and the dashed outline of an event waiting for Proton. Light keeps the colour
   itself. The figures, against `#222226`, tested over Proton's twenty colours and the default blue
   (`a_calendars_marks_have_three_to_one_in_the_dark`): the raw colours go as low as **1.77:1** (Soil), and seven of
   the twenty-one are under 3:1 (the default blue 1.83:1); the lifted colours are all **3.01:1 or more**, and the
-  tick on a lifted check keeps 4.5:1. A label's dot in Mail's sidebar and a swatch in Calendar Settings are not yet
-  lifted (ROADMAP). It is `cera_core::colours::Soft` (`Soft::of(colour, dark)`), tested
+  tick on a lifted check keeps 4.5:1. **The same rule for the rest** (LB4, built on GNOME 2026-12-31): **Vivid's fill is the lifted
+  colour in the dark** (`Fill::styled(colour, dark)`: `#273eb2` is `#5265c1` there, its text, hover and edge made of
+  that, the text at 4.58:1 or more as before, tested over the whole sRGB cube and Proton's twenty; Proton's colour
+  itself in the light style); a **label's dot in Mail's sidebar**, a folder's coloured icon and the colour menu's
+  swatches there, and the **swatches in Calendar Settings**, are graphics and drawn in the lifted colour (3:1 on
+  the window, the lowest of the twenty-one 3.01:1); and a **label's name on its chip is text**, so in either style it is
+  the label's colour moved toward the window's text colour (black in light, white in dark) by the least step that
+  gives it **4.5:1** on the chip at its worst (a row selected and hovered, 13% of the text colour under the chip's
+  10%; `colours::chip_text`): the colours themselves are under 4.5:1 for 18 of the twenty-one in light (the lowest 1.60:1,
+  Fern) and all twenty-one in dark (1.12:1, Cobalt), and moved they are 4.50:1 or more
+  (`a_labels_name_on_its_chip_has_four_and_a_half_to_one`). It is `cera_core::colours::Soft` (`Soft::of(colour, dark)`), tested
   over Proton's twenty, so the Mac draws the same; GNOME makes every colour's styles again when the style changes, and
   **Preferences' Soft and Vivid samples are drawn by the same rule** (a sample is the default blue, an orange and a
   green, as the grid draws them in the style shown).
@@ -2022,7 +2030,8 @@ dragging mail in.
   person popover; Back or Escape returns to the lines); the **reminders** in words ("15 minutes before, 1 day before
   at 09:00 by email"; "From the calendar" under the calendar's own, which Cera keeps with the calendar, so they are
   said from the first reading; a store kept before Cera kept them says "Reminders from the calendar" until the
-  calendar's settings are read or change, never guessing them), "›" opening the pane at them, for an invitation too
+  window's warm-up has read the calendar's settings, once, in the one request its bootstrap is, or they change; never
+  guessing them), "›" opening the pane at them, for an invitation too
   ("Yours to set" under them); the **notes**, cut at four lines with "…", pressed to
   edit them whole ("Add Notes" with none); then the marks of a booked, waiting or refused event. **Its header**, at its
   top end: **Delete** as an icon (a trash, grey, red on hover and on the keyboard's focus as the composer's Discard),
@@ -2053,8 +2062,9 @@ dragging mail in.
   - **Their calendar:** the calendar line edits in place as an organiser's does, "Yours to move" under it, moving the
     copy (every occurrence) to another of the account's calendars at once, with Undo. Proton's web calendar moves an
     attendee's copy the same way: made in the other calendar from the same event, without the organiser's parts, and
-    deleted from the first as moved; no one is told. A drag onto another calendar stays refused for an invitation, as
-    before (decided by the agent, 2026-12-30: the line is the one way, so a slip of the mouse never moves a meeting).
+    deleted from the first as moved; no one is told. A drag onto another calendar in the sidebar moves it too (the
+    person's copy only: its time is the organiser's, so on the grid it shows no ghost and lands nowhere; built on
+    GNOME 2026-12-31, `docs/design/drag-and-drop.md`, 5; refused for a read-only calendar and another account's).
   - **Their reminders:** the reminders' line (the pane's rows) for an invitation too, "Yours to set" under it; a change
     goes at once with Undo, never held and never mailed ("Changed your reminders for “Lunch”"), to the copy's own part
     at Proton, as the web calendar sets an attendee's. An answer keeps them: Accept or Maybe after them never puts the
@@ -2076,7 +2086,9 @@ dragging mail in.
     and **Send**, the line's default, which sends the answer chosen with the note; while the field is open the answers
     choose the answer for Send rather than send it (pressing one leaves the field open, what was typed kept), and Send waits until an answer is chosen and the note or the answer
     differs from what Proton holds. Leaving the field sends nothing and keeps what was typed (decided by the agent,
-    2026-12-30: a note mails every participant, so it goes only when Send or Return says so). Sent, the line says
+    2026-12-30: a note mails every participant, so it goes only when Send or Return says so). A note already written
+    (kept from before, or the one Proton holds) opens **selected**, so typing replaces it as in the web calendar, and an
+    arrow key keeps it to add to (built 2026-12-31). Sent, the line says
     "Note: Running ten minutes late". The note waits with the answer, as every answer waits ("Telling people, with
     Undo": "Accepted “Lunch” with a note. Jane Doe is told in 10 s", Undo taking both back), and goes with it: sealed
     with the event's key in the answer's own request, and in the reply mailed to the organiser (SDK patch 0028). Each
@@ -2130,20 +2142,26 @@ dragging mail in.
   sub-page has a back arrow and Escape goes back. **People** are rows: the organiser first, "Organiser" under the name,
   then each invitee with their answer in words ("Going", "Maybe", "Not going", "Not answered yet", "Optional ·" first
   for one optional), the person themself with "(you)"; for the organiser each row has a menu (Make Optional or Make
-  Required, Remove), and **Add People** under them is the composer's recipients field, completed from the account's
+  Required, Remove: its ⋮, the Menu key and Shift+F10). **Pressing a row opens the person popover**, as a name does
+  everywhere ("Moving between the windows", 1), for the organiser's rows and an invitation's alike (built 2026-12-31;
+  a person sub-page, as E4a drew it, is not built). **Add People** under them is the composer's recipients field, completed from the account's
   contacts; contacts dropped from Contacts onto Add People are invited. An invitee's note with their answer is EV3c's.
   **Changes** are kept as each line is left, as the card's are: a one-off at once with Undo; one that repeats or has
   invitees holds them, said in the bar at the pane's foot ("Not sent yet: the time and the place", "Anna Berg is told
-  when you leave this event") with **Discard** and **Send Now** (Save Now with no invitees), and sends them as one
+  when you leave this event") with **Discard** and **Send Now** (Save Now with no invitees: under the words, at the
+  bar's end, so the words keep the pane's whole 360 width; the card's own bar has Send Now beside its words), and sends them as one
   change when the pane leaves the event (another shown, the pane hidden, the window closed), waiting for Undo where
   it tells people ("Telling people, with Undo"). The header's Delete icon is the card's, in the pane's header too,
   rather than a button at its foot (decided by the agent, 2026-12-30: one place for it on both). **A series with no
   one invited** has the scope first, at the pane's top (the reviews' scope-first control): **This Event | All
   Events**, This Event chosen as the pane opens, since the occurrence shown is what was opened, and the changes held
-  then go to the events chosen with no question; All Future Events is not among them, staying in the popover on the
+  then go to the events chosen with no question; the choice stays while the pane shows the same event again after a
+  change is saved or Discard, and another event opens at This Event (built 2026-12-31); All Future Events is not among them, staying in the popover on the
   event, which a change of Repeat asks with This Event chosen (decided by the agent, 2026-12-30: a two-way switch reads
   at a glance, as Calendar.app's and Fantastical's do, and from-here-on is the rarer choice). A series with people
-  has no switch: it changes whole. A new event's card moved here by More… keeps its sentence and its fields, Return
+  has no switch: it changes whole. **The Delete key** acts on the event chosen, which is the one the pane shows; a pane
+  that empties because its event is gone (removed elsewhere, another week shown) leaves nothing chosen, so Delete
+  never reaches it unseen when it comes back (built 2026-12-31). A new event's card moved here by More… keeps its sentence and its fields, Return
   making the event, which the pane then shows for what the card leaves out. **Requests:** the pane reads the store
   only, as the card does: opening it, its sub-pages and Up next ask Proton nothing (`tests/core/guard.rs`). Flatpak
   impact: none.
@@ -2950,7 +2968,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
    Calendar, which takes it out (with a series' changed occurrences) and mails no one, as the web mail app does; the
    button gives way to "Removed from your calendar" and Show in Calendar goes, as there is no event left to show. An
    answer from the card waits its turn behind the calendar's other changes, as one from the Calendar window does
-   (2026-12-29). Left: the calendar chosen, and Update Calendar, which waits for
+   (2026-12-29). An answer Proton refuses once its wait is over puts the card back as it was and says so in a toast
+   with **Try Again**, as the Calendar window's answers do ("“Lunch” is as it was: Proton did not take it (…)"),
+   which chooses the answer once more on the card, with the same wait and Undo (built 2026-12-31). Left: the calendar chosen, and Update Calendar, which waits for
    a port of the web app's write of an update into the person's copy (the SDK's invitations answer only; Proton
    applies an update by itself where Add Invitations Automatically is on).
 3. **An event leads back to its mail.** Show Invitation in Mail on an event that came by invitation (built on GNOME,

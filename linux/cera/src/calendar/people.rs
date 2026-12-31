@@ -181,8 +181,21 @@ impl People {
         };
         let icon = if person.organiser { Icon::Named("avatar-default-symbolic", "Organiser") } else { Icon::Named("avatar-default-symbolic", "Invited") };
         let changes = self.0.organizing && !person.organiser;
-        let line = Line::new(icon, &primary, Some(&secondary), if changes { Does::Acts } else { Does::Reads });
+        // Pressing the row opens the person's popover, as a name does everywhere (DESIGN.md, "Moving between the
+        // windows", 1); the organiser's menu is the row's own button, the Menu key and Shift+F10.
+        let line = Line::new(icon, &primary, Some(&secondary), Does::Acts);
         line.row().update_property(&[gtk::accessible::Property::Label(&format!("{primary}, {secondary}"))]);
+        {
+            let inner = &self.0;
+            let host = crate::person_popover::Host::calendar(&inner.window);
+            let whom = crate::person_card::Whom {
+                name: person.name.clone(),
+                address: person.email.clone(),
+                user_id: Some(inner.item.user_id.clone()),
+                account_name: inner.item.whose.clone(),
+            };
+            line.on_press(move |line| crate::person_popover::open_person(line.row().upcast_ref(), &host, whom.clone()));
+        }
         if !changes {
             return line;
         }
@@ -211,7 +224,6 @@ impl People {
         let button = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Make Optional or Required, Remove").build();
         button.update_property(&[gtk::accessible::Property::Label(&format!("{primary}: options"))]);
         line.add_menu(&button);
-        line.on_press(move |_| button.popup());
         line
     }
 
