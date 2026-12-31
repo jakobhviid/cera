@@ -3407,7 +3407,7 @@ and drag and drop between the apps and out to others.
   nothing written or never saved goes at once; Close keeps the draft and says "Draft saved" with Open. A connection's
   end closes its sessions as their windows would. Budget: a minute of typing, a send, its undo and a schedule
   (`a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget`). Flatpak: no change.
-  **The composer completed (MF, protocol 32)**: each token carries its menu (`RecipientToken.menu`, the core's
+  **The composer completed (MF, protocol 34)**: each token carries its menu (`RecipientToken.menu`, the core's
   `recipients::typing::token_menu`, which GNOME's menu reads too: Edit, Copy Address, Show Contact for a person with a
   card, Move to, Remove) and what Copy Address copies; Show Contact is `ShowContact`, the core reading the cards
   (`person_card::read_across`, the stores alone) and routing Contacts' window to the card. An inline picture is
