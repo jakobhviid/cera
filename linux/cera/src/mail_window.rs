@@ -923,9 +923,17 @@ impl MailWindow {
         parts.verbs = move_rows(&moves, Platform::Linux, &pickers::account_names(self));
         parts.verbs.extend(labels);
         parts.commands = commands::rows(Platform::Linux, &context);
+        // `snooze fri 14` typed whole gives the rows Snooze's level shows for `fri 14` (never a bare `fri 14`), where
+        // Snooze applies to the selection (docs/design/typed-times.md, "Decided", 3).
+        let snoozing = if commands::snoozable(&context) { snooze::top_reads(self, selection.as_ref()) } else { None };
         let this = self.clone();
         let read = selection.filter(|selection| selection.labels.is_some());
-        one_list::top_level(here, parts, &self.goto_learned, Rc::new(move |row, typed| this.picked(row, typed, read.as_ref())))
+        let mut level = one_list::top_level(here, parts, &self.goto_learned, Rc::new(move |row, typed| this.picked(row, typed, read.as_ref())));
+        if snoozing.is_some() {
+            level.reads = snoozing;
+            level.reads_first = true;
+        }
+        level
     }
 
     /// The window's places as Go To's rows ("Go to Inbox"), `whose` under one of several accounts'.
@@ -953,6 +961,11 @@ impl MailWindow {
     /// over, its labels read, for Label As….
     fn picked(&self, row: &Row, typed: &str, read: Option<&triage::Selection>) -> Option<Level> {
         let here = if self.is_viewer() { Here::Viewer } else { Here::Mail };
+        // A time typed after `snooze` at the top level: the same act as Snooze's level.
+        if row.id.starts_with("snooze:") {
+            snooze::top_act(self, row);
+            return None;
+        }
         // The sender of the message in view: their card and Add to Contacts… know the message (its picture, its
         // signature).
         if let Some(address) = cera_core::one_list::person_address(&row.id)

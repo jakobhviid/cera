@@ -556,6 +556,49 @@ pub fn date_row(typed: cera_calendar::quick::Typed, shown: View, today: jiff::ci
     }
 }
 
+/// **Go To's date mode** (Ctrl+Shift+T, ⇧⌘T): the field asks for a date, and what is typed is read as a time field reads
+/// it with a day wanted (`cera_calendar::typed::read_days`, docs/design/typed-times.md, "What else uses it"): `14` is
+/// the 14th, `mar` March, `3/4` both ways round as two rows, half-typed and misspelt words are read, a day gone is
+/// still a day. Each reading is a row saying exactly where Enter goes ([`date_row`]), up to four; for text read as
+/// nothing, no row and the dim line. `how` is how the person writes ([`crate::times::Writing`]), `now` in the
+/// window's zone.
+pub fn date_mode_rows(text: &str, now: &jiff::Zoned, writing: crate::times::Writing, shown: View, week_days: i64) -> (Vec<Row>, Option<String>) {
+    use cera_calendar::quick::Typed;
+    use cera_calendar::typed::{self, Field, How};
+    let how = How {
+        now,
+        twelve_hour: writing.twelve_hour,
+        day_first: writing.day_first,
+        week_start: writing.week_start,
+        field: Field::Time,
+        hour: jiff::civil::Time::midnight(),
+        soonest: 0,
+    };
+    let read = typed::read_days(text, &how);
+    let today = now.date();
+    let mut rows: Vec<Row> = Vec::new();
+    for reading in &read.readings {
+        let typed = match reading.week {
+            Some(number) => Typed::Week { monday: reading.at.date(), number },
+            None => Typed::Day(reading.at.date()),
+        };
+        let row = date_row(typed, shown, today, writing.week_start, week_days);
+        if !rows.iter().any(|known| known.id == row.id) {
+            rows.push(row);
+        }
+    }
+    let line = if rows.is_empty() { read.unread.map(date_unread_line) } else { None };
+    (rows, line)
+}
+
+/// The dim line under the date mode's field for text that gives no row.
+pub fn date_unread_line(unread: cera_calendar::typed::Unread) -> String {
+    match unread {
+        cera_calendar::typed::Unread::Nothing => "Not read as a date. Try “5 March”, “next friday” or “week 12”.".to_owned(),
+        other => crate::times::unread_line(other),
+    }
+}
+
 /// Where Enter on a date row goes: the day, and the view it is shown in (Week for a week; else the view shown).
 pub fn date_of_row(id: &str) -> Option<(jiff::civil::Date, Option<View>)> {
     if let Some(day) = id.strip_prefix("date:") {
@@ -617,6 +660,30 @@ mod tests {
         let go = rows(Platform::Linux, &Context::default()).into_iter().find(|row| row.id == "cmd:go-to-date").expect("Go to Date…");
         assert!(go.opens, "it opens the date mode in Go To's place");
         assert_eq!(go.key.as_deref(), Some("<Control><Shift>t"));
+    }
+
+    /// The date mode reads as a time field does, with a day wanted: each reading a row saying where Enter goes, the
+    /// locale's order of `3/4` first, a day gone still a day, and the dim line for text read as nothing.
+    #[test]
+    fn the_date_mode_gives_each_reading_a_row_and_a_line_for_none() {
+        use crate::times::Writing;
+        let now: jiff::Zoned = "2026-12-30T15:00:00+01:00[Europe/Copenhagen]".parse().expect("now");
+        let titles = |text: &str| -> (Vec<String>, Option<String>) {
+            let (rows, line) = date_mode_rows(text, &now, Writing::default(), View::Week, 7);
+            (rows.into_iter().map(|row| format!("{} · {}", row.title, row.detail.unwrap_or_default())).collect(), line)
+        };
+        assert_eq!(titles("14").0, ["Show Thursday 14 January 2027 · Week, in this window"], "the 14th, a year on as it is another year");
+        assert_eq!(titles("mar").0, ["Show Monday 1 March 2027 · Week, in this window"], "a month alone");
+        assert_eq!(titles("3/4").0, ["Show Saturday 3 April 2027 · Week, in this window", "Show Thursday 4 March 2027 · Week, in this window"]);
+        assert_eq!(titles("yesterday").0, ["Show Tuesday 29 December · Week, in this window"], "a day gone is still a day");
+        assert_eq!(titles("week 2").0, ["Show Week 2 · 11 to 17 January 2027, in Week"]);
+        assert_eq!(titles("5 days").0.len(), 1, "two hours of one day are one row");
+        assert_eq!(titles("call friday"), (Vec::new(), Some("Not read as a date. Try “5 March”, “next friday” or “week 12”.".to_owned())));
+        assert_eq!(titles("31/2").1.as_deref(), Some("31 February is not a date."));
+        assert_eq!(titles(""), (Vec::new(), None), "nothing typed, nothing said");
+        let sunday = Writing { week_start: jiff::civil::Weekday::Sunday, ..Writing::default() };
+        let (week, _) = date_mode_rows("week 2", &now, sunday, View::Week, 7);
+        assert_eq!(week[0].detail.as_deref(), Some("10 to 16 January 2027, in Week"));
     }
 
     #[test]

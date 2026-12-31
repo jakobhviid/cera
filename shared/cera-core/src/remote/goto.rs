@@ -122,7 +122,7 @@ enum Reads {
     Nothing,
     /// The Calendar window's top level: the date row and Search Events for “…”.
     CalendarTop,
-    /// Go To's date mode: the date row alone.
+    /// Go To's date mode: a row for each reading of the text as a day.
     Dates,
 }
 
@@ -276,9 +276,13 @@ impl Session {
             return (rows, line);
         }
         let dates = self.calendar.as_ref().map(|(_, dates)| dates);
+        // Go To's date mode: every reading of the text as a day, and the dim line where there is none.
+        if let (Reads::Dates, Some(dates)) = (level.reads, dates) {
+            let (rows, line) = dates.mode(text);
+            return (rows.into_iter().map(Shown::of).collect(), line);
+        }
         let reads = |typed: &str| match (level.reads, dates) {
             (Reads::CalendarTop, Some(dates)) => dates.typed(typed),
-            (Reads::Dates, Some(dates)) => dates.row(typed).into_iter().collect(),
             _ => Vec::new(),
         };
         let mut of = level.list.of(&self.learned);

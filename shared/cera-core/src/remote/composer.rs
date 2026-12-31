@@ -27,7 +27,8 @@ use tokio::sync::mpsc;
 
 use super::Inner;
 use crate::composer::lines::{Line, LineKind};
-use crate::composer::window::{self, Picking, SaveState};
+use crate::composer::window::{self, SaveState};
+use crate::times::Purpose;
 use crate::composer::{Document, Inline, Kept, KeptKind, Marks, Picture, Text};
 use crate::core::OpenAccount;
 use crate::drafts::{DraftFields, DraftFile, OpenDraft};
@@ -989,7 +990,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                     Expiry::At(at) => Some(at),
                     _ => None,
                 };
-                return picking(Picking::Expiry, Picking::Expiry.suggested(chosen, now));
+                return picking(Purpose::Expiration, Purpose::Expiration.suggested(chosen, now));
             }
             let Some(expiry) = window::expiry_of(&key, now) else { return refused("Cera has no such expiration.") };
             let mut held = session.held.lock().await;
@@ -1016,12 +1017,13 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                 return refused(why);
             }
             match picking {
-                Picking::Expiry => {
+                Purpose::Expiration => {
                     let mut held = session.held.lock().await;
                     held.take(&written);
                     set_expiry(&mut held, Expiry::At(at)).await
                 }
-                Picking::Schedule => send(inner, sessions, session, Some(at), written, anyway).await,
+                Purpose::ScheduleSend => send(inner, sessions, session, Some(at), written, anyway).await,
+                Purpose::Snooze => refused("Cera has no such time to choose."),
             }
         }
         R::Send { schedule, written, anyway, .. } => {
@@ -1036,7 +1038,7 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
                             Some(monday) => Some(monday),
                             None => return refused("Cera has no such time to schedule at."),
                         },
-                        "custom" if times.custom => return picking(Picking::Schedule, Picking::Schedule.suggested(None, flights::now())),
+                        "custom" if times.custom => return picking(Purpose::ScheduleSend, Purpose::ScheduleSend.suggested(None, flights::now())),
                         _ => return refused("Cera has no such time to schedule at."),
                     }
                 }
@@ -1140,26 +1142,14 @@ async fn act(inner: &Arc<Inner>, sessions: &Arc<Sessions>, session: &Arc<Session
     }
 }
 
-fn purpose_of(purpose: &str) -> Option<Picking> {
-    match purpose {
-        "schedule" => Some(Picking::Schedule),
-        "expiry" => Some(Picking::Expiry),
-        _ => None,
-    }
+/// The purpose a composer's time dialog was opened for, by the word the wire gives it.
+fn purpose_of(purpose: &str) -> Option<Purpose> {
+    Purpose::of_wire(purpose).filter(|purpose| *purpose != Purpose::Snooze)
 }
 
-fn picking(picking: Picking, suggested: u64) -> ComposerAnswer {
+fn picking(purpose: Purpose, suggested: u64) -> ComposerAnswer {
     ComposerAnswer::Picking {
-        picking: TimePicking {
-            purpose: match picking {
-                Picking::Schedule => "schedule",
-                Picking::Expiry => "expiry",
-            }
-            .into(),
-            heading: picking.heading().into(),
-            accept: picking.accept().into(),
-            suggested,
-        },
+        picking: TimePicking { purpose: purpose.wire().into(), heading: purpose.heading().into(), accept: purpose.accept().into(), suggested },
     }
 }
 

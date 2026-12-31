@@ -9687,6 +9687,8 @@ const COMPOSER_TYPED: Budget = Budget { first: 6, again: 0 };
 const COMPOSER_SENT: Budget = Budget { first: 3, again: 0 };
 const COMPOSER_UNDONE: Budget = Budget { first: 2, again: 0 };
 const COMPOSER_SCHEDULED: Budget = Budget { first: 3, again: 0 };
+/// Schedule Send's dialog refusing a time past 90 days (or telling it fine) is the core's word, no request.
+const COMPOSER_SCHEDULE_REFUSED: Budget = Budget { first: 0, again: 0 };
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget() {
@@ -9710,7 +9712,7 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     fake.proton.core_test_context().mock_get_keys_all(OUTSIDE, no_keys()).await;
     let draft = crate::drafts::proton_saves(&fake, "Cera test: notes").await;
     // The scheduled send, its time in the body, mounted before the send at once, which takes any.
-    let at = cera_core::composer::window::Picking::Schedule.suggested(None, now() + 60);
+    let at = cera_core::times::Purpose::ScheduleSend.suggested(None, now() + 60);
     let asked = mail_common::test_utils::messages::TestDraftSendRequest { delivery_time: Some(at), ..Default::default() };
     crate::sending::mock_scheduled_asking(&fake, &draft, at, asked).await;
     // Held for Undo well past the minute of typing before it.
@@ -9827,6 +9829,18 @@ async fn a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_kee
     let (picking, _) = ask(ComposerRequest::Send { composer, schedule: Some("custom".into()), written: written(&text), anyway: false }).await;
     let ComposerAnswer::Picking { picking } = picking else { panic!("not asked for a time: {picking:?}") };
     assert_eq!(picking.purpose, "schedule");
+    // Past Proton's 90 days (as its web client holds a scheduled send), the dialog says why and nothing is sent: no
+    // request for the asking, none for the refusal.
+    let far = now() + 91 * 86_400;
+    let (said, _) = ask(ComposerRequest::Pick { composer, purpose: "schedule".into(), at: far }).await;
+    assert_eq!(said, ComposerAnswer::Said { words: "Proton schedules a message at most 90 days ahead".into(), allowed: false });
+    let (refused, _) = ask(ComposerRequest::Picked { composer, purpose: "schedule".into(), at: far, written: written(&text), anyway: false }).await;
+    assert!(matches!(refused, ComposerAnswer::Refused { .. }), "{refused:?}");
+    let (said, _) = ask(ComposerRequest::Pick { composer, purpose: "schedule".into(), at: now() + 89 * 86_400 }).await;
+    assert!(matches!(said, ComposerAnswer::Said { allowed: true, .. }), "{said:?}");
+    let refusing = asked().await - before;
+    within("a time past 90 days refused in the Schedule Send dialog", &COMPOSER_SCHEDULE_REFUSED, refusing, 0);
+    let before = asked().await;
     let (scheduled, _) = ask(ComposerRequest::Picked { composer, purpose: "schedule".into(), at, written: written(&text), anyway: false }).await;
     assert_eq!(scheduled, ComposerAnswer::Gone);
     fake.waits_for("the scheduled send", |request| {

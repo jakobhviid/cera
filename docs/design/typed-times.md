@@ -1,6 +1,6 @@
 # Typed times in Go To and the pickers
 
-A design, its core built (TT1, below), GNOME's drawing not yet (TT2). Asked for by the maintainer on 2026-12-30: "in the ctrl + k, can we make the snooze function not
+A design, built: its core in TT1 and GNOME's drawing in TT2 (both below). Asked for by the maintainer on 2026-12-30: "in the ctrl + k, can we make the snooze function not
 just open the picker, but actually let us write when? like if i write 2027-01-01 14:00, or 9am, etc, that i can guess
 below what i want to do, and i can move down and pick it? can we ACTUALLY make something that works in danish and
 english well enough to do this? it would make the snooze function work with just a keyboard. i coud also say 5 days,
@@ -230,7 +230,7 @@ exactly what Enter will do, without remembering anything done earlier in the lis
 - **A time read that cannot be done is shown once, dimmed, saying why,** and Return does nothing on it, as Move to…'s
   row for an account at its folder limit (`goto::Note`, `held`). Only where no reading can be done; then the first
   reading alone:
-  - "Snooze Until Fri 1 January, 14:00", "Custom times need a paid Proton plan". With several accounts selected, the
+  - "Snooze Until Fri 1 January, 14:00", "Needs a paid Proton plan". With several accounts selected, the
     one without is named, in its tint: "Work has no custom times".
   - "Snooze Until Tue 1 December, 14:00", "has passed". "Snooze Until Wed 30 December, 15:01", "less than two minutes
     from now".
@@ -295,7 +295,7 @@ On a free plan, the same texts:
 |---|---|---|
 | `9am`, `friday`, `fredag`, `weekend`, `monday morning`, `tomorow` | the same row as above, and Return snoozes | each is one of Proton's times |
 | `9`, `5 dage`, `friday 9`, `next friday` | the one reading that is Proton's (Tomorrow, Next Week, Later This Week, Later This Week) | the other readings are left out |
-| `2 hours`, `fri 14:30`, `2027-01-01 14:00`, `uge 2` | dimmed: Snooze Until Wed 30 December, 17:00 · Custom times need a paid Proton plan (and so on) | read, shown, not sent |
+| `2 hours`, `fri 14:30`, `2027-01-01 14:00`, `uge 2` | dimmed: Snooze Until Wed 30 December, 17:00 · Needs a paid Proton plan (and so on) | read, shown, not sent |
 
 ## Against Go To's rules
 
@@ -474,9 +474,31 @@ TT1 alone touches `quick.rs`, so no package that edits the sentence reader runs 
   until Fri 1 January, 14:00"), ⌘Z unsnoozes through the same `Undo::Again` as GNOME's, and a time passed since it was
   shown snoozes nothing and says so.
 - **Left for later:** Custom… is not offered on the Mac until it has the dialog, and the Mac's client has no call for
-  the level yet (the Mac's pickers package). GNOME keeps `snoozing::read_time` and shows `tomorrow` twice until TT2
-  draws the core's level; `Picking` folds into `Purpose` in TT2 with the dialogs and Schedule Send's 90 days
-  (`Purpose` reads `Picking`'s limits until then).
+  the level yet (the Mac's pickers package).
+
+### What TT2 built, and the details it settled
+
+- **Built (GNOME, 2026-12-31):** `snooze.rs` draws `snoozing::Level` through a `goto::Level` (its `reads`, `reads_first`
+  and `line` are the core's; `snoozing::read_time` is retired, so `tomorrow` shows once); `goto.rs`'s `RowList` has the
+  dim line, described to a screen reader as the list's state; one Custom… dialog for Snooze, Schedule Send and
+  Expiration (`time_dialog.rs`) with the typed field; `Picking` folded into `Purpose`; Schedule Send held to 90 days
+  (`times::SCHEDULE_MOST`); the Calendar's date mode on `typed::read_days`; `snooze fri 14` at Go To's top level.
+- **The Custom… dialog's readings** are rows under its field (each with its date and its distance, a check on the one
+  the calendar and the clock show); a click sets the calendar and the clock to that reading and accepts nothing; Enter
+  in the field accepts the time said under the dialog. So no key chooses what the screen does not show (the test
+  above): the first reading is shown at once, the others one click away, and the button and Enter do what the line
+  under the calendar says. The dialog's week starts on Monday for the composer's two (the composer does not read the
+  account's setting), the account's for Snooze's.
+- **The date mode's reader** is `typed::read_days`: the time field's reading with nothing dropped for being past, one
+  row per day, a bare number or a year alone read as a date (`14` the 14th, `2027` its 1 January) rather than as a clock;
+  a clock time typed there ("9am") is the day it falls on. The wire's date mode lists every reading and the dim line
+  (`Listed.line`), so the Mac's gets the same.
+- **The top level's snooze rows** use `reads_first`, so with `snooze fri 14` typed the row list is the level's typed rows
+  and the search row: "Snooze…" is no longer beside them (its words do not each start a word of the text), and the
+  typed row is first and highlighted. A bare `fri 14` stays a search.
+- **Seen on the lab VM** (free plan): the level, Proton's rows by typing, one snooze to Proton's own time and its undo;
+  the Custom… dialogs of Schedule Send and Expiration with their typed field. Snooze's Custom… and a typed custom time are
+  paid-plan features the lab cannot show: they are on ROADMAP.md's live checks.
 
 ## Decided (maintainer, 2026-12-30)
 

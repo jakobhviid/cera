@@ -132,30 +132,17 @@ impl Plan {
     }
 }
 
-/// A time typed ("friday 9", "tomorrow 8:30"), read as when to snooze until: a day and a time in the future, the
-/// same reading as the Calendar's one line (`cera_calendar::quick`) with no title; a bare day is 09:00, as Proton's
-/// times are. None for text that is not a time, so a window shows no row for it (DESIGN.md, Go To's rule 8). GNOME's
-/// level reads with it until it draws [`Level`] (TT2); [`Level`] reads every reading of a text (`cera_calendar::typed`).
-pub fn read_time(text: &str, now: &Zoned, week_start: Weekday, twelve_hour: bool, day_first: bool) -> Option<Zoned> {
-    use cera_calendar::quick::{self, Directory, PartKind, Settings};
-    use cera_calendar::recurrence::When;
-    let directory = Directory::default();
-    let reading = quick::read(
-        text,
-        &Settings { now, week_start, twelve_hour, day_first, chosen: None, directory: &directory, dismissed: &[] },
-    );
-    if !reading.reads_when
-        || !reading.title.is_empty()
-        || !reading.notes.is_empty()
-        || reading.parts.iter().any(|part| !matches!(part.kind, PartKind::Day | PartKind::Time))
-    {
-        return None;
-    }
-    let at = match reading.when {
-        When::Timed { start, .. } => start,
-        When::AllDay { first, .. } => first.at(9, 0, 0, 0).to_zoned(now.time_zone().clone()).ok()?,
-    };
-    (at > *now).then_some(at)
+/// What follows the word `snooze` (or `udsæt`) at the start of text typed at Go To's top level, where there is
+/// something after it: `snooze fri 14` gives `fri 14`. The top level shows the rows Snooze's level would show for that
+/// rest (docs/design/typed-times.md, "Decided", 3); a bare `fri 14` there stays unread, so a search for it is not a
+/// snooze. None for `snooze` alone, and for text that starts with another word.
+pub fn command_rest(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let end = text.find(char::is_whitespace)?;
+    let (word, rest) = text.split_at(end);
+    let word = word.to_lowercase();
+    let rest = rest.trim();
+    (["snooze", "udsæt", "udsaet", "udsaett"].contains(&word.as_str()) && !rest.is_empty()).then_some(rest)
 }
 
 /// What Snooze's level opens with for the accounts a selection touches: the first account's times (Proton works them
@@ -464,73 +451,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn typed_times_keep_the_clock_across_copenhagen_clock_changes() {
-        let spring: Zoned = "2025-03-29T22:30:00+01:00[Europe/Copenhagen]".parse().expect("spring now");
-        let spring_at = read_time("tomorrow 9", &spring, Weekday::Monday, false, true).expect("spring time");
-        assert_eq!(spring_at.to_string(), "2025-03-30T09:00:00+02:00[Europe/Copenhagen]");
-        assert_eq!(
-            spring_at.timestamp().duration_since(spring.timestamp()),
-            jiff::SignedDuration::from_mins(570),
-            "one hour is lost"
-        );
-
-        let autumn: Zoned = "2025-10-25T22:30:00+02:00[Europe/Copenhagen]".parse().expect("autumn now");
-        let autumn_at = read_time("tomorrow 9", &autumn, Weekday::Monday, false, true).expect("autumn time");
-        assert_eq!(autumn_at.to_string(), "2025-10-26T09:00:00+01:00[Europe/Copenhagen]");
-        assert_eq!(
-            autumn_at.timestamp().duration_since(autumn.timestamp()),
-            jiff::SignedDuration::from_mins(690),
-            "one hour is gained"
-        );
-    }
-
-    #[test]
-    fn typed_times_roll_over_a_new_year() {
-        let now: Zoned = "2025-12-31T22:30:00+01:00[Europe/Copenhagen]".parse().expect("now");
-        let read = |text: &str| read_time(text, &now, Weekday::Monday, false, true);
-        assert_eq!(
-            read("tomorrow 14:00").expect("tomorrow").to_string(),
-            "2026-01-01T14:00:00+01:00[Europe/Copenhagen]"
-        );
-        assert_eq!(
-            read("friday 9").expect("Friday").to_string(),
-            "2026-01-02T09:00:00+01:00[Europe/Copenhagen]"
-        );
-    }
-
-    #[test]
-    fn typed_times_reject_past_invalid_and_other_input() {
-        let now: Zoned = "2025-01-06T12:00:00+00:00[UTC]".parse().expect("now");
-        let read = |text: &str| read_time(text, &now, Weekday::Monday, false, true);
-        assert_eq!(
-            read("tomorrow 14:00").expect("a time").to_string(),
-            "2025-01-07T14:00:00+00:00[UTC]"
-        );
-        assert!(read("today 8").is_none(), "8 o'clock today has passed");
-        assert!(read("today 12").is_none(), "now is not in the future");
-        assert!(read("yesterday 14:00").is_none(), "yesterday has passed");
-        assert!(read("2025-01-06 8").is_none(), "an explicit past date stays past");
-        for text in ["friday 25:00", "friday 10:75", "friday 13pm"] {
-            assert!(read(text).is_none(), "{text} is not a time");
-        }
-        assert!(read("").is_none());
-        assert!(read("   ").is_none());
-        assert!(read("friday 9 for 2 hours").is_none(), "a duration is not a snooze time");
-    }
-
-    #[test]
-    fn a_time_typed_reads_as_a_day_and_an_hour_in_the_future_and_nothing_else() {
-        let now: Zoned = "2025-01-06T12:00:00+00:00[UTC]".parse().expect("now");
-        let read = |text: &str| read_time(text, &now, Weekday::Monday, false, true);
-        assert_eq!(read("friday 9").expect("a time").to_string(), "2025-01-10T09:00:00+00:00[UTC]");
-        assert_eq!(read("friday").expect("a bare day is 09:00").to_string(), "2025-01-10T09:00:00+00:00[UTC]");
-        assert!(read("lunch with Anna friday 9").is_none(), "a title is not a time");
-        assert!(read("receipts").is_none());
-        assert!(read("").is_none());
-        assert!(read("today 8").is_none(), "8 o'clock today has passed");
-    }
-
     /// Snooze's level at the design's moment (Wednesday 30 December 2026, 15:00, Copenhagen), on a paid plan or not.
     fn level_at(now: &Zoned, custom: Custom) -> Level {
         let chrono_now = DateTime::parse_from_rfc3339(&now.timestamp().to_string()).expect("a time").with_timezone(&chrono::FixedOffset::east_opt(3600).expect("an offset"));
@@ -667,10 +587,10 @@ mod tests {
             assert_eq!(rows(&free, text), [*expected], "{text:?}");
         }
         for (text, expected) in [
-            ("2 hours", "Snooze Until Wed 30 December, 17:00 (dimmed: Custom times need a paid Proton plan)"),
-            ("fri 14:30", "Snooze Until Fri 1 January, 14:30 (dimmed: Custom times need a paid Proton plan)"),
-            ("2027-01-01 14:00", "Snooze Until Fri 1 January 2027, 14:00 (dimmed: Custom times need a paid Proton plan)"),
-            ("uge 2", "Snooze Until Mon 11 January, 09:00 (dimmed: Custom times need a paid Proton plan)"),
+            ("2 hours", "Snooze Until Wed 30 December, 17:00 (dimmed: Needs a paid Proton plan)"),
+            ("fri 14:30", "Snooze Until Fri 1 January, 14:30 (dimmed: Needs a paid Proton plan)"),
+            ("2027-01-01 14:00", "Snooze Until Fri 1 January 2027, 14:00 (dimmed: Needs a paid Proton plan)"),
+            ("uge 2", "Snooze Until Mon 11 January, 09:00 (dimmed: Needs a paid Proton plan)"),
         ] {
             assert_eq!(rows(&free, text), [expected], "{text:?}");
         }
@@ -736,5 +656,59 @@ mod tests {
         assert_eq!(at(&noon, "today 8:00"), None, "08:00 today has passed: dimmed, Enter does nothing");
         assert_eq!(at(&noon, "friday 9 for 2 hours"), None, "a length is no snooze time");
         assert_eq!(at(&noon, "lunch with Anna friday 9"), None, "a title is no time");
+        assert_eq!(at(&noon, "yesterday 14:00"), None, "yesterday has passed");
+        assert_eq!(at(&noon, "2025-01-06 8"), None, "an explicit past date stays past");
+        for text in ["friday 25:00", "friday 10:75", "friday 13pm", "receipts"] {
+            assert_eq!(at(&noon, text), None, "{text:?} is no time");
+        }
+        // The new year and the spans the old reader never read.
+        assert_eq!(at(&noon, "friday"), Some(second("2025-01-10T09:00:00+01:00[Europe/Copenhagen]")), "a bare day is 09:00");
+    }
+
+    /// At Go To's top level `snooze fri 14` shows the rows Snooze's level shows for `fri 14`, first, with the search row
+    /// last and "Snooze…" no longer beside them; `snooze` alone is the command, and a bare `fri 14` reads as nothing
+    /// there (so a search for it never snoozes). Enter on a row there is the level's own: the moment the row shows.
+    #[test]
+    fn snooze_typed_whole_at_the_top_level_gives_the_levels_rows() {
+        let now = design_now();
+        let level = level_at(&now, Custom::All);
+        let rows = vec![Row::new("cmd:snooze", RowKind::Command, "Snooze…").opens(), Row::new("cmd:archive", RowKind::Command, "Archive")];
+        let order = Order::new(&rows);
+        let learned = Learned::none();
+        let search = None;
+        let reads = |text: &str| match command_rest(text) {
+            Some(rest) => level.typed(rest, &now, &clock).rows,
+            None => Vec::new(),
+        };
+        let of = Of { rows: &rows, before: crate::goto::order::Before::All, create: None, reads: Some(&reads), reads_first: true, search: Some(&search), suggest: false, learned: &learned };
+        let titles = |text: &str| order.rows(of, text).into_iter().map(|shown| (shown.row.id, shown.row.title)).collect::<Vec<_>>();
+        let fri = titles("snooze fri 14");
+        assert_eq!(fri.len(), 2, "{fri:?}");
+        assert!(fri[0].0.starts_with("snooze:at:") && fri[0].1 == "Snooze Until Fri 1 January, 14:00", "{fri:?}");
+        assert!(fri[1].0.starts_with("search:"), "the search row last, the Snooze… command not beside the read row: {fri:?}");
+        let danish = titles("udsæt fredag 14");
+        assert_eq!(danish[0].1, "Snooze Until Fri 1 January, 14:00", "{danish:?}");
+        assert_eq!(titles("snooze")[0].0, "cmd:snooze", "the command itself");
+        assert!(titles("fri 14").iter().all(|(id, _)| !id.starts_with("snooze:")), "a bare time at the top level is no snooze");
+        // A reading that is Proton's own time is Proton's row there too.
+        assert_eq!(titles("snooze friday")[0].0, "snooze:later-this-week");
+        // A time that has passed is one dimmed row saying so, which Enter does nothing on.
+        let past = order.rows(of, "snooze 2026-12-01 9:00");
+        assert!(past[0].row.is_held(), "{:?}", past[0].row);
+    }
+
+    /// `snooze fri 14` at Go To's top level: the rest after the word, in either language; a bare time, the word alone
+    /// and any other first word give none.
+    #[test]
+    fn snooze_typed_whole_at_the_top_level_names_its_time() {
+        assert_eq!(command_rest("snooze fri 14"), Some("fri 14"));
+        assert_eq!(command_rest("  Snooze   2 hours "), Some("2 hours"));
+        assert_eq!(command_rest("udsæt fredag 14"), Some("fredag 14"));
+        assert_eq!(command_rest("udsaet i morgen"), Some("i morgen"));
+        assert_eq!(command_rest("fri 14"), None, "a bare time is a search, never a snooze");
+        assert_eq!(command_rest("snooze"), None);
+        assert_eq!(command_rest("snooze   "), None);
+        assert_eq!(command_rest("snoozed fri"), None);
+        assert_eq!(command_rest("archive fri 14"), None);
     }
 }

@@ -39,7 +39,8 @@ use adw::prelude::*;
 use cera_core::composer::Inline;
 use cera_core::core::{Account, OpenAccount};
 use cera_core::drafts::{DraftFields, DraftFile, FileState, OpenDraft, SenderAddress};
-use cera_core::composer::window::{self, Picking, SaveState};
+use cera_core::composer::window::{self, SaveState};
+use cera_core::times::Purpose;
 use cera_core::extras::{Expiry, ExpiryReach};
 use cera_core::mail::MailError;
 use cera_core::recipients::{Field, Suggestion, SuggestionKind, Token, Wanted};
@@ -2260,8 +2261,8 @@ impl Composer {
                 Expiry::At(at) => Some(at),
                 _ => None,
             };
-            let suggested = Picking::Expiry.suggested(chosen, now);
-            self.pick_time(suggested, Picking::Expiry, |this, at| this.set_expiry(Expiry::At(at)));
+            let suggested = Purpose::Expiration.suggested(chosen, now);
+            self.pick_time(suggested, Purpose::Expiration, |this, at| this.set_expiry(Expiry::At(at)));
             return;
         }
         let Some(expiry) = window::expiry_of(when, now) else { return };
@@ -2561,98 +2562,19 @@ impl Composer {
     /// Custom…: a day and a time of day, in the desktop's clock format, the time it means said below before it is
     /// chosen (Go To's rule 8); Schedule only for a time far enough ahead.
     fn custom_schedule(self: &Rc<Self>, suggested: u64) {
-        self.pick_time(suggested, Picking::Schedule, |this, at| this.send(Some(at)));
+        self.pick_time(suggested, Purpose::ScheduleSend, |this, at| this.send(Some(at)));
     }
 
-    /// A dialog for a day and a time of day, in the desktop's clock format, what the time chosen means said below
-    /// before it is accepted (Go To's rule 8), accepted only between `picking.earliest` and `picking.latest` from now.
-    fn pick_time(self: &Rc<Self>, suggested: u64, picking: Picking, picked: impl Fn(&Rc<Self>, u64) + 'static) {
-        let Ok(start) = glib::DateTime::from_unix_local(suggested as i64) else { return };
-        let calendar = gtk::Calendar::new();
-        calendar.select_day(&start);
-        let twelve = crate::clock::twelve_hour();
-        let hour = gtk::SpinButton::with_range(if twelve { 1.0 } else { 0.0 }, if twelve { 12.0 } else { 23.0 }, 1.0);
-        hour.set_value(f64::from(if twelve { (start.hour() + 11) % 12 + 1 } else { start.hour() }));
-        hour.update_property(&[gtk::accessible::Property::Label("Hour")]);
-        let minute = gtk::SpinButton::with_range(0.0, 59.0, 5.0);
-        minute.set_value(f64::from(start.minute()));
-        minute.update_property(&[gtk::accessible::Property::Label("Minute")]);
-        // Two digits, as a clock shows minutes.
-        minute.connect_output(|spin| {
-            spin.set_text(&format!("{:02}", spin.value() as i32));
-            glib::Propagation::Stop
-        });
-        let half = gtk::DropDown::from_strings(&["AM", "PM"]);
-        half.set_selected(u32::from(start.hour() >= 12));
-        half.set_visible(twelve);
-        let clock = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
-        clock.append(&hour);
-        clock.append(&gtk::Label::new(Some(":")));
-        clock.append(&minute);
-        clock.append(&half);
-        let said = gtk::Label::builder().wrap(true).build();
-        said.add_css_class("dimmed");
-        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
-        content.append(&calendar);
-        content.append(&clock);
-        content.append(&said);
-        let dialog = adw::AlertDialog::builder().heading(picking.heading()).build();
-        dialog.set_extra_child(Some(&content));
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("accept", picking.accept());
-        dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("accept"));
-        dialog.set_close_response("cancel");
-        let chosen: Rc<Cell<Option<u64>>> = Rc::default();
-        let read = {
-            let (calendar, hour, minute, half, said, dialog, chosen) =
-                (calendar.clone(), hour.clone(), minute.clone(), half.clone(), said.clone(), dialog.clone(), Rc::clone(&chosen));
-            move || {
-                let day = calendar.date();
-                let mut hours = hour.value() as i32;
-                if twelve {
-                    hours = hours % 12 + if half.selected() == 1 { 12 } else { 0 };
-                }
-                let at = glib::DateTime::from_local(day.year(), day.month(), day.day_of_month(), hours, minute.value() as i32, 0.0)
-                    .ok()
-                    .map(|time| time.to_unix().max(0) as u64);
-                let now = glib::DateTime::now_local().map(|now| now.to_unix().max(0) as u64).unwrap_or_default();
-                let fine = at.filter(|&at| picking.check(at, now).is_ok());
-                said.set_label(&match (at, fine) {
-                    (_, Some(at)) => picking.said(at, &crate::clock::now_zoned(), &crate::clock::clock_of_zoned),
-                    (Some(at), None) => picking.check(at, now).err().unwrap_or_default().to_owned(),
-                    (None, None) => "That time does not exist here".to_owned(),
-                });
-                chosen.set(fine);
-                dialog.set_response_enabled("accept", fine.is_some());
-            }
-        };
-        read();
-        for spin in [&hour, &minute] {
-            let read = read.clone();
-            spin.connect_value_changed(move |_| read());
-        }
-        let again = read.clone();
-        calendar.connect_day_selected(move |_| again());
-        // A month or year turned moves the day chosen with it, saying nothing of it: read again.
-        let again = read.clone();
-        calendar.connect_next_month(move |_| again());
-        let again = read.clone();
-        calendar.connect_prev_month(move |_| again());
-        let again = read.clone();
-        calendar.connect_next_year(move |_| again());
-        let again = read.clone();
-        calendar.connect_prev_year(move |_| again());
-        half.connect_selected_notify(move |_| read());
+    /// A dialog for a day and a time of day, in the desktop's clock format, with a field to type one in (English and
+    /// Danish, `crate::time_dialog`), what the time chosen means said below before it is accepted (Go To's rule 8),
+    /// accepted only between the purpose's soonest and latest from now.
+    fn pick_time(self: &Rc<Self>, suggested: u64, purpose: Purpose, picked: impl Fn(&Rc<Self>, u64) + 'static) {
         let weak = Rc::downgrade(self);
-        dialog.connect_response(None, move |_, response| {
-            if response == "accept"
-                && let (Some(this), Some(at)) = (weak.upgrade(), chosen.get())
-            {
+        crate::time_dialog::ask(&self.root, purpose, suggested, jiff::civil::Weekday::Monday, move |at| {
+            if let Some(this) = weak.upgrade() {
                 picked(&this, at);
             }
         });
-        dialog.present(Some(&self.root));
     }
 
     // --- Commands.

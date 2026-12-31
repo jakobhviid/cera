@@ -2406,10 +2406,18 @@ impl CalendarWindow {
         Some(cera_core::calendar_commands::date_row(typed, self.view(), today, self.week_start(), days))
     }
 
-    /// **Go To's date mode** (Ctrl+Shift+T, and Go to Date…'s "›" in Go To): the field asks for a date, and its one row
-    /// is the day or week the text reads as, Enter showing it (`calendar_commands::DATE_MODE_TITLE`).
+    /// What Go To's date mode makes of `text` (`calendar_commands::date_mode_rows`): the text read as a time field reads
+    /// it with a day wanted, every reading a row, and where there is none the dim line saying so.
+    fn date_mode(&self, text: &str) -> (Vec<cera_core::goto::Row>, Option<String>) {
+        let now = jiff::Timestamp::now().to_zoned(self.zone_of());
+        let writing = crate::clock::writing(self.week_start());
+        cera_core::calendar_commands::date_mode_rows(text, &now, writing, self.view(), i64::from(crate::settings::get().days_per_week))
+    }
+
+    /// **Go To's date mode** (Ctrl+Shift+T, and Go to Date…'s "›" in Go To): the field asks for a date, and its rows are
+    /// the days or weeks the text reads as, Enter showing the one highlighted (`calendar_commands::DATE_MODE_TITLE`).
     fn date_level(&self) -> Level {
-        let (reading, acting) = (self.clone(), self.clone());
+        let (reading, saying, acting) = (self.clone(), self.clone(), self.clone());
         Level {
             title: cera_core::calendar_commands::DATE_MODE_TITLE.to_owned(),
             placeholder: cera_core::calendar_commands::DATE_MODE_PLACEHOLDER.to_owned(),
@@ -2418,7 +2426,9 @@ impl CalendarWindow {
             rows: Vec::new(),
             before: crate::goto::Before::All,
             create: None,
-            reads: Some(Rc::new(move |text: &str| reading.date_row(text).into_iter().collect())),
+            reads: Some(Rc::new(move |text: &str| reading.date_mode(text).0)),
+            reads_first: false,
+            line: Some(Rc::new(move |text: &str| saying.date_mode(text).1)),
             search: None,
             suggest: false,
             learned: Rc::clone(&self.inner().learned),

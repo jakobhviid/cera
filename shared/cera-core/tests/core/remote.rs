@@ -1224,10 +1224,22 @@ async fn go_to_over_the_calendar_window_hides_a_calendar_shows_a_date_and_search
     let done = go(GoTo::Enter { text: "lab".into(), shown_for: "lab".into(), at: last }).await;
     assert_eq!(done, GoToAnswer::Done { then: Some(GoToThen::Act { act: "search-events".into(), value: "lab".into(), said: None }) });
 
-    // Go To's date mode: the one row is the date.
+    // Go To's date mode (typed times: a time field with a day wanted): a row for each reading, and nothing asked of Proton
+    // for any of it.
+    fake.settled_count().await;
+    let before = fake.server().received_requests().await.expect("recorded").iter().filter(|request| !request.url.path().contains("/v6/events/")).count();
     let dates = go(GoTo::OpenCalendar { text: "week 12 2027".into(), facts: facts.clone(), dates: true }).await;
     let rows = titled(&dates);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].0.starts_with("Show Week 12"), "{rows:?}");
+    let typed = async |text: &str| go(GoTo::Type { text: text.into() }).await;
+    let both = titled(&typed("3/4").await);
+    assert!(both.len() == 2 && both[0].0.contains("3 April") && both[1].0.contains("4 March"), "both orders, the locale's first: {both:?}");
+    let the_14th = titled(&typed("14").await);
+    assert!(the_14th.len() == 1 && the_14th[0].0.contains(" 14 "), "a bare number is the day of the month: {the_14th:?}");
+    let GoToAnswer::Listed { rows, line, .. } = typed("call friday").await else { panic!("not a list") };
+    assert!(rows.is_empty() && line.as_deref().is_some_and(|line| line.starts_with("Not read as a date")), "{rows:?} {line:?}");
+    let after = fake.server().received_requests().await.expect("recorded").iter().filter(|request| !request.url.path().contains("/v6/events/")).count();
+    assert_eq!(after, before, "typing in the date mode asks Proton nothing");
     process.quit();
 }

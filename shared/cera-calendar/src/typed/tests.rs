@@ -450,3 +450,32 @@ fn properties_over_generated_text() {
         }
     }
 }
+
+/// A field that wants a day (the Calendar's date mode): the time field's reading, a day gone still a day, one day once,
+/// a number or a year alone a date rather than a clock.
+#[test]
+fn a_day_wanted_reads_as_the_day_it_falls_on() {
+    let now = now();
+    let how = snooze(&now);
+    let days = |text: &str| shown(&read_days(text, &how));
+    assert_eq!(days("14"), ["2027-01-14 09:00"], "the 14th, not the hour");
+    assert_eq!(days("9"), ["2027-01-09 09:00"]);
+    assert_eq!(days("31"), ["2026-12-31 09:00"]);
+    assert_eq!(days("2027"), ["2027-01-01 09:00"], "a year alone is its 1 January");
+    assert_eq!(days("mar"), ["2027-03-01 09:00"], "a month alone, half-typed");
+    assert_eq!(days("3/4"), ["2027-04-03 09:00", "2027-03-04 09:00"], "both orders, the locale's first");
+    assert_eq!(days("5 days"), ["2027-01-04 09:00"], "two hours of one day are one day");
+    assert_eq!(days("5 dage"), ["2027-01-04 09:00"]);
+    assert_eq!(days("2026-12-01"), ["2026-12-01 09:00"], "a day gone is still a day to go to");
+    assert_eq!(days("yesterday"), ["2026-12-29 09:00"]);
+    assert_eq!(days("i går"), ["2026-12-29 09:00"]);
+    assert_eq!(days("9am"), ["2026-12-31 09:00"], "a clock time is the day it falls on");
+    assert_eq!(days("frid"), ["2027-01-01 09:00"], "half-typed");
+    assert_eq!(days("tomorow"), ["2026-12-31 09:00"], "one slip");
+    assert_eq!(days("next friday"), ["2027-01-08 09:00", "2027-01-01 09:00"]);
+    assert_eq!(days("næste fredag"), ["2027-01-08 09:00", "2027-01-01 09:00"]);
+    let week = read_days("week 2", &how);
+    assert_eq!((shown(&week), week.readings[0].week), (vec!["2027-01-11 09:00".to_owned()], Some(2)));
+    assert!(days("call friday").is_empty() && days("").is_empty() && days("32").is_empty());
+    assert_eq!(read_days("31/2", &how).unread, Some(Unread::NotADate { day: 31, month: 2 }));
+}

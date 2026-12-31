@@ -857,6 +857,14 @@ impl Dates {
         Some(crate::calendar_commands::date_row(typed, self.view, self.today, self.week_start, self.week_days))
     }
 
+    /// Go To's date mode's rows for `text` (`calendar_commands::date_mode_rows`): each reading a row, and where there
+    /// are none the dim line saying so.
+    pub(super) fn mode(&self, text: &str) -> (Vec<crate::goto::Row>, Option<String>) {
+        let now = jiff::Timestamp::now().to_zoned(zone());
+        let writing = crate::times::Writing { twelve_hour: self.twelve_hour, day_first: self.day_first, week_start: self.week_start };
+        crate::calendar_commands::date_mode_rows(text, &now, writing, self.view, self.week_days)
+    }
+
     /// The rows read from the text at Go To's top level, in the core's order (`calendar_commands::typed_rows`), those
     /// the Mac does now: the date row and Search Events for “…”.
     pub(super) fn typed(&self, text: &str) -> Vec<crate::goto::Row> {

@@ -78,6 +78,10 @@ pub type Act = Rc<dyn Fn(&Row, &str) -> Option<Level>>;
 /// The rows read from the text typed, where it reads as something (rule 8: each says what it was read as).
 pub type Reads = Rc<dyn Fn(&str) -> Vec<Row>>;
 
+/// The dim line under the field for text that gives no row ("Not read as a time. Try ..."): not a row, it takes no
+/// Return. Told the text typed; none where the text says nothing to say, or where rows show.
+pub type Line = Rc<dyn Fn(&str) -> Option<String>>;
+
 /// One list: its rows, gathered as it opens, and what Enter does on them.
 pub struct Level {
     /// What it is, for a screen reader and the dialog's title: "Go To", "Move to…", a person's name.
@@ -95,6 +99,11 @@ pub struct Level {
     /// A creation row made from what is typed, where the text reads as the thing (the Calendar's "New Event “…”",
     /// rule 8: it says what the text was read as; text that reads as nothing gives none), last before the search row.
     pub reads: Option<Reads>,
+    /// The rows read come first, and where there are any, a row of the level beside them only where each word typed
+    /// starts one of its title's words (a level whose field takes a time: Snooze's; the top level for `snooze fri 14`).
+    pub reads_first: bool,
+    /// What to say under the field when no row shows for the text typed (the time fields' dim line).
+    pub line: Option<Line>,
     /// Go To's last row (rule 11), with the search field's key.
     pub search: Option<Option<String>>,
     /// Move to…: the first row before anything is typed, once it was used, is marked "Suggested".
@@ -107,7 +116,7 @@ impl Level {
     /// The core's level (`cera_core::one_list`), with what is learned in `learned` and what Enter does here.
     pub fn of(list: cera_core::goto::order::List, learned: &Rc<Learned>, act: Act) -> Self {
         let cera_core::goto::order::List { title, placeholder, header, rows, before, create, search, suggest } = list;
-        Level { title, placeholder, header, person_card: None, rows, before, create, reads: None, search, suggest, learned: Rc::clone(learned), act }
+        Level { title, placeholder, header, person_card: None, rows, before, create, reads: None, reads_first: false, line: None, search, suggest, learned: Rc::clone(learned), act }
     }
 }
 
@@ -122,6 +131,8 @@ pub struct RowList {
     selection: gtk::SingleSelection,
     view: gtk::ListView,
     scrolled: gtk::ScrolledWindow,
+    /// The dim line for a list with no rows ("Not read as a time. Try ..."): not a row, it takes no Return.
+    line: gtk::Label,
 }
 
 impl RowList {
@@ -163,7 +174,25 @@ impl RowList {
         });
         motion.connect_leave(move |_| at.set(None));
         scrolled.add_controller(motion);
-        RowList { store, selection, view, scrolled }
+        let line = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).margin_start(18).margin_end(18).margin_top(6).margin_bottom(6).build();
+        line.add_css_class("dimmed");
+        RowList { store, selection, view, scrolled, line }
+    }
+
+    /// The dim line, to be shown under the field where the list shows no rows.
+    pub fn line_widget(&self) -> &gtk::Label {
+        &self.line
+    }
+
+    /// Says `words` under the field in place of rows (text read as nothing), or nothing; a screen reader hears it as the
+    /// list's state.
+    pub fn set_line(&self, words: Option<&str>) {
+        self.line.set_label(words.unwrap_or_default());
+        self.line.set_visible(words.is_some());
+        match words {
+            Some(words) => self.view.update_property(&[gtk::accessible::Property::Description(words)]),
+            None => self.view.reset_property(gtk::AccessibleProperty::Description),
+        }
     }
 
     pub fn widget(&self) -> &gtk::ScrolledWindow {
@@ -276,6 +305,11 @@ impl Open {
         Open { level, order, typed: String::new() }
     }
 
+    /// What the level says under the field for `text` where no row shows, as its field reads it.
+    fn line(&self, text: &str) -> Option<String> {
+        self.level.line.as_ref().and_then(|line| line(text))
+    }
+
     /// The rows for `text`: Go To's order, the core's (`cera_core::goto::order`).
     fn rows(&self, text: &str) -> Vec<Shown> {
         let level = &self.level;
@@ -285,7 +319,7 @@ impl Open {
             before: level.before,
             create: level.create.as_ref(),
             reads,
-            reads_first: false,
+            reads_first: level.reads_first,
             search: level.search.as_ref(),
             suggest: level.suggest,
             learned: level.learned.core(),
@@ -345,6 +379,9 @@ const ALONE_LINGERS: std::time::Duration = std::time::Duration::from_millis(1500
 struct Showing {
     shell: Shell,
     entry: gtk::SearchEntry,
+    /// The rows and the dim line drawn, for a test to read.
+    #[cfg(test)]
+    list: RowList,
 }
 
 /// Go To and the pickers, kept for the window's life.
@@ -365,6 +402,20 @@ impl GoTo {
     #[cfg(test)]
     pub fn entry(&self) -> Option<gtk::SearchEntry> {
         self.showing.borrow().as_ref().map(|showing| showing.entry.clone())
+    }
+
+    /// The rows shown, as the list draws them, for a test to read.
+    #[cfg(test)]
+    pub fn rows(&self) -> Vec<Shown> {
+        let Some(list) = self.showing.borrow().as_ref().map(|showing| showing.list.clone()) else { return Vec::new() };
+        (0..list.len()).filter_map(|at| list.shown(at)).collect()
+    }
+
+    /// The dim line shown where there are no rows, for a test to read.
+    #[cfg(test)]
+    pub fn line(&self) -> Option<String> {
+        let list = self.showing.borrow().as_ref().map(|showing| showing.list.clone())?;
+        list.line_widget().is_visible().then(|| list.line_widget().label().to_string())
     }
 
     /// Closes what is shown, if anything.
@@ -442,6 +493,7 @@ impl GoTo {
         let top = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         top.append(&bar);
         top.append(&header);
+        top.append(list.line_widget());
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&top);
         toolbar.set_content(Some(list.widget()));
@@ -472,7 +524,12 @@ impl GoTo {
             let (levels, list, filled_for) = (Rc::clone(&levels), list.clone(), Rc::clone(&filled_for));
             move |text: &str| {
                 filled_for.replace(text.to_owned());
-                list.set(levels.borrow().last().map(|open| open.rows(text)).unwrap_or_default())
+                let levels = levels.borrow();
+                let rows = levels.last().map(|open| open.rows(text)).unwrap_or_default();
+                // The dim line only where nothing at all shows: a row is something to take.
+                let line = if rows.is_empty() { levels.last().and_then(|open| open.line(text)) } else { None };
+                list.set_line(line.as_deref());
+                list.set(rows)
             }
         };
         let fill: Rc<dyn Fn(&str)> = Rc::new(fill);
@@ -576,8 +633,9 @@ impl GoTo {
                     let Some(open) = levels.last() else { return };
                     (Rc::clone(&open.level.learned), Rc::clone(&open.level.act))
                 };
-                // A row made from the text (a creation row, a search, a date) is not learned: it is the text's.
-                if !["new:", "search:", "search-events:", "date:", "date-week:"].iter().any(|prefix| shown.row.id.starts_with(prefix)) {
+                // A row made from the text (a creation row, a search, a date, a time typed) is not learned: it is the
+                // text's, and a moment is never the same twice.
+                if !["new:", "search:", "search-events:", "date:", "date-week:", "snooze:at:"].iter().any(|prefix| shown.row.id.starts_with(prefix)) {
                     learned.learn(&shown.row.id, &typed);
                 }
                 if shown.row.opens {
@@ -686,7 +744,7 @@ impl GoTo {
         entry.add_controller(keys);
         dress();
         fill("");
-        self.showing.replace(Some(Showing { shell: shell.clone(), entry: entry.clone() }));
+        self.showing.replace(Some(Showing { shell: shell.clone(), entry: entry.clone(), #[cfg(test)] list: list.clone() }));
         let forget = {
             let (this, shown) = (Rc::downgrade(self), shell.clone());
             move || {
@@ -948,6 +1006,8 @@ mod tests {
             before,
             create: None,
             reads: None,
+            reads_first: false,
+            line: None,
             search: None,
             suggest: false,
             learned: Learned::none(),

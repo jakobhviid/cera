@@ -225,7 +225,7 @@ fn received(context: &Context) -> bool {
 }
 
 /// Conversations that Proton's snooze takes: listed in the Inbox or the Snoozed place, as the SDK's `is_snooze_location`.
-fn snoozable(context: &Context) -> bool {
+pub fn snoozable(context: &Context) -> bool {
     some(context) && context.threads && in_place(context, &[PlaceKind::Inbox, PlaceKind::Snoozed])
 }
 

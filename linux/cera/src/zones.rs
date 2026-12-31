@@ -47,6 +47,8 @@ pub fn level(title: &str, current: &str, learned: Rc<Learned>, chosen: Rc<dyn Fn
         before: Before::All,
         create: None,
         reads: None,
+        reads_first: false,
+        line: None,
         search: None,
         suggest: false,
         learned,

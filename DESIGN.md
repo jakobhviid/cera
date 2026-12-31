@@ -848,12 +848,24 @@ address.
 - **The sender and the clock** (built on GNOME, 2026-12-27; Proton's requests, one each):
   - **Snooze…** (Ctrl+H, the alarm button, the menu, Go To) opens the picker on Go To's engine, "Snooze until":
     Proton's times as the day allows, each with its date ("Snooze Until Tomorrow", "Mon 28 December, 09:00"), and
-    **Custom…** on a paid plan, which opens a dialog with a calendar and a time, Snooze insensitive until the time is
-    ahead. A time typed in the field ("friday 9") is read by Calendar's parser and shown as "Snooze Until Friday 1
-    January, 09:00" before Return; a bare day means 09:00, and a time in the past, or one that carries a title or
-    notes, is not offered. It applies to the Inbox and Snoozed only, in conversation mode, and is one request for
-    any number selected. Toast "Conversation snoozed until Mon 28 December, 09:00" with Undo; **Unsnooze** is in the
-    Snoozed place and its Undo is the snooze's.
+    **Custom…** on a paid plan. **A time typed in its field is read as a time, in English and Danish together**
+    (typed times, built on GNOME 2026-12-31, docs/design/typed-times.md; the reader is `cera_calendar::typed`, the
+    rows and words `cera_core::times` and `cera_core::snoozing::Level`, the same on the Mac): `fri 14`, `2 hours`,
+    `3 days at 10`, `2027-01-01 14:00`, `9am`, `i morgen`, `halv 3`. Every reading is a row saying the whole moment
+    ("Snooze Until Fri 1 January, 14:00", "In 2 days" under it), the likeliest first and highlighted, so `9` is
+    09:00 tomorrow, 21:00 today and the 9th as three rows and Return does the highlighted one; a reading that is one of
+    Proton's times is Proton's row, once. Return snoozes until the moment the row shows, never the text read again. On
+    a free plan only Proton's own times are offered, reached by any words that mean them (`friday` is Later This
+    Week); another time typed is one dimmed row, "Needs a paid Proton plan", and Return does nothing on
+    it. A time that has passed, or is under two minutes ahead, is one dimmed row saying so. Text read as nothing gives
+    no row and one dim line under the field ("Not read as a time. Try “fri 14”, “2 hours” or “3/1 9:00”."), which
+    takes no Return. **Custom…** opens the dialog with a calendar, a time and a field of its own to type a time in
+    (the same reader), what the time means said under it, the button off until Proton would take it. **`snooze fri
+    14`** typed whole at Go To's top level (`udsæt fredag 14`) shows the same rows first, with Snooze… for the
+    selection; a bare `fri 14` there is a search and nothing else. It applies to the Inbox and Snoozed only, in
+    conversation mode, and is one request for any number selected, and typing asks Proton nothing. Toast
+    "Conversation snoozed until Mon 28 December, 09:00" with Undo; **Unsnooze** is in the Snoozed place and its Undo is
+    the snooze's.
   - **Block Sender…** asks first ("Block This Sender?": Proton deletes what the address sends from now on, before it
     reaches any mailbox; mail already here stays) and blocks the newest message's sender; toast with Undo, which
     unblocks. **Report Phishing…** asks first, says the message is sent to Proton and cannot be undone, moves it to
@@ -1333,9 +1345,11 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
 - **Schedule Send, built on GNOME (2026-12-27):** Send's arrow lists Proton's times with the day they mean
   ("Tomorrow, 28 December at 08:00", "Monday, 4 January at 08:00", in the desktop's clock format), Monday left out on
   a Sunday, when it is tomorrow's, as Proton's web app does; **Custom…** only where Proton allows a time of one's own,
-  a paid plan (the SDK's `is_custom_datetime_available`, the web app's upsell): a dialog with a calendar and the time
-  of day in the desktop's clock format, the time it means said below it before Schedule ("Sends Monday 28 December at
-  08:00"), Schedule offered only for a time at least two minutes ahead. A free plan schedules at Proton's times
+  a paid plan (the SDK's `is_custom_datetime_available`, the web app's upsell): a dialog with a field to type a time
+  in (English and Danish, `fri 14`, `in 3 days at 10`, `om 2 dage kl. 10`; every reading a row under it where a text
+  reads two ways), a calendar and the time of day in the desktop's clock format, the time it means said below before
+  Schedule ("Sends Monday 28 December at 08:00"), Schedule offered only for a time from two minutes to 90 days ahead
+  (Proton's web app stops at 90; typed times, 2026-12-31: "Proton schedules a message at most 90 days ahead"). A free plan schedules at Proton's times
   (checked with the lab accounts, 2026-12-27). The toast says "Scheduled for Monday 28 December at 08:00" with Undo
   (and Ctrl+Z), which takes it out of Scheduled into the composer. A scheduled message in Scheduled shows its notice
   "Scheduled to send on 28 December at 08:00" with **Edit…**, which asks first ("Edit Scheduled Message?": it moves to
@@ -1389,7 +1403,8 @@ document model in the native text view (`GtkTextView`, `NSTextView`), with the s
   14:04", "3 Days, until Wednesday 30 December at 14:04", "1 Week, until Sunday 3 January at 14:04", Custom…, and
   Remove Expiration while one is set. 1 hour, 1 day and 3 days are Proton's own and count from the send, so the time
   is the one a send now gives; 1 week and Custom… are a time (the SDK has no week of its own). Custom… is the time
-  dialog Schedule Send's Custom… uses, "Expires At", the time it means said under it ("Expires Monday 28 December at
+  dialog Schedule Send's Custom… uses (`crate::time_dialog`, one for Snooze, Schedule Send and Expiration, with its
+  typed field: `3 dage`, `fredag 12`), "Expires At", the time it means said under it ("Expires Monday 28 December at
   08:00"), Set only for a time from 15 minutes to 28 days away (Proton's). Set, the button shows the accent colour and
   "Expires in 1 day" (for a time, how long until it: "Expires in 6 days"), and the line above the body says when and
   whom it reaches, with Change (the menu again) and Remove: "Expires 1 day after it is sent, for every recipient and
@@ -1861,9 +1876,16 @@ dragging mail in.
     “New Event”" of a date it names without the year would not tell what Enter does (rule 1; 2026-12-30). Text with
     anything more in it ("lunch friday") or reading as no date gives no date row (rule 8). A date with no year is this year's, or next year's once passed, as
     the sentence reads it, and the row says which. **Ctrl+Shift+T** (⇧⌘T on the Mac) opens Go To in its date mode, "Go
-    to Date", the field's placeholder "Type a date: 5 March, next Friday, week 12", its one row the date the text
+    to Date", the field's placeholder "Type a date: 5 March, next Friday, week 12", its rows the days the text
     reads as, as Ctrl+Shift+K is its message mode; **Go to Date…** in Go To (with "›") and in the main menu does the
-    same. The words are the core's (`cera_core::calendar_commands::date_row`, `cera_calendar::quick::date_alone`).
+    same. **The date mode is a time field with a day wanted** (typed times, 2026-12-31; `cera_calendar::typed::
+    read_days`), so it reads more than the top level does: a bare `14` is the 14th, `mar` March, `3/4` both ways round
+    as two rows (the locale's order first), `5 days` and `1 uge` the day they fall on, a day gone ("yesterday",
+    `2026-12-01`) still a day to go to, half-typed and misspelt words, ISO dates and weeks; each reading is a row
+    saying where Enter goes, and text read as nothing gives one dim line ("Not read as a date. Try “5 March”, “next
+    friday” or “week 12”.", or "31 February is not a date.") and no row. The top level stays as careful as it was (a
+    day or a week written whole). The words are the core's (`cera_core::calendar_commands::date_row`, `date_mode_rows`,
+    `cera_calendar::quick::date_alone`).
   - **Search Events is the window's search** (question 4, maintainer, 2026-12-30): Go To's last row in the Calendar
     window is "Search Events for “lunch”" with Ctrl+F, which shows the events found, and "Search Mail for “lunch”"
     with Ctrl+Shift+K just before it (`calendar_commands::typed_rows`); the main menu has Search Events and Go to Date…

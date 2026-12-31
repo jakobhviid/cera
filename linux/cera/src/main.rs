@@ -66,6 +66,7 @@ mod shortcuts;
 mod shield;
 mod sidebar;
 mod snooze;
+mod time_dialog;
 mod sign_in;
 mod states;
 mod system_calendar;

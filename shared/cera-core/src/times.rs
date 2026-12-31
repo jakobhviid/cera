@@ -16,8 +16,13 @@ use cera_calendar::typed::{self, Field, How, Read, Reading, Unread};
 use jiff::Zoned;
 use jiff::civil::{Date, Time, Weekday};
 
-use crate::composer::window::Picking;
+use crate::composer::window::schedule_words;
+use crate::extras::{EXPIRY_LEAST, EXPIRY_MOST};
 use crate::goto::{Note, Row, RowKind};
+use crate::sending::SCHEDULE_AHEAD;
+
+/// How far ahead Proton's web client lets a message be scheduled: 90 days.
+pub const SCHEDULE_MOST: u64 = 90 * 24 * 60 * 60;
 
 /// What a field that takes a time is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,24 +59,109 @@ impl Purpose {
         }
     }
 
-    /// How soon a time may be, in minutes from now: Proton's web client's two minutes for Snooze and Schedule Send,
-    /// the SDK's 15 for Expiration.
-    pub fn soonest(self) -> i64 {
-        let seconds = match self {
-            Self::Snooze => 120,
-            Self::ScheduleSend => Picking::Schedule.earliest(),
-            Self::Expiration => Picking::Expiry.earliest(),
-        };
-        i64::try_from(seconds / 60).unwrap_or(2)
+    /// How soon a time may be, in seconds from now: Proton's web client's two minutes for Snooze and Schedule Send
+    /// ([`SCHEDULE_AHEAD`]), the SDK's 15 minutes for Expiration ([`EXPIRY_LEAST`]).
+    pub fn earliest(self) -> u64 {
+        match self {
+            Self::Snooze | Self::ScheduleSend => SCHEDULE_AHEAD,
+            Self::Expiration => EXPIRY_LEAST,
+        }
     }
 
-    /// How late it may be, in days: Proton's web client's 90 for Schedule Send, the SDK's 28 for Expiration, none for
-    /// Snooze.
-    pub fn latest(self) -> Option<i64> {
+    /// [`Purpose::earliest`] in minutes, as the reader takes it.
+    pub fn soonest(self) -> i64 {
+        i64::try_from(self.earliest() / 60).unwrap_or(2)
+    }
+
+    /// How late a time may be, in seconds from now: Proton's web client's 90 days for Schedule Send, the SDK's 28 for
+    /// Expiration, none for Snooze.
+    pub fn latest(self) -> Option<u64> {
         match self {
             Self::Snooze => None,
-            Self::ScheduleSend => Some(90),
-            Self::Expiration => Picking::Expiry.latest().and_then(|seconds| i64::try_from(seconds / 86_400).ok()),
+            Self::ScheduleSend => Some(SCHEDULE_MOST),
+            Self::Expiration => Some(EXPIRY_MOST),
+        }
+    }
+
+    /// The heading of the Custom… dialog.
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Snooze => "Snooze Until",
+            Self::ScheduleSend => "Schedule Send",
+            Self::Expiration => "Expires At",
+        }
+    }
+
+    /// The Custom… dialog's button.
+    pub fn accept(self) -> &'static str {
+        match self {
+            Self::Snooze => "Snooze",
+            Self::ScheduleSend => "Schedule",
+            Self::Expiration => "Set",
+        }
+    }
+
+    /// The word the wire names the Custom… dialog by (`ComposerRequest::Pick`).
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Snooze => "snooze",
+            Self::ScheduleSend => "schedule",
+            Self::Expiration => "expiry",
+        }
+    }
+
+    /// The purpose the wire's `word` names (a composer's: Schedule Send and Expiration).
+    pub fn of_wire(word: &str) -> Option<Self> {
+        [Self::Snooze, Self::ScheduleSend, Self::Expiration].into_iter().find(|purpose| purpose.wire() == word)
+    }
+
+    /// What the time `at` means, said under the dialog before it is accepted (Go To's rule 8): "Sends Monday 28
+    /// December at 08:00", "Expires ...", "Snoozes until ...".
+    pub fn said(self, at: u64, now: &Zoned, clock: &dyn Fn(&Zoned) -> String) -> String {
+        let when = schedule_words(at, now, clock);
+        match self {
+            Self::Snooze => format!("Snoozes until {when}"),
+            Self::ScheduleSend => format!("Sends {when}"),
+            Self::Expiration => format!("Expires {when}"),
+        }
+    }
+
+    /// Why a time too soon is refused, in the dialog's words.
+    pub fn too_soon_words(self) -> &'static str {
+        match self {
+            Self::Snooze | Self::ScheduleSend => "Choose a time at least two minutes from now",
+            Self::Expiration => "Choose a time at least 15 minutes from now",
+        }
+    }
+
+    /// Why a time too late is refused, in the dialog's words; empty where there is no limit.
+    pub fn too_late_words(self) -> &'static str {
+        match self {
+            Self::Snooze => "",
+            Self::ScheduleSend => "Proton schedules a message at most 90 days ahead",
+            Self::Expiration => "Proton keeps an expiring message at most 28 days",
+        }
+    }
+
+    /// Whether `at` may be accepted `now` (Unix seconds), or why not.
+    pub fn check(self, at: u64, now: u64) -> Result<(), &'static str> {
+        if at < now + self.earliest() {
+            return Err(self.too_soon_words());
+        }
+        if self.latest().is_some_and(|latest| at > now + latest) {
+            return Err(self.too_late_words());
+        }
+        Ok(())
+    }
+
+    /// The time the dialog begins at: for Expiration a time already chosen far enough ahead, else a day from now; for
+    /// Schedule Send and Snooze the time given, else a day from now.
+    pub fn suggested(self, chosen: Option<u64>, now: u64) -> u64 {
+        match (self, chosen) {
+            (Self::Expiration, Some(at)) if at > now + EXPIRY_LEAST => at,
+            (Self::Expiration, _) => now + 86400,
+            (_, Some(at)) => at,
+            (_, None) => now + 86400,
         }
     }
 
@@ -93,12 +183,12 @@ impl Purpose {
         typed::read(text, &self.how(now, writing))
     }
 
-    /// Why a time past the latest cannot be done.
+    /// Why a time past the latest cannot be done, as a row's note.
     fn too_late(self) -> String {
         match self {
             Self::Snooze => String::new(),
             Self::ScheduleSend => "Proton schedules a message at most 90 days ahead".to_owned(),
-            Self::Expiration => Picking::Expiry.too_late().to_owned(),
+            Self::Expiration => "Proton keeps an expiring message at most 28 days".to_owned(),
         }
     }
 
@@ -153,7 +243,7 @@ impl Custom {
                 };
                 Note { words, accounts: names.clone(), held: true }
             }
-            _ => Note { words: "Custom times need a paid Proton plan".to_owned(), accounts: Vec::new(), held: true },
+            _ => Note { words: "Needs a paid Proton plan".to_owned(), accounts: Vec::new(), held: true },
         }
     }
 }
@@ -241,8 +331,8 @@ fn cannot(purpose: Purpose, reading: &Reading, now: &Zoned) -> Option<String> {
     if at.as_second() - now.timestamp().as_second() < purpose.soonest() * 60 {
         return Some(purpose.too_soon());
     }
-    if let Some(days) = purpose.latest()
-        && at.as_second() - now.timestamp().as_second() > days * 86_400
+    if let Some(latest) = purpose.latest()
+        && u64::try_from(at.as_second() - now.timestamp().as_second()).is_ok_and(|ahead| ahead > latest)
     {
         return Some(purpose.too_late());
     }
@@ -354,7 +444,10 @@ mod tests {
     #[test]
     fn the_limits_are_the_fields() {
         assert_eq!((Purpose::Snooze.soonest(), Purpose::ScheduleSend.soonest(), Purpose::Expiration.soonest()), (2, 2, 15));
-        assert_eq!((Purpose::Snooze.latest(), Purpose::ScheduleSend.latest(), Purpose::Expiration.latest()), (None, Some(90), Some(28)));
+        assert_eq!(
+            (Purpose::Snooze.latest(), Purpose::ScheduleSend.latest(), Purpose::Expiration.latest()),
+            (None, Some(90 * 86_400), Some(28 * 86_400))
+        );
         let now = now();
         let expire = rows(Purpose::Expiration, "30 dage", &now, Writing::default(), &[], &Custom::All, &clock);
         assert_eq!(expire.rows[0].note.as_ref().map(|note| note.words.as_str()), Some("Proton keeps an expiring message at most 28 days"));
@@ -364,5 +457,38 @@ mod tests {
         assert_eq!(fine.rows[0].title, "Expires Sat 2 January, 09:00");
         assert_eq!(typed_at(Purpose::Snooze, &typed_id(Purpose::Snooze, 42)), Some(42));
         assert_eq!(typed_at(Purpose::Expiration, "snooze:at:42"), None);
+    }
+
+    /// The Custom… dialogs keep Proton's limits: two minutes ahead for Snooze and Schedule Send, 15 for Expiration,
+    /// Schedule Send at most 90 days ahead (as Proton's web client), Expiration 28 days, Snooze no limit.
+    #[test]
+    fn the_time_dialogs_keep_protons_limits() {
+        let day = 86_400;
+        assert_eq!(Purpose::ScheduleSend.check(100 + 60, 100), Err("Choose a time at least two minutes from now"));
+        assert_eq!(Purpose::ScheduleSend.check(100 + 120, 100), Ok(()));
+        assert_eq!(Purpose::ScheduleSend.check(100 + 90 * day, 100), Ok(()), "the 90th day is allowed");
+        assert_eq!(Purpose::ScheduleSend.check(100 + 90 * day + 1, 100), Err("Proton schedules a message at most 90 days ahead"));
+        assert_eq!(Purpose::Snooze.check(100 + 119, 100), Err("Choose a time at least two minutes from now"));
+        assert_eq!(Purpose::Snooze.check(100 + 400 * day, 100), Ok(()), "a snooze has no latest");
+        assert_eq!(Purpose::Expiration.check(100 + 29 * day, 100), Err("Proton keeps an expiring message at most 28 days"));
+        assert_eq!(Purpose::Expiration.check(100 + 600, 100), Err("Choose a time at least 15 minutes from now"));
+        assert_eq!(Purpose::Expiration.suggested(None, 100), 100 + day);
+        assert_eq!(Purpose::ScheduleSend.suggested(Some(5000), 100), 5000);
+        assert_eq!(Purpose::Expiration.said(1_798_441_200, &now(), &|at| at.strftime("%H:%M").to_string()), "Expires Monday 28 December at 08:00");
+        assert_eq!(Purpose::of_wire("expiry"), Some(Purpose::Expiration));
+        assert_eq!(Purpose::of_wire("schedule"), Some(Purpose::ScheduleSend));
+        assert_eq!(Purpose::of_wire("other"), None);
+    }
+
+    /// A typed time past Schedule Send's 90 days is one dimmed row saying why, and one within them is a row.
+    #[test]
+    fn schedule_send_is_held_to_ninety_days() {
+        let now = now();
+        let far = rows(Purpose::ScheduleSend, "2027-06-01 10:00", &now, Writing::default(), &[], &Custom::All, &clock);
+        assert_eq!(far.rows.len(), 1);
+        assert_eq!(far.rows[0].note.as_ref().map(|note| note.words.as_str()), Some("Proton schedules a message at most 90 days ahead"));
+        let near = rows(Purpose::ScheduleSend, "2027-02-01 10:00", &now, Writing::default(), &[], &Custom::All, &clock);
+        assert_eq!(near.rows[0].title, "Schedule Send Mon 1 February 2027, 10:00");
+        assert!(near.rows[0].note.is_none());
     }
 }

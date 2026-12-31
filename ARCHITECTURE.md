@@ -848,9 +848,24 @@ opened, a week never fetched) pretends to work.
   that mean them. The Mac takes the level over the wire (`GoTo::OpenSnooze`, protocol 16; `remote::goto`): the rows
   are kept per text so Return snoozes until the moment shown, one `snooze` request per account and place, its toast's
   words back, and ⌘Z its Unsnooze (`Undo::Again`). Typing asks Proton nothing (`tests/core/guard.rs`,
-  `typing_in_snoozes_level_asks_nothing_and_return_one_snooze`: one request for Return, one for its undo); GNOME
-  draws the level in TT2 and until then reads through `snoozing::read_time`. Flatpak impact: none (no permission, no
-  file: the reader keeps nothing and a typed row is not learned).
+  `typing_in_snoozes_level_asks_nothing_and_return_one_snooze`: one request for Return, one for its undo). **GNOME
+  draws the same level** (`linux/cera/src/snooze.rs`: the core's `List` as a `goto::Level`, its `reads` the typed rows,
+  `reads_first` and `line` the core's, so GNOME and the Mac cannot say different things; `snoozing::read_time` is
+  gone), and **Return acts through `Level::picked`**, never reading the text again; a typed row is excluded from what Go
+  To learns (`snooze:at:`). **`snooze fri 14` at Go To's top level** (`snoozing::command_rest`: `snooze` or `udsæt`
+  and a rest) shows the level's typed rows for the rest, first, where Snooze applies to the selection and the plans
+  are read (`snooze::top_reads`); Enter on one is the level's own act (`snooze::top_act`); a bare `fri 14` is read as
+  nothing there. **The Custom… dialogs** (`linux/cera/src/time_dialog.rs`) are one for Snooze, Schedule Send and
+  Expiration: a field above the calendar and the clock, read by `Purpose::read`, the first reading set in the
+  calendar and the clock, every reading a row under the field with a mark on the one shown, Enter accepting what the
+  dialog says below; a refusal ("Choose a time at least two minutes from now", Schedule Send's 90 days, Expiration's
+  15 minutes to 28 days) is `Purpose::check`, the core's, so the Mac's sheet is refused in the same words
+  (`ComposerRequest::Pick`). **`Picking` is folded into `Purpose`** (heading, accept, `earliest`, `latest`, `said`,
+  `check`, `suggested`, the wire's word); **Schedule Send is held to 90 days** as Proton's web client is
+  (`times::SCHEDULE_MOST`), asking nothing (`tests/core/guard.rs`). **The Calendar's date mode** is a time field with
+  a day wanted (`typed::read_days`, `calendar_commands::date_mode_rows`), the same on the Mac's wire (`Reads::Dates`,
+  with the dim line in `Listed`); typing in it asks nothing (`tests/core/remote.rs`). Flatpak impact: none (no
+  permission, no file: the reader keeps nothing and a typed row is not learned).
 
 **Save Contacts In** (DESIGN.md, "Contacts from the system" beside it) is `Preferences::save_contacts_in`, an account's
 id or none (The Account in Use), and the rules are `cera_core::save_in`: which accounts the choice offers (none with fewer
@@ -3241,7 +3256,8 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   the window is `GoTo::OpenCalendar { text, facts, dates }`: the app sends what it shows (`CalendarFacts`: view, date,
   sidebar, whether a date is written day first) and the core lists the calendars' Show, Hide and Show Only rows, the
   commands its menus serve (`mac_menus::CALENDAR_IN_THE_MENUS`, filtered by `calendar_go_to_serves`), a date typed
-  (`calendar_commands::date_row`, Go to Date… opening the date mode, `dates`) and Search Events for the words typed;
+  (`calendar_commands::date_row`, Go to Date… opening the date mode, `dates`, whose rows are every reading of the text as
+  a day, `calendar_commands::date_mode_rows`) and Search Events for the words typed;
   Enter on a calendar row is done by the core, a date or a search is an act the window does (`show-date`,
   `search-events`). The calendars' checks are the commands `calendar-show`, `calendar-hide`, `calendar-only`,
   `show-all-calendars` and `show-account-only`, through `calendar::shown` as GNOME's checks. Opening the window asks

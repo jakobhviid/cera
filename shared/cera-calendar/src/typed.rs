@@ -153,6 +153,32 @@ pub fn read(text: &str, how: &How) -> Read {
     }
 }
 
+/// `text` read by a field that wants **a day** (the Calendar's date mode, Ctrl+Shift+T): a time field's reading
+/// ([`Field::Time`]), with nothing dropped for being past (a day gone is still a day to go to), each reading kept as
+/// the day it falls on and two readings of one day one reading. A number or a year alone is read as a date, not a
+/// clock: `14` is the 14th, `2027` the year's 1 January where it is ahead (in a time field they are the hour and the
+/// clock time first). Everything else is as [`read`]: `mar`, `fri`, `next friday`, `3/4` both ways round, `5 days`,
+/// `week 12`, half-typed and misspelt words. A reading's `at` is the day at [`How::hour`].
+pub fn read_days(text: &str, how: &How) -> Read {
+    let how = How { field: Field::Time, soonest: 0, ..*how };
+    let mut read = read(text, &how);
+    let alone = text.trim();
+    if !alone.is_empty() && alone.chars().all(|c| c.is_ascii_digit()) {
+        let dates: Vec<Reading> = read.readings.iter().filter(|reading| reading.took.iter().any(|took| matches!(took, Took::DayOfMonth | Took::Year))).cloned().collect();
+        if !dates.is_empty() {
+            read.readings = dates;
+        }
+    }
+    let mut seen: Vec<Date> = Vec::new();
+    read.readings.retain(|reading| {
+        let day = reading.at.date();
+        let fresh = !seen.contains(&day);
+        seen.push(day);
+        fresh
+    });
+    read
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // An open field: a day or a week alone, as the sentence reads a day
 

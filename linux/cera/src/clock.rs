@@ -20,6 +20,27 @@ pub fn clock_of(time: &glib::DateTime) -> String {
     time.format(clock_pattern(twelve_hour())).map(|text| text.trim().to_string()).unwrap_or_default()
 }
 
+/// A time of day as the desktop's clock shows it ("14:05", or "2:05 PM"), for the core's words of typed times
+/// (`cera_core::times`).
+pub fn time_words(time: jiff::civil::Time) -> String {
+    glib::DateTime::from_local(2026, 1, 1, i32::from(time.hour()), i32::from(time.minute()), 0.0).map(|time| clock_of(&time)).unwrap_or_default()
+}
+
+/// Whether numeric dates are written day first in the person's locale ("23/04/2026"; "04/23/2026" is month first).
+pub fn day_first() -> bool {
+    let sample = glib::DateTime::from_utc(2026, 4, 23, 12, 0, 0.0).ok().and_then(|time| time.format("%x").ok());
+    sample.is_none_or(|text| match (text.find("23"), text.find('4')) {
+        (Some(day), Some(month)) => day < month,
+        _ => true,
+    })
+}
+
+/// How the person writes times, for the one reader of typed times (`cera_core::times::Writing`): the desktop's clock,
+/// the locale's order of a numeric date, and the week's first day as `week_start` says.
+pub fn writing(week_start: jiff::civil::Weekday) -> cera_core::times::Writing {
+    cera_core::times::Writing { twelve_hour: twelve_hour(), day_first: day_first(), week_start }
+}
+
 /// The time of day as GNOME's clock shows it: "14:05", or "2:05 PM".
 pub fn clock_pattern(twelve_hour: bool) -> &'static str {
     if twelve_hour { "%-l:%M %p" } else { "%H:%M" }

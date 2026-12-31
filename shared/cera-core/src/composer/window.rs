@@ -9,8 +9,8 @@
 use std::time::Duration;
 
 use crate::drafts::{DraftFields, DraftFile, FileState};
-use crate::extras::{EXPIRY_LEAST, EXPIRY_MOST, Expiry, ExpiryReach};
-use crate::sending::{SCHEDULE_AHEAD, ScheduleTimes};
+use crate::extras::{Expiry, ExpiryReach};
+use crate::sending::ScheduleTimes;
 
 /// How long a discarded draft can be had back (the Mail window's "Draft discarded" with Undo); it goes, at Proton too,
 /// at the latest this long after.
@@ -393,92 +393,6 @@ pub fn link_address(typed: &str) -> Option<String> {
     typed.contains('.').then(|| format!("https://{typed}"))
 }
 
-/// A time dialog's purpose (Schedule Send's Custom…, Expiration's Custom…): its heading, its button, how far ahead its
-/// time may be and what it says of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Picking {
-    Schedule,
-    Expiry,
-}
-
-impl Picking {
-    pub fn heading(self) -> &'static str {
-        match self {
-            Self::Schedule => "Schedule Send",
-            Self::Expiry => "Expires At",
-        }
-    }
-
-    pub fn accept(self) -> &'static str {
-        match self {
-            Self::Schedule => "Schedule",
-            Self::Expiry => "Set",
-        }
-    }
-
-    /// How soon, in seconds from now, the time may be.
-    pub fn earliest(self) -> u64 {
-        match self {
-            Self::Schedule => SCHEDULE_AHEAD,
-            Self::Expiry => EXPIRY_LEAST,
-        }
-    }
-
-    /// How late it may be; none for no limit.
-    pub fn latest(self) -> Option<u64> {
-        match self {
-            Self::Schedule => None,
-            Self::Expiry => Some(EXPIRY_MOST),
-        }
-    }
-
-    /// What the time `at` means, said under the dialog before it is accepted (Go To's rule 8): "Sends Monday 28
-    /// December at 08:00".
-    pub fn said(self, at: u64, now: &jiff::Zoned, clock: &dyn Fn(&jiff::Zoned) -> String) -> String {
-        let when = schedule_words(at, now, clock);
-        match self {
-            Self::Schedule => format!("Sends {when}"),
-            Self::Expiry => format!("Expires {when}"),
-        }
-    }
-
-    pub fn too_soon(self) -> &'static str {
-        match self {
-            Self::Schedule => "Choose a time at least two minutes from now",
-            Self::Expiry => "Choose a time at least 15 minutes from now",
-        }
-    }
-
-    pub fn too_late(self) -> &'static str {
-        match self {
-            Self::Schedule => "",
-            Self::Expiry => "Proton keeps an expiring message at most 28 days",
-        }
-    }
-
-    /// Whether `at` may be accepted `now` (Unix seconds), or why not.
-    pub fn check(self, at: u64, now: u64) -> Result<(), &'static str> {
-        if at < now + self.earliest() {
-            return Err(self.too_soon());
-        }
-        if self.latest().is_some_and(|latest| at > now + latest) {
-            return Err(self.too_late());
-        }
-        Ok(())
-    }
-
-    /// The time the dialog begins at: for Expiration a time already chosen far enough ahead, else a day from now;
-    /// for Schedule Send the time given.
-    pub fn suggested(self, chosen: Option<u64>, now: u64) -> u64 {
-        match (self, chosen) {
-            (Self::Expiry, Some(at)) if at > now + EXPIRY_LEAST => at,
-            (Self::Expiry, _) => now + 86400,
-            (Self::Schedule, Some(at)) => at,
-            (Self::Schedule, None) => now + 86400,
-        }
-    }
-}
-
 /// One of the composer's menu's offers (GNOME's "…" menu; on the Mac the Format and Message menus and Send's): its
 /// words and the act it does by name, with a target where the act takes one (`format`'s `rich` or `plain`, a booking
 /// page's ID), or a submenu.
@@ -675,15 +589,6 @@ mod tests {
         for refused in ["", "javascript:alert(1)", "ftp://example.com", "two words", "plain", "https:"] {
             assert_eq!(link_address(refused), None, "{refused}");
         }
-    }
-
-    #[test]
-    fn the_time_dialog_keeps_protons_limits() {
-        assert_eq!(Picking::Schedule.check(100 + 60, 100), Err("Choose a time at least two minutes from now"));
-        assert_eq!(Picking::Schedule.check(100 + 120, 100), Ok(()));
-        assert_eq!(Picking::Expiry.check(100 + 29 * 86400, 100), Err("Proton keeps an expiring message at most 28 days"));
-        assert_eq!(Picking::Expiry.suggested(None, 100), 100 + 86400);
-        assert_eq!(Picking::Expiry.said(1_798_441_200, &now(), &clock), "Expires Monday 28 December at 07:00");
     }
 
     #[test]

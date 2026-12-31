@@ -15,10 +15,11 @@ use adw::prelude::*;
 use cera_calendar::quick::{self, Chosen, Contact, Directory, Dismissed, PartKind, Reading, Settings};
 use cera_core::calendar::{CalendarInfo, EventFields, fields_of_reading};
 use cera_core::goto::{Row, RowKind};
-use gtk::{glib, pango};
+use gtk::pango;
 
 use super::views::clock;
 use super::{CalendarWindow, edit};
+use crate::clock::day_first;
 use crate::tasks;
 
 thread_local! {
@@ -35,15 +36,6 @@ pub struct Made {
     pub reading: Reading,
     pub user_id: String,
     pub calendar: CalendarInfo,
-}
-
-/// Whether numeric dates are written day first in the person's locale ("23/04/2026"; "04/23/2026" is month first).
-fn day_first() -> bool {
-    let sample = glib::DateTime::from_utc(2026, 4, 23, 12, 0, 0.0).ok().and_then(|time| time.format("%x").ok());
-    sample.is_none_or(|text| match (text.find("23"), text.find('4')) {
-        (Some(day), Some(month)) => day < month,
-        _ => true,
-    })
 }
 
 /// `text` read for `user_id`'s account, `chosen` being the time the grid has chosen and `dismissed` what the person
