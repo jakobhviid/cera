@@ -535,12 +535,30 @@ async fn keep_reading(
             let now = Arc::clone(&lists.borrow_and_update());
             // The stores of the accounts listed rung, each watched once.
             rewatch(&now, &rang, &mut watched, &mut watching);
-            let wanted = viewers.wanted();
             let still = Arc::clone(&viewers);
-            let read = read_days(&now, days, Arc::new(move || still.wanted())).await;
-            // Read while no view wanted it: the store alone, so read again once one does.
-            store_only = !wanted;
+            // Whether the read was told it was not wanted at any point: a view that closed after the read began (a
+            // step passed by the next one, which comes microseconds later) cuts it short as surely as one that had
+            // closed already, so what it gave is the store's alone, not what Proton holds.
+            let cut = Arc::new(std::sync::atomic::AtomicBool::new(!viewers.wanted()));
+            let noted = Arc::clone(&cut);
+            let read = read_days(
+                &now,
+                days,
+                Arc::new(move || {
+                    let wanted = still.wanted();
+                    if !wanted {
+                        noted.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    wanted
+                }),
+            )
+            .await;
+            // Read while no view wanted it, or cut short once none did: the store alone, so read again once one wants it.
+            store_only = cut.load(std::sync::atomic::Ordering::SeqCst);
             let mut reading = read;
+            // A store-only reading says it is loading: a view that comes back to it within the linger (a period stepped
+            // past and stepped back to) waits for the read Proton is asked in, never shows an empty period as read.
+            reading.loading = store_only;
             reading.minute = sender.borrow().minute;
             sender.send_replace(Arc::new(reading));
             read_now = false;

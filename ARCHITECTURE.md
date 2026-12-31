@@ -3298,8 +3298,10 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   (`OpenAccount::period_read` over the calendars shown, a step settled by `Steps::settle`), read again when the store
   rings (`ring_wait`, GNOME's 400 ms quiet, 1500 ms at most) and each minute for the now line. A reading stays three
   seconds after its last view closes (`LINGER`), so the app opening the next period before closing the one before, or
-  a quick step back, finds the days read; while no view wants it, it reads the store only (`while_wanted`) and reads
-  again when one comes back. `View::CalendarSearch { find }` searches what the store holds (`loaded_occurrences`,
+  a quick step back, finds the days read; while no view wants it, or once none does part way through a read (the next
+  step closed the view the read began for), it reads the store only (`while_wanted`) and says it is loading, so a view
+  that comes back within the linger waits for the days to be read again, Proton included, never showing the period
+  empty as if read (`keep_reading`; the quick steps stepped back over in `guard.rs`). `View::CalendarSearch { find }` searches what the store holds (`loaded_occurrences`,
   `cera_calendar::search`), never Proton, in GNOME's words (`SEARCH_*`, `search_scope`), at most 200 finds. Go To over
   the window is `GoTo::OpenCalendar { text, facts, dates }`: the app sends what it shows (`CalendarFacts`: view, date,
   sidebar, whether a date is written day first) and the core lists the calendars' Show, Hide and Show Only rows, the
