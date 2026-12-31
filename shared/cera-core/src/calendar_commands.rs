@@ -82,6 +82,7 @@ impl Definition {
         let title = match self.name {
             "undo" => "Undo",
             "edit-event" => "Edit Event…",
+            "get-info" => "Get Info",
             "duplicate-event" => "Duplicate Event",
             "copy-event" => "Copy Event",
             "paste-event" => "Paste Event",
@@ -428,6 +429,15 @@ pub const COMMANDS: &[Definition] = &[
         linux: &["<Control><Alt>i"],
         mac: Some("⌥⌘I"),
         title: |context| plain(if context.pane { "Hide Details" } else { "Show Details" }),
+    },
+    Definition {
+        name: "get-info",
+        aliases: &["calendar settings", "properties"],
+        linux: &[],
+        mac: Some("⌘I"),
+        // The Mac's Event menu names it (Get Info: the event open's inspector, else the calendar chosen's Calendar
+        // Settings); Go To has the event's rows and each calendar's "Calendar Settings for …", so lists none of its own.
+        title: |_| None,
     },
     Definition {
         name: "show-all-calendars",

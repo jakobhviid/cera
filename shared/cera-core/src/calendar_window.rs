@@ -453,6 +453,8 @@ pub fn control_words(view: View) -> Vec<String> {
     words.extend(["Previous Month".to_owned(), "Next Month".to_owned()]);
     words.extend(["Undo".to_owned(), crate::calendar_edits::TRY_AGAIN.to_owned(), "Cancel".to_owned(), cera_calendar::quick::UNTITLED.to_owned()]);
     words.extend([cera_calendar::pane::DETAILS.to_owned(), cera_calendar::pane::CHOOSE_AN_EVENT.to_owned()]);
+    // The new event's card's More…, which opens the inspector on what the card would make.
+    words.push(cera_calendar::new_card::MORE.to_owned());
     words
 }
 

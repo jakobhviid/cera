@@ -1,7 +1,8 @@
 // An event's card (the popover from its tile or bar) and its inspector (⌥⌘I), as the core makes them
 // (cera_core::calendar_pane, from cera_calendar::pane): its groups in their order, each line's words, which can be
-// changed and how, the answers, the meeting's Join, the people with their answers, the held bar of a change kept until
-// the card is left, and the Delete icon in the header. A field is sent to the core when it is left or Return is
+// changed and how, the answers and Reply with a Note, the meeting's Join, the time zone (Go To's zone picker), Repeat's
+// choices and Custom…, the people with their answers, added and removed, the reminders, the held bar of a change kept
+// until the card is left, the Delete icon in the header, and "Up next today" in Day with nothing chosen. A field is sent to the core when it is left or Return is
 // pressed; the core says what happened and gives the card again. This file draws; it decides nothing.
 #if !CERA_CORE
 import AppKit
@@ -16,6 +17,9 @@ struct EventCardView: View {
     var body: some View {
         if let pane = events.pane {
             VStack(alignment: .leading, spacing: 10) {
+                if inspector, let heading = events.upNextHeading {
+                    Text(heading).font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                }
                 header(pane)
                 if inspector, !pane.scope.isEmpty {
                     Picker(pane.scopeSaid, selection: Binding(get: { events.scope ?? "" }, set: { events.scope = $0 })) {
@@ -40,11 +44,16 @@ struct EventCardView: View {
             // open beside the grid, does not (ToCore::Editing).
             .editingHoldsRestart(!inspector)
         } else if inspector, events.paneKey == nil {
-            // Nothing chosen: the inspector says so in the core's words, never a spinner.
-            Text(CalendarWords.chooseEvent)
+            // Nothing chosen: the inspector says so in the core's words, never a spinner; in Day on today, the event
+            // up next, else "Nothing more today".
+            let calendar = CalendarModel.shared
+            Text(events.emptyWords ?? CalendarWords.chooseEvent)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(20)
+                .task(id: "\(calendar.view == .day) \(calendar.date)") {
+                    events.lookUpNext(on: calendar.view == .day ? calendar.date : nil)
+                }
         } else {
             ProgressView().controlSize(.small).padding(20)
         }
@@ -122,7 +131,14 @@ private struct GroupLine: View {
             }
             content
             if let under = group.under, !under.isEmpty {
-                Text(under).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if group.edit == "zone" {
+                    Button(under) { events.chooseZone("end") }.buttonStyle(.link).font(.caption)
+                } else {
+                    Text(under).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let note = group.note {
+                NoteLine(note: note, answer: group.choices.first(where: \.on)?.act, events: events)
             }
         }
         .accessibilityElement(children: .contain)
@@ -171,7 +187,27 @@ private struct GroupLine: View {
             }
         case ("people", _):
             if !group.text.isEmpty { Text(group.text).font(.callout) }
-            ForEach(group.people, id: \.email) { person in PersonLine(person: person) }
+            ForEach(group.people, id: \.email) { person in
+                PersonLine(person: person, remove: person.removable ? group.remove : nil) { events.edit(.removePerson(email: person.email)) }
+            }
+            if !group.add.isEmpty {
+                AddField(prompt: group.add) { events.edit(.addPeople(text: $0)) }
+            }
+        case (_, "zone"):
+            // The zone the event starts in, and where it ends in another, each opening Go To's zone picker.
+            Button(group.text) { events.chooseZone("start") }
+                .buttonStyle(.link)
+                .accessibilityLabel(group.spoken.isEmpty ? "\(group.heading), \(group.text)" : group.spoken)
+        case (_, "repeat"):
+            Menu(group.text) {
+                ForEach(group.choices, id: \.act) { choice in
+                    Toggle(choice.title, isOn: Binding(get: { choice.on }, set: { _ in events.chooseRepeat(choice.act) }))
+                }
+            }
+            .fixedSize()
+            .accessibilityLabel(group.spoken.isEmpty ? group.text : group.spoken)
+        case (_, "reminders"):
+            EventReminders(group: group, events: events)
         default:
             if !group.text.isEmpty {
                 Text(group.text).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -233,9 +269,12 @@ enum EventTimes {
     static func text(_ date: Date, allDay: Bool) -> String { formatter(allDay).string(from: date) }
 }
 
-/// A person on the event: their name, their part, and their answer's mark.
+/// A person on the event: their name, their part, their answer's mark, and where the person may, Remove.
 private struct PersonLine: View {
     let person: PanePerson
+    /// The remove button's words, where this person can be removed.
+    var remove: String?
+    var removed: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 6) {
@@ -244,8 +283,16 @@ private struct PersonLine: View {
                 Text(person.name).font(.callout)
                 if !person.second.isEmpty { Text(person.second).font(.caption).foregroundStyle(.secondary) }
             }
+            .accessibilityElement(children: .combine)
+            if let remove {
+                Spacer(minLength: 4)
+                Button(action: removed) { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .help(remove)
+                    .accessibilityLabel("\(remove) \(person.name)")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private var mark: String {
@@ -256,6 +303,99 @@ private struct PersonLine: View {
         case "not-going": "xmark.circle"
         default: "circle.dotted"
         }
+    }
+}
+
+/// A field that sends what is typed on Return and empties for the next (Add People's addresses).
+private struct AddField: View {
+    let prompt: String
+    let send: (String) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        TextField(prompt, text: $text)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit {
+                let typed = text.trimmingCharacters(in: .whitespaces)
+                guard !typed.isEmpty else { return }
+                send(typed)
+                text = ""
+            }
+    }
+}
+
+/// The event's own reminders: each its time and kind and a remove button, Add Reminder, and Use the Calendar's where
+/// it has its own (the core's rows, as the calendar's Settings draws them).
+private struct EventReminders: View {
+    let group: PaneGroup
+    let events: EventModel
+
+    var body: some View {
+        ForEach(Array(group.reminders.enumerated()), id: \.offset) { at, row in
+            HStack {
+                Picker(row.said, selection: Binding(get: { row.value }, set: { events.edit(.setReminder(at: UInt32(at), value: $0, email: row.email)) })) {
+                    ForEach(row.choices, id: \.value) { choice in Text(choice.words).tag(choice.value) }
+                }
+                .labelsHidden()
+                Picker(row.said, selection: Binding(get: { row.email ? 1 : 0 }, set: { events.edit(.setReminder(at: UInt32(at), value: row.value, email: $0 == 1)) })) {
+                    ForEach(Array(group.kinds.enumerated()), id: \.offset) { index, kind in Text(kind.words).tag(index) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Button { events.edit(.removeReminder(at: UInt32(at))) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(group.remove)
+                    .help(group.remove)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(row.said)
+        }
+        if group.reminders.isEmpty, !group.text.isEmpty {
+            Text(group.text).font(.callout)
+        }
+        HStack {
+            Button { events.edit(.addReminder) } label: { Label(group.add, systemImage: "plus") }
+                .buttonStyle(.borderless)
+            if !group.reset.isEmpty {
+                Button(group.reset) { events.edit(.calendarReminders) }.buttonStyle(.borderless)
+            }
+        }
+    }
+}
+
+/// Reply with a Note under an invitation's answers: the field, its count, and Send with the answer chosen, ready as
+/// the core says.
+private struct NoteLine: View {
+    let note: NoteField
+    let answer: String?
+    let events: EventModel
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(note.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            TextField(note.placeholder, text: $text, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(1...4)
+                .onChange(of: text) { _, now in
+                    if now.count > Int(note.limit) { text = String(now.prefix(Int(note.limit))) }
+                    events.noteTyped(text, answer: answer)
+                }
+            HStack {
+                Text(events.noteState?.count ?? "").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(note.send) {
+                    guard let answer else { return }
+                    events.sendNote(text, answer: answer)
+                }
+                .disabled(answer == nil || events.noteState?.ready != true)
+            }
+        }
+        .onAppear {
+            text = note.given
+            events.noteTyped(text, answer: answer)
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 

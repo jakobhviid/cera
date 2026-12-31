@@ -35,7 +35,7 @@ final class GoToModel {
     /// window's commands apply (cera_core::remote, Go To over the Contacts window).
     static var contactsFacts: (@MainActor () -> ContactsFacts)?
     /// What the Calendar window shows, set by that app's model, and its acts Go To names (`show-date`,
-    /// `search-events`).
+    /// `search-events`, `calendar-settings`, `event`, `zone`).
     static var calendarFacts: (@MainActor () -> CalendarFacts)?
     static var calendarAct: (@MainActor (String, String) -> Bool)?
     /// The window and the view that had the focus before the card showed, given it back when it closes.
@@ -62,7 +62,26 @@ final class GoToModel {
     }
 
     func open(text: String = "", dates: Bool = false) {
-        guard let client = ClientModel.shared.client else { return }
+        guard prepare(text: text) else { return }
+        if here == "contacts", let facts = Self.contactsFacts?() {
+            card?.openContacts(text: text, facts: facts)
+        } else if here == "calendar", let facts = Self.calendarFacts?() {
+            card?.openCalendar(text: text, facts: facts, dates: dates)
+        } else {
+            card?.open(here: here, text: text)
+        }
+    }
+
+    /// The inspector's time zone: Go To's zone picker for the event's `purpose` (`start`, `end`), its `current` zone
+    /// first; the zone picked comes back as the act `zone`.
+    func openZones(purpose: String, current: String?) {
+        guard prepare(text: "") else { return }
+        card?.openZones(text: "", purpose: purpose, current: current)
+    }
+
+    /// The card shown empty over the key window, the focus kept to give back.
+    private func prepare(text: String) -> Bool {
+        guard let client = ClientModel.shared.client else { return false }
         if card == nil { card = client.goTo(listener: GoToReceiver()) }
         ClientModel.shared.present()
         window = NSApp.keyWindow
@@ -75,13 +94,7 @@ final class GoToModel {
         moving = false
         shown = true
         focusSerial += 1
-        if here == "contacts", let facts = Self.contactsFacts?() {
-            card?.openContacts(text: text, facts: facts)
-        } else if here == "calendar", let facts = Self.calendarFacts?() {
-            card?.openCalendar(text: text, facts: facts, dates: dates)
-        } else {
-            card?.open(here: here, text: text)
-        }
+        return true
     }
 
     /// The field's text changed by the person.
@@ -191,7 +204,8 @@ final class GoToModel {
     }
 
     /// The acts Go To's rows name (cera_core::remote, Go To): `copy`, `open-link`, `command`, `settings`, and the
-    /// Calendar window's `show-date` and `search-events`.
+    /// Calendar window's `show-date`, `search-events`, `calendar-settings`, `event` (an act on the event in view) and
+    /// `zone` (the zone picked for the event's start or end).
     private func perform(_ act: String, _ value: String) {
         switch act {
         case "copy":
@@ -205,7 +219,7 @@ final class GoToModel {
             if ClientModel.shared.windowCommand?(value) != true {
                 ClientModel.shared.note("Go To: a command this window does not do: \(value)")
             }
-        case "show-date", "search-events":
+        case "show-date", "search-events", "calendar-settings", "event", "zone":
             if Self.calendarAct?(act, value) != true {
                 ClientModel.shared.note("Go To: an act this window does not do: \(act)")
             }

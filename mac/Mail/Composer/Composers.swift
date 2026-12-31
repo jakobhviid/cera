@@ -9,7 +9,8 @@ import SwiftUI
 /// What a composer window opens on, and its own token, so two New Message windows are two windows.
 struct ComposerKey: Codable, Hashable {
     enum How: Codable, Hashable {
-        case new(to: [String], subject: String)
+        /// A new message, from `account` where one is named (Email Attendees… writes from the event's account).
+        case new(to: [String], subject: String, account: String? = nil)
         /// A `mailto:` link opened from outside, as the system gave it: the core reads it.
         case link(String)
         case reply(account: String, id: UInt64, how: String)
@@ -26,7 +27,7 @@ struct ComposerKey: Codable, Hashable {
 
     var opening: ComposerOpening {
         switch how {
-        case .new(let to, let subject): .new(account: nil, to: to, subject: subject)
+        case .new(let to, let subject, let account): .new(account: account, to: to, subject: subject)
         case .link(let link): .link(link: link)
         case .reply(let account, let id, let how): .reply(account: account, id: id, how: how)
         case .draft(let account, let id): .draft(account: account, id: id)
@@ -73,6 +74,7 @@ final class Composers {
     func take(_ route: Route) -> Bool {
         switch route {
         case .newMessage: open(.new(to: [], subject: ""))
+        case .newMessageTo(let account, let to, let subject): open(.new(to: to, subject: subject, account: account))
         case .reply(let account, let id): open(.reply(account: account, id: id, how: "reply"))
         case .openDraft(let account, let id): openDraft(account: account, id: id)
         default: return false

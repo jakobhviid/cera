@@ -166,6 +166,9 @@ final class CalendarModel {
             date = Self.iso(Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date())
         case .invitations:
             date = Self.today()
+            EventModel.shared.invitationsShown = true
+        case .newEventWith(let name, let address):
+            EventModel.shared.newEventWith(name: name, address: address)
         default: return
         }
         ClientModel.shared.place = nil
@@ -248,6 +251,7 @@ final class CalendarModel {
         case "calendar-import": sheets.open("import", calendar: key)
         case "calendar-export": sheets.export(key)
         case "calendar-delete": sheets.deleteCalendar(key)
+        case "calendar-share": ShareModel.shared.open(key)
         default: ClientModel.shared.note("a calendar act this build does not do yet: \(act)")
         }
     }
@@ -328,6 +332,10 @@ final class CalendarModel {
             openSearchField(with: value)
         case "calendar-settings":
             CalendarSheets.shared.open("calendar-settings", calendar: value)
+        case "event":
+            EventModel.shared.act(value)
+        case "zone":
+            EventModel.shared.zonePicked(value)
         default: return false
         }
         return true

@@ -98,7 +98,8 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
 /// The commands the Calendar app does from its menus and Go To with what its window shows: the views, the steps
 /// between periods and Go to Date, the sidebar and its checks, and Search Events (10D); New Event, and on the event
 /// selected Edit Event (its inspector), Duplicate, Join Meeting and Delete, Undo, and Show or Hide Details (10E); New
-/// Calendar, Subscribe to Calendar, Add Holidays and Import (10E2). Zoom and Refresh wait for their own steps.
+/// Calendar, Subscribe to Calendar, Add Holidays and Import (10E2); Show Invitation and Get Info (10E3). Zoom and
+/// Refresh wait for their own steps.
 pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "view-day",
     "view-week",
@@ -131,6 +132,8 @@ pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "accept-invitation",
     "maybe-invitation",
     "decline-invitation",
+    "show-invitation",
+    "get-info",
 ];
 
 /// Whether Go To over the Calendar window offers the row `id`: one of the commands the Calendar app does itself, the
@@ -392,6 +395,7 @@ fn calendar_menus() -> Vec<MenuRow> {
             "Event",
             vec![
                 c("edit-event"),
+                command_titled(Table::Calendar, "get-info", Some("Get Info")),
                 c("duplicate-event"),
                 separator(),
                 c("accept-invitation"),

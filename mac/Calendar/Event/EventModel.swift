@@ -24,9 +24,10 @@ final class EventModel {
     var inspectorShown = false {
         didSet {
             guard inspectorShown != oldValue else { return }
-            if inspectorShown, paneKey == nil, let lastKey { open(lastKey) }
+            if inspectorShown, paneKey == nil, !newInInspector, let lastKey { open(lastKey) }
             // The inspector takes the card's place.
             if inspectorShown { CardPopover.close() }
+            if !inspectorShown, newInInspector { dismissNew() }
             if !inspectorShown, !CardPopover.isShown { leave() }
         }
     }
@@ -47,9 +48,26 @@ final class EventModel {
     }
     /// The new event's card is open, over the time chosen (`newTimes`) or from the toolbar.
     var newShown = false
+    /// The new event's card moved into the inspector by its More…, as GNOME's card moves into the pane.
+    private(set) var newInInspector = false
     private var newTimes = Times(allDay: false, start: "", end: "")
     private var newGeneration = 0
     private var started = false
+    /// The toolbar's Invitations, as the core last read them from the store, and whether its popover shows.
+    private(set) var invitations: Invitations?
+    var invitationsShown = false
+    /// Reply with a Note's count and whether its Send may go, for the note typed now.
+    private(set) var noteState: NoteState?
+    /// Repeat's Custom… page while its sheet shows.
+    var repeatPage: RepeatPage?
+    /// The inspector with nothing chosen: the core's words for it ("Choose an event", "Nothing more today").
+    private(set) var emptyWords: String?
+    /// The event "Up next today" is, and the heading over it while the inspector shows it.
+    private(set) var upNext: (key: String, heading: String)?
+    /// The empty time the keyboard chose in the grid, as the core keeps it.
+    private(set) var slot: ChosenTime?
+    /// Where the move keys have taken an event before the core makes the change.
+    private(set) var ghost: EventGhost?
 
     struct Times: Equatable {
         let allDay: Bool
@@ -115,8 +133,21 @@ final class EventModel {
             }
             say(words, undo: canUndo, retry: retryable ? { [weak self] in self?.ask(request) } : nil)
             refreshPane()
-        case .nothing, .sheet, .confirm, .job, .file:
-            // The calendars' sheets' answers are CalendarSheets'.
+        case .invitations(let given):
+            invitations = given
+        case .note(let state):
+            noteState = state
+        case .show(let app, let route):
+            // A message or a new one in Mail (Show Invitation, Show Message, Email Attendees…).
+            if let kind = Kind(rawValue: app) { ClientModel.shared.show(kind, route: route) }
+        case .repeat(let page):
+            repeatPage = page
+        case .words(let words):
+            emptyWords = words
+        case .slot(let chosen):
+            slot = chosen
+        case .nothing, .sheet, .confirm, .job, .file, .share:
+            // The calendars' sheets' answers are CalendarSheets', Share Calendar's ShareModel's.
             break
         }
     }
@@ -126,7 +157,8 @@ final class EventModel {
         switch request {
         case .edit(let key, let edit, _): .edit(key: key, edit: edit, scope: scope)
         case .leave(let key, _): .leave(key: key, scope: scope)
-        case .drag(let key, let days, let minutes, let endOnly, let copy, _): .drag(key: key, days: days, minutes: minutes, endOnly: endOnly, copy: copy, scope: scope)
+        case .drag(let key, let days, let minutes, let endOnly, let copy, _, let startOnly, let to):
+            .drag(key: key, days: days, minutes: minutes, endOnly: endOnly, copy: copy, scope: scope, startOnly: startOnly, to: to)
         case .nudge(let key, let by, _): .nudge(key: key, by: by, scope: scope)
         case .delete(let key, _): .delete(key: key, scope: scope)
         default: request
@@ -164,6 +196,7 @@ final class EventModel {
 
     /// The card of the event `key` (a period row's key or the occurrence's), read from the store.
     func open(_ key: String) {
+        if newInInspector { dismissNew() }
         if let paneKey, paneKey != key { leave() }
         if paneKey != key { scopeChosen = nil }
         paneKey = key
@@ -238,8 +271,8 @@ final class EventModel {
         case "remove", "remove-cancelled": close(); ask(.remove(key: key))
         case "duplicate": close(); ask(.duplicate(key: key))
         case "copy": ask(.copy(key: key))
-        case "edit": inspectorShown = true
-        case "open-event": break
+        case "edit", "open-event": inspectorShown = true
+        case "show-invitation", "show-message", "email-attendees": ask(.mail(key: key, act: act))
         case "join": join()
         default: ClientModel.shared.note("an event act this build does not do yet: \(act)")
         }
@@ -251,6 +284,144 @@ final class EventModel {
         ClientModel.shared.openLink(link)
     }
 
+    // MARK: The inspector's other pages
+
+    /// Reply with a Note's field typed: its count and whether Send may go with the answer chosen.
+    func noteTyped(_ note: String, answer: String?) {
+        guard let key = paneKey else { return }
+        ask(.note(key: key, note: note, answer: answer))
+    }
+
+    /// Reply with a Note's Send: the answer chosen with the note.
+    func sendNote(_ note: String, answer: String) {
+        guard let key = paneKey else { return }
+        noteState = nil
+        ask(.answer(key: key, answer: answer, note: note))
+    }
+
+    /// Repeat's choice: a preset as the core names it, or Custom…, which opens its page.
+    func chooseRepeat(_ choice: String) {
+        guard let key = paneKey else { return }
+        if choice == "custom" {
+            ask(.repeat(key: key, chosen: nil))
+        } else {
+            edit(.repeat(choice: choice))
+        }
+    }
+
+    /// The Custom… page changed: the core holds it to what it allows and says it again.
+    func repeatChanged(_ chosen: RepeatChosen) {
+        guard let key = paneKey else { return }
+        ask(.repeat(key: key, chosen: chosen))
+    }
+
+    /// The Custom… page's Done: its rule for the event.
+    func repeatDone() {
+        guard let chosen = repeatPage?.chosen else { return }
+        repeatPage = nil
+        edit(.custom(chosen: chosen))
+    }
+
+    /// The time zone line: Go To's zone picker for the start's zone (`start`) or the end's (`end`).
+    func chooseZone(_ purpose: String) {
+        guard let zone = pane?.groups.first(where: { $0.group == "zone" }) else { return }
+        GoToModel.shared.openZones(purpose: purpose, current: purpose == "end" ? zone.end : zone.start)
+    }
+
+    /// The zone Go To picked, as `<purpose> <zone>`: the event's start or end in it, the clock kept.
+    func zonePicked(_ value: String) {
+        let parts = value.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        edit(parts[0] == "end" ? .zone(start: "", end: parts[1]) : .zone(start: parts[1], end: ""))
+    }
+
+    /// The inspector with nothing chosen on `date` in Day: the event up next today, else the core's words.
+    func lookUpNext(on date: String?) {
+        guard paneKey == nil else { return }
+        guard let date else {
+            emptyWords = nil
+            return
+        }
+        ask(.upNext(date: date)) { [weak self] answer in
+            guard let self, case .pane(let shown) = answer, let heading = shown.upNext else { return }
+            self.upNext = (shown.key, heading)
+            self.open(shown.key)
+        }
+    }
+
+    /// The heading over the event in the inspector, where it is the one up next.
+    var upNextHeading: String? {
+        guard let upNext, let shown = pane?.key, shown == upNext.key else { return nil }
+        return upNext.heading
+    }
+
+    // MARK: The keyboard's empty time
+
+    /// An arrow (`up`, `down`, `left`, `right`, with Shift `shorter`, `longer`) over the grid with no event open: the
+    /// empty time chosen moves as the core steps it.
+    func slotKey(_ by: String) {
+        let calendar = CalendarModel.shared
+        ask(.slot(view: calendar.view, date: calendar.date, chosen: slot, at: nil, by: by))
+    }
+
+    /// A click on empty time (`YYYY-MM-DDTHH:MM`, or a day in Month and the all-day row): it is chosen.
+    func slotClicked(_ at: String) {
+        let calendar = CalendarModel.shared
+        ask(.slot(view: calendar.view, date: calendar.date, chosen: nil, at: at, by: "click"))
+    }
+
+    func clearSlot() { slot = nil }
+
+    /// Return on the empty time chosen: the new event's card over it.
+    func newEventAtSlot() -> Bool {
+        guard let slot else { return false }
+        newEvent(Times(allDay: slot.allDay, start: slot.start, end: slot.end))
+        return true
+    }
+
+    // MARK: New Event With…
+
+    /// New Event With… from Go To or Contacts: the new event's card with `address` invited, its sentence as the core
+    /// began it.
+    func newEventWith(name: String, address: String) {
+        ask(.newEventWith(name: name, address: address)) { [weak self] answer in
+            guard let self, case .newCard(let card) = answer else { return }
+            self.newTimes = Times(allDay: false, start: "", end: "")
+            self.newText = card.text
+            self.newShown = true
+        }
+    }
+
+    // MARK: The toolbar's Invitations
+
+    /// The invitations waiting, read from the store (the sidebar's reading keeps them).
+    func readInvitations() {
+        ask(.invitations)
+    }
+
+    /// An answer from the Invitations popover, on the invitation `key`.
+    func answerInvitation(_ key: String, answer: String, note: String? = nil) {
+        ask(.answer(key: key, answer: answer, note: note)) { [weak self] _ in self?.readInvitations() }
+    }
+
+    /// Show Invitation and the popover's other acts on the invitation `key`.
+    func invitationAct(_ key: String, act: String) {
+        switch act {
+        case "accept", "maybe", "decline": answerInvitation(key, answer: act)
+        case "show-invitation", "show-message", "email-attendees": ask(.mail(key: key, act: act))
+        case "open-event":
+            if let row = invitations?.rows.first(where: { $0.key == key }) { CalendarModel.shared.show(day: row.date, in: nil) }
+            open(key)
+            inspectorShown = true
+        default: ClientModel.shared.note("an invitation act this build does not do yet: \(act)")
+        }
+    }
+
+    /// What the core says of the ghost of an event the move keys move.
+    fileprivate func ghosted(_ key: String, _ ghost: EventGhost?) {
+        self.ghost = ghost
+    }
+
     /// The card's popover closes (Delete, Duplicate and Remove close it first, as GNOME's card does).
     private func close() {
         CardPopover.close()
@@ -258,11 +429,12 @@ final class EventModel {
 
     // MARK: Drags in the grid
 
-    /// A drag of the event `key` by `days` and `minutes` (the core snaps it), its end alone for the bottom edge, or
+    /// A drag of the event `key` by `days` and `minutes` (the core snaps it), its end alone for the bottom edge, its
+    /// start alone for the top edge, to the all-day row (`to` "all-day") or to a time (`to` `YYYY-MM-DDTHH:MM`), or
     /// with ⌥ a copy there.
-    func drag(_ key: String, days: Int32, minutes: Int32, endOnly: Bool, copy: Bool) {
+    func drag(_ key: String, days: Int32, minutes: Int32, endOnly: Bool, startOnly: Bool = false, to: String? = nil, copy: Bool) {
         CardPopover.close()
-        ask(.drag(key: key, days: days, minutes: minutes, endOnly: endOnly, copy: copy, scope: nil))
+        ask(.drag(key: key, days: days, minutes: minutes, endOnly: endOnly, copy: copy, scope: nil, startOnly: startOnly, to: to))
     }
 
     // MARK: The move keys, Copy and Paste
@@ -288,10 +460,12 @@ final class EventModel {
         return true
     }
 
-    /// Paste (⌘V with no text field taking it): the event copied, on the period shown, as the core places it.
+    /// Paste (⌘V with no text field taking it): the event copied, at the empty time the keyboard chose where there is
+    /// one, else on the period shown, as the core places it.
     func pasteEvent() {
         let calendar = CalendarModel.shared
-        ask(.paste(view: calendar.view, date: calendar.date, slot: nil))
+        let at = slot.map { $0.start.count == 10 ? $0.start + "T00:00" : $0.start }
+        ask(.paste(view: calendar.view, date: calendar.date, slot: at))
     }
 
     // MARK: The new event
@@ -329,6 +503,7 @@ final class EventModel {
         guard newCard?.refused == nil else { return }
         let request = CalendarRequest.make(text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end)
         newShown = false
+        newInInspector = false
         newCard = nil
         NewEventPopover.close()
         ask(request)
@@ -337,8 +512,16 @@ final class EventModel {
     /// Escape or a click elsewhere: nothing is made.
     func dismissNew() {
         newShown = false
+        newInInspector = false
         newCard = nil
         NewEventPopover.close()
+    }
+
+    /// The card's More…: the new event's card, as typed, in the inspector beside the grid.
+    func moreNew() {
+        newInInspector = true
+        NewEventPopover.close()
+        inspectorShown = true
     }
 
     // MARK: Undo and the menus
@@ -363,6 +546,10 @@ final class EventModel {
         case "accept-invitation": act("accept")
         case "maybe-invitation": act("maybe")
         case "decline-invitation": act("decline")
+        case "show-invitation": act("show-invitation")
+        case "get-info":
+            // ⌘I: the event open's inspector, else the calendar chosen's Calendar Settings.
+            if paneKey != nil { inspectorShown = true } else { CalendarSheets.shared.open("calendar-settings") }
         default: return false
         }
         return true
@@ -384,6 +571,8 @@ final class EventModel {
         case "accept-invitation": return (true, offers("accept"))
         case "maybe-invitation": return (true, offers("maybe"))
         case "decline-invitation": return (true, offers("decline"))
+        case "show-invitation": return (true, offers("show-invitation"))
+        case "get-info": return (true, true)
         default: return nil
         }
     }
@@ -393,6 +582,10 @@ final class EventModel {
 final class EventsHeard: EventsListener {
     func said(words: String, undo: Bool, retry: Bool) {
         onMain { EventModel.shared.heard(words, undo: undo) }
+    }
+
+    func ghost(key: String, ghost: EventGhost?) {
+        onMain { EventModel.shared.ghosted(key, ghost) }
     }
 }
 #endif

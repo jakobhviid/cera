@@ -105,12 +105,20 @@ private struct CalendarSplit: View {
                 }
             }
             .inspector(isPresented: $events.inspectorShown) {
-                ScrollView { EventCardView(inspector: true) }
+                ScrollView {
+                    if events.newInInspector { NewEventCard(inInspector: true) } else { EventCardView(inspector: true) }
+                }
                     .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
                     .accessibilityLabel(CalendarWords.details)
             }
         }
         .sheet(item: $events.question) { question in SeriesQuestion(question: question, events: events) }
+        .sheet(isPresented: Binding(get: { events.repeatPage != nil }, set: { if !$0 { events.repeatPage = nil } })) {
+            if let page = events.repeatPage { RepeatSheet(page: page, events: events) }
+        }
+        .sheet(item: Binding(get: { ShareModel.shared.sheet.map(ShareShown.init) }, set: { if $0 == nil { ShareModel.shared.close() } })) { shown in
+            ShareSheetView(share: ShareModel.shared, sheet: shown.sheet)
+        }
         // The calendars' sheets (mac/Calendar/Sheets/): a sheet's own question shows over it, Delete Calendar…'s over
         // the window.
         .sheet(item: Binding(get: { sheets.sheet.map(SheetShown.init) }, set: { if $0 == nil { sheets.close() } })) { shown in
@@ -141,7 +149,10 @@ private struct CalendarSplit: View {
                 Button { events.newEvent() } label: { Image(systemName: "plus") }
                     .help(CalendarWords.newEvent)
                     .accessibilityLabel(CalendarWords.newEvent)
-                    .popover(isPresented: Binding(get: { events.newShown }, set: { if !$0 { events.dismissNew() } })) { NewEventCard() }
+                    .popover(isPresented: Binding(get: { events.newShown && !events.newInInspector }, set: { if !$0, !events.newInInspector { events.dismissNew() } })) { NewEventCard() }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                if let invitations = calendar.sidebar.first(where: { $0.kind == "invitations" }) { InvitationsButton(row: invitations) }
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { calendar.step(false) } label: { Image(systemName: "chevron.left") }
@@ -187,6 +198,7 @@ enum CalendarWords {
     static var newEvent: String { word(13) }
     static var details: String { word(14) }
     static var chooseEvent: String { word(15) }
+    static var more: String { word(16) }
 }
 
 // MARK: The sidebar
@@ -236,6 +248,9 @@ private struct CalendarSidebar: View {
                     .accessibilityAddTraits(.isHeader)
             case "calendar":
                 CalendarLine(calendar: calendar, line: line)
+            case "invitations":
+                // The toolbar's Invitations draws it.
+                EmptyView()
             default:
                 Text(line.name).font(.caption).foregroundStyle(.secondary)
             }

@@ -3,9 +3,12 @@
 // NSView drawing the tiles side by side where they overlap, with an accessibility element for each; Month's weeks of
 // bars; Year's twelve months shaded by how busy each day is. Each place, each word and each state is the core's; this
 // file turns them into points. Past events are paler, an invitation not answered hatched, an event not yet at Proton
-// outlined with a 2 pt dash (DESIGN.md, "Grid"). In Day and Week a click opens an event's card, a drag moves it, its
-// bottom edge resizes it and ⌥ copies it (the core snaps each, mac/Calendar/Event/); a drag or a double click over
-// empty time opens the new event's card there.
+// outlined with a 2 pt dash (DESIGN.md, "Grid"). In Day and Week a click opens an event's card, a drag moves it (above
+// the hours, into the all-day row), its top or bottom edge resizes it and ⌥ copies it (the core snaps each,
+// mac/Calendar/Event/); a drag or a double click over empty time opens the new event's card there. A click on empty time
+// chooses it, the arrows move it (Shift shorter or longer), Return makes an event there and Paste pastes there, as the
+// core steps it. An all-day bar and a bar in Month move by days when dragged. While the move keys move an event, its
+// ghost shows where it goes until the core makes the change.
 #if !CERA_CORE
 import AppKit
 import CeraClientBridge
@@ -35,7 +38,8 @@ struct DaysView: View {
                 let shown = CGFloat(max(4, calendar.head?.count ?? 12))
                 let hour = max(20, (geometry.size.height / shown).rounded())
                 ScrollView(.vertical) {
-                    TimeGrid(rows: calendar.rows, secondary: secondary, hourHeight: hour) { key, view, rect in
+                    TimeGrid(rows: calendar.rows, secondary: secondary, hourHeight: hour,
+                             ghost: EventModel.shared.ghost, slot: EventModel.shared.slot) { key, view, rect in
                         CardPopover.show(key: key, from: view, at: rect)
                     }
                     .frame(height: hour * 24)
@@ -111,10 +115,20 @@ struct DaysView: View {
                             .offset(x: x, y: CGFloat(row.row) * allDayLine)
                             .accessibilityLabel(row.spoken)
                     } else {
-                        EventBar(calendar: calendar, row: row)
+                        EventBar(calendar: calendar, row: row, dayWidth: width)
                             .frame(width: w, height: allDayLine - 2)
                             .offset(x: x, y: CGFloat(row.row) * allDayLine)
                     }
+                }
+                // The empty days the keyboard chose, in the all-day row.
+                if let slot = EventModel.shared.slot, slot.allDay,
+                   let first = days.firstIndex(where: { $0.date == slot.start }) {
+                    let last = days.firstIndex(where: { $0.date == slot.end }) ?? first
+                    RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.25))
+                        .frame(width: CGFloat(max(last - first, 0) + 1) * width - 2, height: allDayLine - 2)
+                        .offset(x: left + CGFloat(first) * width + 1, y: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel(slot.spoken)
                 }
             }
         }
@@ -122,10 +136,14 @@ struct DaysView: View {
     }
 }
 
-/// A bar of an all-day event or of Month, its card shown by a click.
+/// A bar of an all-day event or of Month, its card shown by a click; dragged, it moves by the days it went (in Month a
+/// row down is a week), ⌥ copying it.
 struct EventBar: View {
     let calendar: CalendarModel
     let row: PeriodRow
+    /// A day's width, and in Month a week's height, for a drag's days.
+    var dayWidth: CGFloat = 0
+    var weekHeight: CGFloat = 0
     @State private var open = false
     @Environment(\.colorScheme) private var scheme
 
@@ -157,9 +175,34 @@ struct EventBar: View {
             }
         }
         .buttonStyle(.plain)
+        .modifier(DaysDrag(row: row, dayWidth: dayWidth, weekHeight: weekHeight))
         .accessibilityLabel(row.spoken)
         .popover(isPresented: $open) { EventCardView(inspector: false) }
         .onChange(of: open) { _, shown in if shown { EventModel.shared.open(row.key) } else { EventModel.shared.leave(row.key) } }
+    }
+}
+
+/// A bar dragged by days: across a day's width, in Month down a week's height; the core snaps it and says what it did,
+/// ⌥ copying it. An invitation, which only its organiser moves, stays.
+private struct DaysDrag: ViewModifier {
+    let row: PeriodRow
+    let dayWidth: CGFloat
+    let weekHeight: CGFloat
+    @State private var moved = CGSize.zero
+
+    func body(content: Content) -> some View {
+        content
+            .offset(moved)
+            .highPriorityGesture(DragGesture(minimumDistance: 5)
+                .onChanged { moved = $0.translation }
+                .onEnded { drag in
+                    moved = .zero
+                    let across = Int((drag.translation.width / dayWidth).rounded())
+                    let down = weekHeight > 0 ? Int((drag.translation.height / weekHeight).rounded()) : 0
+                    let days = across + down * 7
+                    guard days != 0 else { return }
+                    EventModel.shared.drag(row.key, days: Int32(days), minutes: 0, endOnly: false, copy: NSEvent.modifierFlags.contains(.option))
+                }, including: dayWidth > 0 && !row.states.contains("invitation") ? .all : .subviews)
     }
 }
 
@@ -211,6 +254,8 @@ private struct TimeGrid: NSViewRepresentable {
     let rows: [PeriodRow]
     let secondary: Bool
     let hourHeight: CGFloat
+    let ghost: EventGhost?
+    let slot: ChosenTime?
     let open: @MainActor (String, NSView, NSRect) -> Void
 
     func makeNSView(context: Context) -> TimeGridView {
@@ -221,7 +266,7 @@ private struct TimeGrid: NSViewRepresentable {
 
     func updateNSView(_ view: TimeGridView, context: Context) {
         view.open = open
-        view.update(rows: rows, secondary: secondary, hourHeight: hourHeight)
+        view.update(rows: rows, secondary: secondary, hourHeight: hourHeight, ghost: ghost, slot: slot)
     }
 }
 
@@ -234,14 +279,27 @@ final class TimeGridView: NSView {
     private var hourHeight: CGFloat = 48
     private var tiles: [(row: PeriodRow, rect: NSRect)] = []
     private var timer: Timer?
+    private var ghost: EventGhost?
+    private var slot: ChosenTime?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    func update(rows: [PeriodRow], secondary: Bool, hourHeight: CGFloat) {
+    func update(rows: [PeriodRow], secondary: Bool, hourHeight: CGFloat, ghost: EventGhost?, slot: ChosenTime?) {
+        if let ghost, ghost != self.ghost, !ghost.words.isEmpty {
+            // Where the move keys take it, said as it goes.
+            NSAccessibility.post(element: self, notification: .announcementRequested,
+                                 userInfo: [.announcement: ghost.words, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
+        if let slot, slot != self.slot, !slot.spoken.isEmpty {
+            NSAccessibility.post(element: self, notification: .announcementRequested,
+                                 userInfo: [.announcement: slot.spoken, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         self.rows = rows
         self.secondary = secondary
         self.hourHeight = hourHeight
+        self.ghost = ghost
+        self.slot = slot
         needsLayout = true
         needsDisplay = true
         if timer == nil {
@@ -291,8 +349,12 @@ final class TimeGridView: NSView {
     // MARK: The pointer: a click opens a card; a drag moves, resizes or (⌥) copies an event, or chooses empty time for
     // a new one; a double click on empty time makes one there. How far it went is said to the core, which snaps it.
 
+    private enum Edge {
+        case none, top, bottom
+    }
+
     private enum Grab {
-        case tile(PeriodRow, NSRect, endOnly: Bool)
+        case tile(PeriodRow, NSRect, edge: Edge)
         case empty(day: Int, minutes: Int)
     }
 
@@ -310,6 +372,47 @@ final class TimeGridView: NSView {
 
     private func dateOf(day: Int) -> String? { rows.first { $0.kind == "day" && Int($0.day) == day }?.date }
 
+    private func dayOf(date: String) -> Int? { rows.first { $0.kind == "day" && $0.date == date }.map { Int($0.day) } }
+
+    /// The wire's minutes of `text` (`YYYY-MM-DDTHH:MM`) into its day.
+    private func minutesOf(_ text: String) -> Int? {
+        guard text.count >= 16, let hour = Int(text.dropFirst(11).prefix(2)), let minute = Int(text.dropFirst(14).prefix(2)) else { return nil }
+        return hour * 60 + minute
+    }
+
+    /// The empty time the keyboard chose, in the hours: its rectangle where the period shows its day.
+    private var slotRect: NSRect? {
+        guard let slot, !slot.allDay, let day = dayOf(date: String(slot.start.prefix(10))),
+              let from = minutesOf(slot.start), let to = minutesOf(slot.end) else { return nil }
+        let top = y(Int32(from)), bottom = max(y(Int32(to)), top + 8)
+        return NSRect(x: left + CGFloat(day) * dayWidth + 1, y: top, width: dayWidth - 2, height: bottom - top)
+    }
+
+    // MARK: The keyboard: the arrows move the empty time chosen, Return makes an event there, Escape lets it go.
+
+    override func keyDown(with event: NSEvent) {
+        let shift = event.modifierFlags.contains(.shift)
+        let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        guard plain else { return super.keyDown(with: event) }
+        switch event.keyCode {
+        case 126: EventModel.shared.slotKey(shift ? "shorter" : "up")
+        case 125: EventModel.shared.slotKey(shift ? "longer" : "down")
+        case 123: EventModel.shared.slotKey("left")
+        case 124: EventModel.shared.slotKey("right")
+        case 36, 76:
+            guard let slot = EventModel.shared.slot, EventModel.shared.newEventAtSlot() else { return super.keyDown(with: event) }
+            if let rect = slotRect {
+                NewEventPopover.show(from: self, at: rect)
+            } else if slot.allDay, let day = dayOf(date: slot.start) {
+                NewEventPopover.show(from: self, at: NSRect(x: left + CGFloat(day) * dayWidth, y: visibleRect.minY, width: dayWidth, height: 4))
+            }
+        case 53:
+            if EventModel.shared.slot != nil { EventModel.shared.clearSlot() } else { super.keyDown(with: event) }
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
     /// The new event's card over `day` from `from` to `to` (minutes of the day; the same twice for a click).
     private func newEvent(day: Int, from: Int, to: Int) {
         guard let date = dateOf(day: day) else { return }
@@ -325,9 +428,16 @@ final class TimeGridView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         (down, now, copying) = (point, nil, event.modifierFlags.contains(.option))
         if let tile = tiles.last(where: { $0.rect.contains(point) }), tile.row.kind == "event" {
-            grab = .tile(tile.row, tile.rect, endOnly: tile.rect.height > 18 && point.y > tile.rect.maxY - 6)
+            let resizes = tile.rect.height > 18
+            let edge: Edge = resizes && point.y > tile.rect.maxY - 6 ? .bottom : (resizes && point.y < tile.rect.minY + 5 ? .top : .none)
+            grab = .tile(tile.row, tile.rect, edge: edge)
         } else if let day = dayAt(point.x) {
             grab = .empty(day: day, minutes: minutesAt(point.y))
+            if event.clickCount == 1, let date = dateOf(day: day) {
+                // A click on empty time chooses it, for the keyboard and Paste.
+                let minutes = minutesAt(point.y)
+                EventModel.shared.slotClicked(String(format: "%@T%02d:%02d", date, minutes / 60, minutes % 60))
+            }
             if event.clickCount == 2 {
                 grab = nil
                 newEvent(day: day, from: minutesAt(point.y), to: minutesAt(point.y))
@@ -350,14 +460,17 @@ final class TimeGridView: NSView {
         (grab, now) = (nil, nil)
         needsDisplay = true
         switch grabbed {
-        case .tile(let row, let rect, let endOnly):
+        case .tile(let row, let rect, let edge):
             guard moved else {
                 open?(row.key, self, rect)
                 return
             }
             let days = (dayAt(point.x) ?? 0) - (dayAt(down.x) ?? 0)
             let minutes = Int(((point.y - down.y) / hourHeight * 60).rounded())
-            EventModel.shared.drag(row.key, days: Int32(endOnly ? 0 : days), minutes: Int32(minutes), endOnly: endOnly, copy: copying && !endOnly)
+            // Above the hours shown, into the all-day row: an all-day event on its day.
+            let toAllDay = edge == .none && point.y < visibleRect.minY - 4
+            EventModel.shared.drag(row.key, days: Int32(edge == .none ? days : 0), minutes: Int32(toAllDay ? 0 : minutes), endOnly: edge == .bottom,
+                                   startOnly: edge == .top, to: toAllDay ? "all-day" : nil, copy: copying && edge == .none)
         case .empty(let day, let from):
             if moved { newEvent(day: day, from: from, to: minutesAt(point.y)) }
         case nil:
@@ -371,10 +484,13 @@ final class TimeGridView: NSView {
         NSColor.controlAccentColor.withAlphaComponent(0.25).setFill()
         NSColor.controlAccentColor.setStroke()
         switch grab {
-        case .tile(_, let rect, let endOnly):
+        case .tile(_, let rect, let edge):
             var ghost = rect
-            if endOnly {
+            if edge == .bottom {
                 ghost.size.height = max(rect.height + now.y - down.y, 8)
+            } else if edge == .top {
+                let top = min(rect.minY + now.y - down.y, rect.maxY - 8)
+                ghost = NSRect(x: rect.minX, y: top, width: rect.width, height: rect.maxY - top)
             } else {
                 ghost.origin.x += CGFloat((dayAt(now.x) ?? 0) - (dayAt(down.x) ?? 0)) * dayWidth
                 ghost.origin.y += now.y - down.y
@@ -387,6 +503,27 @@ final class TimeGridView: NSView {
         case .empty(let day, let from):
             let top = y(Int32(min(from, minutesAt(now.y)))), bottom = y(Int32(max(from, minutesAt(now.y))))
             NSBezierPath(roundedRect: NSRect(x: left + CGFloat(day) * dayWidth + 1, y: top, width: dayWidth - 2, height: max(bottom - top, 4)), xRadius: 4, yRadius: 4).fill()
+        }
+    }
+
+    /// Where the move keys take an event, until the core makes the change: a dashed outline over its days.
+    private func drawGhost() {
+        guard let ghost, !ghost.allDay, let first = dayOf(date: ghost.date) else { return }
+        NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+        NSColor.controlAccentColor.setStroke()
+        // `days` counts the days it touches; its start and end are minutes into the first.
+        let last = max(Int(ghost.days) - 1, 0)
+        for offset in 0...last {
+            let day = first + offset
+            guard day < dayCount else { break }
+            let from = offset == 0 ? Int(ghost.start) : 0
+            let to = offset == last ? Int(ghost.end) - last * 24 * 60 : 24 * 60
+            let top = y(Int32(from)), bottom = max(y(Int32(max(to, from))), top + 8)
+            let shape = NSBezierPath(roundedRect: NSRect(x: left + CGFloat(day) * dayWidth + 1, y: top, width: dayWidth - 2, height: bottom - top), xRadius: 4, yRadius: 4)
+            shape.fill()
+            shape.lineWidth = 2
+            shape.setLineDash([4, 3], count: 2, phase: 0)
+            shape.stroke()
         }
     }
 
@@ -422,6 +559,11 @@ final class TimeGridView: NSView {
             NSRect(x: left + CGFloat(day) * dayWidth, y: 0, width: 0.5, height: bounds.height).fill()
         }
         for tile in tiles { draw(tile.row, in: tile.rect) }
+        if let slotRect {
+            NSColor.controlAccentColor.withAlphaComponent(0.2).setFill()
+            NSBezierPath(roundedRect: slotRect, xRadius: 4, yRadius: 4).fill()
+        }
+        drawGhost()
         drawGrab()
         // Now, on today's column.
         if let today = rows.first(where: { $0.kind == "day" && $0.states.contains("today") }) {
@@ -556,6 +698,24 @@ struct MonthView: View {
             GeometryReader { geometry in
                 MonthBody(calendar: calendar, cells: cells, weekNumbers: weekNumbers, bars: bars, weeks: weeks, size: geometry.size)
             }
+            // The keyboard's empty day: the arrows move it, Return makes an all-day event there, Escape lets it go.
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { EventModel.shared.slotKey("up"); return .handled }
+            .onKeyPress(.downArrow) { EventModel.shared.slotKey("down"); return .handled }
+            .onKeyPress(.leftArrow) { EventModel.shared.slotKey("left"); return .handled }
+            .onKeyPress(.rightArrow) { EventModel.shared.slotKey("right"); return .handled }
+            .onKeyPress(.return) {
+                guard EventModel.shared.newEventAtSlot() else { return .ignored }
+                // Month has no time to point at: the card shows from the toolbar's New Event.
+                EventModel.shared.newShown = true
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard EventModel.shared.slot != nil else { return .ignored }
+                EventModel.shared.clearSlot()
+                return .handled
+            }
             .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in
                 calendar.monthRoom = Self.room(height: height, weeks: weeks)
             }
@@ -590,7 +750,7 @@ private struct MonthBody: View {
                     .accessibilityLabel(week.spoken)
             }
             ForEach(bars, id: \.key) { bar in
-                MonthBar(calendar: calendar, bar: bar, frame: place(bar))
+                MonthBar(calendar: calendar, bar: bar, frame: place(bar), dayWidth: width, weekHeight: height)
             }
         }
     }
@@ -612,6 +772,8 @@ private struct MonthBar: View {
     let calendar: CalendarModel
     let bar: PeriodRow
     let frame: CGRect
+    let dayWidth: CGFloat
+    let weekHeight: CGFloat
 
     var body: some View {
         if bar.kind == "more" {
@@ -623,9 +785,11 @@ private struct MonthBar: View {
             .offset(x: frame.minX + 4, y: frame.minY)
             .accessibilityLabel(bar.spoken)
         } else if bar.area == "dot" {
-            DotRow(row: bar).frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
+            DotRow(row: bar).modifier(DaysDrag(row: bar, dayWidth: dayWidth, weekHeight: weekHeight))
+                .frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
         } else {
-            EventBar(calendar: calendar, row: bar).frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
+            EventBar(calendar: calendar, row: bar, dayWidth: dayWidth, weekHeight: weekHeight)
+                .frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
         }
     }
 }
@@ -691,6 +855,12 @@ private struct MonthCell: View {
     let calendar: CalendarModel
     let cell: PeriodRow
 
+    /// The keyboard's empty day is this one.
+    private var chosen: Bool {
+        guard let slot = EventModel.shared.slot, let date = cell.date else { return false }
+        return slot.start.prefix(10) <= date && date <= slot.end.prefix(10)
+    }
+
     var body: some View {
         let today = cell.states.contains("today")
         VStack(alignment: .trailing) {
@@ -708,8 +878,10 @@ private struct MonthCell: View {
         }
         .padding(4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .background(cell.states.contains("other-month") ? Color.secondary.opacity(0.05) : Color.clear)
+        .background(chosen ? Color.accentColor.opacity(0.18) : (cell.states.contains("other-month") ? Color.secondary.opacity(0.05) : Color.clear))
         .overlay(Rectangle().stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        .contentShape(Rectangle())
+        .onTapGesture { if let date = cell.date { EventModel.shared.slotClicked(date) } }
     }
 }
 
