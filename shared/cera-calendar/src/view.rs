@@ -761,7 +761,7 @@ mod tests {
         danish.weekdays[0] = "mandag".to_owned();
         let week = |day: Date| Period::new(View::Week, day, Weekday::Monday, 7);
         assert_eq!(week(date(2026, 12, 27)).title(true, &danish), "Week 52, december 2026");
-        assert_eq!(week(date(2026, 12, 30)).title(false, &danish), "december and januar 2027", "a week over two months");
+        assert_eq!(week(date(2026, 12, 30)).title(false, &danish), "december 2026 and januar 2027", "a week over two years");
         assert_eq!(Period::new(View::Day, date(2026, 12, 27), Weekday::Monday, 7).title(true, &danish), "søndag 27 december 2026");
         assert_eq!(Period::new(View::Month, date(2027, 1, 4), Weekday::Monday, 7).title(true, &danish), "januar 2027");
         let steps = Period::new(View::Day, date(2026, 12, 28), Weekday::Monday, 7).title_steps(date(2026, 12, 9), true, &danish);
