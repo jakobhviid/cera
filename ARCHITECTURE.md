@@ -1604,7 +1604,7 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   like the message text size). The app draws each hour as a 24th of the grid's allocated height, so the day always
   ends at the grid's foot; a zoom or a resized window only sets the grid's height (`views::fit`) and asks Proton
   nothing. Flatpak: no impact (a field in the settings file, no portal).
-  *On the Mac* (MH; wire protocol 27) the math is `cera_wire::zoom` (`cera_core::calendar_zoom` re-exports it, so the
+  *On the Mac* (MH; wire protocol 28) the math is `cera_wire::zoom` (`cera_core::calendar_zoom` re-exports it, so the
   Mac's apps, which link the wire alone, share it through `cera-client`: `calendar_grid_height`,
   `calendar_scroll_after_zoom`, `calendar_opening_scroll`, `calendar_pinch`), and the three commands are served as
   `zoom-in`, `zoom-out` and `zoom-reset` over the wire (`remote::calendar::zoom`, writing the same preference under the
