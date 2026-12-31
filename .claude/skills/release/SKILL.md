@@ -105,7 +105,7 @@ Cera's own Ed25519 key, apart from Vox Nubis's and Verso's, kept as Vox Nubis ke
 by `CERA_SPARKLE_KEY`), never in a repository, never printed, never copied to the build Mac; the public half beside it
 (`sparkle-ed25519.pub.b64`) and in `mac/Config/Base.xcconfig` (`CERA_UPDATE_KEY`), which every build carries as
 `SUPublicEDKey`. It was made with `openssl genpkey -algorithm ed25519` (2026-12-31, 11A), and the public half drawn from
-it with `openssl pkey -pubout -outform DER | tail -c 32 | base64`. **Back it up as the signing certificates are:** a
+it with `openssl pkey -pubout -outform DER | tail -c 32 | base64`. **Back it up as the signing certificates are** (the maintainer has, 2026-12-31): a
 lost key leaves every installed copy unable to trust an update, and a new key reaches only copies installed after it.
 `ci/sign-mac-update.sh DMG KEY` signs by hand (an OpenSSL 3: macOS's LibreSSL lacks `-rawin`).
 

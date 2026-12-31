@@ -1828,10 +1828,10 @@ rule is the core's already (`cera_core::favorites`, `go-to-favorite-N`), so GNOM
 10E, 10F, and 10G last; then 11A to 11C.
 
 **Left before the first Mac beta** (2026-12-31; the first release comes before every extra, maintainer, 2026-12-31):
-nothing to build; wave 10 is merged (10G3, 2026-12-31). The beta waits for the maintainer at the machine (2026-12-31):
-the keys and profiles made in Apple's developer portal for the release build, the build Mac awake in their session for
-signing and notarising, and Sparkle's key backed up; then `ci/release.sh build --mac` and `publish BUILD beta --mac`,
-with "To check" and "Found, to fix" met in its use.
+nothing to build; wave 10 is merged (10G3, 2026-12-31). Apple's side is ready (the Developer ID certificate, the
+core's App ID and profile, the App Store Connect key: `mac/release-profile.py check`, 2026-12-31) and Sparkle's key is
+backed up (maintainer, 2026-12-31). Left: `ci/release.sh build --mac`, with the build Mac awake in the maintainer's
+session for signing and notarising, and `publish BUILD beta --mac`, with "To check" and "Found, to fix" met in its use.
 
 ## Releases: build once, publish the same files (approved)
 
