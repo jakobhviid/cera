@@ -65,7 +65,7 @@ means no key on purpose.
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
 | Go To | Ctrl+K | ⌘K | Vox Nubis; maintainer. On the Mac Go To… in Mail's Mailbox menu and at the top of Calendar's and Contacts' View menus (`cera_core::mac_menus`); ⌘K again closes the card | GNOME verified (VM, 2026-12-26); Mac bound in each app (9D), seen opening and closing the card on the test VM (2026-12-30) |
-| Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it shows the window's search field (the window's top-left search button does the same) and focuses it, and the field shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field; Calendar's, VM 2026-12-28: the window opens, Return lists the results in Mail, Enter on a message opens it there) |
+| Search mail (Go To's message mode) | Ctrl+Shift+K | ⇧⌘K | Vox Nubis; maintainer. In Mail it shows the window's search field (the window's top-left search button does the same) and focuses it, and the field shows the same mode; from Calendar and Contacts it opens Go To's | GNOME verified (Mail's field; Calendar's, VM 2026-12-28: the window opens, Return lists the results in Mail, Enter on a message opens it there); Mac verified (Mail's toolbar field, test VM 2, 2026-12-31; message mode's card from Calendar and Contacts not yet seen there) |
 | Focus the window's search field | Ctrl+Alt+F | ⌥⌘F | Apple HIG "Jump to the search field"; GNOME the Mac's. On GNOME in Mail it shows the field if it is hidden | Mac verified |
 | New item of the window | Ctrl+N | ⌘N | GNOME HIG; Mail, Calendar, Contacts | verified (New Message on the GNOME VM, 2026-12-26) |
 | Mail, Calendar, Contacts window | Ctrl+Alt+1, 2, 3 | ⌥⌘1, 2, 3 | new; ⌥ for windows | GNOME verified for Mail, Calendar and Contacts (VM, 2026-12-27: the keys, the menus and Go To; a raised window can stay behind another when the menu item is used with the window already open); Mac bound in each app's Window menu (8B), ⌥⌘2 seen opening Cera Calendar on the test VM (2026-12-30) |
@@ -260,13 +260,13 @@ rule 1): no modifier on Return, no Tab or arrow for a row's actions, no key that
 | Move the highlight | Up, Down, Page Up, Page Down, Home, End | ↑, ↓, Page Up, Page Down, Home, End | rule 1 | GNOME verified (VM, 2026-12-27) |
 | Do the row | Return or a click | Return or a click | rule 1 | GNOME verified (VM, 2026-12-27) |
 | Open a "›" list (a person's actions, Move to…, Label As…); back | Return; Escape, BackSpace in the empty field, or the back button | Return; Escape or ⌫ in the empty field | rules 1 and 2 | GNOME verified (VM, 2026-12-27) |
-| Hand the text to the search field | Ctrl+Shift+K, or the last row | ⇧⌘K, or the last row | rule 11; in Mail the field is message mode | GNOME verified (VM, 2026-12-27) |
+| Hand the text to the search field | Ctrl+Shift+K, or the last row | ⇧⌘K, or the last row | rule 11; in Mail the field is message mode | GNOME verified (VM, 2026-12-27); Mac unverified |
 | Move to…: pick a folder | type, Return; Escape | type, Return; Escape | maintainer | GNOME verified (VM, 2026-12-27) |
 | Label As…: add or take off a label | type, Return on "Label As Travel" or "Remove Label Travel"; Escape | the same | rule 5 | GNOME verified (VM, 2026-12-27) |
 | In a message: Open and Save an attachment, Open a link | type the file's or the site's name, Return ("Open invite.ics", "Save invite.ics…", "Open Link example.com", "Open Link… example.com" where Return asks first) | the same | rule 1: each row says what Return does; none by Tab | GNOME verified (VM, 2026-12-29) |
 | Snooze…: pick or type a time ("friday 9") | type, Return | type, Return | new, on the same engine | GNOME picker verified (VM, 2026-12-27); a typed time tested in the core |
-| The search field's suggestions: list every result; add a token; open a message | Return on the first row ("Search Mail for “…”"), on a token's row, on a message's row; the arrows above move the highlight | the same | rules 1, 7 and 11 | GNOME verified (VM, 2026-12-27) |
-| The search field: take the last token off; empty it and give the place back | BackSpace at the field's start; Escape (the focus goes to the list) | ⌫ at the field's start; Escape | Vox Nubis (a filter chip is taken off with Backspace at the start); DESIGN.md, "Search" | GNOME verified (VM, 2026-12-27) |
+| The search field's suggestions: list every result; add a token; open a message | Return on the first row ("Search Mail for “…”"), on a token's row, on a message's row; the arrows above move the highlight | the same | rules 1, 7 and 11 | GNOME verified (VM, 2026-12-27); Mac verified (test VM 2, 2026-12-31) |
+| The search field: take the last token off; empty it and give the place back | BackSpace at the field's start; Escape (the focus goes to the list) | ⌫ at the field's start; Escape | Vox Nubis (a filter chip is taken off with Backspace at the start); DESIGN.md, "Search" | GNOME verified (VM, 2026-12-27); Mac verified (Escape, test VM 2, 2026-12-31; ⌫ unverified) |
 
 ### Outside Cera's windows (the desktop's keys)
 
