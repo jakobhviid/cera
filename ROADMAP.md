@@ -83,6 +83,20 @@ packages of related fixes, never one agent per defect (maintainer, 2026-12-29). 
 
 **From the Calendar review** (`docs/design/calendar-review.md`, 2026-12-30), each in its package there:
 
+**From EV3d (the calendar in Mail, merged 2026-12-31), small:** in dark, Vivid's fills keep Proton's raw colour, and
+Mail's sidebar label dots, the label chips' text and Calendar Settings' swatches are not lifted to 3:1 as the
+calendar's marks are; a list row is named when the list is read, so a calendar-store change renames it only at the next
+read (a row whose event was not there yet is retried after 60 s); the answer notice says "answered" without which
+answer; Proton's subjects in other languages stay generic; the Mac's lists do not draw `InviteName` yet (the words are
+in the core).
+
+**From 10E2 (the Mac's calendars' sheets, merged 2026-12-31):** lab account A holds a calendar "Cera move check" that
+no running package claims, keeping the free plan at its three calendars (New Calendar, Subscribe and Add Holidays
+cannot be tried there): the agent that made it deletes it, or the next calendar package confirms from the logs who did;
+on test VM 2 the first keys typed into a sheet opened from the File menu once went to the window behind it (a Space
+pressed "+"), not seen again; Delete Calendar…'s Open in Browser, followed by a sign-in on Proton's page, lands on the
+web calendar's view rather than the calendar's settings (to check with a web session already signed in).
+
 **From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
 not found); the menu bar's "Post a Test Notification" row is to go.
@@ -336,8 +350,8 @@ Each package is gated and merged alone; a beta after each wave.
     Details…, its sub-pages and the held bar, Delete as an icon in the card's and the pane's header).
     *EV3b, Telling People, with Undo* merged 2026-12-30 (the change waits the Undo Send delay in memory, the series
     popover, the pane's This Event | All Events, the core's `series_question`, `told_in`, `put_back`). *EV3c, The Invitee* merged 2026-12-31 (`cera_calendar::invitee`, SDK patches 0028 and 0029:
-    a note with the answer, the person's own reminders kept by an answer). *EV3d, The Calendar in Mail* (Sonnet, low priority, any time): the reply that
-    moves the invitation card, notifications and rows naming the event. Last, *E6, Busy Times* (Opus).
+    a note with the answer, the person's own reminders kept by an answer). *EV3d, The Calendar in Mail* merged 2026-12-31 (`cera_core::invite_names`, `notify::once`,
+    the card kept in place while answered, the calendar's dark marks lifted to 3:1). Last, *E6, Busy Times* (Opus).
   - **The Mac:** *10D* after EV2b (the core's layout settled), *10E* after EV3.
 
 ## For the maintainer to check live, with the beta
@@ -1638,7 +1652,8 @@ first plan had one.
 | 10C | **The composer** (merged 2026-12-30: the core's composer rules with GNOME reading them, protocol 13, a window per message on `NSTextView` over the core's lines, the Discard group as decided, Undo Send and schedules at the sidebar's foot, Cera Mail's File menu) | The composer's rows (mac.md 3.2) | `mac/Mail/Composer/` (`NSTextView` over the core's document model crossing at the save pace, tokens, From, Send with Undo Send, Schedule Send, Password, Expiration, attachments, inline reply) | none | yes | Opus |
 | 10D | **Calendar: seeing** (merged 2026-12-30: the sidebar, Day to Year, Search Events and Go To over wire protocol 15, `cera_core::calendar_window` with GNOME reading the same words; Month on `lay_out_month`, Soft's tints; the File menu) | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
 | 10E | **Calendar: making, changing and invitations** (merged 2026-12-31 in part, wire protocol 18, `remote::calendar_edit`, `calendar_edits` and `calendar_pane` with GNOME reading them: the card and inspector, the new event's card, drags in Day and Week, Edit, Duplicate, Join, Delete and Undo, telling people with Undo, the series question, the invitee's copy on the card; the rest is 10E2) | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
-| 10E2 | **Calendar: the rest of making** (after 10E) | The calendars' sheets (Calendar Settings, Share Calendar, import, export, delete, New Calendar), subscriptions and holidays, with `.ics` and `webcal:` registered in Cera Calendar's Info.plist once Import… and Subscribe… exist (11C left them out); Go To's rows for the event in view (Open, the answers, Duplicate, Email Attendees, New Event With…) and the grid's selection as Go To's facts; the Invitations toolbar popover, a note with an answer, Show Invitation, Show Message and Email Attendees…; the inspector's sub-pages (time zone, Repeat's choices and Custom…), people and reminders added and removed, "Up next today" in Day; Copy and Paste of events, the ⌃⌥-arrow moves and the keyboard's empty-time choice, drags from the top edge, in the all-day row and in Month, the card's More…; to fix: the week's day headings squeezed while the inspector shows ("We d 30"), ⌘, not opening Settings twice in a row once; to check with lab account B on test VM 2: invitations, answers, held changes and Join | `mac/Calendar/Event/`, `mac/Calendar/` | none | yes | Opus |
+| 10E2 | **Calendar: the rest of making** (merged 2026-12-31, wire protocol 21: `cera_core::calendar_sheets` and `remote::calendar_sheet` with GNOME's dialogs reading the same words: New Calendar, Subscribe, Add Holidays, Calendar Settings, Import, Export, Delete Calendar…; `.ics` and `webcal:` in Cera Calendar's Info.plist; the ⌃⌥-arrow moves held into one change, `calendar_edits::NUDGE_REST`; Copy and Paste of events, `calendar_edits::paste_when`; the event open in Go To's facts and the Event menu's answers; the week's heads on one line, ⌘, each time) | | `mac/Calendar/` | none | yes | Opus |
+| 10E3 | **Calendar: the rest of making, part 3** (after 10E2) | Share Calendar's sheet (the core has `calendar_sharing`; GNOME's `share.rs`); Go To's rows for the event in view (Open, the answers, Duplicate, Email Attendees, New Event With…) as its level; the Invitations toolbar popover, a note with an answer, Show Invitation, Show Message and Email Attendees…; the inspector's sub-pages (time zone, Repeat's choices and Custom…), people and reminders added and removed, "Up next today" in Day; the keyboard's empty-time choice (and Paste at it); drags from the top edge, in the all-day row and in Month; the card's More…; a ghost while the move keys move an event; ⌘I for Calendar Settings; the Mac's lists drawing `InviteName` (EV3d); to check with lab account B on test VM 2: invitations, answers, held changes and Join; Subscribe and Add Holidays live once lab A is under the free plan's three calendars | `mac/Calendar/Event/`, `mac/Calendar/` | none | yes | Opus |
 | 10F | **The Contacts app** (merged 2026-12-30 in two parts: 10F the window, the form, delete, groups and Undo, wire protocols 9 and 10; 10F2 import and export, duplicates and merge, Share, Encryption, the paste box, the list's pictures, Go To over Contacts, Save Contacts In, protocol 12) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
 | 10G | **Between the apps** | One person popover; an invitation is a calendar card; Mail and events both ways; Insert Free Times; Drag and drop's rows (docs/design/drag-and-drop.md) | `mac/Shared/Person/`, `mac/Shared/Drag/` (the pasteboard type with the key), a line in each app | none | yes | Opus |
 
@@ -1800,9 +1815,10 @@ Each passes alone and has failed in a gate while other agents built on the machi
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
 - `guard::the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`
-  failed once on the Mac under load (16 requests against 8) and passed alone and on a rerun (2026-12-31, with 11B).
+  failed under load on the Mac (2026-12-31, with 11B) and in a gate on the workstation (2026-12-31, with EV3d), each
+  time 16 requests against 8, passing alone and on a rerun.
 - `guard::quick_steps_through_periods_ask_only_for_the_one_stopped_on` is timing-based (steps 30 ms apart) and failed
-  once under the gate's load (2026-12-30, with EV3a).
+  under load twice (2026-12-30 in a gate, with EV3a; 2026-12-31 on the Mac, with 11C: 4 against 8).
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
