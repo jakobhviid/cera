@@ -1,0 +1,186 @@
+[package]
+name = "proton-meet-core"
+version = "1.3.11"
+edition = "2024"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+base64 = { workspace = true }
+anyhow = { workspace = true }
+async-trait = "0.1.88"
+chrono = { version = "0.4.31", features = ["serde"] }
+futures = "0.3"
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+cfg-if = { workspace = true }
+
+# internal dependencies
+proton-meet-crypto = { path = "../meet-crypto" }
+proton-meet-chat = { path = "../meet-chat", features = ["wasm"] }
+proton-meet-mls = { path = "../meet-mls" }
+proton-meet-macro = { path = "../meet-macro" }
+proton-meet-common = { path = "../meet-common" }
+meet-type = { workspace = true }
+
+reqwest = { version = "0.12.15", features = [
+    "json",
+    "rustls-tls",
+    "http2",
+], default-features = false }
+
+identity = { workspace = true, features = ["test-utils"] }
+meet-identifiers.workspace = true
+meet-mls.workspace = true
+proton-claims.workspace = true
+mls-spec.workspace = true
+tls_codec = "0.4.2"
+mls-types.workspace = true
+mls-rs-codec.workspace = true
+mls-rs-core.workspace = true
+mls-trait.workspace = true
+mls-rs-crypto-rustcrypto.workspace = true
+url = "2.5.4"
+rand.workspace = true
+ciborium = "0.2.2"
+serde_bytes = "0.11"
+zstd = "0.13"
+ed25519-dalek = { version = "2.1", features = ["pem", "pkcs8", "rand_core"] }
+sha2 = { workspace = true }
+argon2 = "0.5"
+hkdf = "0.12"
+zeroize = "1.8"
+esdicawt.workspace = true
+mls-rs.workspace = true
+cose-key-thumbprint.workspace = true
+backon = { version = "1" }
+secrecy = { version = "0.10", features = ["serde"] }
+mimi-content = { workspace = true }
+indexmap = "2"
+aes = "0.8"
+aes-gcm = "0.10.3"
+urlencoding = "2.1.3"
+rand_v10 = { package = "rand", version = "0.10", default-features = false, features = [
+    "std",
+    "std_rng",
+    "thread_rng",
+] }
+# Not used directly but only through rand_v10. This simply forces to include the wasm_js feature
+getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+pastey = "0.2.3"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# rustls = "0.23.31"
+# Force rustls to use ring (NOT aws-lc)
+rustls = { version = "0.23.31", default-features = false, features = [
+    "ring",
+    "std",
+] }
+rustls-platform-verifier = "0.7.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# rustls = "0.23.31"
+# Force rustls to use ring (NOT aws-lc)
+rustls = { version = "0.23.31", default-features = false, features = [
+    "ring",
+    "std",
+] }
+rustls-platform-verifier = "0.7.0"
+openssl = { version = "*", features = ["vendored"] }
+
+# WASM: pre-authenticated / forked sessions only — no `login` (no proton-srp/pgp).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+muon = { workspace = true, features = [
+    "other-product",
+    "lenient",
+    "http2",
+    "alternative-routing",
+    "common-multipart",
+    "transport-reqwest-wasm",
+] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+## bindgen dependencies
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+getrandom = { workspace = true, features = ["wasm_js"] }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Performance",
+    "Window",
+    "HtmlDocument",
+    "console",
+] }
+wasm-bindgen-test = { workspace = true }
+serde-wasm-bindgen = { workspace = true }
+idb = "0.6"
+tracing-web = "0.1.3"
+tokio-tungstenite-wasm = { path = "../../vendor/tokio-tungstenite-wasm" }
+tokio = { version = "1.45.0", features = ["sync", "time"] }
+console_log = "1.0.0"
+log = "0.4.21"
+uuid = { version = "1.17.0", features = ["v4", "js", "serde"] }
+wasmtimer = "0.4.2"
+console_error_panic_hook = "0.1.7"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-compat = "0.2.4"
+# Native-only muon: `login` for SRP/password auth; `full-native` minus `http2` (H2 keep-alive
+# panics on muon 2.6.x — see HyperTimer / HyperSleep re-poll). HTTP/1.1 keeps TLS pinning.
+muon = { workspace = true, features = [
+    "other-product",
+    "lenient",
+    "login",
+    "alternative-routing",
+    "common-multipart",
+    "transport-reqwest-rustls",
+    "transport-hyper",
+] }
+rusqlite = { version = "=0.39.0", features = ["bundled", "serde_json"] }
+tokio = { workspace = true }
+tempfile = "3"
+http = "1"
+tokio-tungstenite = { version = "0.28", default-features = false, features = [
+    "connect",
+] }
+tokio-tungstenite-wasm = { path = "../../vendor/tokio-tungstenite-wasm", features = [
+    "rustls-tls-native-roots",
+    "native-tls",
+] }
+
+uuid = { version = "1.17.0", features = ["v4", "serde"] }
+native-tls = "0.2.18"
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+] }
+webpki-roots = "1.0.10"
+x509-parser = "0.18.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rcgen = "0.14.8"
+
+[dev-dependencies]
+rand.workspace = true
+mockall = { workspace = true }
+wasm-bindgen-test = { workspace = true }
+spki = { version = "0.7.3", features = ["pem"] }
+scraper = "0.27.0"
+hex = "0.4.3"
+
+[features]
+allow-dangerous-env = ["muon/unsealed"]
+# Opt-in flag to allow insecure TLS for local/dev builds
+dev = ["insecure-tls"]
+insecure-tls = []
+# Used to be able to use a non-standard api (no atlas or prod)
+default = ["allow-dangerous-env"]
+
+test = ["dev"]
+test-prod = []
+test-load = []
+test-logging = []
+test-e2e = []

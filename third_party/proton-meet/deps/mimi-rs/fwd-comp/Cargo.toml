@@ -1,0 +1,20 @@
+[package]
+name = "fwd-comp"
+description = "Macros for turning structs in drafts forward compatible"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+proc-macro = true
+
+[features]
+tlspl = []
+serde = []
+
+[dependencies]
+syn = { version = "2.0", features = ["full"] }
+proc-macro2 = "1.0"
+quote = "1.0"
+
+[lints]
+workspace = true

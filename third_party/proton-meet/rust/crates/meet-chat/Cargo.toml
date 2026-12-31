@@ -1,0 +1,21 @@
+[package]
+name = "proton-meet-chat"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true, features = ["oid"] }
+mimi-content = { workspace = true }
+unicode-segmentation = "1.12"
+wasm-bindgen = { workspace = true, optional = true }
+
+[features]
+default = []
+wasm = ["dep:wasm-bindgen"]
+legacy-wire = []

@@ -1,0 +1,17 @@
+[package]
+name = "mimi-common"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+serde = ["dep:serde", "dep:serde_bytes", "mls-spec/serde"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_bytes = { version = "0.11", optional = true }
+mls-spec = { workspace = true, features = ["mls-extensions"] }
+hex = "0.4"
+
+[lints]
+workspace = true

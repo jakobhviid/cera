@@ -1,0 +1,1056 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Copyright by contributors to this project.
+// SPDX-License-Identifier: (Apache-2.0 OR MIT)
+
+use crate::{
+    client::MlsError,
+    group::{
+        proposal::ReInitProposal,
+        proposal_filter::{ProposalBundle, ProposalInfo},
+        AddProposal, ProposalType, RemoveProposal, Sender, UpdateProposal,
+    },
+    iter::wrap_iter,
+    mls_rules::CommitDirection,
+    protocol_version::ProtocolVersion,
+    time::MlsTime,
+    tree_kem::{
+        leaf_node_validator::{LeafNodeValidator, ValidationContext},
+        node::LeafIndex,
+        TreeKemPublic,
+    },
+    CipherSuiteProvider, ExtensionList, MlsRules,
+};
+
+use super::{
+    filtering_common::{filter_out_invalid_psks, ApplyProposalsOutput, ProposalApplier},
+    ProposalSource,
+};
+
+#[cfg(feature = "by_ref_proposal")]
+use crate::extension::ExternalSendersExt;
+
+#[cfg(all(
+    feature = "by_ref_proposal",
+    feature = "custom_proposal",
+    feature = "self_remove_proposal"
+))]
+use crate::group::SelfRemoveProposal;
+
+#[cfg(feature = "application_data")]
+use crate::group::application_data::{
+    application_data_from_extensions, ApplicationDataDictionary, ComponentData, APPLICATION_DATA,
+};
+
+use alloc::vec::Vec;
+#[cfg(feature = "application_data")]
+use mls_rs_codec::MlsEncode;
+#[cfg(feature = "application_data")]
+use mls_rs_core::extension::Extension;
+use mls_rs_core::{
+    error::IntoAnyError,
+    identity::{IdentityProvider, MemberValidationContext},
+    psk::PreSharedKeyStorage,
+};
+
+#[cfg(any(
+    feature = "custom_proposal",
+    not(any(mls_build_async, feature = "rayon"))
+))]
+use itertools::Itertools;
+
+use crate::group::ExternalInit;
+
+#[cfg(feature = "psk")]
+use crate::group::proposal::PreSharedKeyProposal;
+
+#[cfg(all(not(mls_build_async), feature = "rayon"))]
+use {crate::iter::ParallelIteratorExt, rayon::prelude::*};
+
+#[cfg(mls_build_async)]
+use futures::{StreamExt, TryStreamExt};
+
+impl<C, P, CSP, Rules> ProposalApplier<'_, C, P, CSP, Rules>
+where
+    C: IdentityProvider,
+    P: PreSharedKeyStorage,
+    CSP: CipherSuiteProvider,
+    Rules: MlsRules,
+{
+    #[cfg_attr(not(mls_build_async), maybe_async::must_be_sync)]
+    pub(super) async fn apply_proposals_from_member(
+        &self,
+        strategy: FilterStrategy,
+        commit_sender: LeafIndex,
+        proposals: ProposalBundle,
+        commit_time: Option<MlsTime>,
+    ) -> Result<ApplyProposalsOutput, MlsError> {
+        let proposals = filter_out_invalid_proposers(strategy, proposals)?;
+
+        let mut proposals: ProposalBundle =
+            filter_out_update_for_committer(strategy, commit_sender, proposals)?;
+
+        // We ignore the strategy here because the check above ensures all updates are from members
+        proposals.update_senders = proposals
+            .updates
+            .iter()
+            .map(leaf_index_of_update_sender)
+            .collect::<Result<_, _>>()?;
+
+        let mut proposals = filter_out_removal_of_committer(strategy, commit_sender, proposals)?;
+
+        filter_out_invalid_psks(
+            strategy,
+            self.cipher_suite_provider,
+            &mut proposals,
+            self.psk_storage,
+        )
+        .await?;
+
+        #[cfg(feature = "by_ref_proposal")]
+        let proposals = filter_out_invalid_group_extensions(
+            strategy,
+            proposals,
+            self.identity_provider,
+            commit_time,
+        )
+        .await?;
+
+        let proposals = filter_out_extra_group_context_extensions(strategy, proposals)?;
+
+        let proposals =
+            filter_out_invalid_reinit(strategy, proposals, self.original_context.protocol_version)?;
+
+        let proposals = filter_out_reinit_if_other_proposals(strategy.is_ignore(), proposals)?;
+        let proposals = filter_out_external_init(strategy, proposals)?;
+
+        #[cfg(all(
+            feature = "by_ref_proposal",
+            feature = "custom_proposal",
+            feature = "self_remove_proposal"
+        ))]
+        let proposals = filter_out_remove_if_self_remove_same_leaf(strategy, proposals)?;
+
+        #[cfg(feature = "application_data")]
+        let proposals = filter_out_invalid_application_data_updates(
+            strategy,
+            proposals,
+            &application_data_from_extensions(self.original_context.extensions())?
+                .unwrap_or_default(),
+            self.user_rules,
+        )?;
+
+        self.apply_proposal_changes(strategy, proposals, commit_time)
+            .await
+    }
+
+    #[cfg_attr(not(mls_build_async), maybe_async::must_be_sync)]
+    pub(super) async fn apply_proposal_changes(
+        &self,
+        strategy: FilterStrategy,
+        proposals: ProposalBundle,
+        commit_time: Option<MlsTime>,
+    ) -> Result<ApplyProposalsOutput, MlsError> {
+        match proposals.group_context_extensions_proposal().cloned() {
+            Some(p) => {
+                self.apply_proposals_with_new_capabilities(strategy, proposals, p, commit_time)
+                    .await
+            }
+            None => {
+                self.apply_tree_changes(
+                    strategy,
+                    proposals,
+                    &self.original_context.extensions,
+                    commit_time,
+                )
+                .await
+            }
+        }
+    }
+
+    #[cfg_attr(not(mls_build_async), maybe_async::must_be_sync)]
+    pub(super) async fn apply_tree_changes(
+        &self,
+        strategy: FilterStrategy,
+        proposals: ProposalBundle,
+        new_extensions: &ExtensionList,
+        commit_time: Option<MlsTime>,
+    ) -> Result<ApplyProposalsOutput, MlsError> {
+        let mut applied_proposals = self
+            .validate_new_nodes(strategy, proposals, new_extensions, commit_time)
+            .await?;
+
+        let mut new_tree = self.original_tree.clone();
+
+        let added = new_tree
+            .batch_edit(
+                &mut applied_proposals,
+                new_extensions,
+                self.identity_provider,
+                self.cipher_suite_provider,
+                strategy.is_ignore(),
+            )
+            .await?;
+
+        let new_context_extensions = applied_proposals
+            .group_context_extensions_proposal()
+            .map(|gce| gce.proposal.clone());
+        #[cfg(feature = "application_data")]
+        let mut new_context_extensions = new_context_extensions;
+        #[cfg(feature = "application_data")]
+        if !applied_proposals.app_data_update_proposals().is_empty() {
+            let mut context_extensions =
+                new_context_extensions.unwrap_or(self.original_context.extensions.clone());
+            self.apply_app_data_updates(&applied_proposals, &mut context_extensions)
+                .await?;
+
+            new_context_extensions = Some(context_extensions);
+        }
+
+        Ok(ApplyProposalsOutput {
+            applied_proposals,
+            new_tree,
+            indexes_of_added_kpkgs: added,
+            external_init_index: None,
+            new_context_extensions,
+        })
+    }
+
+    #[cfg_attr(not(mls_build_async), maybe_async::must_be_sync)]
+    async fn validate_new_nodes(
+        &self,
+        strategy: FilterStrategy,
+        mut proposals: ProposalBundle,
+        new_extensions: &ExtensionList,
+        commit_time: Option<MlsTime>,
+    ) -> Result<ProposalBundle, MlsError> {
+        let member_validation_context = MemberValidationContext::ForCommit {
+            current_context: self.original_context,
+            new_extensions,
+        };
+
+        let leaf_node_validator = &LeafNodeValidator::new(
+            self.cipher_suite_provider,
+            self.identity_provider,
+            member_validation_context,
+        );
+
+        let bad_indices: Vec<_> = wrap_iter(proposals.update_proposals())
+            .zip(wrap_iter(proposals.update_proposal_senders()))
+            .enumerate()
+            .filter_map(|(i, (p, &sender_index))| async move {
+                let res = {
+                    let leaf = &p.proposal.leaf_node;
+
+                    let res = leaf_node_validator
+                        .check_if_valid(
+                            leaf,
+                            ValidationContext::Update((
+                                &self.original_context.group_id,
+                                *sender_index,
+                                commit_time,
+                            )),
+                        )
+                        .await;
+
+                    let old_leaf = match self.original_tree.get_leaf_node(sender_index) {
+                        Ok(leaf) => leaf,
+                        Err(e) => return Some(Err(e)),
+                    };
+
+                    let valid_successor = self
+                        .identity_provider
+                        .valid_successor(
+                            &old_leaf.signing_identity,
+                            &leaf.signing_identity,
+                            new_extensions,
+                        )
+                        .await
+                        .map_err(|e| MlsError::IdentityProviderError(e.into_any_error()))
+                        .and_then(|valid| valid.then_some(()).ok_or(MlsError::InvalidSuccessor));
+
+                    res.and(valid_successor)
+                };
+
+                apply_strategy(strategy, p.is_by_reference(), res)
+                    .map(|b| (!b).then_some(i))
+                    .transpose()
+            })
+            .try_collect()
+            .await?;
+
+        bad_indices.into_iter().rev().for_each(|i| {
+            proposals.remove::<UpdateProposal>(i);
+            proposals.update_senders.remove(i);
+        });
+
+        let bad_indices: Vec<_> = wrap_iter(proposals.add_proposals())
+            .enumerate()
+            .filter_map(|(i, p)| async move {
+                let res = self
+                    .validate_new_node(leaf_node_validator, &p.proposal.key_package, commit_time)
+                    .await;
+
+                apply_strategy(strategy, p.is_by_reference(), res)
+                    .map(|b| (!b).then_some(i))
+                    .transpose()
+            })
+            .try_collect()
+            .await?;
+
+        bad_indices
+            .into_iter()
+            .rev()
+            .for_each(|i| proposals.remove::<AddProposal>(i));
+
+        Ok(proposals)
+    }
+
+    #[cfg_attr(not(mls_build_async), maybe_async::must_be_sync)]
+    #[cfg(feature = "application_data")]
+    pub(super) async fn apply_app_data_updates(
+        &self,
+        applied_proposals: &ProposalBundle,
+        context_extensions: &mut ExtensionList,
+    ) -> Result<(), MlsError> {
+        let mut application_data =
+            application_data_from_extensions(context_extensions)?.unwrap_or_default();
+
+        for proposal in applied_proposals.app_data_update_proposals() {
+            match &proposal.proposal.op {
+                crate::group::proposal::AppDataUpdateOperation::Remove => {
+                    application_data.component_data.retain(|component| {
+                        component.component_id != proposal.proposal.component_id
+                    });
+                }
+                crate::group::proposal::AppDataUpdateOperation::Update(update) => {
+                    let component_data = application_data
+                        .component_data
+                        .iter_mut()
+                        .find(|component| component.component_id == proposal.proposal.component_id)
+                        .map(|component| &mut component.data);
+                    let updated = self
+                        .user_rules
+                        .update_components(
+                            proposal.proposal.component_id,
+                            component_data.as_ref().map(|v| v.as_slice()),
+                            update,
+                            &self.original_tree.roster(),
+                        )
+                        .await
+                        .map_err(|e| MlsError::MlsRulesError(e.into_any_error()))?;
+
+                    match component_data {
+                        Some(data) => *data = updated,
+                        None => {
+                            let new_component = ComponentData {
+                                component_id: proposal.proposal.component_id,
+                                data: updated,
+                            };
+
+                            // ensure components are sorted by component id
+                            match application_data
+                                .component_data
+                                .iter()
+                                .position(|component| {
+                                    component.component_id > proposal.proposal.component_id
+                                }) {
+                                Some(index) => {
+                                    application_data.component_data.insert(index, new_component)
+                                }
+                                None => application_data.component_data.push(new_component),
+                            }
+                        }
+                    }
+                }
+                // already filtered out
+                crate::group::proposal::AppDataUpdateOperation::Invalid => {}
+            }
+        }
+
+        let encoded = application_data.mls_encode_to_vec()?;
+        match context_extensions
+            .0
+            .iter_mut()
+            .find(|extension| extension.extension_type == APPLICATION_DATA)
+        {
+            Some(extension) => extension.extension_data = encoded,
+            None => context_extensions
+                .0
+                .push(Extension::new(APPLICATION_DATA, encoded)),
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum FilterStrategy {
+    IgnoreByRef,
+    IgnoreNone,
+}
+
+impl From<CommitDirection> for FilterStrategy {
+    fn from(value: CommitDirection) -> Self {
+        match value {
+            CommitDirection::Send => FilterStrategy::IgnoreByRef,
+            CommitDirection::Receive => FilterStrategy::IgnoreNone,
+        }
+    }
+}
+
+impl FilterStrategy {
+    pub(super) fn ignore(self, by_ref: bool) -> bool {
+        match self {
+            FilterStrategy::IgnoreByRef => by_ref,
+            FilterStrategy::IgnoreNone => false,
+        }
+    }
+
+    fn is_ignore(self) -> bool {
+        match self {
+            FilterStrategy::IgnoreByRef => true,
+            FilterStrategy::IgnoreNone => false,
+        }
+    }
+}
+
+pub(crate) fn apply_strategy(
+    strategy: FilterStrategy,
+    by_ref: bool,
+    r: Result<(), MlsError>,
+) -> Result<bool, MlsError> {
+    r.map(|_| true)
+        .or_else(|error| strategy.ignore(by_ref).then_some(false).ok_or(error))
+}
+
+#[cfg(all(
+    feature = "by_ref_proposal",
+    feature = "custom_proposal",
+    feature = "self_remove_proposal"
+))]
+fn filter_out_remove_if_self_remove_same_leaf(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    let self_removed_leaves: Vec<Option<u32>> = proposals
+        .by_type::<SelfRemoveProposal>()
+        .map(|p| match p.sender {
+            Sender::Member(sender) => Some(sender),
+            _ => None,
+        })
+        .collect();
+
+    proposals.retain_by_type::<RemoveProposal, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            (!self_removed_leaves.contains(&Some(*p.proposal.to_remove)))
+                .then_some(())
+                .ok_or(MlsError::CommitterSelfRemoval),
+        )
+    })?;
+    Ok(proposals)
+}
+
+fn filter_out_update_for_committer(
+    strategy: FilterStrategy,
+    commit_sender: LeafIndex,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    proposals.retain_by_type::<UpdateProposal, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            (p.sender != Sender::Member(*commit_sender))
+                .then_some(())
+                .ok_or(MlsError::InvalidCommitSelfUpdate),
+        )
+    })?;
+    Ok(proposals)
+}
+
+fn filter_out_removal_of_committer(
+    strategy: FilterStrategy,
+    commit_sender: LeafIndex,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    proposals.retain_by_type::<RemoveProposal, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            (p.proposal.to_remove != commit_sender)
+                .then_some(())
+                .ok_or(MlsError::CommitterSelfRemoval),
+        )
+    })?;
+    #[cfg(all(
+        feature = "by_ref_proposal",
+        feature = "custom_proposal",
+        feature = "self_remove_proposal"
+    ))]
+    proposals.retain_by_type::<SelfRemoveProposal, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            match p.sender {
+                Sender::Member(sender) => commit_sender != LeafIndex::try_from(sender)?,
+                _ => false,
+            }
+            .then_some(())
+            .ok_or(MlsError::CommitterSelfRemoval),
+        )
+    })?;
+    Ok(proposals)
+}
+
+#[cfg(feature = "by_ref_proposal")]
+#[cfg_attr(not(mls_build_async), maybe_async::must_be_sync)]
+async fn filter_out_invalid_group_extensions<C>(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+    identity_provider: &C,
+    commit_time: Option<MlsTime>,
+) -> Result<ProposalBundle, MlsError>
+where
+    C: IdentityProvider,
+{
+    let mut bad_indices = Vec::new();
+
+    for (i, p) in proposals.by_type::<ExtensionList>().enumerate() {
+        let ext = p.proposal.get_as::<ExternalSendersExt>();
+
+        let res = match ext {
+            Ok(None) => Ok(()),
+            Ok(Some(extension)) => extension
+                .verify_all(identity_provider, commit_time, &p.proposal)
+                .await
+                .map_err(|e| MlsError::IdentityProviderError(e.into_any_error())),
+            Err(e) => Err(MlsError::from(e)),
+        };
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            bad_indices.push(i);
+        }
+    }
+
+    bad_indices
+        .into_iter()
+        .rev()
+        .for_each(|i| proposals.remove::<ExtensionList>(i));
+
+    Ok(proposals)
+}
+
+fn filter_out_extra_group_context_extensions(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    let mut found = false;
+
+    proposals.retain_by_type::<ExtensionList, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            (!core::mem::replace(&mut found, true))
+                .then_some(())
+                .ok_or(MlsError::MoreThanOneGroupContextExtensionsProposal),
+        )
+    })?;
+
+    Ok(proposals)
+}
+
+fn filter_out_invalid_reinit(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+    protocol_version: ProtocolVersion,
+) -> Result<ProposalBundle, MlsError> {
+    proposals.retain_by_type::<ReInitProposal, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            (p.proposal.version >= protocol_version)
+                .then_some(())
+                .ok_or(MlsError::InvalidProtocolVersionInReInit),
+        )
+    })?;
+
+    Ok(proposals)
+}
+
+fn filter_out_reinit_if_other_proposals(
+    filter: bool,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    let proposal_count = proposals.length();
+
+    let has_reinit_and_other_proposal =
+        !proposals.reinit_proposals().is_empty() && proposal_count != 1;
+
+    if has_reinit_and_other_proposal {
+        let any_by_val = proposals.reinit_proposals().iter().any(|p| p.is_by_value());
+
+        if any_by_val || !filter {
+            return Err(MlsError::OtherProposalWithReInit);
+        }
+
+        let has_other_proposal_type = proposal_count > proposals.reinit_proposals().len();
+
+        if has_other_proposal_type {
+            proposals.reinitializations = Vec::new();
+        } else {
+            proposals.reinitializations.truncate(1);
+        }
+    }
+
+    Ok(proposals)
+}
+
+fn filter_out_external_init(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    proposals.retain_by_type::<ExternalInit, _, _>(|p| {
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            Err(MlsError::InvalidProposalTypeForSender),
+        )
+    })?;
+
+    Ok(proposals)
+}
+
+#[cfg(feature = "application_data")]
+fn filter_out_invalid_application_data_updates<Rules>(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+    application_data: &ApplicationDataDictionary,
+    user_rules: &Rules,
+) -> Result<ProposalBundle, MlsError>
+where
+    Rules: MlsRules,
+{
+    use std::collections::HashSet;
+
+    use crate::group::proposal::{AppDataUpdateOperation, AppDataUpdateProposal};
+    let supported_components = user_rules
+        .supported_components()
+        .iter()
+        .collect::<HashSet<_>>();
+
+    let mut updated = HashSet::new();
+    let mut removed = HashSet::new();
+
+    proposals.retain_by_type::<AppDataUpdateProposal, _, _>(|p| {
+        let proposal = &p.proposal;
+        // the component must be supported by the application
+        let mut condition = supported_components.contains(&p.proposal.component_id);
+
+        match p.proposal.op {
+            AppDataUpdateOperation::Invalid => condition = false,
+            AppDataUpdateOperation::Update(_) => {
+                condition = condition
+                // there cannot be update and remove operations for the same component
+                && !removed.contains(&p.proposal.component_id);
+                updated.insert(p.proposal.component_id);
+            }
+            AppDataUpdateOperation::Remove => {
+                condition = condition
+                // the remove operation must refer to existing state
+                && application_data
+                    .component_data
+                    .iter()
+                    .any(|component| component.component_id == proposal.component_id)
+                // there cannot be multiple remove operations for the same component
+                && !removed.contains(&p.proposal.component_id)
+                // there cannot be update and remove operations for the same component
+                && !updated.contains(&p.proposal.component_id);
+                removed.insert(p.proposal.component_id);
+            }
+        }
+
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            condition
+                .then_some(())
+                .ok_or(MlsError::InvalidApplicationDataUpdateProposal),
+        )
+    })?;
+
+    Ok(proposals)
+}
+
+// Validate that a given sender is allowed to propose a proposal of the given type,
+// considering whether the proposal is by-value, by-reference, or locally injected.
+// Returns Ok(()) if allowed, or Err(InvalidProposalTypeForSender) otherwise.
+pub(crate) fn proposer_can_propose(
+    proposer: Sender,
+    proposal_type: ProposalType,
+    source: &ProposalSource,
+) -> Result<(), MlsError> {
+    let can_propose = match (proposer, source) {
+        // Local proposals are injected by MlsRules::filter_proposals and are not transmitted
+        // on the wire. The proposer-can-propose rules enforced here apply to wire proposals;
+        // for local proposals, validation is the application's responsibility via
+        // [`MlsRules::filter_proposals`](crate::group::mls_rules::MlsRules::filter_proposals).
+        //
+        // The exception: a NewMemberProposal sender may only locally inject an Add,
+        // because that is the only proposal type this sender is allowed to produce per the spec.
+        (Sender::NewMemberProposal, ProposalSource::Local) => {
+            matches!(proposal_type, ProposalType::ADD)
+        }
+        (_, ProposalSource::Local) => true,
+        (Sender::Member(_), ProposalSource::ByValue) => matches!(
+            proposal_type,
+            ProposalType::ADD
+                | ProposalType::REMOVE
+                | ProposalType::PSK
+                | ProposalType::RE_INIT
+                | ProposalType::GROUP_CONTEXT_EXTENSIONS
+        ),
+        (Sender::Member(_), ProposalSource::ByReference(_)) => {
+            let can_propose = matches!(
+                proposal_type,
+                ProposalType::ADD
+                    | ProposalType::UPDATE
+                    | ProposalType::REMOVE
+                    | ProposalType::PSK
+                    | ProposalType::RE_INIT
+                    | ProposalType::GROUP_CONTEXT_EXTENSIONS
+            );
+            #[cfg(all(
+                feature = "by_ref_proposal",
+                feature = "custom_proposal",
+                feature = "self_remove_proposal"
+            ))]
+            let can_propose = can_propose || matches!(proposal_type, ProposalType::SELF_REMOVE);
+            can_propose
+        }
+        #[cfg(feature = "by_ref_proposal")]
+        (Sender::External(_), ProposalSource::ByValue) => false,
+        #[cfg(all(feature = "by_ref_proposal", feature = "application_data"))]
+        (Sender::External(_), _) => matches!(
+            proposal_type,
+            ProposalType::ADD
+                | ProposalType::REMOVE
+                | ProposalType::RE_INIT
+                | ProposalType::PSK
+                | ProposalType::GROUP_CONTEXT_EXTENSIONS
+                | ProposalType::APP_DATA_UPDATE
+        ),
+        #[cfg(all(feature = "by_ref_proposal", not(feature = "application_data")))]
+        (Sender::External(_), _) => matches!(
+            proposal_type,
+            ProposalType::ADD
+                | ProposalType::REMOVE
+                | ProposalType::RE_INIT
+                | ProposalType::PSK
+                | ProposalType::GROUP_CONTEXT_EXTENSIONS
+        ),
+        (Sender::NewMemberCommit, ProposalSource::ByValue) => matches!(
+            proposal_type,
+            ProposalType::REMOVE | ProposalType::PSK | ProposalType::EXTERNAL_INIT
+        ),
+        (Sender::NewMemberCommit, ProposalSource::ByReference(_)) => false,
+        (Sender::NewMemberProposal, ProposalSource::ByValue) => false,
+        (Sender::NewMemberProposal, ProposalSource::ByReference(_)) => {
+            matches!(proposal_type, ProposalType::ADD)
+        }
+    };
+
+    can_propose
+        .then_some(())
+        .ok_or(MlsError::InvalidProposalTypeForSender)
+}
+
+pub(crate) fn filter_out_invalid_proposers(
+    strategy: FilterStrategy,
+    mut proposals: ProposalBundle,
+) -> Result<ProposalBundle, MlsError> {
+    for i in (0..proposals.add_proposals().len()).rev() {
+        let p = &proposals.add_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::ADD, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<AddProposal>(i);
+        }
+    }
+
+    for i in (0..proposals.update_proposals().len()).rev() {
+        let p = &proposals.update_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::UPDATE, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<UpdateProposal>(i);
+            proposals.update_senders.remove(i);
+        }
+    }
+
+    for i in (0..proposals.remove_proposals().len()).rev() {
+        let p = &proposals.remove_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::REMOVE, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<RemoveProposal>(i);
+        }
+    }
+
+    #[cfg(all(
+        feature = "by_ref_proposal",
+        feature = "custom_proposal",
+        feature = "self_remove_proposal"
+    ))]
+    for i in (0..proposals.self_remove_proposals().len()).rev() {
+        let p = &proposals.self_remove_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::SELF_REMOVE, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<SelfRemoveProposal>(i);
+        }
+    }
+
+    #[cfg(feature = "psk")]
+    for i in (0..proposals.psk_proposals().len()).rev() {
+        let p = &proposals.psk_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::PSK, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<PreSharedKeyProposal>(i);
+        }
+    }
+
+    for i in (0..proposals.reinit_proposals().len()).rev() {
+        let p = &proposals.reinit_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::RE_INIT, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<ReInitProposal>(i);
+        }
+    }
+
+    for i in (0..proposals.external_init_proposals().len()).rev() {
+        let p = &proposals.external_init_proposals()[i];
+        let res = proposer_can_propose(p.sender, ProposalType::EXTERNAL_INIT, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<ExternalInit>(i);
+        }
+    }
+
+    for i in (0..proposals.group_context_ext_proposals().len()).rev() {
+        let p = &proposals.group_context_ext_proposals()[i];
+        let gce_type = ProposalType::GROUP_CONTEXT_EXTENSIONS;
+        let res = proposer_can_propose(p.sender, gce_type, &p.source);
+
+        if !apply_strategy(strategy, p.is_by_reference(), res)? {
+            proposals.remove::<ExtensionList>(i);
+        }
+    }
+
+    Ok(proposals)
+}
+
+fn leaf_index_of_update_sender(p: &ProposalInfo<UpdateProposal>) -> Result<LeafIndex, MlsError> {
+    match p.sender {
+        Sender::Member(i) => LeafIndex::try_from(i),
+        _ => Err(MlsError::InvalidProposalTypeForSender),
+    }
+}
+
+#[cfg(feature = "custom_proposal")]
+pub(super) fn filter_out_unsupported_custom_proposals(
+    proposals: &mut ProposalBundle,
+    tree: &TreeKemPublic,
+    strategy: FilterStrategy,
+) -> Result<(), MlsError> {
+    let supported_types = proposals
+        .custom_proposal_types()
+        .filter(|t| tree.can_support_proposal(*t))
+        .collect_vec();
+
+    proposals.retain_custom(|p| {
+        let proposal_type = p.proposal.proposal_type();
+
+        apply_strategy(
+            strategy,
+            p.is_by_reference(),
+            supported_types
+                .contains(&proposal_type)
+                .then_some(())
+                .ok_or(MlsError::UnsupportedCustomProposal(proposal_type)),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+    use crate::group::{proposal_ref::ProposalRef, ProposalType, Sender};
+    use assert_matches::assert_matches;
+
+    fn by_ref_source() -> ProposalSource {
+        ProposalSource::ByReference(ProposalRef::new_fake(vec![1, 2, 3]))
+    }
+
+    // All proposal types relevant to the function under test.
+    fn all_proposal_types() -> Vec<ProposalType> {
+        let types = vec![
+            ProposalType::ADD,
+            ProposalType::UPDATE,
+            ProposalType::REMOVE,
+            ProposalType::PSK,
+            ProposalType::RE_INIT,
+            ProposalType::EXTERNAL_INIT,
+            ProposalType::GROUP_CONTEXT_EXTENSIONS,
+        ];
+        #[cfg(all(
+            feature = "by_ref_proposal",
+            feature = "custom_proposal",
+            feature = "self_remove_proposal"
+        ))]
+        let types = {
+            let mut t = types;
+            t.push(ProposalType::SELF_REMOVE);
+            t
+        };
+        types
+    }
+
+    /// Helper that asserts proposer_can_propose returns Ok for `allowed` types
+    /// and Err(InvalidProposalTypeForSender) for all others.
+    fn assert_allowed(sender: Sender, source: &ProposalSource, allowed: &[ProposalType]) {
+        for pt in all_proposal_types() {
+            let result = proposer_can_propose(sender, pt, source);
+            if allowed.contains(&pt) {
+                assert!(
+                    result.is_ok(),
+                    "Expected {:?} with {:?} source to be allowed for {:?}, but got Err",
+                    sender,
+                    source,
+                    pt
+                );
+            } else {
+                assert_matches!(result, Err(MlsError::InvalidProposalTypeForSender));
+            }
+        }
+    }
+
+    // --- Local source tests ---
+
+    #[test]
+    fn member_local_allows_all_proposal_types() {
+        let allowed = all_proposal_types();
+        assert_allowed(Sender::Member(0), &ProposalSource::Local, &allowed);
+    }
+
+    #[test]
+    fn new_member_commit_local_allows_all_proposal_types() {
+        let allowed = all_proposal_types();
+        assert_allowed(Sender::NewMemberCommit, &ProposalSource::Local, &allowed);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn external_local_allows_all_proposal_types() {
+        let allowed = all_proposal_types();
+        assert_allowed(Sender::External(0), &ProposalSource::Local, &allowed);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn new_member_proposal_local_allows_only_add() {
+        assert_allowed(
+            Sender::NewMemberProposal,
+            &ProposalSource::Local,
+            &[ProposalType::ADD],
+        );
+    }
+
+    #[test]
+    fn member_by_value_allows_correct_types() {
+        let allowed = vec![
+            ProposalType::ADD,
+            ProposalType::REMOVE,
+            ProposalType::PSK,
+            ProposalType::RE_INIT,
+            ProposalType::GROUP_CONTEXT_EXTENSIONS,
+        ];
+        assert_allowed(Sender::Member(0), &ProposalSource::ByValue, &allowed);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn member_by_reference_allows_correct_types() {
+        let allowed = vec![
+            ProposalType::ADD,
+            ProposalType::UPDATE,
+            ProposalType::REMOVE,
+            ProposalType::PSK,
+            ProposalType::RE_INIT,
+            ProposalType::GROUP_CONTEXT_EXTENSIONS,
+            #[cfg(all(
+                feature = "by_ref_proposal",
+                feature = "custom_proposal",
+                feature = "self_remove_proposal"
+            ))]
+            ProposalType::SELF_REMOVE,
+        ];
+
+        assert_allowed(Sender::Member(0), &by_ref_source(), &allowed);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn external_by_value_rejects_all() {
+        assert_allowed(Sender::External(0), &ProposalSource::ByValue, &[]);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn external_by_reference_allows_correct_types() {
+        let allowed = vec![
+            ProposalType::ADD,
+            ProposalType::REMOVE,
+            ProposalType::RE_INIT,
+            ProposalType::PSK,
+            ProposalType::GROUP_CONTEXT_EXTENSIONS,
+        ];
+        assert_allowed(Sender::External(0), &by_ref_source(), &allowed);
+    }
+
+    #[test]
+    fn new_member_commit_by_value_allows_correct_types() {
+        let allowed = vec![
+            ProposalType::REMOVE,
+            ProposalType::PSK,
+            ProposalType::EXTERNAL_INIT,
+        ];
+        assert_allowed(Sender::NewMemberCommit, &ProposalSource::ByValue, &allowed);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn new_member_commit_by_reference_rejects_all() {
+        assert_allowed(Sender::NewMemberCommit, &by_ref_source(), &[]);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn new_member_proposal_by_value_rejects_all() {
+        assert_allowed(Sender::NewMemberProposal, &ProposalSource::ByValue, &[]);
+    }
+
+    #[cfg(feature = "by_ref_proposal")]
+    #[test]
+    fn new_member_proposal_by_reference_allows_only_add() {
+        assert_allowed(
+            Sender::NewMemberProposal,
+            &by_ref_source(),
+            &[ProposalType::ADD],
+        );
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "mimi-room-policy"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+serde = ["dep:serde", "dep:serde_bytes", "mls-spec/serde", "fwd-comp/serde"]
+# when used without mimi-protocol
+standalone = []
+
+[dependencies]
+fwd-comp = { workspace = true, features = ["tlspl"] }
+mimi-common.workspace = true
+thiserror = "2"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_bytes = { version = "0.11", optional = true }
+mls-spec = { workspace = true, features = ["mls-extensions"] }
+hex = "0.4"
+strum = { version = "0.27", default-features = false, features = ["derive"] }
+
+[dev-dependencies]
+mls-rs = { version = "0.51", features = ["application_data"] }
+mls-rs-crypto-rustcrypto = "0.19"
+eyre = "0.6"
+
+[lints]
+workspace = true

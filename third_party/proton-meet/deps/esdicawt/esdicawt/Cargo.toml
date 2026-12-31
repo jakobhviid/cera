@@ -1,0 +1,70 @@
+[package]
+name = "esdicawt"
+edition.workspace = true
+version.workspace = true
+description = "SD-CWT"
+authors.workspace = true
+
+[features]
+default = []
+pem = ["dep:pkcs8", "pkcs8?/pem", "cose-key-set/pem", "cose-key-confirmation/pem"]
+ed25519 = ["dep:ed25519-dalek", "cose-key-confirmation/ed25519", "dep:sha2"]
+p256 = ["dep:p256", "cose-key-confirmation/p256", "dep:sha2"]
+p384 = ["dep:p384", "cose-key-confirmation/p384", "dep:sha2"]
+test-utils = ["ed25519", "p256", "p384", "dep:sha2", "cose-key-confirmation/ed25519", "cose-key-confirmation/p256", "cose-key-confirmation/p384", "status"]
+test-vectors = ["test-utils"]
+status = ["dep:status-list", "esdicawt-spec/status"]
+artificial-time = []
+
+[dependencies]
+esdicawt-spec.workspace = true
+cose-key-set.workspace = true
+cose-key.workspace = true
+cose-key-confirmation.workspace = true
+signature = { workspace = true, features = ["std", "digest"] }
+digest.workspace = true
+rand_core = { workspace = true, features = ["std"] }
+ciborium.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+pkcs8 = { workspace = true, optional = true }
+tailcall.workspace = true
+serde_repr.workspace = true
+enum-variants-strings.workspace = true
+status-list = { workspace = true, optional = true }
+url.workspace = true
+
+sha2 = { optional = true, workspace = true }
+ed25519-dalek = { optional = true, workspace = true, features = ["rand_core", "pem", "serde", "batch"] }
+p256 = { optional = true, workspace = true }
+p384 = { optional = true, workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"
+getrandom = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+esdicawt = { workspace = true, features = ["pem", "test-utils", "test-vectors", "ed25519", "p256", "p384", "status"] }
+serde = { workspace = true, features = ["derive"] }
+cose-key-confirmation = { workspace = true, features = ["ed25519", "p256", "p384"] }
+rand.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+wasm-bindgen-test.workspace = true
+hex.workspace = true
+spice-oidc-cwt = { workspace = true }
+derive_builder.workspace = true
+serde_repr.workspace = true
+blake3 = { version = "1.8", features = ["traits-preview"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = "0.6"
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "verify"
+path = "benches/verify.rs"
+harness = false

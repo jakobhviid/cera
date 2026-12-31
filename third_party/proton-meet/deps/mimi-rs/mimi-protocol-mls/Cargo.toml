@@ -1,0 +1,30 @@
+[package]
+name = "mimi-protocol-mls"
+version = "0.5.0"
+edition = "2024"
+
+[features]
+default = ["serde"]
+fanout-draft-03-compat = []
+serde = ["dep:serde", "dep:serde_repr", "dep:serde_bytes", "mls-spec/serde", "mimi-common/serde"]
+mls-semiprivate-message = []
+mls-associated-parties = ["mls-spec/draft-kohbrok-mls-associated-parties"]
+mls-sd-cwt-credential = ["mls-spec/draft-mahy-mls-sd-cwt-credential"]
+mls-extensions = ["mls-spec/draft-ietf-mls-extensions"]
+
+[dependencies]
+mimi-common = {workspace = true}
+mls-spec = { workspace = true, features = [
+    "draft-mahy-mls-semiprivatemessage",
+] }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_bytes = { version = "0.11", optional = true }
+serde_repr = { version = "0.1", optional = true }
+const_format = "0.2"
+
+[dev-dependencies]
+color-eyre = "0.6"
+postcard = { version = "1", features = ["use-std"] }
+
+[lints]
+workspace = true
