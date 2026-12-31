@@ -1529,12 +1529,16 @@ than a package holds, the rest is cut into wave 8 beside the window that needs i
 
 **What GNOME's windows still decide, moved with the package that needs it** (7D's inventory, 2026-12-30; each
 package moves these into the core first, with tests and no behaviour change, before its Swift):
-- *11A* (from 8E and 11B): `mac/release.sh` is where Sparkle's appcast signature joins (as Vox Nubis's
-  `ci/sign-mac-update.sh` from its `ci/release.sh`); `SPARKLE = True` in `ci/cask.py` joins the same commit
-  (`auto_updates true`). `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac part the
-  default again). The first `publish BUILD beta --mac` is the Mac part's first real publish: after it, check the
-  tap's own audit, `brew install --cask jakobhviid/tap/cera@beta` on a test VM, and the page offering the Mac.
-- *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
+- *The first Mac beta* (from 11A and 11B, to check at its publish): `publish BUILD beta --mac` is the Mac part's first
+  real publish: afterwards the tap's own audit, `brew install --cask jakobhviid/tap/cera@beta` on a test VM, the page
+  offering the Mac, and row 9 in a Developer ID build (an installed release updating from the live feed, the cask's
+  `auto_updates true` leaving it to Sparkle). `--mac` on `build` and `publish` goes away when the Mac app is released.
+- *The Mac's updates, left from 11A* (merged 2026-12-31, wire protocol 19, `cera_core::updates`, `remote/restart.rs`):
+  release notes in the appcast items (Sparkle's window shows none; Vox Nubis's `mac_notes`); while a restart waits for
+  an editor, Sparkle's window still offers Install and Relaunch and nothing says it waits (the core could say Linux's
+  words, "…once the event or contact being edited is closed"); the update notice wraps over four lines in Mail's
+  narrow sidebar (the build number could go for a stable item). To check on the VM: a composer's draft across an
+  update's restart (cleaning up the test draft), and Get Beta Versions switched in the Mac's Settings.
 - *Settings on the Mac, what is left* (from 9A, merged 2026-12-30), for the package nearest each: Secondary Time Zone
   and Default Calendar pickers (10D); Blocked Senders, New Mail per account on the Notifications page (Inbox Only,
   Inbox and Chosen Folders, None, with the folder switches; a store read and write per account) and the filter rules
@@ -1644,7 +1648,7 @@ first plan had one.
 
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
-| 11A | **Sparkle and the restart** | Get Beta Versions; A running Cera restarts as the new version after an update | `mac/Core/Updates/` (Sparkle in the core, the outer bundle as host, the update said as a notice and a menu bar row, `update_restart` across the apps), `site/` (the appcast), `ci/release.sh publish` (Sparkle's signature) | none | yes (a Dev build updated from a feed given on its command line, as Vox Nubis's) | Opus |
+| 11A | **Sparkle and the restart** (merged 2026-12-31: Sparkle in the core replacing the outer bundle, proved in a Dev build on test VM 2; the notice and the menu bar row; `update_restart` holding for a message on its way or an editor open, the apps reopened after; Get Beta Versions as Sparkle's beta channel; `ci/sign-mac-update.sh`, the appcast in `site/build.py`, `SPARKLE = True`) | Get Beta Versions; A running Cera restarts as the new version after an update | `mac/Core/Updates/` | none | yes | Opus |
 | 11B | **The cask** (merged 2026-12-31: `on_macos` in both casks, one `app "Cera Mail.app"`, `uninstall quit:` for the four bundle ids, `zap` by exact names, `--mac-sha256` and `--keep-mac-of`; installed, upgraded four ways and zapped on test VM 2) | none (the release) | `ci/cask.py` | none | yes | Sonnet |
 | 11C | **The Mac's own integration** | Default app for `mailto:`, `.ics`, `.vcf`; Shortcuts and Focus filters; Desktop search (Spotlight, opt-in); Keys follow the keyboard's layout (Danish) | `mac/Core/Spotlight/`, App Intents in each app, the Info.plists' types | none | yes | Sonnet |
 
@@ -1796,6 +1800,10 @@ Each passes alone and has failed in a gate while other agents built on the machi
   time (`RUST_BACKTRACE=1`).
 
 ## To decide with the maintainer
+
+- **Back up Cera's Sparkle key** (11A, 2026-12-31): `~/.config/cera-release/sparkle-ed25519.pem` on the workstation
+  (mode 600; its public half in `mac/Config/Base.xcconfig`), made as Vox Nubis's is. Keep it where the signing
+  certificates are kept: if it is lost, every installed copy stops trusting updates. Only the maintainer can do this.
 
 - **A change waiting to tell people is lost if Cera crashes** (EV3b, 2026-12-30): the wait is Cera's, in memory, so
   nothing reached Proton and nothing is half done, but the change is gone. Keep it so, or keep waiting changes on
