@@ -159,6 +159,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A link or a file opened with this app (Finder, a web page, Open With): taken to what the app does with it.
     func application(_ application: NSApplication, open urls: [URL]) { Outside.shared.take(urls) }
 
+    /// The file promises a drag left on the drag pasteboard go before the app quits: AppKit resolves every promise
+    /// still there as it terminates, and a file promise no app asked for waits for ever (seen on test VM 2, 10G2: the
+    /// app routed to quit never ended).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        NSPasteboard(name: .drag).clearContents()
+        CeraDrag.shared.writing = []
+        return .terminateNow
+    }
+
     /// The files a drag out staged (`CeraDrag.staging`) go with the app.
     func applicationWillTerminate(_ notification: Notification) { CeraDrag.clearStaging() }
 }

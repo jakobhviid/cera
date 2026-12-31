@@ -61,6 +61,8 @@ struct MailWindow: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            // What a drag of Cera's items over an inline reply would do, or why not.
+            .overlay(alignment: .bottom) { DragHintLine() }
             .toolbar { ConversationToolbar(model: model) }
         }
         .onAppear { mail.open() }

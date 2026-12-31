@@ -91,7 +91,6 @@ final class BodyText: NSTextView {
         textContainerInset = NSSize(width: 12, height: 10)
         font = Self.font
         typingAttributes = Self.attributes(.paragraph)
-        registerForDraggedTypes([.fileURL, .ceraItems])
         setAccessibilityLabel("Message")
     }
 
@@ -584,6 +583,12 @@ final class BodyText: NSTextView {
 
     // MARK: Drops and pastes
 
+    /// The types a drop may bring: the text view's own, files and Cera's items. NSTextView registers these again itself
+    /// whenever it changes (`updateDragTypeRegistration`), so a `registerForDraggedTypes` of ours would be lost.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + [.fileURL, .ceraItems]
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let carried = CeraDrag.carried(on: sender.draggingPasteboard)
         guard !carried.isEmpty else { return super.draggingEntered(sender) }
@@ -598,6 +603,16 @@ final class BodyText: NSTextView {
     override func draggingExited(_ sender: NSDraggingInfo?) {
         CeraDrag.shared.left()
         super.draggingExited(sender)
+    }
+
+    /// NSTextView's own turns down what it cannot read as text; Cera's items are the core's to take.
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        CeraDrag.carried(on: sender.draggingPasteboard).isEmpty ? super.prepareForDragOperation(sender) : true
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        CeraDrag.shared.left()
+        super.draggingEnded(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

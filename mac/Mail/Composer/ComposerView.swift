@@ -16,6 +16,7 @@ struct ComposerWindow: View {
     var body: some View {
         let model = Composers.shared.model(for: key)
         ComposerView(model: model)
+            .overlay(alignment: .bottom) { DragHintLine() }
             .frame(minWidth: 560, minHeight: 420)
             .background(WindowReader { model.window = $0 })
             .navigationTitle(model.state?.windowTitle ?? "New Message")

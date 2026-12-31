@@ -3596,6 +3596,12 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   AppKit draws the drag (Mail's list, Calendar's grid), written only when the other app asks, to the place the sandbox
   grants it; SwiftUI's lists (Contacts') hand an item provider whose file is written, when asked, into the app's own
   temporary folder (`CeraDrag.staging`, 0700), emptied at the next drag and at quit (no Flatpak impact: the Mac only).
+  Three traps met on test VM 2 (10G2): NSTableView begins its drag without `beginDraggingSession` on itself, so Mail's
+  list writes the core's writers onto the drag's pasteboard in `draggingSession(_:willBeginAt:forRowIndexes:)`; a text
+  view registers its drag types again itself and turns down what it cannot read, so the composer's body adds Cera's
+  items in `acceptableDragTypes` and takes them in `prepareForDragOperation`; and AppKit resolves every promise left on
+  the drag pasteboard as an app terminates, where a file promise no app asked for waits for ever, so each app clears
+  the drag pasteboard in `applicationShouldTerminate`.
   Cera Mail carries the network client entitlement for the web view alone, since without it WebKit's content process
   ends and nothing is drawn (measured, 2026-12-30); the rule list, not the sandbox, is what keeps a body from the
   network, as on Linux, and on the VM it did (docs/design/mac-process-model.md, 11, row 8).

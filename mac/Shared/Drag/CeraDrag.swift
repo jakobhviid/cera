@@ -48,6 +48,9 @@ final class CeraDrag {
 
     /// The core's answer for a drag of `keys` beginning now, waited for here since AppKit asks as the drag begins;
     /// none where nothing is to be dragged.
+    /// The writers of the drag under way, kept until it ends: a file promise answers only while it lives.
+    @ObservationIgnored var writing: [NSPasteboardWriting] = []
+
     static func out(_ kind: DragKind, keys: [String]) -> DragOut? {
         guard !keys.isEmpty, let client = ClientModel.shared.client else { return nil }
         let filed = client.dragNow(request: .out(kind: kind, keys: keys))
@@ -237,7 +240,8 @@ final class CeraPromise: NSFilePromiseProvider, NSFilePromiseProviderDelegate {
 
     override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
         switch type {
-        case .ceraItems: carried
+        // Data, never a String: a String property list for a type of one's own reaches the pasteboard serialised.
+        case .ceraItems: carried.map { Data($0.utf8) }
         case .string: text
         default: super.pasteboardPropertyList(forType: type)
         }
