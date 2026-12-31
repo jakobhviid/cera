@@ -111,12 +111,14 @@ how = "follows"
 # Where the SDK keeps an account's decrypted attachments (patch 0016), which `clear_attachments` removes, and its
 # encrypted copies kept across runs beside them (patch 0017), which it leaves: the path scheme, the cache record that
 # finds a file gone and fetches it again, the fetch and decryption of a packet, the readers that decrypt into memory
-# (inline pictures, the invitation check), and the account's mail cache removed on sign-out.
+# (inline pictures, the invitation check), and the account's mail cache removed on sign-out. On the Mac each file is
+# written in the core's sandbox, which quarantines it itself; patch 0030 keeps that mark rather than rewrite it.
 paths = [
     "project/mail/rust/mail/mail-common/src/models/attachment_cache.rs",
     "project/mail/rust/mail/mail-common/src/models/attachment.rs",
     "project/mail/rust/mail/mail-common/src/mailbox/decrypted_message.rs",
     "project/mail/rust/mail/mail-common/src/context.rs",
+    "project/mail/rust/mail/mail-common/src/file_quarantine.rs",
 ]
 
 [[uses]]

@@ -37,6 +37,15 @@ pub trait FileQuarantineXattrSetter {
 impl FileQuarantineXattrSetter for FileQuarantineXattr {
     #[cfg(target_os = "macos")]
     fn set_quarantine_xattr(&self, path: &Path) -> std::io::Result<()> {
+        // Cera: a sandboxed process's files are quarantined by the system as
+        // they are written, named for the app, and the sandbox
+        // refuses a change to that attribute (EPERM), which failed every
+        // attachment the SDK wrote: an invitation's, a reply's and an update's
+        // invite.ics, so none of them was sent. A file already quarantined is
+        // kept as the system marked it.
+        if Self::get_quarantine_xattr(path).is_ok() {
+            return Ok(());
+        }
         let app_name = &self.app_name;
         // IDEA: This doesn't update the sqlite database at ~/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2
         // To do that we must use https://developer.apple.com/documentation/foundation/url/setresourcevalues(_:)
