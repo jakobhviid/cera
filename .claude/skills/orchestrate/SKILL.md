@@ -51,12 +51,12 @@ tools/agents/worktree.sh release <worktree>                # after its merge: de
 None spare: make one with Paseo's `create_workspace` (isolation worktree, branch-off from `refs/heads/develop`).
 A fresh agent per task, in a freed worktree; archive an agent once its work is merged (Nano's too).
 
-**Work that is not merged is never lost.** A spike's try-out code, or work stopped because a decision changed (a
+**Work stays kept until it is in the app.** A spike's try-out code, or work stopped because a decision changed (a
 package cut down mid-course), stays on a named local branch: `spike/<topic>` for a spike, `<area>/<topic>-parked`
 for parked work, each commit's message saying what it holds, what is tested and what is missing. The agent parks it
 itself (told in one message); nothing written is deleted. ROADMAP.md names each such branch with its commits where
-the work it serves is planned ("Where ... unmerged work is kept"), and a branch is deleted only once ROADMAP no
-longer names it. `worktree.sh release` refuses an unmerged branch: detach the worktree first
+the work it serves is planned ("Where ... unmerged work is kept"). A kept branch becomes redundant only once its work
+is implemented in the app (or the maintainer drops that route): then it is deleted and leaves ROADMAP. `worktree.sh release` refuses an unmerged branch: detach the worktree first
 (`git -C <worktree> checkout --detach develop`), then release; the branch stays. A spike's note reaches develop as
 its own commit, cherry-picked under the merge lock; the rest of the branch never merges. The branches live in the
 main checkout's repository on this workstation only.
@@ -129,9 +129,12 @@ Decisions from the maintainer reach a running agent as one message when they cha
 ## The local model (Nano)
 
 `opencode/cawl/mistral-5-95b-a7b-nano-q4kxl`, mode `build`, free of Claude quota, on one machine that runs one task at
-a time well: one Nano task at a time, and every brief says "do not start subagents" (never a restriction in the
-opencode config). Fit: tests at the edges of a pure function a package just added, small tools, read-only research
-written up as a note. Brief it to test the code's actual behaviour and to report what it thinks is wrong instead of
+a time well: one Nano instance at a time, and every brief says "do not start subagents" (never a restriction in the
+opencode config): both only slow it down. It is about Haiku's level but good at coding and tests (maintainer,
+2026-12-31): fit for less demanding tasks of every kind, not tests alone: a small, well-specified implementation
+inside existing patterns (a screen drawn from rules the core already has, a `cera-dev` command, a docs check), tests
+at the edges of what a package just added, small tools, read-only research written up as a note. Not for judgment
+work, Proton's API, the lab accounts, the VMs or publishing. Review all of it as any agent's. Brief it to test the code's actual behaviour and to report what it thinks is wrong instead of
 writing a test that records it: about half its findings are real bugs worth fixing (a parser's lines, a title's
 prefixes, a postal code). It stops to wait on a lock sometimes: tell it `flock` waits by itself.
 

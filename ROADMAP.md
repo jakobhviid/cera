@@ -900,9 +900,9 @@ the first release keep their place ahead of all of it, and Meet takes only slots
    Proton's page; the same switch, links and `proton-meet:` on GNOME; zypak in the Flatpak; the release skill's step
    for Electron's security releases).
 
-**Where Meet's unmerged work is kept** (local branches in the main checkout's repository, on this workstation only;
-never deleted while this section names them; a worktree is detached from them before it is released, the branch
-kept):
+**Where Meet's work not yet in the app is kept** (local branches in the main checkout's repository, on this workstation
+only; each kept until its work is implemented in the app or its route is dropped, then deleted and taken out of this
+list; a worktree is detached from them before it is released, the branch kept):
 - `spike/meet-window`: the first spike's try-out code (95d4f733 the WebKitGTK, WKWebView and fork tries; b9ab73de the
   Electron helper and `proton-meet:` on GNOME). Its note is on develop, `docs/design/meet-spike.md`. The source for
   MT1b and MT2 if the web route is chosen.
