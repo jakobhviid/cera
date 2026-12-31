@@ -15,6 +15,7 @@
 
 pub mod agents;
 mod background;
+mod booking_sheet;
 mod calendar;
 mod calendar_edit;
 mod calendar_more;
@@ -244,6 +245,7 @@ pub(crate) struct Inner {
     calendar_edits: calendar_edit::Edits,
     /// The calendars' sheets and the exports and imports open in the Calendar apps.
     calendar_sheets: calendar_sheet::Sheets,
+    booking_forms: booking_sheet::Forms,
     /// The Share sheets open in the Calendar apps.
     calendar_shares: calendar_share::Shares,
     /// Whether each connection has an event or a contact being edited, as it said: a restart for an update waits
@@ -294,6 +296,7 @@ impl Inner {
             calendars: calendar::Calendars::default(),
             calendar_edits: calendar_edit::Edits::default(),
             calendar_sheets: calendar_sheet::Sheets::default(),
+            booking_forms: booking_sheet::Forms::default(),
             calendar_shares: calendar_share::Shares::default(),
             editing_said: Mutex::default(),
             busy_changed: tokio::sync::Notify::new(),
@@ -323,8 +326,31 @@ impl Inner {
         }
     }
 
-    /// Carries `route` to every connection of `to`, or keeps it for the next one's hello.
-    fn route(&self, to: App, route: Route) {
+    /// Carries `route` to every connection of `to`, or keeps it for the next one's hello. A message for Mail names
+    /// the row a list shows it as: the conversation's ID where the place lists conversations (Show Invitation in
+    /// Mail, a notification, Spotlight), found from the store ([`crate::locating`]), asking Proton nothing.
+    fn route(self: &Arc<Self>, to: App, route: Route) {
+        if to == App::Mail
+            && let Route::Message { account, id } = route
+        {
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                let row = this.message_row(&account, id).await.unwrap_or(id);
+                this.deliver(to, Route::Message { account, id: row });
+            });
+            return;
+        }
+        self.deliver(to, route);
+    }
+
+    /// The ID of the row a list shows the message `id` of `account` as, from the store.
+    async fn message_row(&self, account: &str, id: u64) -> Option<u64> {
+        let served = Arc::clone(&self.accounts.borrow());
+        let open = served.iter().find(|one| one.account.user_id == account)?.open.clone()?;
+        open.locate(id).await.ok().flatten().map(|located| located.row)
+    }
+
+    fn deliver(&self, to: App, route: Route) {
         if to == App::Tool {
             return;
         }

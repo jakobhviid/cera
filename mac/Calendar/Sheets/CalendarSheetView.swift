@@ -66,6 +66,8 @@ struct CalendarSheetView: View {
             case "section": rows += field.detail.isEmpty ? 40 : 60
             case "colours": rows += 80
             case "reminders": rows += 50 + CGFloat(field.reminders.count) * 36
+            case "times": rows += 50 + CGFloat(field.times?.rows.count ?? 0) * 40
+            case "switch": rows += field.detail.isEmpty ? 36 : 52
             case "choice": rows += field.detail.isEmpty ? 44 : 64
             default: rows += 44
             }
@@ -108,6 +110,16 @@ private struct SheetFieldView: View {
             if !field.detail.isEmpty {
                 Text(field.detail).font(.caption).foregroundStyle(.secondary)
             }
+        case "switch":
+            Toggle(isOn: Binding(get: { field.value == "true" }, set: { sheets.set(field.key, $0 ? "true" : "false") })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(field.title)
+                    if !field.detail.isEmpty { Text(field.detail).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .disabled(!field.enabled)
+        case "times":
+            if let times = field.times { WeeklyTimes(sheets: sheets, field: field, times: times) }
         case "colours":
             Colours(sheets: sheets, field: field)
         case "info":
@@ -179,6 +191,45 @@ private struct Reminders: View {
             .accessibilityLabel(row.said)
         }
         Button { sheets.addReminder(field.key) } label: { Label(field.add, systemImage: "plus") }
+            .buttonStyle(.borderless)
+    }
+}
+
+/// A booking page's weekly times: each a day and the quarters of an hour it runs from and to, with a remove button,
+/// and Add Time. The choices and the words are the core's (cera_core::booking_form).
+private struct WeeklyTimes: View {
+    let sheets: CalendarSheets
+    let field: SheetField
+    let times: SheetTimes
+
+    var body: some View {
+        ForEach(Array(times.rows.enumerated()), id: \.offset) { at, row in
+            HStack {
+                Picker(times.day, selection: Binding(get: { row.day }, set: { sheets.setTime(field.key, at: at, day: $0, from: row.from, to: row.to) })) {
+                    ForEach(times.days, id: \.value) { choice in Text(choice.words).tag(choice.value) }
+                }
+                .labelsHidden()
+                .accessibilityLabel(times.day)
+                Picker(times.from, selection: Binding(get: { row.from }, set: { sheets.setTime(field.key, at: at, day: row.day, from: $0, to: row.to) })) {
+                    ForEach(times.starts, id: \.value) { choice in Text(choice.words).tag(choice.value) }
+                }
+                .labelsHidden()
+                .accessibilityLabel(times.from)
+                Text(times.to).foregroundStyle(.secondary)
+                Picker(times.to, selection: Binding(get: { row.to }, set: { sheets.setTime(field.key, at: at, day: row.day, from: row.from, to: $0) })) {
+                    ForEach(times.ends, id: \.value) { choice in Text(choice.words).tag(choice.value) }
+                }
+                .labelsHidden()
+                .accessibilityLabel(times.to)
+                Button { sheets.removeTime(field.key, at: at) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(times.remove)
+                    .help(times.remove)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(row.said)
+        }
+        Button { sheets.addTime(field.key) } label: { Label(times.add, systemImage: "plus") }
             .buttonStyle(.borderless)
     }
 }

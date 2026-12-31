@@ -415,9 +415,37 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
     frame.dialog.present(Some(window.window()));
 }
 
+/// Delete Calendar… on a holiday calendar: asked in the core's words, then taken off through `remove_holidays`.
+fn delete_holidays(window: &CalendarWindow, user_id: &str, calendar: &cera_core::calendar::CalendarInfo) {
+    use cera_core::calendar_sheets as words;
+    let (heading, body) = words::remove_holidays_question(&calendar.name);
+    let dialog = adw::AlertDialog::new(Some(&heading), Some(body));
+    dialog.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_close_response("cancel");
+    let (window_, user, id, name) = (window.clone(), user_id.to_owned(), calendar.id.clone(), calendar.name.clone());
+    dialog.connect_response(Some("delete"), move |_, _| {
+        let Some(open) = super::edit::account(&window_, &user) else { return };
+        let (window, id, name) = (window_.clone(), id.clone(), name.clone());
+        tasks::run(async move { open.remove_holidays(&id).await }, move |done| {
+            match done {
+                Ok(()) => window.toast(&words::holidays_removed_said(&name)),
+                Err(problem) => window.toast(&words::holidays_not_removed_said(&name, &words::refusal_words(&problem))),
+            }
+            window.relist();
+        });
+    });
+    dialog.present(Some(window.window()));
+}
+
 /// Delete Calendar…: says why it goes to Proton, then opens the calendar's settings there and says so ("Opened in
 /// your browser"), as every password-scoped action does (DESIGN.md, "Password-scoped actions").
-pub(super) fn delete_at_proton(window: &CalendarWindow, calendar: &cera_core::calendar::CalendarInfo) {
+pub(super) fn delete_at_proton(window: &CalendarWindow, user_id: &str, calendar: &cera_core::calendar::CalendarInfo) {
+    // A holiday calendar is taken off here: Proton asks no password for it.
+    if calendar.kind == cera_core::calendar::CalendarKind::Holidays {
+        delete_holidays(window, user_id, calendar);
+        return;
+    }
     let (heading, body) = cera_core::calendar_sheets::delete_question(&calendar.name);
     let dialog = adw::AlertDialog::new(Some(&heading), Some(body));
     dialog.add_responses(&[("cancel", "_Cancel"), ("open", "_Open in Browser")]);

@@ -491,11 +491,6 @@ pub fn clock(time: Time) -> String {
     time.strftime(pattern).to_string()
 }
 
-/// A day, short: "Mon 28 Dec".
-pub fn short_day(date: Date) -> String {
-    cera_core::calendar::found::short_day(date)
-}
-
 /// When an occurrence is, in `zone`: "10:00 to 11:00", "All Day", "Thu 24 Dec to Sat 26 Dec", "Mon 28 Dec, 22:00 to
 /// Tue 29 Dec, 01:00".
 pub fn when_text(when: &When, zone: &TimeZone) -> String {

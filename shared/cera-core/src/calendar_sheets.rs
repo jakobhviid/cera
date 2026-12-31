@@ -149,6 +149,23 @@ pub fn delete_question(name: &str) -> (String, &'static str) {
 
 pub const OPEN_IN_BROWSER: &str = "Open in Browser";
 
+/// Delete Calendar… on a holiday calendar: Proton asks no password to take one off (the web calendar's
+/// `DELETE /calendar/v1/{id}/managed`, `OpenAccount::remove_holidays`), so it is asked and done here, not sent to
+/// Proton's page.
+pub fn remove_holidays_question(name: &str) -> (String, &'static str) {
+    (format!("Delete “{name}”?"), "This takes the holiday calendar off your calendars. You can add it again with Add Holidays…")
+}
+
+pub const DELETE: &str = "Delete";
+
+pub fn holidays_removed_said(name: &str) -> String {
+    format!("Deleted “{name}”")
+}
+
+pub fn holidays_not_removed_said(name: &str, problem: &str) -> String {
+    format!("“{name}” could not be deleted: {problem}")
+}
+
 // Export… and Import…, in the web calendar's words.
 
 pub const EXPORT_TITLE: &str = "Export calendar";

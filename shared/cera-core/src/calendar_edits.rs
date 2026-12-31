@@ -9,6 +9,7 @@ use std::fmt::Display;
 use std::time::Instant;
 
 use cera_calendar::recurrence::When;
+use crate::calendar::Occurrences;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
 
@@ -493,6 +494,40 @@ pub fn zone_moved(when: &When, start: Option<&str>, end: Option<&str>) -> Option
     Some(moved)
 }
 
+/// `when`, as the grid or a move key gave it in the zone shown, put back into the zones the event has: the same
+/// instants, each end on the clock of its own zone (a drag shown in Los Angeles leaves a Copenhagen event in
+/// Copenhagen, and the update mail says so). All-day times and an event that had none timed are as given.
+pub fn in_zones_of(when: When, was: &When) -> When {
+    match (when, was) {
+        (When::Timed { start, end }, When::Timed { start: was_start, end: was_end }) => {
+            When::Timed { start: start.with_time_zone(was_start.time_zone().clone()), end: end.with_time_zone(was_end.time_zone().clone()) }
+        }
+        (when, _) => when,
+    }
+}
+
+/// What a change to people of a repeating event says it did: Proton keeps a series' people on the series, never on one
+/// occurrence (a single edit carries the series' people), so people added to or taken off one event of a series are
+/// made the whole series' ([`people_go_to_series`]).
+pub const PEOPLE_FOR_SERIES: &str = "People belong to the whole series";
+
+/// Whether a change leaves the people other than they were: someone added or taken off, or made optional or required.
+pub fn people_changed(before: &[crate::calendar::Invitee], after: &[crate::calendar::Invitee]) -> bool {
+    let same = before.len() == after.len() && before.iter().all(|had| after.iter().any(|now| now.email.eq_ignore_ascii_case(&had.email) && now.optional == had.optional));
+    !same
+}
+
+/// Whether a change meant for one event of a series changes its people (`people_changed`), which only the series can
+/// take: the events are then all of them, and the change says so ([`PEOPLE_FOR_SERIES`]).
+pub fn people_go_to_series(which: Occurrences, repeats: bool, people_changed: bool) -> bool {
+    which == Occurrences::This && repeats && people_changed
+}
+
+/// A change's words with what made it a whole series' said after them.
+pub fn series_said(said: &str) -> String {
+    format!("{said}. {PEOPLE_FOR_SERIES}")
+}
+
 /// The addresses typed in Add People's field: each word with an `@`, the commas, semicolons and angle brackets of a
 /// pasted list let go, once each.
 pub fn typed_addresses(text: &str) -> Vec<String> {
@@ -522,6 +557,37 @@ mod tests {
         let Some(When::Timed { start, end }) = zone_moved(&when, None, Some("Asia/Tokyo")) else { panic!("not moved") };
         assert_eq!((start.time_zone().iana_name(), end.time_zone().iana_name()), (Some("Europe/Copenhagen"), Some("Asia/Tokyo")));
         assert!(zone_moved(&when, Some("Nowhere/Atlantis"), None).is_none());
+    }
+
+    /// A move read in the zone shown keeps the zones the event has: the instants are the move's, the clocks the event's.
+    #[test]
+    fn a_move_keeps_the_zones_the_event_has() {
+        let copenhagen = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let los_angeles = TimeZone::get("America/Los_Angeles").expect("a zone");
+        let at = |hour, zone: &TimeZone| jiff::civil::date(2027, 2, 5).at(hour, 0, 0, 0).to_zoned(zone.clone()).expect("a time");
+        let was = When::Timed { start: at(14, &copenhagen), end: at(15, &copenhagen) };
+        let moved_shown = When::Timed { start: at(6, &los_angeles), end: at(7, &los_angeles) };
+        let When::Timed { start, end } = in_zones_of(moved_shown.clone(), &was) else { panic!("timed") };
+        assert_eq!((start.time_zone().iana_name(), start.hour(), end.hour()), (Some("Europe/Copenhagen"), 15, 16), "9 hours ahead, the event's own clock");
+        assert_eq!(start.timestamp(), at(6, &los_angeles).timestamp(), "the instant is the move's");
+        let all_day = When::AllDay { first: jiff::civil::date(2027, 2, 5), last: jiff::civil::date(2027, 2, 5) };
+        assert_eq!(in_zones_of(all_day.clone(), &was), all_day);
+    }
+
+    /// People changed on one event of a series are the series': the scope widens, only for that change.
+    #[test]
+    fn people_changed_on_one_event_of_a_series_go_to_the_series() {
+        use crate::calendar::Invitee;
+        let (none, anna) = (Vec::<Invitee>::new(), vec![Invitee::new("anna@example.org")]);
+        assert!(people_go_to_series(Occurrences::This, true, people_changed(&none, &anna)), "added to one event of a series");
+        assert!(people_go_to_series(Occurrences::This, true, people_changed(&anna, &none)), "taken off it");
+        assert!(!people_go_to_series(Occurrences::This, true, people_changed(&anna, &anna)), "the same people: a title alone stays this event's");
+        assert!(!people_go_to_series(Occurrences::This, false, people_changed(&none, &anna)), "an event that does not repeat has one event");
+        assert!(!people_go_to_series(Occurrences::All, true, people_changed(&none, &anna)));
+        assert!(!people_go_to_series(Occurrences::ThisAndFollowing, true, people_changed(&none, &anna)), "the series from here on carries them");
+        let optional = vec![Invitee { optional: true, ..Invitee::new("ANNA@example.org") }];
+        assert!(people_go_to_series(Occurrences::This, true, people_changed(&anna, &optional)), "optional or required is the people's too");
+        assert_eq!(series_said("Changed the people of “Lunch”"), "Changed the people of “Lunch”. People belong to the whole series");
     }
 
     #[test]

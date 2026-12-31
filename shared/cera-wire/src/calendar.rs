@@ -95,7 +95,8 @@ pub struct CalendarAct {
 ///   `detail` its time as the tile shows it ("09:30 to 10:00"), `start_words` its start alone ("09:30") for a one-line
 ///   tile and a dot row; `colour` its calendar's, `soft` how Soft draws it in the light and dark styles; `states`:
 ///   `past`, `invitation` (not answered: hatched), `declined`,
-///   `cancelled`, `sending` (dashed: not yet at Proton), `waiting` (a clock), `refused` (an exclamation), `read-only`;
+///   `cancelled`, `sending` (dashed: not yet at Proton), `waiting` (a clock), `refused` (an exclamation), `booked` (made
+///   through a booking page), `read-only`;
 ///   `lines` the read-only card's lines (when, place, calendar, notes).
 /// - `more`: "3 more" in `area` `all-day` or `month` (`row`, `day`, `line` the bars' line it takes), `dot` (`row`,
 ///   `day`, `top`, the day's last dot row), or "+3" in `grid` (placed as an event).
@@ -267,6 +268,26 @@ pub struct EventPane {
     /// The heading over it where the inspector shows it with nothing chosen in Day ("Up next today").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_next: Option<String>,
+    /// What a change made offline has come to, where one has: waiting to be sent, on its way, or refused by Proton.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<PaneMark>,
+    /// For an event booked through a booking page: the line that says so ("Booked through your booking page “Name”"),
+    /// the page named where the list of pages is known (`cera_core::booking_form::booked_words`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub booked: Option<String>,
+}
+
+/// The line a change made offline leaves on an event's card (`cera_core::calendar_pane::mark_of`): `kind` is
+/// `waiting`, `sending` or `refused`, `words` the line, and for a refusal `dismiss` the button that takes the mark off
+/// (answered by `CalendarRequest::Dismiss`) and `dismiss_spoken` what a screen reader calls it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneMark {
+    pub kind: String,
+    pub words: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dismiss: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dismiss_spoken: String,
 }
 
 /// One group of an event's card or inspector (`cera_calendar::pane::Group`).
@@ -500,6 +521,8 @@ pub struct CalendarSheet {
 /// - `reminders`: the rows of reminders, each with its choices and kind (`kinds`), `add` the button that adds one and
 ///   `remove` what a row's remove button says.
 /// - `file`: the file chosen (`value`, or `detail` while none is), and `title` the button that chooses one.
+/// - `switch`: an on-off choice, `value` `true` or `false`, `title` its name and `detail` the line under it.
+/// - `times`: a booking page's weekly times, `times` holding the rows and what their pickers offer.
 ///
 /// `enabled` is false where the kind of calendar keeps the field Proton's (shown, not changed).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -528,6 +551,34 @@ pub struct SheetField {
     pub add: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub remove: String,
+    /// For `times`: the weekly times with the choices their pickers offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<SheetTimes>,
+}
+
+/// The weekly times of a booking page's sheet (`times`): each row a day and the quarters of an hour it runs from and to,
+/// `days` (in the person's week order), `starts` (the day's 96 quarters) and `ends` (those and the day's end) what each
+/// picker offers; `add` and `remove` the buttons' words, `to`, `day` and `from` the labels.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetTimes {
+    pub days: Vec<SheetChoice>,
+    pub starts: Vec<SheetChoice>,
+    pub ends: Vec<SheetChoice>,
+    pub rows: Vec<SheetTime>,
+    pub add: String,
+    pub remove: String,
+    pub to: String,
+    pub day: String,
+    pub from: String,
+}
+
+/// A weekly time: the `value` of one of the field's `days`, `starts` and `ends`, and what a screen reader says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetTime {
+    pub day: String,
+    pub from: String,
+    pub to: String,
+    pub said: String,
 }
 
 /// A choice of a sheet's field: what is sent when it is chosen, and its words.

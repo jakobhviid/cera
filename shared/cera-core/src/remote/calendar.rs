@@ -23,6 +23,8 @@ use tokio::sync::{mpsc, watch};
 
 use super::Served;
 use super::views::{Shared, feed, shared};
+use crate::booking::MayMake;
+use crate::booking_form::AccountPages;
 use crate::calendar::shown::{self, Shown};
 use crate::calendar::{CalendarInfo, CalendarSettings, Steps, out_of_reach};
 use crate::calendar_window::{self as window, Item, Listed, Look};
@@ -149,12 +151,23 @@ pub(super) struct Calendars {
     loaded: Mutex<Weak<Shared<Arc<Loaded>>>>,
     /// The invitations waiting, while a sidebar is open (the toolbar's Invitations).
     invited: Mutex<Weak<Shared<Arc<Invited>>>>,
+    /// The booking pages of every account, while a sidebar is open.
+    bookings: Mutex<Weak<Shared<Arc<Bookings>>>>,
+    /// Rung once a page was made, changed or deleted: the sidebar reads the pages again (kept by the core, so nothing
+    /// is asked of Proton).
+    changed: Arc<tokio::sync::Notify>,
 }
 
 /// The invitations waiting for the person's answer, from every account, as last read: none until first read.
 #[derive(Clone, Default)]
 pub(super) struct Invited {
     pub(super) items: Option<Vec<Item>>,
+}
+
+/// The booking pages of every account as last read: none until first read.
+#[derive(Clone, Default)]
+pub(super) struct Bookings {
+    pub(super) accounts: Option<Vec<AccountPages>>,
 }
 
 /// How often a ring reads the invitations again at most, as GNOME's window reads its Invitations row: they are half a
@@ -317,6 +330,24 @@ impl Calendars {
         shared(&self.invited, Arc::new(Invited::default()), move |sender| tokio::spawn(keep_invited(lists_now, sender)))
     }
 
+    /// The booking pages, shared by every sidebar open, read once the calendars are listed and again once a page is made,
+    /// changed or deleted or the calendars change.
+    fn bookings(&self, lists: &Arc<Shared<Arc<Lists>>>) -> Arc<Shared<Arc<Bookings>>> {
+        let (lists_now, changed) = (lists.current.clone(), Arc::clone(&self.changed));
+        shared(&self.bookings, Arc::new(Bookings::default()), move |sender| tokio::spawn(keep_bookings(lists_now, changed, sender)))
+    }
+
+    /// The booking pages as last read (none while no sidebar is open or before the first read).
+    pub(super) fn kept_bookings(&self) -> Option<Vec<AccountPages>> {
+        let bookings = self.bookings.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+        bookings.current.borrow().accounts.clone()
+    }
+
+    /// A page was made, changed or deleted: the sidebar reads the pages again.
+    pub(super) fn bookings_changed(&self) {
+        self.changed.notify_one();
+    }
+
     /// The invitations waiting as last read (none while no sidebar is open or before the first read).
     pub(super) fn invitations(&self) -> Option<Vec<Item>> {
         let invited = self.invited.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
@@ -453,6 +484,53 @@ async fn keep_invited(mut lists: watch::Receiver<Arc<Lists>>, sender: watch::Sen
     for task in watching {
         task.abort();
     }
+}
+
+/// Reads the booking pages once the calendars are listed, again when an account's calendars change and whenever
+/// [`Calendars::bookings_changed`] rings. The core keeps what Proton gave a few minutes (`OpenAccount::booking_pages`, a
+/// free plan's refusal too), so this asks Proton once per account as GNOME's window does as it lists its calendars.
+async fn keep_bookings(mut lists: watch::Receiver<Arc<Lists>>, changed: Arc<tokio::sync::Notify>, sender: watch::Sender<Arc<Bookings>>) {
+    while lists.borrow_and_update().accounts.is_none() {
+        if lists.changed().await.is_err() {
+            return;
+        }
+    }
+    let mut read_for: Vec<(String, Vec<String>)> = Vec::new();
+    let mut read_now = true;
+    loop {
+        if read_now {
+            let now = Arc::clone(&lists.borrow_and_update());
+            read_for = calendars_of(&now);
+            sender.send_replace(Arc::new(Bookings { accounts: Some(read_bookings(&now).await) }));
+        }
+        tokio::select! {
+            ring = lists.changed() => {
+                if ring.is_err() {
+                    break;
+                }
+                read_now = calendars_of(&lists.borrow()) != read_for;
+            }
+            () = changed.notified() => read_now = true,
+        }
+    }
+}
+
+/// Each account's pages as the core has them (one request, kept), and whether it may make another.
+async fn read_bookings(lists: &Lists) -> Vec<AccountPages> {
+    let mut read = Vec::new();
+    for account in lists.accounts() {
+        let Ok(calendars) = &account.calendars else { continue };
+        let pages = match account.open.booking_pages().await {
+            Ok(pages) => pages,
+            Err(error) => {
+                tracing::info!(%error, "the booking pages could not be read");
+                account.open.kept_booking_pages().await
+            }
+        };
+        let may = account.open.may_make_booking_page().await.unwrap_or(MayMake::Upgrade);
+        read.push(AccountPages { user_id: account.user_id.clone(), label: account.label.clone(), pages, may, calendars: calendars.clone() });
+    }
+    read
 }
 
 /// Each account's calendars, by ID, as listed.
@@ -752,24 +830,29 @@ fn periods(view: CalendarView, date: Date, mini: Date, week_start: Weekday, week
 pub(super) async fn sidebar(inner: Arc<super::Inner>, view: ViewId, out: mpsc::Sender<Frame>) {
     let open = inner.calendars.lists(&inner);
     let invited = inner.calendars.invited(&open);
-    let (mut lists, mut invitations) = (open.current.clone(), invited.current.clone());
-    let first = (Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()));
+    let booked = inner.calendars.bookings(&open);
+    let (mut lists, mut invitations, mut pages) = (open.current.clone(), invited.current.clone(), booked.current.clone());
+    let first = (Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()), Arc::clone(&pages.borrow_and_update()));
     let (both, current) = watch::channel(first);
     let merging = tokio::spawn(async move {
         loop {
             tokio::select! {
                 changed = lists.changed() => if changed.is_err() { break },
                 changed = invitations.changed() => if changed.is_err() { break },
+                changed = pages.changed() => if changed.is_err() { break },
             }
-            both.send_replace((Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update())));
+            both.send_replace((Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()), Arc::clone(&pages.borrow_and_update())));
         }
     });
     feed(
         view,
         current,
-        |(lists, invited)| {
+        |(lists, invited, booked)| {
             lists.accounts.as_ref().map(|_| {
                 let mut rows = window::sidebar_rows(&listed(lists), &|user, calendar| lists.shows(user, calendar));
+                if let Some(accounts) = &booked.accounts {
+                    rows.extend(crate::booking_form::rows(accounts, lists.accounts().len() > 1));
+                }
                 if let Some(items) = &invited.items {
                     rows.push(invitations_row(items.len()));
                 }
@@ -782,7 +865,7 @@ pub(super) async fn sidebar(inner: Arc<super::Inner>, view: ViewId, out: mpsc::S
     )
     .await;
     merging.abort();
-    drop((open, invited));
+    drop((open, invited, booked));
 }
 
 /// The toolbar's Invitations as the sidebar's last row: how many wait, in the core's words.

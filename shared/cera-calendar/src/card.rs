@@ -7,24 +7,23 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
 use crate::recurrence::When;
+use crate::view::DateNames;
 
 /// Minutes in a day.
 const DAY: i64 = 1_440;
 
-/// A day as the card reads it: "Wednesday 30 December", with its year only where it is not `today`'s.
-pub fn long_day(date: Date, today: Date) -> String {
-    if date.year() == today.year() { date.strftime("%A %-d %B").to_string() } else { date.strftime("%A %-d %B %Y").to_string() }
+/// A day as the card reads it: "Wednesday 30 December", with its year only where it is not `today`'s, in the names of
+/// the person's language (`names`, which the platform gives).
+pub fn long_day(date: Date, today: Date, names: &DateNames) -> String {
+    names.day_in_full(date, date.year() != today.year())
 }
 
 /// A day as a date button says it, short: "Wed 30 Dec", with its year only where it is not `today`'s ("Fri 1 Jan
 /// 2027"); and in full for a screen reader, the same way (the overhaul review's V10: dates written one way, the year
 /// only where it says something).
-pub fn short_day(date: Date, today: Date) -> (String, String) {
-    if date.year() == today.year() {
-        (date.strftime("%a %-d %b").to_string(), date.strftime("%A %-d %B").to_string())
-    } else {
-        (date.strftime("%a %-d %b %Y").to_string(), date.strftime("%A %-d %B %Y").to_string())
-    }
+pub fn short_day(date: Date, today: Date, names: &DateNames) -> (String, String) {
+    let year = date.year() != today.year();
+    (names.short_day(date, year), names.day_in_full(date, year))
 }
 
 /// An invitee's name as the card's people line says it: "Bo Lund (optional)" for one optional rather than
@@ -60,8 +59,9 @@ pub fn length(minutes: i64) -> String {
 /// timed event within one day: ("Wednesday 30 December", "10:00 to 11:00 · 1 hour"); over midnight: ("Wednesday 30
 /// December, 22:00", "to Thursday 31 December, 01:00 · 3 hours"); a whole day: ("Wednesday 30 December", "All day");
 /// several: ("Wednesday 30 December to Friday 1 January", "All day · 3 days"). `clock` writes a time of day as the
-/// desktop's clock does.
-pub fn when_lines(when: &When, zone: &TimeZone, today: Date, clock: impl Fn(Time) -> String) -> (String, String) {
+/// desktop's clock does, `names` the days' and months' in the person's language.
+pub fn when_lines(when: &When, zone: &TimeZone, today: Date, clock: impl Fn(Time) -> String, names: &DateNames) -> (String, String) {
+    let long_day = |date: Date, today: Date| long_day(date, today, names);
     match when {
         When::AllDay { first, last } if first == last => (long_day(*first, today), "All day".to_owned()),
         When::AllDay { first, last } => {
@@ -140,18 +140,18 @@ mod tests {
         let today = date(2026, 12, 29);
         let wednesday = date(2026, 12, 30);
         let timed = When::Timed { start: at(wednesday, 10, 0), end: at(wednesday, 11, 0) };
-        assert_eq!(when_lines(&timed, &zone, today, clock), ("Wednesday 30 December".to_owned(), "10:00 to 11:00 · 1 hour".to_owned()));
+        assert_eq!(when_lines(&timed, &zone, today, clock, &DateNames::default()), ("Wednesday 30 December".to_owned(), "10:00 to 11:00 · 1 hour".to_owned()));
         let to_midnight = When::Timed { start: at(wednesday, 22, 0), end: at(date(2026, 12, 31), 0, 0) };
-        assert_eq!(when_lines(&to_midnight, &zone, today, clock).1, "22:00 to 00:00 · 2 hours", "an end at midnight is the same day's");
+        assert_eq!(when_lines(&to_midnight, &zone, today, clock, &DateNames::default()).1, "22:00 to 00:00 · 2 hours", "an end at midnight is the same day's");
         let over = When::Timed { start: at(wednesday, 22, 0), end: at(date(2026, 12, 31), 1, 0) };
         assert_eq!(
-            when_lines(&over, &zone, today, clock),
+            when_lines(&over, &zone, today, clock, &DateNames::default()),
             ("Wednesday 30 December, 22:00".to_owned(), "to Thursday 31 December, 01:00 · 3 hours".to_owned())
         );
         let next_year = When::AllDay { first: date(2027, 1, 1), last: date(2027, 1, 1) };
-        assert_eq!(when_lines(&next_year, &zone, today, clock), ("Friday 1 January 2027".to_owned(), "All day".to_owned()));
+        assert_eq!(when_lines(&next_year, &zone, today, clock, &DateNames::default()), ("Friday 1 January 2027".to_owned(), "All day".to_owned()));
         let days = When::AllDay { first: wednesday, last: date(2026, 12, 31) };
-        assert_eq!(when_lines(&days, &zone, today, clock), ("Wednesday 30 December to Thursday 31 December".to_owned(), "All day · 2 days".to_owned()));
+        assert_eq!(when_lines(&days, &zone, today, clock, &DateNames::default()), ("Wednesday 30 December to Thursday 31 December".to_owned(), "All day · 2 days".to_owned()));
     }
 
     #[test]
@@ -167,8 +167,20 @@ mod tests {
     #[test]
     fn a_date_button_leaves_this_year_out() {
         let today = date(2026, 12, 30);
-        assert_eq!(short_day(date(2026, 12, 31), today), ("Thu 31 Dec".to_owned(), "Thursday 31 December".to_owned()));
-        assert_eq!(short_day(date(2027, 1, 1), today), ("Fri 1 Jan 2027".to_owned(), "Friday 1 January 2027".to_owned()));
+        assert_eq!(short_day(date(2026, 12, 31), today, &DateNames::default()), ("Thu 31 Dec".to_owned(), "Thursday 31 December".to_owned()));
+        assert_eq!(short_day(date(2027, 1, 1), today, &DateNames::default()), ("Fri 1 Jan 2027".to_owned(), "Friday 1 January 2027".to_owned()));
+        // In another language: the names are the platform's, never the library's English.
+        let danish = DateNames {
+            months: ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"].map(str::to_owned),
+            short_months: ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"].map(str::to_owned),
+            short_weekdays: ["man", "tir", "ons", "tor", "fre", "lør", "søn"].map(str::to_owned),
+            weekdays: ["mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag"].map(str::to_owned),
+        };
+        assert_eq!(short_day(date(2027, 1, 1), today, &danish), ("fre 1 jan 2027".to_owned(), "fredag 1 januar 2027".to_owned()));
+        assert_eq!(long_day(date(2026, 12, 31), today, &danish), "torsdag 31 december");
+        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let timed = When::Timed { start: at(date(2026, 12, 30), 10, 0), end: at(date(2026, 12, 30), 11, 0) };
+        assert_eq!(when_lines(&timed, &zone, today, clock, &danish).0, "onsdag 30 december");
         assert_eq!(invitee_name("Bo Lund", true), "Bo Lund (optional)");
         assert_eq!(invitee_name("Bo Lund", false), "Bo Lund");
     }

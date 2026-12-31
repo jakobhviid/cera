@@ -1227,7 +1227,7 @@ impl CalendarWindow {
                     && let Some((user, calendar)) = key.split_once('/')
                     && let Some((_, found)) = this.all_calendar_infos().into_iter().find(|(owner, found)| owner == user && found.id == calendar)
                 {
-                    manage::delete_at_proton(&this, &found);
+                    manage::delete_at_proton(&this, user, &found);
                 }
             });
         }

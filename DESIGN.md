@@ -1593,7 +1593,8 @@ dragging mail in.
   mark for shared, an antenna for subscribed. Space toggles the selected calendar; Ctrl+click (GNOME) or ⌥⌘-click
   (Mac) shows only that one. A row's menu (right click, the Menu key, Shift+F10): Show Only This Calendar, Get Info or
   Calendar Settings…, Share…, Import…, Export…, Delete Calendar… (asks first, then opens Proton's page for the calendar
-  in the browser; password-scoped, with the external-link icon and the toast "Opened in your browser"). Built on
+  in the browser; password-scoped, with the external-link icon and the toast "Opened in your browser"; a holiday
+  calendar's is removed in Cera after a question, as the booking section's note says). Built on
   GNOME: Show Only This Calendar, Calendar Settings…, Share… (for a calendar of the person's own), Import… (for one the
   person may write to), Export… (for one of the person's own or shared with them) and Delete Calendar….
 - **Header (GNOME, maintainer, 2026-12-29):** at the **start** the search button and the sidebar's toggle, the pair
@@ -2175,7 +2176,10 @@ dragging mail in.
   change is saved or Discard, and another event opens at This Event (built 2026-12-31); All Future Events is not among them, staying in the popover on the
   event, which a change of Repeat asks with This Event chosen (decided by the agent, 2026-12-30: a two-way switch reads
   at a glance, as Calendar.app's and Fantastical's do, and from-here-on is the rarer choice). A series with people
-  has no switch: it changes whole. **The Delete key** acts on the event chosen, which is the one the pane shows; a pane
+  has no switch: it changes whole. **People added to one event of a series** are Proton's to keep on the series, not
+  on one event of it: with This Event chosen, adding or removing a person makes the change to All Events and says so
+  ("People belong to the whole series", the core's, `calendar_edits::series_said`), on both platforms, so nothing is
+  dropped without a word (2026-12-31, MI). **The Delete key** acts on the event chosen, which is the one the pane shows; a pane
   that empties because its event is gone (removed elsewhere, another week shown) leaves nothing chosen, so Delete
   never reaches it unseen when it comes back (built 2026-12-31). A new event's card moved here by More… keeps its sentence and its fields, Return
   making the event, which the pane then shows for what the card leaves out. **Requests:** the pane reads the store
@@ -2517,7 +2521,9 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   limit (three calendars of every kind on a free plan, 25 on a paid one, one place kept for a calendar of one's own)
   says so in the web calendar's words above the fields as the dialog opens, and its action waits. Removing a holiday
   calendar needs no password, but a subscription's or one's own calendar's removal does, so those go to Proton's
-  page (Delete Calendar…).
+  page (Delete Calendar…). **A holiday calendar's Delete Calendar… removes it in Cera on both platforms (2026-12-31,
+  MI):** the core asks ("Remove Holidays?") and, on the yes, makes the request the web calendar makes
+  (`OpenAccount::remove_holidays`); no page of Proton's opens.
 - **Booking pages** (Proton's paid scheduling; important to the maintainer, **the first step after the basics**;
   built on GNOME, 2026-12-28, checked against the fake Proton only, the lab accounts being free). Under the calendars
   in the sidebar, as the web calendar puts them, a **Booking Pages** section per account that has a page or room for
@@ -2541,7 +2547,14 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   shows no section and no command, and Go To's row is not offered. An event booked through a page carries the
   booking mark (a person added) in every view, says "booked through your booking page" to a screen reader, and its
   popover says "Booked through your booking page “Name”". Insert ▸ Booking Link is in the composer ("The
-  composer").
+  composer"). **The Mac draws the same from the core** (`cera_core::booking_form`, MI): the heading and rows in the
+  sidebar under each account's calendars (the heading's + is New Booking Page…, a row's click copies its link, its
+  context menu has the three acts), the page's dialog as a sheet of the calendars' sheet kind (Title, Description;
+  Proton Meet Link as a switch, else Location; Calendar, Length, Minimum Notice; Available Times as rows of a day and
+  two times, Add Time; a switch per calendar to check), the booked mark on tiles and the pane's line "Booked through
+  your booking page “Name”". The words, the checks and the choices are the core's, so the two windows cannot drift;
+  GNOME's dialog reads the same helpers. The Mac's dialog has no Delete Booking Page… button inside it: the row's
+  menu deletes, asking in the same words.
 - **Import and export, a basic:** an `.ics` dropped, opened or chosen with Import… asks which calendar and shows
   how many events it holds before adding them; Export… writes one calendar, or the selected events, as `.ics`.
   Syncing with the system's calendars is later ("The desktop's integration"). **Export… built on GNOME

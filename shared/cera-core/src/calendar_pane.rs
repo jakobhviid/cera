@@ -9,6 +9,7 @@
 
 use cera_calendar::pane::{self as words, Answer as PaneAnswer, Group, PersonRow};
 use cera_calendar::recurrence::When;
+use cera_calendar::view::DateNames;
 use cera_wire::calendar::{EventPane, HeldBar, PaneAct, PaneGroup, PanePerson};
 use jiff::Zoned;
 use jiff::civil::{Date, Time, Weekday};
@@ -29,7 +30,7 @@ pub fn same_zone(first: &TimeZone, second: &TimeZone) -> bool {
 
 /// The event's own zone beside its times, where it differs from the person's: "09:00 to 10:00 in New York", its day
 /// first where that differs. `kept` is the occurrence as Proton keeps it (its zone), `when` the times shown.
-pub fn other_zone(kept: &When, when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> Option<String> {
+pub fn other_zone(kept: &When, when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> Option<String> {
     let When::Timed { start: kept, .. } = kept else { return None };
     let When::Timed { start, end } = when else { return None };
     let own = kept.time_zone();
@@ -39,18 +40,18 @@ pub fn other_zone(kept: &When, when: &When, zone: &TimeZone, clock: &dyn Fn(Time
     let start = &start.with_time_zone(own.clone());
     let name = own.iana_name().unwrap_or_default().replace('_', " ");
     let name = name.rsplit('/').next().unwrap_or(&name).to_owned();
-    let day = if start.date() == start.with_time_zone(zone.clone()).date() { String::new() } else { format!("{}, ", crate::calendar::found::short_day(start.date())) };
+    let day = if start.date() == start.with_time_zone(zone.clone()).date() { String::new() } else { format!("{}, ", names.short_day(start.date(), false)) };
     Some(format!("{day}{} to {} in {name}", clock(start.time()), clock(end.with_time_zone(own.clone()).time())))
 }
 
 /// The When line's two lines for `when`: the day, then the times, the length, the repeat (`repeat`, its words once
 /// read, where `repeats`) and the event's own zone where it differs (`kept`, the occurrence as Proton keeps it).
-pub fn when_words(kept: &When, when: &When, repeats: bool, repeat: Option<&str>, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String) -> (String, String) {
-    let (day, mut times) = cera_calendar::card::when_lines(when, zone, today, clock);
+pub fn when_words(kept: &When, when: &When, repeats: bool, repeat: Option<&str>, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String, names: &DateNames) -> (String, String) {
+    let (day, mut times) = cera_calendar::card::when_lines(when, zone, today, clock, names);
     if repeats {
         times = format!("{times} · {}", cera_calendar::card::repeat_tail(repeat));
     }
-    if let Some(there) = other_zone(kept, when, zone, clock) {
+    if let Some(there) = other_zone(kept, when, zone, clock, names) {
         times = format!("{times}\n{there}");
     }
     (day, times)
@@ -94,6 +95,8 @@ pub struct Making<'a> {
     pub now: &'a Zoned,
     pub week_start: Weekday,
     pub clock: &'a dyn Fn(Time) -> String,
+    /// The days' and months' names in the person's language.
+    pub names: &'a DateNames,
     /// A person's name as the event's lines say it (the card's name where their address is on one).
     pub name_of: &'a dyn Fn(&Person) -> String,
     /// What the card keeps until it leaves the event, said at its foot.
@@ -177,6 +180,37 @@ pub fn facts_of(item: &Item) -> EventFacts {
 pub const MAC_DOES: &[&str] =
     &["open-event", "join", "edit", "duplicate", "copy", "accept", "maybe", "decline", "show-invitation", "show-message", "email-attendees", "delete", "remove"];
 
+/// The line a change made offline leaves on the card, in the core's words: waiting to be sent, on its way, or refused by
+/// Proton (with `why`, Proton's own words) and Dismiss.
+pub const WAITING_LINE: &str = "Waiting to be sent: Cera sends the change once it is online";
+pub const SENDING_LINE: &str = "Not yet at Proton: shown as it will be once Proton has it";
+pub const DISMISS: &str = "Dismiss";
+pub const DISMISS_SPOKEN: &str = "Dismiss the refusal";
+
+pub fn refused_line(why: &str) -> String {
+    format!("Proton refused the change made offline, so the event is as Proton keeps it: {why}")
+}
+
+/// What a change made offline has come to for `item`: the card's mark line, none for an event with nothing pending.
+pub fn mark_of(item: &Item) -> Option<cera_wire::calendar::PaneMark> {
+    let occurrence = &item.occurrence;
+    let mark = |kind: &str, words: String, dismiss: bool| cera_wire::calendar::PaneMark {
+        kind: kind.to_owned(),
+        words,
+        dismiss: if dismiss { DISMISS.to_owned() } else { String::new() },
+        dismiss_spoken: if dismiss { DISMISS_SPOKEN.to_owned() } else { String::new() },
+    };
+    if let Some(why) = &occurrence.refused {
+        Some(mark("refused", refused_line(why), true))
+    } else if occurrence.waiting {
+        Some(mark("waiting", WAITING_LINE.to_owned(), false))
+    } else if occurrence.sending {
+        Some(mark("sending", SENDING_LINE.to_owned(), false))
+    } else {
+        None
+    }
+}
+
 /// The reminders' kinds as an event's rows say them (GNOME's pane).
 pub const REMINDER_KINDS: [&str; 2] = ["Notification", "By email"];
 /// What a reminder's and a person's remove buttons say.
@@ -224,7 +258,7 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                     let start = crate::calendar::found::first_day(when, zone);
                     cera_calendar::custom::Custom::from_rule(rule, start, zone).map(|custom| custom.words_in(start, *week_start))
                 });
-                let (day, times) = when_words(when, when, repeats, rule_words.as_deref(), zone, today, clock);
+                let (day, times) = when_words(when, when, repeats, rule_words.as_deref(), zone, today, clock, making.names);
                 let (all_day, start, end) = wire_when(when, zone);
                 groups.push(PaneGroup {
                     edit: if can_change { "when".into() } else { String::new() },
@@ -357,8 +391,8 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 let under = if owns { cera_calendar::invitee::with_yours_to_set(&under) } else { under };
                 let mut group = PaneGroup { heading: words::REMINDERS.into(), under: (!under.is_empty()).then_some(under), card: fields.is_some(), ..line(each, said) };
                 // The event's own reminders changed in place, once read: each row's time and kind, Add Reminder,
-                // and Use the Calendar's where it has its own.
-                if let Some(fields) = fields.filter(|_| can_change) {
+                // and Use the Calendar's where it has its own; an invitation's too, which are the person's alone.
+                if let Some(fields) = fields.filter(|_| can_change || owns) {
                     let shown: Vec<Reminder> = match (&fields.reminders, details) {
                         (Some(own), _) => own.clone(),
                         (None, Some(calendar)) => if all_day { calendar.all_day_reminders.clone() } else { calendar.timed_reminders.clone() },
@@ -427,6 +461,8 @@ pub fn pane(making: &Making<'_>) -> EventPane {
         held: making.held.clone(),
         spoken: words::DETAILS.to_owned(),
         up_next: None,
+        mark: mark_of(item),
+        booked: None,
     }
 }
 
@@ -553,7 +589,7 @@ mod tests {
         let now = date(2027, 2, 5).at(13, 55, 0, 0).to_zoned(zone.clone()).expect("now");
         let calendars = [calendar("work", true), calendar("home", true), calendar("holidays", false)];
         let name_of = |person: &Person| person.name.clone().unwrap_or_else(|| person.email.clone());
-        pane(&Making { item, fields: None, details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None, given_note: None, changed: None })
+        pane(&Making { item, fields: None, details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, names: &DateNames::default(), name_of: &name_of, held: None, scope: None, given_note: None, changed: None })
     }
 
     /// The card says the event in the pane's order, its own fields editable, Join prominent from ten minutes before.
@@ -592,7 +628,7 @@ mod tests {
         };
         let name_of = |person: &Person| person.email.clone();
         let calendars = [calendar("work", true)];
-        let made = pane(&Making { item: &event, fields: Some(&fields), details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None, given_note: None, changed: None });
+        let made = pane(&Making { item: &event, fields: Some(&fields), details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, names: &DateNames::default(), name_of: &name_of, held: None, scope: None, given_note: None, changed: None });
         let group = |name: &str| made.groups.iter().find(|group| group.group == name).unwrap_or_else(|| panic!("no {name}"));
         assert_eq!(group("zone").edit, "zone");
         let repeat = group("repeat");
@@ -612,7 +648,7 @@ mod tests {
         let zone = TimeZone::UTC;
         let now = date(2027, 2, 5).at(13, 55, 0, 0).to_zoned(zone.clone()).expect("now");
         let name_of = |person: &Person| person.email.clone();
-        pane(&Making { item, fields: None, details: None, calendars: &[], zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None, given_note: Some("Late by ten"), changed: None })
+        pane(&Making { item, fields: None, details: None, calendars: &[], zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, names: &DateNames::default(), name_of: &name_of, held: None, scope: None, given_note: Some("Late by ten"), changed: None })
     }
 
     /// An invitation answers first, reads only, and is removed rather than deleted.

@@ -7372,6 +7372,133 @@ async fn booking_pages_keep_to_their_budgets() {
     within("a booking page deleted", &BOOKING_PAGE_DELETED, first - before, settled_count(&fake).await - first);
 }
 
+/// Booking pages in the Calendar app (`remote::booking_sheet`): the sidebar reads each account's pages once with the
+/// calendars (one list request, kept), the link is copied and a dialog opened to make a page asking nothing more, and a
+/// page made, edited and deleted takes GNOME's counts, the sidebar reading the kept list again after each change.
+#[tokio::test(flavor = "multi_thread")]
+async fn booking_pages_in_the_calendar_app_ask_what_gnomes_dialogs_ask() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, SheetEdit};
+    use cera_wire::views::{Rows, View};
+    let fake = calendar().await;
+    let pages = crate::booking::bookings(&fake).await;
+    calendars_on(&fake).await;
+    drop(fake.sign_in().await);
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    async fn listed(fake: &FakeProton) -> usize {
+        fake.requests("GET", "/calendar/v1/booking").await.len()
+    }
+
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    let rows = remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "booking-heading"))).await;
+    let Rows::CalendarSidebar(rows) = rows else { panic!("not the sidebar") };
+    let heading = rows.iter().find(|row| row.kind == "booking-heading").expect("the heading").clone();
+    assert!(heading.menu.iter().any(|act| act.act == "new-booking-page"), "a paid plan may make one: {heading:?}");
+    let read = listed(&fake).await;
+    assert_eq!(read, 1, "the pages are listed once with the calendars, as GNOME's window lists them");
+    let user = heading.account.clone().expect("its account");
+    let sheet = |name: &str, key: String| CalendarRequest::Sheet { sheet: name.into(), calendar: Some(key), text: None, languages: vec!["en-DK".into()] };
+    let edit = |session, field: &str, value: &str| CalendarRequest::SheetEdit { session, edit: SheetEdit::Set { field: field.into(), value: value.into() } };
+
+    // New Booking Page…: opening it asks nothing; saving it is the web calendar's own count.
+    let before = settled_count(&fake).await;
+    let opened = sheet_of(app.calendar(sheet("new-booking-page", format!("{user}/"))).await.expect("answer"));
+    assert_eq!(settled_count(&fake).await, before, "a new page's dialog asks nothing");
+    let named = sheet_of(app.calendar(edit(opened.session, "title", "Cera test: booking")).await.expect("answer"));
+    assert!(named.banner.is_none(), "{named:?}");
+    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said.contains("Cera test: booking")), "{done:?}");
+    within("a booking page made from the Calendar app", &BOOKING_PAGE_FROM_THE_APP, settled_count(&fake).await - before, 0);
+    let rows = remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "booking"))).await;
+    let Rows::CalendarSidebar(rows) = rows else { panic!("not the sidebar") };
+    let page = rows.iter().find(|row| row.kind == "booking").expect("the page").clone();
+    assert_eq!(page.name, "Cera test: booking");
+    assert_eq!(pages.kept().len(), 1);
+    assert_eq!(listed(&fake).await, read, "the sidebar reads the list again from what is kept: a page made asks no list");
+
+    // Copy Booking Link: the core's link and words, nothing asked.
+    let before = settled_count(&fake).await;
+    let key = page.calendar.clone().expect("its key");
+    let copied = app.calendar(CalendarRequest::Booking { key: key.clone(), act: "copy-booking-link".into(), confirmed: false }).await.expect("answer");
+    assert!(matches!(&copied, CalendarAnswer::Copied { text, said } if text.starts_with("https://") && said == "Link copied to clipboard"), "{copied:?}");
+    assert_eq!(settled_count(&fake).await, before, "copying the link asks nothing");
+
+    // Edit Booking Page…: the page read once, one request to save it.
+    let before = settled_count(&fake).await;
+    let opened = sheet_of(app.calendar(sheet("edit-booking-page", key.clone())).await.expect("answer"));
+    let renamed = sheet_of(app.calendar(edit(opened.session, "title", "Cera test: booking, renamed")).await.expect("answer"));
+    assert!(renamed.banner.is_none(), "{renamed:?}");
+    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { .. }), "{done:?}");
+    within("a booking page edited from the Calendar app", &BOOKING_PAGE_EDITED_FROM_THE_APP, settled_count(&fake).await - before, 0);
+    assert_eq!(fake.requests("PUT", "/calendar/v1/booking/page1").await.len(), 1, "one request saves it");
+
+    // Delete Booking Page…: asked first, nothing sent; once answered yes, the one request.
+    let before = settled_count(&fake).await;
+    let asked = app.calendar(CalendarRequest::Booking { key: key.clone(), act: "delete-booking-page".into(), confirmed: false }).await.expect("answer");
+    assert!(matches!(&asked, CalendarAnswer::Confirm { .. }), "{asked:?}");
+    assert_eq!(settled_count(&fake).await, before, "the question asks nothing");
+    let done = app.calendar(CalendarRequest::Booking { key, act: "delete-booking-page".into(), confirmed: true }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said == "Booking page deleted"), "{done:?}");
+    within("a booking page deleted from the Calendar app", &BOOKING_PAGE_DELETED_FROM_THE_APP, settled_count(&fake).await - before, 0);
+    assert!(pages.kept().is_empty());
+    process.quit();
+}
+
+/// Delete Calendar… on a holiday calendar in the Calendar app: asked first (nothing sent), then the one request the
+/// web calendar makes (`DELETE /calendar/v1/{id}/managed`, which asks no password), the calendars listed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_holiday_calendar_from_the_calendar_app_is_one_request() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    let fake = FakeProton::new().await;
+    let me = message_body_test_addresses()[0].email.clone();
+    let member = |id: &str| json!({ "ID": format!("m-{id}"), "CalendarID": id, "AddressID": "a1", "Email": me, "Name": "Holidays in Denmark",
+        "Color": "#3CBB3A", "Description": "", "Display": 1, "Flags": 1, "Permissions": 96, "Priority": 1 });
+    let list = |ids: &[&str]| json!({ "Code": 1000, "Calendars": ids.iter().map(|id| json!({ "ID": id, "Type": 2, "CreateTime": 1,
+        "Owner": { "Email": "holidays@proton.me" }, "Members": [member(id)] })).collect::<Vec<_>>() });
+    // The list answers with the calendar until it is deleted, then without it.
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    struct Listing(Arc<std::sync::atomic::AtomicBool>, Value, Value);
+    impl wiremock::Respond for Listing {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            ResponseTemplate::new(200).set_body_json(if self.0.load(std::sync::atomic::Ordering::SeqCst) { self.2.clone() } else { self.1.clone() })
+        }
+    }
+    Mock::given(method("GET")).and(path("/api/calendar/v1")).respond_with(Listing(Arc::clone(&gone), list(&["days"]), list(&[]))).mount(fake.server()).await;
+    struct Deleting(Arc<std::sync::atomic::AtomicBool>);
+    impl wiremock::Respond for Deleting {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 }))
+        }
+    }
+    Mock::given(method("DELETE")).and(path("/api/calendar/v1/days/managed")).respond_with(Deleting(Arc::clone(&gone))).mount(fake.server()).await;
+    let mut bootstrap_answer = serde_json::to_value(bootstrap()).expect("JSON");
+    bootstrap_answer["Code"] = json!(1000);
+    bootstrap_answer["CalendarSettings"] = json!({ "ID": "s", "CalendarID": "days", "DefaultEventDuration": 30, "MakesUserBusy": 0, "DefaultPartDayNotifications": [], "DefaultFullDayNotifications": [] });
+    Mock::given(method("GET")).and(path("/api/calendar/v1/days/bootstrap")).respond_with(ResponseTemplate::new(200).set_body_json(bootstrap_answer)).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/calendar/v1/days/modelevents/latest")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "CalendarModelEventID": "m1" }))).mount(fake.server()).await;
+    Mock::given(method("GET")).and(path("/api/calendar/v1/days/events")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "Events": [], "More": 0 }))).mount(fake.server()).await;
+    drop(fake.sign_in().await);
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let mut sidebar = the_calendars_listed(&app).await;
+    let key = format!("{TEST_USER_ID}/days");
+
+    let before = settled_count(&fake).await;
+    let asked = app.calendar(CalendarRequest::DeleteCalendar { calendar: key.clone(), confirmed: false }).await.expect("answer");
+    assert!(matches!(&asked, CalendarAnswer::Confirm { link: None, .. }), "a question and no page of Proton's: {asked:?}");
+    assert_eq!(settled_count(&fake).await, before, "the question asks nothing");
+    let done = app.calendar(CalendarRequest::DeleteCalendar { calendar: key, confirmed: true }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { .. }), "{done:?}");
+    assert_eq!(fake.requests("DELETE", "/calendar/v1/days/managed").await.len(), 1, "the web calendar's one request");
+    within("a holiday calendar removed from the Calendar app", &HOLIDAYS_REMOVED_FROM_THE_APP, settled_count(&fake).await - before, 0);
+    remote::until(&mut sidebar, |rows| matches!(rows, cera_wire::views::Rows::CalendarSidebar(rows) if !rows.iter().any(|row| row.kind == "calendar"))).await;
+    process.quit();
+}
+
 /// Contacts copied into another account (dropped on its heading or group in Contacts): the one request that makes them
 /// there, none here where the store holds the cards, one more to put them in a group; the original is untouched.
 #[tokio::test(flavor = "multi_thread")]
@@ -10855,6 +10982,13 @@ const HOLIDAYS_FROM_THE_APP: Budget = Budget { first: HOLIDAYS_ADDED.first + REL
 /// A calendar's Settings from the Calendar app: its own settings read once (as Calendar Settings… reads them), one
 /// request for a new name, and the list read from what is kept after; a Save that changes nothing asks nothing.
 const SETTINGS_FROM_THE_APP: Budget = Budget { first: FORM_OPENED_ON_THE_CALENDARS_OWN.first + 1, again: 0 };
+/// A booking page from the Calendar app: the web calendar's counts (a page made, saved, deleted, as GNOME's dialog asks)
+/// and no more; the sidebar reads the list kept, which each change updates.
+const BOOKING_PAGE_FROM_THE_APP: Budget = Budget { first: BOOKING_PAGE_MADE.first, again: 0 };
+const BOOKING_PAGE_EDITED_FROM_THE_APP: Budget = Budget { first: BOOKING_PAGE_EDITED.first, again: 0 };
+const BOOKING_PAGE_DELETED_FROM_THE_APP: Budget = Budget { first: BOOKING_PAGE_DELETED.first, again: 0 };
+/// A holiday calendar removed: the one request, and the calendars listed again.
+const HOLIDAYS_REMOVED_FROM_THE_APP: Budget = Budget { first: 1 + RELISTED, again: 0 };
 
 /// The sidebar open in the Calendar app, its calendars listed.
 async fn the_calendars_listed(app: &cera_client::Client) -> cera_client::Subscription {

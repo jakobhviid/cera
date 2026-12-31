@@ -117,7 +117,7 @@ async fn an_update_says_what_changed_and_an_answer_carries_a_note() {
     let (was, now) = copy.changed.expect("the update kept against the copy before it");
     let zone = jiff::tz::TimeZone::get("Europe/Copenhagen").expect("a zone");
     let clock = |time: jiff::civil::Time| time.strftime("%H:%M").to_string();
-    let words = cera_calendar::invitee::changed_words(&was, &now, &zone, at(0).date(), &clock);
+    let words = cera_calendar::invitee::changed_words(&was, &now, &zone, at(0).date(), &clock, &cera_calendar::view::DateNames::default());
     assert_eq!(words.as_deref(), Some("Moved to 12:00 (was 10:00)"));
 
     // Answered with a note: one request carries both, the note sealed.

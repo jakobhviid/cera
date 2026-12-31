@@ -431,7 +431,15 @@ fn change_with(
                 let shown = Shown::Changed { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), fields: fields.clone(), times };
                 let this = window.clone();
                 let quoted_name = quoted(&named);
+                // Proton keeps people on the series: people changed on one event of it are the whole series' (the core's rule).
+                let people_changed = calendar_edits::people_changed(&before.attendees, &fields.attendees);
+                let repeats = asking.repeats;
                 let go = move |which: Occurrences| {
+                    let (which, said) = if calendar_edits::people_go_to_series(which, repeats, people_changed) {
+                        (Occurrences::All, calendar_edits::series_said(&said))
+                    } else {
+                        (which, said.clone())
+                    };
                     super::drag::answered(&this);
                     let writing = Arc::clone(&open);
                     let changing = move || {

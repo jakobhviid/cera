@@ -43,7 +43,7 @@ final class CalendarSheets {
     }
 
     /// What the core answered a sheet's request: the sheet again, done, a question, a job, or why not.
-    private func told(_ answer: CalendarAnswer) {
+    private func told(_ answer: CalendarAnswer, again: (() -> Void)? = nil) {
         working = false
         switch answer {
         case .sheet(let given):
@@ -56,6 +56,12 @@ final class CalendarSheets {
             confirm = Confirming(question: question, details: details) { [weak self] in
                 if let link, let url = URL(string: link) {
                     if NSWorkspace.shared.open(url), let said { EventModel.shared.say(said, undo: false) }
+                    return
+                }
+                // A holiday calendar or a booking page is taken off here (no password): the core asked once, and does it on
+                // the yes.
+                if let again {
+                    again()
                     return
                 }
                 self?.act(asked: (self?.asked ?? 0) + 1)
@@ -166,8 +172,41 @@ final class CalendarSheets {
 
     // MARK: Delete, export, jobs
 
-    func deleteCalendar(_ key: String) {
-        ask(.deleteCalendar(calendar: key)) { [self] answer, _ in told(answer) }
+    func deleteCalendar(_ key: String, confirmed: Bool = false) {
+        ask(.deleteCalendar(calendar: key, confirmed: confirmed)) { [self] answer, _ in
+            told(answer) { [self] in deleteCalendar(key, confirmed: true) }
+        }
+    }
+
+    // MARK: Booking pages
+
+    /// An act of a booking page's row (`copy-booking-link`, `delete-booking-page`): the link goes on the pasteboard
+    /// as the core words it; a delete asks first, and goes on once answered yes.
+    func booking(_ key: String, act: String, confirmed: Bool = false) {
+        ask(.booking(key: key, act: act, confirmed: confirmed)) { [self] answer, _ in
+            if case .copied(let text, let said) = answer {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                EventModel.shared.say(said, undo: false)
+                return
+            }
+            told(answer) { [self] in booking(key, act: act, confirmed: true) }
+        }
+    }
+
+    func addTime(_ field: String) {
+        guard let session = sheet?.session else { return }
+        ask(.sheetEdit(session: session, edit: .addTime(field: field))) { [self] answer, _ in told(answer) }
+    }
+
+    func removeTime(_ field: String, at: Int) {
+        guard let session = sheet?.session else { return }
+        ask(.sheetEdit(session: session, edit: .removeTime(field: field, at: UInt32(at)))) { [self] answer, _ in told(answer) }
+    }
+
+    func setTime(_ field: String, at: Int, day: String, from: String, to: String) {
+        guard let session = sheet?.session else { return }
+        ask(.sheetEdit(session: session, edit: .setTime(field: field, at: UInt32(at), day: day, from: from, to: to))) { [self] answer, _ in told(answer) }
     }
 
     func export(_ key: String) {

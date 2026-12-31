@@ -40,10 +40,10 @@ pub(super) fn mark(item: &Item, size: Option<i32>) -> Option<gtk::Image> {
 /// The card's line for the mark: the wait, or the refusal in Proton's words with Dismiss at its end.
 pub(super) fn card_line(window: &CalendarWindow, item: &Item) -> Option<Line> {
     if let Some(why) = &item.occurrence.refused {
-        let line = Line::new(Icon::Named(REFUSED_ICON, "Refused"), &format!("Proton refused the change made offline, so the event is as Proton keeps it: {why}"), None, Does::Reads);
+        let line = Line::new(Icon::Named(REFUSED_ICON, "Refused"), &cera_core::calendar_pane::refused_line(why), None, Does::Reads);
         line.row().add_css_class("warning");
-        let dismiss = gtk::Button::builder().label("Dismiss").css_classes(["flat"]).valign(gtk::Align::Center).build();
-        dismiss.update_property(&[gtk::accessible::Property::Label("Dismiss the refusal")]);
+        let dismiss = gtk::Button::builder().label(cera_core::calendar_pane::DISMISS).css_classes(["flat"]).valign(gtk::Align::Center).build();
+        dismiss.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_pane::DISMISS_SPOKEN)]);
         let (window, item) = (window.clone(), item.clone());
         dismiss.connect_clicked(move |button| {
             button.set_sensitive(false);
@@ -56,9 +56,9 @@ pub(super) fn card_line(window: &CalendarWindow, item: &Item) -> Option<Line> {
         line.add_end(&dismiss);
         Some(line)
     } else if item.occurrence.waiting {
-        Some(Line::new(Icon::Named(WAITING_ICON, "Waiting"), "Waiting to be sent: Cera sends the change once it is online", None, Does::Reads))
+        Some(Line::new(Icon::Named(WAITING_ICON, "Waiting"), cera_core::calendar_pane::WAITING_LINE, None, Does::Reads))
     } else if item.occurrence.sending {
-        Some(Line::new(Icon::Named(WAITING_ICON, "Sending"), "Not yet at Proton: shown as it will be once Proton has it", None, Does::Reads))
+        Some(Line::new(Icon::Named(WAITING_ICON, "Sending"), cera_core::calendar_pane::SENDING_LINE, None, Does::Reads))
     } else {
         None
     }

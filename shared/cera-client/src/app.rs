@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, Tint};
+use cera_wire::calendar::{TileFont, CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NewSeed, NoteField, SeedPerson, NoteState, PaneAct, PaneGroup, PaneMark, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, SheetTime, SheetTimes, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
@@ -128,6 +128,16 @@ pub struct EventPane {
     pub held: Option<HeldBar>,
     pub spoken: String,
     pub up_next: Option<String>,
+    pub mark: Option<PaneMark>,
+    pub booked: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct PaneMark {
+    pub kind: String,
+    pub words: String,
+    pub dismiss: String,
+    pub dismiss_spoken: String,
 }
 
 #[uniffi::remote(Record)]
@@ -380,7 +390,9 @@ pub enum CalendarRequest {
     SheetFile { session: u64, file: ImportFile },
     SheetDo { session: u64, asked: u32 },
     SheetClose { session: u64 },
-    DeleteCalendar { calendar: String },
+    DeleteCalendar { calendar: String, confirmed: bool },
+    Dismiss { key: String },
+    Booking { key: String, act: String, confirmed: bool },
     Export { calendar: String },
     Job { session: u64 },
     JobFile { session: u64 },
@@ -455,6 +467,9 @@ pub enum SheetEdit {
     AddReminder { field: String },
     RemoveReminder { field: String, at: u32 },
     SetReminder { field: String, at: u32, value: String, email: bool },
+    AddTime { field: String },
+    RemoveTime { field: String, at: u32 },
+    SetTime { field: String, at: u32, day: String, from: String, to: String },
 }
 
 #[uniffi::remote(Record)]
@@ -484,6 +499,28 @@ pub struct SheetField {
     pub kinds: Vec<SheetChoice>,
     pub add: String,
     pub remove: String,
+    pub times: Option<SheetTimes>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SheetTimes {
+    pub days: Vec<SheetChoice>,
+    pub starts: Vec<SheetChoice>,
+    pub ends: Vec<SheetChoice>,
+    pub rows: Vec<SheetTime>,
+    pub add: String,
+    pub remove: String,
+    pub to: String,
+    pub day: String,
+    pub from: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SheetTime {
+    pub day: String,
+    pub from: String,
+    pub to: String,
+    pub said: String,
 }
 
 #[uniffi::remote(Record)]
@@ -543,6 +580,7 @@ pub enum CalendarAnswer {
     Refused { words: String, retry: bool },
     Nothing,
     Sheet { sheet: CalendarSheet },
+    Copied { text: String, said: String },
     Confirm { question: Question, link: Option<String>, said: Option<String>, details: Vec<String> },
     Job { job: CalendarJob },
     File { name: String, said: String },

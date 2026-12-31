@@ -94,10 +94,10 @@ pub struct Copy {
 /// asks again" where the update took back the answer the person had given. None where nothing they would see changed
 /// (an update that only touched someone else's answer). `today` leaves this year out of the days; `clock` writes a
 /// time as the desktop's clock does.
-pub fn changed_words(was: &Copy, now: &Copy, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String) -> Option<String> {
+pub fn changed_words(was: &Copy, now: &Copy, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String, names: &crate::view::DateNames) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if was.when != now.when {
-        parts.push(moved(&was.when, &now.when, zone, today, clock));
+        parts.push(moved(&was.when, &now.when, zone, today, clock, names));
     }
     let place = |place: &Option<String>| place.as_deref().map(str::trim).filter(|place| !place.is_empty()).map(str::to_owned);
     match (place(&was.place), place(&now.place)) {
@@ -134,8 +134,8 @@ fn answer_word(answer: Answer) -> &'static str {
 
 /// "Moved to 13:00 (was 10:00)" on the same day; "Moved to Fri 1 Jan, 13:00 (was Thu 31 Dec, 10:00)" to another;
 /// "Now ends at 15:00 (was 14:00)" where only the end moved; all day, the days alone.
-fn moved(was: &When, now: &When, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String) -> String {
-    let day = |date: Date| crate::card::short_day(date, today).0;
+fn moved(was: &When, now: &When, zone: &TimeZone, today: Date, clock: &dyn Fn(Time) -> String, names: &crate::view::DateNames) -> String {
+    let day = |date: Date| crate::card::short_day(date, today, names).0;
     match (was, now) {
         (When::Timed { start: was_start, end: was_end }, When::Timed { start, end }) => {
             let (was_start, was_end) = (was_start.with_time_zone(zone.clone()), was_end.with_time_zone(zone.clone()));
@@ -270,18 +270,18 @@ mod tests {
         let thursday = date(2026, 12, 31);
         let was = Copy { title: "Planning".into(), when: timed(thursday, (10, 0), (11, 0)), place: Some("Room 2".into()), notes: None, answer: Some(Answer::Maybe) };
         let moved = Copy { when: timed(thursday, (13, 0), (14, 0)), answer: None, ..was.clone() };
-        assert_eq!(changed_words(&was, &moved, &zone(), today, &clock).as_deref(), Some("Moved to 13:00 (was 10:00). You had said Maybe; Proton asks again"));
+        assert_eq!(changed_words(&was, &moved, &zone(), today, &clock, &crate::view::DateNames::default()).as_deref(), Some("Moved to 13:00 (was 10:00). You had said Maybe; Proton asks again"));
         let elsewhere = Copy { when: timed(date(2027, 1, 1), (13, 0), (14, 0)), place: Some("Room 4".into()), title: "Planning 2".into(), notes: Some("Bring the plan".into()), answer: Some(Answer::Maybe) };
         assert_eq!(
-            changed_words(&was, &elsewhere, &zone(), today, &clock).as_deref(),
+            changed_words(&was, &elsewhere, &zone(), today, &clock, &crate::view::DateNames::default()).as_deref(),
             Some("Moved to Fri 1 Jan 2027, 13:00 (was Thu 31 Dec, 10:00). Now at Room 4 (was Room 2). Renamed from “Planning”. The notes changed")
         );
         let longer = Copy { when: timed(thursday, (10, 0), (12, 0)), ..was.clone() };
-        assert_eq!(changed_words(&was, &longer, &zone(), today, &clock).as_deref(), Some("Now ends at 12:00 (was 11:00)"));
+        assert_eq!(changed_words(&was, &longer, &zone(), today, &clock, &crate::view::DateNames::default()).as_deref(), Some("Now ends at 12:00 (was 11:00)"));
         let gone = Copy { place: None, ..was.clone() };
-        assert_eq!(changed_words(&was, &gone, &zone(), today, &clock).as_deref(), Some("No longer at Room 2"));
+        assert_eq!(changed_words(&was, &gone, &zone(), today, &clock, &crate::view::DateNames::default()).as_deref(), Some("No longer at Room 2"));
         let answered_elsewhere = Copy { answer: Some(Answer::Going), ..was.clone() };
-        assert_eq!(changed_words(&was, &answered_elsewhere, &zone(), today, &clock), None, "nothing the person sees changed");
+        assert_eq!(changed_words(&was, &answered_elsewhere, &zone(), today, &clock, &crate::view::DateNames::default()), None, "nothing the person sees changed");
     }
 
     #[test]

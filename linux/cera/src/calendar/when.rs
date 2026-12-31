@@ -67,7 +67,7 @@ fn give_calendar(button: &gtk::MenuButton, on_day: impl Fn(Date) + 'static) {
 /// 2027"; `cera_calendar::card::short_day`), and in full to a screen reader.
 pub(super) fn show_date(button: &gtk::MenuButton, date: Date) {
     let today = jiff::Zoned::now().date();
-    let (short, spoken) = cera_calendar::card::short_day(date, today);
+    let (short, spoken) = cera_calendar::card::short_day(date, today, super::date_names());
     button.set_label(&short);
     button.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     // Selecting a day runs the button's own callback: only a day not already shown is selected, so showing what was
@@ -352,7 +352,7 @@ mod tests {
             calendar.select_day(&glib::DateTime::from_local(2027, 1, 29, 12, 0, 0.0).expect("a day"));
             let Times::Timed { start, end } = editor.when() else { panic!("timed") };
             assert_eq!((start.day(), end.day(), start.hour()), (29, 29, 16), "moved by its days, its hours kept");
-            let (short, _) = cera_calendar::card::short_day(jiff::civil::date(2027, 1, 29), jiff::Zoned::now().date());
+            let (short, _) = cera_calendar::card::short_day(jiff::civil::date(2027, 1, 29), jiff::Zoned::now().date(), super::super::date_names());
             assert_eq!(editor.start_date.label().as_deref(), Some(short.as_str()), "the button says the day chosen");
             assert_eq!(editor.end_date.label().as_deref(), Some(short.as_str()));
         });

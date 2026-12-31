@@ -24,6 +24,7 @@ pub mod app_icon;
 pub mod backgrounds;
 pub mod bodies;
 pub mod booking;
+pub mod booking_form;
 pub mod calendar;
 pub mod card_names;
 pub mod colours;

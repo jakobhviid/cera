@@ -58,7 +58,7 @@ const NOTES_LINES: i32 = 4;
 fn when_words(item: &Item, when: &When, zone: &jiff::tz::TimeZone, repeat: Option<&str>) -> (String, String) {
     let today = jiff::Zoned::now().with_time_zone(zone.clone()).date();
     let repeats = item.occurrence.recurring || item.occurrence.changed_occurrence;
-    cera_core::calendar_pane::when_words(&item.occurrence.occurrence.when, when, repeats, repeat, zone, today, &clock)
+    cera_core::calendar_pane::when_words(&item.occurrence.occurrence.when, when, repeats, repeat, zone, today, &clock, super::date_names())
 }
 
 /// A person's name as an event's lines say it, met in the account `user_id`: the card's name where their address is on

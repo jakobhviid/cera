@@ -149,7 +149,7 @@ final class EventModel {
             emptyWords = words
         case .slot(let chosen):
             slot = chosen
-        case .nothing, .sheet, .confirm, .job, .file, .share:
+        case .nothing, .sheet, .confirm, .job, .file, .share, .copied:
             // The calendars' sheets' answers are CalendarSheets', Share Calendar's ShareModel's.
             break
         }
@@ -245,6 +245,12 @@ final class EventModel {
     func discard() {
         guard let key = paneKey else { return }
         ask(.discard(key: key)) { [weak self] _ in self?.refreshPane() }
+    }
+
+    /// Dismiss on the mark of a change Proton refused: the event unmarked, as Proton keeps it.
+    func dismissMark() {
+        guard let key = paneKey else { return }
+        ask(.dismiss(key: key))
     }
 
     /// A field of the card changed, in the inspector for the events of a series its first control says.

@@ -36,6 +36,13 @@ struct Opened {
     settings_user: String,
 }
 
+impl Sheets {
+    /// The next session's number, for a sheet or a booking page's dialog.
+    pub(super) fn next_session(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
 impl Opened {
     fn open(&self) -> Option<Arc<OpenAccount>> {
         let user = match self.form.kind {
@@ -133,6 +140,7 @@ pub(super) fn is_sheets(request: &CalendarRequest) -> bool {
             | CalendarRequest::SheetFile { .. }
             | CalendarRequest::SheetDo { .. }
             | CalendarRequest::SheetClose { .. }
+            | CalendarRequest::Booking { .. }
             | CalendarRequest::DeleteCalendar { .. }
             | CalendarRequest::Export { .. }
             | CalendarRequest::Job { .. }
@@ -146,15 +154,22 @@ pub(super) fn is_sheets(request: &CalendarRequest) -> bool {
 pub(super) async fn answer(inner: &Arc<Inner>, request: CalendarRequest, tail: Vec<u8>) -> (CalendarAnswer, Vec<u8>) {
     let sheets = &inner.calendar_sheets;
     let answer = match request {
+        CalendarRequest::Sheet { sheet, calendar, .. } if sheet == "new-booking-page" || sheet == "edit-booking-page" => {
+            super::booking_sheet::open(inner, sheet == "edit-booking-page", calendar.as_deref()).await
+        }
+        CalendarRequest::Booking { key, act, confirmed } => super::booking_sheet::act(inner, &key, &act, confirmed).await,
         CalendarRequest::Sheet { sheet, calendar, text, languages } => open_sheet(inner, &sheet, calendar.as_deref(), text, languages).await,
+        CalendarRequest::SheetEdit { session, edit } if super::booking_sheet::holds(inner, session) => super::booking_sheet::edited(inner, session, edit).await,
         CalendarRequest::SheetEdit { session, edit } => edited(inner, session, edit).await,
         CalendarRequest::SheetFile { session, file } => filed(inner, session, file, tail).await,
+        CalendarRequest::SheetDo { session, .. } if super::booking_sheet::holds(inner, session) => super::booking_sheet::done(inner, session).await,
         CalendarRequest::SheetDo { session, asked } => done(inner, session, asked).await,
         CalendarRequest::SheetClose { session } => {
+            super::booking_sheet::close(inner, session);
             locked(&sheets.forms).remove(&session);
             CalendarAnswer::Nothing
         }
-        CalendarRequest::DeleteCalendar { calendar } => delete(inner, &calendar),
+        CalendarRequest::DeleteCalendar { calendar, confirmed } => delete(inner, &calendar, confirmed).await,
         CalendarRequest::Export { calendar } => export(inner, &calendar),
         CalendarRequest::Job { session } => match locked(&sheets.jobs).get(&session) {
             Some(job) => CalendarAnswer::Job { job: job.shown() },
@@ -183,7 +198,7 @@ pub(super) async fn answer(inner: &Arc<Inner>, request: CalendarRequest, tail: V
 }
 
 fn session_of(inner: &Inner) -> u64 {
-    inner.calendar_sheets.next.fetch_add(1, Ordering::Relaxed) + 1
+    inner.calendar_sheets.next_session()
 }
 
 fn sheet_of(inner: &Inner, session: u64, form: &Form) -> CalendarAnswer {
@@ -323,6 +338,7 @@ async fn edited(inner: &Arc<Inner>, session: u64, edit: SheetEdit) -> CalendarAn
             opened.form.set_reminder(&field, at as usize, &value, email);
             false
         }
+        SheetEdit::AddTime { .. } | SheetEdit::RemoveTime { .. } | SheetEdit::SetTime { .. } => false,
     };
     if other_account {
         limit_of(&mut opened).await;
@@ -476,10 +492,29 @@ fn find(inner: &Inner, key: &str) -> Option<(SheetAccount, crate::calendar::Cale
     Some((account, calendar))
 }
 
-/// Delete Calendar…: says why it goes to Proton; its yes opens the calendar's settings there (the app opens the
-/// link) and says so.
-fn delete(inner: &Inner, key: &str) -> CalendarAnswer {
-    let Some((_, calendar)) = find(inner, key) else { return refused("That calendar is gone") };
+/// Delete Calendar…: for a holiday calendar, which Proton takes off with no password, a question and then the removal
+/// (`confirmed`); for any other says why it goes to Proton, whose yes opens the calendar's settings there (the app opens
+/// the link) and says so.
+async fn delete(inner: &Inner, key: &str, confirmed: bool) -> CalendarAnswer {
+    let Some((account, calendar)) = find(inner, key) else { return refused("That calendar is gone") };
+    if calendar.kind == CalendarKind::Holidays {
+        if !confirmed {
+            let (title, body) = words::remove_holidays_question(&calendar.name);
+            return CalendarAnswer::Confirm {
+                question: Question { title, words: body.into(), confirm: words::DELETE.into(), cancel: words::CANCEL.into() },
+                link: None,
+                said: None,
+                details: Vec::new(),
+            };
+        }
+        return match account.open.remove_holidays(&calendar.id).await {
+            Ok(()) => {
+                account.open.calendars_changed();
+                said_done(inner, words::holidays_removed_said(&calendar.name))
+            }
+            Err(problem) => refused(&words::holidays_not_removed_said(&calendar.name, &words::refusal_words(&problem))),
+        };
+    }
     let (title, body) = words::delete_question(&calendar.name);
     CalendarAnswer::Confirm {
         question: Question { title, words: body.into(), confirm: words::OPEN_IN_BROWSER.into(), cancel: words::CANCEL.into() },

@@ -14,10 +14,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cera_core::booking::{BookingDetails, BookingFields, BookingPage, DEFAULT_LENGTH, LENGTHS, MayMake, MinimumNotice, UPGRADE_FOR_BOOKINGS};
-use cera_core::calendar::{CalendarInfo, CalendarKind};
+use cera_core::booking::{BookingDetails, BookingFields, BookingPage, DEFAULT_LENGTH, MayMake, MinimumNotice, UPGRADE_FOR_BOOKINGS};
+use cera_core::booking_form::{self as words, QUARTERS, conflict_candidates, conflict_ids, dated_words, homes, lengths_with, quarter_words, weekdays, week_first, weekly_of, weekly_range};
+use cera_core::calendar::CalendarInfo;
 use gtk::{gdk, gio, glib};
-use jiff::civil::{Date, Time, Weekday};
+use jiff::civil::Weekday;
 use jiff::tz::TimeZone;
 
 use super::{CalendarWindow, Item, edit, style};
@@ -45,10 +46,7 @@ pub fn booked_words(user_id: &str, uid: &str) -> String {
     let name = KEPT.with(|kept| {
         kept.borrow().get(user_id).and_then(|held| held.pages.iter().find(|page| cera_core::booking::same_uid(&page.booking_uid, uid)).map(|page| page.name().to_owned()))
     });
-    match name {
-        Some(name) => format!("Booked through your booking page “{name}”"),
-        None => "Booked through your booking page".to_owned(),
-    }
+    words::booked_words(name.as_deref())
 }
 
 /// The mark on an event booked through a page, beside the views' other marks.
@@ -65,7 +63,7 @@ pub(super) fn mark(item: &Item, size: Option<i32>) -> Option<gtk::Image> {
 /// The card's line for an event booked through a page.
 pub(super) fn card_line(item: &Item) -> Option<super::line::Line> {
     let uid = item.occurrence.booked.as_ref()?;
-    Some(super::line::Line::new(super::line::Icon::Named(BOOKED_ICON, "Booked"), &booked_words(&item.user_id, uid), None, super::line::Does::Reads))
+    Some(super::line::Line::new(super::line::Icon::Named(BOOKED_ICON, words::BOOKED), &booked_words(&item.user_id, uid), None, super::line::Does::Reads))
 }
 
 /// Reads each account's pages (kept a few minutes by the core) and shows them under the calendars.
@@ -114,14 +112,11 @@ fn show(window: &CalendarWindow, found: &[(String, Held)]) {
         if held.pages.is_empty() && held.may != MayMake::Yes {
             continue;
         }
-        let title = match &held.heading {
-            Some(heading) => format!("Booking Pages · {heading}"),
-            None => "Booking Pages".to_owned(),
-        };
+        let title = words::heading(held.heading.as_deref());
         let head = gtk::Box::builder().spacing(4).margin_start(12).margin_end(6).margin_top(8).build();
         head.append(&gtk::Label::builder().label(&title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["caption-heading", "dimmed"]).build());
         if held.may == MayMake::Yes {
-            let add = gtk::Button::builder().icon_name("list-add-symbolic").css_classes(["flat", "circular"]).tooltip_text("New Booking Page…").build();
+            let add = gtk::Button::builder().icon_name("list-add-symbolic").css_classes(["flat", "circular"]).tooltip_text(words::NEW).build();
             let (window, user) = (window.clone(), user_id.clone());
             add.connect_clicked(move |_| open_new(&window, &user));
             head.append(&add);
@@ -154,18 +149,17 @@ fn row(window: &CalendarWindow, user_id: &str, page: &BookingPage, calendars: &[
     line.append(&dot);
     line.append(&gtk::Label::builder().label(page.name()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
     if !page.verified {
-        line.append(&gtk::Image::builder().icon_name("dialog-warning-symbolic").css_classes(["warning"]).tooltip_text("Its signatures could not be verified").build());
+        line.append(&gtk::Image::builder().icon_name("dialog-warning-symbolic").css_classes(["warning"]).tooltip_text(words::UNVERIFIED).build());
     }
-    let row = gtk::ListBoxRow::builder().child(&line).activatable(true).tooltip_text("Copy Booking Link").build();
-    let place = calendar.map_or_else(String::new, |calendar| format!(", in {}", calendar.name));
-    row.update_property(&[gtk::accessible::Property::Label(&format!("{}, booking page{place}", page.name()))]);
+    let row = gtk::ListBoxRow::builder().child(&line).activatable(true).tooltip_text(words::COPY_LINK).build();
+    row.update_property(&[gtk::accessible::Property::Label(&words::row_spoken(page, calendar))]);
     menu(window, &row, user_id, page);
     row
 }
 
 fn copy(window: &CalendarWindow, link: &str) {
     window.window().clipboard().set_text(link);
-    window.toast("Link copied to clipboard");
+    window.toast(words::LINK_COPIED);
 }
 
 /// A page's menu: Copy Booking Link; Edit Booking Page…; Delete Booking Page…. A right click, the Menu key and
@@ -192,13 +186,13 @@ fn menu(window: &CalendarWindow, row: &gtk::ListBoxRow, user_id: &str, page: &Bo
     row.insert_action_group("booking", Some(&group));
     let model = gio::Menu::new();
     let copying = gio::Menu::new();
-    copying.append(Some("Copy Booking Link"), Some("booking.copy"));
+    copying.append(Some(words::COPY_LINK), Some("booking.copy"));
     model.append_section(None, &copying);
     let editing = gio::Menu::new();
-    editing.append(Some("Edit Booking Page…"), Some("booking.edit"));
+    editing.append(Some(words::EDIT), Some("booking.edit"));
     model.append_section(None, &editing);
     let deleting = gio::Menu::new();
-    deleting.append(Some("Delete Booking Page…"), Some("booking.delete"));
+    deleting.append(Some(words::DELETE), Some("booking.delete"));
     model.append_section(None, &deleting);
     let open = {
         let weak = row.downgrade();
@@ -270,16 +264,14 @@ fn open_edit(window: &CalendarWindow, user_id: &str, page: &BookingPage) {
     let (window, user, id, name) = (window.clone(), user_id.to_owned(), page.id.clone(), page.name().to_owned());
     tasks::run(async move { open.booking_details(&id).await }, move |read| match read {
         Ok(details) => build(&window, &user, &held.calendars, Some(details)),
-        Err(problem) => window.toast(&format!("“{name}” could not be read: {problem}")),
+        Err(problem) => window.toast(&words::not_read(&name, &problem.to_string())),
     });
 }
 
 /// Asks before deleting a page, in the web calendar's words, then deletes it.
 fn ask_delete(window: &CalendarWindow, user_id: &str, page: &BookingPage) {
-    let dialog = adw::AlertDialog::builder()
-        .heading("Delete Booking Page?")
-        .body(format!("“{}” will be deleted. Previously booked events won’t be deleted.", page.name()))
-        .build();
+    let (heading, body) = words::delete_question(page);
+    let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("delete", "Delete");
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
@@ -291,33 +283,13 @@ fn ask_delete(window: &CalendarWindow, user_id: &str, page: &BookingPage) {
         let (window, id) = (window_.clone(), id.clone());
         tasks::run(async move { open.delete_booking_page(&id).await }, move |done| {
             match done {
-                Ok(()) => window.toast("Booking page deleted"),
-                Err(problem) => window.toast(&format!("The booking page could not be deleted: {problem}")),
+                Ok(()) => window.toast(words::DELETED),
+                Err(problem) => window.toast(&words::not_deleted(&problem.to_string())),
             }
             read(&window);
         });
     });
     dialog.present(Some(window.window()));
-}
-
-/// The days of the week from `start`, as the person's weeks run.
-fn weekdays(start: Weekday) -> Vec<Weekday> {
-    (0..7).map(|offset| start.wrapping_add(offset)).collect()
-}
-
-/// The quarters of an hour a time may start and end at: the day's 96, and its end (24:00) for an end.
-const QUARTERS: u32 = 96;
-
-/// A quarter of an hour's place in the day as the desktop's clock shows it: "09:15"; the day's end "End of Day".
-fn quarter_words(quarter: u32) -> String {
-    if quarter >= QUARTERS {
-        return "End of Day".to_owned();
-    }
-    super::views::clock(quarter_time(quarter))
-}
-
-fn quarter_time(quarter: u32) -> Time {
-    Time::new((quarter / 4) as i8, ((quarter % 4) * 15) as i8, 0, 0).unwrap_or(Time::midnight())
 }
 
 /// One weekly time a guest may book in: its day and quarters of an hour (from, to).
@@ -330,10 +302,10 @@ struct TimeRow {
 
 impl TimeRow {
     fn new(days: &[Weekday], day: Weekday, from: u32, to: u32) -> Self {
-        let names: Vec<String> = days.iter().map(|day| weekday_name(*day).to_owned()).collect();
+        let names: Vec<String> = days.iter().map(|day| super::date_names().weekday_name(*day).to_owned()).collect();
         let day_list = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
         day_list.set_selected(days.iter().position(|each| *each == day).unwrap_or(0) as u32);
-        let quarters: Vec<String> = (0..=QUARTERS).map(quarter_words).collect();
+        let quarters: Vec<String> = (0..=QUARTERS).map(|quarter| quarter_words(quarter, &super::views::clock)).collect();
         let quarters: Vec<&str> = quarters.iter().map(String::as_str).collect();
         let from_list = gtk::DropDown::from_strings(&quarters[..QUARTERS as usize]);
         from_list.set_selected(from.min(QUARTERS - 1));
@@ -354,81 +326,6 @@ impl TimeRow {
     fn read(&self, days: &[Weekday]) -> (Weekday, u32, u32) {
         (days.get(self.day.selected() as usize).copied().unwrap_or(Weekday::Monday), self.from.selected(), self.to.selected())
     }
-}
-
-fn weekday_name(day: Weekday) -> &'static str {
-    match day {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
-    }
-}
-
-/// The first day of this week in `zone`, as the person's weeks start.
-fn week_first(zone: &TimeZone, start: Weekday) -> Date {
-    let today = jiff::Zoned::now().with_time_zone(zone.clone()).date();
-    let back = (today.weekday().to_monday_zero_offset() - start.to_monday_zero_offset()).rem_euclid(7);
-    today.checked_sub(jiff::Span::new().days(i64::from(back))).unwrap_or(today)
-}
-
-/// A weekly time as a range in this week, seconds since the Unix epoch: the page's slots repeat each week from it.
-fn weekly_range(zone: &TimeZone, first: Date, start: Weekday, (day, from, to): (Weekday, u32, u32)) -> Option<(i64, i64)> {
-    let offset = (day.to_monday_zero_offset() - start.to_monday_zero_offset()).rem_euclid(7);
-    let date = first.checked_add(jiff::Span::new().days(i64::from(offset))).ok()?;
-    let at = |quarter: u32| -> Option<i64> {
-        let (day, time) = if quarter >= QUARTERS { (date.tomorrow().ok()?, Time::midnight()) } else { (date, quarter_time(quarter)) };
-        Some(day.to_datetime(time).to_zoned(zone.clone()).ok()?.timestamp().as_second())
-    };
-    Some((at(from)?, at(to)?))
-}
-
-/// A range read back as its day and quarters of an hour in `zone`.
-fn weekly_of(zone: &TimeZone, (start, end): (i64, i64)) -> Option<(Weekday, u32, u32)> {
-    let quarter = |seconds: i64| -> Option<(Date, Weekday, u32)> {
-        let at = jiff::Timestamp::from_second(seconds).ok()?.to_zoned(zone.clone());
-        Some((at.date(), at.weekday(), (at.hour() as u32) * 4 + (at.minute() as u32) / 15))
-    };
-    let (date, day, from) = quarter(start)?;
-    let (end_date, _, to) = quarter(end)?;
-    // A time to midnight ends the day.
-    let to = if end_date > date && to == 0 { QUARTERS } else { to };
-    Some((day, from, to))
-}
-
-/// A single date's range as words: "Tue 5 Jan, 09:00 to 12:00".
-fn dated_words(zone: &TimeZone, (start, end): (i64, i64)) -> String {
-    let at = |seconds: i64| jiff::Timestamp::from_second(seconds).map(|at| at.to_zoned(zone.clone())).ok();
-    match (at(start), at(end)) {
-        (Some(start), Some(end)) => format!("{}, {} to {}", super::views::short_day(start.date()), super::views::clock(start.time()), super::views::clock(end.time())),
-        _ => String::new(),
-    }
-}
-
-/// The calendars a booking can appear in: the person's own, writable and not disabled (the web form's
-/// `useWriteableCalendars({ canBeDisabled: false, canBeShared: false })`).
-fn homes(calendars: &[CalendarInfo]) -> Vec<CalendarInfo> {
-    calendars.iter().filter(|calendar| calendar.kind == CalendarKind::Mine && calendar.writable && !calendar.disabled).cloned().collect()
-}
-
-/// The calendars whose events can make a time busy: every one the person sees, shared with them or subscribed to
-/// included, but not the disabled ones or the holiday calendars, in the sidebar's order (the web form's
-/// `availabilityCalendars`). Proton computes the busy times from the page's `ConflictCalendarIDs`, so no request is
-/// involved in offering more of them.
-fn conflict_candidates(calendars: &[CalendarInfo]) -> Vec<CalendarInfo> {
-    calendars.iter().filter(|calendar| calendar.kind != CalendarKind::Holidays && !calendar.disabled).cloned().collect()
-}
-
-/// The ids to save as the calendars checked for conflicts: those switched on among the `offered`, then the ones the page
-/// already had that are not offered (a calendar since disabled, or one the list does not hold), which Cera leaves as the
-/// page has them.
-fn conflict_ids(offered: &[(String, bool)], page_had: &[String]) -> Vec<String> {
-    let mut ids: Vec<String> = offered.iter().filter(|(_, on)| *on).map(|(id, _)| id.clone()).collect();
-    ids.extend(page_had.iter().filter(|id| !offered.iter().any(|(offered, _)| offered == *id)).cloned());
-    ids
 }
 
 /// The page's dialog: New Booking Page or the page's own, GNOME Calendar's editor's way.
@@ -472,13 +369,9 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
         calendar_combo.set_subtitle("A booking page stays in the calendar it was made in");
     }
     booking.add(&calendar_combo);
-    let mut lengths = LENGTHS.to_vec();
     let length_now = fields.as_ref().map_or(DEFAULT_LENGTH, |fields| fields.length);
-    if !lengths.contains(&length_now) {
-        lengths.push(length_now);
-        lengths.sort_unstable();
-    }
-    let length_words: Vec<String> = lengths.iter().map(|minutes| format!("{minutes} minutes")).collect();
+    let lengths = lengths_with(length_now);
+    let length_words: Vec<String> = lengths.iter().map(|minutes| words::length_words(*minutes)).collect();
     let length = adw::ComboRow::builder().title("Length").model(&gtk::StringList::new(&length_words.iter().map(String::as_str).collect::<Vec<_>>())).build();
     length.set_selected(lengths.iter().position(|minutes| *minutes == length_now).unwrap_or(0) as u32);
     booking.add(&length);
@@ -526,7 +419,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
     } else {
         times.set_description(Some("On these dates, as the page was made: Cera keeps them as they are"));
         for range in fields.as_ref().map(|fields| fields.ranges.clone()).unwrap_or_default() {
-            let row = adw::ActionRow::builder().title(dated_words(&zone, range)).build();
+            let row = adw::ActionRow::builder().title(dated_words(&zone, range, super::date_names(), &super::views::clock)).build();
             row.add_css_class("property");
             times.add(&row);
         }
@@ -595,7 +488,7 @@ fn build(window: &CalendarWindow, user_id: &str, calendars: &[CalendarInfo], det
                 None => calendar_ids.get(calendar_combo.selected() as usize).cloned().unwrap_or_default(),
             };
             let ranges = if weekly {
-                let first = week_first(&zone, start);
+                let first = week_first(start, jiff::Zoned::now().with_time_zone(zone.clone()).date());
                 rows.borrow().iter().filter(|row| row.row.is_visible()).filter_map(|row| weekly_range(&zone, first, start, row.read(&days))).collect()
             } else {
                 kept_ranges.clone()
@@ -676,68 +569,4 @@ fn add_remove(group: &adw::PreferencesGroup, row: &adw::ActionRow) {
         }
     });
     row.add_suffix(&remove);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn calendar(id: &str, kind: CalendarKind, writable: bool, disabled: bool) -> CalendarInfo {
-        CalendarInfo {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            color: "#273EB2".to_owned(),
-            kind,
-            email: "a@example.org".to_owned(),
-            owner: "a@example.org".to_owned(),
-            shown_at_proton: true,
-            member_id: String::new(),
-            description: String::new(),
-            writable,
-            disabled,
-        }
-    }
-
-    /// Bookings appear in the person's own writable calendars; conflicts are checked against every calendar they see
-    /// but the disabled and the holidays, in the sidebar's order, and what a page already checks is kept (as the web
-    /// form's calendar field has it).
-    #[test]
-    fn bookings_go_to_own_calendars_and_conflicts_come_from_every_visible_one() {
-        let list = [
-            calendar("mine", CalendarKind::Mine, true, false),
-            calendar("mine-off", CalendarKind::Mine, true, true),
-            calendar("shared", CalendarKind::Shared, true, false),
-            calendar("feed", CalendarKind::Subscribed, false, false),
-            calendar("days", CalendarKind::Holidays, false, false),
-        ];
-        let ids = |calendars: Vec<CalendarInfo>| calendars.into_iter().map(|calendar| calendar.id).collect::<Vec<_>>();
-        assert_eq!(ids(homes(&list)), ["mine"], "own, writable, not disabled: never shared, subscribed or holidays");
-        assert_eq!(ids(conflict_candidates(&list)), ["mine", "shared", "feed"], "shared and subscribed too, in order, not disabled or holidays");
-
-        let offered = [("mine".to_owned(), true), ("shared".to_owned(), false), ("feed".to_owned(), true)];
-        let had = vec!["mine-off".to_owned(), "feed".to_owned(), "gone".to_owned()];
-        assert_eq!(conflict_ids(&offered, &had), ["mine", "feed", "mine-off", "gone"], "checked ones, then those not offered kept, none twice");
-        assert_eq!(conflict_ids(&[("feed".to_owned(), false)], &["feed".to_owned()]), Vec::<String>::new(), "an offered one switched off is dropped");
-    }
-
-    /// A weekly time made in this week reads back as the same day and quarters, in summer time and in winter.
-    #[test]
-    fn a_weekly_time_reads_back_as_it_was_set() {
-        let zone = TimeZone::get("Europe/Copenhagen").expect("a zone");
-        for first in [jiff::civil::date(2027, 1, 4), jiff::civil::date(2027, 7, 5)] {
-            for set in [(Weekday::Monday, 36, 68), (Weekday::Sunday, 0, 95), (Weekday::Wednesday, 53, 54), (Weekday::Friday, 64, QUARTERS)] {
-                let range = weekly_range(&zone, first, Weekday::Monday, set).expect("a range");
-                assert_eq!(weekly_of(&zone, range), Some(set), "{first} {set:?}");
-            }
-        }
-        let sunday_first = weekly_range(&zone, jiff::civil::date(2027, 1, 3), Weekday::Sunday, (Weekday::Monday, 36, 40)).expect("a range");
-        let monday = jiff::civil::date(2027, 1, 4).at(9, 0, 0, 0).to_zoned(zone.clone()).expect("a time").timestamp().as_second();
-        assert_eq!(sunday_first.0, monday, "a week from Sunday has its Monday the day after");
-    }
-
-    #[test]
-    fn the_week_runs_from_its_first_day() {
-        assert_eq!(weekdays(Weekday::Sunday)[..2], [Weekday::Sunday, Weekday::Monday]);
-        assert_eq!(weekdays(Weekday::Monday).len(), 7);
-    }
 }

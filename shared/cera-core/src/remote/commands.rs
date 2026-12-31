@@ -105,7 +105,7 @@ async fn go_to_favorite(inner: &Inner, name: &str) -> Ran {
     let key = crate::favorites::number_of(name).and_then(|number| crate::favorites::Favorites::keyed(&listed, number));
     match key {
         Some(key) => {
-            inner.route(cera_wire::hello::App::Mail, cera_wire::messages::Route::ShowPlace { key: key.to_owned() });
+            inner.deliver(cera_wire::hello::App::Mail, cera_wire::messages::Route::ShowPlace { key: key.to_owned() });
             Ran { outcome: Outcome::Done { changed: Vec::new() }, pending: Vec::new() }
         }
         None => refused("There is no such Favorite."),

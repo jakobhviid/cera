@@ -30,6 +30,11 @@ struct EventCardView: View {
                 if let why = pane.whyNot {
                     Text(why).font(.caption).foregroundStyle(.secondary)
                 }
+                if let mark = pane.mark { MarkLine(mark: mark, events: events) }
+                if let booked = pane.booked {
+                    Label(booked, systemImage: "person.crop.circle.badge.plus").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel(booked)
+                }
                 ForEach(pane.groups.filter { inspector || $0.card }, id: \.group) { group in
                     if group.group != "title" { GroupLine(group: group, events: events) }
                 }
@@ -420,6 +425,31 @@ private struct HeldLine: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.08)))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// What a change made offline has come to: waiting, on its way, or refused by Proton, with Dismiss for the refusal (the
+/// core's words and button, cera_core::calendar_pane::mark_of).
+private struct MarkLine: View {
+    let mark: PaneMark
+    let events: EventModel
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: mark.kind == "refused" ? "exclamationmark.triangle" : "clock")
+                .foregroundStyle(mark.kind == "refused" ? Color.orange : Color.secondary)
+                .accessibilityHidden(true)
+            Text(mark.words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !mark.dismiss.isEmpty {
+                Spacer(minLength: 4)
+                Button(mark.dismiss) { events.dismissMark() }
+                    .controlSize(.small)
+                    .accessibilityLabel(mark.dismissSpoken)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill((mark.kind == "refused" ? Color.orange : Color.secondary).opacity(0.1)))
         .accessibilityElement(children: .contain)
     }
 }

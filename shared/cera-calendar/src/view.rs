@@ -277,6 +277,20 @@ impl DateNames {
         &self.weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())]
     }
 
+    /// The weekday's name in full, for a weekday with no date.
+    #[must_use]
+    pub fn weekday_name(&self, day: Weekday) -> &str {
+        &self.weekdays[usize::from(day.to_monday_zero_offset().unsigned_abs())]
+    }
+
+    /// The day short, "Mon 28 Dec", and with its year ("Mon 28 Dec 2026") when `year`.
+    #[must_use]
+    pub fn short_day(&self, date: Date, year: bool) -> String {
+        let weekday = &self.short_weekdays[usize::from(date.weekday().to_monday_zero_offset().unsigned_abs())];
+        let base = format!("{weekday} {} {}", date.day(), self.short_months[month_index(date)]);
+        if year { format!("{base} {}", date.year()) } else { base }
+    }
+
     /// The day with its weekday, "Monday 28 December", and its year ("Monday 28 December 2026") when `year`.
     #[must_use]
     pub fn day_in_full(&self, date: Date, year: bool) -> String {

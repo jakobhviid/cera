@@ -263,9 +263,22 @@ final class CalendarModel {
 
     /// An item of a calendar's menu, by the core's act; those not served are dimmed.
     func act(_ act: String, _ row: CalendarRow) {
+        let sheets = CalendarSheets.shared
+        // A booking page's row (its key `<account>/<page>`) or its heading (New Booking Page…): not a calendar chosen.
+        switch act {
+        case "new-booking-page":
+            sheets.open("new-booking-page", calendar: row.account.map { "\($0)/" } ?? chosenCalendar)
+            return
+        case "edit-booking-page":
+            if let page = row.calendar { sheets.open("edit-booking-page", calendar: page) }
+            return
+        case "copy-booking-link", "delete-booking-page":
+            if let page = row.calendar { sheets.booking(page, act: act) }
+            return
+        default: break
+        }
         guard let key = row.calendar else { return }
         chosenCalendar = key
-        let sheets = CalendarSheets.shared
         switch act {
         case "calendar-only": calendarCommand("calendar-only", calendar: key)
         case "calendar-settings": sheets.open("calendar-settings", calendar: key)

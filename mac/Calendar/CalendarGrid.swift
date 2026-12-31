@@ -185,6 +185,7 @@ struct EventBar: View {
                 Spacer(minLength: 0)
                 if row.states.contains("waiting") { Image(systemName: "clock") }
                 if row.states.contains("refused") { Image(systemName: "exclamationmark.triangle") }
+                if row.states.contains("booked") { Image(systemName: "person.crop.circle.badge.plus") }
             }
             .font(.caption)
             .padding(.horizontal, 4)

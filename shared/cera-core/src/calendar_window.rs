@@ -382,7 +382,7 @@ fn card_lines(item: &Item, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> V
         lines.push("Invitation, not answered".to_owned());
     }
     if let Some(why) = &occurrence.refused {
-        lines.push(format!("Proton refused the change made offline, so the event is as Proton keeps it: {why}"));
+        lines.push(crate::calendar_pane::refused_line(why));
     } else if occurrence.waiting {
         lines.push("Waiting to be sent".to_owned());
     } else if occurrence.sending {

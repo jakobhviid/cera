@@ -574,7 +574,7 @@ impl Card {
         let when = state.when();
         if !inner.when.is_editing() {
             let today = jiff::Zoned::now().with_time_zone(inner.zone.clone()).date();
-            let (mut day, times) = card::when_lines(&when, &inner.zone, today, clock);
+            let (mut day, times) = card::when_lines(&when, &inner.zone, today, clock, super::date_names());
             if let Some(away) = (inner.hooks.away)(&when) {
                 day = format!("{day}, {away}");
             }

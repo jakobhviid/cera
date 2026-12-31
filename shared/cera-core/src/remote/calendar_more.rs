@@ -55,7 +55,7 @@ pub(super) async fn invitations(inner: &Arc<Inner>) -> CalendarAnswer {
             if name.trim().is_empty() { person.email.clone() } else { name }
         });
         let copy = open.own_copy(&item.calendar, &item.occurrence.event_id).await.ok();
-        let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now)| cera_calendar::invitee::changed_words(was, now, &zone, today, &clock));
+        let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now)| cera_calendar::invitee::changed_words(was, now, &zone, today, &clock, &inner.serving.names));
         rows.push(words::row(item, item.key(&zone), organiser.as_deref(), changed, &zone, &clock));
     }
     CalendarAnswer::Invitations { invitations: Invitations { title: words::TITLE.into(), empty: words::NONE_WAITING.into(), rows } }
@@ -180,6 +180,7 @@ pub(super) async fn up_next(inner: &Arc<Inner>, date: &str) -> CalendarAnswer {
         now: &now,
         week_start: inner.calendars.week_start(),
         clock: &clock,
+        names: &inner.serving.names,
         name_of: &name_of,
         held: None,
         scope: None,

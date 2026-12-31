@@ -250,6 +250,10 @@ private struct CalendarSidebar: View {
                     .accessibilityAddTraits(.isHeader)
             case "calendar":
                 CalendarLine(calendar: calendar, line: line)
+            case "booking-heading":
+                BookingHeading(calendar: calendar, line: line)
+            case "booking":
+                BookingLine(calendar: calendar, line: line)
             case "invitations":
                 // The toolbar's Invitations draws it.
                 EmptyView()
@@ -289,6 +293,60 @@ private struct CalendarLine: View {
                 } else {
                     Button(item.title) { calendar.act(item.act, line) }.disabled(!item.served)
                 }
+            }
+        }
+    }
+}
+
+/// The booking pages' heading under an account's calendars, with New Booking Page… where the account may make one.
+private struct BookingHeading: View {
+    let calendar: CalendarModel
+    let line: CalendarRow
+
+    var body: some View {
+        HStack {
+            Text(line.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if let new = line.menu.first(where: { $0.act == "new-booking-page" }) {
+                Button { calendar.act(new.act, line) } label: { Image(systemName: "plus") }
+                    .buttonStyle(.borderless)
+                    .help(new.title)
+                    .accessibilityLabel(new.title)
+            }
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(line.spoken)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A booking page: its calendar's colour, its name, a mark where its signatures do not hold; a click copies its link
+/// (as GNOME's row does), the menu edits or deletes it.
+private struct BookingLine: View {
+    let calendar: CalendarModel
+    let line: CalendarRow
+
+    var body: some View {
+        let copy = line.menu.first { $0.act == "copy-booking-link" }
+        HStack(spacing: 6) {
+            Circle().fill(calendarColour(line.colour)).frame(width: 9, height: 9)
+            Text(line.name).lineLimit(1)
+            Spacer(minLength: 0)
+            if line.mark == "unverified" {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if let copy { calendar.act(copy.act, line) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(line.spoken)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { if let copy { calendar.act(copy.act, line) } }
+        .help(copy?.title ?? "")
+        .contextMenu {
+            ForEach(Array(line.menu.enumerated()), id: \.offset) { _, item in
+                Button(item.title) { calendar.act(item.act, line) }.disabled(!item.served)
             }
         }
     }

@@ -176,7 +176,7 @@ fn apply(fields: &mut EventFields, edit: &EventEdit, applying: &Applying) -> boo
         EventEdit::Place { text } => fields.location = text.trim().to_owned(),
         EventEdit::Notes { text } => fields.description = text.trim().to_owned(),
         EventEdit::When { all_day, start, end } => match pane::when_of(*all_day, start, end, zone) {
-            Some(when) => fields.when = when.into(),
+            Some(when) => fields.when = edits::in_zones_of(when, &times).into(),
             None => return false,
         },
         EventEdit::Calendar { .. } => {}
@@ -312,7 +312,7 @@ fn ghost(inner: &Inner, key: &str, when: Option<&Times>) {
         let clock = clock_of(inner, &zone);
         let first = crate::calendar::found::first_day(when, &zone);
         let today = Zoned::now().with_time_zone(zone.clone()).date();
-        let (_, words) = cera_calendar::card::when_lines(when, &zone, today, &clock);
+        let (_, words) = cera_calendar::card::when_lines(when, &zone, today, &clock, &inner.serving.names);
         let into_first = |at: &Zoned| i32::try_from(cera_calendar::view::minutes_of(at.with_time_zone(zone.clone()).datetime()) - cera_calendar::view::start_of(first)).unwrap_or(0);
         let (all_day, last, start, end) = match when {
             Times::AllDay { last, .. } => (true, *last, 0, 0),
@@ -343,6 +343,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
     | CalendarRequest::Drag { key, .. }
     | CalendarRequest::Delete { key, .. }
     | CalendarRequest::Remove { key }
+    | CalendarRequest::Dismiss { key }
     | CalendarRequest::Answer { key, .. }
     | CalendarRequest::Duplicate { key }
     | CalendarRequest::Nudge { key, .. }
@@ -364,6 +365,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         }
         CalendarRequest::Delete { key, scope } => Box::pin(delete(inner, &key, scope.as_deref())).await,
         CalendarRequest::Remove { key } => Box::pin(remove(inner, &key)).await,
+        CalendarRequest::Dismiss { key } => Box::pin(dismiss(inner, &key)).await,
         CalendarRequest::Answer { key, answer: act, note } => Box::pin(answer(inner, &key, &act, note)).await,
         CalendarRequest::Duplicate { key } => Box::pin(duplicate(inner, &key)).await,
         CalendarRequest::NewCard { text, all_day, start, end, seed } => Box::pin(new_card(inner, &text, (all_day, &start, &end), seed.as_ref())).await,
@@ -390,6 +392,7 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         | CalendarRequest::SheetFile { .. }
         | CalendarRequest::SheetDo { .. }
         | CalendarRequest::SheetClose { .. }
+        | CalendarRequest::Booking { .. }
         | CalendarRequest::DeleteCalendar { .. }
         | CalendarRequest::Export { .. }
         | CalendarRequest::Job { .. }
@@ -424,7 +427,7 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
     let copy = if standing { open.own_copy(&item.calendar, &item.occurrence.event_id).await.ok() } else { None };
     let own_address = item.calendar.email.to_lowercase();
     let given_note = copy.as_ref().and_then(|copy| copy.notes.get(&own_address).cloned());
-    let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now_copy)| cera_calendar::invitee::changed_words(was, now_copy, &zone, now.date(), &clock));
+    let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now_copy)| cera_calendar::invitee::changed_words(was, now_copy, &zone, now.date(), &clock, &inner.serving.names));
     let making = Making {
         item: &item,
         fields: fields.as_ref(),
@@ -434,13 +437,16 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
         now: &now,
         week_start: inner.calendars.week_start(),
         clock: &clock,
+        names: &inner.serving.names,
         name_of: &name_of,
         held,
         scope,
         given_note: given_note.as_deref(),
         changed,
     };
-    CalendarAnswer::Pane { pane: pane::pane(&making) }
+    let mut shown = pane::pane(&making);
+    shown.booked = super::booking_sheet::booked_line(inner, &item.user_id, item.occurrence.booked.as_deref());
+    CalendarAnswer::Pane { pane: shown }
 }
 
 /// The edits `kept` for the event `item` made to its `fields` and to what the card reads of the occurrence (its title,
@@ -489,6 +495,11 @@ async fn edit_of(inner: &Arc<Inner>, key: &str, edit: EventEdit, scope: Option<&
         let _turn = inner.calendar_edits.turn.lock().await;
         return made(inner, &found.open, ("Calendar Change", &title), said, found.open.move_to(&target, to).await);
     }
+    // An invitation's reminders are the person's alone: set at once with Undo, no one told and nothing held.
+    let reminder = matches!(edit, EventEdit::AddReminder | EventEdit::RemoveReminder { .. } | EventEdit::SetReminder { .. } | EventEdit::CalendarReminders);
+    if reminder && edits::owns_copy(&item.calendar, &item.occurrence) && edits::editable(&item.calendar, &item.occurrence).is_err() {
+        return own_reminders(inner, &found, &edit).await;
+    }
     if let Err(why) = edits::editable(&item.calendar, &item.occurrence) {
         return refused(why, false);
     }
@@ -502,6 +513,41 @@ async fn edit_of(inner: &Arc<Inner>, key: &str, edit: EventEdit, scope: Option<&
     }
     let said = edit_said(&edit, &title);
     change(inner, &found, vec![edit], ("Change", said), Some(Occurrences::All)).await
+}
+
+/// The person's own reminders on the invitation `found` shows, changed by `edit` (the calendar's own again for
+/// `CalendarReminders`): written at once and undone by Undo, as GNOME's card does ([`OpenAccount::set_copy_reminders`]).
+async fn own_reminders(inner: &Arc<Inner>, found: &Found, edit: &EventEdit) -> CalendarAnswer {
+    let (open, item) = (&found.open, &found.item);
+    let title = title_of(item);
+    let target = edits::target(&item.occurrence);
+    let _turn = inner.calendar_edits.turn.lock().await;
+    let mut fields = match open.read_target(&target).await {
+        Ok(fields) => fields,
+        Err(problem) => return refused(edits::read_failed(&problem), true),
+    };
+    let applying = Applying { zone: zone_shown(), week_start: inner.calendars.week_start(), details: open.kept_calendar_details(&item.calendar.id).await };
+    if !apply(&mut fields, edit, &applying) {
+        return refused("That time does not read", false);
+    }
+    made(inner, open, ("Reminders", &title), edits::reminders_said(&title), open.set_copy_reminders(&target, fields.reminders).await)
+}
+
+/// Dismiss on a refused change's mark: the event unmarked, as Proton keeps it; asks Proton nothing. The card again.
+async fn dismiss(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let item = &found.item;
+    if let Err(problem) = found.open.dismiss_refusal(&item.occurrence.calendar_id, &item.occurrence.event_id).await {
+        return refused(edits::read_failed(&problem), true);
+    }
+    // The store has the mark gone; the lists read it again as the store rings, so the card is given unmarked now.
+    match Box::pin(pane_of(inner, key)).await {
+        CalendarAnswer::Pane { mut pane } => {
+            pane.mark = None;
+            CalendarAnswer::Pane { pane }
+        }
+        other => other,
+    }
 }
 
 /// The card leaves the event `key`: what it kept goes as one change, asking which events first where it must.
@@ -809,6 +855,12 @@ async fn change(inner: &Arc<Inner>, found: &Found, changes: Vec<EventEdit>, (wha
             None => Occurrences::All,
         },
     };
+    // Proton keeps people on the series: people changed on one event of it are the whole series', and the change says so.
+    let (which, said) = if edits::people_go_to_series(which, asking.repeats, edits::people_changed(&before.attendees, &fields.attendees)) {
+        (Occurrences::All, edits::series_said(&said))
+    } else {
+        (which, said)
+    };
     let times = match (asking.repeats, asking.new_rule) {
         (false, _) => HeldTimes::Own,
         (true, true) => HeldTimes::Kept,
@@ -1016,7 +1068,7 @@ pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str,
         use cera_calendar::new_card::LineKind;
         let line = match kind {
             LineKind::When => {
-                let (day, times) = cera_calendar::card::when_lines(&reading.when, &zone, today, &clock);
+                let (day, times) = cera_calendar::card::when_lines(&reading.when, &zone, today, &clock, &inner.serving.names);
                 PaneGroup { group: "when".into(), text: day, under: Some(times), ..PaneGroup::default() }
             }
             LineKind::Repeat => PaneGroup { group: "repeat".into(), text: reading.repeat.as_ref().map(|repeat| repeat.words(first)).unwrap_or_default(), under: from_words(true), ..PaneGroup::default() },

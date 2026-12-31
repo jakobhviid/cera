@@ -1362,8 +1362,19 @@ pub enum CalendarRequest {
     SheetDo { session: u64, asked: u32 },
     /// The sheet `session` closed (Cancel, Escape, done): the core forgets it.
     SheetClose { session: u64 },
-    /// Delete Calendar… for the calendar `calendar`: answered with the question before Proton's page opens.
-    DeleteCalendar { calendar: String },
+    /// Delete Calendar… for the calendar `calendar`: answered with the question before Proton's page opens, or for a
+    /// holiday calendar (which Proton takes off with no password) the question and, asked again with `confirmed`, Done.
+    DeleteCalendar {
+        calendar: String,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    /// An act of a booking page's row in the sidebar (`key` its `<user>/<page>`): `copy` (answered with the link to
+    /// copy), `delete` (asked first; with `confirmed` it is done).
+    Booking { key: String, act: String, confirmed: bool },
+    /// Dismiss on the mark of a change Proton refused (`EventPane::mark`): the event `key` unmarked, as Proton keeps it.
+    /// Asks Proton nothing; answered with the card again.
+    Dismiss { key: String },
     /// Export… of the calendar `calendar`: started at once, answered with its job.
     Export { calendar: String },
     /// How the job `session` stands now (an export or an import on its way): asked while its sheet shows.
@@ -1448,6 +1459,12 @@ pub enum SheetEdit {
     RemoveReminder { field: String, at: u32 },
     /// The reminder `at` changed: when (`value`, one of its choices) and by email.
     SetReminder { field: String, at: u32, value: String, email: bool },
+    /// Add Time in the booking page's `times` field.
+    AddTime { field: String },
+    /// The weekly time `at` removed.
+    RemoveTime { field: String, at: u32 },
+    /// The weekly time `at` changed: its `day`, and the quarters it runs `from` and `to`, each one of the field's choices.
+    SetTime { field: String, at: u32, day: String, from: String, to: String },
 }
 
 /// What a field of an event's card or inspector changed to.
@@ -1504,6 +1521,8 @@ pub enum CalendarAnswer {
     Nothing,
     /// One of the calendars' sheets, as it now is.
     Sheet { sheet: crate::calendar::CalendarSheet },
+    /// Text for the app to put on the pasteboard (a booking page's link), and what to say once it has.
+    Copied { text: String, said: String },
     /// A question before it goes on, its yes asking again with one more question answered (an import of invitations,
     /// a file with parts that cannot be imported) or opening `link` and saying `said` (Delete Calendar…, Proton's page);
     /// `details` the lines a question shows under a disclosure (each part that cannot be imported).

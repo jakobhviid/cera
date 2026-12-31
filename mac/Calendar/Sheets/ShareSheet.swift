@@ -171,7 +171,7 @@ private struct ShareSectionView: View {
 
     private func field(_ key: String) -> SheetField {
         section.fields.first { $0.key == key } ?? SheetField(key: key, kind: "", title: "", detail: "", value: "", enabled: false, limit: 0, choices: [],
-                                                                search: false, reminders: [], kinds: [], add: "", remove: "")
+                                                                search: false, reminders: [], kinds: [], add: "", remove: "", times: nil)
     }
 
     private func act() {
