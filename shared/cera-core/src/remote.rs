@@ -90,7 +90,7 @@ pub trait PeerCheck: Send + Sync {
 }
 
 /// What the apps ask of the core process itself, outside the core's tables: its owner does it ([`Process::asked`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
     /// The page's Try Again: open again (the held start forgiven).
     TryAgain,
@@ -104,6 +104,9 @@ pub enum Asked {
     MenuBar,
     /// Calendar Reminders or New Invitations was switched in Settings (kept): the notifications running are told.
     Notifications { reminders: bool, invitations: bool },
+    /// New Mail was changed for the account (its user ID) in Settings (kept in its store): its notifications read the
+    /// choice again.
+    NewMail(String),
     /// Check for Updates… (an app's app menu) or Update Cera… (a window's notice): the platform shows Sparkle's
     /// window, the app having yielded its activation to the core (`updates::CHECK_FOR_UPDATES`).
     CheckForUpdates,
@@ -895,6 +898,13 @@ impl Process {
     pub fn want_notifications(&self, reminders: bool, invitations: bool) {
         if let Some(background) = &self.background {
             background.want_notifications(reminders, invitations);
+        }
+    }
+
+    /// New Mail changed for `user_id`'s account: its notifications follow the new choice.
+    pub fn new_mail_changed(&self, user_id: &str) {
+        if let Some(background) = &self.background {
+            background.new_mail_changed(user_id);
         }
     }
 

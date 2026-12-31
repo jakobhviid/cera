@@ -556,7 +556,6 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "Which new mail shows a notification: the Inbox's, the Inbox's and chosen folders', or none",
         keywords: "notify, banner, popup",
-        platforms: LINUX,
         ..row(SettingId::NewMailNotifies, Page::Notifications, MAIL, "New Mail", Owner::Cera)
     },
     SettingRow {

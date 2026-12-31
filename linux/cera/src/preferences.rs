@@ -307,7 +307,7 @@ fn show_then(asked: Asked, then: impl FnOnce(&Host) + 'static) {
                         .unwrap_or_default();
                     // New mail's notifications, and the folders and labels they may follow: the store alone.
                     let choices = open.notification_choices().await.unwrap_or_default();
-                    let places = open.places().await.map(|places| choosable(&places)).unwrap_or_default();
+                    let places = open.places().await.map(|places| cera_core::notify::choosable(&places)).unwrap_or_default();
                     read.push((crate::model::label(&account), open, settings, calendars, choices, places));
                 }
                 read
@@ -868,21 +868,6 @@ fn calendar_page(host: &Host, accounts: &Accounts) -> adw::PreferencesPage {
         page.add(&invitations);
     }
     page
-}
-
-/// The folders (with those inside them, by their path) and labels new mail may notify from beside the Inbox.
-fn choosable(places: &cera_core::places::Places) -> Vec<(u64, String)> {
-    fn folders(into: &mut Vec<(u64, String)>, places: &[cera_core::places::Place], path: &str) {
-        for place in places {
-            let name = if path.is_empty() { place.name.clone() } else { format!("{path} / {}", place.name) };
-            into.push((place.id, name.clone()));
-            folders(into, &place.children, &name);
-        }
-    }
-    let mut found = Vec::new();
-    folders(&mut found, &places.folders, "");
-    found.extend(places.labels.iter().map(|label| (label.id, label.name.clone())));
-    found
 }
 
 /// Notifications (DESIGN.md, "Settings and Preferences"): which new mail notifies, each account's own (Inbox Only,

@@ -30,7 +30,7 @@ use crate::core::OpenAccount;
 use crate::mcp::accounts::AgentAccounts;
 use crate::preferences::Preferences;
 use crate::settings::ProtonSettings;
-use crate::settings_page::{self, AccountInput, Inputs, LoginState, names};
+use crate::settings_page::{self, AccountInput, Inputs, LoginState, NewMailInput, names};
 use crate::settings_rows::SettingId;
 
 /// How often the Settings window's rows are read again while it is open, for a setting changed on another device. The
@@ -78,18 +78,30 @@ fn hour_words(inner: &Inner, at: u8) -> String {
     }
 }
 
+/// What the store holds of an account that Settings shows beside its Proton settings: New Mail and its places, the
+/// addresses, the plan. All of it from the store, asking Proton nothing.
+#[derive(Default)]
+struct Held {
+    new_mail: Option<NewMailInput>,
+    addresses: Vec<String>,
+    plan: Option<crate::plan::Plan>,
+}
+
 /// What each account's Proton settings were when last read, for a read that is not due again.
 #[derive(Default)]
 pub(super) struct Read {
     kept: HashMap<String, Option<ProtonSettings>>,
+    held: HashMap<String, Held>,
 }
 
 impl Read {
     /// Reads the accounts' settings from the store, for `served` open accounts; those signed out have none.
     async fn again(&mut self, served: &[Served]) {
         let mut kept = HashMap::new();
+        let mut held = HashMap::new();
         for served in served {
             let Some(open) = &served.open else { continue };
+            held.insert(served.account.user_id.clone(), Held::of(open).await);
             let read = match open.proton_settings().await {
                 Ok(settings) => Some(settings),
                 Err(error) => {
@@ -100,6 +112,27 @@ impl Read {
             kept.insert(served.account.user_id.clone(), read);
         }
         self.kept = kept;
+        self.held = held;
+    }
+}
+
+impl Held {
+    async fn of(open: &OpenAccount) -> Held {
+        let choices = open.notification_choices().await;
+        let places = open.places().await.map(|places| crate::notify::choosable(&places));
+        let new_mail = match (choices, places) {
+            (Ok(choices), Ok(places)) => Some(NewMailInput { choices, places }),
+            (Ok(choices), Err(error)) => {
+                tracing::warn!(%error, "an account's folders could not be read for New Mail");
+                Some(NewMailInput { choices, places: Vec::new() })
+            }
+            (Err(error), _) => {
+                tracing::warn!(%error, "an account's New Mail choice could not be read");
+                None
+            }
+        };
+        let addresses = open.address_signatures().await.map(|read| read.into_iter().map(|each| each.email).collect()).unwrap_or_default();
+        Held { new_mail, addresses, plan: open.plan().await.ok() }
     }
 }
 
@@ -120,6 +153,9 @@ pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow>
             signed_out: served.open.is_none(),
             proton: read.kept.get(&served.account.user_id).cloned().flatten(),
             agents_see: agents.sees(&served.account.user_id),
+            new_mail: read.held.get(&served.account.user_id).and_then(|held| held.new_mail.clone()),
+            addresses: read.held.get(&served.account.user_id).map(|held| held.addresses.clone()).unwrap_or_default(),
+            plan: read.held.get(&served.account.user_id).and_then(|held| held.plan),
         })
         .collect();
     let login = inner.serving.login.as_ref().map(|login| login.state());
@@ -210,6 +246,7 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
         names::REMOVE_ACCOUNT => return sign_out(inner, account.as_deref(), true).await,
         names::AGENT_SEES => return agent_sees(inner, account.as_deref(), &value),
         names::LOGIN_OFFER => return login_offer(inner, &value),
+        other if other.starts_with(names::NEW_MAIL_PLACE) => return new_mail(inner, account.as_deref(), NewMailChange::Place(other), &value).await,
         _ => {}
     }
     let Some(id) = SettingId::parse(&setting) else {
@@ -217,6 +254,9 @@ pub(super) async fn change(inner: &Inner, change: Change) -> Ran {
     };
     if id == SettingId::OpenAtLogin {
         return open_at_login(inner, &value);
+    }
+    if id == SettingId::NewMailNotifies {
+        return new_mail(inner, account.as_deref(), NewMailChange::Choice, &value).await;
     }
     if settings_page::is_proton(id) {
         return proton(inner, id, account.as_deref(), &value).await;
@@ -286,6 +326,56 @@ async fn proton(inner: &Inner, id: SettingId, account: Option<&str>, value: &Val
             refused(format!("Proton did not take the change: {error}"))
         }
     }
+}
+
+/// What New Mail's change is: the account's choice, or one folder or label (the setting's name carries its ID).
+enum NewMailChange<'a> {
+    Choice,
+    Place(&'a str),
+}
+
+/// An account's New Mail, kept in its store (never at Proton) and followed at once by its notifications.
+async fn new_mail(inner: &Inner, account: Option<&str>, what: NewMailChange<'_>, value: &Value) -> Ran {
+    let Some(key) = account else { return refused("New Mail is for one account.") };
+    let open = match open(inner, key) {
+        Ok(open) => open,
+        Err(words) => return refused(words),
+    };
+    let before = match open.notification_choices().await {
+        Ok(choices) => choices,
+        Err(error) => return refused(format!("Cera could not read the New Mail choice: {error}")),
+    };
+    let mut after = before.clone();
+    match (what, value) {
+        (NewMailChange::Choice, Value::Choice(chosen)) => match crate::notify::NewMail::ALL.iter().find(|each| each.key() == chosen) {
+            Some(choice) => after.new_mail = *choice,
+            None => return refused(format!("New Mail has no choice {chosen}.")),
+        },
+        (NewMailChange::Place(setting), Value::Switch(on)) => {
+            let Some(id) = setting.strip_prefix(names::NEW_MAIL_PLACE).and_then(|id| id.parse::<u64>().ok()) else {
+                return refused("That is not a folder or label.");
+            };
+            if *on {
+                after.chosen.insert(id);
+            } else {
+                after.chosen.remove(&id);
+            }
+        }
+        _ => return refused("That is not a value New Mail takes."),
+    }
+    if after == before {
+        return done();
+    }
+    if let Err(error) = open.set_notification_choices(&after).await {
+        tracing::warn!(%error, "Cera could not keep New Mail");
+        return refused("Cera could not keep that choice.");
+    }
+    if let Some(owner) = &inner.serving.asked {
+        let _ = owner.send(super::Asked::NewMail(key.to_owned()));
+    }
+    // The rows read again at once: the folders' switches show or go with the choice.
+    touched(inner, true);
+    done()
 }
 
 fn open(inner: &Inner, key: &str) -> Result<Arc<OpenAccount>, String> {

@@ -97,6 +97,22 @@ impl Notes {
         }
     }
 
+    /// An account's New Mail choice changed in Settings: read from its store (no request) and told to its loop.
+    pub fn choose(self: &Arc<Self>, user_id: &str) {
+        let (notes, user_id) = (Arc::clone(self), user_id.to_owned());
+        tokio::spawn(async move {
+            let Some(open) = notes.open(&user_id) else { return };
+            match open.notification_choices().await {
+                Ok(choices) => {
+                    if let Some(asks) = locked(&notes.followed).get(&user_id) {
+                        let _ = asks.send(Ask::Choices(choices));
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "the notification settings could not be read"),
+            }
+        });
+    }
+
     fn open(&self, user_id: &str) -> Option<Arc<OpenAccount>> {
         self.served.borrow().iter().find(|served| served.account.user_id == user_id).and_then(|served| served.open.clone())
     }

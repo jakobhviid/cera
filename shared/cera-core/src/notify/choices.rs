@@ -33,7 +33,7 @@ impl NewMail {
         }
     }
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             NewMail::InboxOnly => "inbox",
             NewMail::InboxAndChosen => "chosen",
@@ -67,6 +67,22 @@ impl Choices {
             NewMail::None => BTreeSet::new(),
         }
     }
+}
+
+/// The folders (with those inside them, by their path) and labels new mail may notify from beside the Inbox, each with
+/// its local ID and the name Settings shows for it.
+pub fn choosable(places: &crate::places::Places) -> Vec<(u64, String)> {
+    fn folders(into: &mut Vec<(u64, String)>, places: &[crate::places::Place], path: &str) {
+        for place in places {
+            let name = if path.is_empty() { place.name.clone() } else { format!("{path} / {}", place.name) };
+            into.push((place.id, name.clone()));
+            folders(into, &place.children, &name);
+        }
+    }
+    let mut found = Vec::new();
+    folders(&mut found, &places.folders, "");
+    found.extend(places.labels.iter().map(|label| (label.id, label.name.clone())));
+    found
 }
 
 impl OpenAccount {

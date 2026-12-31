@@ -37,6 +37,8 @@ pub mod names {
     pub const AGENT_SEES: &str = "agent-sees";
     /// The answer to Open at Login's offer: `Choice("accept")` or `Choice("decline")`.
     pub const LOGIN_OFFER: &str = "open-at-login-offer";
+    /// A folder or label's switch under an account's New Mail: the setting is this followed by the place's local ID.
+    pub const NEW_MAIL_PLACE: &str = "new-mail-place:";
 }
 
 /// An account as the page needs it, read by the caller from what the core serves and the store.
@@ -57,6 +59,20 @@ pub struct AccountInput {
     pub proton: Option<ProtonSettings>,
     /// An AI agent sees it (`mcp::accounts`).
     pub agents_see: bool,
+    /// Its New Mail choice and the places it may follow, from its store; none while signed out or not read.
+    pub new_mail: Option<NewMailInput>,
+    /// The addresses it sends from, from its store; none read while signed out.
+    pub addresses: Vec<String>,
+    /// Its plan and storage, from its store; none while signed out or not read.
+    pub plan: Option<crate::plan::Plan>,
+}
+
+/// An account's New Mail notifications as its store keeps them, and the folders and labels they may follow
+/// ([`crate::notify::choosable`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewMailInput {
+    pub choices: crate::notify::Choices,
+    pub places: Vec<(u64, String)>,
 }
 
 /// Open at Login as the platform says it: switched on, its words, and whether turning it on is the person's in System
@@ -320,6 +336,70 @@ fn proton_row(id: SettingId, accounts: &[&AccountInput]) -> Option<SettingsRow> 
     (!slots.is_empty()).then(|| row_of(id, slots))
 }
 
+/// New Mail, an account's own: a choice for each account (labelled where there are several), and for each account that
+/// chose Inbox and Chosen Folders a switch for each of its folders and labels, under "Chosen Folders".
+fn new_mail_rows(accounts: &[&AccountInput]) -> Vec<SettingsRow> {
+    use crate::notify::NewMail;
+    let several = accounts.len() > 1;
+    let mut slots = Vec::new();
+    for account in accounts {
+        let control = match &account.new_mail {
+            Some(now) => Control::Choice {
+                options: NewMail::ALL.iter().map(|each| Choice { key: each.key().to_owned(), title: each.title().to_owned() }).collect(),
+                selected: now.choices.new_mail.key().to_owned(),
+            },
+            None => Control::Note { words: "Not read yet".to_owned() },
+        };
+        slots.push(Slot { account: Some(account.key.clone()), label: several.then(|| account.label.clone()), control });
+    }
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![row_of(SettingId::NewMailNotifies, slots)];
+    for account in accounts {
+        let Some(now) = &account.new_mail else { continue };
+        if now.choices.new_mail != NewMail::InboxAndChosen {
+            continue;
+        }
+        let group = if several { format!("Chosen Folders · {}", account.label) } else { "Chosen Folders".to_owned() };
+        if now.places.is_empty() {
+            rows.push(SettingsRow {
+                key: format!("account:{}:new-mail-none", account.key),
+                page: Page::Notifications.key().to_owned(),
+                head: false,
+                group,
+                title: "No folders or labels yet".to_owned(),
+                setting: String::new(),
+                meaning: String::new(),
+                proton: None,
+                mark: None,
+                slots: Vec::new(),
+            });
+            continue;
+        }
+        for (id, name) in &now.places {
+            let setting = format!("{}{id}", names::NEW_MAIL_PLACE);
+            rows.push(SettingsRow {
+                key: format!("account:{}:{setting}", account.key),
+                page: Page::Notifications.key().to_owned(),
+                head: false,
+                group: group.clone(),
+                title: name.clone(),
+                meaning: String::new(),
+                proton: None,
+                mark: None,
+                slots: vec![Slot {
+                    account: Some(account.key.clone()),
+                    label: None,
+                    control: switch(now.choices.chosen.contains(id)),
+                }],
+                setting,
+            });
+        }
+    }
+    rows
+}
+
 fn question_sign_out(who: &str) -> Question {
     let (title, words, confirm, cancel) = crate::account_pages::sign_out_question(who);
     Question { title, words, confirm, cancel }
@@ -400,6 +480,13 @@ fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
             "Marks its messages with a bar where accounts mix. Off unless you choose one",
             Control::Choice { options, selected: account.tint.as_ref().map(key_of).unwrap_or_default() },
         ));
+        for address in &account.addresses {
+            rows.push(account_row(account, "address", "Address", "An address it sends from", Control::Note { words: address.clone() }));
+        }
+        if let Some(plan) = account.plan {
+            rows.push(account_row(account, "plan", "Plan", "Kept in your Proton account", Control::Note { words: plan.plan_words().to_owned() }));
+            rows.push(account_row(account, "storage", "Storage", "Kept in your Proton account", Control::Note { words: plan.storage_words() }));
+        }
         for page in AccountPage::SECURITY {
             rows.push(account_row(
                 account,
@@ -565,6 +652,10 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                 if let Some(login) = &inputs.login {
                     rows.push(login_row(login));
                 }
+                continue;
+            }
+            if id == SettingId::NewMailNotifies {
+                rows.extend(new_mail_rows(&proton_accounts));
                 continue;
             }
             if id == SettingId::SaveContactsIn {
@@ -785,6 +876,9 @@ mod tests {
             signed_out,
             proton: (!signed_out).then(settings),
             agents_see: false,
+            new_mail: None,
+            addresses: Vec::new(),
+            plan: None,
         }
     }
 

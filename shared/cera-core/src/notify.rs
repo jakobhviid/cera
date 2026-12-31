@@ -32,7 +32,7 @@ mod choices;
 pub mod notice;
 pub mod once;
 
-pub use choices::{Choices, NewMail};
+pub use choices::{Choices, NewMail, choosable};
 
 /// The ID of the notification for the message Proton knows as `remote`, in the account whose key is `account`.
 pub fn mail_id(account: &str, remote: &str) -> String {

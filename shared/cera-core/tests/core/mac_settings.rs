@@ -375,3 +375,40 @@ async fn accepting_the_offer_turns_open_at_login_on_in_the_platform_and_in_the_s
     assert!(settings(&rows).iter().all(|row| row.key != "open-at-login-offer"), "once, ever");
     process.quit();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_is_each_accounts_own_kept_in_its_store_and_followed_and_the_accounts_page_says_its_plan() {
+    let (_fake, mut process, mail) = started().await;
+    let mut window = mail.open(View::Settings).await.expect("open");
+    let rows = remote::until(&mut window, |rows| settings(rows).iter().any(|row| row.key == "set:new-mail-notifies")).await;
+    let new_mail = row(&rows, "set:new-mail-notifies");
+    assert_eq!((new_mail.title.as_str(), new_mail.group.as_str()), ("New Mail", "Mail"));
+    let Control::Choice { options, selected: now } = &new_mail.slots[0].control else { panic!("a choice: {new_mail:?}") };
+    let titles: Vec<&str> = options.iter().map(|option| option.title.as_str()).collect();
+    assert_eq!(titles, ["Inbox Only", "Inbox and Chosen Folders", "None"]);
+    assert_eq!(now, "inbox", "the Inbox only by default");
+    assert_eq!(new_mail.slots[0].account.as_deref(), Some(TEST_USER_ID));
+    assert!(settings(&rows).iter().all(|row| row.group != "Chosen Folders"), "no folder switches until chosen");
+
+    // The plan and the addresses are the store's.
+    let plan = row(&rows, &format!("account:{TEST_USER_ID}:plan"));
+    assert!(matches!(&plan.slots[0].control, Control::Note { words } if words == "Free" || words == "Paid"), "{plan:?}");
+    assert!(settings(&rows).iter().any(|row| row.key == format!("account:{TEST_USER_ID}:storage")));
+
+    // Inbox and Chosen Folders is kept in the account's store, followed, and the folders' switches show.
+    done(&mail, change("new-mail-notifies", Some(TEST_USER_ID), Value::Choice("chosen".into()))).await;
+    assert_eq!(tokio::time::timeout(WAIT, process.asked()).await.expect("asked"), Asked::NewMail(TEST_USER_ID.to_owned()));
+    let rows = remote::until(&mut window, |rows| selected(row(rows, "set:new-mail-notifies")) == "chosen").await;
+    assert!(settings(&rows).iter().any(|row| row.group == "Chosen Folders"), "the folders' switches show");
+    done(&mail, change("new-mail-notifies", Some(TEST_USER_ID), Value::Choice("chosen".into()))).await;
+    assert!(tokio::time::timeout(Duration::from_millis(300), process.asked()).await.is_err(), "the same choice: nothing follows");
+
+    // A folder switched on is kept and followed; a word that is no folder, and a choice that is not one, are refused.
+    done(&mail, change("new-mail-place:12345", Some(TEST_USER_ID), Value::Switch(true))).await;
+    assert_eq!(tokio::time::timeout(WAIT, process.asked()).await.expect("asked"), Asked::NewMail(TEST_USER_ID.to_owned()));
+    assert_eq!(refused(&mail, change("new-mail-place:inbox", Some(TEST_USER_ID), Value::Switch(true))).await, "That is not a folder or label.");
+    assert_eq!(refused(&mail, change("new-mail-notifies", Some(TEST_USER_ID), Value::Choice("sideways".into()))).await, "New Mail has no choice sideways.");
+    assert_eq!(refused(&mail, change("new-mail-notifies", None, Value::Choice("none".into()))).await, "New Mail is for one account.");
+    done(&mail, change("new-mail-notifies", Some(TEST_USER_ID), Value::Choice("none".into()))).await;
+    remote::until(&mut window, |rows| selected(row(rows, "set:new-mail-notifies")) == "none").await;
+}

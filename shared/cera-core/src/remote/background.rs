@@ -82,6 +82,13 @@ impl Background {
 }
 
 impl Background {
+    /// An account's New Mail choice changed: read from its store again, and told to the account's loop.
+    pub fn new_mail_changed(&self, user_id: &str) {
+        if let Some(notes) = &self.notes {
+            notes.choose(user_id);
+        }
+    }
+
     /// Reminders and invitations on or off, told to the notifications running.
     pub fn want_notifications(&self, reminders: bool, invitations: bool) {
         if let Some(notes) = &self.notes {

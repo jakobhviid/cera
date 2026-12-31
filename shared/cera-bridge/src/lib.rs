@@ -927,6 +927,11 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                         process.want_notifications(reminders, invitations);
                         Ok(())
                     }
+                    // New Mail, chosen for an account in Settings: its notifications follow the choice.
+                    Asked::NewMail(user_id) => {
+                        process.new_mail_changed(&user_id);
+                        Ok(())
+                    }
                     // Allow AI Agents, switched in Settings: the server on mcp.sock starts, or stops with its agents.
                     Asked::AiAgents(on) => {
                         process.set_agents(on);

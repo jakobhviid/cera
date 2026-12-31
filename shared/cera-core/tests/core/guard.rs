@@ -11537,3 +11537,38 @@ async fn drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_
     drop(inbox);
     process.quit();
 }
+
+/// New Mail chosen for an account in the Mac's Settings (the choice, a folder's switch, the window reading the account's
+/// folders, addresses and plan to show them): the account's own store alone, and Proton is asked nothing, shown or
+/// changed, once or over and over.
+const NEW_MAIL_CHOSEN: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_chosen_in_settings_asks_proton_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Change, Outcome, Value};
+    use cera_wire::views::View;
+    let fake = FakeProton::new().await;
+    let (core, account) = fake.sign_in().await;
+    drop((account, core));
+    let process = remote::process(&fake).await;
+    let (mail, _) = remote::app(&process, App::Mail).await;
+    let mut window = mail.open(View::Settings).await.expect("open");
+    remote::until(&mut window, |rows| matches!(rows, cera_wire::views::Rows::Settings(rows) if rows.iter().any(|row| row.key == "set:new-mail-notifies"))).await;
+    let before = fake.settled_count().await;
+    let put = |setting: String, value: Value| {
+        let mail = &mail;
+        async move {
+            let change = Change { setting, account: Some(TEST_USER_ID.to_owned()), value };
+            assert!(matches!(mail.change(change).await.expect("answered").1, Outcome::Done { .. }));
+        }
+    };
+    for round in 0..4u64 {
+        put("new-mail-notifies".into(), Value::Choice(["chosen", "none", "inbox", "chosen"][round as usize].into())).await;
+        put(format!("new-mail-place:{}", 40 + round), Value::Switch(round % 2 == 0)).await;
+    }
+    let mut look = mail.open(View::Settings).await.expect("open");
+    remote::until(&mut look, |_| true).await;
+    let first = fake.settled_count().await - before;
+    within("New Mail chosen", &NEW_MAIL_CHOSEN, first, 0);
+}
