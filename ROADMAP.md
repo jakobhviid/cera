@@ -893,26 +893,25 @@ the first release keep their place ahead of all of it, and Meet takes only slots
    slots they leave free.
 4. **The native packages** (estimated from `docs/design/meet-native-spike.md`; each gated and merged alone; on MT1's
    switch and route):
-   - *MN1, Meet's core in Cera, and the live try* (Opus, high): `proton-meet-core` and its git dependencies copied
-     into `third_party/` at a pinned commit of `ProtonMeet/mobile-app`, recorded in `upstream.toml`; a patch so its
-     SQLite is Cera's SQLCipher build (or its storage behind a trait Cera's store fills), so it links into Cera's
-     binary with no helper process; built behind a feature the gate compiles once. Then the live try on that copy:
-     lab A joins its own Personal room from a small program on Vox's engine, checked against Proton's web client on a
-     GNOME VM, every request counted. On `meet/mn1-core` until the try works, then merged as the first package;
-     if it fails, kept there and the maintainer chooses again (the web route below). **Begun 2026-12-31 and stopped
-     at the first build:** the copy and nine patches are on `meet/mn1-core` (below), but auto mode refused to build
-     downloaded code (Proton's crates, `ring`, `zstd-sys`) as it did the spike's; the build, the glue, the gate line
-     and the live try wait for the maintainer's way through (an agent allowed to build it in the toolbox, or the
-     maintainer running the first build). Only the try can say whether Meet's API takes Cera's identity
-     (`linux-mail-cera`) and a session forked for it. Merging it moves anyhow, regex, rand and getrandom within semver,
-     so most of Cera rebuilds once even with Meet off.
+   - *MN1, Meet's core in Cera, and the live try:* merged 2026-12-31. Proton's Meet core 1.3.11 and its git
+     dependencies in `third_party/proton-meet/` (the paths Cera builds), 14 patches (its store on Cera's SQLCipher,
+     so one binary holds both; a request observer), `shared/cera-meet` behind the feature `meet` (Cera's identity,
+     a request count that stops at 40 a minute or 80 in all, a fork always ended with `Child=1`), its clippy line in
+     the gate (67 s on a clean build). The live try (`tools/meet-try`, its own workspace, Vox Nubis beside Cera)
+     joined lab A's Personal room and Proton's web client decrypted it both ways: 14 requests of Meet's core and 5 of
+     its MLS service for a join and a leave.
    - *MN2, the meeting in the core* (Opus, high): the join (the link's info, the password's SRP proof, the LiveKit
      token, the MLS join and its WebSocket), the lobby, the participants and chat as the core's state over the wire;
-     the session it needs and its ending; budget tests for joining, a minute in a meeting and leaving.
+     the session it needs and its ending; budget tests for joining, a minute in a meeting and leaving, measured
+     against the try's join (`tools/meet-try`: 14 requests of the core for a join and a leave); a patch making the
+     core's `JoinRequestChange` public, so a waiting room's request is told by its kind, not its name.
    - *MN3, the call engine* (Opus, high): Vox's `vox-call` copied in as Cera's call crate; LiveKit's signalling
      (`livekit-signaling`), one subscriber connection for every remote track, LiveKit's data packets; the frame
      encryption hooks (AES-GCM-128, the key per MLS epoch); the VP9 payloader taking keyframe and size from the
-     encoder.
+     encoder; the engine's DTLS role a setting (LiveKit's ICE-lite server wants the client `active`, webrtc-rs answers
+     `passive`); LiveKit's signalling on `livekit-protocol` rather than the `livekit-signaling` crate, which makes
+     region and validate requests of its own (the try's `livekit.rs` is the start); the 14 frames in two minutes that
+     failed to open, likely around a key change, looked into.
    - *MN4, GNOME's Meet window, and where Meet links open* (Opus, medium): from Vox's GTK call window, drawn as Cera's
      other windows are (DESIGN.md; a native window needs no extra work to be seamless), the meeting's name as title,
      the lobby, the grid, chat, mute, camera; `proton-meet:` registered on GNOME. With it, on both platforms, MT1's
@@ -952,11 +951,6 @@ list; a worktree is detached from them before it is released, the branch kept):
   the route's window option, the wire's `InCera` answer and the bridge's Meet window record. Clippy and its unit and
   fake-Proton tests passed before MT1's last rebase; nothing has been built on 9a8f75e8 itself since. Missing: the
   Swift window, a whole meeting's budget test, docs, the switch's words, a VM check. The source for MT1b.
-- `meet/mn1-core`: 7d576155 the copy of Proton's Meet core (`ProtonMeet/mobile-app` 094c1b85, core 1.3.11, with
-  `meet-client` e613e48 and the git dependencies at the revisions Proton's lock pins), unchanged; bc0ff528 Cera's nine
-  patches (the store on Cera's SQLCipher through rusqlite 0.38, a plain Rust library, beltram's ciborium by path in
-  Meet's crates alone, Proton's crypto at the SDK's versions, mls-rs's async flag in a `build.rs`), the
-  `upstream.toml` record, `shared/cera-meet` and the docs. Not built: the first build was refused by auto mode.
 - `spike/meet-native`: the native spike's note only so far (1b32ec0d, on develop as 3e65201f); the live try's code
   goes here.
 
@@ -1871,6 +1865,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 - **After a drag from the Mac's Contacts list, the first click in another window brought Contacts forward** (10G2,
   test VM 2, synthetic clicks only): check it with a real pointer.
+
+- **Proton's web Meet showed "Reconnected" once after a native participant left** (MN1's try, 2026-12-31; cause not
+  in its log): look again with MN2's and MN3's join.
 
 - **A Mac session's Keychain item stays after `brew uninstall --zap`** (11B): a cask cannot reach the Keychain; the
   cask's comment says Keychain Access removes it. Enough, or should Cera offer to remove it on Sign Out?
