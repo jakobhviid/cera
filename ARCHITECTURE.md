@@ -3407,6 +3407,17 @@ and drag and drop between the apps and out to others.
   nothing written or never saved goes at once; Close keeps the draft and says "Draft saved" with Open. A connection's
   end closes its sessions as their windows would. Budget: a minute of typing, a send, its undo and a schedule
   (`a_composer_of_the_wire_typed_for_a_minute_sent_undone_and_scheduled_keeps_to_its_budget`). Flatpak: no change.
+  **The composer completed (MF, protocol 30)**: each token carries its menu (`RecipientToken.menu`, the core's
+  `recipients::typing::token_menu`, which GNOME's menu reads too: Edit, Copy Address, Show Contact for a person with a
+  card, Move to, Remove) and what Copy Address copies; Show Contact is `ShowContact`, the core reading the cards
+  (`person_card::read_across`, the stores alone) and routing Contacts' window to the card. An inline picture is
+  `Picture { composer, cid }`, answered with its type and the longest side it shows at (`window::PICTURE_MOST`) and its
+  bytes the frame's tail, read from the draft's own copy (`OpenDraft::picture`), which asks Proton nothing. `Links` gives
+  the links of a word or a pasted text (`linkify`, in UTF-16 units as the text view counts), and `BookingLink` the
+  line Insert puts in (the booking pages read once at the opening and when From changes account, a plan without them
+  asked nothing: the budget of `composer_booking_pages`). Quote More and Less and Indent and Outdent are
+  `cera_wire::composer::{quoted, indented}`, plain Rust both apps call (the Mac through UniFFI), so the deepest level
+  and "one past the item above" are written once. Flatpak: no change.
   **The inline reply and a draft in the pane (10B2, protocol 17)** ask Proton what a composer in a window asks, no more:
   the same session, hosted by a card of the Mail window instead of a window (`ComposerModel.host`: a window, the
   inline reply of a conversation, the pane under Drafts), so a composer the core says is gone removes the card, not

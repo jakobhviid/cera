@@ -405,15 +405,6 @@ final class BodyText: NSTextView {
         link(wordBefore: at)
     }
 
-    override func paste(_ sender: Any?) {
-        let length = textStorage?.length ?? 0
-        let at = selectedRange()
-        super.paste(sender)
-        let added = (textStorage?.length ?? 0) - length + at.length
-        guard isRichText, added > 1 else { return }
-        link(range: NSRange(location: at.location, length: added))
-    }
-
     private func link(wordBefore end: Int) {
         guard let storage = textStorage, end <= storage.length else { return }
         let string = storage.string as NSString
@@ -760,7 +751,12 @@ final class BodyText: NSTextView {
             return
         }
         // Text pasted takes the line's look; another app's formatting stays out (⌥⇧⌘V's, made the paste's).
+        let length = textStorage?.length ?? 0
+        let at = selectedRange()
         pasteAsPlainText(sender)
+        // Each address in the text pasted becomes a link, as in Proton's composer.
+        let added = (textStorage?.length ?? 0) - length + at.length
+        if isRichText, added > 1 { link(range: NSRange(location: at.location, length: added)) }
     }
 
     private static func isPicture(_ url: URL) -> Bool {
