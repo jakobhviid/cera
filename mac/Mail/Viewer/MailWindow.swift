@@ -73,16 +73,27 @@ struct MailWindow: View {
     }
 }
 
-/// The sidebar: the places as the core lists them, each under the row it names as its parent, with its count; an
-/// account Proton signed out, with Sign In…; the window's one notice at its foot.
+/// The sidebar: the places as the core lists them, each under the row it names as its parent, with its count and its
+/// context menu; an account's problem beside its name; an account Proton signed out, with Sign In…; at its foot what
+/// the last act did, the window's one notice and the Next event row.
 private struct Sidebar: View {
     let mail: MailModel
     let accounts: [AccountRow]
+    @State private var actions = PlaceActions.shared
 
     var body: some View {
-        List(selection: Binding(get: { mail.place }, set: { if let key = $0 { mail.show(key) } })) {
-            OutlineGroup(PlaceNode.tree(mail.places), children: \.children) { node in
-                PlaceLine(place: node.place).tag(node.place.key)
+        List(selection: Binding(get: { mail.place }, set: { open($0) })) {
+            // Favorites, a section of its own that shows open; the places and the accounts' folders under them.
+            if let heading = mail.places.first(where: { $0.kind == favorites }) {
+                Section(heading.name) {
+                    ForEach(mail.places.filter { $0.parent == favorites }, id: \.key) { row in
+                        PlaceLine(place: row, problem: nil, actions: actions).tag(row.key)
+                    }
+                }
+            }
+            OutlineGroup(PlaceNode.tree(mail.places.filter(listed)), children: \.children) { node in
+                PlaceLine(place: node.place, problem: problem(of: node.place), actions: actions)
+                    .tag(node.place.key)
             }
             ForEach(accounts.filter(\.signedOut), id: \.key) { account in
                 SignedOutLine(account: account)
@@ -91,10 +102,39 @@ private struct Sidebar: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                PlaceFoot(actions: actions)
                 FlightsFoot()
                 if let notice = ClientModel.shared.pages["notice"] { NoticeLine(page: notice) }
+                if let next = mail.places.first(where: { $0.kind == nextEvent }) { NextEventRow(row: next) }
             }
         }
+        // The place shown and its account's heading, whose menus the Mailbox menu's commands are (mac/Mail/Viewer/MailPlaces.swift).
+        .task(id: "\(mail.place)|\(mail.places.first { $0.key == mail.place }?.count ?? 0)|\(actions.generation)") {
+            for key in actions.keysForMenu(in: mail) { await actions.load(key) }
+        }
+        .sheet(item: $actions.naming) { sheet in NameSheetView(sheet: sheet, actions: actions) }
+        .sheet(item: $actions.picking) { sheet in ParentSheetView(sheet: sheet, actions: actions) }
+    }
+
+    /// The row chosen: its list, or the one a favorite opens; the Favorites heading is no place.
+    private func open(_ key: String?) {
+        guard let key, let row = mail.places.first(where: { $0.key == key }), row.kind != favorites else { return }
+        mail.show(row.opens ?? key)
+    }
+
+    /// The rows of the outline: all but the Next event row, which is the foot's, and Favorites, a section above it.
+    private func listed(_ row: PlaceRow) -> Bool {
+        row.kind != nextEvent && row.kind != favorites && row.parent != favorites
+    }
+
+    private var nextEvent: String { "next-event" }
+    private var favorites: String { "favorites" }
+
+    /// The notice of the account whose section `place` is, where it is a problem.
+    private func problem(of place: PlaceRow) -> NoticeRow? {
+        guard place.kind == "account", let account = place.account,
+              case .open(let notice)? = accounts.first(where: { $0.key == account })?.standing else { return nil }
+        return notice
     }
 }
 
@@ -120,15 +160,25 @@ private struct PlaceNode: Identifiable {
 
 private struct PlaceLine: View {
     let place: PlaceRow
+    let problem: NoticeRow?
+    let actions: PlaceActions
 
     var body: some View {
         Label {
-            Text(place.name)
+            HStack(spacing: 4) {
+                Text(place.name)
+                if let problem { ProblemMark(notice: problem) }
+            }
         } icon: {
             Image(systemName: symbol).foregroundStyle(colour ?? .accentColor)
         }
         .badge(place.count > 0 ? Text("\(place.count)") : nil)
         .accessibilityElement(children: .combine)
+        .contextMenu { PlaceMenu(key: place.key, actions: actions) }
+        // The menu is the core's, asked as the row shows and again when the row or an act changes what it can do.
+        .task(id: "\(place.key)|\(place.count)|\(place.colour ?? "")|\(place.favorite ?? 0)|\(actions.generation)") {
+            await actions.load(place.key)
+        }
     }
 
     /// The Mac's symbol for the core's kind of place.
@@ -147,6 +197,7 @@ private struct PlaceLine: View {
         case "all-mail": "envelope"
         case "label": "tag"
         case "account": "person.crop.circle"
+        case "favorites": "star.fill"
         default: "folder"
         }
     }

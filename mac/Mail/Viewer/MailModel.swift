@@ -196,7 +196,10 @@ final class MailModel {
 
     fileprivate func told(_ rows: ViewRows) {
         switch rows {
-        case .places(let rows): places = rows
+        case .places(let rows):
+            places = rows
+            // The place shown left the sidebar (a folder deleted): the Inbox, where the window opens.
+            if !rows.isEmpty, !rows.contains(where: { $0.key == place }), place != "all:inbox" { show("all:inbox") }
         case .mailbox(let rows):
             let chosen = Set(selected)
             let before = messages.filter { chosen.contains($0.key) }
@@ -247,6 +250,7 @@ final class MailModel {
     /// on or dimmed as the core said; an item the selection does not name as the core's menus say it.
     func stands(_ item: MenuItem) -> (shown: Bool, enabled: Bool)? {
         guard let command = item.command else { return nil }
+        if let own = PlaceActions.shared.stands(item, in: self) { return own }
         guard let selection else { return named.contains(command) ? (true, false) : nil }
         if selection.hidden.contains(command) { return (false, false) }
         if selection.on.contains(command) { return (true, item.served) }
@@ -256,6 +260,7 @@ final class MailModel {
 
     /// A menu's command chosen: the selection's, on its rows, where the selection names it.
     func choose(_ command: String) -> Bool {
+        if PlaceActions.shared.choose(command, in: self) { return true }
         guard let selection, selection.on.contains(command) else { return false }
         run(command, on: selected)
         return true
