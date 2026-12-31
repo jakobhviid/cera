@@ -520,19 +520,16 @@ pub const ROWS: &[SettingRow] = &[
     SettingRow {
         meaning: "Lets another account hold a copy of the main account's contacts, for its own web interface; one way, never back",
         keywords: "follow, mirror, duplicate",
-        platforms: LINUX,
         ..row(SettingId::CopyContactsTo, Page::Sync, COPY_CONTACTS_TO, "Copy Contacts To", Owner::Cera)
     },
     SettingRow {
         meaning: "What happens to a contact added to a copy's account outside Cera: asked about, moved into the main account, or deleted",
         keywords: "outside, web interface, added elsewhere",
-        platforms: LINUX,
         ..row(SettingId::ContactsAddedOutside, Page::Sync, COPY_CONTACTS_TO, "When a Contact Is Added Outside Cera", Owner::Cera)
     },
     SettingRow {
         meaning: "Off: a copy carries the details only, and the other account keeps its own keys and trust for each address",
         keywords: "keys, trust, copy keys",
-        platforms: LINUX,
         ..row(SettingId::CopyEncryptionKeys, Page::Sync, COPY_CONTACTS_TO, "Copy Encryption Keys Too", Owner::Cera)
     },
     SettingRow {

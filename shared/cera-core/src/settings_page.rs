@@ -101,6 +101,8 @@ pub struct Inputs<'a> {
     pub hour: &'a dyn Fn(u8) -> String,
     /// The tool's command an AI agent is given, for the page to copy (none: the page says so).
     pub agent_command: Option<&'a str>,
+    /// The Sync page's Copy Contacts To, read from the stores; none before it is read, or with fewer than two accounts.
+    pub sync: Option<&'a crate::contacts::bond::page::SyncPage>,
 }
 
 /// The pages shown on `platform`, in GNOME's order: those with a setting that is built there.
@@ -350,6 +352,79 @@ fn proton_row(id: SettingId, accounts: &[&AccountInput]) -> Option<SettingsRow> 
         slots.push(Slot { account: Some(account.key.clone()), label: several.then(|| account.label.clone()), control });
     }
     (!slots.is_empty()).then(|| row_of(id, slots))
+}
+
+/// Copy Contacts To on the Sync page: each account that may copy the main account's contacts with the core's words for
+/// where it stands (`contacts::bond::page`), and, while a copy is on, What happens to a contact added outside Cera and
+/// whether the copies carry the encryption keys. Turning a copy on or off, with its preview, is not here yet.
+fn copy_contacts_rows(id: SettingId, inputs: &Inputs<'_>) -> Vec<SettingsRow> {
+    let Some(between) = inputs.sync.and_then(|sync| sync.between.as_ref()) else { return Vec::new() };
+    match id {
+        SettingId::CopyContactsTo => {
+            let main = between.main.as_ref();
+            let slots: Vec<Slot> = between
+                .followers
+                .iter()
+                .map(|follower| Slot {
+                    account: Some(follower.user_id.clone()),
+                    label: Some(follower.label.clone()),
+                    control: Control::Note { words: follower.line(main) },
+                })
+                .collect();
+            let mut row = row_of(id, slots);
+            row.meaning = between.copy_about();
+            let mut rows = vec![row];
+            let progress: Vec<Slot> = between
+                .followers
+                .iter()
+                .filter_map(|follower| match &follower.state {
+                    crate::contacts::bond::page::State::On(on) => {
+                        let words = [Some(on.line.clone()), on.changed_outside.clone(), on.added_line.clone()].into_iter().flatten().collect::<Vec<_>>().join(". ");
+                        Some(Slot { account: Some(follower.user_id.clone()), label: Some(follower.label.clone()), control: Control::Note { words } })
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !progress.is_empty() {
+                rows.push(plain_row("copy-progress", "Copy Contacts To", "Progress", progress));
+            }
+            let files: Vec<Slot> = between
+                .backups
+                .iter()
+                .map(|backup| Slot { account: None, label: None, control: Control::Note { words: backup.file.line() } })
+                .collect();
+            if !files.is_empty() {
+                let mut row = plain_row("bond-backups", "Copy Contacts To", "Backups", files);
+                row.meaning = "Made before a copy is turned on, and before a contact added outside Cera is deleted".to_owned();
+                rows.push(row);
+            }
+            rows
+        }
+        SettingId::ContactsAddedOutside if between.any_on() => {
+            let outside = inputs.preferences.contacts_added_outside;
+            let keys = ["ask", "move-to-main", "delete"];
+            let options = between.outside_choices().into_iter().zip(keys).map(|(title, key)| Choice { key: key.to_owned(), title }).collect();
+            vec![row_of(id, alone(Control::Choice { options, selected: key_of(outside) }))]
+        }
+        SettingId::CopyEncryptionKeys if between.any_on() => vec![row_of(id, alone(switch(inputs.preferences.copy_encryption_keys)))],
+        _ => Vec::new(),
+    }
+}
+
+/// A row of a page that is no setting of the catalog's (a read-out): its own key and title.
+fn plain_row(key: &str, group: &str, title: &str, slots: Vec<Slot>) -> SettingsRow {
+    SettingsRow {
+        key: format!("set:{key}"),
+        page: Page::Sync.key().to_owned(),
+        head: false,
+        group: group.to_owned(),
+        title: title.to_owned(),
+        setting: String::new(),
+        meaning: String::new(),
+        proton: None,
+        mark: None,
+        slots,
+    }
 }
 
 /// New Mail, an account's own: a choice for each account (labelled where there are several), and for each account that
@@ -670,6 +745,10 @@ pub fn rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                 }
                 continue;
             }
+            if matches!(id, SettingId::CopyContactsTo | SettingId::ContactsAddedOutside | SettingId::CopyEncryptionKeys) {
+                rows.extend(copy_contacts_rows(id, inputs));
+                continue;
+            }
             if id == SettingId::NewMailNotifies {
                 rows.extend(new_mail_rows(&proton_accounts));
                 continue;
@@ -813,6 +892,8 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
             after.day_ends = hour as u8;
             after.day_starts = after.day_starts.min(after.day_ends - 1);
         }
+        ContactsAddedOutside => after.contacts_added_outside = parse(&chosen(value)?)?,
+        CopyEncryptionKeys => after.copy_encryption_keys = on(value)?,
         AiAgents => after.ai_agents = on(value)?,
         MeetInCera => after.meet_in_cera = on(value)?,
         RemindersNotify => after.notify_reminders = on(value)?,
@@ -914,6 +995,7 @@ mod tests {
             proton: true,
             hour: &hour,
             agent_command: Some("/Applications/Cera Mail.app/Contents/MacOS/Cera --mcp"),
+            sync: None,
         })
     }
 
@@ -977,7 +1059,7 @@ mod tests {
     }
 
     fn made_on_linux(preferences: &Preferences, accounts: &[AccountInput]) -> Vec<SettingsRow> {
-        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None })
+        rows(&Inputs { platform: Platform::Linux, preferences, login: None, accounts, agents_connected: 0, proton: true, hour: &hour, agent_command: None, sync: None })
     }
 
     /// Main Contacts Account (Preferences, Sync) shows with two accounts or more only, offers "The Account in Use" and
@@ -1049,6 +1131,7 @@ mod tests {
             proton: true,
             hour: &hour,
             agent_command: None,
+            sync: None,
         };
         let row = rows(&inputs).into_iter().find(|row| row.key == "set:open-at-login").expect("the row");
         let Control::Button { act, words, .. } = &row.slots[0].control else { panic!("a button") };
@@ -1081,6 +1164,7 @@ mod tests {
             proton: true,
             hour: &hour,
             agent_command: Some("tool --mcp"),
+            sync: None,
         };
         let all = rows(&inputs);
         let note = |key: &str| match &all.iter().find(|row| row.key == key).expect(key).slots[0].control {
@@ -1208,5 +1292,56 @@ mod tests {
             .map(|row| (row.group.as_str(), row.title.as_str(), matches!(row.slots[0].control, Control::Switch { on: true, .. })))
             .collect();
         assert_eq!(places, [("Chosen Folders · Home", "Family", true)], "only Home chose folders");
+    }
+
+    #[test]
+    fn copy_contacts_to_says_where_each_account_stands_and_its_options_show_only_while_a_copy_is_on() {
+        use crate::contacts::bond::page::{Between, Follower, Main, On, State, SyncPage};
+        use crate::contacts::bond::{Phase, Progress};
+        let page = |state: State| SyncPage {
+            between: Some(Between {
+                main: Some(Main { user_id: "u1".into(), label: "Private".into(), contacts: 400 }),
+                followers: vec![Follower { user_id: "u2".into(), label: "Work".into(), contacts: 12, own: 12, state }],
+                backups: Vec::new(),
+            }),
+        };
+        let rows_of = |sync: &SyncPage| {
+            let accounts = [account("u1", "Private", false), account("u2", "Work", false)];
+            rows(&Inputs {
+                platform: Platform::Mac,
+                preferences: &Preferences::default(),
+                login: None,
+                accounts: &accounts,
+                agents_connected: 0,
+                proton: true,
+                hour: &hour,
+                agent_command: None,
+                sync: Some(sync),
+            })
+        };
+        let off = rows_of(&page(State::Off { copies_found: 0 }));
+        let copy = off.iter().find(|row| row.key == "set:copy-contacts-to").expect("Copy Contacts To");
+        assert!(matches!(&copy.slots[0].control, Control::Note { words } if words == "Off"), "{copy:?}");
+        assert!(off.iter().all(|row| row.key != "set:contacts-added-outside" && row.key != "set:copy-encryption-keys"), "options only while a copy is on");
+
+        let progress = Progress { phase: Some(Phase::Following), copied: 400, total: 400, brought: 0, to_bring: 0, changed_outside: Vec::new(), refused: Vec::new() };
+        let on = State::On(Box::new(On {
+            phase: Phase::Following,
+            progress,
+            line: "In step: 400 contacts".into(),
+            fraction: None,
+            changed_outside: None,
+            added: Vec::new(),
+            added_line: None,
+            refused: Vec::new(),
+        }));
+        let on = rows_of(&page(on));
+        let outside = on.iter().find(|row| row.key == "set:contacts-added-outside").expect("When a Contact Is Added Outside Cera");
+        let Control::Choice { options, selected } = &outside.slots[0].control else { panic!("a choice") };
+        assert_eq!(options.iter().map(|each| each.title.as_str()).collect::<Vec<_>>(), ["Ask", "Move to Private", "Delete"]);
+        assert_eq!(selected, "ask");
+        assert!(on.iter().any(|row| row.key == "set:copy-encryption-keys") && on.iter().any(|row| row.key == "set:copy-progress"));
+        let after = set(&Preferences::default(), SettingId::ContactsAddedOutside, &Value::Choice("move-to-main".into())).expect("kept");
+        assert_eq!(after.contacts_added_outside, crate::contacts::bond::Outside::MoveToMain);
     }
 }

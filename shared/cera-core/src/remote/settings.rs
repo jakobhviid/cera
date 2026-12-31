@@ -92,11 +92,13 @@ struct Held {
 pub(super) struct Read {
     kept: HashMap<String, Option<ProtonSettings>>,
     held: HashMap<String, Held>,
+    /// Copy Contacts To as the stores say it, with two accounts or more.
+    sync: Option<crate::contacts::bond::page::SyncPage>,
 }
 
 impl Read {
     /// Reads the accounts' settings from the store, for `served` open accounts; those signed out have none.
-    async fn again(&mut self, served: &[Served]) {
+    async fn again(&mut self, served: &[Served], inner: &Inner) {
         let mut kept = HashMap::new();
         let mut held = HashMap::new();
         for served in served {
@@ -113,6 +115,23 @@ impl Read {
         }
         self.kept = kept;
         self.held = held;
+        self.sync = sync_page(served, inner).await;
+    }
+}
+
+/// The Sync page's Copy Contacts To, read from the stores alone (no request).
+async fn sync_page(served: &[Served], inner: &Inner) -> Option<crate::contacts::bond::page::SyncPage> {
+    use crate::contacts::bond::{Options, page};
+    let preferences = preferences(inner);
+    let data = data(inner)?;
+    let opened: Vec<page::Held<'_>> =
+        served.iter().filter_map(|each| each.open.as_deref().map(|account| page::Held { account, label: each.label.as_str() })).collect();
+    match page::read(&opened, preferences.save_contacts_in.as_deref(), &data, &Options::from_preferences(&preferences)).await {
+        Ok(page) => Some(page),
+        Err(error) => {
+            tracing::warn!(%error, "the Sync page's copies could not be read");
+            None
+        }
     }
 }
 
@@ -169,6 +188,7 @@ pub(super) fn rows(inner: &Inner, proton: bool, read: &Read) -> Vec<SettingsRow>
         proton,
         hour: &|at| hour_words(inner, at),
         agent_command: inner.serving.agent_command.as_deref(),
+        sync: read.sync.as_ref(),
     });
     if offer {
         rows.push(settings_page::login_offer_row());
@@ -195,7 +215,7 @@ pub(super) async fn keep(inner: std::sync::Weak<Inner>, sender: watch::Sender<Ve
         let before = *revs.borrow_and_update();
         if proton && due {
             let served = Arc::clone(&accounts.borrow_and_update());
-            read.again(&served).await;
+            read.again(&served, &inner).await;
         }
         due = false;
         let now = rows(&inner, proton, &read);
