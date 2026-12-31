@@ -850,34 +850,24 @@ keyboard alone. Two packages, as the maintainer asked ("very small tasks that do
   `GoTo::OpenSnooze`, the Snooze picker drawing its rows and dimmed line, and Custom… once the Mac has the dialog.
 
 
-## Proton Meet inside Cera: a spike first (maintainer, 2026-12-30)
+## Proton Meet inside Cera (maintainer, 2026-12-30; spike done 2026-12-31)
 
-Cera opens a Proton Meet link itself and joins the meeting with no second sign-in and no permission questions: a Meet
-window running Proton's own Meet web client, loaded from `meet.proton.me` as Proton's Meet desktop app does
-(`WebClients/applications/meet-desktop`, Electron), so it follows Proton's updates by itself. It is the one exception
-to Cera holding no web content of Proton's (maintainer, 2026-12-30: "meet would be the only exception"); no battery
-gain is expected, the gain is no other app and no web link. Before any of it is built, **a spike on its own branch
-(`spike/meet-window`), never merged, ending in a note (`docs/design/meet-spike.md`, merged alone) for the maintainer
-to decide on.** One Opus agent, read and try only, when the usage allows, after the current wave. It answers:
-1. **Does WebKitGTK run a Meet call?** `meet.proton.me` in a WebKitGTK window on the GNOME VM, lab A and lab B in one
-   meeting (two windows or two VMs): audio, video, screen share, and Proton's end-to-end encryption (LiveKit's
-   encoded frame transforms, `@proton-meet/proton-meet-core`). What works, what does not, and why (WebKitGTK's
-   WebRTC through GStreamer, Fedora's build options). The same with WKWebView on a Mac test VM.
-2. **No second sign-in:** Proton's session fork (one signed-in client hands a session to another; `packages/shared`'s
-   authentication) from the account's kept session into the window, its requests counted (a few at joining, within
-   PRINCIPLES.md, 13), the forked session ended when the window closes.
-3. **Permissions granted by themselves:** camera, microphone and screen granted without asking for
-   `meet.proton.me` only (WebKitGTK's permission requests; on GNOME the camera and screen still pass the desktop's
-   portals, which may ask once: say what remains), refused for any other origin; the window never navigates away
-   from Meet (links open in the browser).
-4. **Taking over links:** inside Cera (Join on an event, a Meet link in a message, the invitation card) and from
-   outside: Proton's desktop app registers `proton-meet:` (`x-scheme-handler/proton-meet`, `DEEPLINK_PROTOCOL`), which
-   Cera could register too; plain `https://meet.proton.me/...` links from other apps go to the browser on Linux and to
-   Safari on the Mac unless the person routes them (what is possible on each, without a browser extension).
-5. **If WebKitGTK cannot, try a stripped Chromium** (maintainer, 2026-12-30: WebKitGTK first, then a stripped
-   Chromium): the least Chromium that runs the call (CEF, or a helper process based on Proton's meet-desktop, GPL),
-   tried on the VM with the same call, with its size, its security updates becoming Cera's, and the Flatpak (`zypak`).
-The lab accounts are free plans: say what a free account may do in Meet, and clean up every meeting made.
+Cera opens a Proton Meet link itself and joins with no second sign-in and no permission questions, in a window running
+Proton's own Meet web client from `meet.proton.me`, the one exception to Cera holding no web content of Proton's. The
+spike's findings are `docs/design/meet-spike.md` (its try-out code stays on `spike/meet-window`, never merged): WKWebView
+on the Mac runs an end-to-end encrypted call; Fedora's and the GNOME runtime's WebKitGTK have no WebRTC; Electron, as
+Proton's Meet desktop app pins it, runs the call (about 120 MB, Chromium's security updates becoming Cera's, zypak in
+the Flatpak); the session fork costs one request at joining and one at closing; permissions are granted for
+`meet.proton.me` alone.
+
+**To decide (maintainer):** the Mac's Meet window with WKWebView (recommended, it works); on GNOME either an optional
+Electron helper or the browser signed in by the session fork (a tab, and a session Cera cannot end); `proton-meet:`
+registered either way.
+
+**Traps, for ARCHITECTURE.md "Using the SDK" when it is built:** a forked session is ended with
+`DELETE core/v4/auth?Child=1`; without `Child=1` the parent session ends too (lab A's kept session was lost so for five
+minutes on 2026-12-31). Proton's web page refuses a fork under an Electron user agent (422), so a Chromium window
+presents itself as Chrome. A forked session does not appear in `GET auth/v4/sessions`.
 
 ## Cera for AI agents (MCP)
 
