@@ -3297,13 +3297,22 @@ and drag and drop between the apps and out to others.
 - **The Settings window's rows** (`View::Settings`, `View::Preferences`; `cera_core::settings_page`, 9A; wire
   protocol 8): the pages of the catalog (`settings_rows`) in GNOME's order and by GNOME's names (Accounts, General,
   Appearance, Notifications, Mail, Calendar, Privacy and Security, AI Agents; Notifications holds Calendar Reminders
-  and New Invitations, which tell the notifications running at once (`Asked::Notifications`, `Notes::want`); New
-  Mail's choice per account is not built on the Mac yet, Calendar's and Contacts' own rows as GNOME has them), as one list: a head for each page, then its settings, each with its group, title, the line
+  and New Invitations, which tell the notifications running at once (`Asked::Notifications`, `Notes::want`), and, since
+  MG1 (wire protocol 29), New Mail for each account: a choice (Inbox Only, Inbox and Chosen Folders, None) and, while
+  it is Inbox and Chosen Folders, a switch for each folder and label (`notify::choosable`, which GNOME's window reads
+  too), kept in the account's own store and followed by its notifications at once (`Asked::NewMail`, `Notes::choose`),
+  the store's alone, so a change or a look asks Proton nothing (`new_mail_chosen_in_settings_asks_proton_nothing`);
+  Calendar's and Contacts' own rows as GNOME has them), as one list: a head for each page, then its settings, each with its group, title, the line
   saying what it changes, the **setting's name** a change is made by, "Your setting in Proton, the same on every
   device" where Proton keeps it, and its **slots**, one for a setting of Cera's and one for each open account where
   Proton keeps it and there are two or more (labelled by the account). A slot is a control the window draws
   (`Control`: a switch, a choice, a stepper, a text, a button with the question it asks first, or a note), so no
-  setting is drawn by name in Swift. The Settings view is read when the window opens, as GNOME's Preferences is:
+  setting is drawn by name in Swift; MG1 added `Control::Pictures` (a choice among pictures the app has as assets, App
+  Icon's grounds: the core names each picture, the app draws it and sets the Dock's icon from the one chosen for the
+  system's style), the Accounts page's Address, Plan and Storage rows and Sync's Copy Contacts To read-out (each
+  account's state from `contacts::bond::page::read`, the stores alone), and a page with nothing on it is no tab. The
+  About panel's text is `cera_wire::about::NOTICE`, which the app asks of `cera-client` (`about_notice`), the same
+  words as GNOME's About window. The Settings view is read when the window opens, as GNOME's Preferences is:
   Cera's own settings and the accounts' names from files, Proton's from the store (`OpenAccount::proton_settings`) and
   the one calendar call, asked once and kept a few minutes, so showing it, again and again, asks Proton nothing more
   than that one request (`the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes`). `Preferences` is
