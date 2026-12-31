@@ -3557,6 +3557,24 @@ and drag and drop between the apps and out to others.
   one routing to Contacts (`Route::AddAddressTo`), whose window asks `ContactsRequest::AddAddress` for the contact's
   form with the address one more email (`ContactFields::with_email_added`, from the store; refused in GNOME's words
   where it is there).
+  **Go To over the Mail window** (MC, protocol 29) is `GoTo::OpenMail { text, view, day_first }`, `view` the list's
+  number on the wire. The connection keeps its lists in one `Lists` (each open mailbox, the place it lists and the
+  rows selected in it), shared with its Go To session, so the core reads the selection itself rather than taking it
+  from the app: the commands on it (`commands::rows` over `mailbox::context`), the open message's actions and sender,
+  and `goto::selection_verbs` ("Move to Receipts", "Label As Travel", "Remove Label Travel", the labels counted from
+  the store as it opens), the places ranked below the verbs of their name (`goto::below_verbs`), exactly as GNOME's
+  window builds them, which reads the same two functions. What Mail's window does over the wire is kept by
+  `mac_menus::mail_go_to_serves` (`go_to_serves`, the selection's served commands, and Reply, Reply All and Forward,
+  which the window does). Enter on a verb is done in the core: a move or a change of labels as GNOME's pickers do it
+  (`cera_core::pickers::move_to`, `labelled`, `new_label`, moved there from GNOME's `pickers.rs`), the next row
+  selected first (`FromCore::Follow`, After Archiving or Deleting), one Undo (`Undo::TakeBack`), its toast's words
+  back as the act `said`; a command on the rows runs as `Command` would; the window's own (reply, open in a window)
+  comes back as a `command` act. **The pickers alone** are `GoTo::OpenPicker { picker, rows, view }` (Move to…, Label
+  As…) and `OpenSnooze`'s `view`: a hover button's, a row's or a card's menu's, the viewer's toolbar's, on the rows
+  given; where those are not `view`'s selection the title names the row ("Move “Lunch” to…", `pickers::move_one`,
+  `snooze_one`), as GNOME's bar does. What is picked is learned in `pickers.json`, as on GNOME. Opening, typing and
+  the pickers ask Proton nothing; a label or a move is the one request GNOME's makes (`tests/core/guard.rs`,
+  `go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_or_label`). Flatpak: no change.
 - **A message's calendar card** (10G3; wire protocol 26; `cera_core::invitation_card`, `cera_wire::invitation`,
   `remote::conversation`). The words of GNOME's invitation card (when, the organiser's zone, the state's reason, "Organised
   by Jane Doe · 3 attendees", the strip of the day and what overlaps, Remove from Calendar, an attendee's answer's line)

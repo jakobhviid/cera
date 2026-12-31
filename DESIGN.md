@@ -4189,8 +4189,11 @@ click does the row's one thing, Escape goes back a level and then closes, and De
 level; Tab stays in the field. The rules above hold word for word, and the rows are GNOME's, from the same core: what
 the Mac cannot do yet, because its window is not built, is left out, never dimmed (rule 10), and joins with that
 window (New Message and a message's actions with Mail's, a contact's with Contacts', an event's answers and New Event
-with Calendar's). A row of another app's brings that app forward, the app in front yielding to it; what one app
-learns the other two have at once. Help ▸ Keyboard Shortcuts lists the app's menus' keys, read from the menus.
+with Calendar's). Over Mail's window the verbs are on the list's selection, as GNOME's are; Move to…, Label As…
+and Snooze… from a row's hover button or menu, the Message menu or a viewer's toolbar open the card at that picker
+alone, its title naming the row where it is not the selection ("Move “Lunch on Friday” to…"), as GNOME's bar does.
+A row of another app's brings that app forward, the app in front yielding to it; what one app learns the other two
+have at once. Help ▸ Keyboard Shortcuts lists the app's menus' keys, read from the menus.
 
 ### The family's apps in Go To (maintainer, 2026-12-29)
 
