@@ -1529,10 +1529,11 @@ than a package holds, the rest is cut into wave 8 beside the window that needs i
 
 **What GNOME's windows still decide, moved with the package that needs it** (7D's inventory, 2026-12-30; each
 package moves these into the core first, with tests and no behaviour change, before its Swift):
-- *11A, 11B* (from 8E): `mac/release.sh` is where Sparkle's appcast signature joins (as Vox Nubis's
-  `ci/sign-mac-update.sh` from its `ci/release.sh`); the cask's Mac part uses `cera-VERSION-BUILD-arm64.dmg`, the
-  release text gets its Mac part, and `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac
-  part the default again).
+- *11A* (from 8E and 11B): `mac/release.sh` is where Sparkle's appcast signature joins (as Vox Nubis's
+  `ci/sign-mac-update.sh` from its `ci/release.sh`); `SPARKLE = True` in `ci/cask.py` joins the same commit
+  (`auto_updates true`). `--mac` on `build` and `publish` goes away when the Mac app is released (the Mac part the
+  default again). The first `publish BUILD beta --mac` is the Mac part's first real publish: after it, check the
+  tap's own audit, `brew install --cask jakobhviid/tap/cera@beta` on a test VM, and the page offering the Mac.
 - *11A* (from 7B): section 11's row 9, Sparkle replacing the bundle from the sandboxed core, not proved.
 - *Settings on the Mac, what is left* (from 9A, merged 2026-12-30), for the package nearest each: Secondary Time Zone
   and Default Calendar pickers (10D); Blocked Senders, New Mail per account on the Notifications page (Inbox Only,
@@ -1644,7 +1645,7 @@ first plan had one.
 | ID | Package | Rows | Main files | Proton API Cera lacks | VM | Model |
 |---|---|---|---|---|---|---|
 | 11A | **Sparkle and the restart** | Get Beta Versions; A running Cera restarts as the new version after an update | `mac/Core/Updates/` (Sparkle in the core, the outer bundle as host, the update said as a notice and a menu bar row, `update_restart` across the apps), `site/` (the appcast), `ci/release.sh publish` (Sparkle's signature) | none | yes (a Dev build updated from a feed given on its command line, as Vox Nubis's) | Opus |
-| 11B | **The cask** | none (the release) | `ci/cask.py` (the Mac's part of `cera` and `cera@beta`: `app`, `auto_updates`, `uninstall quit:`, `zap`) | none | yes (install, upgrade, uninstall) | Sonnet |
+| 11B | **The cask** (merged 2026-12-31: `on_macos` in both casks, one `app "Cera Mail.app"`, `uninstall quit:` for the four bundle ids, `zap` by exact names, `--mac-sha256` and `--keep-mac-of`; installed, upgraded four ways and zapped on test VM 2) | none (the release) | `ci/cask.py` | none | yes | Sonnet |
 | 11C | **The Mac's own integration** | Default app for `mailto:`, `.ics`, `.vcf`; Shortcuts and Focus filters; Desktop search (Spotlight, opt-in); Keys follow the keyboard's layout (Danish) | `mac/Core/Spotlight/`, App Intents in each app, the Info.plists' types | none | yes | Sonnet |
 
 Later, after the first beta of the Mac: the system's calendars and contacts (EventKit and the Contacts framework, in
@@ -1699,6 +1700,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   Cera restarting as the new version after an upgrade; the Mac's disk image, Sparkle and its feed with the Mac app.
 
 ## To check
+
+- **A Mac session's Keychain item stays after `brew uninstall --zap`** (11B): a cask cannot reach the Keychain; the
+  cask's comment says Keychain Access removes it. Enough, or should Cera offer to remove it on Sign Out?
 
 - **`ind-cera-gnome-1` holds an old tarball install** in tester's `~/.local` (the plain "Cera" entry) with the old
   icon: remove it or reinstall, so it is not taken for the new one.
@@ -1783,6 +1787,8 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 Each passes alone and has failed in a gate while other agents built on the machine; they are fixed in rounds (the
 `orchestrate` skill), never skipped or loosened. A test fixed leaves this list.
 
+- `guard::the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`
+  failed once on the Mac under load (16 requests against 8) and passed alone and on a rerun (2026-12-31, with 11B).
 - `guard::quick_steps_through_periods_ask_only_for_the_one_stopped_on` is timing-based (steps 30 ms apart) and failed
   once under the gate's load (2026-12-30, with EV3a).
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
