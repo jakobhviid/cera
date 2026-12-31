@@ -889,17 +889,38 @@ the first release keep their place ahead of all of it, and Meet takes only slots
    build `proton-meet-core` and its git dependencies natively in the toolbox (Proton's `meet-cli` first, then a small
    program on Vox's engine joining lab A's Personal room, checked against Proton's web client on a GNOME VM, every
    request counted); the answers so far are from reading only.
-3. *The maintainer decides,* per platform: native, or the web window. The spike recommends the web window on the Mac
-   (MT1b, 1 package: it works and Proton keeps its client current), and on GNOME native if the live try works (about 7
-   packages: no Chromium, a seamless window, Vox's engine), otherwise MT2 (1 to 2).
-4. Then either *the native packages* (planned from the spike's note, on MT1's route and switch), or the web route:
-   *MT1b, the Mac's Meet window* (Opus: from `meet/web-window-parked`, whose core is built and unit-tested; to add: the
-   Swift WKWebView window in the app mac-process-model.md says, a budget test of a whole meeting on the fake Proton,
-   the switch's words for a built window, docs and a VM check) and *MT2, GNOME's Meet helper* (Opus:
-   the Electron helper as an optional download, fetched on the opt-in and verified by its checksum in Cera's release,
-   updated with Cera's releases; the window with no menu bar and no Electron chrome, presenting itself as Chrome to
-   Proton's page; the same switch, links and `proton-meet:` on GNOME; zypak in the Flatpak; the release skill's step
-   for Electron's security releases).
+3. **Decided (maintainer, 2026-12-31: "Native meet is approved. Schedule it in."): native Meet,** built the way Cera
+   holds Proton's SDK: Proton's Meet core copied into `third_party/` at a pinned commit, Cera's changes as numbered
+   patches, recorded in `third_party/upstream.toml` and followed with `cera-upstream` and the `follow-proton` skill;
+   cryptography and MLS copied and patched, never rewritten; only the glue ported into `cera-core`. Vox Nubis's call
+   engine and windows copied in with their notices. In the pool behind the first release's packages; Meet takes only
+   slots they leave free.
+4. **The native packages** (estimated from `docs/design/meet-native-spike.md`; each gated and merged alone; on MT1's
+   switch and route):
+   - *MN1, Meet's core in Cera, and the live try* (Opus, high): `proton-meet-core` and its git dependencies copied
+     into `third_party/` at a pinned commit of `ProtonMeet/mobile-app`, recorded in `upstream.toml`; a patch so its
+     SQLite is Cera's SQLCipher build (or its storage behind a trait Cera's store fills), so it links into Cera's
+     binary with no helper process; built behind a feature the gate compiles once. Then the live try on that copy:
+     lab A joins its own Personal room from a small program on Vox's engine, checked against Proton's web client on a
+     GNOME VM, every request counted. On `spike/meet-native` until the try works, then merged as the first package;
+     if it fails, kept there and the maintainer chooses again (the web route below).
+   - *MN2, the meeting in the core* (Opus, high): the join (the link's info, the password's SRP proof, the LiveKit
+     token, the MLS join and its WebSocket), the lobby, the participants and chat as the core's state over the wire;
+     the session it needs and its ending; budget tests for joining, a minute in a meeting and leaving.
+   - *MN3, the call engine* (Opus, high): Vox's `vox-call` copied in as Cera's call crate; LiveKit's signalling
+     (`livekit-signaling`), one subscriber connection for every remote track, LiveKit's data packets; the frame
+     encryption hooks (AES-GCM-128, the key per MLS epoch); the VP9 payloader taking keyframe and size from the
+     encoder.
+   - *MN4, GNOME's Meet window* (Opus, medium): from Vox's GTK call window, seamless (no menu bar, Cera's header, the
+     meeting's name as title), the lobby, the grid, chat, mute, camera; the route opening it when Meet is on;
+     `proton-meet:` registered on GNOME.
+   - *MN5, the Mac's Meet window* (Sonnet, medium, after MN4): from Vox's SwiftUI call window, through the wire.
+   - *MN6, screen share and devices* (Sonnet, medium): screen share through the portal and the Mac's picker, device
+     choice, the camera and microphone permissions, the Flatpak's portals.
+   - *MN7, following Meet's core* (Sonnet, medium): `cera-upstream` and the `follow-proton` skill taught the Meet core
+     and the Meet web client as sources; the first round worked through.
+   The web route stays the fallback, not planned: *MT1b* (the Mac's WKWebView window, from `meet/web-window-parked`)
+   and *MT2* (GNOME's Electron helper), if MN1's live try fails or the maintainer chooses again.
 
 **Where Meet's work not yet in the app is kept** (local branches in the main checkout's repository, on this workstation
 only; each kept until its work is implemented in the app or its route is dropped, then deleted and taken out of this
@@ -1853,9 +1874,6 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 ## Tests unsteady under load
 
-- **Tests that count with `views::asked`'s two quiet seconds** (`a_late_account_in_the_merged_inbox_keeps_to_its_budget`
-  and others) can still undercount under heavy load: `views::fed_until` now waits for the pages and bodies, but `asked`
-  itself does not (the flaky round, 2026-12-30).
 - **EAGAIN in the core tests** (`views::`, `public_key::`, 2026-12-30): the gate's toolbox reached podman's 2048
   tasks (the SDK's runtimes start blocking threads for SQLite). The gate toolboxes now allow 8192 (`gate.sh`); seen
   green since. If it comes back, count `pids.peak` in the toolbox's cgroup.
@@ -1864,9 +1882,12 @@ Each passes alone and has failed in a gate while other agents built on the machi
 
 - `guard::the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and_search_ask_only_for_days_unread`
   failed under load on the Mac (2026-12-31, with 11B) and in a gate on the workstation (2026-12-31, with EV3d), each
-  time 16 requests against 8, passing alone and on a rerun.
-- `guard::quick_steps_through_periods_ask_only_for_the_one_stopped_on` is timing-based (steps 30 ms apart) and failed
-  under load twice (2026-12-30 in a gate, with EV3a; 2026-12-31 on the Mac, with 11C: 4 against 8).
+  time 16 requests against 8, passing alone and on a rerun. Found (the unsteady-tests round, 2026-12-31): a real bug,
+  not the test. A period stepped past and stepped back to within the 3 s linger showed empty and never asked Proton,
+  because a read cut short by its view closing was taken as complete; so the count was 0, 8 or 16 by luck. The fix is
+  on `fix/calendar-readings-cut-short` (11964311): a reading cut short says it is loading and a view coming back reads
+  it for real, deterministically 16. It waits for the maintainer's word on `THE_CALENDAR_APPS_STEPS.again` from 8 to
+  16 (the two periods stepped back to, 8 requests each), with an `assert_eq!(back, 16)`.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
