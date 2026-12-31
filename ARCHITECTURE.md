@@ -1447,7 +1447,7 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   five minutes per account, Proton's refusal too, and updated by what Cera makes, changes and deletes; the composer
   asks nothing on a plan without booking pages (`composer_booking_pages`). Whether a plan may make one at all is
   the web calendar's first rule (a paid Mail or Meet plan), read from the user Cera holds, so Proton is asked nothing.
-  The Calendar app's pages (`cera_core::booking_form`, `remote::booking_sheet`, protocol 30) are the core's too: the
+  The Calendar app's pages (`cera_core::booking_form`, `remote::booking_sheet`, protocol 32) are the core's too: the
   words, the checks, the weekly times and their quarters of an hour, the sidebar's rows (the sidebar reads the list kept
   with the calendars, one `GET calendar/v1/booking` per account, then what each change updates) and the dialog as a
   form the core holds (`Form`, sent as a generic `CalendarSheet` whose fields may be `switch` and `times`); GNOME's

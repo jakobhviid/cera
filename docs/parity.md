@@ -30,13 +30,14 @@ platform's own apps' keys (on purpose).
 
 | State | GNOME | Mac |
 |---|---|---|
-| Built | 195 | 102 |
-| Partly | 45 | 79 |
-| Designed | 19 | 65 |
+| Built | 195 | 103 |
+| Partly | 45 | 80 |
+| Designed | 19 | 63 |
 | Not built | 4 | 12 |
 | N/A | 10 | 15 |
 
-Of the 273 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 43 of them differ **on purpose** too), 1 **not planned**, 64 more **on purpose**, 53 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 11 are the same on both. No gaps.
+
+Of the 273 rows, 144 are **not yet** (built on GNOME and the Mac's in M3, or later on both; 44 of them differ **on purpose** too), 1 **not planned**, 63 more **on purpose**, 54 for another reason (a check they wait on, what Proton cannot give, what is left out on both), and 11 are the same on both. No gaps.
 
 ## Accounts and the app
 
