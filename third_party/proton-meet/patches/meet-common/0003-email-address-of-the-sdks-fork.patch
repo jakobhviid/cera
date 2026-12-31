@@ -1,0 +1,14 @@
+diff --git a/meet-identifiers/src/email.rs b/meet-identifiers/src/email.rs
+index f8603cb9..3f25124a 100644
+--- a/meet-identifiers/src/email.rs
++++ b/meet-identifiers/src/email.rs
+@@ -29,6 +29,9 @@ impl ProtonEmail {
+         minimum_sub_domains: 2, // same as 'with_required_tld()'
+         allow_domain_literal: false,
+         allow_display_text: false,
++        // Cera: email_address is the SDK's fork (NGC-1032; Cera's Cargo.toml, `[patch.crates-io]`), whose added option
++        // keeps, when false, the local part's length limit crates.io's version has.
++        allow_long_local_parts: false,
+     };
+ 
+     pub fn new_unchecked(email: String) -> Self {
