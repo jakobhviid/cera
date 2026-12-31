@@ -30,6 +30,7 @@ mod looks;
 mod mailbox;
 pub mod menu_bar;
 pub mod notices;
+mod restart;
 mod settings;
 mod sign_in;
 pub mod starts;
@@ -93,6 +94,9 @@ pub enum Asked {
     MenuBar,
     /// Calendar Reminders or New Invitations was switched in Settings (kept): the notifications running are told.
     Notifications { reminders: bool, invitations: bool },
+    /// Check for Updates… (an app's app menu) or Update Cera… (a window's notice): the platform shows Sparkle's
+    /// window, the app having yielded its activation to the core (`updates::CHECK_FOR_UPDATES`).
+    CheckForUpdates,
 }
 
 /// The core process's own commands, by their names on the wire.
@@ -208,9 +212,57 @@ pub(crate) struct Inner {
     calendars: calendar::Calendars,
     /// The Calendar app's changes to events: one at a time, their Undo, what each card keeps.
     calendar_edits: calendar_edit::Edits,
+    /// Whether each connection has an event or a contact being edited, as it said: a restart for an update waits
+    /// until none has.
+    editing_said: Mutex<HashMap<u64, bool>>,
+    /// What holds a restart for an update changed (a message on its way landed, an editor closed): a restart waiting
+    /// looks again.
+    busy_changed: tokio::sync::Notify,
+    /// The update Sparkle found and has not installed (`updates::Found`), said in every app's window.
+    update: watch::Sender<Option<crate::updates::Found>>,
+    /// While a restart for an update closes the apps: the drafts their composers leave.
+    restarting: Mutex<Option<Arc<restart::Closing>>>,
+    /// How many Mail connections' composers are open or closing: a restart waits for none before it keeps their drafts.
+    sessions: watch::Sender<usize>,
 }
 
 impl Inner {
+    /// What serves `serving`, with nothing yet: no account, app, view or route.
+    fn fresh(serving: Serving) -> Self {
+        Self {
+            serving,
+            accounts: watch::channel(Arc::new(Vec::new())).0,
+            views: views::Views::default(),
+            routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
+            next: AtomicU64::new(1),
+            connected: watch::channel(0).0,
+            windows_said: Mutex::default(),
+            windows: watch::channel(crate::calendar::Windows::Closed).0,
+            commands: tokio::sync::Mutex::new(()),
+            core: OnceLock::new(),
+            signing: Mutex::new(None),
+            looks: looks::Looks::default(),
+            go_to: goto::Caches::default(),
+            revs: watch::channel(settings::Revs::default()).0,
+            agents_connected: watch::channel(0).0,
+            undos: Mutex::new(crate::triage::Undos::default()),
+            contact_undos: Mutex::new(Vec::new()),
+            mailboxes: mailbox::Mailboxes::default(),
+            conversations: conversation::Conversations::default(),
+            front: watch::channel(None).0,
+            front_by: Mutex::new(None),
+            imports: Mutex::new(contacts_files::Imports::default()),
+            flying: composer::Flying::default(),
+            calendars: calendar::Calendars::default(),
+            calendar_edits: calendar_edit::Edits::default(),
+            editing_said: Mutex::default(),
+            busy_changed: tokio::sync::Notify::new(),
+            update: watch::channel(None).0,
+            restarting: Mutex::new(None),
+            sessions: watch::channel(0).0,
+        }
+    }
+
     fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
         self.routes.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -300,6 +352,7 @@ impl Inner {
         }
         self.looks.left(connection);
         self.windows_of(connection, None, false);
+        self.editing_of(connection, false);
     }
 
     /// The Mail app at `connection` said which conversation is in its front window (a mailbox row's key), or none: new
@@ -357,33 +410,7 @@ impl Service {
     /// there; a socket left by one that ended is taken over.
     pub fn start(path: &Path, own_folder: bool, serving: Serving, runtime: &tokio::runtime::Handle) -> io::Result<Self> {
         let listener = crate::mcp::server::bind(path, own_folder, runtime)?;
-        let inner = Arc::new(Inner {
-            serving,
-            accounts: watch::channel(Arc::new(Vec::new())).0,
-            views: views::Views::default(),
-            routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
-            next: AtomicU64::new(1),
-            connected: watch::channel(0).0,
-            windows_said: Mutex::default(),
-            windows: watch::channel(crate::calendar::Windows::Closed).0,
-            commands: tokio::sync::Mutex::new(()),
-            core: OnceLock::new(),
-            signing: Mutex::new(None),
-            looks: looks::Looks::default(),
-            go_to: goto::Caches::default(),
-            revs: watch::channel(settings::Revs::default()).0,
-            agents_connected: watch::channel(0).0,
-            undos: Mutex::new(crate::triage::Undos::default()),
-            contact_undos: Mutex::new(Vec::new()),
-            mailboxes: mailbox::Mailboxes::default(),
-            conversations: conversation::Conversations::default(),
-            front: watch::channel(None).0,
-            front_by: Mutex::new(None),
-            imports: Mutex::new(contacts_files::Imports::default()),
-            flying: composer::Flying::default(),
-            calendars: calendar::Calendars::default(),
-            calendar_edits: calendar_edit::Edits::default(),
-        });
+        let inner = Arc::new(Inner::fresh(serving));
         let serving = Arc::clone(&inner);
         let task = runtime.spawn(async move {
             let mut connections = tokio::task::JoinSet::new();
@@ -558,6 +585,8 @@ pub struct Process {
     agents: Option<crate::mcp::server::Server>,
     /// The agents' budget, per account, for the whole run: turning the switch off and on does not refill it.
     gate: Arc<Mutex<crate::agents::Gate>>,
+    /// Whether a restart for an update waits for what is in flight (`restart`).
+    update_restart: crate::update_restart::UpdateRestart,
 }
 
 impl Process {
@@ -594,6 +623,7 @@ impl Process {
             agents_allowed,
             agents: None,
             gate: Arc::new(Mutex::new(crate::agents::Gate::default())),
+            update_restart: crate::update_restart::UpdateRestart::new(),
         };
         if !held {
             process.open().await?;
@@ -755,33 +785,7 @@ impl Process {
 
     /// A service bound nowhere a client looks, held between two real ones.
     fn serve_nowhere(opening: &Opening, asking: &mpsc::UnboundedSender<Asked>) -> Service {
-        let inner = Arc::new(Inner {
-            serving: Serving { asked: Some(asking.clone()), ..Serving::new(opening.identity.clone(), Arc::clone(&opening.clock)) },
-            accounts: watch::channel(Arc::new(Vec::new())).0,
-            views: views::Views::default(),
-            routes: Mutex::new(Routes { open: Vec::new(), waiting: Default::default() }),
-            next: AtomicU64::new(1),
-            connected: watch::channel(0).0,
-            windows_said: Mutex::default(),
-            windows: watch::channel(crate::calendar::Windows::Closed).0,
-            commands: tokio::sync::Mutex::new(()),
-            core: OnceLock::new(),
-            signing: Mutex::new(None),
-            looks: looks::Looks::default(),
-            go_to: goto::Caches::default(),
-            revs: watch::channel(settings::Revs::default()).0,
-            agents_connected: watch::channel(0).0,
-            undos: Mutex::new(crate::triage::Undos::default()),
-            contact_undos: Mutex::new(Vec::new()),
-            mailboxes: mailbox::Mailboxes::default(),
-            imports: Mutex::new(contacts_files::Imports::default()),
-            flying: composer::Flying::default(),
-            calendars: calendar::Calendars::default(),
-            calendar_edits: calendar_edit::Edits::default(),
-            conversations: conversation::Conversations::default(),
-            front: watch::channel(None).0,
-            front_by: Mutex::new(None),
-        });
+        let inner = Arc::new(Inner::fresh(Serving { asked: Some(asking.clone()), ..Serving::new(opening.identity.clone(), Arc::clone(&opening.clock)) }));
         Service { inner, path: PathBuf::new(), task: tokio::spawn(async {}) }
     }
 
@@ -888,6 +892,7 @@ impl Process {
     /// Quit Cera: stops serving and closes the core, noting a clean end.
     pub fn quit(self) {
         let Self { service, core, background, start, signed_out, stopped, agents, .. } = self;
+        *service.inner.restarting.lock().unwrap_or_else(PoisonError::into_inner) = None;
         drop(agents);
         drop(background);
         for task in [signed_out, stopped].into_iter().flatten() {

@@ -21,6 +21,7 @@ func symbol(of kind: String?) -> String {
     case "unavailable": "exclamationmark.icloud"
     case "version-refused": "arrow.down.app"
     case "auto-reply": "arrowshape.turn.up.left"
+    case "update": "arrow.down.circle"
     default: "info.circle"
     }
 }
@@ -124,4 +125,14 @@ struct Connected<Content: View>: View {
         }
     }
 }
+
+extension View {
+    /// While this shows, an event or a contact is being edited in the app: a restart for an update waits until it is
+    /// closed (`ClientModel.editor`, the core's `update_restart`).
+    func editingHoldsRestart(_ holds: Bool = true) -> some View {
+        onAppear { if holds { ClientModel.shared.editor(open: true) } }
+            .onDisappear { if holds { ClientModel.shared.editor(open: false) } }
+    }
+}
+
 #endif

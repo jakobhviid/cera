@@ -3570,6 +3570,41 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
 - **No CI service.** Builds and checks run on the maintainer's machines, which are faster; releases are built there
   and uploaded to GitHub releases (below).
 
+## Updates with Sparkle
+
+The Mac's release updates itself with Sparkle (2.10, MIT), as Vox Nubis's and Verso's do; Linux's comes from Homebrew,
+the Flatpak or a tarball, and never asks a feed. Sparkle runs in the core process, which runs longest, with the outer
+Cera Mail.app as the bundle it replaces whole and the core, nested in it, as the application it ends and opens again
+(`mac/Core/Updates/Updates.swift`; docs/design/mac-process-model.md, 7, "Sparkle", has the sandbox's part).
+
+- **The feed** is `appcast.xml` on Cera's page (`site/build.py`, published with the page): one item for the newest
+  stable release that carries the Mac's disk image, and one on Sparkle's `beta` channel for a newer beta. Sparkle
+  compares the build number (`sparkle:version`), shows the version, and holds an update to `minimumSystemVersion` 26.
+  Each item carries the disk image's Ed25519 signature, which the core checks against `SUPublicEDKey` before installing.
+  The feed is Cera's page, never Proton's: an update asks Proton for nothing (`tests/core/guard.rs`).
+- **The key** is Cera's own, kept as Vox Nubis keeps its own: the private half on the maintainer's machine, outside
+  every repository (`~/.config/cera-release/sparkle-ed25519.pem`, `CERA_SPARKLE_KEY`; the release skill), the public
+  half in `mac/Config/Base.xcconfig`. A lost key strands every installed copy, so it is backed up as the signing
+  certificates are.
+- **Signing at publish:** `ci/release.sh publish BUILD CHANNEL --mac` signs the build's disk image
+  (`ci/sign-mac-update.sh`, an OpenSSL 3 Ed25519 signature over the whole file) and attaches the result,
+  `DMG.update` (the build number and the signature), beside it; the same build signs the same each time, so stable
+  carries beta's file as it was. `mac/release.sh` makes no signature of Sparkle's, as the key never leaves the
+  maintainer's machine; it checks that the tree carries the feed, the key, the installer service and the entitlement.
+- **Get Beta Versions** (Settings, General, the Mac's alone) is the channel. Its default is decided once, the first
+  time the feed is read (`cera_core::updates::beta_by_default`): on where the running build is newer than the newest
+  release or there is no release yet, off otherwise, so a beta installed by hand follows betas and a release follows
+  releases. A Linux installation chooses its channel by what it installs, and has no such setting.
+- **What is said, and when, is the core's** (`cera_core::updates`): an update found by Sparkle's scheduled check is a
+  notice in every app's window (the Pages view's `notice` row, kind `update`, where no account's own notice shows, which comes first) with
+  Update Cera… as its button, and the first row of the menu bar item's menu, until Sparkle's session ends. Check for
+  Updates… is the app menu's, after About Cera (`cera_core::mac_menus`). Both run the core's `check-for-updates`,
+  which opens Sparkle's window from the core.
+- **Not chosen:** Sparkle in Cera Mail, which would update only while Mail runs (mac-process-model.md, 11, row 9's
+  fallback, not needed); a signature made on the build Mac, which would put the key on a second machine.
+
+Flatpak impact: none; Sparkle is the Mac's alone.
+
 ## Restarting for an update
 
 An update replaces the files while the old version runs on, for days where the computer is seldom restarted, so the
@@ -3644,11 +3679,18 @@ app's to keep.
   built, by the same core rules (ROADMAP.md). Flatpak impact of this change: none, since nothing of it runs there,
   and nothing in it leaves a Flatpak impossible: the action is on the bus in a sandbox too, and `restart.json` is in
   the app's own data folder.
-- **The Mac** is Sparkle's update, in the core process, restarting by the same core rules: each app prepares and quits,
-  the core quits, and the new core opens again the apps that had a window shown (docs/design/mac-process-model.md,
-  7), with the cask's `uninstall quit:` for Homebrew's upgrades, as Vox Nubis does (`UpdateRestart` in its
-  `Updates.swift`). The cask's part is built (`ci/cask.py`, 11B: the four bundle IDs, the apps first and the core last);
-  Sparkle's and the restart's are 11A.
+- **The Mac** is Sparkle's update, in the core process ("Updates with Sparkle"), restarting by the same core rules
+  (`remote::restart`, docs/design/mac-process-model.md, 7). Sparkle is held where it would install, and the core asks
+  `update_restart`: what holds it is a message on its way (`Flying::in_flight`, Send's flight in the core) and an event
+  or contact editor open in any app (`ToCore::Editing`, which each editor says while it shows; a connection that ends
+  says it no longer edits). When nothing holds it the core notes the apps with a window shown (an app's windows said
+  `Closed` is not shown; one that has not said is), routes Quit to each, and each composer closes as its window would,
+  saving its draft and noting it (`Sessions`' drop with a restart under way: a new message with nothing written is
+  thrown away, the queue waited for eight seconds at most); then it keeps `restart.json` (`Reopen`, with the apps) and
+  lets Sparkle go on, which ends the core, installs and opens the core again. The new core takes the file, routes each
+  draft to Mail and opens the apps it names without bringing them forward. Homebrew's upgrade is the cask's `uninstall
+  quit:` (`ci/cask.py`: the four bundle IDs, the apps first and the core last), as Vox Nubis's, though with
+  `auto_updates true` Homebrew leaves the upgrade to Sparkle.
 - **Tested:** the state machine's cases and the file of drafts (`cera_core::update_restart`), the postflight's call
   that finds nothing running, with no bus and with a private bus and no Cera on it (`linux/cera/tests/restart.rs`),
   the bus address under Homebrew's names, the types the action's activation carries, and on the lab VM (2026-12-28,
@@ -3656,7 +3698,12 @@ app's to keep.
   that binary with the windows as they were and a composer reopened with the words typed a moment before; a message
   being sent was waited for (16 seconds, the undo delay) and then restarted; an open contact editor was waited for
   and the restart came when it was cancelled; with every window closed it came back with none (`--background`); with
-  Cera not running the flag started nothing and said nothing. The log's request counts did not climb.
+  Cera not running the flag started nothing and said nothing. The log's request counts did not climb. On the Mac,
+  against the fake server: an update said in every app's window and Check for Updates… reaching the core
+  (`tests/core/process.rs`), a restart waiting for an editor and coming back with the apps that were shown and not
+  the one with none, and the restart asking Proton for nothing (`tests/core/guard.rs`); on test VM 2 (2026-12-31, a Dev
+  build and its next from a feed on the VM) the whole of it, asked from Sparkle's window with a contact editor open and
+  downloaded on its own with all three apps open (docs/design/mac-process-model.md, 11, row 9).
 
 
 ## Releases

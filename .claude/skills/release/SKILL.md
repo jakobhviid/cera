@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use to build or publish a release of Cera, or when the maintainer asks to "make a build", "make a beta", "make a stable release" or "build the tarball" - build once with ci/release.sh build (the gate and Linux's tarball in the toolbox, the Flatpak bundle in a container, one manifest), then publish the same files with ci/release.sh publish BUILD beta|stable (the signed tag, the GitHub release, the Homebrew casks in jakobhviid/homebrew-tap). The naming (a version and a build number, no channel), what each step checks, and the traps. AGENTS.md, "Versioning", has the rules; this is the procedure. Vox Nubis's release skill is the fuller original (the Mac, Sparkle); Sparkle is Cera's with 11A.
+description: Use to build or publish a release of Cera, or when the maintainer asks to "make a build", "make a beta", "make a stable release" or "build the tarball" - build once with ci/release.sh build (the gate and Linux's tarball in the toolbox, the Flatpak bundle in a container, one manifest), then publish the same files with ci/release.sh publish BUILD beta|stable (the signed tag, the GitHub release, the Homebrew casks in jakobhviid/homebrew-tap). The naming (a version and a build number, no channel), what each step checks, and the traps. AGENTS.md, "Versioning", has the rules; this is the procedure. Vox Nubis's release skill is the fuller original (the Mac, Sparkle). Covers Sparkle's signature and Cera's Ed25519 key.
 ---
 
 # Releasing Cera
@@ -53,8 +53,11 @@ built. **`publish` refuses a build whose manifest holds the disk image unless it
 without `--mac`. **With `--mac`, `publish` also writes the casks' Mac part** (11B; `ci/cask.py --mac-sha256`: `on_macos`
 at the build's version, the disk image's URL and sha256, `app "Cera Mail.app"`, `uninstall quit:` the four bundle IDs,
 `zap`) and the release's text offers the image. **Without `--mac`, the tap's cask keeps its Mac part as it stands**
-(`--keep-mac-of`), each part with a version of its own, so a Linux-only publish never takes the Mac's away. `auto_updates
-true` joins the Mac part with Sparkle (11A sets `SPARKLE` in `ci/cask.py`). The core's Developer ID profile: `mac/release-profile.py check` shows what the team has,
+(`--keep-mac-of`), each part with a version of its own, so a Linux-only publish never takes the Mac's away. The Mac part
+has `auto_updates true` (`SPARKLE` in `ci/cask.py`): Sparkle updates the app, and `brew upgrade` leaves it. **With
+`--mac`, `publish` also signs the disk image for Sparkle** ("Sparkle's key", below) and attaches
+`cera-VERSION-BUILD-arm64.dmg.update` beside it, and the page it publishes carries `appcast.xml` with the release's
+item (a beta's on Sparkle's `beta` channel); a dry run signs too and prints the item it would publish. The core's Developer ID profile: `mac/release-profile.py check` shows what the team has,
 `make` registers the App ID (App Groups, communication and time-sensitive notifications) and makes the profile; a
 release fetches the active one by itself when none is saved or the saved one has expired. A capability turned on after a
 profile was made needs a new profile (delete the old in the developer portal, `make`).
@@ -90,9 +93,21 @@ first: `site/build-latest.sh [--placeholders] OUT` and open `OUT/index.html`.
 | The tag | `v0.1.0-build.202612261800` | `v0.1.0`, the same commit |
 | The release | "Cera 0.1.0 (build 202612261800)", a pre-release | "Cera 0.1.0", Latest |
 | The casks | `cera@beta`: `version "0.1.0,202612261800"` | both |
+| The appcast item | `sparkle:version` 202612261800, `shortVersionString` 0.1.0, channel `beta` | the same, no channel |
 
 **The Mac, before beta:** the disk image installed on a test VM (the `mac-test-vm` skill, "A release from its disk
 image"): signed in once, the core's request count watched, Quit Cera, Open at Login off.
+
+## Sparkle's key
+
+Cera's own Ed25519 key, apart from Vox Nubis's and Verso's, kept as Vox Nubis keeps its own: the private half at
+`~/.config/cera-release/sparkle-ed25519.pem` on the maintainer's workstation (mode 600, its folder 700; another place
+by `CERA_SPARKLE_KEY`), never in a repository, never printed, never copied to the build Mac; the public half beside it
+(`sparkle-ed25519.pub.b64`) and in `mac/Config/Base.xcconfig` (`CERA_UPDATE_KEY`), which every build carries as
+`SUPublicEDKey`. It was made with `openssl genpkey -algorithm ed25519` (2026-12-31, 11A), and the public half drawn from
+it with `openssl pkey -pubout -outform DER | tail -c 32 | base64`. **Back it up as the signing certificates are:** a
+lost key leaves every installed copy unable to trust an update, and a new key reaches only copies installed after it.
+`ci/sign-mac-update.sh DMG KEY` signs by hand (an OpenSSL 3: macOS's LibreSSL lacks `-rawin`).
 
 ## The tap
 

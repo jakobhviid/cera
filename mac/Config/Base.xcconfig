@@ -11,5 +11,10 @@ CERA_FULL_VERSION = 0.0.0
 // core's Rust links (`rustc --print native-static-libs`), both written by mac/build-rust.sh.
 CERA_CORE_BUILD =
 CERA_RUST_LIBS =
+// Sparkle's feed and the public half of Cera's own Ed25519 key, which every update is checked against
+// (mac-process-model.md, "Names fixed for good"). The private half is the maintainer's, on the workstation alone
+// (~/.config/cera-release/sparkle-ed25519.pem, ci/sign-mac-update.sh), never in the repository.
+CERA_FEED_URL = https:/$()/jakob.hviid.phd/cera/appcast.xml
+CERA_UPDATE_KEY = 5AhVWBTiT8DT+KjC/HlTiRSd5aJNC+JBLfEo249/rwI=
 #include? "../build/Version.xcconfig"
 #include? "Local.xcconfig"

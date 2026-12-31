@@ -6,7 +6,9 @@
 # stapled, in a disk image signed, notarised and stapled in turn, and judged as Gatekeeper will judge a downloaded
 # copy. Run on the build Mac in a Terminal window of the maintainer's session (mac/release.command), where signing
 # reaches the login keychain (Vox Nubis's mac-dev skill). Adapted from Vox Nubis's. `ci/release.sh build` runs it on
-# the build Mac through `ci/mac.sh release`; Sparkle joins it with 11A.
+# the build Mac through `ci/mac.sh release`. Sparkle is built in (the core's, ARCHITECTURE.md, "Updates with Sparkle"),
+# and this checks the tree carries what it needs; its signature of the disk image is made at publish, on the
+# maintainer's machine where Cera's key is (ci/sign-mac-update.sh), never here.
 #
 #   mac/release.sh [--unsigned | --not-notarized]
 #
@@ -188,7 +190,18 @@ for marker in "shared/cera-bridge/src/lib.rs" "CeraCoreBridge/cera_bridge.swift"
   found=$(strings -a "$core_executable" | grep -c -F "$marker" || true)
   [ "${found:-0}" -gt 0 ] || { echo "the core does not link cera-bridge: nothing of $marker in $core_executable" >&2; exit 1; }
 done
-echo "$app_name $version (build $build), four bundles, arm64, the core linking the bridge"
+# Sparkle (section 7): the feed and the key in the host, Cera Mail, which it replaces whole; the installer service and
+# the same key in the core, where it runs; its framework in the core alone.
+[ -n "$(info "$app" SUFeedURL)" ] || { echo "$app_name has no SUFeedURL" >&2; exit 1; }
+update_key=$(info "$app" SUPublicEDKey)
+[ -n "$update_key" ] || { echo "$app_name has no SUPublicEDKey" >&2; exit 1; }
+[ "$(info "$core" SUPublicEDKey)" = "$update_key" ] || { echo "the core's SUPublicEDKey is not Cera Mail's" >&2; exit 1; }
+[ "$(info "$core" SUEnableInstallerLauncherService)" = true ] ||
+  { echo "the core lacks SUEnableInstallerLauncherService: Sparkle could not install from the sandbox" >&2; exit 1; }
+[ -d "$core/Contents/Frameworks/Sparkle.framework" ] || { echo "the core does not carry Sparkle.framework" >&2; exit 1; }
+sparkles=$(find "$app" -name Sparkle.framework -type d -prune | wc -l | tr -d ' ')
+[ "$sparkles" = 1 ] || { echo "the tree carries Sparkle.framework $sparkles times, not once (in the core)" >&2; exit 1; }
+echo "$app_name $version (build $build), four bundles, arm64, the core linking the bridge and Sparkle"
 
 if [ "$signed" = yes ]; then
   codesign --verify --deep --strict --verbose=2 "$app"

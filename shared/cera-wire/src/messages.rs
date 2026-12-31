@@ -77,6 +77,10 @@ pub enum ToCore {
     /// A change of events asked by the Calendar app (`cera_core::remote::calendar_edit`): one [`FromCore::Calendar`]
     /// answers it.
     Calendar { ask: Ask, request: CalendarRequest },
+    /// Whether an event or a contact is being edited in this app (an event's card or the new event's, a contact's
+    /// form), each time that changes: a restart for an update waits until none is (`cera_core::update_restart`).
+    /// Asks Proton nothing.
+    Editing { editing: bool },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail

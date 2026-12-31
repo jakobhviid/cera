@@ -36,6 +36,9 @@ struct EventCardView: View {
             .frame(maxWidth: inspector ? .infinity : nil, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(pane.spoken)
+            // An event's card being open holds a restart for an update until it is left; the inspector, a panel kept
+            // open beside the grid, does not (ToCore::Editing).
+            .editingHoldsRestart(!inspector)
         } else if inspector, events.paneKey == nil {
             // Nothing chosen: the inspector says so in the core's words, never a spinner.
             Text(CalendarWords.chooseEvent)

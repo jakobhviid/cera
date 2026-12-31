@@ -74,6 +74,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             exit(0)
         }
         guard startCore() else { exit(0) }
+        if let core { Updates.start(core: core, tree: tree) }
         if UserDefaults.standard.bool(forKey: "probeLongPaths") { probeLongPaths() }
         setUpNotifications()
         if let wanted = UserDefaults.standard.string(forKey: "openAtLogin") { setOpenAtLogin(wanted == "on") }
@@ -205,6 +206,22 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         // Presented unless the core has carried a place to it already (the menu bar item's rows).
         if presenting, let app = AppKind(kind) { core?.present(app: app) }
         tree.log.notice("opening \(identifier, privacy: .public) for \(why, privacy: .public)")
+    }
+
+    /// After a restart for an update (section 7): the apps that had a window shown, opened again as the bundle on
+    /// disk now is, without coming forward; each opens its windows as at any start, Mail its composers on their drafts.
+    func reopen(_ kinds: [Kind]) {
+        for kind in kinds {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            configuration.addsToRecentItems = false
+            let identifier = tree.identifier(of: kind)
+            let tree = self.tree
+            NSWorkspace.shared.openApplication(at: tree.bundleURL(of: kind), configuration: configuration) { _, error in
+                if let error { tree.log.error("\(identifier, privacy: .public) did not open again: \(error.localizedDescription, privacy: .public)") }
+            }
+            tree.log.notice("opening \(identifier, privacy: .public) again after the update")
+        }
     }
 
     // MARK: Notifications (section 6; Notifications/CoreNotifications.swift posts them)

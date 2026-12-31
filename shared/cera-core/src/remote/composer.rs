@@ -70,13 +70,24 @@ fn slot(field: Field) -> usize {
 }
 
 /// A connection's composers, by their number; dropped with the connection, each closing as its window would (the
-/// draft kept as last saved, or thrown away when nothing is written).
-#[derive(Default)]
+/// draft kept as last saved, or thrown away when nothing is written). A Mail app's are counted in `Inner::sessions`
+/// until each has closed, so a restart for an update knows when every draft is kept (`restart`).
 pub(super) struct Sessions {
     open: Mutex<HashMap<u64, Arc<Session>>>,
+    /// The service, for a restart's drafts; none counted where the connection is not a Mail app's.
+    inner: Option<std::sync::Weak<Inner>>,
 }
 
 impl Sessions {
+    /// The composers of a connection of `app` to `inner`.
+    pub(super) fn new(inner: &Arc<Inner>, app: App) -> Self {
+        let counted = app == App::Mail;
+        if counted {
+            inner.sessions.send_modify(|open| *open += 1);
+        }
+        Self { open: Mutex::default(), inner: counted.then(|| Arc::downgrade(inner)) }
+    }
+
     fn get(&self, composer: u64) -> Option<Arc<Session>> {
         locked(&self.open).get(&composer).cloned()
     }
@@ -95,15 +106,37 @@ impl Sessions {
 
 impl Drop for Sessions {
     fn drop(&mut self) {
+        let inner = self.inner.as_ref().and_then(std::sync::Weak::upgrade);
+        // A restart for an update under way: each draft left is noted, to open again in the new version.
+        let restarting = inner.as_ref().and_then(|inner| inner.restart_closing());
         let open: Vec<Arc<Session>> = locked(&self.open).drain().map(|(_, session)| session).collect();
         for session in open {
             session.stop();
+            let counted = inner.as_ref().map(|inner| {
+                inner.sessions.send_modify(|open| *open += 1);
+                Arc::downgrade(inner)
+            });
+            let restarting = restarting.clone();
             // The app went without closing its windows: the draft as last saved, or gone if nothing is written.
             tokio::spawn(async move {
                 let mut held = session.held.lock().await;
                 let fields = held.fields();
-                held.close(fields, None).await;
+                match restarting {
+                    Some(closing) => {
+                        if let Some(draft) = held.close_for_restart(fields).await {
+                            closing.left(draft);
+                        }
+                    }
+                    None => held.close(fields, None).await,
+                }
+                drop(held);
+                if let Some(inner) = counted.and_then(|inner| inner.upgrade()) {
+                    inner.sessions.send_modify(|open| *open = open.saturating_sub(1));
+                }
             });
+        }
+        if let Some(inner) = inner {
+            inner.sessions.send_modify(|open| *open = open.saturating_sub(1));
         }
     }
 }
@@ -341,6 +374,33 @@ impl Held {
                 inner.flying.saved(&inner, user_id, id);
             }
         });
+    }
+}
+
+impl Held {
+    /// Closed for a restart for an update: as [`Held::close`] closes it, but waited for, at most
+    /// [`super::restart::DRAFTS_PATIENCE`] for the SDK's queue, and with the draft it left (its account and local ID);
+    /// none where nothing was written and it is thrown away.
+    async fn close_for_restart(&mut self, fields: DraftFields) -> Option<crate::update_restart::DraftRef> {
+        if self.closed {
+            return None;
+        }
+        self.closed = true;
+        let patience = super::restart::DRAFTS_PATIENCE;
+        if self.began_here && self.nothing_written(&fields) {
+            if let Ok(pending) = self.draft.discard().await {
+                let _ = pending.done(patience).await;
+            }
+            return None;
+        }
+        if let Err(error) = self.draft.detach_pictures_not_in(&fields.body).await {
+            tracing::warn!(%error, "the pictures taken out of the text stayed on the draft");
+        }
+        if let Ok(pending) = self.draft.save(&fields).await {
+            let _ = pending.done(patience).await;
+        }
+        let id = self.draft.id().await.ok()?;
+        Some(crate::update_restart::DraftRef { user_id: self.user_id.clone(), id })
     }
 }
 
@@ -1283,6 +1343,11 @@ struct Discarded {
 const DISCARD_KEYS: u64 = 1 << 40;
 
 impl Flying {
+    /// Whether a message is on its way and not waiting for the network: a restart for an update waits for it.
+    pub(super) fn in_flight(&self) -> bool {
+        locked(&self.flights).in_flight()
+    }
+
     /// What every Mail app is told, now.
     pub(super) fn rows(&self) -> Vec<Flight> {
         locked(&self.rows).values().cloned().collect()
@@ -1296,6 +1361,8 @@ impl Flying {
                 None => rows.remove(&key),
             };
         }
+        // A flight that changed may be what a restart for an update waits for.
+        inner.busy_changed.notify_one();
         let Ok(frame) = Frame::of(&FromCore::Flights { flights: self.rows() }) else { return };
         let open: Vec<mpsc::Sender<Frame>> = inner.routes().open.iter().filter(|(_, app, _)| *app == App::Mail).map(|(_, _, sender)| sender.clone()).collect();
         for sender in open {

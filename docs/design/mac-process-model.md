@@ -541,20 +541,34 @@ application is the core's, which Sparkle opens again as any launch opens it. Two
 no Dock icon:
 - **An update found in the background is said, not sprung.** Sparkle's own guidance for an app with no Dock icon is
   its gentle reminders, since a window from such an app may open behind everything: the core tells the apps an update
-  is ready (a notice in the window in front, and a row in the menu bar item's menu, "Update Cera…"), and Sparkle's
-  window opens when the person asks.
-- **Check for Updates…** in each app's app menu asks the core, which shows Sparkle's window, the app yielding the
-  activation.
-**To prove, in 11A** (not measured in 7B: it needs Sparkle's installer services in the core, a feed and a signed
-update of the tree, more than the empty frame holds): Sparkle in the sandboxed core replacing the bundle that encloses
-it (whose identifier the installer's `-spks` and `-spki` names take), with the three apps quit first.
+  is there (the window's notice, "Cera 0.2.0 is available." with its Update Cera… button, in every app's window, and
+  a row leading the menu bar item's menu, "Update Cera…"), and Sparkle's window opens when the person asks.
+- **Check for Updates…** in each app's app menu, after About Cera, asks the core, which shows Sparkle's window, the app
+  yielding the activation (`NSApp.yieldActivation`) so the core's window comes in front.
+What the sandbox needs, in the core alone (`Config/Core-Info.plist`, `Config/Core.entitlements`, measured 11A):
+`SUEnableInstallerLauncherService` in the core's own Info.plist, since Sparkle reads it from the process it runs in,
+and the temporary exception to look up the installer's two Mach services, whose names are the **host's** identifier
+with `-spks` and `-spki` (`dev.hviid.Cera-spks`; a Dev build's `dev.hviid.Cera.Dev-spks`), not the core's. The feed's
+address and the public key are Cera Mail's (`SUFeedURL`, `SUPublicEDKey`, the host's), the key also in the core's.
+The feed is read with the core's `network.client`, so the downloader service is not needed. Automatic checks are on
+from the start (`SUEnableAutomaticChecks`), so Sparkle never asks its first-run question, whose window would open
+behind; automatic downloads stay off, Sparkle's default, so an update is said before it is fetched. The channel is
+Get Beta Versions (`cera_core::updates`): Sparkle's `beta` channel where it is on, none otherwise, and its default is
+decided once, the first time the feed is read (on where the running build is newer than the newest release, or there
+is no release yet, so a beta tester stays on betas), and kept in the preferences.
+A Dev build reads a feed only from its command line (`-updateFeed URL`), so no release ever replaces it;
+`-checkForUpdates YES` checks with Sparkle's window, `background` as the scheduled check does, `download` the same
+with automatic downloads on (Updates/Updates.swift).
 
 **Restarting what was open** (ARCHITECTURE.md, "Restarting for an update", the core's `update_restart`, as on
-Linux): the core asks each app to prepare; a message on its way and an editor open hold the restart as on Linux; each
-composer saves and says its draft (`restart.json`, in the core's container); the apps quit; the core quits; Sparkle
-installs; the new core starts and opens again each app that had a window shown (with `activates` off), each window in
-the place the core kept, each composer on its draft. An app that was not open is not started; a core that ran alone
-comes back alone.
+Linux): Sparkle is held where it would install (`willInstallUpdateOnQuit`'s immediate install, for an update
+downloaded on its own; `shouldPostponeRelaunchForUpdate`, for Install and Relaunch in its window) and the core asks
+`update_restart`; a message on its way and an editor open hold the restart as on Linux (each app tells the core while
+an event or contact editor is open, `ToCore::Editing`); the core notes the apps with a window shown, routes Quit to
+every app, and each composer closes as its window would, its draft saved and noted (`restart.json`, in the core's
+container); once the apps have gone the core lets Sparkle go on, which ends the core, installs and opens the core
+again; the new core opens again each app that had a window shown (with `activates` off), each window as at any start,
+each composer on its draft. An app that was not open is not started; a core that ran alone comes back alone.
 
 **The Homebrew cask:** the Mac's part of `jakobhviid/tap/cera` and `cera@beta` (`ci/cask.py`, written when a release is
 published with `--mac`): `on_macos` with the disk image `cera-VERSION-BUILD-arm64.dmg`, `depends_on arch: :arm64` and
@@ -564,9 +578,8 @@ last (a core quit alone makes the apps open it again; a quit asks the core to fi
 `zap trash:` the four containers, each by its exact name, the group container `*.dev.hviid.Cera` and the empty
 Application Scripts folders macOS makes for each (their glob the same), never `dev.hviid.Cera*`, which would take a Dev
 build's too. Open at Login's registration goes with the bundle. The session's
-Keychain item is not a file: `zap` leaves it, and Keychain Access removes it. **`auto_updates true`** comes with Sparkle
-(11A): `SPARKLE` in `ci/cask.py` is False until then, so `brew upgrade` upgrades the app itself, and the one commit that
-builds Sparkle in sets it True (Sparkle then updates the app, and `brew upgrade` leaves it, as Vox Nubis's cask does).
+Keychain item is not a file: `zap` leaves it, and Keychain Access removes it. **`auto_updates true`**: Sparkle updates
+the app (`SPARKLE` in `ci/cask.py`), so `brew upgrade` leaves it, as Vox Nubis's cask does.
 A release made without the Mac's part (`publish` with no `--mac`) carries the tap's Mac part over as it stands
 (`--keep-mac-of`), so it never takes the Mac's away. The Linux part is as it was.
 
@@ -713,7 +726,14 @@ app's hello, a command answered, the reconnect after `kill -9` in 0.2 s, Quit Ce
    its grid shows Cera Mail alone; a kept Dock item survives a replaced tree (section 7). Decision 2 stands on this
    unless the maintainer weighs the grid otherwise.
 8. **Holds**: Cera Mail needs `network.client`, and the rule list is what refuses a remote load (section 6).
-9. **Not proved**: left for 11A (section 7, "Sparkle").
+9. **Holds** in a Dev build (2026-12-31, 11A; test VM 2, macOS 27.2.1, Cera Mail Dev signed for development, from a
+   feed served on the VM): Sparkle in the sandboxed core read the feed, said the update (the notice in Mail's and
+   Contacts' windows), downloaded and checked it against Cera's key, and its installer, launched through the host's
+   `-spks` service, replaced Cera Mail Dev.app whole from outside the sandbox; the core relaunched as the new build and
+   opened again the apps that had a window shown, all four bundles the new build and the tree's signature valid. Asked
+   from Sparkle's window it waited for an open contact editor and went once it was cancelled; downloaded on its own it
+   restarted Mail, Calendar and Contacts in four seconds. The same in a Developer ID build is checked with the first
+   beta that carries the Mac (ROADMAP.md).
 10. **Holds**: the Developer ID build passed rows 1 to 6 as the Dev build did. The core needs a Developer ID profile
     (`mac/release-profile.py`), which Xcode cannot make itself with the team's API key; the apps need none.
 11. **Holds** (section 7, the disk image's copy translocated, the words said, no core).

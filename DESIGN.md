@@ -3050,6 +3050,12 @@ Neither the tray nor the menu bar item is a drop target: neither protocol has dr
   6. **Settings… or Preferences….**
   7. **Quit Cera,** alone at the foot (the menus' rule, maintainer, 2026-12-29: what ends the app last, in a group of
      its own, so it is never reached for Preferences…).
+- **On the Mac, an update found** (Sparkle's scheduled check, ARCHITECTURE.md, "Updates with Sparkle") leads the menu
+  with "Update Cera…", in a group of its own, until it is installed or Sparkle's session ends; it opens Sparkle's
+  window in front. The same update is the windows' notice, "Cera 0.2.0 is available." with an Update Cera… button,
+  where no account's notice shows. Never Sparkle's window opened on its own, which from a process with no Dock icon
+  could open behind (mac-process-model.md, 7). Seen on test VM 2 (2026-12-31): `review/cera/mac-11a-menu-bar-row.png`,
+  `mac-11a-notice-in-mail.png`.
 - **Several accounts:** one icon for all of them; the dot is any account's unread mail that notifies; the Inbox row
   sums them; the message rows and the events are merged by time, a message row naming its account while two or more
   are open; a sign-in row for each account that needs one.

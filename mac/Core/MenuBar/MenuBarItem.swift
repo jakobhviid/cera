@@ -108,6 +108,7 @@ extension CoreDelegate {
         case .open(let app): "open \(app)"
         case .link: "a link"
         case .quit: "quit"
+        case .update: "update"
         case .nothing: "nothing"
         }
         tree.log.notice("the menu bar item's \(kind, privacy: .public) row chosen: \(did, privacy: .public)")
@@ -116,6 +117,8 @@ extension CoreDelegate {
         case .link(let url):
             if let url = URL(string: url) { NSWorkspace.shared.open(url) }
         case .quit: quitCera()
+        // Update Cera…: Sparkle's window, from the core, which the click lets come forward.
+        case .update: Updates.shared?.check()
         case .nothing: break
         }
     }

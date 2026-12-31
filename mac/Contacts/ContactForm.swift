@@ -99,6 +99,8 @@ struct ContactFormSheet: View {
                 .padding(16)
             }
             .frame(width: 520, height: 640)
+            // A contact being edited holds a restart for an update until the form is closed (ToCore::Editing).
+            .editingHoldsRestart()
         }
     }
 

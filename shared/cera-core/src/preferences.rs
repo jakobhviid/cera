@@ -512,6 +512,12 @@ pub struct Preferences {
     /// What becomes of a contact added in a follower outside Cera: asked about by default.
     #[serde(default)]
     pub contacts_added_outside: crate::contacts::bond::Outside,
+    /// Get Beta Versions (Settings, General, the Mac's alone): Sparkle takes the feed's betas as well as its releases
+    /// (`crate::updates`). None until it is decided, the first time the feed is read: on where the build running is
+    /// newer than the feed's newest release (a beta's tester), off otherwise (`updates::beta_by_default`); kept from
+    /// then on, so a beta that becomes the release leaves its testers on betas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub get_beta_versions: Option<bool>,
 }
 
 const fn on() -> bool {
@@ -566,6 +572,7 @@ impl Default for Preferences {
             signature_in_replies: true,
             copy_encryption_keys: false,
             contacts_added_outside: crate::contacts::bond::Outside::Ask,
+            get_beta_versions: None,
         }
     }
 }
@@ -627,6 +634,7 @@ impl Preferences {
             signature_in_replies: field(&kept, "signatureInReplies", defaults.signature_in_replies),
             copy_encryption_keys: field(&kept, "copyEncryptionKeys", defaults.copy_encryption_keys),
             contacts_added_outside: field(&kept, "contactsAddedOutside", defaults.contacts_added_outside),
+            get_beta_versions: field(&kept, "getBetaVersions", defaults.get_beta_versions),
         }
         .sane()
     }
@@ -792,6 +800,7 @@ mod tests {
             signature_in_replies: false,
             copy_encryption_keys: true,
             contacts_added_outside: crate::contacts::bond::Outside::MoveToMain,
+            get_beta_versions: Some(true),
         };
         changed.save(&path).expect("kept");
         assert_eq!(Preferences::load(&path), changed);

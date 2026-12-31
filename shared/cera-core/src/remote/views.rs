@@ -177,8 +177,9 @@ pub(super) fn account_rows(accounts: &[AccountState], app: App, clock: &Clock) -
 
 /// The window-level pages (`View::Pages`), worded for `app`: the sign-in window's first page, naming the accounts
 /// Proton signed out; the notice naming them while there are some; and the window's one notice, the most pressing of
-/// the accounts' (DESIGN.md, "States", "One banner, said once"), while there is one.
-pub(super) fn page_rows(accounts: &[AccountState], app: App, clock: &Clock) -> Vec<PageRow> {
+/// the accounts' (DESIGN.md, "States", "One banner, said once"), while there is one, else an update Sparkle found,
+/// with Update Cera… (`crate::updates`).
+pub(super) fn page_rows(accounts: &[AccountState], update: Option<&crate::updates::Found>, app: App, clock: &Clock) -> Vec<PageRow> {
     let names: Vec<String> = accounts.iter().filter(|account| account.open.is_none()).map(|account| account.name.clone()).collect();
     let mut rows = vec![PageRow { key: "sign-in".to_owned(), page: crate::sign_in_page::start_page(&names) }];
     if let Some(page) = crate::sign_in_page::signed_out_page(&names) {
@@ -190,6 +191,15 @@ pub(super) fn page_rows(accounts: &[AccountState], app: App, clock: &Clock) -> V
     });
     if let Some(notice) = notices.min_by_key(|notice| notice.rank) {
         let page = cera_wire::messages::Page { kind: Some(notice.kind), title: None, words: notice.words, offers: Vec::new() };
+        rows.push(PageRow { key: "notice".to_owned(), page });
+    } else if let Some(found) = update {
+        let offers = vec![cera_wire::messages::Offer {
+            title: crate::updates::UPDATE_TITLE.to_owned(),
+            act: Some(crate::updates::CHECK_FOR_UPDATES.to_owned()),
+            suggested: true,
+            ..Default::default()
+        }];
+        let page = cera_wire::messages::Page { kind: Some("update".to_owned()), title: None, words: found.words(), offers };
         rows.push(PageRow { key: "notice".to_owned(), page });
     }
     if app == App::Mail {
@@ -505,6 +515,26 @@ pub(super) async fn subscribe_conversation(
     drop(conversation);
 }
 
+/// `a` and `b` as one, changing when either does, for as long as it is read.
+fn joined<A, B>(mut a: watch::Receiver<A>, mut b: watch::Receiver<B>) -> watch::Receiver<(A, B)>
+where
+    A: Clone + Send + Sync + 'static,
+    B: Clone + Send + Sync + 'static,
+{
+    let (both, read) = watch::channel((a.borrow_and_update().clone(), b.borrow_and_update().clone()));
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                changed = a.changed() => if changed.is_err() { return },
+                changed = b.changed() => if changed.is_err() { return },
+                () = both.closed() => return,
+            }
+            both.send_replace((a.borrow_and_update().clone(), b.borrow_and_update().clone()));
+        }
+    });
+    read
+}
+
 /// Feeds the view `what` to one subscription of `app`.
 pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera_wire::views::View, app: App, out: mpsc::Sender<Frame>) {
     match what {
@@ -517,9 +547,10 @@ pub(super) async fn subscribe(inner: Arc<super::Inner>, view: ViewId, what: cera
         }
         cera_wire::views::View::Pages => {
             let open = inner.views.accounts(&inner.accounts);
-            let current = open.current.clone();
+            let current = joined(open.current.clone(), inner.update.subscribe());
             let clock = Arc::clone(&inner.serving.clock);
-            feed(view, current, move |accounts| Some(page_rows(accounts, app, &clock)), Rows::Pages, ViewChanges::Pages, out).await;
+            feed(view, current, move |(accounts, update)| Some(page_rows(accounts, update.as_ref(), app, &clock)), Rows::Pages, ViewChanges::Pages, out)
+                .await;
             drop(open);
         }
         cera_wire::views::View::Menus => {

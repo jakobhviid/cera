@@ -24,5 +24,13 @@
 	<true/>
 	<key>com.apple.developer.usernotifications.time-sensitive</key>
 	<true/>
+	<!-- Sparkle's installer, which replaces the tree from outside the sandbox (Updates/Updates.swift). Its service
+	     names are the host's identifier, the outer Cera Mail's, with Sparkle's tags; without them the sandbox refuses
+	     the installer's connection (Vox Nubis's ARCHITECTURE.md, "Updates with Sparkle"). -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>$(CERA_ID)-spks</string>
+		<string>$(CERA_ID)-spki</string>
+	</array>
 </dict>
 </plist>

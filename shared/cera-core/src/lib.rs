@@ -113,6 +113,7 @@ pub mod times;
 pub mod tray;
 pub mod triage;
 pub mod update_restart;
+pub mod updates;
 pub mod views;
 pub mod windows;
 pub mod work;

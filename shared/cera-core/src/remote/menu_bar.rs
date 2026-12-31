@@ -43,6 +43,8 @@ pub enum Act {
     Link(String),
     /// Quit Cera.
     Quit,
+    /// Update Cera…: Sparkle's window, showing the update found (`crate::updates`).
+    Update,
 }
 
 /// The kind of a row.
@@ -98,6 +100,24 @@ impl View {
             tooltip: summary.status_line(now, clock),
             items,
         }
+    }
+
+    /// The item with Update Cera… first, above a line, while `found` is an update Sparkle found and has not
+    /// installed.
+    #[must_use]
+    pub fn with_update(mut self, found: Option<&crate::updates::Found>) -> Self {
+        if found.is_some() {
+            let row = Item {
+                key: "update".to_owned(),
+                kind: Kind::Action,
+                title: crate::updates::UPDATE_TITLE.to_owned(),
+                mark: None,
+                act: Some(Act::Update),
+            };
+            let line = Item { key: String::new(), kind: Kind::Separator, title: String::new(), mark: None, act: None };
+            self.items.splice(0..0, [row, line]);
+        }
+        self
     }
 
     /// The row `key` names.
@@ -196,19 +216,55 @@ pub struct MenuBar {
     every: Duration,
     wake: Arc<Notify>,
     feeding: Option<tokio::task::AbortHandle>,
+    /// The update Sparkle found and has not installed, whose row leads the menu.
+    update: Arc<std::sync::Mutex<Option<crate::updates::Found>>>,
 }
 
 impl MenuBar {
     /// A menu bar item that says [`View::bare`] until it is fed accounts. `settings` is the preferences' file, `every`
     /// the minute's tick ([`crate::running::SUMMARY_EVERY`]).
     pub fn new(settings: PathBuf, clock: Clock, every: Duration) -> Self {
-        let bare = Self::bare(&settings, &clock);
-        Self { view: watch::channel(Arc::new(bare)).0, settings, clock, every, wake: Arc::new(Notify::new()), feeding: None }
+        let bare = Self::bare(&settings, &clock, None);
+        Self {
+            view: watch::channel(Arc::new(bare)).0,
+            settings,
+            clock,
+            every,
+            wake: Arc::new(Notify::new()),
+            feeding: None,
+            update: Arc::default(),
+        }
     }
 
-    fn bare(settings: &Path, clock: &Clock) -> View {
+    fn bare(settings: &Path, clock: &Clock, update: Option<&crate::updates::Found>) -> View {
         let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
-        View::bare(&Preferences::load(settings), &now, &**clock)
+        View::bare(&Preferences::load(settings), &now, &**clock).with_update(update)
+    }
+
+    /// An update Sparkle found, or none: its row leads the menu, or goes.
+    pub fn set_update(&self, found: Option<crate::updates::Found>) {
+        let mut update = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *update == found {
+            return;
+        }
+        *update = found;
+        drop(update);
+        if self.feeding.is_some() {
+            self.wake.notify_one();
+        } else {
+            self.show_bare();
+        }
+    }
+
+    /// What a first run says, with the update's row where there is one.
+    fn show_bare(&self) {
+        let found = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let bare = Arc::new(Self::bare(&self.settings, &self.clock, found.as_ref()));
+        self.view.send_if_modified(|view| {
+            let changed = **view != *bare;
+            *view = bare;
+            changed
+        });
     }
 
     /// What the item says now, and each time it changes.
@@ -231,6 +287,7 @@ impl MenuBar {
             clock: Arc::clone(&self.clock),
             every: self.every,
             wake: Arc::clone(&self.wake),
+            update: Arc::clone(&self.update),
         };
         self.feeding = Some(tokio::spawn(task.run(served)).abort_handle());
     }
@@ -240,12 +297,7 @@ impl MenuBar {
         if let Some(task) = self.feeding.take() {
             task.abort();
         }
-        let bare = Arc::new(Self::bare(&self.settings, &self.clock));
-        self.view.send_if_modified(|view| {
-            let changed = **view != *bare;
-            *view = bare;
-            changed
-        });
+        self.show_bare();
     }
 }
 
@@ -277,6 +329,7 @@ struct Task {
     clock: Clock,
     every: Duration,
     wake: Arc<Notify>,
+    update: Arc<std::sync::Mutex<Option<crate::updates::Found>>>,
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -375,7 +428,8 @@ impl Task {
 
     fn publish(&self, summary: &Summary) {
         let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
-        let view = Arc::new(View::of(summary, &Preferences::load(&self.settings), &now, &*self.clock));
+        let found = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let view = Arc::new(View::of(summary, &Preferences::load(&self.settings), &now, &*self.clock).with_update(found.as_ref()));
         self.view.send_if_modified(|current| {
             let changed = **current != *view;
             *current = view;
@@ -508,6 +562,17 @@ mod tests {
         let words: Vec<&str> = view.items.iter().filter(|item| item.kind == Kind::Action).map(|item| item.title.as_str()).collect();
         assert_eq!(words, ["Mail", "Calendar", "Contacts", "Settings…", "Quit Cera"]);
         assert_eq!(view.badge, Badge::None);
+    }
+
+    #[test]
+    fn an_update_found_leads_the_menu_until_it_goes() {
+        let found = crate::updates::Found { version: "0.2.0".into(), build: "202701051230".into() };
+        let view = View::bare(&Preferences::default(), &at("13:50:00"), &clock).with_update(Some(&found));
+        assert_eq!(view.items[0].title, "Update Cera…");
+        assert_eq!(view.item("update").and_then(|item| item.act.clone()), Some(Act::Update));
+        assert_eq!(view.items[1].kind, Kind::Separator, "a line under it");
+        let gone = View::bare(&Preferences::default(), &at("13:50:00"), &clock).with_update(None);
+        assert!(gone.item("update").is_none());
     }
 
     #[test]

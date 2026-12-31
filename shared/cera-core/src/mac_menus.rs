@@ -231,8 +231,8 @@ fn help() -> MenuRow {
     menu("help", "Help", vec![own(act::KEYBOARD_SHORTCUTS, "Keyboard Shortcuts", None)])
 }
 
-/// The app's own menu, after the system's name for it: About Cera, Add Account…, and Quit Cera with no key below the
-/// app's own Quit (mac-process-model.md, 5). Settings… (⌘,) is the Settings scene's own item, which SwiftUI puts in
+/// The app's own menu, after the system's name for it: About Cera, Check for Updates… (Sparkle's window, the core's:
+/// `crate::updates`), Add Account…, and Quit Cera with no key below the app's own Quit (mac-process-model.md, 5). Settings… (⌘,) is the Settings scene's own item, which SwiftUI puts in
 /// this menu whatever a menu says, so the core does not list a second.
 fn app_menu() -> MenuRow {
     menu(
@@ -240,6 +240,7 @@ fn app_menu() -> MenuRow {
         "",
         vec![
             own(act::ABOUT, "About Cera", None),
+            own(crate::updates::CHECK_FOR_UPDATES, crate::updates::CHECK_TITLE, None),
             separator(),
             own(act::ADD_ACCOUNT, &from_table(Table::Mail, "add-account").map_or_else(|| "Add Account…".to_owned(), |(title, _)| title), None),
             separator(),

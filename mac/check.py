@@ -3,7 +3,8 @@
 
 - The entitlements and Info.plists against docs/design/mac-process-model.md, section 6: every process sandboxed in the
   App Group; only the core holds a Keychain group, its own; no network entitlement in Cera Calendar and Cera Contacts,
-  and network.client alone in Cera Mail (for WKWebView); the core with no Dock icon; the non-affiliation notice in each.
+  and network.client alone in Cera Mail (for WKWebView); the core with no Dock icon; the non-affiliation notice in each;
+  Sparkle's keys in Cera Mail (the host) and the core, and its installer's Mach services the core's alone.
 - `--entitlements APP`: the same rules on a signed tree, read from its signatures (mac/release.sh runs it).
 - Each Swift check (Tests/) compiled with the sources it checks, then run.
 """
@@ -19,12 +20,14 @@ os.environ.setdefault('DEVELOPER_DIR', '/Applications/Xcode.app/Contents/Develop
 SANDBOX = 'com.apple.security.app-sandbox'
 GROUPS = 'com.apple.security.application-groups'
 KEYCHAIN = 'keychain-access-groups'
+# Sparkle's installer services, which the core alone looks up: named after the host, Cera Mail (section 7, "Sparkle").
+MACH_LOOKUP = 'com.apple.security.temporary-exception.mach-lookup.global-name'
 NOTICE = 'Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.'
 failures = []
 
 
-def entitlement_rules(kind, entitlements, where):
-    """Section 6's rules for one process's entitlements."""
+def entitlement_rules(kind, entitlements, where, host='$(CERA_ID)'):
+    """Section 6's rules for one process's entitlements; `host` is Cera Mail's identifier, Sparkle's host."""
     def fail(text):
         failures.append(f'{where}: {text}')
     if entitlements.get(SANDBOX) is not True:
@@ -39,7 +42,12 @@ def entitlement_rules(kind, entitlements, where):
             fail(f'the core holds {keychain}, not its own Keychain group alone')
         if network != ['com.apple.security.network.client']:
             fail(f'the core has {network}, not network.client alone')
+        wanted = [f'{host}-spks', f'{host}-spki']
+        if entitlements.get(MACH_LOOKUP) != wanted:
+            fail(f'the core may look up {entitlements.get(MACH_LOOKUP)}, not Sparkle\'s {wanted}')
     else:
+        if MACH_LOOKUP in entitlements:
+            fail('an app looks up Mach services: Sparkle is the core\'s alone')
         if keychain:
             fail(f'an app holds the Keychain groups {keychain}')
         wanted = ['com.apple.security.network.client'] if kind == 'mail' else []
@@ -59,6 +67,11 @@ def source_checks():
             failures.append(f'Config/{name}-Info.plist: CeraKind is not {kind}')
         if bool(info.get('LSUIElement')) != (kind == 'core'):
             failures.append(f'Config/{name}-Info.plist: LSUIElement wrong (only the core has no Dock icon)')
+        sparkle = sorted(key for key in info if key.startswith('SU'))
+        wanted = {'mail': ['SUEnableAutomaticChecks', 'SUFeedURL', 'SUPublicEDKey'],
+                  'core': ['SUEnableInstallerLauncherService', 'SUPublicEDKey']}.get(kind, [])
+        if sparkle != wanted:
+            failures.append(f'Config/{name}-Info.plist: Sparkle\'s keys are {sparkle}, not {wanted}')
 
 
 def signed_checks(app):
@@ -66,10 +79,12 @@ def signed_checks(app):
     pieces = {'mail': app, 'calendar': app / 'Contents/Applications/Cera Calendar.app',
               'contacts': app / 'Contents/Applications/Cera Contacts.app',
               'core': app / 'Contents/Helpers/Cera.app'}
+    with open(app / 'Contents/Info.plist', 'rb') as stream:
+        host = plistlib.load(stream)['CFBundleIdentifier']
     for kind, bundle in pieces.items():
         signed = subprocess.run(['codesign', '-d', '--entitlements', '-', '--xml', str(bundle)],
                                 capture_output=True, check=True).stdout
-        entitlement_rules(kind, plistlib.loads(signed) if signed else {}, bundle.name)
+        entitlement_rules(kind, plistlib.loads(signed) if signed else {}, bundle.name, host)
 
 
 def swift_checks():

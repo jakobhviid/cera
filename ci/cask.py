@@ -19,10 +19,10 @@ import re
 import sys
 from pathlib import Path
 
-# Whether the Mac part has `auto_updates true`: Sparkle updates the app by itself, so `brew upgrade` leaves it be. A
-# cask without the line is upgraded by `brew upgrade` as any other, which is right until Sparkle is there. 11A (Sparkle
-# and the restart, ROADMAP.md) sets this True in the commit that builds Sparkle in, and nothing else here changes.
-SPARKLE = False
+# Whether the Mac part has `auto_updates true`: Sparkle updates the app by itself (ARCHITECTURE.md, "Updates with
+# Sparkle"), so `brew upgrade` leaves it be, as Vox Nubis's casks do. Without Sparkle the line would be left out and
+# `brew upgrade` would upgrade it as any other cask.
+SPARKLE = True
 
 # The cask's first lines: why it is Linux's alone (until a release has a Mac part), or one for both.
 LINUX_ONLY_NOTE = """\

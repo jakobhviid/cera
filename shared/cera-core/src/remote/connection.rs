@@ -88,7 +88,7 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
             }
         }
     });
-    let mut open = Open::new(Arc::clone(&inner), connection, writer.abort_handle());
+    let mut open = Open::new(Arc::clone(&inner), connection, hello.app, writer.abort_handle());
     // Go To's asks, answered in the order they come on a task of their own, so the app's other frames go on meanwhile.
     let (go_to, going) = mpsc::unbounded_channel();
     open.go_to = Some(tokio::spawn(super::goto::session(Arc::clone(&inner), hello.app, going, out.clone())).abort_handle());
@@ -273,6 +273,7 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 open.reads.showing(view, &state, message, shown, delay);
             }
             ToCore::Front { conversation } => inner.in_front(connection, conversation.as_deref()),
+            ToCore::Editing { editing } => inner.editing_of(connection, editing),
             ToCore::GoTo { ask, go } => {
                 let _ = go_to.send((ask, go));
             }
@@ -316,9 +317,10 @@ struct Open {
 }
 
 impl Open {
-    fn new(inner: Arc<Inner>, connection: u64, writer: tokio::task::AbortHandle) -> Self {
+    fn new(inner: Arc<Inner>, connection: u64, app: cera_wire::hello::App, writer: tokio::task::AbortHandle) -> Self {
         inner.connected.send_modify(|connected| *connected += 1);
         inner.windows_of(connection, None, true);
+        let composers = Arc::new(super::composer::Sessions::new(&inner, app));
         Self {
             inner,
             connection,
@@ -329,7 +331,7 @@ impl Open {
             conversations: HashMap::new(),
             reads: super::conversation::Reads::default(),
             go_to: None,
-            composers: Arc::default(),
+            composers,
         }
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build Cera's page (jakob.hviid.phd/cera; DESIGN.md, "The website") for the releases there are: site/index.html
-with the version and how to install it, its pictures, style and icons, llms.txt and the shared link's card, written
-into an output folder to be served as it is (the gh-pages branch, `ci/release.sh page`). Standard library only.
-Adapted from Vox Nubis's site/build.py, less the Mac's update feed, which Cera has no Mac app for yet.
+with the version and how to install it, its pictures, style and icons, llms.txt and the shared link's card, and
+appcast.xml, Sparkle's feed for the Mac's updates, written into an output folder to be served as it is (the gh-pages
+branch, `ci/release.sh page`). Standard library only. Adapted from Vox Nubis's site/build.py.
 
     gh api 'repos/jakobhviid/cera/releases?per_page=30' > releases.json
     site/build.py [--placeholders] releases.json OUTPUT
@@ -16,14 +16,23 @@ Each {{shot NAME|ALT}} in index.html is the picture site/screenshots/NAME.webp (
 the dark appearance where there is one; a picture not taken yet leaves its place out (with --placeholders, a marked
 frame with its name and description, for looking at the layout; never published), and the build lists those. Every
 local file the page links is checked, so a renamed picture fails the build rather than leaving a broken image.
+
+The feed (ARCHITECTURE.md, "Updates with Sparkle") has an item for the newest stable release that carries the Mac's
+disk image and its update file (ci/sign-mac-update.sh: the build number and the signature), on no channel, and one
+for the newest such beta where it came out after that release, on Sparkle's channel `beta`, which only a Cera with Get
+Beta Versions on reads. The version Sparkle compares is the build number. A release with no disk image is left out, so
+the feed is empty until the Mac's first release, and a Mac that finds nothing in it changes nothing.
 """
 
+import email.utils
+import functools
 import html
 import json
 import re
 import shutil
 import struct
 import sys
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +43,10 @@ REPOSITORY = "https://github.com/jakobhviid/cera"
 # A build's files carry its version and build number (cera-0.1.0-202612281919-x86_64.tar.gz; AGENTS.md, "Versioning").
 TARBALL = r"cera-[0-9.]+-[0-9]{12}-x86_64\.tar\.gz"
 FLATPAK = r"cera-[0-9.]+-[0-9]{12}-x86_64\.flatpak"
+# The Mac's disk image (mac/release.sh names it so): its version and build number.
+DISK_IMAGE = re.compile(r"cera-([0-9]+\.[0-9]+\.[0-9]+)-([0-9]{12})-arm64\.dmg")
+# The oldest macOS the Mac app runs on (mac/project.yml's deployment target).
+MINIMUM_MACOS = "26.0"
 # A beta's tag: the version as a pre-release with the build number (v0.1.0-build.202612281919).
 BUILD_TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-build\.([0-9]+)")
 # The app icons (DESIGN.md, "The icon"): Ivory, the brand, in the light and in the dark alike (maintainer,
@@ -69,6 +82,61 @@ def asset_url(release, pattern):
         if re.fullmatch(pattern, asset["name"]):
             return asset["browser_download_url"]
     return None
+
+
+def mac_update(release):
+    """A release's disk image (its asset) and its update file's fields (the build number and the signature), or
+    (None, None) when it carries no disk image with an update file."""
+    image = next((asset for asset in release.get("assets", []) if DISK_IMAGE.fullmatch(asset["name"])), None)
+    update_url = asset_url(release, re.escape(image["name"] + ".update")) if image else None
+    if update_url is None:
+        return None, None
+    return image, update_fields(update_url)
+
+
+@functools.cache
+def update_fields(url):
+    with urllib.request.urlopen(url, timeout=60) as response:
+        text = response.read().decode()
+    return dict(line.split("=", 1) for line in text.split() if "=" in line)
+
+
+def newest_mac(releases):
+    """The newest release in `releases` (newest first) with a disk image and its update file."""
+    return next((release for release in releases if mac_update(release)[1] is not None), None)
+
+
+def appcast_item(release, channel=None):
+    """One update in Sparkle's feed: the build number Sparkle compares, the version it shows, and the disk image
+    with its size and signature, which the core checks before installing it."""
+    image, update = mac_update(release)
+    version = DISK_IMAGE.fullmatch(image["name"]).group(1)
+    if update.get("build") != DISK_IMAGE.fullmatch(image["name"]).group(2):
+        sys.exit(f"{image['name']}.update is for build {update.get('build')}, not the disk image's")
+    when = datetime.fromisoformat(release["published_at"].replace("Z", "+00:00"))
+    beta = f"      <sparkle:channel>{html.escape(channel)}</sparkle:channel>\n" if channel else ""
+    return f"""    <item>
+      <title>Cera {html.escape(shown(release))}</title>
+      <pubDate>{email.utils.format_datetime(when)}</pubDate>
+      <link>{html.escape(release["html_url"])}</link>
+      <sparkle:version>{html.escape(update["build"])}</sparkle:version>
+      <sparkle:shortVersionString>{html.escape(version)}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>{MINIMUM_MACOS}</sparkle:minimumSystemVersion>
+{beta}      <enclosure url="{html.escape(image["browser_download_url"])}" length="{image["size"]}" type="application/octet-stream"
+                 sparkle:edSignature="{html.escape(update["signature"])}"/>
+    </item>
+"""
+
+
+def appcast(items):
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Cera</title>
+    <link>{PAGE}</link>
+{"".join(items)}  </channel>
+</rss>
+"""
 
 
 def shown(release):
@@ -242,8 +310,16 @@ def main(args):
     broken = [path for path in local if not (output / path).is_file() and not (output / path).is_dir()]
     if broken:
         sys.exit(f"index.html links files the page does not have: {', '.join(sorted(set(broken)))}")
+    # Sparkle's feed: stable's newest Mac release, and a newer beta's on the beta channel.
+    mac = newest_mac(stable_releases)
+    mac_beta = newest_mac(beta_releases)
+    if mac_beta and mac and (mac_beta.get("published_at") or "") <= (mac.get("published_at") or ""):
+        mac_beta = None
+    items = ([appcast_item(mac)] if mac else []) + ([appcast_item(mac_beta, channel="beta")] if mac_beta else [])
+    (output / "appcast.xml").write_text(appcast(items))
     print(f"built the page for Linux {kind.lower()} {shown(current)}"
-          + (f", beta {shown(beta)}" if stable and beta else "") + f", in {output}")
+          + (f", beta {shown(beta)}" if stable and beta else "")
+          + f", {len(items)} Mac update(s) in appcast.xml, in {output}")
     if shots.missing:
         print(f"pictures to come ({len(shots.missing)}): {', '.join(shots.missing)}")
 

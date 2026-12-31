@@ -278,3 +278,92 @@ async fn a_notifications_click_is_carried_to_its_app() {
     assert!(mail_heard.try_recv().is_err(), "nothing more for Mail");
     process.quit();
 }
+
+/// An update Sparkle found is said in every app's window, with Update Cera…, until it goes; Check for Updates… reaches
+/// the core process, which shows Sparkle's window.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_found_is_said_in_every_apps_window_and_check_for_updates_reaches_the_core() {
+    use cera_wire::views::Rows;
+    let fake = signed_in().await;
+    let mut process = remote::process(&fake).await;
+    let (calendar, _heard) = remote::app(&process, App::Calendar).await;
+    let mut pages = calendar.open(View::Pages).await.expect("the pages");
+    let notice = |rows: &Rows| match rows {
+        Rows::Pages(rows) => rows.iter().find(|row| row.key == "notice").map(|row| row.page.clone()),
+        _ => None,
+    };
+    let before = until(&mut pages, |rows| matches!(rows, Rows::Pages(_))).await;
+    assert_eq!(notice(&before), None, "nothing to say yet");
+
+    let found = cera_core::updates::Found { version: "0.2.0".into(), build: "202701051230".into() };
+    process.update_found(Some(found));
+    let said = until(&mut pages, |rows| notice(rows).is_some()).await;
+    let page = notice(&said).expect("the notice");
+    assert_eq!(page.kind.as_deref(), Some("update"));
+    assert_eq!(page.words, "Cera 0.2.0 (build 202701051230) is available.");
+    assert_eq!(page.offers[0].title, "Update Cera…");
+    assert_eq!(page.offers[0].act.as_deref(), Some(cera_core::updates::CHECK_FOR_UPDATES), "the app's act: it yields to the core");
+    process.update_found(None);
+    until(&mut pages, |rows| matches!(rows, Rows::Pages(_)) && notice(rows).is_none()).await;
+
+    let (_, outcome) = calendar.command(its_own(cera_core::updates::CHECK_FOR_UPDATES)).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: vec![] });
+    assert_eq!(in_time(process.asked()).await, Asked::CheckForUpdates);
+    drop((pages, calendar));
+    process.quit();
+}
+
+/// An update ready restarts every app as the new version by the core's rules (`update_restart`): an editor open in
+/// an app holds it until it is closed; then each app is asked to quit, and `restart.json` keeps the apps that had a
+/// window shown (Mail; not Contacts, whose windows were closed), which the new core opens again. A core that ran alone
+/// comes back alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_ready_restarts_the_apps_that_were_shown_after_an_editor_closes() {
+    use cera_core::update_restart::{Answer, Wait};
+    use cera_wire::messages::Windows;
+    let fake = signed_in().await;
+    let mut process = remote::process(&fake).await;
+    let (mail, mut mail_heard) = remote::app(&process, App::Mail).await;
+    let (contacts, mut contacts_heard) = remote::app(&process, App::Contacts).await;
+    mail.windows(Windows::InUse).await.expect("said");
+    contacts.windows(Windows::Closed).await.expect("said");
+    contacts.editing(true).await.expect("said");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert_eq!(process.restart_asked(), Answer::Waiting(Wait::Editing), "a contact being edited holds it");
+    contacts.editing(false).await.expect("said");
+    // As the bridge's loop does: each change looked at, until nothing holds it (an earlier change may wake it first).
+    let mut goes = None;
+    for _ in 0..20 {
+        if tokio::time::timeout(Duration::from_millis(250), process.busy_changed()).await.is_ok() {
+            goes = process.restart_changed();
+        }
+        if goes.is_some() {
+            break;
+        }
+    }
+    assert!(goes.is_some(), "the editor closed: it goes");
+
+    let preparing = process.prepare_restart();
+    let apps = async {
+        assert_eq!(in_time(mail_heard.recv()).await, Some(Event::Routed(Route::Quit)));
+        assert_eq!(in_time(contacts_heard.recv()).await, Some(Event::Routed(Route::Quit)));
+        drop((mail, contacts));
+    };
+    let (reopen, ()) = tokio::join!(preparing, apps);
+    assert_eq!(reopen.apps, [App::Mail], "the app with a window shown, not the one with none");
+    process.quit();
+
+    // The new core: Mail opened again, once.
+    let process = remote::process(&fake).await;
+    assert_eq!(process.reopened(), [App::Mail]);
+    assert!(process.reopened().is_empty(), "taken once");
+    // Asked with no app, it restarts at once and comes back alone.
+    let mut process = process;
+    assert_eq!(process.restart_asked(), Answer::Now(cera_core::update_restart::Mode::Background));
+    assert!(process.prepare_restart().await.apps.is_empty());
+    process.quit();
+    let process = remote::process(&fake).await;
+    assert!(process.reopened().is_empty(), "alone, as it ran");
+    process.quit();
+}

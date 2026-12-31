@@ -202,6 +202,15 @@ final class ClientModel {
         change(offer.setting, to: .choice(acts[at].1))
     }
 
+    /// An event or a contact being edited in this app (an event's card, the new event's, a contact's form), counted as
+    /// each opens and closes: the core holds a restart for an update until none is (`ToCore::Editing`).
+    private var editors = 0
+
+    func editor(open: Bool) {
+        editors = max(0, editors + (open ? 1 : -1))
+        client?.editing(editing: editors > 0)
+    }
+
     func routed(_ route: Route) {
         note("routed here: \(route)")
         tree.log.notice("routed here: \(String(describing: route).prefix(while: { $0 != "(" }), privacy: .public)")
@@ -310,6 +319,11 @@ final class ClientModel {
             NSApp.activate()
             NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: unofficialNotice)])
         case "quit-cera": command("quit-cera")
+        case "check-for-updates":
+            // Sparkle's window is the core's (mac-process-model.md, 7): this app yields its activation to it, as Go To
+            // does to another app, and the core shows the window.
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: tree.identifier(of: .core))
+            command("check-for-updates")
         case "settings":
             NSApp.activate()
             openSettings?()

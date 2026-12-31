@@ -39,5 +39,11 @@
 	<string>$(CERA_CORE_BUILD)</string>
 	<key>CeraFullVersion</key>
 	<string>$(CERA_FULL_VERSION)</string>
+	<!-- Sparkle's installer, which replaces the sandboxed tree from outside the sandbox: Sparkle reads this key from
+	     the process it runs in, the core, and the update's key from the host, Cera Mail (its Info.plist). -->
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUPublicEDKey</key>
+	<string>$(CERA_UPDATE_KEY)</string>
 </dict>
 </plist>

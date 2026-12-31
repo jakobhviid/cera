@@ -34,6 +34,7 @@ pub(super) async fn run(inner: &Arc<Inner>, command: Command) -> Ran {
     // The core process's own: its owner does them (`Process::asked`).
     let asked = match command.name.as_str() {
         super::asked::QUIT_CERA => Some(Asked::QuitCera),
+        crate::updates::CHECK_FOR_UPDATES => Some(Asked::CheckForUpdates),
         // Only while a page offers them, so an app cannot reopen an open core or remove what it shows.
         name if inner.serving.page.as_ref().is_some_and(|page| page.offers.iter().any(|offer| offer.command.as_deref() == Some(name))) => {
             match name {

@@ -1333,6 +1333,8 @@ struct State {
     events_listener: Option<Arc<dyn EventsListener>>,
     /// The conversation in Mail's front window, as it last said: said again on each connection.
     front: Option<String>,
+    /// An event or a contact being edited, as it last said: said again on each connection where it is.
+    editing: bool,
 }
 
 struct Inner {
@@ -1604,6 +1606,23 @@ impl AppClient {
         let Some(client) = client else { return };
         self.runtime.spawn(async move {
             let _ = client.front(conversation).await;
+        });
+    }
+
+    /// Whether an event or a contact is being edited in this app (an event's card, the new event's, a contact's
+    /// form): a restart for an update waits until none is. Kept, and said to the core now and on each connection.
+    pub fn editing(&self, editing: bool) {
+        let client = {
+            let mut state = locked(&self.inner.state);
+            if state.editing == editing {
+                return;
+            }
+            state.editing = editing;
+            state.client.clone()
+        };
+        let Some(client) = client else { return };
+        self.runtime.spawn(async move {
+            let _ = client.editing(editing).await;
         });
     }
 
@@ -2047,6 +2066,12 @@ impl Inner {
             let client = Arc::clone(&client);
             this.runtime.spawn(async move {
                 let _ = client.front(front).await;
+            });
+        }
+        if locked(&this.state).editing {
+            let client = Arc::clone(&client);
+            this.runtime.spawn(async move {
+                let _ = client.editing(true).await;
             });
         }
         this.host.note(format!("connected to the core, which welcomed {}", this.name));

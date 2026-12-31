@@ -29,5 +29,15 @@
 	<string>$(CERA_CORE_BUILD)</string>
 	<key>CeraFullVersion</key>
 	<string>$(CERA_FULL_VERSION)</string>
+	<!-- Sparkle, run in the core process with this bundle as the host it updates whole (Core/Updates/Updates.swift):
+	     the feed on Cera's page (site/build.py, which every publish pushes), the key an update is checked against,
+	     and automatic checks on without Sparkle's question, whose window would open behind (mac-process-model.md, 7).
+	     Only a release run from /Applications reads the feed; a Dev build only one on its command line. -->
+	<key>SUFeedURL</key>
+	<string>$(CERA_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(CERA_UPDATE_KEY)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 </dict>
 </plist>

@@ -22,6 +22,7 @@ use cera_core::remote::agents::Socket as AgentsSocket;
 use cera_core::preferences::Preferences;
 use cera_core::remote::{Asked, Conditions, Identity, LoginItem, Opening, Pacing, PeerCheck, Process, SOCKET, Standing};
 use cera_core::settings_page::LoginState;
+use cera_core::update_restart::Answer;
 use tokio::sync::{Notify, mpsc};
 
 mod menu_bar;
@@ -92,6 +93,23 @@ pub trait Platform: Send + Sync {
     /// Registers the core as a login item, or unregisters it, and says how `SMAppService` reads afterwards (a failure
     /// is the status it was).
     fn set_login(&self, on: bool) -> LoginStatus;
+    /// Shows Sparkle's window (Check for Updates… in an app, which has yielded its activation to the core, or Update
+    /// Cera… in a window's notice): the update found, or a check now.
+    fn check_for_updates(&self);
+    /// The restart for the update is ready ([`CoreProcess::restart_for_update`]): every app has quit and what to open
+    /// again is kept, so Sparkle installs now, which ends this core and opens the new one.
+    fn install_update(&self);
+    /// The apps that had a window shown before a restart for an update: opened again, without bringing them forward.
+    fn reopen(&self, apps: Vec<AppKind>);
+}
+
+/// One item of Sparkle's feed, as Get Beta Versions' default is decided from them.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FeedItem {
+    /// Its build number (`sparkle:version`).
+    pub build: String,
+    /// Its channel (`sparkle:channel`): `beta`, or none for a release.
+    pub channel: Option<String>,
 }
 
 /// The core process's notifications, posted by the platform under the core's bundle, "Cera" (Swift's
@@ -332,6 +350,12 @@ pub fn open_at_login(status: LoginStatus) -> LoginSwitch {
     }
 }
 
+/// A version and its build number as About and Sparkle's window show them: `0.2.0 (build 202701051230)`.
+#[uniffi::export]
+pub fn update_shown(version: String, build: String) -> String {
+    cera_core::updates::Found { version, build }.shown()
+}
+
 /// Whether the core may start from the tree at `path`, its volume `read_only` or not: from `/Applications` alone
 /// (`cera_wire::tree`); elsewhere it ends at once and the apps say Move to Applications.
 #[uniffi::export]
@@ -442,6 +466,16 @@ pub struct CoreProcess {
     routing: Mutex<Option<mpsc::UnboundedReceiver<(cera_wire::hello::App, cera_wire::messages::Route)>>>,
     answers: mpsc::UnboundedSender<cera_core::notify::notice::Target>,
     answering: Mutex<Option<mpsc::UnboundedReceiver<cera_core::notify::notice::Target>>>,
+    updates: mpsc::UnboundedSender<Updating>,
+    updating: Mutex<Option<mpsc::UnboundedReceiver<Updating>>>,
+}
+
+/// What Sparkle tells the running core process.
+enum Updating {
+    /// An update found and not installed, or none.
+    Found(Option<cera_core::updates::Found>),
+    /// An update is ready to install: restart every app as the new version.
+    Restart,
 }
 
 /// What Swift switches in the running core process.
@@ -491,6 +525,7 @@ impl CoreProcess {
             &*clock,
         )));
         let (answers, answering) = mpsc::unbounded_channel();
+        let (updates, updating) = mpsc::unbounded_channel();
         let opening = Opening {
             paths,
             keyring,
@@ -530,18 +565,21 @@ impl CoreProcess {
             routing: Mutex::new(Some(routing)),
             answers,
             answering: Mutex::new(Some(answering)),
+            updates,
+            updating: Mutex::new(Some(updating)),
         }))
     }
 
     /// Starts the core process on the bridge's runtime: its log, its start noted, the accounts opened and served (or
     /// the page of a held start or of the Keychain's trouble), and the background work. A second call does nothing.
     pub fn start(&self) {
-        let (Some(opening), Some(presenting), Some(switching), Some(routing), Some(answering)) = (
+        let (Some(opening), Some(presenting), Some(switching), Some(routing), Some(answering), Some(updating)) = (
             locked(&self.opening).take(),
             locked(&self.presenting).take(),
             locked(&self.switching).take(),
             locked(&self.routing).take(),
             locked(&self.answering).take(),
+            locked(&self.updating).take(),
         ) else {
             return;
         };
@@ -551,7 +589,7 @@ impl CoreProcess {
         self.runtime.spawn(drive(
             opening,
             platform,
-            Ends { quit, presenting, switching, routing, menu, answering, settings },
+            Ends { quit, presenting, switching, routing, menu, answering, updating, settings },
             standing,
         ));
     }
@@ -626,6 +664,51 @@ impl CoreProcess {
         Ok(())
     }
 
+    /// Sparkle found an update, `version` (`sparkle:shortVersionString`) of `build` (`sparkle:version`), and has not
+    /// installed it: every app's window says so with Update Cera…, and so does the menu bar item (Sparkle's gentle
+    /// reminder, since the core has no Dock icon and its window would open behind).
+    pub fn update_found(&self, version: String, build: String) {
+        let _ = self.updates.send(Updating::Found(Some(cera_core::updates::Found { version, build })));
+    }
+
+    /// The update found is gone (installed, skipped, dismissed in Sparkle's window): nothing says it any more.
+    pub fn update_gone(&self) {
+        let _ = self.updates.send(Updating::Found(None));
+    }
+
+    /// Sparkle has an update ready to install: the core restarts every app as the new version, at once or once no
+    /// message is on its way and no event or contact is being edited (`cera_core::update_restart`), and calls
+    /// [`Platform::install_update`] once the apps have quit.
+    pub fn restart_for_update(&self) {
+        let _ = self.updates.send(Updating::Restart);
+    }
+
+    /// Get Beta Versions (Settings, General): none until decided, the first time the feed is read.
+    pub fn get_beta_versions(&self) -> Option<bool> {
+        Preferences::load(&self.settings).get_beta_versions
+    }
+
+    /// The feed's channels Sparkle takes besides its releases (`allowedChannels`).
+    pub fn update_channels(&self) -> Vec<String> {
+        cera_core::updates::channels(self.get_beta_versions())
+    }
+
+    /// Sparkle has read the feed, the build running numbered `running`: where Get Beta Versions is not decided, it is
+    /// now, from the feed's newest release (`updates::beta_by_default`), and kept. Says what it is.
+    pub fn feed_read(&self, running: String, items: Vec<FeedItem>) -> bool {
+        let now = Preferences::load(&self.settings);
+        if let Some(chosen) = now.get_beta_versions {
+            return chosen;
+        }
+        let newest = cera_core::updates::newest_release(items.iter().map(|item| (item.build.as_str(), item.channel.as_deref())));
+        let on = cera_core::updates::beta_by_default(&running, newest);
+        tracing::info!(on, running, newest = newest.unwrap_or("none"), "Get Beta Versions decided by the feed's first reading");
+        if let Err(error) = (Preferences { get_beta_versions: Some(on), ..now }).save(&self.settings) {
+            tracing::warn!(%error, "Get Beta Versions could not be kept");
+        }
+        on
+    }
+
     /// Quit Cera: every app is asked to quit, and once they have gone (or [`QUIT_PATIENCE`] has passed) the core
     /// closes, notes a clean end and says it has ended.
     pub fn quit_cera(&self) {
@@ -660,8 +743,16 @@ struct Ends {
     routing: mpsc::UnboundedReceiver<(cera_wire::hello::App, cera_wire::messages::Route)>,
     menu: Arc<menu_bar::Menu>,
     answering: mpsc::UnboundedReceiver<cera_core::notify::notice::Target>,
+    updating: mpsc::UnboundedReceiver<Updating>,
     /// The settings' file, for Keep Running in the Background.
     settings: PathBuf,
+}
+
+/// The restart for an update, now: every app quit and what to open again kept, then Sparkle installs.
+async fn restart_now(process: &Process, platform: &Arc<dyn Platform>) {
+    process.prepare_restart().await;
+    tracing::info!("the apps have quit for the update: Sparkle installs it");
+    platform.install_update();
 }
 
 /// The core process from its start to its end.
@@ -676,6 +767,11 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
         }
     };
     *locked(&standing) = standing_of(&process);
+    // A restart for an update: the apps that had a window shown open again, each composer on its draft.
+    let reopen: Vec<AppKind> = process.reopened().into_iter().filter_map(AppKind::of).collect();
+    if !reopen.is_empty() {
+        platform.reopen(reopen);
+    }
     // The menu bar item's words, told to Swift as the core says them.
     let mut said = process.menu_bar().subscribe();
     let menu = Arc::clone(&asks.menu);
@@ -690,6 +786,7 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
     });
     let why = loop {
         let alone = process.alone_and_not_kept();
+        let (busy, waiting) = (process.busy_changed(), process.restart_waiting());
         tokio::select! {
             asked = process.asked() => {
                 let done = match asked {
@@ -711,6 +808,11 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                         process.set_agents(on);
                         Ok(())
                     }
+                    // Check for Updates… or Update Cera… in an app: Sparkle's window, from the core.
+                    Asked::CheckForUpdates => {
+                        platform.check_for_updates();
+                        Ok(())
+                    }
                 };
                 if let Err(error) = done {
                     tracing::error!(%error, "Cera's core process could not open again");
@@ -718,6 +820,19 @@ async fn drive(opening: Opening, platform: Arc<dyn Platform>, mut asks: Ends, st
                 *locked(&standing) = standing_of(&process);
             }
             () = alone => break "the last app quit",
+            Some(update) = asks.updating.recv() => match update {
+                Updating::Found(found) => process.update_found(found),
+                Updating::Restart => match process.restart_asked() {
+                    Answer::Now(_) => restart_now(&process, &platform).await,
+                    Answer::Waiting(wait) => tracing::info!(?wait, "the restart for the update waits for what is in flight"),
+                },
+            },
+            // What held the restart changed: once nothing does, it goes.
+            () = busy, if waiting => {
+                if process.restart_changed().is_some() {
+                    restart_now(&process, &platform).await;
+                }
+            }
             () = asks.quit.notified() => break "Quit Cera",
             Some(app) = asks.presenting.recv() => {
                 process.service().route(app.into(), cera_wire::messages::Route::Present);
@@ -790,6 +905,9 @@ mod tests {
         fn set_login(&self, _on: bool) -> LoginStatus {
             LoginStatus::NotRegistered
         }
+        fn check_for_updates(&self) {}
+        fn install_update(&self) {}
+        fn reopen(&self, _apps: Vec<AppKind>) {}
     }
 
     struct Unposted;
@@ -833,6 +951,22 @@ mod tests {
         assert!(!open_at_login(LoginStatus::NotFound).on, "never registered is off");
         assert!(runs_from_applications("/Applications/Cera Mail.app".into(), false));
         assert!(!runs_from_applications("/Users/a/Applications/Cera Mail.app".into(), false));
+    }
+
+    #[test]
+    fn get_beta_versions_is_decided_once_by_the_feeds_first_reading() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).expect("a core");
+        assert_eq!(core.get_beta_versions(), None, "undecided");
+        assert!(core.update_channels().is_empty(), "the releases alone until then");
+        let feed = vec![
+            FeedItem { build: "202612261800".into(), channel: None },
+            FeedItem { build: "202701051230".into(), channel: Some("beta".into()) },
+        ];
+        assert!(core.feed_read("202701051230".into(), feed.clone()), "a beta installed: on");
+        assert_eq!(core.update_channels(), ["beta"]);
+        assert!(core.feed_read("202612261800".into(), feed), "kept: the next reading does not decide again");
+        assert_eq!(core.get_beta_versions(), Some(true));
     }
 
     #[test]

@@ -69,4 +69,27 @@ final class MacPlatform: Platform, @unchecked Sendable {
         monitor.cancel()
         onEnded()
     }
+
+    /// Sparkle's window (Updates/Updates.swift), on the main actor.
+    func checkForUpdates() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard let updates = Updates.shared else {
+                    Tree.current.log.notice("updates: Check for Updates… asked, and this build has no feed")
+                    return
+                }
+                updates.check()
+            }
+        }
+    }
+
+    /// The core has quit the apps for the update: Sparkle installs.
+    func installUpdate() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { Updates.shared?.install() } }
+    }
+
+    /// The apps shown before the restart, opened again without coming forward.
+    func reopen(apps: [AppKind]) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { CoreDelegate.shared?.reopen(apps.map(Kind.init)) } }
+    }
 }

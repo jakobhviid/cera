@@ -2283,6 +2283,42 @@ async fn the_menu_bar_item_with_two_accounts_asks_nothing() {
     assert_eq!(after, (0, 0), "the menu bar item asked Proton for {after:?} requests");
 }
 
+/// An update Sparkle found (said in every app's window and the menu bar item) and the restart for it (the apps asked
+/// to quit, `restart.json` kept, taken by the new core) ask Proton for nothing: Sparkle's feed is Cera's page, never
+/// Proton's (11A).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_said_and_its_restart_ask_proton_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::views::View;
+    let (fake, _) = remote::kept_inbox(&["a", "b"]).await;
+    let mut process = remote::process(&fake).await;
+    let (mail, mut heard) = remote::app(&process, App::Mail).await;
+    let _pages = mail.open(View::Pages).await.expect("the pages");
+    let before = settled_count(&fake).await;
+    process.update_found(Some(cera_core::updates::Found { version: "0.2.0".into(), build: "202701051230".into() }));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(matches!(process.restart_asked(), cera_core::update_restart::Answer::Now(_)));
+    let quit = async {
+        while let Some(event) = heard.recv().await {
+            if event == cera_client::Event::Routed(cera_wire::messages::Route::Quit) {
+                break;
+            }
+        }
+        drop(mail);
+    };
+    let (reopen, ()) = tokio::join!(process.prepare_restart(), quit);
+    assert_eq!(reopen.apps, [App::Mail]);
+    process.quit();
+    let after = settled_count(&fake).await - before;
+    assert_eq!(after, 0, "the update and its restart asked Proton for {after} requests");
+    // The new core's start is any start's (its own budget); taking the file asks nothing more.
+    let process = remote::process(&fake).await;
+    let started = settled_count(&fake).await;
+    assert_eq!(process.reopened(), [App::Mail]);
+    assert_eq!(settled_count(&fake).await - started, 0, "taking what to open again asked Proton");
+    process.quit();
+}
+
 /// A message opened from the tray's row costs exactly what opening it in Mail costs: the row names the message the
 /// store holds (`OpenAccount::message_row`, no request), and the Mail window opens it as it opens a row of its list.
 #[tokio::test(flavor = "multi_thread")]

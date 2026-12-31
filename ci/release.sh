@@ -35,7 +35,10 @@
 # --no-mac is the default, kept as a no-op. `publish` refuses a build that holds a disk image unless it is given --mac
 # too, and with --mac writes the casks' Mac part at the build's version (`ci/cask.py --mac-sha256`); without it a cask
 # the tap holds with a Mac part keeps that part as it stands (`--keep-mac-of`), so a Linux-only release never takes the
-# Mac's away.
+# Mac's away. With --mac, `publish` also signs the disk image for Sparkle here (ci/sign-mac-update.sh, with Cera's
+# own key: CERA_SPARKLE_KEY, default ~/.config/cera-release/sparkle-ed25519.pem, never in the repository) and attaches
+# the update file, DMG.update, beside it; the page's appcast.xml is made from the two (site/build.py), so the feed
+# offers the build on its channel once the page is published. A dry run signs it too and prints the feed's item.
 #
 # Publishing a beta holds each file to the manifest; tags the commit `vVERSION-build.BUILD` (signed by the SSH agent's
 # key; the commit must be on origin/develop) and pushes the tag; makes the release as a draft titled
@@ -305,6 +308,62 @@ cmd_vm() {
   echo "Run it: lab/gnome-vm/run-in-session.sh -d /home/$TESTER/.local/opt/cera/bin/cera"
 }
 
+# The disk image signed for Sparkle: an Ed25519 signature over the whole file and the build number, beside it as
+# DMG.update (ci/sign-mac-update.sh). The signature is the same each time, so a stable release made from a beta's build
+# carries the beta's update file as it was. From Vox Nubis's.
+sparkle_update() {
+  local out=$1 dmg=$2 key fresh
+  key=${CERA_SPARKLE_KEY:-$HOME/.config/cera-release/sparkle-ed25519.pem}
+  [ -f "$key" ] || die "no Sparkle key at $key (CERA_SPARKLE_KEY; the release skill, \"Sparkle's key\")"
+  fresh=$TMPDIR/sparkle/$dmg
+  rm -rf "$TMPDIR/sparkle"
+  mkdir -p "$TMPDIR/sparkle"
+  ln -s "$out/$dmg" "$fresh"
+  ci/sign-mac-update.sh "$fresh" "$key" >/dev/null
+  rm -f "$fresh"
+  if [ -f "$out/$dmg.update" ] && ! cmp -s "$out/$dmg.update" "$fresh.update"; then
+    die "the build's $dmg.update differs from the signature made now"
+  fi
+  mv "$fresh.update" "$out/$dmg.update"
+  echo "signed for Sparkle: $dmg.update"
+}
+
+# Sparkle's feed as the page would have it with this release added (its files read from the build, as they are not on
+# GitHub yet), and the release's item in it printed: what a dry run shows in place of publishing the page.
+feed_preview() {
+  local out=$1 tag=$2 title=$3 channel=$4 dmg=$5 releases=$TMPDIR/releases.json
+  gh api "repos/$repository/releases?per_page=30" > "$releases"
+  python3 -I - "$releases" "$tag" "$title" "$channel" "$out" "$repository" "$dmg" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+releases_file, tag, title, channel, out, repository, dmg = sys.argv[1:]
+releases = [release for release in json.loads(Path(releases_file).read_text()) if release["tag_name"] != tag]
+download = f"https://github.com/{repository}/releases/download/{tag}/"
+assets = []
+for name in [path.name for path in Path(out).iterdir() if path.is_file()]:
+    path = Path(out) / name
+    url = path.as_uri() if name.endswith(".update") else download + name
+    assets.append({"name": name, "size": path.stat().st_size, "browser_download_url": url})
+releases.insert(0, {"tag_name": tag, "name": title, "draft": False, "prerelease": channel == "beta",
+                    "published_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "html_url": f"https://github.com/{repository}/releases/tag/{tag}", "assets": assets})
+Path(releases_file).write_text(json.dumps(releases))
+PY
+  python3 -I site/build.py "$releases" "$TMPDIR/site" >/dev/null
+  python3 -I - "$TMPDIR/site/appcast.xml" "$tag" "$dmg" <<'PY'
+import re, sys
+from pathlib import Path
+items = re.findall(r"    <item>.*?</item>\n", Path(sys.argv[1]).read_text(), re.S)
+mine = [item for item in items if f"/{sys.argv[2]}/{sys.argv[3]}" in item]
+if not mine:
+    sys.exit("the feed would have no item for the release")
+print("Sparkle's feed would offer it as:")
+print("".join(mine), end="")
+print(f"({len(items)} item(s) in the feed)")
+PY
+}
+
 cmd_publish() {
   local wanted=${1:?publish BUILD beta|stable} channel=${2:?publish BUILD beta|stable} notes="" dry=0 mac=0
   shift 2
@@ -351,6 +410,9 @@ PY
     mac_sha=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]]["sha256"])' \
       "$out/manifest.json" "$dmg")
     mac_cask=(--mac-sha256 "$mac_sha")
+    step "Sparkle's signature"
+    sparkle_update "$out" "$dmg"
+    files+=("$out/$dmg.update")
   fi
 
   git fetch --quiet origin develop --tags
@@ -396,6 +458,7 @@ PY
     python3 -I ci/cask.py --channel "$channel" --version "$version" --build "$build" --sha256 "$sha" ${mac_cask[@]+"${mac_cask[@]}"} > "$TMPDIR/cask.rb"
     echo "would write cera@beta$([ "$channel" = stable ] && echo ' and cera') in the tap: $TMPDIR/cask.rb$([ "$mac" = 1 ] || echo ' (a Mac part the tap holds is kept as it stands)')"
     echo "would build the page from the releases with this one added and push it to gh-pages (ci/release.sh page)"
+    [ "$mac" = 0 ] || feed_preview "$out" "$tag" "$title" "$channel" "$dmg"
     return
   fi
 

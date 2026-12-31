@@ -376,6 +376,11 @@ impl Client {
         self.shared.send(&ToCore::Windows { windows }).await
     }
 
+    /// Says whether an event or a contact is being edited in this app ([`ToCore::Editing`]).
+    pub async fn editing(&self, editing: bool) -> Result<(), Lost> {
+        self.shared.send(&ToCore::Editing { editing }).await
+    }
+
     pub async fn route(&self, to: App, route: Route) -> Result<(), Lost> {
         self.shared.send(&ToCore::Route { to, route }).await
     }

@@ -496,6 +496,8 @@ bar's colour, with Verso's states: a dot for unread mail that alerts, a key badg
 faded and struck through while Proton cannot be reached.
 
 The menu, top to bottom:
+- **Update Cera…**, alone at the top while Sparkle has found an update (11A), opening Sparkle's window; the windows
+  show the same as their notice, "Cera 0.2.0 is available.", with the same button.
 - **Now and next:** "Design review, 14:00 to 15:00, in 12 min" with **Join** as its own item where there is a link;
   the rest of today, up to three events; "Tomorrow: 2 events". Notion Calendar and Fantastical both lead with this.
 - **Invitations (2)…**, which opens the Calendar window's Invitations popover.

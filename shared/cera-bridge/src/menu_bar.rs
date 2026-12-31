@@ -63,6 +63,8 @@ pub enum Chosen {
     Link { url: String },
     /// Quit Cera, as the app menu's does.
     Quit,
+    /// Update Cera…: Sparkle's window, showing the update found.
+    Update,
     /// The row is gone (the menu changed under the click): nothing.
     Nothing,
 }
@@ -178,6 +180,7 @@ impl Menu {
             Some(Act::Link(url)) if url.starts_with("https://") || url.starts_with("http://") => (Chosen::Link { url }, None),
             Some(Act::Link(_)) => (Chosen::Nothing, None),
             Some(Act::Quit) => (Chosen::Quit, None),
+            Some(Act::Update) => (Chosen::Update, None),
         }
     }
 }

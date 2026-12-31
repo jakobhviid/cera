@@ -11,6 +11,13 @@ options:
   createIntermediateGroups: true
   developmentLanguage: en
 
+# Sparkle (MIT) updates a release in place from Cera's own feed, as Vox Nubis's and Verso's Mac apps do: in the core
+# process alone, the outer Cera Mail.app its host (mac-process-model.md, 7, "Sparkle"; Core/Updates/Updates.swift).
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
+
 configFiles:
   Debug: Config/Base.xcconfig
   Release: Config/Base.xcconfig
@@ -205,8 +212,8 @@ targets:
         embed: false
 
   # The core process, "Cera" (section 2): an app with no Dock icon, cera-core's core process (`remote::Process`)
-  # through cera-bridge, with the lock, the socket, the Keychain, the notifications, the menu bar item and Open at
-  # Login.
+  # through cera-bridge, with the lock, the socket, the Keychain, the notifications, the menu bar item, Open at Login
+  # and Sparkle.
   CeraCore:
     type: application
     platform: macOS
@@ -246,6 +253,7 @@ targets:
       - sdk: SystemConfiguration.framework
       - sdk: ServiceManagement.framework
       - sdk: UserNotifications.framework
+      - package: Sparkle
 
 schemes:
   CeraMail:

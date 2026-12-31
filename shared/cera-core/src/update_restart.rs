@@ -154,19 +154,24 @@ pub struct DraftRef {
 }
 
 /// What the restarted app opens again that `windows.json` does not hold: the composers that were open, their drafts
-/// saved as they closed. Kept by the old version just before it starts the new one, taken (read and removed) by the
-/// new, and then gone, so a later start never opens it.
+/// saved as they closed, and on the Mac the apps that had a window shown (the core process opens them again, each
+/// with its windows). Kept by the old version just before it starts the new one, taken (read and removed) by the new,
+/// and then gone, so a later start never opens it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reopen {
     /// When it was kept, in seconds since the Unix epoch.
     pub at: u64,
     pub drafts: Vec<DraftRef>,
+    /// The Mac's apps to open again (none on Linux, where one process holds every window, and none where no app had
+    /// a window shown: the core comes back alone).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<cera_wire::hello::App>,
 }
 
 impl Reopen {
     /// The drafts `drafts`, kept at `now`.
     pub fn new(now: u64, drafts: Vec<DraftRef>) -> Self {
-        Self { at: now, drafts }
+        Self { at: now, drafts, apps: Vec::new() }
     }
 
     /// Keeps it at `path`, whole or not at all: written beside it, then put in its place.
@@ -277,6 +282,19 @@ mod tests {
         assert_eq!(taken.drafts, drafts);
         assert!(!path.exists(), "taken once: a later start opens nothing");
         assert_eq!(Reopen::take(&path, 1_010), Reopen::default());
+    }
+
+    #[test]
+    fn the_macs_apps_to_open_again_are_kept_with_the_drafts() {
+        use cera_wire::hello::App;
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(FILE);
+        let kept = Reopen { apps: vec![App::Mail, App::Contacts], ..Reopen::new(1_000, vec![DraftRef { user_id: "u1".into(), id: 7 }]) };
+        kept.keep(&path).expect("kept");
+        assert_eq!(Reopen::take(&path, 1_001), kept);
+        // Linux's file, with no apps, reads as before.
+        std::fs::write(&path, br#"{"at":1000,"drafts":[]}"#).expect("written");
+        assert_eq!(Reopen::take(&path, 1_001), Reopen::new(1_000, Vec::new()));
     }
 
     #[test]

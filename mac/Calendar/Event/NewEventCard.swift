@@ -43,6 +43,7 @@ struct NewEventCard: View {
         .frame(width: 340, alignment: .leading)
         .onAppear { focused = true }
         .onExitCommand { events.dismissNew() }
+        .editingHoldsRestart()
     }
 }
 

@@ -105,9 +105,9 @@ fn controlled(platform: Platform, id: SettingId) -> bool {
     platform != Platform::Mac
         || !matches!(
             id,
-            // The update channel (11A), the secondary time zone and the default calendar (their pickers), the blocked
-            // senders (a list with the Mail window's sender dialogs), and the app icon (the Mac's own, 8D's).
-            GetBetaVersions | SecondaryZone | DefaultCalendar | BlockedSenders | AppIconLight | AppIconDark | SealWax
+            // The secondary time zone and the default calendar (their pickers), the blocked senders (a list with the
+            // Mail window's sender dialogs), and the app icon (the Mac's own, 8D's).
+            SecondaryZone | DefaultCalendar | BlockedSenders | AppIconLight | AppIconDark | SealWax
         )
 }
 
@@ -266,6 +266,8 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
     use SettingId::*;
     Some(match id {
         KeepRunning => switch(now.run_in_background),
+        // Off until it is decided, the first time Sparkle reads the feed (`updates::beta_by_default`).
+        GetBetaVersions => switch(now.get_beta_versions.unwrap_or(false)),
         ShowInMenuBar => switch(now.show_in_top_bar),
         ShowNextEventInMenuBar => switch(now.next_event_in_menu_bar),
         Style => choice_of(&pref::Style::ALL, pref::Style::title, now.style),
@@ -636,6 +638,7 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
     let number = |value: &Value, key: &str| chosen(value).and_then(|chosen| chosen.parse::<i64>().map_err(|_| format!("Cera has no choice {key}.")));
     match id {
         KeepRunning => after.run_in_background = on(value)?,
+        GetBetaVersions => after.get_beta_versions = Some(on(value)?),
         ShowInMenuBar => after.show_in_top_bar = on(value)?,
         ShowNextEventInMenuBar => after.next_event_in_menu_bar = on(value)?,
         Style => after.style = parse(&chosen(value)?)?,
