@@ -70,7 +70,7 @@ sync_checkout() {
   # What only the Mac has stays: its builds (target/, mac/build/), its signing team (mac/Config/Local.xcconfig). The
   # lab's credentials never go (.env.local, .lab-accounts/), nor agents' worktrees, nor the workstation's own builds
   # or the lab's screenshots.
-  local rsync_command=(rsync -a --exclude /target/ --exclude /mac/build/ --exclude '/mac/*.xcodeproj/'
+  local rsync_command=(rsync -a --exclude /target/ --exclude /mac/build --exclude /mac/build.noindex/ --exclude '/mac/*.xcodeproj/'
     --exclude '.env*.local' --exclude /.lab-accounts/ --exclude /.claude/settings.local.json --exclude __pycache__
     --exclude /.claude/worktrees/ --exclude 'lab/**/screenshots/' --exclude 'lab/**/evidence/' --exclude /.git)
   if [ "$dry_run" = yes ]; then

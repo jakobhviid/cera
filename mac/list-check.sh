@@ -7,6 +7,8 @@
 #                                    app to the VM, runs both lists one after the other and prints their lines
 set -euo pipefail
 cd "$(dirname "$0")"
+# Builds go into build.noindex, which Spotlight skips (build-folder.sh).
+. ./build-folder.sh
 
 case ${1:-} in
   build)

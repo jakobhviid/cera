@@ -19,6 +19,8 @@
 # the App IDs and profiles.
 set -euo pipefail
 cd "$(dirname "$0")"
+# Builds go into build.noindex, which Spotlight skips (build-folder.sh).
+. ./build-folder.sh
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 installed="/Applications/Cera Mail Dev.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
@@ -65,6 +67,9 @@ xcodebuild -project CeraMail.xcodeproj -scheme CeraMail -configuration Debug -de
   -derivedDataPath "$data" -allowProvisioningUpdates ${authentication[@]+"${authentication[@]}"} \
   ${settings[@]+"${settings[@]}"} build -quiet
 if [ "$mode" = build ]; then
+  # Xcode registers what it builds with Launch Services; a tree built for the test VMs is unregistered again, so the
+  # build Mac offers none of its apps (or its mailto handler) as its own.
+  find "$data/Build/Products" -name '*.app' -type d -prune -exec "$lsregister" -u {} \;
   echo "built $PWD/$built"
   exit 0
 fi

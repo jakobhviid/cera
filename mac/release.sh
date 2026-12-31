@@ -30,6 +30,8 @@
 # The result: mac/build/release/cera-VERSION-BUILD-arm64.dmg, as the Linux files are cera-VERSION-BUILD-x86_64.*
 set -euo pipefail
 cd "$(dirname "$0")"
+# Builds go into build.noindex, which Spotlight skips (build-folder.sh).
+. ./build-folder.sh
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 
 usage() { echo "usage: mac/release.sh [--unsigned | --not-notarized]" >&2; exit 2; }

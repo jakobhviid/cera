@@ -12,6 +12,8 @@
 #                                          builds (`cfg(target_os = "macos")`), which the Linux gate never sees
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Builds go into build.noindex, which Spotlight skips (build-folder.sh).
+. mac/build-folder.sh
 
 usage="usage: mac/build-rust.sh [debug|release] | test [cargo test arguments] | clippy"
 mode=release

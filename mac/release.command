@@ -4,7 +4,7 @@
 # CERA_RELEASE_OPTION), as a command file opened by Terminal takes no arguments. Its output also goes to
 # build/release.log, ending in `exit N`, for a reader over SSH. The script ends clean whatever the release's own status
 # (it is in the log), so the Terminal profile's "close if the shell exited cleanly" closes the window.
-cd "$(dirname "$0")" && mkdir -p build
+cd "$(dirname "$0")" && . ./build-folder.sh
 # shellcheck source=/dev/null
 [ -f build/release.env ] && . build/release.env
 export CERA_VERSION CERA_BUILD

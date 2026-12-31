@@ -5,7 +5,8 @@ lab/**/screenshots/
 lab/**/evidence/
 .claude/worktrees/
 __pycache__/
-/mac/build/
+/mac/build
+/mac/build.noindex/
 /mac/Config/Local.xcconfig
 /mac/*.xcodeproj/
 /.lab-accounts/
