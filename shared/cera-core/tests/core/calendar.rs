@@ -175,11 +175,22 @@ pub(crate) fn at(hour: i8) -> Zoned {
 }
 
 pub(crate) fn fields(title: &str, start: i8, end: i8) -> EventFields {
+    fields_between(title, at(start), at(end))
+}
+
+/// As [`fields`], on `day` in the zone of [`at`]: for a test whose event must be among the days the store holds, which
+/// are the ones around today, whatever day the test runs.
+pub(crate) fn fields_on(title: &str, day: jiff::civil::Date, start: i8, end: i8) -> EventFields {
+    let at = |hour: i8| day.at(hour, 0, 0, 0).in_tz("Europe/Copenhagen").expect("a time");
+    fields_between(title, at(start), at(end))
+}
+
+fn fields_between(title: &str, start: Zoned, end: Zoned) -> EventFields {
     EventFields {
         title: title.to_owned(),
         location: "The lab".to_owned(),
         description: String::new(),
-        when: When::Timed { start: at(start), end: at(end) },
+        when: When::Timed { start, end },
         repeat: None,
         reminders: None,
         attendees: Vec::new(),

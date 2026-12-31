@@ -10471,7 +10471,8 @@ async fn the_calendar_apps_window_asks_what_gnomes_asks_and_its_steps_checks_and
         settled_count(&fake).await - before
     };
 
-    let fake = remote::kept_calendars().await;
+    // The one event is today's, so Search Events finds it among the days the store holds on any day the test runs.
+    let fake = remote::kept_calendars_holding(crate::calendar::fields_on("Lab review", today, 10, 11)).await;
     let process = remote::process(&fake).await;
     let started = settled_count(&fake).await;
     let period = |view: CalendarView, date: jiff::civil::Date| View::CalendarPeriod { view, date: date.to_string(), mini: date.to_string(), hour: 48, month: MonthRoom { room: 100, bar: 22, dot: 16 }, font: Default::default() };
