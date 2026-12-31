@@ -12,6 +12,16 @@ struct CalendarApp: App {
         ClientModel.shared.start()
         Looking.sayCalendar()
         IntentCheck.launch()
+        // `.ics` files opened with Cera Calendar: Import… on the first, which asks the calendar before anything is
+        // added; a `webcal:` link: Subscribe to Calendar… with its address, Proton asked nothing until Subscribe.
+        Outside.shared.handler = { urls in
+            ClientModel.shared.present()
+            if let file = urls.first(where: \.isFileURL) {
+                CalendarSheets.shared.importOpened(file)
+            } else if let link = urls.first(where: { ["webcal", "webcals"].contains($0.scheme?.lowercased() ?? "") }) {
+                CalendarSheets.shared.open("subscribe-calendar", text: link.absoluteString)
+            }
+        }
     }
 
     var body: some Scene {

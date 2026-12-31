@@ -115,7 +115,8 @@ final class EventModel {
             }
             say(words, undo: canUndo, retry: retryable ? { [weak self] in self?.ask(request) } : nil)
             refreshPane()
-        case .nothing:
+        case .nothing, .sheet, .confirm, .job, .file:
+            // The calendars' sheets' answers are CalendarSheets'.
             break
         }
     }

@@ -8,6 +8,40 @@
 	<string>Cera Calendar$(CERA_NAME_SUFFIX)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<!-- `.ics` files and `webcal:` links, so Cera Calendar is among the apps a calendar file or a subscription link can
+	     open with. Cera never sets itself as the default and never asks (DESIGN.md, "The desktop's integration"); what
+	     each opens is read by the core: Import… asking the calendar and saying what the file holds before anything is
+	     added, Subscribe to Calendar… with the address filled in, Proton asked nothing until the person subscribes. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>iCalendar</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.apple.ical.ics</string>
+				<string>public.calendar-event</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Calendar subscription</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>webcal</string>
+				<string>webcals</string>
+			</array>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+		</dict>
+	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>
 	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>

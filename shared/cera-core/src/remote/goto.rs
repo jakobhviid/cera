@@ -491,6 +491,9 @@ impl Session {
             if let Some((date, view)) = crate::calendar_commands::date_of_row(&row.id) {
                 return act("show-date", if view.is_some() { format!("{date} week") } else { date.to_string() });
             }
+            if let Some(key) = row.id.strip_prefix("calendar-settings:") {
+                return act("calendar-settings", key.to_owned());
+            }
             if row.id == "search-events:" {
                 return act("search-events", self.levels.last().map(|level| level.typed.clone()).unwrap_or_default());
             }

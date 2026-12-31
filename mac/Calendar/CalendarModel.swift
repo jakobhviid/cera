@@ -59,6 +59,8 @@ final class CalendarModel {
     var searching = false
     /// The event whose card is open, by its row's key.
     var opened: String?
+    /// The calendar last chosen in the sidebar (its check or its menu), whose account a new calendar goes to.
+    private(set) var chosenCalendar: String?
     /// An event to open once the period shows it (a route, a find chosen): its account, calendar and event.
     private var toOpen: String?
     /// Changed to take the focus to the search field.
@@ -231,13 +233,21 @@ final class CalendarModel {
     /// A calendar's check in the sidebar.
     func toggle(_ row: CalendarRow) {
         guard let calendar = row.calendar else { return }
+        chosenCalendar = calendar
         calendarCommand(row.shown ? "calendar-hide" : "calendar-show", calendar: calendar)
     }
 
     /// An item of a calendar's menu, by the core's act; those not served are dimmed.
     func act(_ act: String, _ row: CalendarRow) {
+        guard let key = row.calendar else { return }
+        chosenCalendar = key
+        let sheets = CalendarSheets.shared
         switch act {
-        case "calendar-only": calendarCommand("calendar-only", calendar: row.calendar)
+        case "calendar-only": calendarCommand("calendar-only", calendar: key)
+        case "calendar-settings": sheets.open("calendar-settings", calendar: key)
+        case "calendar-import": sheets.open("import", calendar: key)
+        case "calendar-export": sheets.export(key)
+        case "calendar-delete": sheets.deleteCalendar(key)
         default: ClientModel.shared.note("a calendar act this build does not do yet: \(act)")
         }
     }
@@ -300,6 +310,8 @@ final class CalendarModel {
         case "show-all-calendars": calendarCommand("show-all-calendars")
         case "find-events": openSearchField()
         case "go-to-date": GoToModel.shared.openDates()
+        case "new-calendar", "subscribe-calendar", "add-holidays": CalendarSheets.shared.open(name)
+        case "import-events": CalendarSheets.shared.open("import")
         default: return false
         }
         return true
@@ -314,6 +326,8 @@ final class CalendarModel {
             show(day: String(day), in: parts.count > 1 ? .week : nil)
         case "search-events":
             openSearchField(with: value)
+        case "calendar-settings":
+            CalendarSheets.shared.open("calendar-settings", calendar: value)
         default: return false
         }
         return true

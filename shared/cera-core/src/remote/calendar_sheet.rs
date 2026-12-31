@@ -212,7 +212,17 @@ fn random_colour() -> String {
 
 async fn open_sheet(inner: &Arc<Inner>, sheet: &str, calendar: Option<&str>, text: Option<String>, languages: Vec<String>) -> CalendarAnswer {
     let Some(kind) = Kind::named(sheet) else { return CalendarAnswer::Nothing };
-    let listed: Vec<SheetAccount> = inner.calendars.listed().unwrap_or_default();
+    // A file or a link opened as the app starts comes before its sidebar has listed the calendars: a moment's wait,
+    // reading nothing.
+    let mut listed = inner.calendars.listed();
+    for _ in 0..50 {
+        if listed.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        listed = inner.calendars.listed();
+    }
+    let listed: Vec<SheetAccount> = listed.unwrap_or_default();
     if listed.is_empty() {
         return if kind == Kind::Subscribe { refused(words::SIGN_IN_TO_SUBSCRIBE) } else { CalendarAnswer::Nothing };
     }
@@ -232,7 +242,8 @@ async fn open_sheet(inner: &Arc<Inner>, sheet: &str, calendar: Option<&str>, tex
             form.accounts = accounts;
             form.colour = random_colour();
             if kind == Kind::Subscribe {
-                form.url = text.unwrap_or_default();
+                // A `webcal:` link opened is shown as the `https:` address Proton fetches.
+                form.url = text.map(|text| crate::outside::typed_calendar_address(&text)).unwrap_or_default();
             }
             if kind == Kind::Holidays {
                 let Some(first) = opens.get(&form.accounts[0].user_id).cloned() else { return CalendarAnswer::Nothing };

@@ -51,6 +51,18 @@ struct CalendarWindow: View {
     }
 }
 
+/// A calendars' sheet as SwiftUI's sheet shows it: one sheet per session, so its fields keep what is typed while the
+/// core's answers come.
+struct SheetShown: Identifiable {
+    let sheet: CalendarSheet
+    var id: UInt64 { sheet.session }
+}
+
+struct JobShown: Identifiable {
+    let job: CalendarJob
+    var id: UInt64 { job.session }
+}
+
 /// A calendar's colour, as Proton keeps it (`#273EB2`).
 func calendarColour(_ hex: String?) -> Color {
     Color(nsColor: calendarNSColour(hex))
@@ -65,6 +77,7 @@ func calendarNSColour(_ hex: String?) -> NSColor {
 private struct CalendarSplit: View {
     @Bindable var calendar: CalendarModel
     @Bindable var events = EventModel.shared
+    @Bindable var sheets = CalendarSheets.shared
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -97,6 +110,18 @@ private struct CalendarSplit: View {
             }
         }
         .sheet(item: $events.question) { question in SeriesQuestion(question: question, events: events) }
+        // The calendars' sheets (mac/Calendar/Sheets/): a sheet's own question shows over it, Delete Calendar…'s over
+        // the window.
+        .sheet(item: Binding(get: { sheets.sheet.map(SheetShown.init) }, set: { if $0 == nil { sheets.close() } })) { shown in
+            CalendarSheetView(sheets: sheets, sheet: shown.sheet)
+                .sheet(item: $sheets.confirm) { confirming in CalendarConfirmView(sheets: sheets, confirming: confirming) }
+        }
+        .sheet(item: Binding(get: { sheets.job.map(JobShown.init) }, set: { if $0 == nil { sheets.endJob() } })) { shown in
+            CalendarJobView(sheets: sheets, job: shown.job)
+        }
+        .sheet(item: Binding(get: { sheets.sheet == nil ? sheets.confirm : nil }, set: { sheets.confirm = $0 })) { confirming in
+            CalendarConfirmView(sheets: sheets, confirming: confirming)
+        }
         .navigationTitle(calendar.head?.steps.first ?? "")
         .searchable(text: $calendar.find, isPresented: $calendar.searching, placement: .toolbar,
                     prompt: Text(CalendarWords.searchPrompt))

@@ -97,8 +97,8 @@ pub const CONTACTS_IN_THE_MENUS: &[&str] = &[
 
 /// The commands the Calendar app does from its menus and Go To with what its window shows: the views, the steps
 /// between periods and Go to Date, the sidebar and its checks, and Search Events (10D); New Event, and on the event
-/// selected Edit Event (its inspector), Duplicate, Join Meeting and Delete, Undo, and Show or Hide Details (10E). Copy and Paste, the keys'
-/// moves, the calendars' sheets, zoom and Refresh wait for their own steps.
+/// selected Edit Event (its inspector), Duplicate, Join Meeting and Delete, Undo, and Show or Hide Details (10E); New
+/// Calendar, Subscribe to Calendar, Add Holidays and Import (10E2). Zoom and Refresh wait for their own steps.
 pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "view-day",
     "view-week",
@@ -118,16 +118,20 @@ pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "delete-event",
     "undo",
     "pane",
+    "new-calendar",
+    "subscribe-calendar",
+    "add-holidays",
+    "import-events",
 ];
 
 /// Whether Go To over the Calendar window offers the row `id`: one of the commands the Calendar app does itself, the
-/// calendars' Show, Hide and Show Only (the core keeps which show), the date row and Search Events for “…”. Calendar
-/// Settings for a calendar waits for its sheet.
+/// calendars' Show, Hide and Show Only (the core keeps which show), Calendar Settings for a calendar, the date row and
+/// Search Events for “…”.
 pub fn calendar_go_to_serves(id: &str) -> bool {
     let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
     match kind {
         "cmd" => CALENDAR_IN_THE_MENUS.contains(&rest),
-        "calendar-show" | "calendar-hide" | "calendar-only" | "date" | "date-week" | "search-events" => true,
+        "calendar-show" | "calendar-hide" | "calendar-only" | "calendar-settings" | "date" | "date-week" | "search-events" => true,
         _ => go_to_serves(id),
     }
 }
@@ -534,7 +538,8 @@ mod tests {
         }
         assert!(calendar_go_to_serves("calendar-hide:a/b") && calendar_go_to_serves("date:2027-03-05") && calendar_go_to_serves("cmd:view-week"));
         assert!(calendar_go_to_serves("cmd:new-event") && calendar_go_to_serves("cmd:undo"));
-        assert!(!calendar_go_to_serves("calendar-settings:a/b") && !calendar_go_to_serves("cmd:new-calendar") && !calendar_go_to_serves("new:event"));
+        assert!(calendar_go_to_serves("calendar-settings:a/b") && calendar_go_to_serves("cmd:new-calendar"));
+        assert!(!calendar_go_to_serves("cmd:new-booking-page") && !calendar_go_to_serves("new:event"));
     }
 
     #[test]

@@ -3300,6 +3300,23 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   request, its Undo one, a new card typed nothing, a new event one, an answer undone nothing. On the Mac the card is
   an `NSPopover` over the grid's event, the inspector SwiftUI's (⌥⌘I), the question a sheet, what is said a line at the
   window's foot with Undo; Swift draws them and decides nothing. Flatpak: no change.
+- **The calendars' sheets** (10E2; wire protocol 21; `remote::calendar_sheet`, `cera_core::calendar_sheets`). The same
+  `ToCore::Calendar` message: `Sheet { sheet, calendar, text, languages }` opens New Calendar, Subscribe to Calendar,
+  Add Holidays, a calendar's Settings or Import as a form the core holds by session (`calendar_sheets::Form`), filled
+  from the sidebar's lists (`Calendars::listed`) and what the core keeps, and answered with `Sheet` (a
+  `CalendarSheet`: its fields in order, each `section`, `text`, `choice`, `colours`, `info`, `reminders` or `file`,
+  the banner for the plan's limit or Proton's refusal, and whether the action may be pressed); `SheetEdit` changes a
+  field and gets the sheet again (another account reads the plan's limit again, and an import's file again in that
+  account's zone); `SheetFile` gives the import's file as the frame's tail; `SheetDo { asked }` does the action, asking
+  the web calendar's import questions first (`Confirm`, again with one more answered); `SheetClose` forgets it.
+  `DeleteCalendar` answers the question before Proton's page opens (`Confirm` with the link and the words to say),
+  `Export` starts a job, and `Job`, `JobFile` (the file as the answer's tail) and `JobStop` ask after, take and stop an
+  export or an import. GNOME's dialogs read every word from `calendar_sheets`. A sheet done rings the account's list
+  (`OpenAccount::calendars_changed`), so every window lists the calendars again as GNOME's `relist` does. Each asks
+  Proton what GNOME's dialog asks (`the_calendar_apps_new_calendar_subscription_and_holidays_ask_what_gnomes_dialogs_ask`,
+  `the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_ask`). On the Mac a sheet over the window,
+  drawn from the fields (`mac/Calendar/Sheets/`), the open and save panels moving the files; Cera Calendar declares
+  `.ics` and `webcal:`, handed to Import… and Subscribe to Calendar…. Flatpak: no change.
 - **Undo** is the command `undo`: a message on its way or a draft just discarded taken back first (the composer's
   flights, above), else the last mark the core did put back (`triage::Undo::Marks`), or the last move taken back to
   where the rows were (`triage::Undo::TakeBack`), kept in the core; refused with "Nothing to undo" otherwise; ten

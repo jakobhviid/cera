@@ -177,8 +177,8 @@ pub fn calendar_menu(calendar: &CalendarInfo) -> Vec<Vec<MenuEntry>> {
     vec![vec![entry("Show Only This Calendar", "calendar-only")], settings, vec![MenuEntry { title: "Delete Calendar…", act: "calendar-delete", outside: true }]]
 }
 
-/// The acts of a calendar's menu the Mac's window does now (showing; the sheets wait).
-pub const MAC_CALENDAR_ACTS: &[&str] = &["calendar-only"];
+/// The acts of a calendar's menu the Mac's window does now (Share… waits for its sheet).
+pub const MAC_CALENDAR_ACTS: &[&str] = &["calendar-only", "calendar-settings", "calendar-import", "calendar-export", "calendar-delete"];
 
 /// An account's calendars as the window lists them.
 #[derive(Clone, Debug)]
