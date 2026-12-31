@@ -1980,6 +1980,9 @@ Each passes alone and has failed in a gate while other agents built on the machi
   the event loops' first polls and the bodies' prefetch have come; under load those land late and count against
   the test (round 2, 2026-12-31, fixed four this way). A test that fails so is fixed with
   `FakeProton::waits_for_first_polls` and `views::bodies_asked` before its baseline.
+- `cera-call`'s `a_room_joins_publishes_receives_and_leaves` (`shared/cera-call/tests/room.rs:369`, at least 40
+  video frames back in a timed window) fell short under load: twice in MC's gate and once in the OpenSSL 4.1.1 gate
+  (2026-12-31); green alone each time. It counts frames against the clock, so a loaded machine sends fewer.
 - `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
   gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); likely the baseline race above.
 - The GTK test of the new event's card (`calendar/new_event_tests.rs`, batch 5): in one broadway window a second
