@@ -1420,10 +1420,13 @@ async fn go_to_over_the_calendar_window_hides_a_calendar_shows_a_date_and_search
     until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.name == "cal1" && !row.shown))).await;
 
     // A date typed: the row says the day and where it shows it; Enter shows it.
-    let rows = titled(&go(open("5 march 2027")).await);
-    assert_eq!(rows[0], ("Show Friday 5 March 2027".to_owned(), Some("Week, in this window".to_owned())), "{rows:?}");
-    let done = go(GoTo::Enter { text: "5 march 2027".into(), shown_for: "5 march 2027".into(), at: 0 }).await;
-    assert_eq!(done, GoToAnswer::Done { then: Some(GoToThen::Act { act: "show-date".into(), value: "2027-03-05".into(), said: None }) });
+    // A year other than this one, which the row then names (the real year's own is left out): the next, whenever it is.
+    let next = jiff::Zoned::now().year() + 1;
+    let (text, day) = (format!("5 march {next}"), jiff::civil::date(next, 3, 5));
+    let rows = titled(&go(open(&text)).await);
+    assert_eq!(rows[0], (format!("Show {} 5 March {next}", day.strftime("%A")), Some("Week, in this window".to_owned())), "{rows:?}");
+    let done = go(GoTo::Enter { text: text.clone(), shown_for: text, at: 0 }).await;
+    assert_eq!(done, GoToAnswer::Done { then: Some(GoToThen::Act { act: "show-date".into(), value: format!("{next}-03-05"), said: None }) });
 
     // The words: Search Events for them, the last row.
     let rows = titled(&go(open("lab")).await);
