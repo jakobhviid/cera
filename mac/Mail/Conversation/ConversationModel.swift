@@ -226,6 +226,11 @@ final class ConversationModel {
         if let command = item.command { run(command, on: card) }
     }
 
+    /// New Event from Message… on `card`: the new event's card in Cera Calendar, begun from the message by the core.
+    func newEvent(from card: MessageCard) {
+        ClientModel.shared.show(.calendar, route: .newEventFromMessage(account: card.account, id: card.id))
+    }
+
     /// Reply, Reply All or Forward of `card` in a composer window (10C); false for any other command, and for Reply All
     /// where no one else is on it.
     @discardableResult

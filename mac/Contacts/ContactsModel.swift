@@ -84,7 +84,7 @@ final class ContactsModel {
         guard let route else { return }
         switch route {
         case .newContact: newContact()
-        case .addToContacts(let name, let address): addToContacts(name: name, address: address)
+        case .addToContacts(let name, let address, let account): addToContacts(name: name, address: address, account: account)
         case .showContact(let card, let edit): show(card: card, edit: edit)
         case .showPlace(let key): place = key
         default: return
@@ -366,6 +366,7 @@ final class ContactsModel {
         case "export-contacts": exportContacts()
         case "share-contact": shareSelected()
         case "new-message-to": newMessageToSelected()
+        case "new-event-with": newEventWithSelected()
         case "copy-address": copyAddress()
         case "undo": undo()
         case "sidebar": sidebarShown.toggle()
@@ -389,8 +390,9 @@ final class ContactsModel {
         case "open-link":
             if let link = row.link, let url = URL(string: link) { NSWorkspace.shared.open(url) }
         case "new-message":
-            let address = row.kind == "line" ? row.value : firstAddress
-            if !address.isEmpty, let url = URL(string: "mailto:" + address) { NSWorkspace.shared.open(url) }
+            newMessageToSelected(row.kind == "line" ? row.value : firstAddress)
+        case "new-event-with":
+            newEventWithSelected()
         case "try-again": tryAgain()
         case "join-group": if let group = row.group { setGroup(group, member: true) }
         case "leave-group": if let group = row.group { setGroup(group, member: false) }

@@ -167,8 +167,10 @@ final class CalendarModel {
         case .invitations:
             date = Self.today()
             EventModel.shared.invitationsShown = true
-        case .newEventWith(let name, let address):
-            EventModel.shared.newEventWith(name: name, address: address)
+        case .newEventWith(let name, let address, let account):
+            EventModel.shared.newEventWith(name: name, address: address, account: account)
+        case .newEventFromMessage(let account, let id):
+            EventModel.shared.newEventFromMessage(account: account, id: id)
         default: return
         }
         ClientModel.shared.place = nil

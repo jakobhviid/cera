@@ -163,6 +163,10 @@ final class MailModel {
         case "show-headers", "show-original":
             guard let conversation, let newest = conversation.newest else { return true }
             conversation.text(of: newest, original: name == "show-original")
+        case "new-event-from-message":
+            // On the conversation's newest message, as Reply answers it (GNOME's `with_mail::from_mail_window`).
+            guard let conversation, let newest = conversation.newest else { return true }
+            conversation.newEvent(from: newest)
         default:
             return false
         }

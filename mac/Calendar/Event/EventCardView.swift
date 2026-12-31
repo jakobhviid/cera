@@ -188,7 +188,7 @@ private struct GroupLine: View {
         case ("people", _):
             if !group.text.isEmpty { Text(group.text).font(.callout) }
             ForEach(group.people, id: \.email) { person in
-                PersonLine(person: person, remove: person.removable ? group.remove : nil) { events.edit(.removePerson(email: person.email)) }
+                PersonLine(person: person, event: events.paneKey, remove: person.removable ? group.remove : nil) { events.edit(.removePerson(email: person.email)) }
             }
             if !group.add.isEmpty {
                 AddField(prompt: group.add) { events.edit(.addPeople(text: $0)) }
@@ -272,6 +272,8 @@ enum EventTimes {
 /// A person on the event: their name, their part, their answer's mark, and where the person may, Remove.
 private struct PersonLine: View {
     let person: PanePerson
+    /// The event they are on (its occurrence's key): their popover's account is its.
+    var event: String?
     /// The remove button's words, where this person can be removed.
     var remove: String?
     var removed: () -> Void = {}
@@ -279,11 +281,13 @@ private struct PersonLine: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: mark).foregroundStyle(.secondary).frame(width: 14)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(person.name).font(.callout)
-                if !person.second.isEmpty { Text(person.second).font(.caption).foregroundStyle(.secondary) }
+            // Their name opens their person popover (mac/Shared/Person/).
+            PersonName(name: person.name, address: person.email, event: event) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(person.name).font(.callout)
+                    if !person.second.isEmpty { Text(person.second).font(.caption).foregroundStyle(.secondary) }
+                }
             }
-            .accessibilityElement(children: .combine)
             if let remove {
                 Spacer(minLength: 4)
                 Button(action: removed) { Image(systemName: "minus.circle") }

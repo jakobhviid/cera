@@ -2645,7 +2645,9 @@ the list and card are pages, keeps what the person chose for the wide one. Flatp
   the commands that apply to what is selected, naming the card ("Share “Name” as QR Code…", "Export 2 Contacts…"),
   and a row does what its words say. This meets the test of "What Go To is for, and its rules": from what is on the
   screen, the person can tell exactly what Enter will do, without remembering anything done earlier in the list; there is
-  no checkbox, no Apply button, no modifier on Enter and no hidden key. Show Mail and New Event With… wait for 10G.
+  no checkbox, no Apply button, no modifier on Enter and no hidden key. New Event With… on the card, the Contact menu
+  and Go To opens Cera Calendar's new event's card in the contact's account, and New Message Cera Mail's composer (10G);
+  Show Mail waits for Mail's search.
   Settings has a Sync page with Main Contacts Account (two accounts or more). Flatpak impact: none.
 - **Built on GNOME (2026-12-27), seeing the contacts:** the window opens by Ctrl+Alt+3, "Contacts" in the main menu's
   first section of Mail and Calendar (and "Mail", "Calendar" in its own) and Go To's "Go to Contacts"; one window,

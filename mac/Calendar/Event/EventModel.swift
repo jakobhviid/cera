@@ -51,6 +51,9 @@ final class EventModel {
     /// The new event's card moved into the inspector by its More…, as GNOME's card moves into the pane.
     private(set) var newInInspector = false
     private var newTimes = Times(allDay: false, start: "", end: "")
+    /// What the new event's card began from besides the sentence (New Event With…, New Event from Message…), as the
+    /// core gave it: sent back with each reading of the card and with Add.
+    private var newSeed: NewSeed?
     private var newGeneration = 0
     private var started = false
     /// The toolbar's Invitations, as the core last read them from the store, and whether its popover shows.
@@ -383,15 +386,27 @@ final class EventModel {
 
     // MARK: New Event With…
 
-    /// New Event With… from Go To or Contacts: the new event's card with `address` invited, its sentence as the core
-    /// began it.
-    func newEventWith(name: String, address: String) {
-        ask(.newEventWith(name: name, address: address)) { [weak self] answer in
-            guard let self, case .newCard(let card) = answer else { return }
-            self.newTimes = Times(allDay: false, start: "", end: "")
-            self.newText = card.text
-            self.newShown = true
-        }
+    /// New Event With… from Go To, a person popover or Contacts: the new event's card with `address` invited, in the
+    /// account `account` they were met in, as the core began it.
+    func newEventWith(name: String, address: String, account: String?) {
+        ask(.newEventWith(name: name, address: address, account: account)) { [weak self] answer in self?.seeded(answer) }
+    }
+
+    /// New Event from Message… from Cera Mail: the new event's card for the message `id` of `account`, as the core began
+    /// it from the message (its subject, its people, the line naming it).
+    func newEventFromMessage(account: String, id: UInt64) {
+        ask(.fromMessage(account: account, message: id)) { [weak self] answer in self?.seeded(answer) }
+    }
+
+    /// A new event's card the core began: shown over the grid at its day, its seed kept for the readings that follow.
+    private func seeded(_ answer: CalendarAnswer) {
+        guard case .newCard(let card) = answer else { return }
+        newTimes = Times(allDay: false, start: "", end: "")
+        newSeed = card.seed
+        newCard = card
+        if !card.date.isEmpty { CalendarModel.shared.date = card.date }
+        newText = card.text
+        newShown = true
     }
 
     // MARK: The toolbar's Invitations
@@ -476,6 +491,7 @@ final class EventModel {
     /// gives or an hour from the next whole hour (⌘N).
     func newEvent(_ times: Times? = nil) {
         newTimes = times ?? Times(allDay: false, start: "", end: "")
+        newSeed = nil
         newText = ""
         newCard = nil
         // From the toolbar's New Event where no time was chosen; else the grid shows the card over the time.
@@ -488,7 +504,8 @@ final class EventModel {
         let generation = newGeneration
         start()
         guard let client = ClientModel.shared.client else { return }
-        let request = CalendarRequest.newCard(text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end)
+        let request = CalendarRequest.newCard(
+            text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end, seed: newSeed)
         Task {
             let answer = await client.calendar(request: request)
             guard generation == self.newGeneration else { return }
@@ -503,7 +520,8 @@ final class EventModel {
     /// The card's default button (Return): the event made as the card shows it.
     func make() {
         guard newCard?.refused == nil else { return }
-        let request = CalendarRequest.make(text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end)
+        let request = CalendarRequest.make(
+            text: newText, allDay: newTimes.allDay, start: newTimes.start, end: newTimes.end, seed: newSeed)
         newShown = false
         newInInspector = false
         newCard = nil

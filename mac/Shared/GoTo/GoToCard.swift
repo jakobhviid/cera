@@ -49,7 +49,11 @@ struct GoToCardView: View {
 
     private var card: some View {
         VStack(spacing: 0) {
-            if let title = model.head?.headerTitle {
+            if let person = model.head?.card {
+                // A person's level: their card, as the person popover's top (mac/Shared/Person/).
+                PersonCardView(card: person).padding(.horizontal, 18).padding(.top, 8)
+                Divider().padding(.horizontal, 14)
+            } else if let title = model.head?.headerTitle {
                 header(title, model.head?.headerDetail)
                 Divider().padding(.horizontal, 14)
             }
@@ -257,10 +261,12 @@ private struct KeyField: NSViewRepresentable {
 struct GoToRowView: View {
     let row: GoToRow
     let chosen: Bool
+    /// Drawn as a person popover's row: its title alone, no symbol and no kind (GNOME's `person_popover`).
+    var bare = false
 
     var body: some View {
         HStack(spacing: 10) {
-            icon.frame(width: 28, height: 28)
+            if !bare { icon.frame(width: 28, height: 28) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).lineLimit(1)
                     .foregroundStyle(row.held ? .secondary : .primary)
@@ -272,7 +278,7 @@ struct GoToRowView: View {
             if let note = row.note, !note.isEmpty {
                 Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            if !row.kind.isEmpty {
+            if !bare, !row.kind.isEmpty {
                 Text(row.kind).font(.caption).foregroundStyle(.secondary)
             }
             if let key = row.key {
@@ -286,7 +292,7 @@ struct GoToRowView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .frame(minHeight: 40)
+        .frame(minHeight: bare ? 28 : 40)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(chosen ? Color.primary.opacity(0.1) : .clear))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)

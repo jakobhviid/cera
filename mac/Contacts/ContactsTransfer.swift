@@ -74,9 +74,11 @@ extension ContactsModel {
         ask(.newFrom(name: "", address: "", pasted: text, account: hintAccount)) { [self] answer in openForm(answer) }
     }
 
-    func addToContacts(name: String, address: String) {
+    /// Add to Contacts… from another app: the new contact's form, in the account the person was met in (else the one
+    /// the window hints).
+    func addToContacts(name: String, address: String, account: String? = nil) {
         guard editor == nil else { return }
-        ask(.newFrom(name: name, address: address, pasted: nil, account: hintAccount)) { [self] answer in openForm(answer) }
+        ask(.newFrom(name: name, address: address, pasted: nil, account: account ?? hintAccount)) { [self] answer in openForm(answer) }
     }
 
     /// The paste box changed: the core reads the text into the fields.
@@ -373,9 +375,18 @@ extension ContactsModel {
         card.first { $0.kind == "line" && $0.section == "Email" }?.value ?? ""
     }
 
-    func newMessageToSelected() {
+    /// New Message on the card: a composer in Cera Mail to `address` (the card's first), from the contact's account.
+    func newMessageToSelected(_ address: String? = nil) {
+        let address = address ?? firstAddress
+        guard !address.isEmpty, let account = selected?.account else { return }
+        ClientModel.shared.show(.mail, route: .newMessageTo(account: account, to: [address], subject: ""))
+    }
+
+    /// New Event With… on the card: the new event's card in Cera Calendar with the contact invited, in their account.
+    func newEventWithSelected() {
         let address = firstAddress
-        if !address.isEmpty, let url = URL(string: "mailto:" + address) { NSWorkspace.shared.open(url) }
+        guard !address.isEmpty, let contact = selected else { return }
+        ClientModel.shared.show(.calendar, route: .newEventWith(name: contact.title, address: address, account: contact.account))
     }
 
     func copyAddress() {

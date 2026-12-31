@@ -202,7 +202,7 @@ private struct CardActions: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(rows.filter { done($0) }, id: \.key) { row in
+            ForEach(rows, id: \.key) { row in
                 Button(row.label) { contacts.act(row.acts.first ?? "", row) }
                     .disabled(row.dimmed)
             }
@@ -210,10 +210,6 @@ private struct CardActions: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// The acts the Mac does itself now; Show Mail and New Event With… come with Mail's and Calendar's windows (10G).
-    private func done(_ row: CardRow) -> Bool {
-        ["new-message", "copy-address"].contains(row.acts.first ?? "")
-    }
 }
 
 private struct CardSection: View {

@@ -79,6 +79,13 @@ final class GoToModel {
         card?.openZones(text: "", purpose: purpose, current: current)
     }
 
+    /// The person popover's Events "›" (PersonModel): the card shows the level it opened, the person's actions behind it
+    /// in the core's session, so Escape goes back to those.
+    func adopt(_ level: GoToHead, rows: [GoToRow]) {
+        guard prepare(text: "") else { return }
+        listed(level, text: "", rows: rows)
+    }
+
     /// The card shown empty over the key window, the focus kept to give back.
     private func prepare(text: String) -> Bool {
         guard let client = ClientModel.shared.client else { return false }

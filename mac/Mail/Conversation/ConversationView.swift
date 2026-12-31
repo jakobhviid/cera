@@ -158,14 +158,32 @@ private struct MessageHead: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     if card.unread { Circle().fill(Color.accentColor).frame(width: 7, height: 7).accessibilityHidden(true) }
-                    Text(card.sender).fontWeight(card.unread ? .semibold : .regular)
-                    if let address = card.address { Text(address).foregroundStyle(.secondary).lineLimit(1) }
+                    // The sender's name opens their person popover (mac/Shared/Person/).
+                    if let from = card.people.first(where: { $0.role == "from" }) {
+                        PersonName(name: from.name, address: from.address, account: card.account) {
+                            HStack(spacing: 6) {
+                                Text(card.sender).fontWeight(card.unread ? .semibold : .regular)
+                                if let address = card.address { Text(address).foregroundStyle(.secondary).lineLimit(1) }
+                            }
+                        }
+                    } else {
+                        Text(card.sender).fontWeight(card.unread ? .semibold : .regular)
+                        if let address = card.address { Text(address).foregroundStyle(.secondary).lineLimit(1) }
+                    }
                     Spacer(minLength: 8)
                     if card.starred { Image(systemName: "star.fill").foregroundStyle(.yellow).accessibilityHidden(true) }
                     if let label = card.accountLabel { Text(label).font(.caption).foregroundStyle(.secondary) }
                     Text(card.time).foregroundStyle(.secondary).monospacedDigit()
                 }
-                if !card.recipients.isEmpty { Text(card.recipients).font(.callout).foregroundStyle(.secondary) }
+                if !card.recipients.isEmpty {
+                    // Each recipient's popover, chosen by name from the line.
+                    let recipients = card.people.filter { $0.role != "from" }
+                    if recipients.isEmpty {
+                        Text(card.recipients).font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        PeopleMenu(line: card.recipients, people: recipients, account: card.account)
+                    }
+                }
             }
             .contentShape(Rectangle())
             .onTapGesture { model.toggle(card.id) }
