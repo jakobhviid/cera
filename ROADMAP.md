@@ -860,9 +860,27 @@ Proton's Meet desktop app pins it, runs the call (about 120 MB, Chromium's secur
 the Flatpak); the session fork costs one request at joining and one at closing; permissions are granted for
 `meet.proton.me` alone.
 
-**To decide (maintainer):** the Mac's Meet window with WKWebView (recommended, it works); on GNOME either an optional
-Electron helper or the browser signed in by the session fork (a tab, and a session Cera cannot end); `proton-meet:`
-registered either way.
+**Decided (maintainer, 2026-12-31: "Approved. Plan it in."):** the Mac's Meet window on WKWebView first, then on
+GNOME an optional Electron helper, so Meet stays inside Cera on both; `proton-meet:` registered on both. **Meet is an
+explicit opt-in, marked Beta wherever it shows, even in a stable release:** off until the person turns it on (a switch
+in Preferences or Settings, its line saying Beta), and with it off a Meet link goes where it goes today. **The GNOME
+window is seamless:** no File, Edit or other menu bar, nothing of Electron's own chrome or menus, as close to Cera's
+own windows as the helper allows (a header like Cera's, the meeting's name as its title, closing it ends the
+meeting's session); it opens and closes as part of Cera, never as a second app in the dock or the app list.
+Flatpak impact: the helper is an optional download into Cera's own data folder, run under zypak; the Flatpak needs the
+camera, microphone and screen portals it already asks for, and nothing more.
+
+**The packages** (each its budget test for the session fork: one request at joining, one at closing, and the guard
+counting them):
+- *MT1, the Mac's Meet window* (Opus): the core's session fork and its ending with `Child=1`, through the wire; the
+  opt-in switch with its Beta mark (Settings, words from the core); Cera Meet's window on WKWebView in the core
+  process's app or the app that opened it (decide by mac-process-model.md), permissions for `meet.proton.me` only,
+  links out to the browser; Join on an event, a Meet link in a message and the invitation card opening it when on;
+  `proton-meet:` in the Info.plist; DESIGN.md, ARCHITECTURE.md ("Using the SDK": the fork's traps), parity rows.
+- *MT2, GNOME's Meet helper* (Opus, after MT1): the Electron helper as an optional download, fetched on the opt-in
+  and verified (its checksum in Cera's release), updated with Cera's releases; the window with no menu bar and no
+  Electron chrome, presenting itself as Chrome to Proton's page; the same switch, links and `proton-meet:` handler on
+  GNOME; the Flatpak's zypak; the release skill's step for following Electron's security releases.
 
 **Traps, for ARCHITECTURE.md "Using the SDK" when it is built:** a forked session is ended with
 `DELETE core/v4/auth?Child=1`; without `Child=1` the parent session ends too (lab A's kept session was lost so for five
