@@ -382,7 +382,9 @@ fn card(state: &State, message: &MessageRow, now: &jiff::Zoned, clock: &Clock, f
             "delete-forever" if !crate::triage::deletes_forever(state.kind) => continue,
             other => other,
         };
-        menu.push(item(name, None, super::mailbox::ON_ROWS.contains(&name)));
+        // Move to… and Label As… open Go To's card at their picker on this message alone (MC).
+        let served = super::mailbox::ON_ROWS.contains(&name) || matches!(name, "move-to" | "label-as");
+        menu.push(item(name, None, served));
     }
     menu.push(MenuItem { separator: true, ..MenuItem::default() });
     // Its tools, those the Mac's window serves on (Show Headers and Show Original read the store), the others dimmed.

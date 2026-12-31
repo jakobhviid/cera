@@ -686,6 +686,14 @@ async fn go_to_over_the_mail_window_acts_on_the_selection_and_a_hover_rows_picke
     let GoToAnswer::Listed { level, .. } = &opened else { panic!("not a list: {opened:?}") };
     assert_eq!(level.title, "Label As…");
     go(GoTo::Close).await;
+
+    // A message's own "…" menu offers both pickers, which the app opens on that message (MC).
+    let mut reading = mail.open(View::Conversation { key: first.clone(), whole: false }).await.expect("open");
+    let rows = until(&mut reading, |rows| !cards(rows).is_empty()).await;
+    let menu = &cards(&rows)[0].menu;
+    for title in ["Move to…", "Label As…"] {
+        assert!(menu.iter().any(|item| item.title == title && item.served), "{title}: {menu:?}");
+    }
     process.quit();
 }
 
