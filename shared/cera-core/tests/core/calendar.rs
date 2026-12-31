@@ -90,6 +90,14 @@ pub(crate) async fn calendar_with(fake: FakeProton, bootstrap: &CalendarBootstra
         .mount(fake.server())
         .await;
     latest(&fake, CALENDAR).await;
+    // The Calendar app's sidebar lists the booking pages as GNOME's window does: a free plan's answer, an empty list,
+    // unless a test makes pages of its own (`booking::bookings`, which takes precedence).
+    Mock::given(method("GET"))
+        .and(path("/api/calendar/v1/booking"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "BookingPages": [] })))
+        .with_priority(10)
+        .mount(fake.server())
+        .await;
     fake
 }
 

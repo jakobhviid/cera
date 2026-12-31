@@ -500,7 +500,7 @@ async fn keep_bookings(mut lists: watch::Receiver<Arc<Lists>>, changed: Arc<toki
     loop {
         if read_now {
             let now = Arc::clone(&lists.borrow_and_update());
-            read_for = calendars_of(&now);
+            read_for = booked_calendars_of(&now);
             sender.send_replace(Arc::new(Bookings { accounts: Some(read_bookings(&now).await) }));
         }
         tokio::select! {
@@ -508,7 +508,7 @@ async fn keep_bookings(mut lists: watch::Receiver<Arc<Lists>>, changed: Arc<toki
                 if ring.is_err() {
                     break;
                 }
-                read_now = calendars_of(&lists.borrow()) != read_for;
+                read_now = booked_calendars_of(&lists.borrow()) != read_for;
             }
             () = changed.notified() => read_now = true,
         }
@@ -520,7 +520,14 @@ async fn read_bookings(lists: &Lists) -> Vec<AccountPages> {
     let mut read = Vec::new();
     for account in lists.accounts() {
         let Ok(calendars) = &account.calendars else { continue };
-        let pages = match account.open.booking_pages().await {
+        // The request runs to its end on a task of its own: a sidebar closed while it is on its way (the window's
+        // views come and go) leaves its answer kept, so the next one asks nothing.
+        let asking = Arc::clone(&account.open);
+        let listed = match tokio::spawn(async move { asking.booking_pages().await }).await {
+            Ok(listed) => listed,
+            Err(joined) => Err(crate::mail::MailError::Sdk(joined.to_string())),
+        };
+        let pages = match listed {
             Ok(pages) => pages,
             Err(error) => {
                 tracing::info!(%error, "the booking pages could not be read");
@@ -531,6 +538,11 @@ async fn read_bookings(lists: &Lists) -> Vec<AccountPages> {
         read.push(AccountPages { user_id: account.user_id.clone(), label: account.label.clone(), pages, may, calendars: calendars.clone() });
     }
     read
+}
+
+/// The calendars, by ID, of each account whose calendars are listed (one not read leaves the booking pages as they are).
+fn booked_calendars_of(lists: &Lists) -> Vec<(String, Vec<String>)> {
+    lists.accounts().iter().filter(|account| account.calendars.is_ok()).map(|account| (account.user_id.clone(), account.calendars.iter().flatten().map(|calendar| calendar.id.clone()).collect())).collect()
 }
 
 /// Each account's calendars, by ID, as listed.
