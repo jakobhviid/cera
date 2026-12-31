@@ -116,6 +116,11 @@ pub fn keep_pane(day: bool, shown: bool) {
     change(|windows| windows.set_pane(Kind::Calendar, day, shown));
 }
 
+/// The person showed or hid Mail's person pane.
+pub fn keep_person_pane(shown: bool) {
+    change(|windows| windows.set_pane(Kind::Mail, false, shown));
+}
+
 /// The person dragged the list of `kind`'s window to `width` (within its divider's limits).
 pub fn keep_list_width(kind: Kind, width: u16) {
     change(|windows| windows.set_list_width(kind, width));

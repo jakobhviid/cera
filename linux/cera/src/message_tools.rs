@@ -68,6 +68,8 @@ struct Entry {
     body: glib::WeakRef<gtk::Box>,
     /// What the protection did to it, beside the background's switch (`shield`).
     shield: crate::shield::Shield,
+    /// How it was kept and who vouches for the sender, in the head (`lock`).
+    lock: crate::lock::Lock,
 }
 
 /// The tools of one conversation's messages; cloning shares them.
@@ -93,6 +95,8 @@ struct Own {
 
 /// What a message's head has of the tools: the answers' buttons to place, and the rest as widgets for its far end.
 pub struct HeadButtons {
+    /// "Proton" for verified mail from Proton, which goes beside the sender's name.
+    pub badge: gtk::Widget,
     /// Reply, Reply All and Forward, which show while the message is open and fold into the "…" when the card is narrow.
     pub answers: Answers,
     /// The light or dark switch and the "…" menu.
@@ -148,6 +152,7 @@ impl Tools {
             entry.reload = Some(reload);
             // What the protection did is written as the body opens: read and followed from the first body shown.
             entry.shield.follow(&self.account, id);
+            entry.lock.follow(&self.window, &self.account, id);
             entry.watchers.clone()
         };
         for watch in watchers {
@@ -376,6 +381,7 @@ impl Tools {
     pub fn head_buttons(&self, row: &MessageRow) -> HeadButtons {
         let id = row.id;
         let shield = crate::shield::Shield::new();
+        let lock = crate::lock::Lock::new();
         self.entries.borrow_mut().insert(id, Entry {
                 row: row.clone(),
                 expires: None,
@@ -386,6 +392,7 @@ impl Tools {
                 offers: Vec::new(),
                 body: glib::WeakRef::new(),
                 shield: shield.clone(),
+                lock: lock.clone(),
             });
         {
             let (account, entries) = (Arc::clone(&self.account), Rc::downgrade(&self.entries));
@@ -552,7 +559,7 @@ impl Tools {
                 }
             });
         }
-        HeadButtons { answers, widgets: vec![shield.button.clone().upcast(), switch.upcast(), menu.upcast()] }
+        HeadButtons { answers, badge: lock.badge.clone().upcast(), widgets: vec![lock.button.clone().upcast(), shield.button.clone().upcast(), switch.upcast(), menu.upcast()] }
     }
 }
 

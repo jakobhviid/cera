@@ -77,6 +77,7 @@ struct Content {
 #[derive(Clone)]
 struct Reading {
     toolbar: adw::ToolbarView,
+    header: adw::HeaderBar,
     title: adw::WindowTitle,
     page: adw::NavigationPage,
     menu: gio::Menu,
@@ -92,6 +93,8 @@ struct Reading {
 struct Folded {
     places: bool,
     panes: bool,
+    /// Under 1400sp: no room for the person pane beside the conversation (`cera_core::person_pane`).
+    narrow: bool,
 }
 
 /// The window and what it shows; cloning it shares both.
@@ -106,6 +109,8 @@ pub struct MailWindow {
     overlay: Rc<RefCell<Option<adw::OverlaySplitView>>>,
     split: Rc<RefCell<Option<adw::NavigationSplitView>>>,
     folded: Rc<Cell<Folded>>,
+    /// The person pane at the window's end, around the list and the conversation (DESIGN.md, "The person pane").
+    person_pane: Rc<RefCell<Option<Rc<crate::person_pane::PersonPane>>>>,
     reading: Rc<RefCell<Option<Reading>>>,
     /// The conversation shown, and what it was opened on (the account, the ID, whether a conversation), so the same
     /// row selected again (its look changed) does not open it anew.
@@ -249,6 +254,23 @@ pub fn spinner_unless_answered(stack: &gtk::Stack, answered: &Rc<Cell<bool>>) {
     });
 }
 
+/// The pane for several rows selected: its title, and the actions for all as buttons in a boxed list (as GNOME's own
+/// panes list what can be done), each doing the window's action of that name, with the tooltip of its key.
+fn several_page(several: &cera_core::mail_window::Several) -> adw::StatusPage {
+    let page = crate::states::page("mail-read-symbolic", &several.title, None);
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).halign(gtk::Align::Center).width_request(260).build();
+    list.add_css_class("boxed-list");
+    for entry in &several.actions {
+        let button = gtk::Button::builder().label(entry.title).action_name(format!("win.{}", entry.action)).build();
+        button.add_css_class("flat");
+        button.set_tooltip_text(Some(&crate::tooltips::mail(entry.command, entry.title)));
+        list.append(&gtk::ListBoxRow::builder().activatable(false).selectable(false).child(&button).build());
+    }
+    if !several.actions.is_empty() {
+        page.set_child(Some(&list));
+    }
+    page
+}
 
 /// For each account that was open (by user ID), its place among the accounts open now; none when it is not.
 fn moved(before: &[String], now: &[String]) -> Vec<Option<usize>> {
@@ -297,6 +319,7 @@ impl MailWindow {
             overlay: Rc::default(),
             split: Rc::default(),
             folded: Rc::default(),
+            person_pane: Rc::default(),
             reading: Rc::default(),
             own_departure: Rc::default(),
             conversation: Rc::default(),
@@ -386,9 +409,11 @@ impl MailWindow {
         // Two breakpoints for the window's life, folding whichever split views are shown: ones added per showing
         // would pile up as the window shows the mail again. The window applies one at a time; leaving one unfolds,
         // and the next applied folds as it says.
-        for (condition, folded) in
-            [("max-width: 1000sp", Folded { places: true, panes: false }), ("max-width: 700sp", Folded { places: true, panes: true })]
-        {
+        for (condition, folded) in [
+            ("max-width: 1399sp", Folded { places: false, panes: false, narrow: true }),
+            ("max-width: 1000sp", Folded { places: true, panes: false, narrow: true }),
+            ("max-width: 700sp", Folded { places: true, panes: true, narrow: true }),
+        ] {
             let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse(condition).expect("a condition"));
             for (signal, now) in [("apply", folded), ("unapply", Folded::default())] {
                 let this = this.clone();
@@ -480,6 +505,62 @@ impl MailWindow {
         if let Some(split) = &*self.split.borrow() {
             split.set_collapsed(folded.panes);
         }
+        self.place_person_pane();
+    }
+
+    /// The person pane as the window and the person decide: shown where it has a place (1400sp and wider, not in a
+    /// viewer) and was left shown, else closed; closing it for a narrow window is not the person's choice and not kept.
+    fn place_person_pane(&self) {
+        let Some(pane) = self.person_pane.borrow().clone() else { return };
+        let shown = self.person_pane_state() == Some(true);
+        if pane.is_shown() != shown {
+            pane.place(shown);
+        }
+        if shown {
+            pane.refresh(self);
+        }
+        self.window_buttons_follow_person_pane(shown);
+    }
+
+    /// What the commands read (`cera_core::person_pane::state`): none where the pane has no place, else whether it shows.
+    fn person_pane_state(&self) -> Option<bool> {
+        let kept = crate::window_state::get().pane_of(cera_core::windows::Kind::Mail);
+        // The window's breakpoints say whether four panes fit.
+        let width = if self.folded.get().narrow { 0 } else { cera_core::person_pane::MIN_WIDTH };
+        cera_core::person_pane::state(self.is_viewer() || self.person_pane.borrow().is_none(), width, kept)
+    }
+
+    /// Shows or hides the person pane for the person (Ctrl+Alt+I, Go To), kept for the next start.
+    fn set_person_pane(&self, shown: bool) {
+        if self.person_pane_state().is_none() {
+            return;
+        }
+        crate::window_state::keep_person_pane(shown);
+        self.place_person_pane();
+    }
+
+    /// The window's own buttons sit at the window's end: in the pane's header while it shows, else the conversation's.
+    fn window_buttons_follow_person_pane(&self, shown: bool) {
+        if let Some(reading) = &*self.reading.borrow() {
+            reading.header.set_show_end_title_buttons(!shown);
+        }
+        if let Some(pane) = &*self.person_pane.borrow() {
+            pane.header().set_show_end_title_buttons(shown);
+        }
+    }
+
+    /// The sender of the conversation shown is the person pane's person.
+    fn follow_person(&self, account: usize, row: &cera_core::mail::MessageRow) {
+        let Some(pane) = self.person_pane.borrow().clone() else { return };
+        let Some(open) = self.open_account(account) else { return };
+        let name = (self.open_account_count() > 1).then(|| self.account_label(account));
+        pane.show_person(self, &open, name, row);
+    }
+
+    /// A message's lock was read: the person pane shows the key where the sender is its person.
+    pub fn person_lock(&self, read: &cera_core::lock::MessageLock) {
+        let Some(pane) = self.person_pane.borrow().clone() else { return };
+        pane.show_lock(self, read);
     }
 
     /// The triage commands, by key (`docs/shortcuts.md`, "Mail list and triage"), header bar and menu.
@@ -657,6 +738,12 @@ impl MailWindow {
                 overlay.set_show_sidebar(!overlay.shows_sidebar());
             }
         });
+        // Ctrl+Alt+I: shows and hides the person pane beside the conversation (Go To's Show and Hide Person Pane).
+        plain("person-pane", |this| {
+            if let Some(shown) = this.person_pane_state() {
+                this.set_person_pane(!shown);
+            }
+        });
         // Ctrl+Shift+K: the search field, with what Go To had typed when it was open (rule 11).
         plain("search", |this| {
             let handed = this.goto.hand_off();
@@ -824,6 +911,7 @@ impl MailWindow {
             unsubscribable: self.unsubscribable.get().is_some(),
             viewer: self.is_viewer(),
             sidebar: self.overlay.borrow().as_ref().is_some_and(|overlay| overlay.shows_sidebar()),
+            person_pane: self.person_pane_state(),
             // Favorites are not drawn on GNOME yet (ROADMAP.md, "Designed on both platforms, built on neither").
             favorites: 0,
         }
@@ -1692,7 +1780,9 @@ impl MailWindow {
         }
     }
 
-    /// The pane for several rows selected (DESIGN.md, "The list"): how many, the header bar's commands for all.
+    /// The pane for several rows selected (DESIGN.md, "The list", "Several selected"): how many, in the core's words, and
+    /// the actions that act on all of them, each a button on the window's own action, so it is on and off as the keys
+    /// and the header bar's commands are (`cera_core::mail_window::several_selected`).
     fn show_several(&self, rows: &[FeedRow]) {
         let Some(reading) = self.reading.borrow().clone() else { return };
         self.leave_pane_draft();
@@ -1700,11 +1790,10 @@ impl MailWindow {
         self.opening.replace(None);
         self.conversation.replace(None);
         self.zoom_actions_follow();
-        let threads = rows.iter().all(|row| row.row.conversation);
-        let title = format!("{} {} Selected", rows.len(), if threads { "Conversations" } else { "Messages" });
+        let several = cera_core::mail_window::several_selected(rows, self.kind(), &self.command_context(rows));
         reading.title.set_title("");
-        reading.page.set_title(&title);
-        reading.toolbar.set_content(Some(&crate::states::page("mail-read-symbolic", &title, None)));
+        reading.page.set_title(&several.title);
+        reading.toolbar.set_content(Some(&several_page(&several)));
     }
 
     /// A draft selected in Drafts: the reading pane shows it in the inline reply's card, its fields folded to one line
@@ -2233,6 +2322,24 @@ impl MailWindow {
         }
     }
 
+    /// The places were read again: the count under the list's title follows the place's own (DESIGN.md, "The list",
+    /// Header), read from the same store reading as the sidebar's, so it asks Proton nothing. A search shows its own
+    /// words, which this leaves be.
+    fn refresh_header(&self, sidebar: &Sidebar) {
+        if self.searching.borrow().is_some() {
+            return;
+        }
+        let Some(now) = sidebar.current() else { return };
+        let Some(content) = self.content.borrow().clone() else { return };
+        let mut held = self.selected.borrow_mut();
+        let Some(selected) = held.as_mut().filter(|selected| selected.key == now.key && selected.unread != now.unread) else { return };
+        selected.unread = now.unread;
+        let saved = self.shapes.borrow().get(&selected.key);
+        let only = saved.account.as_ref().and_then(|only| self.opened.borrow().iter().find(|(kept, _)| &kept.user_id == only).map(|(kept, _)| label(kept)));
+        let shape_words = crate::finding::words(&saved, only.as_deref());
+        content.title.set_subtitle(&cera_core::mail_window::list_subtitle(selected.subtitle.as_deref(), selected.kind, selected.unread, shape_words.as_deref()));
+    }
+
     /// Shows each account's places in the sidebar, and again each time they or their counts change, a burst of changes
     /// read once.
     fn follow_places(&self, sidebar: Sidebar) {
@@ -2285,6 +2392,7 @@ impl MailWindow {
                             window.restore_shown(kept);
                         }
                         window.keep_place();
+                        window.refresh_header(&sidebar);
                         window.placed_now();
                     }
                     Err(problem) => {
@@ -2340,8 +2448,7 @@ impl MailWindow {
         self.kind.set(selected.kind);
         content.title.set_title(&selected.title);
         let shape_words = crate::finding::words(&saved, only.as_deref());
-        let subtitle = [selected.subtitle.clone(), shape_words].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        content.title.set_subtitle(&subtitle);
+        content.title.set_subtitle(&cera_core::mail_window::list_subtitle(selected.subtitle.as_deref(), selected.kind, selected.unread, shape_words.as_deref()));
         content.page.set_title(&selected.title);
         self.show_shape(&saved);
         let window = self.clone();
@@ -2396,6 +2503,7 @@ impl MailWindow {
         reading.title.set_title(&subject);
         reading.page.set_title(&subject);
         self.opening.replace(Some((account, opening.clone())));
+        self.follow_person(account, &opening.row);
         let view = ConversationView::new(self, opening, skip_read);
         reading.toolbar.set_content(Some(view.widget()));
         if let Some((_, reply)) = self.replies.borrow().iter().find(|(known, _)| *known == key) {
@@ -2417,6 +2525,9 @@ impl MailWindow {
         self.showing.replace(None);
         self.opening.replace(None);
         self.conversation.replace(None);
+        if let Some(pane) = &*self.person_pane.borrow() {
+            pane.clear();
+        }
         if let Some(reading) = &*self.reading.borrow() {
             reading.title.set_title("");
             reading.page.set_title("Message");
@@ -2770,6 +2881,7 @@ impl MailWindow {
         let reading = adw::NavigationPage::builder().title("Message").tag("message").child(&fitted).build();
         self.reading.replace(Some(Reading {
             toolbar: reading_toolbar,
+            header: reading_header.clone(),
             title: reading_title,
             page: reading.clone(),
             menu: reading_menu,
@@ -2781,9 +2893,25 @@ impl MailWindow {
         // The list's width is the person's, kept per window (`crate::divider`), not a fraction; the places are 200 to 260 wide.
         let split = adw::NavigationSplitView::builder().sidebar(&content).content(&reading).build();
         let framed = crate::divider::install(&split, cera_core::windows::Kind::Mail);
+        // The person pane at the window's end, around the list and the conversation (closed until shown).
+        let person = crate::person_pane::PersonPane::new();
+        person.split().set_content(Some(&framed));
+        {
+            let this = self.clone();
+            person.split().connect_show_sidebar_notify(move |split| {
+                // Closed by a click outside it, or the like: the person's choice, kept.
+                let pane = this.person_pane.borrow().clone();
+                if pane.is_some_and(|pane| !pane.is_placing()) && this.person_pane_state().is_some() {
+                    crate::window_state::keep_person_pane(split.shows_sidebar());
+                    this.place_person_pane();
+                }
+            });
+        }
+        self.person_pane.replace(Some(Rc::clone(&person)));
+        self.place_person_pane();
         let overlay = adw::OverlaySplitView::builder()
             .sidebar(&sidebar_toolbar)
-            .content(&framed)
+            .content(person.split())
             .min_sidebar_width(200.0)
             .max_sidebar_width(260.0)
             .sidebar_width_fraction(0.22)
@@ -2998,6 +3126,44 @@ mod tests {
             anew.set_collapsed(false);
             assert!(anew.shows_sidebar(), "a fold does not lose what the person chose");
             assert!(crate::window_state::get().layout(Kind::Contacts).sidebar, "Contacts' layout is its own");
+        });
+    }
+
+    /// The person pane is closed until the person shows it (Ctrl+Alt+I is this action, Go To offers the one that applies),
+    /// kept as they leave it; a window under 1400sp has none and keeps nothing it does itself.
+    #[test]
+    fn the_person_pane_opens_by_the_key_and_has_no_place_in_a_narrow_window() {
+        crate::gtk_test::run("the_person_pane_opens_by_the_key_and_has_no_place_in_a_narrow_window", || {
+            use cera_core::windows::Kind;
+            let app = adw::Application::builder().application_id("dk.hviid.cera.test.mail.person").build();
+            let _ = app.register(gio::Cancellable::NONE);
+            let window = MailWindow::new(&app);
+            let applies = |name: &str| commands::definition(name).is_some_and(|definition| (definition.applies)(&window.command_context(&[])));
+            assert!(!applies("show-person-pane"), "no pane built: no place");
+            let pane = crate::person_pane::PersonPane::new();
+            window.person_pane.replace(Some(Rc::clone(&pane)));
+            crate::window_state::keep_person_pane(false);
+            window.place_person_pane();
+            assert!(!pane.is_shown(), "closed until shown");
+            assert!(applies("show-person-pane") && !applies("hide-person-pane"));
+
+            gio::prelude::ActionGroupExt::activate_action(&window.window, "person-pane", None);
+            assert!(pane.is_shown());
+            assert!(crate::window_state::get().pane_of(Kind::Mail), "kept");
+            assert!(applies("hide-person-pane") && !applies("show-person-pane"));
+
+            // Under 1400sp it has no place: closed, nothing kept, no command, the key does nothing.
+            window.fold(Folded { narrow: true, ..Folded::default() });
+            assert!(!pane.is_shown());
+            assert!(crate::window_state::get().pane_of(Kind::Mail), "the window's doing is not kept");
+            assert!(!applies("show-person-pane") && !applies("hide-person-pane"));
+            gio::prelude::ActionGroupExt::activate_action(&window.window, "person-pane", None);
+            assert!(!pane.is_shown());
+            // Wide again: as the person left it.
+            window.fold(Folded::default());
+            assert!(pane.is_shown());
+            gio::prelude::ActionGroupExt::activate_action(&window.window, "person-pane", None);
+            assert!(!pane.is_shown() && !crate::window_state::get().pane_of(Kind::Mail), "hidden by the person, kept");
         });
     }
 

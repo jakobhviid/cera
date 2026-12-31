@@ -1310,6 +1310,8 @@ fn head(
     // under the date (`message_tools`), so the sender's line keeps its room.
     let buttons = gtk::Box::builder().build();
     let tools_here = tools.head_buttons(message);
+    // Proton's badge for verified mail from Proton, beside the sender's name.
+    first.append(&tools_here.badge);
     buttons.append(&tools_here.answers.shown);
     for button in tools_here.widgets {
         buttons.append(&button);

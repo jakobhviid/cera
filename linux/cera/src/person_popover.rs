@@ -181,6 +181,17 @@ fn open(anchor: &gtk::Widget, host: &Host, person: &Rc<Person>, facts: &Facts, i
     popover.popup();
 }
 
+/// What a row of the person pane does, by its ID, for `whom` (met on `message` where there is one): the popover's act.
+pub fn act_in(host: &Host, anchor: &gtk::Widget, id: &str, whom: &Whom, message: Option<(Arc<OpenAccount>, MessageRow)>) {
+    act(host, anchor, id, &Person { whom: whom.clone(), message });
+}
+
+/// Reads whether `whom` is a contact in the open accounts of `host`, from the stores, and gives the facts to `then`.
+pub fn read_facts(host: &Host, whom: &Whom, then: impl FnOnce(Facts) + 'static) {
+    let read = crate::person_card::read(host.accounts(), whom.user_id.clone(), whom.address.clone());
+    crate::tasks::run(read, then);
+}
+
 /// What a row of the popover does, by its ID, for `person` on `button`.
 fn act(host: &Host, button: &gtk::Widget, id: &str, person: &Person) {
     let Whom { name, address, user_id, .. } = &person.whom;
@@ -238,17 +249,11 @@ fn facts(address: &str, in_contacts: bool) -> PersonFacts {
     PersonFacts { has_address: true, in_contacts, events: crate::calendar::goto::count_with(address) }
 }
 
-fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
-    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
-    // The person's card: the picture, the card's name where the address is on one (DESIGN.md, "A person's name"), the
-    // title and organisation, the address with its lock and badge, the account, the name given when it differs.
-    let card = crate::person_card::card(whom);
-    card.fill(read);
-    card.widget.set_margin_bottom(6);
-    content.append(&card.widget);
+/// The person's actions as rows (the core's `person_actions`, the same in every window), each acting by its ID on a click
+/// or Enter. The popover and the person pane both hold this list.
+pub fn actions(whom: &Whom, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::ListBox {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).css_classes(["navigation-sidebar"]).activate_on_single_click(true).build();
     list.update_property(&[gtk::accessible::Property::Label("Actions")]);
-    let popover = gtk::Popover::builder().child(&content).build();
     // The same rows as Mail's whichever window the name is in (Go To's rule 3).
     for row in person_actions(facts(&whom.address, in_contacts)) {
         let content = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
@@ -262,13 +267,26 @@ fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 's
         line.set_widget_name(&row.id);
         list.append(&line);
     }
-    {
+    list.connect_row_activated(move |_, row| act(&row.widget_name()));
+    list
+}
+
+fn popover(whom: &Whom, read: &Facts, in_contacts: bool, act: impl Fn(&str) + 'static) -> gtk::Popover {
+    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
+    // The person's card: the picture, the card's name where the address is on one (DESIGN.md, "A person's name"), the
+    // title and organisation, the address with its lock and badge, the account, the name given when it differs.
+    let card = crate::person_card::card(whom);
+    card.fill(read);
+    card.widget.set_margin_bottom(6);
+    content.append(&card.widget);
+    let popover = gtk::Popover::builder().child(&content).build();
+    let list = {
         let popover = popover.clone();
-        list.connect_row_activated(move |_, row| {
+        actions(whom, in_contacts, move |id| {
             popover.popdown();
-            act(&row.widget_name());
-        });
-    }
+            act(id);
+        })
+    };
     // The first row is where Enter acts from the start (the list's first row, as Go To highlights its first).
     if let Some(first) = list.row_at_index(0) {
         list.select_row(Some(&first));
