@@ -40,7 +40,7 @@ pub fn level(title: &str, current: &str, learned: Rc<Learned>, chosen: Rc<dyn Fn
     let rows: Vec<Row> = rows(&opened, &clock);
     Level {
         title: title.to_owned(),
-        placeholder: "City, country or UTC offset".to_owned(),
+        placeholder: cera_core::zone_picker::PLACEHOLDER.to_owned(),
         header: None,
         person_card: None,
         rows,

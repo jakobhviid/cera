@@ -759,6 +759,21 @@ impl OpenAccount {
             .collect())
     }
 
+    /// [`Self::waiting_invitations`] from what the store holds alone, with **no request to Proton**: what the Mac's
+    /// toolbar Invitations reads, again whenever the store changes, since a store change must never cause a fetch (the
+    /// calendars are filled whole by their own paced step, docs/design/caching.md).
+    pub async fn held_invitations(&self, calendars: &[CalendarInfo], from: &Zoned, to: &Zoned) -> Result<Vec<EventOccurrence>, MailError> {
+        let own: Vec<CalendarInfo> = calendars.iter().filter(|calendar| calendar.kind == CalendarKind::Mine).cloned().collect();
+        let mut seen = std::collections::HashSet::new();
+        Ok(self
+            .held_period(&own, from, to)
+            .await?
+            .into_iter()
+            .filter(|occurrence| waiting(occurrence, from))
+            .filter(|occurrence| seen.insert((occurrence.calendar_id.clone(), occurrence.event_id.clone())))
+            .collect())
+    }
+
     /// [`Self::occurrences`], `email` the calendar's address, by which the person is found among an event's
     /// attendees.
     ///

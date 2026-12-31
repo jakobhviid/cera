@@ -141,6 +141,86 @@ pub fn paste_when(times: &When, slot: Option<cera_calendar::layout::Minutes>, pe
     moved.ok()
 }
 
+/// A key on the empty time chosen in the grid (DESIGN.md, "Making and changing events"): the arrows, and Shift with Up
+/// and Down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Shift+Up: 15 minutes shorter.
+    Shorter,
+    /// Shift+Down: 15 minutes longer.
+    Longer,
+}
+
+impl SlotKey {
+    /// The key a request names (`up`, `down`, `left`, `right`, `shorter`, `longer`).
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "up" => Self::Up,
+            "down" => Self::Down,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "shorter" => Self::Shorter,
+            "longer" => Self::Longer,
+            _ => return None,
+        })
+    }
+}
+
+type Span = (cera_calendar::layout::Minutes, cera_calendar::layout::Minutes);
+
+/// Where a key takes the empty time chosen from `start` to `end` (the layout's minutes): Up and Down half an hour,
+/// Left and Right a day (in Month a week and a day), Shift+Up and Shift+Down shorter and longer by 15 minutes, as
+/// GNOME's grid moves it; none where the key does nothing there (Shift in Month).
+pub fn slot_stepped(key: SlotKey, month: bool, (start, end): Span) -> Option<Span> {
+    use cera_calendar::editing::{SNAP, civil};
+    use cera_calendar::layout::MINUTES_PER_DAY;
+    use cera_calendar::view::start_of;
+    let length = end - start;
+    let day = start_of(civil(start).date());
+    Some(match key {
+        SlotKey::Shorter if !month => (start, (end - SNAP).max(start + SNAP)),
+        SlotKey::Longer if !month => (start, (end + SNAP).min(day + MINUTES_PER_DAY)),
+        SlotKey::Shorter | SlotKey::Longer => return None,
+        SlotKey::Up if month => (start - 7 * MINUTES_PER_DAY, end - 7 * MINUTES_PER_DAY),
+        SlotKey::Down if month => (start + 7 * MINUTES_PER_DAY, end + 7 * MINUTES_PER_DAY),
+        SlotKey::Up => {
+            let new_start = (start - 30).max(day);
+            (new_start, new_start + length)
+        }
+        SlotKey::Down => {
+            let new_start = (start + 30).min(day + MINUTES_PER_DAY - length.max(SNAP));
+            (new_start, new_start + length)
+        }
+        SlotKey::Left => (start - MINUTES_PER_DAY, end - MINUTES_PER_DAY),
+        SlotKey::Right => (start + MINUTES_PER_DAY, end + MINUTES_PER_DAY),
+    })
+}
+
+/// The empty time chosen with nothing chosen yet in a period: 9:00 to 10:00 of today where the period holds it, else
+/// of its first day; in Month the day.
+pub fn slot_first(period: &cera_calendar::view::Period, today: jiff::civil::Date, month: bool) -> Span {
+    use cera_calendar::view::start_of;
+    let day = if period.contains(today) { today } else { period.first };
+    if month { (start_of(day), start_of(day)) } else { cera_calendar::editing::hour_at(start_of(day) + 9 * 60) }
+}
+
+/// What a screen reader is told of the empty time chosen, as the keys announce it: in Month a day, else a day and its
+/// times, "Monday 28 December, 10:00 to 10:30".
+pub fn slot_words((start, end): Span, month: bool, clock: &dyn Fn(Time) -> String) -> String {
+    let (from, to) = (cera_calendar::editing::civil(start), cera_calendar::editing::civil(end));
+    let date = from.date();
+    if month { date.strftime("%A %-d %B").to_string() } else { format!("{}, {} to {}", date.strftime("%A %-d %B"), clock(from.time()), clock(to.time())) }
+}
+
+/// The empty time chosen as a grid's description says it: "Chosen: Monday 28 December, 10:00 to 10:30".
+pub fn chosen_said(words: &str) -> String {
+    format!("Chosen: {words}")
+}
+
 /// How long the move keys (⌃⌥ or Alt+Shift with the arrows) may rest before their moves go to Proton as one change.
 pub const NUDGE_REST: std::time::Duration = std::time::Duration::from_millis(700);
 
@@ -371,9 +451,83 @@ impl<T> UndoStack<T> {
     }
 }
 
+/// What the held line names for the time zone changed, and for the repeat.
+pub const ZONE_CHANGED: &str = "the time zone";
+pub const REPEAT_CHANGED: &str = "the repeat";
+
+/// "Changed the people of “Lunch”", as GNOME's pane says it.
+pub fn people_said(title: &str) -> String {
+    format!("Changed the people of {}", quoted(title))
+}
+
+/// "Changed the reminders of “Lunch”": an event's own reminders, which tell no one.
+pub fn event_reminders_said(title: &str) -> String {
+    format!("Changed the reminders of {}", quoted(title))
+}
+
+/// "Changed the repeat of “Lunch”".
+pub fn repeat_changed_said(title: &str) -> String {
+    format!("Changed the repeat of {}", quoted(title))
+}
+
+/// The times `when` with the zone of its start (`start`) or of its end (`end`) chosen, each the same on the clock
+/// there; a start chosen while both ends share a zone moves the end with it, as GNOME's Time Zone page moves them
+/// (`cera_calendar::editing::end_in_zone` for an end of its own). None where a zone is not known or the times are all
+/// day.
+pub fn zone_moved(when: &When, start: Option<&str>, end: Option<&str>) -> Option<When> {
+    let When::Timed { start: from, end: to } = when else { return None };
+    let mut moved = when.clone();
+    if let Some(picked) = start.filter(|picked| !picked.is_empty()) {
+        let zone = TimeZone::get(picked).ok()?;
+        let together = to.time_zone().iana_name().is_none() || crate::calendar_pane::same_zone(from.time_zone(), to.time_zone());
+        let again = |at: &jiff::Zoned| at.datetime().to_zoned(zone.clone()).ok();
+        let new_end = if together { again(to)? } else { to.clone() };
+        moved = When::Timed { start: again(from)?, end: new_end };
+    }
+    if let Some(picked) = end.filter(|picked| !picked.is_empty()) {
+        let zone = TimeZone::get(picked).ok()?;
+        let When::Timed { end: to, .. } = &moved else { return None };
+        let shown_in = to.time_zone().clone();
+        moved = cera_calendar::editing::end_in_zone(&moved, &shown_in, &zone);
+    }
+    Some(moved)
+}
+
+/// The addresses typed in Add People's field: each word with an `@`, the commas, semicolons and angle brackets of a
+/// pasted list let go, once each.
+pub fn typed_addresses(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let word = word.trim().trim_start_matches('<').trim_end_matches('>').trim();
+        if word.contains('@') && !found.iter().any(|known| known.eq_ignore_ascii_case(word)) {
+            found.push(word.to_owned());
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zone chosen for the start keeps the clock there and takes the end along where both shared one; an end's own
+    /// zone moves the end alone.
+    #[test]
+    fn a_zone_chosen_keeps_the_clock_there() {
+        let copenhagen = TimeZone::get("Europe/Copenhagen").expect("a zone");
+        let at = |hour| jiff::civil::date(2027, 2, 5).at(hour, 0, 0, 0).to_zoned(copenhagen.clone()).expect("a time");
+        let when = When::Timed { start: at(14), end: at(15) };
+        let Some(When::Timed { start, end }) = zone_moved(&when, Some("America/New_York"), Some("")) else { panic!("not moved") };
+        assert_eq!((start.hour(), end.hour(), end.time_zone().iana_name()), (14, 15, Some("America/New_York")));
+        let Some(When::Timed { start, end }) = zone_moved(&when, None, Some("Asia/Tokyo")) else { panic!("not moved") };
+        assert_eq!((start.time_zone().iana_name(), end.time_zone().iana_name()), (Some("Europe/Copenhagen"), Some("Asia/Tokyo")));
+        assert!(zone_moved(&when, Some("Nowhere/Atlantis"), None).is_none());
+    }
+
+    #[test]
+    fn add_peoples_field_takes_each_address_once() {
+        assert_eq!(typed_addresses("Anna <anna@x.ch>, bo@y.ch; ANNA@x.ch  not-an-address"), ["anna@x.ch", "bo@y.ch"]);
+    }
 
     use crate::calendar::Invited;
     use cera_calendar::recurrence::{Moment, Occurrence};

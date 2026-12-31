@@ -178,7 +178,7 @@ pub fn calendar_menu(calendar: &CalendarInfo) -> Vec<Vec<MenuEntry>> {
 }
 
 /// The acts of a calendar's menu the Mac's window does now (Share… waits for its sheet).
-pub const MAC_CALENDAR_ACTS: &[&str] = &["calendar-only", "calendar-settings", "calendar-import", "calendar-export", "calendar-delete"];
+pub const MAC_CALENDAR_ACTS: &[&str] = &["calendar-only", "calendar-settings", "calendar-share", "calendar-import", "calendar-export", "calendar-delete"];
 
 /// An account's calendars as the window lists them.
 #[derive(Clone, Debug)]
@@ -250,6 +250,7 @@ pub fn sidebar_rows(accounts: &[Listed], shows: &dyn Fn(&str, &CalendarInfo) -> 
                     mark: calendar_mark(calendar).map(|(mark, _)| mark.to_owned()),
                     shown,
                     spoken,
+                    count: 0,
                     menu: calendar_menu(calendar)
                         .into_iter()
                         .enumerate()

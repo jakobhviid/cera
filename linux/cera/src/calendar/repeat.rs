@@ -30,7 +30,7 @@ pub fn page(start: Date, custom: Custom, done: impl Fn(Custom) + 'static) -> adw
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&content));
-    let page = adw::NavigationPage::builder().title("Custom Repeat").child(&toolbar).build();
+    let page = adw::NavigationPage::builder().title(cera_core::calendar_repeat::CUSTOM_REPEAT).child(&toolbar).build();
     page.connect_shown(move |_| {
         interval.grab_focus();
     });
@@ -51,15 +51,15 @@ fn build(start: Date, custom: Custom) -> (adw::PreferencesPage, gtk::SpinButton,
     page.add(&group);
 
     // Every so many, and of what.
-    let every = adw::ActionRow::builder().title("Every").build();
+    let every = adw::ActionRow::builder().title(cera_core::calendar_repeat::EVERY).build();
     let interval = gtk::SpinButton::with_range(1.0, f64::from(custom.frequency.interval_max()), 1.0);
     interval.set_valign(gtk::Align::Center);
     interval.set_value(f64::from(custom.interval.max(1)));
-    interval.update_property(&[gtk::accessible::Property::Label("Every how many")]);
-    let units = gtk::DropDown::from_strings(&["Days", "Weeks", "Months", "Years"]);
+    interval.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_repeat::EVERY_SAID)]);
+    let units = gtk::DropDown::from_strings(&cera_core::calendar_repeat::UNITS);
     units.set_valign(gtk::Align::Center);
     units.set_selected(Frequency::ALL.iter().position(|frequency| *frequency == custom.frequency).unwrap_or(1) as u32);
-    units.update_property(&[gtk::accessible::Property::Label("Repeats by")]);
+    units.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_repeat::UNITS_SAID)]);
     every.add_suffix(&interval);
     every.add_suffix(&units);
     group.add(&every);
@@ -67,7 +67,7 @@ fn build(start: Date, custom: Custom) -> (adw::PreferencesPage, gtk::SpinButton,
     // A week's days, the seven toggles across a row of their own (a title beside them was squeezed to a letter a line,
     // seen on the GNOME VM, 2026-12-28).
     let days_box = gtk::Box::builder().spacing(4).homogeneous(true).hexpand(true).css_classes(["linked"]).build();
-    days_box.update_property(&[gtk::accessible::Property::Label("On these days")]);
+    days_box.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_repeat::DAYS_SAID)]);
     let days_row = gtk::ListBoxRow::builder().activatable(false).selectable(false).child(&days_box).build();
     days_box.set_margin_top(8);
     days_box.set_margin_bottom(8);
@@ -103,16 +103,16 @@ fn build(start: Date, custom: Custom) -> (adw::PreferencesPage, gtk::SpinButton,
         monthly_choices.push((MonthlyOn::LastWeekday, format!("On the Last {}", weekday_name(start.weekday()))));
     }
     let monthly_words: Vec<&str> = monthly_choices.iter().map(|(_, words)| words.as_str()).collect();
-    let monthly = adw::ComboRow::builder().title("On").model(&gtk::StringList::new(&monthly_words)).build();
+    let monthly = adw::ComboRow::builder().title(cera_core::calendar_repeat::MONTHLY).model(&gtk::StringList::new(&monthly_words)).build();
     let now_monthly = if custom.monthly == MonthlyOn::Weekday && place_in_month(start) > 4 { MonthlyOn::LastWeekday } else { custom.monthly };
     monthly.set_selected(monthly_choices.iter().position(|(on, _)| *on == now_monthly).unwrap_or(0) as u32);
     group.add(&monthly);
 
     // How it ends.
     let ends_group = adw::PreferencesGroup::new();
-    let ends = adw::ComboRow::builder().title("Ends").model(&gtk::StringList::new(&["Never", "After", "On Date"])).build();
-    let times = adw::SpinRow::builder().title("Times").adjustment(&gtk::Adjustment::new(10.0, 1.0, f64::from(COUNT_MAX), 1.0, 5.0, 0.0)).build();
-    let until_row = adw::ActionRow::builder().title("On").build();
+    let ends = adw::ComboRow::builder().title(cera_core::calendar_repeat::ENDS).model(&gtk::StringList::new(&cera_core::calendar_repeat::ENDS_CHOICES)).build();
+    let times = adw::SpinRow::builder().title(cera_core::calendar_repeat::TIMES).adjustment(&gtk::Adjustment::new(10.0, 1.0, f64::from(COUNT_MAX), 1.0, 5.0, 0.0)).build();
+    let until_row = adw::ActionRow::builder().title(cera_core::calendar_repeat::UNTIL).build();
     let until_day = Rc::new(RefCell::new(match custom.ends {
         Ends::On(day) => day,
         _ => start.checked_add(jiff::Span::new().months(1)).unwrap_or(start).min(LAST_DAY),

@@ -1046,20 +1046,14 @@ fn more_name(date: Date, count: usize) -> String {
 /// What a screen reader is told of the empty time chosen (as the arrows announce it): in Month a day, else a day and
 /// its times, "Monday 28 December, 10:00 to 10:30".
 pub fn slot_words(slot: (Minutes, Minutes), month: bool) -> String {
-    let (from, to) = (cera_calendar::editing::civil(slot.0), cera_calendar::editing::civil(slot.1));
-    let date = from.date();
-    if month {
-        date.strftime("%A %-d %B").to_string()
-    } else {
-        format!("{}, {} to {}", date.strftime("%A %-d %B"), clock(from.time()), clock(to.time()))
-    }
+    cera_core::calendar_edits::slot_words(slot, month, &clock)
 }
 
 /// Gives a grid the empty time chosen as its description, which a screen reader says after its name as the focus
 /// enters it; none chosen, the description goes.
 fn describe_chosen(canvas: &Canvas, words: Option<&str>) {
     match words {
-        Some(words) => canvas.update_property(&[gtk::accessible::Property::Description(&format!("Chosen: {words}"))]),
+        Some(words) => canvas.update_property(&[gtk::accessible::Property::Description(&cera_core::calendar_edits::chosen_said(words))]),
         None => canvas.reset_property(gtk::AccessibleProperty::Description),
     }
 }

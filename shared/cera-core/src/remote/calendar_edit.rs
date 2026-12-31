@@ -141,11 +141,36 @@ fn changed_name(edit: &EventEdit) -> &'static str {
         EventEdit::Notes { .. } => edits::NOTES_CHANGED,
         EventEdit::When { .. } => edits::TIME_CHANGED,
         EventEdit::Calendar { .. } => "the calendar",
+        EventEdit::Zone { .. } => edits::ZONE_CHANGED,
+        EventEdit::Repeat { .. } | EventEdit::Custom { .. } => edits::REPEAT_CHANGED,
+        EventEdit::AddPeople { .. } | EventEdit::RemovePerson { .. } => cera_calendar::pane::PEOPLE_CHANGED,
+        EventEdit::AddReminder | EventEdit::RemoveReminder { .. } | EventEdit::SetReminder { .. } | EventEdit::CalendarReminders => cera_calendar::pane::REMINDERS_CHANGED,
+    }
+}
+
+/// What a change is made over beside the event's fields: the zone shown, the week's first day (for Repeat's named
+/// rules) and the calendar's own reminders (what an event with none of its own has).
+pub(super) struct Applying {
+    pub(super) zone: TimeZone,
+    pub(super) week_start: jiff::civil::Weekday,
+    pub(super) details: Option<crate::calendar::CalendarDetails>,
+}
+
+/// The reminders shown for `fields`: its own, else the calendar's.
+fn reminders_shown(fields: &EventFields, applying: &Applying) -> Vec<crate::calendar::Reminder> {
+    let all_day = matches!(Times::from(fields.when.clone()), Times::AllDay { .. });
+    match &fields.reminders {
+        Some(own) => own.clone(),
+        None => applying.details.as_ref().map(|calendar| if all_day { calendar.all_day_reminders.clone() } else { calendar.timed_reminders.clone() }).unwrap_or_default(),
     }
 }
 
 /// `edit` made to `fields`; false where its times do not read.
-fn apply(fields: &mut EventFields, edit: &EventEdit, zone: &TimeZone) -> bool {
+fn apply(fields: &mut EventFields, edit: &EventEdit, applying: &Applying) -> bool {
+    let zone = &applying.zone;
+    let times = Times::from(fields.when.clone());
+    let all_day = matches!(times, Times::AllDay { .. });
+    let start = crate::calendar::found::first_day(&times, zone);
     match edit {
         EventEdit::Title { text } => fields.title = text.trim().to_owned(),
         EventEdit::Place { text } => fields.location = text.trim().to_owned(),
@@ -155,6 +180,45 @@ fn apply(fields: &mut EventFields, edit: &EventEdit, zone: &TimeZone) -> bool {
             None => return false,
         },
         EventEdit::Calendar { .. } => {}
+        EventEdit::Zone { start, end } => match edits::zone_moved(&times, Some(start.as_str()), Some(end.as_str())) {
+            Some(when) => fields.when = when.into(),
+            None => return false,
+        },
+        EventEdit::Repeat { choice } => match crate::calendar_repeat::rule_of_choice(choice, start, applying.week_start, all_day, zone) {
+            Some(rule) => fields.repeat = rule,
+            None => return false,
+        },
+        EventEdit::Custom { chosen } => fields.repeat = Some(crate::calendar_repeat::custom_of(chosen, start).rule(start, all_day, zone)),
+        EventEdit::AddPeople { text } => {
+            for email in edits::typed_addresses(text) {
+                if !fields.attendees.iter().any(|invitee| invitee.email.eq_ignore_ascii_case(&email)) {
+                    fields.attendees.push(crate::calendar::Invitee::new(email));
+                }
+            }
+        }
+        EventEdit::RemovePerson { email } => fields.attendees.retain(|invitee| !invitee.email.eq_ignore_ascii_case(email)),
+        EventEdit::AddReminder => {
+            let mut now = reminders_shown(fields, applying);
+            now.push(crate::calendar_sheets::added_reminder(all_day));
+            fields.reminders = Some(now);
+        }
+        EventEdit::RemoveReminder { at } => {
+            let mut now = reminders_shown(fields, applying);
+            let at = usize::try_from(*at).unwrap_or(usize::MAX);
+            if at < now.len() {
+                now.remove(at);
+            }
+            fields.reminders = Some(now);
+        }
+        EventEdit::SetReminder { at, value, email } => {
+            let mut now = reminders_shown(fields, applying);
+            if let Some(row) = now.get_mut(usize::try_from(*at).unwrap_or(usize::MAX)) {
+                row.minutes_before = value.parse().unwrap_or(row.minutes_before);
+                row.by_email = *email;
+            }
+            fields.reminders = Some(now);
+        }
+        EventEdit::CalendarReminders => fields.reminders = None,
     }
     true
 }
@@ -165,7 +229,10 @@ fn edit_said(edit: &EventEdit, title: &str) -> String {
         EventEdit::Title { text } => edits::renamed_said(text.trim()),
         EventEdit::Place { .. } => edits::place_said(title),
         EventEdit::Notes { .. } => edits::notes_said(title),
-        EventEdit::When { .. } | EventEdit::Calendar { .. } => edits::retimed_said(title),
+        EventEdit::When { .. } | EventEdit::Calendar { .. } | EventEdit::Zone { .. } => edits::retimed_said(title),
+        EventEdit::Repeat { .. } | EventEdit::Custom { .. } => edits::repeat_changed_said(title),
+        EventEdit::AddPeople { .. } | EventEdit::RemovePerson { .. } => edits::people_said(title),
+        EventEdit::AddReminder | EventEdit::RemoveReminder { .. } | EventEdit::SetReminder { .. } | EventEdit::CalendarReminders => edits::event_reminders_said(title),
     }
 }
 
@@ -202,8 +269,31 @@ impl Edits {
     fn held_bar(&self, key: &str, item: &Item, names: &CardNames) -> Option<HeldBar> {
         let kept = locked(&self.kept);
         let edits = kept.get(key).filter(|edits| !edits.is_empty())?;
-        let changed: Vec<&str> = edits.iter().map(changed_name).collect();
-        Some(pane::held_bar(item, &changed, None, true, &names_of(names, &item.user_id)))
+        let mut changed: Vec<&str> = Vec::new();
+        for name in edits.iter().map(changed_name) {
+            if !changed.contains(&name) {
+                changed.push(name);
+            }
+        }
+        // The people as the changes kept leave them, where they change them: who is told of what.
+        let people_after = edits.iter().any(|edit| matches!(edit, EventEdit::AddPeople { .. } | EventEdit::RemovePerson { .. })).then(|| {
+            let mut after: Vec<String> = item.occurrence.attendees.iter().map(|attendee| attendee.person.email.clone()).collect();
+            for edit in edits {
+                match edit {
+                    EventEdit::AddPeople { text } => {
+                        for email in edits::typed_addresses(text) {
+                            if !after.iter().any(|known| known.eq_ignore_ascii_case(&email)) {
+                                after.push(email);
+                            }
+                        }
+                    }
+                    EventEdit::RemovePerson { email } => after.retain(|known| !known.eq_ignore_ascii_case(email)),
+                    _ => {}
+                }
+            }
+            after
+        });
+        Some(pane::held_bar(item, &changed, people_after.as_deref(), true, &names_of(names, &item.user_id)))
     }
 }
 
@@ -211,6 +301,30 @@ impl Edits {
 fn say(inner: &Inner, words: String, retry: bool) {
     let undo = inner.calendar_edits.undoable();
     let Ok(frame) = Frame::of(&FromCore::CalendarSaid { words, undo, retry }) else { return };
+    to_calendars(inner, &frame);
+}
+
+/// Where the move keys have put the event `key` so far, drawn as a ghost by every Calendar app until the keys rest
+/// (`None` then): its times as the grid lays them out, and what a screen reader says.
+fn ghost(inner: &Inner, key: &str, when: Option<&Times>) {
+    let zone = zone_shown();
+    let ghost = when.map(|when| {
+        let clock = clock_of(inner, &zone);
+        let first = crate::calendar::found::first_day(when, &zone);
+        let today = Zoned::now().with_time_zone(zone.clone()).date();
+        let (_, words) = cera_calendar::card::when_lines(when, &zone, today, &clock);
+        let into_first = |at: &Zoned| i32::try_from(cera_calendar::view::minutes_of(at.with_time_zone(zone.clone()).datetime()) - cera_calendar::view::start_of(first)).unwrap_or(0);
+        let (all_day, last, start, end) = match when {
+            Times::AllDay { last, .. } => (true, *last, 0, 0),
+            Times::Timed { start, end } => (false, end.with_time_zone(zone.clone()).date(), into_first(start), into_first(end)),
+        };
+        cera_wire::calendar::EventGhost { key: key.to_owned(), all_day, date: first.to_string(), days: u32::try_from((last - first).get_days() + 1).unwrap_or(1).max(1), start, end, words }
+    });
+    let Ok(frame) = Frame::of(&FromCore::CalendarGhost { key: key.to_owned(), ghost }) else { return };
+    to_calendars(inner, &frame);
+}
+
+fn to_calendars(inner: &Inner, frame: &Frame) {
     let open: Vec<mpsc::Sender<Frame>> = inner.routes().open.iter().filter(|(_, app, _)| *app == App::Calendar).map(|(_, _, sender)| sender.clone()).collect();
     for sender in open {
         let frame = frame.clone();
@@ -232,7 +346,10 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
     | CalendarRequest::Answer { key, .. }
     | CalendarRequest::Duplicate { key }
     | CalendarRequest::Nudge { key, .. }
-    | CalendarRequest::Copy { key } = &mut request
+    | CalendarRequest::Copy { key }
+    | CalendarRequest::Note { key, .. }
+    | CalendarRequest::Mail { key, .. }
+    | CalendarRequest::Repeat { key, .. } = &mut request
     {
         *key = crate::calendar_window::item_key(key).to_owned();
     }
@@ -242,7 +359,9 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Edit { key, edit, scope } => Box::pin(edit_of(inner, &key, edit, scope.as_deref())).await,
         CalendarRequest::Leave { key, scope } => Box::pin(leave(inner, &key, scope.as_deref())).await,
         CalendarRequest::Discard { key } => discard(inner, &key),
-        CalendarRequest::Drag { key, days, minutes, end_only, copy, scope } => Box::pin(dragged(inner, &key, (days, minutes, end_only), copy, scope.as_deref())).await,
+        CalendarRequest::Drag { key, days, minutes, end_only, start_only, to, copy, scope } => {
+            Box::pin(dragged(inner, &key, Dragged { days, minutes, end_only, start_only, to }, copy, scope.as_deref())).await
+        }
         CalendarRequest::Delete { key, scope } => Box::pin(delete(inner, &key, scope.as_deref())).await,
         CalendarRequest::Remove { key } => Box::pin(remove(inner, &key)).await,
         CalendarRequest::Answer { key, answer: act, note } => Box::pin(answer(inner, &key, &act, note)).await,
@@ -253,6 +372,16 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::Nudge { key, by, scope } => Box::pin(nudge(inner, &key, &by, scope.as_deref())).await,
         CalendarRequest::Copy { key } => Box::pin(copy(inner, &key)).await,
         CalendarRequest::Paste { view, date, slot } => Box::pin(paste(inner, view, &date, slot.as_deref())).await,
+        CalendarRequest::Invitations => Box::pin(super::calendar_more::invitations(inner)).await,
+        CalendarRequest::Note { key, note, answer } => Box::pin(super::calendar_more::note(inner, &key, &note, answer.as_deref())).await,
+        CalendarRequest::Mail { key, act } => Box::pin(super::calendar_more::mail(inner, &key, &act)).await,
+        CalendarRequest::Repeat { key, chosen } => Box::pin(super::calendar_more::repeat(inner, &key, chosen)).await,
+        CalendarRequest::UpNext { date } => Box::pin(super::calendar_more::up_next(inner, &date)).await,
+        CalendarRequest::Slot { view, date, chosen, at, by } => super::calendar_more::slot(inner, view, &date, chosen.as_ref(), at.as_deref(), &by),
+        CalendarRequest::NewEventWith { name, address } => Box::pin(super::calendar_more::new_event_with(inner, &name, &address)).await,
+        CalendarRequest::Share { calendar } => Box::pin(super::calendar_share::open(inner, &calendar)).await,
+        CalendarRequest::ShareEdit { session, edit } => Box::pin(super::calendar_share::edit(inner, session, edit)).await,
+        CalendarRequest::ShareClose { session } => super::calendar_share::close(inner, session),
         // The calendars' sheets are `calendar_sheet`'s.
         CalendarRequest::Sheet { .. }
         | CalendarRequest::SheetEdit { .. }
@@ -280,6 +409,13 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
     let held = inner.calendar_edits.held_bar(key, &item, &names);
     let scope = locked(&inner.calendar_edits.scopes).get(key).copied();
     let now = Zoned::now().with_time_zone(zone.clone());
+    // An invitation standing: the person's copy as the store keeps it (no request), for their note and what the
+    // organiser's last update changed, as GNOME's card reads it.
+    let standing = item.occurrence.invited.is_some() && !item.occurrence.cancelled;
+    let copy = if standing { open.own_copy(&item.calendar, &item.occurrence.event_id).await.ok() } else { None };
+    let own_address = item.calendar.email.to_lowercase();
+    let given_note = copy.as_ref().and_then(|copy| copy.notes.get(&own_address).cloned());
+    let changed = copy.as_ref().and_then(|copy| copy.changed.as_ref()).and_then(|(was, now_copy)| cera_calendar::invitee::changed_words(was, now_copy, &zone, now.date(), &clock));
     let making = Making {
         item: &item,
         fields: fields.as_ref(),
@@ -292,6 +428,8 @@ async fn pane_of(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
         name_of: &name_of,
         held,
         scope,
+        given_note: given_note.as_deref(),
+        changed,
     };
     CalendarAnswer::Pane { pane: pane::pane(&making) }
 }
@@ -380,11 +518,50 @@ fn dragged_to(when: &Times, (days, minutes, end_only): (i32, i32, bool), zone: &
     editing::starting_at(&moved, editing::snap(start + minutes), zone).ok()
 }
 
+/// A drag as the grid gives it: by days and minutes (its end alone, or its start alone from the top edge), or to a
+/// place (`to`: `all-day`, the all-day row of the day it was on; or `YYYY-MM-DDTHH:MM`, the hours at that time).
+pub(super) struct Dragged {
+    days: i32,
+    minutes: i32,
+    end_only: bool,
+    start_only: bool,
+    to: Option<String>,
+}
+
+/// Where a drag leaves `when`.
+fn dragged_where(when: &Times, drag: &Dragged, zone: &TimeZone) -> Option<Times> {
+    use cera_calendar::editing;
+    match drag.to.as_deref() {
+        Some("all-day") => {
+            let moved = editing::by_days(when, i64::from(drag.days), zone).ok()?;
+            let first = crate::calendar::found::first_day(&moved, zone);
+            return Some(Times::AllDay { first, last: first });
+        }
+        Some(at) => {
+            let at = cera_calendar::view::minutes_of(at.get(..16)?.parse().ok()?);
+            let start = editing::snap(at);
+            return match when {
+                Times::AllDay { .. } => editing::timed(start, start + editing::DEFAULT_LENGTH, zone).ok(),
+                Times::Timed { .. } => editing::starting_at(when, start, zone).ok(),
+            };
+        }
+        None => {}
+    }
+    if drag.start_only {
+        let Times::Timed { start, end } = when else { return None };
+        let start_at = cera_calendar::view::minutes_of(start.with_time_zone(zone.clone()).datetime());
+        let end_at = cera_calendar::view::minutes_of(end.with_time_zone(zone.clone()).datetime());
+        let new_start = editing::snap(start_at + i64::from(drag.days) * 1440 + i64::from(drag.minutes)).min(end_at - editing::SNAP);
+        return editing::timed(new_start, end_at, zone).ok();
+    }
+    dragged_to(when, (drag.days, drag.minutes, drag.end_only), zone)
+}
+
 /// A drag's move or resize of the event `key`, or a copy where it was dropped.
-async fn dragged(inner: &Arc<Inner>, key: &str, by: (i32, i32, bool), copy: bool, scope: Option<&str>) -> CalendarAnswer {
+async fn dragged(inner: &Arc<Inner>, key: &str, drag: Dragged, copy: bool, scope: Option<&str>) -> CalendarAnswer {
     let Some(found) = inner.calendars.found(key) else { return gone() };
     let zone = zone_shown();
-    let Some(when) = dragged_to(&found.item.occurrence.occurrence.when, by, &zone) else { return refused("That time does not read", false) };
+    let Some(when) = dragged_where(&found.item.occurrence.occurrence.when, &drag, &zone) else { return refused("That time does not read", false) };
     if when == found.item.occurrence.occurrence.when && !copy {
         return CalendarAnswer::Nothing;
     }
@@ -424,6 +601,7 @@ async fn nudge(inner: &Arc<Inner>, key: &str, by: &str, scope: Option<&str>) -> 
             _ => (found.item.occurrence.occurrence.when.clone(), 0),
         };
         let Some(when) = edits::nudged(&from, by, &zone) else { return refused("That time does not read", false) };
+        ghost(inner, key, Some(&when));
         nudging.insert(key.to_owned(), Nudging { when, press, asked: false });
         press
     };
@@ -437,8 +615,13 @@ async fn nudge(inner: &Arc<Inner>, key: &str, by: &str, scope: Option<&str>) -> 
     };
     let Some(when) = when else { return CalendarAnswer::Nothing };
     // Read again: the event as it stands once the keys rest.
-    let Some(found) = inner.calendars.found(key) else { return gone() };
-    nudge_made(inner, &found, when, scope).await
+    let Some(found) = inner.calendars.found(key) else {
+        ghost(inner, key, None);
+        return gone();
+    };
+    let answer = nudge_made(inner, &found, when, scope).await;
+    ghost(inner, key, None);
+    answer
 }
 
 /// The keys' move of the event `found` to `when`, made as a drag's move is; kept where the series' question comes first.
@@ -572,8 +755,9 @@ async fn change(inner: &Arc<Inner>, found: &Found, changes: Vec<EventEdit>, (wha
         Err(problem) => return refused(edits::read_failed(&problem), true),
     };
     let before = fields.clone();
+    let applying = Applying { zone: zone.clone(), week_start: inner.calendars.week_start(), details: open.kept_calendar_details(&item.calendar.id).await };
     for each in &changes {
-        if !apply(&mut fields, each, &zone) {
+        if !apply(&mut fields, each, &applying) {
             return refused("That time does not read", false);
         }
     }
@@ -595,13 +779,23 @@ async fn change(inner: &Arc<Inner>, found: &Found, changes: Vec<EventEdit>, (wha
         (true, true) => HeldTimes::Kept,
         (true, false) => HeldTimes::Moved { was: before.when.clone() },
     };
+    // The first people added to an event with none, where Proton's Add Proton Meet Links Automatically is on, give
+    // it a link with the change, as GNOME's pane adds one.
+    let first_people = before.attendees.is_empty() && !fields.attendees.is_empty();
     if told.is_empty() {
         let said = crate::calendar::said_told(&said, crate::calendar::told_words(&told, with_people).as_deref());
         return made(inner, open, (what, &named), said, open.change(&target, which, &fields).await);
     }
     let shown = Shown::Changed { calendar_id: target.calendar_id.clone(), event_id: target.event_id.clone(), fields: fields.clone(), times };
     let writing = Arc::clone(open);
-    held(inner, open, (what, &named, false), said, told, shown, async move { writing.change(&target, which, &fields).await }).await
+    let sending = async move {
+        let mut fields = fields;
+        if first_people && writing.adds_meet_link(&target.calendar_id, &before.attendees, &fields).await.unwrap_or(false) {
+            fields.conference = Some(writing.create_meet_link(&target.calendar_id, &fields.title).await?);
+        }
+        writing.change(&target, which, &fields).await
+    };
+    held(inner, open, (what, &named, false), said, told, shown, sending).await
 }
 
 /// The series' question as the app asks it, in a popover on the event.
@@ -731,7 +925,7 @@ fn chosen_of((all_day, start, end): (bool, &str, &str), zone: &TimeZone) -> Opti
 }
 
 /// The new event's card for the sentence typed so far.
-async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> CalendarAnswer {
+pub(super) async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> CalendarAnswer {
     let Some((open, calendar, week_start)) = inner.calendars.new_event_calendar() else {
         return CalendarAnswer::NewCard { card: NewCard { refused: Some(edits::NO_CALENDAR.to_owned()), ..NewCard::default() } };
     };
@@ -761,7 +955,7 @@ async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> 
                 text: if people.is_empty() { cera_calendar::new_card::ADD_PEOPLE.to_owned() } else { String::new() },
                 people: people.iter().map(|person| {
                     let (name, second) = person.words();
-                    cera_wire::calendar::PanePerson { name, second, mark: "waiting".into(), email: person.email.clone() }
+                    cera_wire::calendar::PanePerson { name, second, mark: "waiting".into(), email: person.email.clone(), removable: false }
                 }).collect(),
                 ..PaneGroup::default()
             },
@@ -793,6 +987,7 @@ async fn new_card(inner: &Arc<Inner>, text: &str, times: (bool, &str, &str)) -> 
         button_said: cera_calendar::new_card::add_said(changed, &people, meet),
         date: first.to_string(),
         refused: None,
+        text: String::new(),
     };
     CalendarAnswer::NewCard { card }
 }

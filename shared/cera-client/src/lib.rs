@@ -71,6 +71,8 @@ pub enum Event {
     Flights(Vec<Flight>),
     /// What the core says of a change to events, made or refused (a Calendar app's), with an Undo or Try Again.
     CalendarSaid { words: String, undo: bool, retry: bool },
+    /// Where the move keys put an event until they rest (a Calendar app's), none once made.
+    CalendarGhost { key: String, ghost: Option<cera_wire::calendar::EventGhost> },
     /// The connection ended: the app says "Reconnecting…" and connects again.
     Ended,
 }
@@ -566,6 +568,9 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::CalendarSaid { words, undo, retry } => {
                 let _ = events.send(Event::CalendarSaid { words, undo, retry });
+            }
+            FromCore::CalendarGhost { key, ghost } => {
+                let _ = events.send(Event::CalendarGhost { key, ghost });
             }
             FromCore::Reading { ask, answer } => {
                 if let Some(answered) = shared.state().readings.remove(&ask) {

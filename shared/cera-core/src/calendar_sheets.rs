@@ -716,20 +716,19 @@ fn colours(chosen: &str, enabled: bool) -> SheetField {
     SheetField { key: "colour".into(), kind: "colours".into(), title: COLOUR.into(), value: chosen.into(), enabled, choices, ..SheetField::default() }
 }
 
+/// Reminders as a sheet's or a card's rows: each one's time among the form's choices, and whether by email.
+pub fn reminder_rows(rows: &[Reminder], all_day: bool, clock: &dyn Fn(Time) -> String) -> Vec<SheetReminder> {
+    rows.iter()
+        .map(|row| SheetReminder { value: row.minutes_before.to_string(), email: row.by_email, choices: reminder_choices(row.minutes_before, all_day, clock), said: REMINDER.into() })
+        .collect()
+}
+
 fn reminders(key: &str, rows: &[Reminder], all_day: bool, clock: &dyn Fn(Time) -> String) -> SheetField {
     SheetField {
         key: key.into(),
         kind: "reminders".into(),
         enabled: true,
-        reminders: rows
-            .iter()
-            .map(|row| SheetReminder {
-                value: row.minutes_before.to_string(),
-                email: row.by_email,
-                choices: reminder_choices(row.minutes_before, all_day, clock),
-                said: REMINDER.into(),
-            })
-            .collect(),
+        reminders: reminder_rows(rows, all_day, clock),
         kinds: REMINDER_KINDS.iter().enumerate().map(|(at, words)| SheetChoice { value: at.to_string(), words: (*words).to_owned() }).collect(),
         add: ADD_NOTIFICATION.into(),
         remove: REMOVE_REMINDER.into(),

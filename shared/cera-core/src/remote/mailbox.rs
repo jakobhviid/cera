@@ -134,6 +134,53 @@ pub(super) struct State {
     pub(super) failed: Option<String>,
     /// The row opens no list (an account's section), or is not there any more.
     pub(super) missing: bool,
+    /// The events Proton's invitation mails are about, by the feed's account and the row's ID, as the store names them
+    /// (`invite_names`): the rows say them in place of Proton's subject.
+    pub(super) invites: std::collections::HashMap<(usize, u64), crate::invite_names::InviteName>,
+}
+
+/// How long a row the store could not name waits before it is asked again, as GNOME's rows wait (`invite_rows`).
+const NAME_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What each invitation mail's row was told, by its account, ID and subject: its event, or none since that moment.
+type Named = std::collections::HashMap<(String, u64, String), (Option<crate::invite_names::InviteName>, std::time::Instant)>;
+
+/// Names the events of the invitation mails among `state`'s rows from the store (no request), each asked once and an
+/// unnamed one again a minute later, as GNOME's list names them.
+async fn name_invites(state: &mut State, named: &mut Named) {
+    let mut asking: std::collections::HashMap<usize, Vec<(u64, String, Vec<String>)>> = std::collections::HashMap::new();
+    for feed in &state.rows {
+        if crate::invite_names::read_subject(&feed.row.subject).is_none() {
+            continue;
+        }
+        let Some(user) = state.users.get(feed.account) else { continue };
+        let key = (user.clone(), feed.row.id, feed.row.subject.clone());
+        if named.get(&key).is_some_and(|(name, at)| name.is_some() || at.elapsed() < NAME_AGAIN_AFTER) {
+            continue;
+        }
+        let mut from: Vec<String> = feed.row.senders.iter().map(|sender| sender.address.clone()).collect();
+        if from.is_empty() {
+            from.push(feed.row.from.clone());
+        }
+        asking.entry(feed.account).or_default().push((feed.row.id, feed.row.subject.clone(), from));
+    }
+    for (account, mails) in asking {
+        let (Some((open, _)), Some(user)) = (state.opened.get(account), state.users.get(account)) else { continue };
+        let asked: Vec<crate::invite_names::Mail<'_>> = mails.iter().map(|(id, subject, from)| crate::invite_names::Mail { id: *id, subject, from }).collect();
+        let mut found = open.invite_names(&asked, &jiff::tz::TimeZone::system()).await.unwrap_or_default();
+        for (id, subject, _) in &mails {
+            named.insert((user.clone(), *id, subject.clone()), (found.remove(id), std::time::Instant::now()));
+        }
+    }
+    state.invites = state
+        .rows
+        .iter()
+        .filter_map(|feed| {
+            let user = state.users.get(feed.account)?;
+            let (name, _) = named.get(&(user.clone(), feed.row.id, feed.row.subject.clone()))?;
+            Some(((feed.account, feed.row.id), name.clone()?))
+        })
+        .collect();
 }
 
 impl State {
@@ -218,6 +265,7 @@ async fn accounts_now(served: &[Served]) -> Vec<(String, String, Places, Arc<Ope
 /// by the core's `Feed`.
 async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>, mut asked: mpsc::UnboundedReceiver<()>) {
     let Some(mut accounts) = inner.upgrade().map(|inner| inner.accounts.subscribe()) else { return };
+    let mut named = Named::new();
     loop {
         let served = Arc::clone(&accounts.borrow_and_update());
         let data = inner.upgrade().and_then(|inner| inner.serving.data.clone());
@@ -277,6 +325,7 @@ async fn keep(inner: Weak<Inner>, key: String, sender: watch::Sender<Arc<State>>
                 () = woken.notified() => {
                     let taken = feed.take();
                     state.rows = feed.rows();
+                    name_invites(&mut state, &mut named).await;
                     state.complete = taken.complete;
                     state.partial = taken.partial;
                     state.held = taken.held;
@@ -361,7 +410,13 @@ pub(super) fn rows(state: &State, clock: &Clock, preferences: &Preferences) -> O
         let Some(key) = state.key_of(feed) else { continue };
         let (Some(user), Some((_, place))) = (state.users.get(feed.account), state.opened.get(feed.account)) else { continue };
         let time = mail_window::row_time(feed.row.time, &now, &**clock);
-        let words = mail_window::row_words(feed, &names, Some(user), recipients, &time);
+        let mut words = mail_window::row_words(feed, &names, Some(user), recipients, &time);
+        // An invitation's mail says its event where the store names it, after the row's own words (`invite_names`).
+        if let Some(name) = state.invites.get(&(feed.account, feed.row.id)) {
+            let said = name.row_subject(&now, &|at: &jiff::Zoned| clock(at));
+            words.spoken = words.spoken.replacen(&words.subject, &said, 1);
+            words.subject = said;
+        }
         let hover = if preferences.hover_actions {
             crate::hover::buttons(preferences.hover_choice, state.opening.kind, &feed.row)
                 .into_iter()

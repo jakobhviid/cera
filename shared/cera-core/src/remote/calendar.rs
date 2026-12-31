@@ -147,7 +147,23 @@ pub(super) struct Calendars {
     steps: Steps,
     /// What the store holds of the shown calendars, for Search, while a search is open.
     loaded: Mutex<Weak<Shared<Arc<Loaded>>>>,
+    /// The invitations waiting, while a sidebar is open (the toolbar's Invitations).
+    invited: Mutex<Weak<Shared<Arc<Invited>>>>,
 }
+
+/// The invitations waiting for the person's answer, from every account, as last read: none until first read.
+#[derive(Clone, Default)]
+pub(super) struct Invited {
+    pub(super) items: Option<Vec<Item>>,
+}
+
+/// How often a ring reads the invitations again at most, as GNOME's window reads its Invitations row: they are half a
+/// year of the person's calendars, and an answer given here is shown on its own path.
+const INVITATIONS_EVERY: Duration = Duration::from_secs(10);
+
+/// How long the invitations wait once the calendars are listed, so the period shown is read first, as GNOME reads its
+/// Invitations row after the window's own read.
+const INVITATIONS_AFTER: Duration = Duration::from_secs(2);
 
 impl Calendars {
     fn shown(&self, data: Option<&std::path::Path>) -> &watch::Sender<Shown> {
@@ -199,13 +215,19 @@ pub(super) struct Found {
 }
 
 impl Calendars {
-    /// The event the occurrence's key `key` names (`<user>/<calendar>/<event>/<minute>`), among the periods open.
+    /// The event the occurrence's key `key` names (`<user>/<calendar>/<event>/<minute>`), among the periods open and
+    /// the invitations waiting.
     pub(super) fn found(&self, key: &str) -> Option<Found> {
         let zone = zone();
         let item = {
             let readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
             readings.values().filter_map(|(reading, _)| reading.upgrade()).find_map(|reading| reading.current.borrow().items.iter().find(|item| item.key(&zone) == key).cloned())
-        }?;
+        };
+        let item = item.or_else(|| {
+            let invited = self.invited.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+            let invited = invited.current.borrow();
+            invited.items.as_ref()?.iter().find(|item| item.key(&zone) == key).cloned()
+        })?;
         let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
         let lists = Arc::clone(&lists.current.borrow());
         let account = lists.accounts().iter().find(|account| account.user_id == item.user_id)?;
@@ -262,6 +284,25 @@ impl Calendars {
                 })
                 .collect(),
         )
+    }
+
+    /// The invitations waiting, shared by every sidebar open, read once the calendars are listed and again a while
+    /// after a store rings.
+    fn invited(&self, lists: &Arc<Shared<Arc<Lists>>>) -> Arc<Shared<Arc<Invited>>> {
+        let lists_now = lists.current.clone();
+        shared(&self.invited, Arc::new(Invited::default()), move |sender| tokio::spawn(keep_invited(lists_now, sender)))
+    }
+
+    /// The invitations waiting as last read (none while no sidebar is open or before the first read).
+    pub(super) fn invitations(&self) -> Option<Vec<Item>> {
+        let invited = self.invited.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+        invited.current.borrow().items.clone()
+    }
+
+    /// The events laid out on `day` by a period open in an app (none where no open period holds it).
+    pub(super) fn items_on(&self, day: Date) -> Option<Vec<Item>> {
+        let readings = self.readings.lock().unwrap_or_else(PoisonError::into_inner);
+        readings.iter().filter(|((first, last), _)| *first <= day && day <= *last).find_map(|(_, (reading, _))| reading.upgrade()).map(|reading| reading.current.borrow().items.clone())
     }
 
     /// The day weeks start on, as the period's rows have it.
@@ -342,6 +383,82 @@ async fn keep_lists(
             }
         }
     }
+}
+
+/// Reads the invitations waiting once the calendars are listed (after [`INVITATIONS_AFTER`]), again when the accounts
+/// or their calendars change, and a while after a store rings, at most every [`INVITATIONS_EVERY`].
+async fn keep_invited(mut lists: watch::Receiver<Arc<Lists>>, sender: watch::Sender<Arc<Invited>>) {
+    while lists.borrow_and_update().accounts.is_none() {
+        if lists.changed().await.is_err() {
+            return;
+        }
+    }
+    tokio::time::sleep(INVITATIONS_AFTER).await;
+    let (rang, mut rings) = mpsc::unbounded_channel::<()>();
+    let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
+    let mut watched: Vec<String> = Vec::new();
+    // Which calendars were read: showing or hiding one reads nothing again (every calendar of one's own is read).
+    let mut read_for: Vec<(String, Vec<String>)> = Vec::new();
+    let mut last: Option<Instant> = None;
+    let mut read_now = true;
+    loop {
+        if read_now {
+            let now = Arc::clone(&lists.borrow_and_update());
+            rewatch(&now, &rang, &mut watched, &mut watching);
+            read_for = calendars_of(&now);
+            sender.send_replace(Arc::new(Invited { items: Some(read_invited(&now).await) }));
+            last = Some(Instant::now());
+        }
+        tokio::select! {
+            changed = lists.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                read_now = calendars_of(&lists.borrow()) != read_for;
+            }
+            Some(()) = rings.recv() => {
+                quiet(&mut rings).await;
+                if let Some(since) = last.map(|at| at.elapsed()).filter(|since| *since < INVITATIONS_EVERY) {
+                    tokio::time::sleep(INVITATIONS_EVERY - since).await;
+                    while rings.try_recv().is_ok() {}
+                }
+                read_now = true;
+            }
+        }
+    }
+    for task in watching {
+        task.abort();
+    }
+}
+
+/// Each account's calendars, by ID, as listed.
+fn calendars_of(lists: &Lists) -> Vec<(String, Vec<String>)> {
+    lists.accounts().iter().map(|account| (account.user_id.clone(), account.calendars.iter().flatten().map(|calendar| calendar.id.clone()).collect())).collect()
+}
+
+/// The invitations waiting in every account's calendars of its own, half a year ahead, soonest first, as GNOME's
+/// Invitations row lists them, from what the store holds alone (`OpenAccount::held_invitations`: no request).
+async fn read_invited(lists: &Lists) -> Vec<Item> {
+    use jiff::ToSpan as _;
+    let zone = zone();
+    let now = jiff::Timestamp::now().to_zoned(zone);
+    let Ok(until) = now.checked_add(crate::calendar::INVITATIONS_AHEAD_DAYS.days()) else { return Vec::new() };
+    let several = lists.accounts().len() > 1;
+    let mut items = Vec::new();
+    for account in lists.accounts() {
+        let Ok(calendars) = &account.calendars else { continue };
+        match account.open.held_invitations(calendars, &now, &until).await {
+            Ok(found) => {
+                for occurrence in found {
+                    let Some(calendar) = calendars.iter().find(|calendar| calendar.id == occurrence.calendar_id).cloned() else { continue };
+                    items.push(Item { user_id: account.user_id.clone(), calendar, whose: several.then(|| account.label.clone()), occurrence });
+                }
+            }
+            Err(error) => tracing::warn!("the invitations could not be read: {error}"),
+        }
+    }
+    items.sort_by_key(|item| item.occurrence.occurrence.moment);
+    items
 }
 
 /// Show and Hide Calendars on Every Device, as Cera's settings say now.
@@ -570,20 +687,53 @@ fn periods(view: CalendarView, date: Date, mini: Date, week_start: Weekday, week
     (Period::new(view_of(view), date, week_start, week_days), view::mini_month(mini, week_start))
 }
 
-/// The sidebar's rows, from the lists.
+/// The sidebar's rows, from the lists, and last the toolbar's Invitations once they are read.
 pub(super) async fn sidebar(inner: Arc<super::Inner>, view: ViewId, out: mpsc::Sender<Frame>) {
     let open = inner.calendars.lists(&inner);
-    let current = open.current.clone();
+    let invited = inner.calendars.invited(&open);
+    let (mut lists, mut invitations) = (open.current.clone(), invited.current.clone());
+    let first = (Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update()));
+    let (both, current) = watch::channel(first);
+    let merging = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                changed = lists.changed() => if changed.is_err() { break },
+                changed = invitations.changed() => if changed.is_err() { break },
+            }
+            both.send_replace((Arc::clone(&lists.borrow_and_update()), Arc::clone(&invitations.borrow_and_update())));
+        }
+    });
     feed(
         view,
         current,
-        |lists| lists.accounts.as_ref().map(|_| window::sidebar_rows(&listed(lists), &|user, calendar| lists.shows(user, calendar))),
+        |(lists, invited)| {
+            lists.accounts.as_ref().map(|_| {
+                let mut rows = window::sidebar_rows(&listed(lists), &|user, calendar| lists.shows(user, calendar));
+                if let Some(items) = &invited.items {
+                    rows.push(invitations_row(items.len()));
+                }
+                rows
+            })
+        },
         Rows::CalendarSidebar,
         ViewChanges::CalendarSidebar,
         out,
     )
     .await;
-    drop(open);
+    merging.abort();
+    drop((open, invited));
+}
+
+/// The toolbar's Invitations as the sidebar's last row: how many wait, in the core's words.
+fn invitations_row(count: usize) -> cera_wire::calendar::CalendarRow {
+    cera_wire::calendar::CalendarRow {
+        key: "invitations".into(),
+        kind: "invitations".into(),
+        name: crate::calendar_invitations::TITLE.into(),
+        spoken: crate::calendar_invitations::button_said(count),
+        count: u32::try_from(count).unwrap_or(u32::MAX),
+        ..cera_wire::calendar::CalendarRow::default()
+    }
 }
 
 fn listed(lists: &Lists) -> Vec<Listed> {

@@ -6510,6 +6510,58 @@ async fn sharing_read_keeps_to_its_budget() {
     within("sharing read", &SHARING_READ, read - before, again - read);
 }
 
+/// Share Calendar… from the Calendar app (`remote::calendar_share`): what GNOME's dialog asks, the sharing read as it
+/// opens ([`SHARING_READ`], with the plan read once where the core has not kept it) or nothing but the plan on a free
+/// one, which gets the upgrade notice; choosing a new link's access asks nothing.
+const SHARE_OPENED_FROM_THE_APP: Budget = Budget { first: SHARING_READ.first + 1, again: SHARING_READ.again };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn share_calendar_from_the_calendar_app_asks_what_gnomes_dialog_asks() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, ShareEdit};
+    let fake = remote::kept_calendars().await;
+    let me = mail_common::test_utils::message_body::message_body_test_addresses()[0].email.clone();
+    for (at, body) in [
+        ("members/all", json!({ "Code": 1000, "Members": [{ "ID": "member1", "Email": me, "Permissions": 127 }] })),
+        ("invitations", json!({ "Code": 1000, "Invitations": [] })),
+        ("urls", json!({ "Code": 1000, "CalendarUrls": [] })),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/calendar/v1/{}/{at}", crate::calendar::CALENDAR)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(fake.server())
+            .await;
+    }
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let mut sidebar = app.open(cera_wire::views::View::CalendarSidebar).await.expect("open");
+    let listed = |rows: &cera_wire::views::Rows| matches!(rows, cera_wire::views::Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"));
+    let cera_wire::views::Rows::CalendarSidebar(rows) = remote::until(&mut sidebar, listed).await else { panic!("not the sidebar") };
+    let calendar = rows
+        .iter()
+        .filter_map(|row| row.calendar.clone())
+        .find(|calendar| calendar.ends_with(&format!("/{}", crate::calendar::CALENDAR)))
+        .expect("the calendar");
+    let mut asked = Vec::new();
+    let mut session = 0;
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let opened = app.calendar(CalendarRequest::Share { calendar: calendar.clone() }).await.expect("answer");
+        let CalendarAnswer::Share { sheet, .. } = opened else { panic!("not the sheet: {opened:?}") };
+        assert!(sheet.title.starts_with("Share “"), "{}", sheet.title);
+        assert!(sheet.upgrade.is_some() || sheet.sections.len() == 2, "{sheet:?}");
+        session = sheet.session;
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("Share Calendar… from the Calendar app", &SHARE_OPENED_FROM_THE_APP, asked[0], asked[1]);
+    let before = settled_count(&fake).await;
+    let chosen = app.calendar(CalendarRequest::ShareEdit { session, edit: ShareEdit::LinkAccess { access: "full".into() } }).await.expect("answer");
+    assert!(matches!(&chosen, CalendarAnswer::Share { .. } | CalendarAnswer::Refused { .. }), "{chosen:?}");
+    app.calendar(CalendarRequest::ShareClose { session }).await.expect("answer");
+    within("a new link's access chosen", &ASKS_NOTHING, settled_count(&fake).await - before, 0);
+    process.quit();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invitation_keeps_to_its_budget() {
     let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
@@ -10173,7 +10225,7 @@ async fn the_calendar_apps_changes_ask_what_gnomes_window_asks() {
     let mut key = key;
     for _ in 0..2 {
         let before = settled_count(&fake).await;
-        let moved = app.calendar(CalendarRequest::Drag { key: key.clone(), days: 0, minutes: 118, end_only: false, copy: false, scope: None }).await.expect("answer");
+        let moved = app.calendar(CalendarRequest::Drag { key: key.clone(), days: 0, minutes: 118, end_only: false, start_only: false, to: None, copy: false, scope: None }).await.expect("answer");
         let CalendarAnswer::Done { said, undo, .. } = moved else { panic!("not moved: {moved:?}") };
         assert!(said.starts_with("Moved “Lab review”"), "{said}");
         assert!(undo, "Undo offered");
@@ -10205,6 +10257,70 @@ async fn the_calendar_apps_changes_ask_what_gnomes_window_asks() {
     let making = settled_count(&fake).await - before - typed;
     within("the new event's card typed", &NEW_EVENT_DISMISSED, typed, 0);
     within("a new event made over the wire", &NEW_EVENT_CHANGED, making, 0);
+    process.quit();
+}
+
+/// The Calendar app's other requests over the wire (10E3, `remote::calendar_more`), each read from the store alone as
+/// GNOME's window reads it: the toolbar's Invitations, Reply with a Note's count, Repeat's Custom… page, the keyboard's
+/// empty time, "Up next today", and Email Attendees… for an event with no one on it ([`ASKS_NOTHING`]). The inspector's
+/// new edits (the time zone, Repeat, a reminder added) are each one write, as any change GNOME's pane makes at once
+/// ([`EDITED_AT_ONCE`]).
+const ASKS_NOTHING: Budget = Budget { first: 0, again: 0 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_inspector_invitations_and_empty_time_ask_what_gnomes_window_asks() {
+    use cera_wire::calendar::{CalendarView, RepeatChosen};
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, EventEdit};
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&app, "Lab review").await;
+
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let invitations = app.calendar(CalendarRequest::Invitations).await.expect("answer");
+        let CalendarAnswer::Invitations { invitations } = invitations else { panic!("not the invitations: {invitations:?}") };
+        assert_eq!(invitations.title, "Invitations");
+        let note = app.calendar(CalendarRequest::Note { key: key.clone(), note: "Late by ten".into(), answer: Some("accept".into()) }).await.expect("answer");
+        assert!(matches!(&note, CalendarAnswer::Note { state } if state.count == "11/128"), "{note:?}");
+        let page = app.calendar(CalendarRequest::Repeat { key: key.clone(), chosen: None }).await.expect("answer");
+        let CalendarAnswer::Repeat { page } = page else { panic!("not the page: {page:?}") };
+        assert_eq!(page.chosen.frequency, "weekly", "weekly on its day where it repeats not");
+        let chosen = RepeatChosen { frequency: "daily".into(), interval: 5000, ..page.chosen.clone() };
+        let page = app.calendar(CalendarRequest::Repeat { key: key.clone(), chosen: Some(chosen) }).await.expect("answer");
+        assert!(matches!(&page, CalendarAnswer::Repeat { page } if page.chosen.interval == page.interval_max), "held to the most: {page:?}");
+        let slot = app
+            .calendar(CalendarRequest::Slot { view: CalendarView::Week, date: "2026-12-28".into(), chosen: None, at: Some("2026-12-29T10:20".into()), by: "click".into() })
+            .await
+            .expect("answer");
+        let CalendarAnswer::Slot { chosen: Some(chosen) } = slot else { panic!("no time chosen: {slot:?}") };
+        assert_eq!((chosen.start.as_str(), chosen.end.as_str()), ("2026-12-29T10:15", "2026-12-29T11:15"));
+        let stepped = app.calendar(CalendarRequest::Slot { view: CalendarView::Week, date: "2026-12-28".into(), chosen: Some(chosen), at: None, by: "down".into() }).await.expect("answer");
+        assert!(matches!(&stepped, CalendarAnswer::Slot { chosen: Some(chosen) } if chosen.start == "2026-12-29T10:45"), "{stepped:?}");
+        let up_next = app.calendar(CalendarRequest::UpNext { date: "2026-12-28".into() }).await.expect("answer");
+        assert!(matches!(&up_next, CalendarAnswer::Words { .. } | CalendarAnswer::Pane { .. }), "{up_next:?}");
+        let mail = app.calendar(CalendarRequest::Mail { key: key.clone(), act: "email-attendees".into() }).await.expect("answer");
+        assert!(matches!(&mail, CalendarAnswer::Refused { words, .. } if words == "This event invites no one else"), "{mail:?}");
+        asked.push(settled_count(&fake).await - before);
+    }
+    within("the Calendar app's reads from the store", &ASKS_NOTHING, asked[0], asked[1]);
+
+    let mut key = key;
+    for (edit, said) in [
+        (EventEdit::AddReminder, "Changed the reminders of “Lab review”"),
+        (EventEdit::Repeat { choice: "preset:0".into() }, "Changed the repeat of “Lab review”"),
+    ] {
+        let before = settled_count(&fake).await;
+        let changed = app.calendar(CalendarRequest::Edit { key: key.clone(), edit, scope: None }).await.expect("answer");
+        let CalendarAnswer::Done { said: words, undo, .. } = changed else { panic!("not changed: {changed:?}") };
+        assert!(words.starts_with(said), "{words}");
+        assert!(undo, "Undo offered");
+        let edited = settled_count(&fake).await - before;
+        within("an inspector's edit over the wire", &EDITED_AT_ONCE, edited, 0);
+        key = the_event_row(&app, "Lab review").await.1;
+    }
     process.quit();
 }
 

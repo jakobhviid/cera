@@ -25,6 +25,9 @@ use crate::goto::{Note, Row, RowKind};
 /// How the picker's clocks are written: the platform's own format for a time of day ("14:05", "2:05 PM").
 pub type Clock<'a> = &'a dyn Fn(&Zoned) -> String;
 
+/// The picker's field while nothing is typed.
+pub const PLACEHOLDER: &str = "City, country or UTC offset";
+
 /// The row IDs' start: `zone:` and the zone's name as Proton keeps it.
 const PREFIX: &str = "zone:";
 

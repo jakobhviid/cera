@@ -164,8 +164,8 @@ pub fn show_in_mail(open: Arc<OpenAccount>, user_id: String, calendar_id: String
                     toast("The Mail window could not show the invitation");
                 }
             }),
-            Ok(None) => toast("The invitation’s message is not in this account’s mail"),
-            Err(problem) => toast(&format!("The invitation’s message could not be found: {problem}")),
+            Ok(None) => toast(cera_core::calendar_invitations::INVITATION_NOT_HERE),
+            Err(problem) => toast(&cera_core::calendar_invitations::invitation_unfound(&problem)),
         },
     );
 }

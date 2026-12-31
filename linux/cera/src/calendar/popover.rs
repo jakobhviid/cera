@@ -999,7 +999,7 @@ fn repeat_line(window: &CalendarWindow, item: &Item, pending: &Pending, read: &R
         let mut choices = vec![cera_calendar::custom::DOES_NOT_REPEAT.to_owned()];
         choices.extend(presets.iter().map(|preset| preset.title_in(start, week_start)));
         let custom_words = custom_now.as_ref().filter(|custom| Preset::of_in(custom, start, week_start).is_none()).map(|custom| custom.words_in(start, week_start));
-        choices.push(custom_words.clone().map_or_else(|| "Custom…".to_owned(), |words| format!("{words}…")));
+        choices.push(custom_words.clone().map_or_else(|| cera_core::calendar_repeat::CUSTOM_CHOICE.to_owned(), |words| format!("{words}…")));
         let at = match (&rule, &custom_now) {
             (None, _) => 0,
             (Some(_), Some(custom)) => Preset::of_in(custom, start, week_start).and_then(|preset| presets.iter().position(|each| *each == preset)).map_or(choices.len() - 1, |at| at + 1),

@@ -256,8 +256,8 @@ pub fn email_attendees(open: Arc<OpenAccount>, item: &Item) {
     tasks::run(async move { open.attendees_to_email(&occurrence).await }, move |found| {
         let to = match found {
             Ok(to) if !to.is_empty() => to,
-            Ok(_) => return crate::application::toast_in_front("This event invites no one else"),
-            Err(problem) => return crate::application::toast_in_front(&format!("The attendees could not be read: {problem}")),
+            Ok(_) => return crate::application::toast_in_front(cera_core::calendar_invitations::NO_ONE_ELSE),
+            Err(problem) => return crate::application::toast_in_front(&cera_core::calendar_invitations::attendees_unread(&problem)),
         };
         // A composer alone (`cera_core::one_list::needs`), the Mail window left as it was.
         crate::application::with_mail_for(cera_core::one_list::Needs::Composer, move |mail| {
@@ -287,8 +287,8 @@ pub fn show_message(open: Arc<OpenAccount>, item: &Item) {
                 mail.toast("The message’s account is not open in Mail");
             }
         }),
-        Ok(None) => crate::application::toast_in_front("The message is not in this account’s mail on this computer"),
-        Err(problem) => crate::application::toast_in_front(&format!("The message could not be found: {problem}")),
+        Ok(None) => crate::application::toast_in_front(cera_core::calendar_invitations::MESSAGE_NOT_HERE),
+        Err(problem) => crate::application::toast_in_front(&cera_core::calendar_invitations::message_unfound(&problem)),
     });
 }
 

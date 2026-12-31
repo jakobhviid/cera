@@ -317,6 +317,8 @@ pub enum FromCore {
     /// wait was over, or refused by Proton (`retry` where asking again may help). `undo` says whether Undo has
     /// something to take back now.
     CalendarSaid { words: String, undo: bool, retry: bool },
+    /// Where the move keys put the event `key` until they rest, drawn as a ghost; none once the move is made or let go.
+    CalendarGhost { key: String, ghost: Option<crate::calendar::EventGhost> },
 }
 
 /// What the rows selected can have done to them: which of the core's commands are on (a verb with an opposite by the
@@ -361,6 +363,14 @@ pub enum GoTo {
         text: String,
         #[serde(default = "day_first")]
         day_first: bool,
+    },
+    /// The time zone picker (`cera_core::zone_picker`) for the event open (`purpose` `start` or `end`, its zone
+    /// `current`), `text` in its field: Enter chooses the zone (an act `zone`, its value `<purpose> <zone>`).
+    OpenZones {
+        text: String,
+        purpose: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current: Option<String>,
     },
     /// The text in the field now: the level's rows for it.
     Type { text: String },
@@ -683,6 +693,10 @@ pub enum Route {
     Tomorrow,
     /// Calendar's Invitations ("Invitations (2)…").
     Invitations,
+    /// A new message from `account` to `to` about `subject`, in a composer (Email Attendees…).
+    NewMessageTo { account: String, to: Vec<String>, subject: String },
+    /// A new event with the person `address` invited (`name` their name), in Calendar's window (New Event With…).
+    NewEventWith { name: String, address: String },
     /// A new message, event or contact, in the window of the app that makes it.
     NewMessage,
     NewEvent,
@@ -1089,9 +1103,23 @@ pub enum CalendarRequest {
     /// Lets go what the card keeps of the event `key` (Discard, or Escape closing the card).
     Discard { key: String },
     /// The event `key` dragged `days` days and `minutes` minutes on (back where negative), or copied there (`copy`, ⌥
-    /// held); its end alone where the bottom edge was dragged (`end_only`). The core snaps it to a quarter of an hour
-    /// and keeps its length, as GNOME's grid does (`cera_calendar::editing`).
-    Drag { key: String, days: i32, minutes: i32, end_only: bool, copy: bool, scope: Option<String> },
+    /// held); its end alone where the bottom edge was dragged (`end_only`), its start alone where the top edge was
+    /// (`start_only`). The core snaps it to a quarter of an hour and keeps its length, as GNOME's grid does
+    /// (`cera_calendar::editing`). `to` where it changes kind: `all-day` (a timed event dropped on the all-day row,
+    /// on its first day moved `days`), or the time an all-day event was dropped at in the hours (`YYYY-MM-DDTHH:MM`, an
+    /// hour's event there).
+    Drag {
+        key: String,
+        days: i32,
+        minutes: i32,
+        end_only: bool,
+        copy: bool,
+        scope: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        start_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
     /// Deletes the event `key` (the header's icon, the Event menu, ⌫): which events asked first for a series with no one
     /// invited.
     Delete { key: String, scope: Option<String> },
@@ -1146,6 +1174,54 @@ pub enum CalendarRequest {
     JobFile { session: u64 },
     /// Stops the job `session`: nothing more is asked of Proton; what an import added stays.
     JobStop { session: u64 },
+    /// The toolbar's Invitations: the invitations waiting half a year ahead, as the core last read them from the store
+    /// (no request: the calendars are filled whole by their own step).
+    Invitations,
+    /// Reply with a Note's field on the invitation `key` as typed (`note`), the answer chosen (`answer`, none yet):
+    /// its count and whether Send may go. Asks nothing.
+    Note { key: String, note: String, answer: Option<String> },
+    /// The mail about the event `key` (`show-invitation`, `show-message`, `email-attendees`): answered with where to
+    /// show it (the Mail app's message, a composer to the attendees), found in the store; or why not.
+    Mail { key: String, act: String },
+    /// Repeat's Custom… page for the event `key`, with what is chosen so far (none: the event's own rule, else a
+    /// weekly one from its day). Asks nothing.
+    Repeat { key: String, chosen: Option<crate::calendar::RepeatChosen> },
+    /// The inspector with nothing chosen in Day on `date` (`YYYY-MM-DD`, today's): the event up next today, or the
+    /// words that say nothing more is left.
+    UpNext { date: String },
+    /// The empty time chosen in the grid of `view` holding `date`: `by` `click` at `at` (`YYYY-MM-DDTHH:MM`, a day
+    /// `YYYY-MM-DD` in Month or the all-day row), or a key on the time chosen now (`chosen`): `up`, `down`, `left`,
+    /// `right`, `longer`, `shorter`; `clear` lets it go. Asks nothing.
+    Slot { view: crate::calendar::CalendarView, date: String, chosen: Option<crate::calendar::ChosenTime>, at: Option<String>, by: String },
+    /// Share Calendar… for the calendar `calendar`: its people and links read (three requests), or the upgrade notice
+    /// on a free plan (none).
+    Share { calendar: String },
+    /// A change in the Share sheet `session`: answered with the sheet as it now is, and what to say.
+    ShareEdit { session: u64, edit: ShareEdit },
+    /// The Share sheet `session` closed.
+    ShareClose { session: u64 },
+    /// A new event with the person `address` invited (`name` as Go To showed them): the new event's card.
+    NewEventWith { name: String, address: String },
+}
+
+/// What changed in Share Calendar…'s sheet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "edit", rename_all = "kebab-case")]
+pub enum ShareEdit {
+    /// Share with the addresses typed (`emails`, separated by commas), each with `access` (`see-all` or `edit`).
+    Invite { emails: String, access: String },
+    /// The person `person` (their row's key) may now do `access`.
+    Access { person: String, access: String },
+    /// The person `person` taken off (a member removed, an invitation revoked or deleted).
+    Stop { person: String },
+    /// A link made with `access` (`limited` or `full`) and the label `label` (may be empty).
+    MakeLink { access: String, label: String },
+    /// The link `link` labelled `label` (empty takes the label away).
+    Label { link: String, label: String },
+    /// The link `link` deleted, its question answered.
+    DeleteLink { link: String },
+    /// A new link's access chosen (`limited` or `full`): what it means said under it. Asks nothing.
+    LinkAccess { access: String },
 }
 
 /// What changed in a calendars' sheet, by the field's key.
@@ -1172,6 +1248,24 @@ pub enum EventEdit {
     When { all_day: bool, start: String, end: String },
     /// Moved to the calendar `calendar` (its key, `<user>/<calendar>`), of the same account.
     Calendar { calendar: String },
+    /// Its zones: the start's and the end's (IANA names), its times kept as the clock reads them there.
+    Zone { start: String, end: String },
+    /// Repeat's choice: `none`, or one the Repeat line offers (its act).
+    Repeat { choice: String },
+    /// Repeat's Custom… page done with what it chose.
+    Custom { chosen: crate::calendar::RepeatChosen },
+    /// Invitees added: the addresses typed, separated by commas.
+    AddPeople { text: String },
+    /// The invitee `email` taken off.
+    RemovePerson { email: String },
+    /// A reminder added (the event's own then, from the calendar's where it had none of its own).
+    AddReminder,
+    /// The reminder `at` taken off.
+    RemoveReminder { at: u32 },
+    /// The reminder `at` changed: when (`value`, one of its choices) and by email.
+    SetReminder { at: u32, value: String, email: bool },
+    /// The calendar's own reminders again.
+    CalendarReminders,
 }
 
 /// The core's answer to a [`CalendarRequest`].
@@ -1214,4 +1308,26 @@ pub enum CalendarAnswer {
     Job { job: crate::calendar::CalendarJob },
     /// The file an export made (its text the frame's tail), what to call it, and what to say once it is saved.
     File { name: String, said: String },
+    /// The toolbar's Invitations.
+    Invitations { invitations: crate::calendar::Invitations },
+    /// Reply with a Note's field as typed.
+    Note { state: crate::calendar::NoteState },
+    /// Show this in the app `app` (`mail`, `calendar`, `contacts`: the Mail app's message, a composer): the app in front
+    /// opens it and yields its activation to it, as Go To's Show.
+    Show { app: String, route: Route },
+    /// Repeat's Custom… page.
+    Repeat { page: crate::calendar::RepeatPage },
+    /// Words to show in the place of what was asked (the inspector's "Nothing more today").
+    Words { words: String },
+    /// The empty time chosen now, none once let go.
+    Slot { chosen: Option<crate::calendar::ChosenTime> },
+    /// Share Calendar…'s sheet as it now is; `said` what the window says of the change, `copy` what goes on the
+    /// pasteboard (a link made).
+    Share {
+        sheet: crate::calendar::ShareSheet,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copy: Option<String>,
+    },
 }

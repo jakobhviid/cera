@@ -1171,10 +1171,11 @@ pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: g
     let period = window.period();
     let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
     let month = kind == AreaKind::Month;
-    let (start, end) = window.slot().get().filter(|(start, _)| period.contains(editing::civil(*start).date())).unwrap_or_else(|| {
-        let day = if period.contains(today(&zone)) { today(&zone) } else { period.first };
-        if month { (start_of(day), start_of(day)) } else { editing::hour_at(start_of(day) + 9 * 60) }
-    });
+    let (start, end) = window
+        .slot()
+        .get()
+        .filter(|(start, _)| period.contains(editing::civil(*start).date()))
+        .unwrap_or_else(|| cera_core::calendar_edits::slot_first(&period, today(&zone), month));
     if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
         let when = if month {
             let day = editing::civil(start).date();
@@ -1202,29 +1203,19 @@ pub fn slot_key(window: &CalendarWindow, kind: AreaKind, key: gdk::Key, state: g
     glib::Propagation::Stop
 }
 
-/// Where the arrows take a time chosen: Up and Down half an hour, Left and Right a day (in Month a week and a day),
-/// Shift+Up and Shift+Down shorter and longer by 15 minutes; None for any other key.
+/// Where the arrows take a time chosen (`cera_core::calendar_edits::slot_stepped`); None for any other key.
 fn stepped(key: gdk::Key, shift: bool, month: bool, start: Minutes, end: Minutes) -> Option<(Minutes, Minutes)> {
-    let length = end - start;
-    Some(match key {
-        gdk::Key::Up if shift && !month => (start, (end - editing::SNAP).max(start + editing::SNAP)),
-        gdk::Key::Down if shift && !month => (start, (end + editing::SNAP).min(start_of(editing::civil(start).date()) + MINUTES_PER_DAY)),
-        gdk::Key::Up if month => (start - 7 * MINUTES_PER_DAY, end - 7 * MINUTES_PER_DAY),
-        gdk::Key::Down if month => (start + 7 * MINUTES_PER_DAY, end + 7 * MINUTES_PER_DAY),
-        gdk::Key::Up => {
-            let day = start_of(editing::civil(start).date());
-            let new_start = (start - 30).max(day);
-            (new_start, new_start + length)
-        }
-        gdk::Key::Down => {
-            let day = start_of(editing::civil(start).date());
-            let new_start = (start + 30).min(day + MINUTES_PER_DAY - length.max(editing::SNAP));
-            (new_start, new_start + length)
-        }
-        gdk::Key::Left => (start - MINUTES_PER_DAY, end - MINUTES_PER_DAY),
-        gdk::Key::Right => (start + MINUTES_PER_DAY, end + MINUTES_PER_DAY),
+    use cera_core::calendar_edits::SlotKey;
+    let key = match key {
+        gdk::Key::Up if shift => SlotKey::Shorter,
+        gdk::Key::Down if shift => SlotKey::Longer,
+        gdk::Key::Up => SlotKey::Up,
+        gdk::Key::Down => SlotKey::Down,
+        gdk::Key::Left => SlotKey::Left,
+        gdk::Key::Right => SlotKey::Right,
         _ => return None,
-    })
+    };
+    cera_core::calendar_edits::slot_stepped(key, month, (start, end))
 }
 
 /// The time chosen is now `moved`: shown (and its period shown, if it left it), the grid has the focus; or, in a time

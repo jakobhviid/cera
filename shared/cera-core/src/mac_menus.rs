@@ -141,6 +141,7 @@ pub fn calendar_go_to_serves(id: &str) -> bool {
     match kind {
         "cmd" => CALENDAR_IN_THE_MENUS.contains(&rest),
         "calendar-show" | "calendar-hide" | "calendar-only" | "calendar-settings" | "date" | "date-week" | "search-events" => true,
+        "act" if CALENDAR_EVENT_ACTS.contains(&rest) => true,
         _ => go_to_serves(id),
     }
 }
@@ -153,7 +154,11 @@ pub fn contacts_go_to_serves(id: &str) -> bool {
 /// The actions of a person's and an event's level that the Mac does now: the address put on the pasteboard, the events
 /// found with them in place, a meeting's link in the browser, and their card shown, edited or made in the Contacts
 /// window. Show Mail waits for Mail's search, New Message for the composer.
-const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact"];
+const GO_TO_OWN: &[&str] = &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact", "act:new-event-with"];
+
+/// The actions of the event in view the Mac's Calendar window does from Go To, on the event selected, as its menu
+/// does them (`calendar_pane::MAC_DOES`).
+pub const CALENDAR_EVENT_ACTS: &[&str] = &["open-event", "join", "accept", "maybe", "decline", "duplicate", "show-invitation", "show-message", "email-attendees"];
 
 /// Whether Go To on the Mac offers the row `id` now: the places (Cera Mail at the place), people and events (their
 /// levels in place), the three apps, and what their levels do with no window; a command, a setting (Settings, at

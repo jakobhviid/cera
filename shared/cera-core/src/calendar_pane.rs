@@ -100,6 +100,10 @@ pub struct Making<'a> {
     pub held: Option<HeldBar>,
     /// Which events of a series the inspector's changes are for, as chosen.
     pub scope: Option<Occurrences>,
+    /// For an invitation: the note the person gave with their answer, and what the organiser's last update changed
+    /// (`cera_calendar::invitee::changed_words`), as the store keeps the person's copy.
+    pub given_note: Option<&'a str>,
+    pub changed: Option<String>,
 }
 
 /// A time as the wire writes it, in `zone`: `YYYY-MM-DDTHH:MM`.
@@ -169,9 +173,15 @@ pub fn facts_of(item: &Item) -> EventFacts {
     }
 }
 
-/// The entries of an event's menu the Mac's card does now; Copy, Show Invitation, Show Message and Email Attendees…
-/// wait for their packages, dimmed.
-pub const MAC_DOES: &[&str] = &["open-event", "join", "edit", "duplicate", "accept", "maybe", "decline", "delete", "remove"];
+/// The entries of an event's menu the Mac's card does.
+pub const MAC_DOES: &[&str] =
+    &["open-event", "join", "edit", "duplicate", "copy", "accept", "maybe", "decline", "show-invitation", "show-message", "email-attendees", "delete", "remove"];
+
+/// The reminders' kinds as an event's rows say them (GNOME's pane).
+pub const REMINDER_KINDS: [&str; 2] = ["Notification", "By email"];
+/// What a reminder's and a person's remove buttons say.
+pub const REMOVE_REMINDER: &str = "Remove Reminder";
+pub const REMOVE_PERSON: &str = "Remove";
 
 /// The event's card and inspector.
 pub fn pane(making: &Making<'_>) -> EventPane {
@@ -200,7 +210,14 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                     continue;
                 }
                 let choices = ANSWERS.iter().map(|(answer, act, words)| PaneAct { act: (*act).into(), title: (*words).into(), on: invited.answer == Some(*answer), ..PaneAct::default() }).collect();
-                groups.push(PaneGroup { edit: "answer".into(), choices, card: true, ..line(each, cera_calendar::invitee::invited_by(organiser.as_deref())) });
+                groups.push(PaneGroup {
+                    edit: "answer".into(),
+                    choices,
+                    card: true,
+                    under: making.changed.as_deref().map(crate::calendar_invitations::changed_line),
+                    note: Some(crate::calendar_invitations::note_field(making.given_note)),
+                    ..line(each, cera_calendar::invitee::invited_by(organiser.as_deref()))
+                });
             }
             Group::When => {
                 let rule_words = fields.and_then(|fields| fields.repeat.as_deref()).and_then(|rule| {
@@ -223,21 +240,38 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 let When::Timed { start, end } = when else { continue };
                 let name = |at: &Zoned| at.time_zone().iana_name().unwrap_or("UTC").replace('_', " ");
                 let (first, last) = (name(start), name(end));
+                // Its zones as the zone picker names them, for the picker's current row.
+                let proton = |at: &Zoned| cera_calendar::zones::proton_zone(at.time_zone().iana_name().unwrap_or("UTC")).to_owned();
+                let mut group = PaneGroup { edit: if can_change { "zone".into() } else { String::new() }, start: proton(start), end: proton(end), ..line(each, first.clone()) };
                 if first == last {
-                    groups.push(PaneGroup { heading: words::TIME_ZONE.into(), ..line(each, first) });
+                    group.heading = words::TIME_ZONE.into();
                 } else {
-                    groups.push(PaneGroup { heading: words::START_TIME_ZONE.into(), under: Some(format!("{}: {last}", words::END_TIME_ZONE)), ..line(each, first) });
+                    group.heading = words::START_TIME_ZONE.into();
+                    group.under = Some(format!("{}: {last}", words::END_TIME_ZONE));
                 }
+                groups.push(group);
             }
             Group::Repeat => {
-                if !repeats {
+                // Changed where the event is the person's to change and its rule is read; one event of a series
+                // changed alone has no rule of its own to change.
+                let chooses = can_change && !occurrence.changed_occurrence && fields.is_some();
+                if !repeats && !chooses {
                     continue;
                 }
-                let rule_words = fields.and_then(|fields| fields.repeat.as_deref()).and_then(|rule| {
-                    let start = crate::calendar::found::first_day(when, zone);
-                    cera_calendar::custom::Custom::from_rule(rule, start, zone).map(|custom| custom.words_in(start, *week_start))
-                });
-                groups.push(line(each, words::repeat_line(rule_words.as_deref(), occurrence.changed_occurrence)));
+                let start = crate::calendar::found::first_day(when, zone);
+                let rule = fields.and_then(|fields| fields.repeat.as_deref());
+                let rule_words = rule.and_then(|rule| cera_calendar::custom::Custom::from_rule(rule, start, zone).map(|custom| custom.words_in(start, *week_start)));
+                let text = words::repeat_line(rule_words.as_deref(), occurrence.changed_occurrence);
+                if chooses {
+                    groups.push(PaneGroup {
+                        edit: "repeat".into(),
+                        choices: crate::calendar_repeat::choices(start, *week_start, rule, zone),
+                        spoken: crate::calendar_repeat::repeat_said(&text),
+                        ..line(each, text)
+                    });
+                } else {
+                    groups.push(line(each, text));
+                }
             }
             Group::Meeting => {
                 let Some(link) = occurrence.link.clone().filter(|_| !occurrence.cancelled) else { continue };
@@ -289,8 +323,10 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 });
             }
             Group::People => {
-                let rows = people(making);
-                if rows.is_empty() {
+                let organising = occurrence.invited.is_none();
+                let adds = can_change && organising && !occurrence.cancelled;
+                let rows = people(making, adds);
+                if rows.is_empty() && !adds {
                     continue;
                 }
                 let names: Vec<String> = occurrence.attendees.iter().map(|attendee| name_of(&attendee.person)).collect();
@@ -300,7 +336,6 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 } else {
                     cera_calendar::card::answers_counted(count(Some(Answer::Yes)), count(Some(Answer::Maybe)), count(Some(Answer::No)), count(None))
                 };
-                let organising = occurrence.invited.is_none();
                 let by = occurrence.organizer.as_ref().filter(|_| !organising).map(|organiser| format!("Organised by {}", name_of(organiser)));
                 let primary = if names.is_empty() { by.clone().unwrap_or_default() } else { crate::calendar::invitees_summary(&names) };
                 let secondary = [by.filter(|_| !names.is_empty()), Some(answers).filter(|answers| !answers.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
@@ -309,6 +344,9 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                     under: (!secondary.is_empty()).then_some(secondary),
                     people: rows,
                     card: true,
+                    edit: if adds { "people".into() } else { String::new() },
+                    add: if adds { cera_calendar::new_card::ADD_PEOPLE.into() } else { String::new() },
+                    remove: if adds { REMOVE_PERSON.into() } else { String::new() },
                     ..line(each, primary)
                 });
             }
@@ -317,7 +355,23 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 let all_day = matches!(when, When::AllDay { .. });
                 let (said, under) = reminders_said(own, *details, all_day, clock);
                 let under = if owns { cera_calendar::invitee::with_yours_to_set(&under) } else { under };
-                groups.push(PaneGroup { heading: words::REMINDERS.into(), under: (!under.is_empty()).then_some(under), card: fields.is_some(), ..line(each, said) });
+                let mut group = PaneGroup { heading: words::REMINDERS.into(), under: (!under.is_empty()).then_some(under), card: fields.is_some(), ..line(each, said) };
+                // The event's own reminders changed in place, once read: each row's time and kind, Add Reminder,
+                // and Use the Calendar's where it has its own.
+                if let Some(fields) = fields.filter(|_| can_change) {
+                    let shown: Vec<Reminder> = match (&fields.reminders, details) {
+                        (Some(own), _) => own.clone(),
+                        (None, Some(calendar)) => if all_day { calendar.all_day_reminders.clone() } else { calendar.timed_reminders.clone() },
+                        (None, None) => Vec::new(),
+                    };
+                    group.edit = "reminders".into();
+                    group.reminders = crate::calendar_sheets::reminder_rows(&shown, all_day, clock);
+                    group.kinds = REMINDER_KINDS.iter().enumerate().map(|(at, words)| cera_wire::calendar::SheetChoice { value: at.to_string(), words: (*words).to_owned() }).collect();
+                    group.add = words::ADD_REMINDER.into();
+                    group.remove = REMOVE_REMINDER.into();
+                    group.reset = if fields.reminders.is_some() { words::USE_CALENDARS.into() } else { String::new() };
+                }
+                groups.push(group);
             }
             Group::Notes => {
                 let notes = fields.map_or_else(|| occurrence.description.clone().unwrap_or_default(), |fields| fields.description.clone());
@@ -372,11 +426,12 @@ pub fn pane(making: &Making<'_>) -> EventPane {
         scope,
         held: making.held.clone(),
         spoken: words::DETAILS.to_owned(),
+        up_next: None,
     }
 }
 
 /// The event's people as rows, the organiser first: by name, "(you)" for the person, their answer in words.
-fn people(making: &Making<'_>) -> Vec<PanePerson> {
+fn people(making: &Making<'_>, removable: bool) -> Vec<PanePerson> {
     let occurrence = &making.item.occurrence;
     let own = making.item.calendar.email.as_str();
     let optional = |email: &str| making.fields.is_some_and(|fields| fields.attendees.iter().any(|invitee| invitee.optional && invitee.email.eq_ignore_ascii_case(email)));
@@ -406,7 +461,7 @@ fn people(making: &Making<'_>) -> Vec<PanePerson> {
                 (false, Some(PaneAnswer::NotGoing)) => "not-going",
                 (false, None) => "waiting",
             };
-            PanePerson { name, second, mark: mark.to_owned(), email: row.email.clone() }
+            PanePerson { name, second, mark: mark.to_owned(), email: row.email.clone(), removable: removable && !row.organiser }
         })
         .collect()
 }
@@ -498,7 +553,7 @@ mod tests {
         let now = date(2027, 2, 5).at(13, 55, 0, 0).to_zoned(zone.clone()).expect("now");
         let calendars = [calendar("work", true), calendar("home", true), calendar("holidays", false)];
         let name_of = |person: &Person| person.name.clone().unwrap_or_else(|| person.email.clone());
-        pane(&Making { item, fields: None, details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None })
+        pane(&Making { item, fields: None, details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None, given_note: None, changed: None })
     }
 
     /// The card says the event in the pane's order, its own fields editable, Join prominent from ten minutes before.
@@ -506,7 +561,7 @@ mod tests {
     fn the_card_says_the_event_in_the_panes_order() {
         let pane = made(&item(false));
         let order: Vec<&str> = pane.groups.iter().map(|group| group.group.as_str()).collect();
-        assert_eq!(order, ["title", "when", "zone", "meeting", "place", "calendar", "reminders", "notes"]);
+        assert_eq!(order, ["title", "when", "zone", "meeting", "place", "calendar", "people", "reminders", "notes"], "Add People for the person's own event with no one");
         let when = &pane.groups[1];
         assert_eq!((when.edit.as_str(), when.start.as_str(), when.end.as_str()), ("when", "2027-02-05T14:00", "2027-02-05T15:00"));
         assert_eq!(when.under.as_deref(), Some("14:00 to 15:00 · 1 hour"));
@@ -516,6 +571,48 @@ mod tests {
         assert_eq!(calendar.choices.len(), 2, "the calendars it may move to: the writable ones");
         assert_eq!(pane.delete.as_ref().map(|button| button.act.as_str()), Some("delete"));
         assert!(pane.can_change && pane.why_not.is_none());
+    }
+
+    /// The inspector changes the time zone, Repeat, the people and the reminders of the person's own event once its
+    /// fields are read; an invitation's answers carry Reply with a Note.
+    #[test]
+    fn the_inspector_changes_zone_repeat_people_and_reminders() {
+        let event = item(false);
+        let zone = TimeZone::UTC;
+        let now = date(2027, 2, 5).at(13, 55, 0, 0).to_zoned(zone.clone()).expect("now");
+        let fields = EventFields {
+            title: "Design review".into(),
+            location: String::new(),
+            description: String::new(),
+            when: event.occurrence.occurrence.when.clone().into(),
+            repeat: None,
+            reminders: Some(vec![Reminder { minutes_before: 10, by_email: false }]),
+            attendees: Vec::new(),
+            conference: None,
+        };
+        let name_of = |person: &Person| person.email.clone();
+        let calendars = [calendar("work", true)];
+        let made = pane(&Making { item: &event, fields: Some(&fields), details: None, calendars: &calendars, zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None, given_note: None, changed: None });
+        let group = |name: &str| made.groups.iter().find(|group| group.group == name).unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!(group("zone").edit, "zone");
+        let repeat = group("repeat");
+        assert_eq!(repeat.edit, "repeat");
+        assert_eq!(repeat.choices.first().map(|choice| (choice.act.as_str(), choice.on)), Some(("none", true)));
+        assert_eq!(repeat.choices.last().map(|choice| choice.act.as_str()), Some("custom"));
+        let people = group("people");
+        assert_eq!((people.edit.as_str(), people.add.as_str()), ("people", cera_calendar::new_card::ADD_PEOPLE));
+        let reminders = group("reminders");
+        assert_eq!((reminders.edit.as_str(), reminders.reminders.len(), reminders.reset.as_str()), ("reminders", 1, words::USE_CALENDARS));
+        let invitation = made_with_note(&item(true));
+        let answer = invitation.groups.iter().find(|group| group.group == "answer").expect("the answers");
+        assert_eq!(answer.note.as_ref().map(|note| note.given.as_str()), Some("Late by ten"));
+    }
+
+    fn made_with_note(item: &Item) -> EventPane {
+        let zone = TimeZone::UTC;
+        let now = date(2027, 2, 5).at(13, 55, 0, 0).to_zoned(zone.clone()).expect("now");
+        let name_of = |person: &Person| person.email.clone();
+        pane(&Making { item, fields: None, details: None, calendars: &[], zone: &zone, now: &now, week_start: Weekday::Monday, clock: &clock, name_of: &name_of, held: None, scope: None, given_note: Some("Late by ten"), changed: None })
     }
 
     /// An invitation answers first, reads only, and is removed rather than deleted.

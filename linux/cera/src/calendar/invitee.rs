@@ -110,7 +110,7 @@ pub(super) fn changed_caption(window: &CalendarWindow, item: &Item) -> gtk::Labe
         let Some((was, now)) = copy.changed.as_ref() else { return };
         let today = jiff::Zoned::now().with_time_zone(zone.clone()).date();
         if let Some(words) = invitee::changed_words(was, now, &zone, today, &clock) {
-            label.set_label(&format!("{}: {words}", invitee::CHANGED));
+            label.set_label(&cera_core::calendar_invitations::changed_line(&words));
             label.set_visible(true);
         }
     });

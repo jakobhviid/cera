@@ -20,12 +20,14 @@ pub enum CalendarView {
 
 /// One line of the Calendar window's sidebar, in the order drawn (`cera_core::calendar_sidebar`): an account's heading
 /// (with two accounts or more), a kind's heading (My Calendars, Shared with Me, Subscribed, Holidays) where it tells two
-/// groups apart, and each calendar with its check.
+/// groups apart, and each calendar with its check; last, once read, `invitations`, the toolbar's Invitations with how
+/// many wait (`count`), its words in `name` and `spoken`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarRow {
-    /// `account:<user>`, `heading:<user>:<kind>`, `calendar:<user>/<calendar>`, `note:<user>`.
+    /// `account:<user>`, `heading:<user>:<kind>`, `calendar:<user>/<calendar>`, `note:<user>`, `invitations`.
     pub key: String,
-    /// `account`, `heading`, `calendar`, or `note` (an account whose calendars could not be read, in words).
+    /// `account`, `heading`, `calendar`, `note` (an account whose calendars could not be read, in words), or
+    /// `invitations`.
     pub kind: String,
     /// The account's label, the heading's words, the calendar's name, or the note.
     pub name: String,
@@ -50,6 +52,9 @@ pub struct CalendarRow {
     /// A calendar's menu (right click), in GNOME's order and words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<CalendarAct>,
+    /// For `invitations` (the toolbar's Invitations, last in the rows once they are read): how many wait.
+    #[serde(default)]
+    pub count: u32,
 }
 
 impl Keyed for CalendarRow {
@@ -245,6 +250,9 @@ pub struct EventPane {
     /// What a screen reader calls the card ("Details", the inspector's name).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spoken: String,
+    /// The heading over it where the inspector shows it with nothing chosen in Day ("Up next today").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_next: Option<String>,
 }
 
 /// One group of an event's card or inspector (`cera_calendar::pane::Group`).
@@ -297,6 +305,43 @@ pub struct PaneGroup {
     /// What a screen reader says of it ("Calendar: Work").
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spoken: String,
+    /// For `answer`: Reply with a Note's field, where a note can go with the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteField>,
+    /// For `reminders` where they can be changed: the event's own, each with its choices and kind (`kinds`); `add`
+    /// the button that adds one, `remove` what a row's remove button says, `reset` the button that puts the
+    /// calendar's back where the event has its own. For `people` where invitees can be added: `add` the field's words,
+    /// `remove` what a person's remove button says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<SheetReminder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<SheetChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub add: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remove: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reset: String,
+}
+
+/// Reply with a Note's field under an invitation's answers (`cera_calendar::invitee`): its line, the field's words
+/// while empty, the longest note, Send's words, and the note given with the answer so far.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteField {
+    pub title: String,
+    pub placeholder: String,
+    pub limit: u32,
+    pub send: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub given: String,
+}
+
+/// The note's field as typed so far: its count ("12/128") and whether Send may go with the answer chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteState {
+    pub count: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
 }
 
 /// An act of an event's card: a button, a menu entry or a choice.
@@ -326,6 +371,9 @@ pub struct PanePerson {
     pub second: String,
     pub mark: String,
     pub email: String,
+    /// The organiser may take them off the event.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removable: bool,
 }
 
 /// The line at the foot of the card and the inspector while it keeps changes (`cera_calendar::pane::held_words`,
@@ -363,6 +411,9 @@ pub struct NewCard {
     /// Where nothing can be made from it, why (no calendar shown takes new events).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// The sentence to put in the field, where the core began it (New Event With…).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
 }
 
 /// One of the calendars' sheets (DESIGN.md, "Calendars, Proton's extras", "Get Info / Calendar Settings", "Import and
@@ -476,6 +527,212 @@ pub struct CalendarJob {
     /// What the window says once it ended, where it says something (a toast).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+}
+
+/// Repeat's Custom… page (DESIGN.md, "The event's pane"; `cera_calendar::custom`): every word, every choice, which
+/// rows show and the summary of the rule are the core's, made from what is chosen so far ([`RepeatChosen`]); the app
+/// sends the whole choice back with each change and draws the page it is given.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepeatPage {
+    pub title: String,
+    pub chosen: RepeatChosen,
+    /// "Every", with the most the interval may be for the frequency chosen and the frequencies' words.
+    pub every: String,
+    pub interval_max: u32,
+    pub frequencies: Vec<SheetChoice>,
+    /// The week's days for a weekly rule (shown where `frequency` is `weekly`): the start's day always on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<RepeatDay>,
+    pub days_said: String,
+    /// A monthly rule's day (shown where `frequency` is `monthly`).
+    pub monthly_title: String,
+    pub monthly: Vec<SheetChoice>,
+    pub ends_title: String,
+    pub ends: Vec<SheetChoice>,
+    /// After how many times (shown where `ends` is `after`), at most `count_max`; until which day (where `on`).
+    pub times_title: String,
+    pub count_max: u32,
+    pub until_title: String,
+    /// The rule in words ("Every 2 weeks on Tuesday and Wednesday").
+    pub words: String,
+    pub done: String,
+    pub cancel: String,
+}
+
+/// What Repeat's Custom… page has chosen: `frequency` (`daily`, `weekly`, `monthly`, `yearly`), every how many, the
+/// days of a weekly rule (`MO` to `SU`), the monthly rule's day (`date`, `weekday`, `last-weekday`), and how it ends
+/// (`never`, `after` `count` times, `on` the day `until`, `YYYY-MM-DD`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepeatChosen {
+    pub frequency: String,
+    pub interval: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<String>,
+    pub monthly: String,
+    pub ends: String,
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub until: String,
+}
+
+/// A day of a weekly rule: its value (`MO`), its short words ("Mo"), its name ("Monday"), whether it is on, and
+/// whether it is the day the event starts (always on: `said` says so).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepeatDay {
+    pub value: String,
+    pub short: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub said: String,
+}
+
+/// The toolbar's Invitations (DESIGN.md, "Invitations"; `cera_core::calendar_invitations`): the invitations waiting
+/// for the person's answer, from every account, half a year ahead, soonest first, each a row; `empty` said where none
+/// wait.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invitations {
+    pub title: String,
+    pub empty: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<InvitationRow>,
+}
+
+/// One invitation waiting: its occurrence's key (which the answers and Show Invitation in Mail name), its title, its
+/// day and time, who sent it and to which calendar, what an update changed since the person last answered, the day it
+/// is on (for the grid to show it), what a screen reader says, the three answers, and the row's other acts (Show
+/// Invitation in Mail, Reply with a Note), each with its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationRow {
+    pub key: String,
+    pub title: String,
+    pub when: String,
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<String>,
+    pub date: String,
+    pub spoken: String,
+    pub answers: Vec<PaneAct>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<PaneAct>,
+    /// The row's tooltip: what choosing it does.
+    pub tip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteField>,
+}
+
+/// Where a move key put an event until the keys rest, drawn as a ghost (DESIGN.md: "shown at once with a ghost"):
+/// its key, all day, its first day and how many, its start and end in minutes into the first day, and its words
+/// ("10:00 to 11:30 · 1.5 hours").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventGhost {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day: bool,
+    pub date: String,
+    #[serde(default)]
+    pub days: u32,
+    #[serde(default)]
+    pub start: i32,
+    #[serde(default)]
+    pub end: i32,
+    pub words: String,
+}
+
+/// The empty time chosen in the grid (DESIGN.md: a click chooses an hour, the arrows move it, Return makes an event
+/// over it, Paste pastes there): its start and end as the wire writes times (all day: the days), and what the keys and
+/// a screen reader say of it ("Chosen: Wednesday 30 December, 16:00 to 17:00").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenTime {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day: bool,
+    pub start: String,
+    pub end: String,
+    pub spoken: String,
+}
+
+/// Share Calendar…'s sheet (DESIGN.md, "Calendars, Proton's extras"; `cera_core::calendar_share`, from the web
+/// calendar's words): People (Proton users, each with what they may do and a remove button) and Links (each with Copy
+/// Link, a label and Delete Link), and the fields that add one of each; or, on a free plan, the web calendar's upgrade
+/// notice (`upgrade`) with Open in Browser. Every word is the core's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareSheet {
+    pub session: u64,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub open_in_browser: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// Proton's refusal or the sheet's own, shown above the sections until the next change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ShareSection>,
+    pub close: String,
+    /// What is said once Copy Link has put a link on the pasteboard.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub copied: String,
+}
+
+/// A section of Share Calendar…: its heading, the line under it, its rows, and the fields that add one (`fields`, in
+/// order: a text field, a choice and the button, or the line that says the most is reached).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareSection {
+    pub key: String,
+    pub title: String,
+    pub about: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<ShareRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<SheetField>,
+    /// The button that adds what the fields say ("Share", "Create Link"), or none where the most is reached.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub action: String,
+}
+
+/// A person or a link of Share Calendar…: its key, its words and the line under them, what they may do (`choices`,
+/// `value` the one chosen, none where it cannot change) and the buttons (`acts`: `remove`, `copy`, `label`, `delete`),
+/// each with its words; `confirm` the question a button asks first, where it asks one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRow {
+    pub key: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub under: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<SheetChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub choices_said: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<PaneAct>,
+    /// The label's question (Add Label or Edit Label): its heading, the line under it, the field's words and the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<LabelAsk>,
+    /// Delete Link's question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<crate::messages::Question>,
+    /// The link to copy.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link: String,
+}
+
+/// A link's label asked: its heading, the line under it, the field's words, the label now and the buttons' words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelAsk {
+    pub title: String,
+    pub about: String,
+    pub placeholder: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    pub save: String,
+    pub cancel: String,
 }
 
 #[cfg(test)]

@@ -20,13 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, DayCell, EventPane, HeldBar, MonthRoom, NewCard, PaneAct, PaneGroup, PanePerson, PeriodRow, SheetChoice, SheetField, SheetReminder, Tint};
+use cera_wire::calendar::{CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, ChosenTime, DayCell, EventGhost, EventPane, HeldBar, InvitationRow, Invitations, LabelAsk, MonthRoom, NewCard, NoteField, NoteState, PaneAct, PaneGroup, PanePerson, PeriodRow, RepeatChosen, RepeatDay, RepeatPage, ShareRow, ShareSection, ShareSheet, SheetChoice, SheetField, SheetReminder, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ShareEdit, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
@@ -64,6 +64,7 @@ pub struct CalendarRow {
     pub shown: bool,
     pub spoken: String,
     pub menu: Vec<CalendarAct>,
+    pub count: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -119,6 +120,7 @@ pub struct EventPane {
     pub scope_said: String,
     pub held: Option<HeldBar>,
     pub spoken: String,
+    pub up_next: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -139,6 +141,157 @@ pub struct PaneGroup {
     pub join: String,
     pub prominent: bool,
     pub spoken: String,
+    pub note: Option<NoteField>,
+    pub reminders: Vec<SheetReminder>,
+    pub kinds: Vec<SheetChoice>,
+    pub add: String,
+    pub remove: String,
+    pub reset: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct NoteField {
+    pub title: String,
+    pub placeholder: String,
+    pub limit: u32,
+    pub send: String,
+    pub given: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct NoteState {
+    pub count: String,
+    pub ready: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct RepeatPage {
+    pub title: String,
+    pub chosen: RepeatChosen,
+    pub every: String,
+    pub interval_max: u32,
+    pub frequencies: Vec<SheetChoice>,
+    pub days: Vec<RepeatDay>,
+    pub days_said: String,
+    pub monthly_title: String,
+    pub monthly: Vec<SheetChoice>,
+    pub ends_title: String,
+    pub ends: Vec<SheetChoice>,
+    pub times_title: String,
+    pub count_max: u32,
+    pub until_title: String,
+    pub words: String,
+    pub done: String,
+    pub cancel: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct RepeatChosen {
+    pub frequency: String,
+    pub interval: u32,
+    pub days: Vec<String>,
+    pub monthly: String,
+    pub ends: String,
+    pub count: u32,
+    pub until: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct RepeatDay {
+    pub value: String,
+    pub short: String,
+    pub name: String,
+    pub on: bool,
+    pub locked: bool,
+    pub said: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct Invitations {
+    pub title: String,
+    pub empty: String,
+    pub rows: Vec<InvitationRow>,
+}
+
+#[uniffi::remote(Record)]
+pub struct InvitationRow {
+    pub key: String,
+    pub title: String,
+    pub when: String,
+    pub from: String,
+    pub changed: Option<String>,
+    pub date: String,
+    pub spoken: String,
+    pub answers: Vec<PaneAct>,
+    pub acts: Vec<PaneAct>,
+    pub tip: String,
+    pub note: Option<NoteField>,
+}
+
+#[uniffi::remote(Record)]
+pub struct EventGhost {
+    pub key: String,
+    pub all_day: bool,
+    pub date: String,
+    pub days: u32,
+    pub start: i32,
+    pub end: i32,
+    pub words: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ChosenTime {
+    pub all_day: bool,
+    pub start: String,
+    pub end: String,
+    pub spoken: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShareSheet {
+    pub session: u64,
+    pub title: String,
+    pub upgrade: Option<String>,
+    pub open_in_browser: String,
+    pub link: String,
+    pub banner: Option<String>,
+    pub sections: Vec<ShareSection>,
+    pub close: String,
+    pub copied: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShareSection {
+    pub key: String,
+    pub title: String,
+    pub about: String,
+    pub rows: Vec<ShareRow>,
+    pub fields: Vec<SheetField>,
+    pub action: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShareRow {
+    pub key: String,
+    pub title: String,
+    pub under: String,
+    pub choices: Vec<SheetChoice>,
+    pub value: String,
+    pub choices_said: String,
+    pub acts: Vec<PaneAct>,
+    pub label: Option<LabelAsk>,
+    pub confirm: Option<Question>,
+    pub link: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct LabelAsk {
+    pub title: String,
+    pub about: String,
+    pub placeholder: String,
+    pub value: String,
+    pub save: String,
+    pub cancel: String,
 }
 
 #[uniffi::remote(Record)]
@@ -157,6 +310,7 @@ pub struct PanePerson {
     pub second: String,
     pub mark: String,
     pub email: String,
+    pub removable: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -177,6 +331,7 @@ pub struct NewCard {
     pub button_said: String,
     pub date: String,
     pub refused: Option<String>,
+    pub text: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -185,7 +340,7 @@ pub enum CalendarRequest {
     Edit { key: String, edit: EventEdit, scope: Option<String> },
     Leave { key: String, scope: Option<String> },
     Discard { key: String },
-    Drag { key: String, days: i32, minutes: i32, end_only: bool, copy: bool, scope: Option<String> },
+    Drag { key: String, days: i32, minutes: i32, end_only: bool, copy: bool, scope: Option<String>, start_only: bool, to: Option<String> },
     Delete { key: String, scope: Option<String> },
     Remove { key: String },
     Answer { key: String, answer: String, note: Option<String> },
@@ -206,6 +361,27 @@ pub enum CalendarRequest {
     Job { session: u64 },
     JobFile { session: u64 },
     JobStop { session: u64 },
+    Invitations,
+    Note { key: String, note: String, answer: Option<String> },
+    Mail { key: String, act: String },
+    Repeat { key: String, chosen: Option<RepeatChosen> },
+    UpNext { date: String },
+    Slot { view: CalendarView, date: String, chosen: Option<ChosenTime>, at: Option<String>, by: String },
+    Share { calendar: String },
+    ShareEdit { session: u64, edit: ShareEdit },
+    ShareClose { session: u64 },
+    NewEventWith { name: String, address: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ShareEdit {
+    Invite { emails: String, access: String },
+    Access { person: String, access: String },
+    Stop { person: String },
+    MakeLink { access: String, label: String },
+    Label { link: String, label: String },
+    DeleteLink { link: String },
+    LinkAccess { access: String },
 }
 
 #[uniffi::remote(Enum)]
@@ -281,6 +457,15 @@ pub enum EventEdit {
     Notes { text: String },
     When { all_day: bool, start: String, end: String },
     Calendar { calendar: String },
+    Zone { start: String, end: String },
+    Repeat { choice: String },
+    Custom { chosen: RepeatChosen },
+    AddPeople { text: String },
+    RemovePerson { email: String },
+    AddReminder,
+    RemoveReminder { at: u32 },
+    SetReminder { at: u32, value: String, email: bool },
+    CalendarReminders,
 }
 
 #[uniffi::remote(Enum)]
@@ -296,6 +481,13 @@ pub enum CalendarAnswer {
     Confirm { question: Question, link: Option<String>, said: Option<String>, details: Vec<String> },
     Job { job: CalendarJob },
     File { name: String, said: String },
+    Invitations { invitations: Invitations },
+    Note { state: NoteState },
+    Show { app: String, route: Route },
+    Repeat { page: RepeatPage },
+    Words { words: String },
+    Slot { chosen: Option<ChosenTime> },
+    Share { sheet: ShareSheet, said: Option<String>, copy: Option<String> },
 }
 
 #[uniffi::remote(Record)]
@@ -928,6 +1120,8 @@ pub enum Route {
     Event { account: String, calendar: String, event: String, start: i64, all_day: bool },
     Tomorrow,
     Invitations,
+    NewMessageTo { account: String, to: Vec<String>, subject: String },
+    NewEventWith { name: String, address: String },
     NewMessage,
     NewEvent,
     NewContact,
@@ -1372,6 +1566,8 @@ pub trait ComposerListener: Send + Sync {
 #[uniffi::export(with_foreign)]
 pub trait EventsListener: Send + Sync {
     fn said(&self, words: String, undo: bool, retry: bool);
+    /// Where the move keys put the event `key` until they rest; none once the move is made or let go.
+    fn ghost(&self, key: String, ghost: Option<EventGhost>);
 }
 
 /// What every Mail window's sidebar foot shows of the messages on their way and the drafts just discarded.
@@ -2003,6 +2199,12 @@ impl GoToCard {
         let _ = self.asks.send(Asked::Go(GoTo::OpenCalendar { text, facts, dates }));
     }
 
+    /// The time zone picker for the event open (`purpose` `start` or `end`, its zone `current`), `text` in its field.
+    pub fn open_zones(&self, text: String, purpose: String, current: Option<String>) {
+        locked(&self.typed).clone_from(&text);
+        let _ = self.asks.send(Asked::Go(GoTo::OpenZones { text, purpose, current }));
+    }
+
     /// The text in the field now.
     pub fn typed(&self, text: String) {
         locked(&self.typed).clone_from(&text);
@@ -2247,6 +2449,12 @@ impl Inner {
                         let listener = locked(&inner.state).events_listener.clone();
                         if let Some(listener) = listener {
                             listener.said(words, undo, retry);
+                        }
+                    }
+                    Event::CalendarGhost { key, ghost } => {
+                        let listener = locked(&inner.state).events_listener.clone();
+                        if let Some(listener) = listener {
+                            listener.ghost(key, ghost);
                         }
                     }
                     Event::Flights(flights) => {

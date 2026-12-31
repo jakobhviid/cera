@@ -12,7 +12,7 @@ use cera_core::calendar::INVITATIONS_AHEAD_DAYS;
 use jiff::ToSpan as _;
 
 use super::answers::{self, ANSWERS};
-use super::views::{first_day, short_day, title_of, when_text};
+use super::views::{first_day, title_of};
 use super::{CalendarWindow, Item};
 use crate::model::label;
 use crate::tasks;
@@ -65,12 +65,12 @@ pub fn show(window: &CalendarWindow, at: &gtk::Widget) {
         return;
     }
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-    list.update_property(&[gtk::accessible::Property::Label("Invitations")]);
+    list.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_invitations::LIST_SAID)]);
     let popover = gtk::Popover::builder().position(gtk::PositionType::Right).build();
     for item in &items {
         list.append(&row(window, item, &popover, &list));
     }
-    let heading = gtk::Label::builder().label("Invitations").xalign(0.0).css_classes(["heading"]).build();
+    let heading = gtk::Label::builder().label(cera_core::calendar_invitations::TITLE).xalign(0.0).css_classes(["heading"]).build();
     let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).width_request(380).build();
     column.append(&heading);
     column.append(&list);
@@ -104,18 +104,10 @@ pub fn show(window: &CalendarWindow, at: &gtk::Widget) {
 fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk::ListBox) -> gtk::ListBoxRow {
     let zone = window.zone_of();
     let when = &item.occurrence.occurrence.when;
-    let said = when_text(when, &zone);
-    let day = short_day(first_day(when, &zone));
-    let time = if said.contains(&day) { said } else { format!("{day}, {said}") };
+    let time = cera_core::calendar_invitations::when_line(when, &zone, &super::views::clock);
     let organizer = item.occurrence.organizer.as_ref().map(|organizer| super::popover::shown_name(&item.user_id, organizer));
-    let calendar = match &item.whose {
-        Some(whose) => format!("{} · {whose}", item.calendar.name),
-        None => item.calendar.name.clone(),
-    };
-    let detail = match &organizer {
-        Some(organizer) => format!("{time}\nFrom {organizer} · {calendar}"),
-        None => format!("{time}\n{calendar}"),
-    };
+    let from = cera_core::calendar_invitations::from_line(organizer.as_deref(), &item.calendar.name, item.whose.as_deref());
+    let detail = format!("{time}\n{from}");
     let title = gtk::Label::builder().label(title_of(item)).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading"]).build();
     let under = gtk::Label::builder().label(&detail).xalign(0.0).wrap(true).css_classes(["dimmed", "caption"]).build();
     let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
@@ -144,8 +136,8 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
         linked.append(&button);
     }
     buttons.append(&linked);
-    let mail = gtk::Button::builder().icon_name("mail-unread-symbolic").tooltip_text("Show Invitation in Mail").css_classes(["flat"]).build();
-    mail.update_property(&[gtk::accessible::Property::Label("Show Invitation in Mail")]);
+    let mail = gtk::Button::builder().icon_name("mail-unread-symbolic").tooltip_text(cera_core::calendar_invitations::SHOW_IN_MAIL).css_classes(["flat"]).build();
+    mail.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_invitations::SHOW_IN_MAIL)]);
     {
         let (window, item, popover) = (window.clone(), item.clone(), popover.clone());
         mail.connect_clicked(move |_| {
@@ -161,8 +153,8 @@ fn row(window: &CalendarWindow, item: &Item, popover: &gtk::Popover, list: &gtk:
     column.append(&texts);
     column.append(&buttons);
     row.set_child(Some(&column));
-    row.set_tooltip_text(Some("Show in the calendar (Return)"));
-    let spoken = format!("{}, {}", title_of(item), detail.replace('\n', ", "));
+    row.set_tooltip_text(Some(cera_core::calendar_invitations::ROW_TIP));
+    let spoken = cera_core::calendar_invitations::spoken(&title_of(item), &time, &from);
     row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
     row
 }

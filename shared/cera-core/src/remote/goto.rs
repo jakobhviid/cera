@@ -90,6 +90,8 @@ enum About {
     EventsWith,
     /// Go To's date mode over the Calendar window.
     Dates,
+    /// The time zone picker for the event open, for its start's zone or its end's (`start`, `end`).
+    Zone(String),
     /// Snooze's level over the conversations selected: the core's level (`snoozing::Level`), and each account's rows.
     Snooze(Arc<Snoozing>),
 }
@@ -219,8 +221,16 @@ impl Session {
                 self.here = Here::Calendar;
                 self.contacts = None;
                 let (calendars, commands, reading) = super::calendar::go_to(&self.inner, &facts).await;
+                let in_view = facts.selected.as_deref().map(|key| self.event_in_view(key)).unwrap_or_default();
                 self.calendar = Some((facts, reading));
-                self.levels = vec![if dates { date_level() } else { Level::new(self.top_with(calendars, commands).await, About::Top).reading(Reads::CalendarTop) }];
+                self.levels = vec![if dates { date_level() } else { Level::new(self.top_with(calendars, commands, in_view).await, About::Top).reading(Reads::CalendarTop) }];
+                self.listed(&text)
+            }
+            GoTo::OpenZones { text, purpose, current } => {
+                self.here = Here::Calendar;
+                self.contacts = None;
+                self.calendar = None;
+                self.levels = vec![Level::new(zone_level(&self.inner, &purpose, current.as_deref()), About::Zone(purpose))];
                 self.listed(&text)
             }
             GoTo::OpenSnooze { rows, text, day_first } => {
@@ -455,6 +465,7 @@ impl Session {
                         None => Picked::Gone,
                     },
                     "act:add-contact" => show(App::Contacts, Route::AddToContacts { name: known.name.clone(), address }),
+                    "act:new-event-with" => show(App::Calendar, Route::NewEventWith { name: known.name.clone(), address }),
                     _ => Picked::Gone,
                 };
             }
@@ -469,6 +480,12 @@ impl Session {
                     return self.person(known);
                 }
                 return Picked::Gone;
+            }
+            About::Zone(purpose) => {
+                return match crate::zone_picker::zone_of_row(&row.id) {
+                    Some(zone) => Picked::Done(Some(GoToThen::Act { act: "zone".to_owned(), value: format!("{purpose} {zone}"), said: None })),
+                    None => Picked::Gone,
+                };
             }
             About::Dates => {
                 return match crate::calendar_commands::date_of_row(&row.id) {
@@ -488,6 +505,7 @@ impl Session {
         // The Calendar window's: a day shown, Search Events with the text, Go to Date's mode, its own commands.
         if self.here == Here::Calendar && self.calendar.is_some() {
             let act = |act: &str, value: String| Picked::Done(Some(GoToThen::Act { act: act.to_owned(), value, said: None }));
+            let act_on = act;
             if let Some((date, view)) = crate::calendar_commands::date_of_row(&row.id) {
                 return act("show-date", if view.is_some() { format!("{date} week") } else { date.to_string() });
             }
@@ -496,6 +514,10 @@ impl Session {
             }
             if row.id == "search-events:" {
                 return act("search-events", self.levels.last().map(|level| level.typed.clone()).unwrap_or_default());
+            }
+            // An action of the event in view: the app does it on the event selected, as its menu does.
+            if let Some(act) = row.id.strip_prefix("act:").filter(|act| crate::mac_menus::CALENDAR_EVENT_ACTS.contains(act)) {
+                return act_on("event", act.to_owned());
             }
             if row.id == "cmd:go-to-date" {
                 let level = date_level();
@@ -556,12 +578,29 @@ impl Session {
     /// Go To's top level over the window `here`: the places, everyone known, the events found, the app's commands and
     /// the settings, each where the Mac does it now.
     async fn top(&self) -> List {
-        self.top_with(Vec::new(), Vec::new()).await
+        self.top_with(Vec::new(), Vec::new(), Vec::new()).await
+    }
+
+    /// The rows of the event in view (`key`, the one selected in the Calendar window): its actions as the one list
+    /// gives them, with the Mac's keys, and the people on it, each naming the event (`one_list::in_view`), as GNOME's
+    /// Go To lists them. Read from what the periods open lay out: no request.
+    fn event_in_view(&self, key: &str) -> Vec<Row> {
+        let Some(found) = self.inner.calendars.found(crate::calendar_window::item_key(key)) else { return Vec::new() };
+        let item = &found.item;
+        let title = super::calendar_edit::title_of(item);
+        let mut rows = one_list::keyed(one_list::event_actions(crate::calendar_pane::facts_of(item)), Here::Calendar, Platform::Mac);
+        let own = item.calendar.email.clone();
+        let person = |person: &crate::invitations::Person| (person.name.clone().unwrap_or_default(), person.email.clone());
+        let organiser = item.occurrence.organizer.as_ref().filter(|_| item.occurrence.invited.is_some()).map(person);
+        let attendees: Vec<(String, String)> = item.occurrence.attendees.iter().map(|attendee| person(&attendee.person)).collect();
+        let attendees: Vec<(&str, &str)> = attendees.iter().map(|(name, address)| (name.as_str(), address.as_str())).collect();
+        rows.extend(one_list::event_people(organiser.as_ref().map(|(name, address)| (name.as_str(), address.as_str())), &attendees, std::slice::from_ref(&own)));
+        one_list::in_view(rows, Some(&title))
     }
 
     /// [`Session::top`] with the Calendar window's calendars and commands (`remote::calendar::go_to`), whose typed rows
     /// take the place of the search row.
-    async fn top_with(&self, calendars: Vec<Row>, calendar_commands: Vec<Row>) -> List {
+    async fn top_with(&self, calendars: Vec<Row>, calendar_commands: Vec<Row>, in_view: Vec<Row>) -> List {
         let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
         let open: Vec<&Served> = served.iter().filter(|served| served.open.is_some()).collect();
         self.read(&open).await;
@@ -570,6 +609,7 @@ impl Session {
         let events = self.events();
         let accounts: Vec<(String, String)> = open.iter().map(|served| (served.account.user_id.clone(), served.label.clone())).collect();
         let parts = Parts {
+            in_view,
             places,
             people: people
                 .all()
@@ -642,6 +682,20 @@ impl Session {
             if first_events { reading.await } else { drop(tokio::spawn(reading)) }
         }
     }
+}
+
+/// The time zone picker's level for the event open (`purpose` `start` or `end`), the zone it has now `current`:
+/// every zone Proton keeps, this computer's first (`zone_picker`), each saying the time there now.
+fn zone_level(inner: &Inner, purpose: &str, current: Option<&str>) -> List {
+    let here = jiff::tz::TimeZone::system();
+    let system = here.iana_name().map(|name| cera_calendar::zones::proton_zone(name).to_owned());
+    let current = current.map(cera_calendar::zones::proton_zone);
+    let opened = crate::zone_picker::Opened { now: jiff::Timestamp::now(), here: &here, system: system.as_deref(), current };
+    let clock = inner.serving.clock.clone();
+    let rows = crate::zone_picker::rows(&opened, &|at: &jiff::Zoned| clock(at));
+    let title = if purpose == "end" { cera_calendar::pane::END_TIME_ZONE } else { cera_calendar::pane::TIME_ZONE };
+    let words = people::LevelWords { title: title.to_owned(), placeholder: crate::zone_picker::PLACEHOLDER.to_owned(), header: None };
+    List::new(words, rows)
 }
 
 /// Go To's date mode (⇧⌘T, and Go to Date…'s "›"): the field asks for a date, and its one row is the day or week the

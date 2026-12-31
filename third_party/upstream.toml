@@ -772,6 +772,19 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/calendar_share.rs"
+source = "webclients"
+how = "follows"
+# Share Calendar…'s sheet as both windows draw it (10E3): the people and links in the web calendar's words and order,
+# a new link's access said as its modal says it, and the upgrade notice on a free plan, over calendar/sharing.rs.
+paths = [
+    "packages/calendar-settings/settings/CalendarShareSection.tsx",
+    "packages/calendar-settings/shareProton/ShareCalendarModal.tsx",
+    "packages/calendar-settings/shareURL/ShareLinkModal.tsx",
+    "packages/calendar-settings/shareURL/ShareLinkSuccessModal.tsx",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/edit.rs"
 source = "webclients"
 how = "ported"
