@@ -585,63 +585,63 @@ pub const COMMANDS: &[Definition] = &[
         })
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 1, favourite 1, pinned 1",
         linux: &["<Control>1"],
         mac: Some("⌘1"),
         places: &[Menu, Key],
         ..command("go-to-favorite-1", "Go to Favorite 1", |context| context.favorites >= 1)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 2, favourite 2, pinned 2",
         linux: &["<Control>2"],
         mac: Some("⌘2"),
         places: &[Menu, Key],
         ..command("go-to-favorite-2", "Go to Favorite 2", |context| context.favorites >= 2)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 3, favourite 3, pinned 3",
         linux: &["<Control>3"],
         mac: Some("⌘3"),
         places: &[Menu, Key],
         ..command("go-to-favorite-3", "Go to Favorite 3", |context| context.favorites >= 3)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 4, favourite 4, pinned 4",
         linux: &["<Control>4"],
         mac: Some("⌘4"),
         places: &[Menu, Key],
         ..command("go-to-favorite-4", "Go to Favorite 4", |context| context.favorites >= 4)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 5, favourite 5, pinned 5",
         linux: &["<Control>5"],
         mac: Some("⌘5"),
         places: &[Menu, Key],
         ..command("go-to-favorite-5", "Go to Favorite 5", |context| context.favorites >= 5)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 6, favourite 6, pinned 6",
         linux: &["<Control>6"],
         mac: Some("⌘6"),
         places: &[Menu, Key],
         ..command("go-to-favorite-6", "Go to Favorite 6", |context| context.favorites >= 6)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 7, favourite 7, pinned 7",
         linux: &["<Control>7"],
         mac: Some("⌘7"),
         places: &[Menu, Key],
         ..command("go-to-favorite-7", "Go to Favorite 7", |context| context.favorites >= 7)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 8, favourite 8, pinned 8",
         linux: &["<Control>8"],
         mac: Some("⌘8"),
         places: &[Menu, Key],
         ..command("go-to-favorite-8", "Go to Favorite 8", |context| context.favorites >= 8)
     },
     Definition {
-        aliases: "pinned, favourite mailbox, favorite mailbox",
+        aliases: "favorite 9, favourite 9, pinned 9",
         linux: &["<Control>9"],
         mac: Some("⌘9"),
         places: &[Menu, Key],
@@ -861,7 +861,7 @@ mod tests {
                 ..inbox(3, 3, 0)
             },
             Context { can_undo: true, conversation: true, dark: true, sidebar: true, ..inbox(3, 0, 3) },
-            Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, ..inbox(3, 3, 3) },
+            Context { place: Some(PlaceKind::Spam), unread_here: 5, conversation: true, favorites: 9, ..inbox(3, 3, 3) },
             Context { place: Some(PlaceKind::Trash), conversation: true, ..inbox(1, 0, 0) },
         ];
         for definition in COMMANDS.iter().filter(|definition| !definition.linux.is_empty()) {
