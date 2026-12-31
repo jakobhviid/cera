@@ -2567,12 +2567,6 @@ dependencies = [
 [[package]]
 name = "email_address"
 version = "0.2.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e079f19b08ca6239f47f8ba8509c11cf3ea30095831f7fed61441475edd8c449"
-
-[[package]]
-name = "email_address"
-version = "0.2.9"
 source = "git+https://github.com/ProtonMail/rust-email_address.git?branch=fix%2Fparse-display-format-without-whitespace#3e12c39e6fca941236496986dfd2c2a3135ab293"
 dependencies = [
  "serde",
@@ -5029,7 +5023,7 @@ dependencies = [
  "core-event-loop",
  "derivative",
  "derive_more 2.1.1",
- "email_address 0.2.9 (git+https://github.com/ProtonMail/rust-email_address.git?branch=fix%2Fparse-display-format-without-whitespace)",
+ "email_address",
  "file-format",
  "flume",
  "function_name",
@@ -5232,7 +5226,7 @@ dependencies = [
  "contact-avatar",
  "core-event-loop",
  "derive_more 2.1.1",
- "email_address 0.2.9 (git+https://github.com/ProtonMail/rust-email_address.git?branch=fix%2Fparse-display-format-without-whitespace)",
+ "email_address",
  "flume",
  "function_name",
  "futures",
@@ -5431,7 +5425,7 @@ dependencies = [
 name = "mail-html-transformer"
 version = "0.2.3"
 dependencies = [
- "email_address 0.2.9 (git+https://github.com/ProtonMail/rust-email_address.git?branch=fix%2Fparse-display-format-without-whitespace)",
+ "email_address",
  "html2text",
  "html5ever 0.26.0",
  "itertools 0.14.0",
@@ -5448,7 +5442,7 @@ dependencies = [
 name = "mail-ical"
 version = "0.1.4"
 dependencies = [
- "email_address 0.2.9 (git+https://github.com/ProtonMail/rust-email_address.git?branch=fix%2Fparse-display-format-without-whitespace)",
+ "email_address",
  "itertools 0.14.0",
  "jiff",
  "mail-ical-tz",
@@ -5522,7 +5516,7 @@ dependencies = [
 name = "mail-mailto"
 version = "0.1.0"
 dependencies = [
- "email_address 0.2.9 (git+https://github.com/ProtonMail/rust-email_address.git?branch=fix%2Fparse-display-format-without-whitespace)",
+ "email_address",
  "percent-encoding",
  "thiserror 2.0.18",
  "url",
@@ -5871,7 +5865,7 @@ name = "meet-identifiers"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "email_address 0.2.9 (registry+https://github.com/rust-lang/crates.io-index)",
+ "email_address",
  "facet",
  "fluent-uri",
  "getrandom 0.2.17",

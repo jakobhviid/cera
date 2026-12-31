@@ -129,6 +129,10 @@ publish (`gh run list -R jakobhviid/homebrew-tap --limit 3`).
   a newer OpenSSL is out; take it on develop with its own commit (`fix(build): OpenSSL X.Y.Z`), and the gate, before
   building. The tarball's script stops a window that needs the system's `libssl` or `libcrypto`, or exports OpenSSL's
   symbols.
+- **One crate from two sources:** `cargo vendor` (the Flatpak's sources) refuses a crate at one version from two
+  sources, which a build accepts, so 2.5.0's first build failed at the Flatpak after a green gate (Meet's core asked
+  crates.io for `email_address`, the SDK Proton's fork). A `[patch]` in the workspace's Cargo.toml sends every
+  reference to one source; `tools/lock-sources-check.py`, in the gate, catches it before a build.
 - **`/tmp` on the workstation is RAM:** `ci/release.sh` keeps its temporary files in `target/release-tmp`.
 - **Desktop search from the cask:** GNOME Shell reads search providers only from `XDG_DATA_DIRS`. The cask puts the
   provider's `.ini` in `$(brew --prefix)/share/cera/gnome-shell/search-providers` and writes

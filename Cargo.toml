@@ -138,6 +138,12 @@ mail-muon = { path = "third_party/proton-sdk/project/mail/rust/forks/muon" }
 
 # Proton's Meet core names its dependencies by git (branches and revisions); each is copied into third_party at the
 # revision Proton's Cargo.lock pins (third_party/README.md, "proton-meet"), and these send every reference there.
+# Proton's Meet core asks for email_address 0.2 from crates.io, and the SDK for Proton's fork of the same version
+# (third_party/proton-sdk/Cargo.toml, NGC-1032). A build takes both, but `cargo vendor` (the Flatpak's sources) refuses
+# one version from two sources, so every crates.io reference goes to the SDK's fork: one copy, Proton's own fix.
+[patch.crates-io]
+email_address = { git = "https://github.com/ProtonMail/rust-email_address.git", branch = "fix/parse-display-format-without-whitespace" }
+
 [patch."https://github.com/ProtonMeet/meet-type.git"]
 meet-type = { path = "third_party/proton-meet/deps/meet-type" }
 

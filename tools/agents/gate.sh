@@ -54,6 +54,7 @@ set -e
 # The docs that are checked against the code (AGENTS.md, "The docs"): fast, so first.
 python3 tools/parity-count.py --check >/dev/null
 python3 tools/shortcuts-check.py --check
+python3 tools/lock-sources-check.py
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
 # The core of Proton Meet, built once behind the feature meet of cera-meet: no window links it yet, so only this compiles it
