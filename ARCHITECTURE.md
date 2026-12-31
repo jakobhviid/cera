@@ -3571,8 +3571,9 @@ and drag and drop between the apps and out to others.
   back as the act `said`; a command on the rows runs as `Command` would; the window's own (reply, open in a window)
   comes back as a `command` act. **The pickers alone** are `GoTo::OpenPicker { picker, rows, view }` (Move to…, Label
   As…) and `OpenSnooze`'s `view`: a hover button's, a row's or a card's menu's, the viewer's toolbar's, on the rows
-  given; where those are not `view`'s selection the title names the row ("Move “Lunch” to…", `pickers::move_one`,
-  `snooze_one`), as GNOME's bar does. What is picked is learned in `pickers.json`, as on GNOME. Opening, typing and
+  given; where one list row is given that is not `view`'s selection the title names it ("Move “Lunch” to…",
+  `pickers::move_one`, `snooze_one`), as GNOME's bar does, and a card's message is acted on alone, as GNOME's message
+  menu does. What is picked is learned in `pickers.json`, as on GNOME. Opening, typing and
   the pickers ask Proton nothing; a label or a move is the one request GNOME's makes (`tests/core/guard.rs`,
   `go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_or_label`). Flatpak: no change.
 - **A message's calendar card** (10G3; wire protocol 26; `cera_core::invitation_card`, `cera_wire::invitation`,
