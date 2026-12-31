@@ -92,7 +92,7 @@ means no key on purpose.
 
 | Command | GNOME | Mac | Source or reason | Status |
 |---|---|---|---|---|
-| Next, previous row; extend | Down, Up; Shift+Down, Shift+Up | ↓, ↑; ⇧↓, ⇧↑ | both platforms' lists | GNOME verified (VM, 2026-12-26) |
+| Next, previous row; extend | Down, Up; Shift+Down, Shift+Up | ↓, ↑; ⇧↓, ⇧↑ | both platforms' lists | GNOME verified (VM, 2026-12-26); Mac built (MF, 2026-12-31: the composer's Quote More and Less act on the lines of the text with focus, the levels the core's), the key not delivered by the VM's tools, so not seen |
 | Select all; clear selection | Ctrl+A; Escape | ⌘A; Escape | both HIGs. On GNOME Escape with the list focused, after Go To, a popover and the reply have had it (section 3, "Within each window") | verified; GNOME's Escape built (2026-12-28) |
 | Leave touch selection (a long press enters it) | Escape, or Cancel | N/A | the mode's own; the pointer's keys are unchanged | GNOME built (the VM has no touchscreen) |
 | Move the divider between the list and the reading pane, with it focused | Left, Right (16); Shift+Left, Shift+Right (64); a double click resets | the system's split view | Proton's web divider (arrow keys; a double click resets) | GNOME built |
@@ -466,8 +466,8 @@ and every key the Mac tables name is one a Danish Apple keyboard reaches with no
 a test, `every_mac_key_is_reached_on_a_danish_mac_keyboard`, holds the Mail, Calendar, Contacts and composer tables to
 it: letters and digits, `'` (the key by Return), `+` (right of 0), `−` and `,`, the arrows and the named keys; `[`, `]`
 and `=` are the ones a Danish keyboard does not reach, and no Mac key uses them). Seen on the macOS VM with the Danish
-input source selected (2026-12-30): ⌘, opens Settings. ⌘+, ⌘− and ⌘' name commands the Mac does not serve yet
-(message text zoom and Quote More, M3), so they were not pressed; they are checked when those are built.
+input source selected (2026-12-30): ⌘, opens Settings. ⌘+ and ⌘− name a command the Mac does not serve yet
+(message text zoom, M3), so they were not pressed; they are checked when that is built. ⌘' is the composer's Quote More (MF).
 
 **Another layout** (Norwegian, Swedish, German, which put the brackets behind AltGr too) gets a map the same way: a
 list in `cera_core::keymap` and the layout's XKB name.
