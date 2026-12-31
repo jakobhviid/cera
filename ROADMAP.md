@@ -907,17 +907,19 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      token, the MLS join and its WebSocket), the lobby, the participants and chat as the core's state over the wire;
      the session it needs and its ending; budget tests for joining, a minute in a meeting and leaving, measured
      against the try's join (`tools/meet-try`: 14 requests of the core for a join and a leave); a patch making the
-     core's `JoinRequestChange` public, so a waiting room's request is told by its kind, not its name.
-   - *MN3, the call engine* (Opus, high): Vox's `vox-call` copied in as Cera's call crate; LiveKit's signalling
-     (`livekit-signaling`), one subscriber connection for every remote track, LiveKit's data packets; the frame
-     encryption hooks (AES-GCM-128, the key per MLS epoch); the VP9 payloader taking keyframe and size from the
-     encoder; the engine's DTLS role a setting (LiveKit's ICE-lite server wants the client `active`, webrtc-rs answers
-     `passive`); LiveKit's signalling on `livekit-protocol` rather than the `livekit-signaling` crate, which makes
-     region and validate requests of its own (the try's `livekit.rs` is the start); the 14 frames in two minutes that
-     failed to open, likely around a key change, looked into.
+     core's `JoinRequestChange` public, so a waiting room's request is told by its kind, not its name. It drives
+     `cera_call::Room`: `set_group_key` on each MLS epoch, Meet's chat from `RoomEvent::Data` and out by `send_data`,
+     participants and tracks mapped to the meeting's people.
+   - *MN3, the call engine:* merged 2026-12-31. `shared/cera-call`, Vox's `vox-call` (76c9a3d) copied with its
+     notices (`NOTICE.md`, THIRD-PARTY-NOTICES.md), behind the feature `engine` with two gate lines (about 50 s on a
+     clean build); `cera_call::Room` on LiveKit's own protocol (`livekit-protocol`), one subscriber connection for
+     every remote track, data packets, the frame encryption keyed per MLS epoch, frames rebuilt in sequence order,
+     the DTLS role a setting. Checked live against Proton's web client with no frame failed either way.
    - *MN4, GNOME's Meet window, and where Meet links open* (Opus, medium): from Vox's GTK call window, drawn as Cera's
      other windows are (DESIGN.md; a native window needs no extra work to be seamless), the meeting's name as title,
-     the lobby, the grid, chat, mute, camera; `proton-meet:` registered on GNOME. With it, on both platforms, MT1's
+     the lobby, the grid, chat, mute, camera; `proton-meet:` registered on GNOME; `libvpx-devel` in the toolbox and
+     the gate, `cera-call`'s `video` feature built, and the room's opened frames decoded (`ReceivedFrame`: keyframe,
+     after a loss). With it, on both platforms, MT1's
      switch becomes the person's choice **"Open Meet links in"** (maintainer, 2026-12-31: "Let's have it on both
      platforms. Approved."): the default browser (the default), Cera (marked Beta, offered once Cera's window exists on
      that platform), or the Proton Meet app (offered only where it is installed, found by asking the system which apps
@@ -939,6 +941,8 @@ the first release keep their place ahead of all of it, and Meet takes only slots
    **The release that first ships native Meet is 3.0.0** (maintainer, 2026-12-31: "once meet is released natively,
    that will be a marker for v3.0"): built with `ci/release.sh build --version 3.0.0`, whatever the commit subjects
    since the last stable would count to.
+   Later for native Meet, after MN7: the audio-level header extension (who is speaking), simulcast layers, resuming
+   after a dropped signalling socket, LiveKit's protocol 20 (Cera speaks 16, the web client 20).
    The web route stays the fallback, not planned: *MT1b* (the Mac's WKWebView window, from `meet/web-window-parked`)
    and *MT2* (GNOME's Electron helper), if MN1's live try fails or the maintainer chooses again.
 
