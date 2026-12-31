@@ -398,6 +398,12 @@ final class EventModel {
         ask(.fromMessage(account: account, message: id)) { [weak self] answer in self?.seeded(answer) }
     }
 
+    /// Contacts dropped on the grid at `at` (`YYYY-MM-DDTHH:MM`, a day `YYYY-MM-DD` in Month): the new event's card the
+    /// core began at the time it takes for the drop, with them invited. Nothing is made until its Add.
+    func dropped(_ carried: [String], at: String) {
+        ask(.dropped(carried: carried, at: at)) { [weak self] answer in self?.seeded(answer) }
+    }
+
     /// A new event's card the core began: shown over the grid at its day, its seed kept for the readings that follow.
     private func seeded(_ answer: CalendarAnswer) {
         guard case .newCard(let card) = answer else { return }

@@ -435,7 +435,8 @@ pub struct NewSeed {
     pub people: Vec<SeedPerson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// Its time, `YYYY-MM-DDTHH:MM` in the person's zone; none: the next whole hour.
+    /// Its time, `YYYY-MM-DDTHH:MM` in the person's zone, or a day `YYYY-MM-DD` for one all day; none: the next whole
+    /// hour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

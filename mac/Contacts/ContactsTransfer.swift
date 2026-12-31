@@ -69,9 +69,7 @@ extension ContactsModel {
     // MARK: A new contact from a name and an address, or from pasted text
 
     func newContactFromClipboard() {
-        guard editor == nil else { return }
-        let text = NSPasteboard.general.string(forType: .string) ?? ""
-        ask(.newFrom(name: "", address: "", pasted: text, account: hintAccount)) { [self] answer in openForm(answer) }
+        newContact(fromText: NSPasteboard.general.string(forType: .string) ?? "")
     }
 
     /// Add to Contacts… from another app: the new contact's form, in the account the person was met in (else the one

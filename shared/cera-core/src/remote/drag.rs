@@ -402,17 +402,20 @@ pub(super) async fn on_grid(inner: &Arc<Inner>, carried: &[String], at: &str) ->
         return cera_wire::messages::CalendarAnswer::Refused { words: "That time does not read".to_owned(), retry: false };
     };
     let invited = crate::calendar::invitees(people);
+    let written = |at: &jiff::Zoned| at.with_time_zone(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string();
+    // The time in the seed, so the card keeps it as the person types: a day alone (`YYYY-MM-DD`) is all day.
+    let (start, end) = match &when {
+        cera_calendar::recurrence::When::AllDay { first, last } => (first.to_string(), last.to_string()),
+        cera_calendar::recurrence::When::Timed { start, end } => (written(start), written(end)),
+    };
     let seed = NewSeed {
         account: one_account(&entries),
         people: invited.into_iter().map(|person| SeedPerson { name: person.name, address: person.email }).collect(),
+        start: Some(start),
+        end: Some(end),
         ..NewSeed::default()
     };
-    let written = |at: &jiff::Zoned| at.with_time_zone(zone.clone()).strftime("%Y-%m-%dT%H:%M").to_string();
-    let (all_day, start, end) = match &when {
-        cera_calendar::recurrence::When::AllDay { first, last } => (true, first.to_string(), last.to_string()),
-        cera_calendar::recurrence::When::Timed { start, end } => (false, written(start), written(end)),
-    };
-    Box::pin(super::calendar_edit::new_card(inner, "", (all_day, &start, &end), Some(&seed))).await
+    Box::pin(super::calendar_edit::new_card(inner, "", (false, "", ""), Some(&seed))).await
 }
 
 #[cfg(test)]

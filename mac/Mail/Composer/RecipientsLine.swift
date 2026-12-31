@@ -13,6 +13,7 @@ struct RecipientsLine: View {
     let field: RecipientField
     @FocusState private var focused: Bool
     @State private var highlighted = 0
+    @State private var targeted = false
 
     private var rows: [RecipientRow] { model.rows[field] ?? [] }
 
@@ -54,6 +55,9 @@ struct RecipientsLine: View {
         .overlay(alignment: .topLeading) {
             if focused, !rows.isEmpty { list.offset(y: 26) }
         }
+        // Contacts dragged from Cera Contacts become the field's tokens (ComposerDrops.swift).
+        .onDrop(of: [.ceraItems], delegate: FieldDrop(model: model, field: field, targeted: $targeted))
+        .overlay { if targeted { RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 2) } }
     }
 
     private var label: String {

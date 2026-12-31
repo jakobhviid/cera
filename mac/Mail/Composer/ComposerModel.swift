@@ -513,6 +513,13 @@ final class ComposerModel {
         ask(.attach(composer: composer, names: names, sizes: sizes, inline: inline && names.count == 1), tail: tail)
     }
 
+    /// Files the core made for a drop of Cera's items (a message's `.eml`, an event's `.ics`): `names` and `sizes` of
+    /// `tail`, one after another, attached as dropped files are.
+    func attach(names: [String], sizes: [UInt64], tail: Data) {
+        guard let composer, !names.isEmpty else { return }
+        ask(.attach(composer: composer, names: names, sizes: sizes, inline: false), tail: tail)
+    }
+
     func detach(_ file: ComposerFile) {
         guard let composer else { return }
         ask(.detach(composer: composer, file: file.id))

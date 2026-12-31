@@ -13,6 +13,7 @@
 import AppKit
 import CeraClientBridge
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The gutter the hours' labels take, and the second one for the secondary zone's.
 private let gutter: CGFloat = 52
@@ -285,6 +286,14 @@ final class TimeGridView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Contacts dragged from Cera Contacts, and `.ics` files, which Import… takes (the extension at this file's end).
+        registerForDraggedTypes([.ceraItems, .fileURL])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
     func update(rows: [PeriodRow], secondary: Bool, hourHeight: CGFloat, ghost: EventGhost?, slot: ChosenTime?) {
         if let ghost, ghost != self.ghost, !ghost.words.isEmpty {
             // Where the move keys take it, said as it goes.
@@ -451,6 +460,12 @@ final class TimeGridView: NSView {
         guard grab != nil else { return }
         now = convert(event.locationInWindow, from: nil)
         needsDisplay = true
+        // An event held past the window's edge goes out as a system drag: its `.ics` and its words to another app, Cera's
+        // own item to a composer (docs/design/drag-and-drop.md, section 5, "On the Mac").
+        if case .tile(let row, _, edge: .none) = grab, let content = window?.contentView,
+           !content.bounds.contains(content.convert(event.locationInWindow, from: nil)) {
+            dragOut(row, with: event)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -854,6 +869,7 @@ private struct DotRow: View {
 private struct MonthCell: View {
     let calendar: CalendarModel
     let cell: PeriodRow
+    @State private var dropping = false
 
     /// The keyboard's empty day is this one.
     private var chosen: Bool {
@@ -882,6 +898,9 @@ private struct MonthCell: View {
         .overlay(Rectangle().stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
         .contentShape(Rectangle())
         .onTapGesture { if let date = cell.date { EventModel.shared.slotClicked(date) } }
+        // Contacts dropped on a day: the new event's card all that day with them invited; an `.ics`, Import….
+        .onDrop(of: CalendarDrop.types, delegate: CalendarDrop(date: cell.date, dropping: $dropping))
+        .overlay { if dropping { Rectangle().stroke(Color.accentColor, lineWidth: 2) } }
     }
 }
 
@@ -927,6 +946,126 @@ struct YearView: View {
             }
             .padding(18)
         }
+    }
+}
+
+// MARK: Drag and drop (docs/design/drag-and-drop.md, sections 4, 5 and 7)
+
+extension TimeGridView: NSDraggingSource {
+    /// The event `row` dragged out of the window: Cera's item, its `.ics` promised and its words, as the core gives
+    /// them; the grid's own drag ends there.
+    fileprivate func dragOut(_ row: PeriodRow, with event: NSEvent) {
+        (grab, now) = (nil, nil)
+        needsDisplay = true
+        guard let out = CeraDrag.out(.events, keys: [row.key]) else { return }
+        let rect = tiles.first { $0.row.key == row.key }?.rect ?? NSRect(origin: convert(event.locationInWindow, from: nil), size: NSSize(width: 120, height: 24))
+        let image = NSImage(size: rect.size, flipped: false) { bounds in
+            NSColor.controlAccentColor.withAlphaComponent(0.6).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+            (out.title as NSString).draw(in: bounds.insetBy(dx: 4, dy: 2), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
+            return true
+        }
+        let items = CeraDrag.writers(out).map { writer -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            item.setDraggingFrame(rect, contents: image)
+            return item
+        }
+        beginDraggingSession(with: items, event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+
+    /// Where on the hours a drop at `info` lands: `YYYY-MM-DDTHH:MM`, the core taking the time from it.
+    private func dropTime(_ info: NSDraggingInfo) -> String? {
+        let point = convert(info.draggingLocation, from: nil)
+        guard let day = dayAt(point.x), let date = dateOf(day: day) else { return nil }
+        let minutes = minutesAt(point.y)
+        return String(format: "%@T%02d:%02d", date, minutes / 60, minutes % 60)
+    }
+
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { dropOperation(info) }
+
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation { dropOperation(info) }
+
+    private func dropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
+        if info.draggingSource as? TimeGridView === self { return [] }
+        let carried = CeraDrag.carried(on: info.draggingPasteboard)
+        if !carried.isEmpty {
+            guard let at = dropTime(info) else { return [] }
+            return CeraDrag.shared.over(carried, onto: .grid(at: at))
+        }
+        return CalendarDrop.files(on: info.draggingPasteboard).isEmpty ? [] : .copy
+    }
+
+    override func draggingExited(_ info: NSDraggingInfo?) { CeraDrag.shared.left() }
+
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        CeraDrag.shared.left()
+        let carried = CeraDrag.carried(on: info.draggingPasteboard)
+        if !carried.isEmpty {
+            guard let at = dropTime(info) else { return false }
+            EventModel.shared.dropped(carried, at: at)
+            return true
+        }
+        guard let file = CalendarDrop.files(on: info.draggingPasteboard).first else { return false }
+        CalendarSheets.shared.importOpened(file)
+        return true
+    }
+}
+
+/// A drop on a day of Month: contacts make the new event's card all that day with them invited; an `.ics`, Import….
+struct CalendarDrop: DropDelegate {
+    static let types: [UTType] = [.ceraItems, .fileURL]
+
+    let date: String?
+    @Binding var dropping: Bool
+
+    /// The files on `pasteboard` (Import… reads the first, and says what it holds).
+    static func files(on pasteboard: NSPasteboard) -> [URL] {
+        pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { date != nil }
+
+    func dropEntered(info: DropInfo) {
+        dropping = true
+        guard let date else { return }
+        let providers = info.itemProviders(for: [.ceraItems])
+        Task { @MainActor in
+            let carried = await CeraDrag.carried(in: providers)
+            if !carried.isEmpty { _ = CeraDrag.shared.over(carried, onto: .grid(at: date)) }
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        dropping = false
+        CeraDrag.shared.left()
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: CeraDrag.shared.hint?.refused == true ? .forbidden : .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dropping = false
+        CeraDrag.shared.left()
+        guard let date else { return false }
+        let cera = info.itemProviders(for: [.ceraItems])
+        if !cera.isEmpty {
+            Task { @MainActor in
+                let carried = await CeraDrag.carried(in: cera)
+                if !carried.isEmpty { EventModel.shared.dropped(carried, at: date) }
+            }
+            return true
+        }
+        guard let file = info.itemProviders(for: [.fileURL]).first else { return false }
+        _ = file.loadObject(ofClass: NSURL.self) { object, _ in
+            guard let url = (object as? NSURL) as URL? else { return }
+            Task { @MainActor in CalendarSheets.shared.importOpened(url) }
+        }
+        return true
     }
 }
 #endif

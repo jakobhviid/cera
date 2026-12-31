@@ -29,6 +29,8 @@ struct CalendarWindow: View {
                             .overlay(alignment: .bottom) {
                                 if let said = EventModel.shared.said { EventSaidLine(said: said, events: EventModel.shared) }
                             }
+                            // What a drag of Cera's items over the grid would do, or why not.
+                            .overlay(alignment: .bottom) { DragHintLine() }
                     }
                 }
             } else {

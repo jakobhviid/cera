@@ -42,6 +42,22 @@
 			<string>Viewer</string>
 		</dict>
 	</array>
+	<!-- Cera's own pasteboard type between its three apps (docs/design/drag-and-drop.md, section 1, rule 8;
+	     cera_wire::drag::ITEMS_TYPE): an item's kind, account and key, never content; declared by each app, any of
+	     which may begin a drag. -->
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.hviid.cera.items</string>
+			<key>UTTypeDescription</key>
+			<string>Cera items</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>
 	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>

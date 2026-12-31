@@ -90,6 +90,7 @@ private func wire(_ model: ComposerModel) {
         if alert.runModal() == .alertFirstButtonReturn { model.link(field.stringValue) }
     }
     model.text.dropped = { [weak model] urls, inline in model?.attach(urls, inline: inline) }
+    model.text.droppedItems = { [weak model] carried in model?.droppedOnText(carried) }
 }
 
 extension TimePicking: @retroactive Identifiable {

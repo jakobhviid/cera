@@ -962,7 +962,8 @@ fn chosen_of((all_day, start, end): (bool, &str, &str), zone: &TimeZone) -> Opti
 /// The time a seeded card takes where the grid chose none: the seed's own (a time a message's subject says).
 fn seeded_times<'a>(times: (bool, &'a str, &'a str), seed: Option<&'a NewSeed>) -> (bool, &'a str, &'a str) {
     match seed.and_then(|seed| Some((seed.start.as_deref()?, seed.end.as_deref()?))) {
-        Some((start, end)) if times.1.is_empty() => (false, start, end),
+        // A day alone (a drop on the all-day row or in Month) is all day.
+        Some((start, end)) if times.1.is_empty() => (start.len() == 10, start, end),
         _ => times,
     }
 }

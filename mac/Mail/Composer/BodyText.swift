@@ -62,6 +62,8 @@ final class BodyText: NSTextView {
     var askLink: (@MainActor () -> Void)?
     /// Files or a picture dropped or pasted.
     var dropped: (@MainActor ([URL], Bool) -> Void)?
+    /// Cera's items dropped (rows of Cera Mail's list, an event of Cera Calendar's): the drop point is the caret.
+    var droppedItems: (@MainActor ([String]) -> Void)?
     /// Escape, where the text is in a card (the inline reply leaves it); in a window it does what it does.
     var escaped: (@MainActor () -> Void)?
     /// The text's height or its width changed: an inline card measures how tall to be.
@@ -89,7 +91,7 @@ final class BodyText: NSTextView {
         textContainerInset = NSSize(width: 12, height: 10)
         font = Self.font
         typingAttributes = Self.attributes(.paragraph)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL, .ceraItems])
         setAccessibilityLabel("Message")
     }
 
@@ -582,7 +584,31 @@ final class BodyText: NSTextView {
 
     // MARK: Drops and pastes
 
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let carried = CeraDrag.carried(on: sender.draggingPasteboard)
+        guard !carried.isEmpty else { return super.draggingEntered(sender) }
+        return CeraDrag.shared.over(carried, onto: .composer)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !CeraDrag.carried(on: sender.draggingPasteboard).isEmpty else { return super.draggingUpdated(sender) }
+        return CeraDrag.shared.hint?.refused == false ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        CeraDrag.shared.left()
+        super.draggingExited(sender)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let carried = CeraDrag.carried(on: sender.draggingPasteboard)
+        if !carried.isEmpty {
+            CeraDrag.shared.left()
+            let at = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            setSelectedRange(NSRange(location: min(at, (string as NSString).length), length: 0))
+            droppedItems?(carried)
+            return true
+        }
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else { return super.performDragOperation(sender) }
