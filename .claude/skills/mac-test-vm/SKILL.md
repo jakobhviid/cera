@@ -91,6 +91,16 @@ again with `-allowProvisioningUpdates`.
   pixels, halved. `cliclick p` says where the pointer went, `screencapture -C` draws it.
 - **cliclick's arrow keys leave fn held** (9D, 2026-12-30): after `kp:arrow-down` the next `t:` text carried fn, so an
   "e" was fn-E and opened Emoji & Symbols over the window. Send `ku:fn` after an arrow, before typing again.
+- **Look before typing a secret** (10E2, 2026-12-31): a modifier left down turns `cliclick t:` text into shortcuts, so a
+  lab user name typed into Proton's page became ⌘T, ⌘O, ⌘I and more in Safari and Finder (nothing typed as text, but
+  windows to close after). Release them first (`cliclick ku:cmd ku:fn ku:shift ku:alt ku:ctrl`), type one harmless
+  character into the field and look, then delete it and type the value.
+- **Return, Escape, ⌘-keys and the scroll wheel** that cliclick does not deliver: a small CGEvent tool compiled on the VM
+  with `swiftc` (`CGEvent(keyboardEventSource:virtualKey:keyDown:)` with its flags, and `CGEvent(scrollWheelEvent2Source:)`
+  over the pointer, `cliclick m:` first), kept in `/tmp` and removed after; never osascript. Return is 36, Escape 53, the
+  arrows 123 to 126.
+- **VM 2's zone is America/Los_Angeles** while the lab accounts' Proton zone is Europe/Berlin: an event at a European
+  morning lies above the grid's first shown hour; scroll the grid up or find it with Search Events.
 - **Cera runs from `/Applications` alone:** the peer check holds only there (mac-process-model.md, section 3), so a
   tree in `~/Applications` or Downloads starts no core and each app says Move to Applications; a second copy for a
   check goes nowhere in the home folder.
