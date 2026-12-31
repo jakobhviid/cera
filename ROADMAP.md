@@ -115,6 +115,10 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   that is more than one place.
 - **Save Contacts In's chosen account winning over the account met** has no core test yet (unit tests cover the
   order); `FakeProton::with_user` (S1) now gives each fake its own user id, so one can be written.
+- **The event's card in Day, to check on the VM** (found with Linux batch 5, 2026-12-31, which fixed the new event's
+  card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
+  a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
+  close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
 - **The SDK's tracker pass can ask Proton's proxy twice for one message** (found with the unsteady-tests round 2,
   2026-12-31): an `open` that overlaps a pass not yet written as checked (`Privacy::checked`) starts a second, which
   asks about every picture again (`DryRun=1`, 2 more a picture). A trap of the SDK's where Cera meets it (AGENTS.md):
@@ -125,10 +129,6 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From EV3c (the invitee, merged 2026-12-31):** Mail's invitation card does not say what an update changed, and the
   Invitations list does not show overlaps (design work, with E6 or a later events package); the Mac does not use
   `EventDragged` yet, so its invitation-copy drag needs the core's rule (`drag::event_onto`, `own_copy`; with 10G2).
-- **Popovers still unparented on idle by hand** (Linux batch 5; found with batch 4): `composer/mod.rs`,
-  `composer/recipients.rs`, `contacts/groups.rs`, `contacts/mod.rs`, `search_field.rs`, `calendar/following.rs` and the
-  test in `person_popover.rs`; move them to `popovers::unparent_when_closed`. Raw-colour dots not yet lifted by
-  `colours::Fill::styled`: `preferences/folders.rs`, `contacts/groups.rs`.
 - **From EV3a (the pane, merged 2026-12-30):** a person sub-page, as E4a drew it, is left.
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Show Mail on the card (with Mail's search, MD, after
@@ -249,14 +249,6 @@ measurement shows it matters.
 
 **The next batch** (errors the maintainer finds in use, collected here and built together as one package when the
 maintainer says; each with where it is and how it shows):
-- **A second account's folders offer no Colour** (the maintainer, in the current release, 2026-12-31: the Work
-  account's folders' menu has no Colour, the Private account's has). Cause: the Work account has Proton's "Use folder
-  colors" off (`EnableFolderColor`), and the menu offers Colour only when it is on (`sidebar.rs`, as the web app's
-  editor does), with nothing saying why. Fix (approved by the maintainer, 2026-12-31): Colour is always in a folder's
-  menu; choosing a colour on an account with folder colours off sets it and turns "Use folder colors" on for that
-  account (`settings::set_folder_colour`, one request), with a toast naming it and Undo, so the folders draw their
-  colours at once; a subfolder that inherits its parent's says so in the submenu instead of hiding it. The Mac's half
-  rides with MA. With Linux batch 5.
 - **Done (Settings frame): a calendar's own settings by kind.** Every member changes their own, as the web calendar
   offers them for the kind (`CalendarInfo::changeable`; DESIGN.md, "Get Info / Calendar Settings"). Left: "Show
   others when I'm busy", which the web calendar offers only on a plan with busy slots, waits for Cera to read the
@@ -358,10 +350,6 @@ Each package is gated and merged alone; a beta after each wave.
     a note with the answer, the person's own reminders kept by an answer). *EV3d, The Calendar in Mail* merged 2026-12-31 (`cera_core::invite_names`, `notify::once`,
     the card kept in place while answered, the calendar's dark marks lifted to 3:1). Last, *E6, Busy Times* (Opus).
   - **The Mac:** *10D* after EV2b (the core's layout settled), *10E* after EV3.
-- **Linux batch 5, New Event and the leftovers** (Opus, medium; planned 2026-12-31): New Event showing no card on
-  the GNOME VM first (the header's "+", Ctrl+N and a drag on empty time, light and dark, seen with batch 4 on a build
-  without it too): find the cause, fix it with a GTK test that opens the card each of the three ways; then from "Found,
-  to fix" the rest of the idle-unparent popovers and the raw-colour dots (below).
 
 ## For the maintainer to check live, with the beta
 
@@ -1796,7 +1784,7 @@ the beta.
 
 | ID | Package | Rows (docs/parity.md) | Main files | After | Size | Model, effort |
 |---|---|---|---|---|---|---|
-| MA | **Mail's sidebar, completed**, and the parity pass's record: the stale statuses and "not yet (M3)" notes fixed, rows 89 and 90 made one, rows added for what DESIGN.md has and parity lacks (Open Map and Open Website on the card) | Favorites with their keys, row menus (New Folder, Rename, Colour, Delete, Empty, Mark All as Read with Undo), the account's problem mark, the Next event row at the foot | `mac/Mail/Viewer/MailWindow.swift`, `mac/Shared/Frame/Tree.swift`; core `mail_window` | none | M | Sonnet, high |
+| MA | **Mail's sidebar, completed**, and the parity pass's record: the stale statuses and "not yet (M3)" notes fixed, rows 89 and 90 made one, rows added for what DESIGN.md has and parity lacks (Open Map and Open Website on the card) | Favorites with their keys, row menus (New Folder, Rename, Colour, Delete, Empty, Mark All as Read with Undo; Colour always offered, an account with folder colours off saying so and choosing one turning them on with Undo, as GNOME since batch 5), the account's problem mark, the Next event row at the foot | `mac/Mail/Viewer/MailWindow.swift`, `mac/Shared/Frame/Tree.swift`; core `mail_window` | none | M | Sonnet, high |
 | MB | **Mail's list, completed** | Filter and sort, density, the list header, avatars from the core's `senders`, card names, "3 Messages Selected" with its actions, Back to the List and stepping | `mac/Mail/Viewer/MailList.swift`, `MailModel.swift`; core `list_views`, `senders` | MA | L | Sonnet, high |
 | MC | **Go To on the selection, and the pickers** | Go To's commands on the selection's rest, Move to and Snooze on hover, the pickers' rows left from 9D | `mac/Shared/GoTo/`; core `goto`, `pickers`, `commands` | none | L | Opus, high |
 | MD | **Mail's search** | Message mode (⇧⌘K), tokens and scope, the local index and Proton's results merged once each, Search Message Content | `mac/Mail/Viewer/Search*.swift`; core `finding`, `searching`, wire | MC | L | Opus, high |
@@ -1969,6 +1957,9 @@ Each passes alone and has failed in a gate while other agents built on the machi
   `FakeProton::waits_for_first_polls` and `views::bodies_asked` before its baseline.
 - `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
   gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); likely the baseline race above.
+- The GTK test of the new event's card (`calendar/new_event_tests.rs`, batch 5): in one broadway window a second
+  card closed for want of room although the measured room fit (Week's pane had taken the sidebar's place after the
+  first card); the test opens each way on a fresh window, and the cause is not found.
 - `cera-dev` panicked "task 64 was cancelled" after `update-event` once (2026-12-29, an agent's run): looked at on
   2026-12-30, not reproduced offline, and no join of a task in Cera's path; needs the panic's backtrace from the next
   time (`RUST_BACKTRACE=1`).
