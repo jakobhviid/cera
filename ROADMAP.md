@@ -119,6 +119,9 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   card closing for want of room, `placeholder::point`): for an event that spans the grid the card opens below, and for
   a mid-day event in an 800 px tall window there may be room neither below nor above for its height, so GTK would
   close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
+- **From MH (the Mac's Calendar grid, merged 2026-12-31), with MI:** the English dates left in `cera_calendar::card`
+  and the refused change's "Dismiss" line; plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
+  unshifted on a Danish one).
 - **From MA (the Mac's Mail sidebar, merged 2026-12-31), with MB:** the Colour submenu names its colours with a
   check, no swatches (SwiftUI's context menus draw no coloured images: an `NSMenu` may); dragging a row up to pin it
   and reordering Favorites; Move to Favorite 1 to 9; Go To's New Folder… left out on the Mac; the Next event row can
@@ -1711,9 +1714,7 @@ package moves these into the core first, with tests and no behaviour change, bef
   has focus, and the 22 to 25 attachment reads a minute seen twice after opening a reply to Proton's welcome mail
   (its pictures, likely; compare with GNOME and with a build before 10B2).
 - *The Mac's Calendar, left from 10D* (merged 2026-12-30, wire protocol 15, `cera_core::calendar_window`): Settings'
-  Secondary Time Zone and Default Calendar pickers on `cera_core::zone_picker`; the
-  zoom of the hours and Refresh (not served yet); the date names in the person's language (English now) and ⌥⌘-click for Show Only. To check on
-  the VM: VoiceOver over the grid, a secondary zone shown, a notification's click opening its event.
+  Secondary Time Zone and Default Calendar pickers on `cera_core::zone_picker` (MG2).
 
 ### Wave 8: the core process and the apps' frame (5 packages; 8A first, then 8B, 8C and 8E at once; 8D any time)
 
@@ -1797,7 +1798,7 @@ the beta.
 | MF | **The composer, completed** | Recipient tokens' menus, signatures, inline pictures, spelling, and the 10C left lines | `mac/Mail/Composer/` | none | M | Sonnet, medium |
 | MG1 | **Settings and accounts, the rest** | The 9A left lines, New Mail notifications per account, About's notice, the Sync page's Mac half (S3) | `mac/Shared/Settings/`, `mac/Shared/Accounts/`; core `settings_page` | none | M | Sonnet, medium |
 | MG2 | **Mail rules and Proton's address settings** | Filters, auto-reply, blocked senders; Secondary Time Zone and Default Calendar pickers (10D's left line) | `mac/Shared/Settings/MailRules/`; core `filters`, `zone_picker` | MG1 | M | Sonnet, high (Opus if the builder's rules must move into the core first) |
-| MH | **Calendar's grid, completed** | Zoom of the hours, Refresh, hatching, the offline mark, overlap tiles, ⌥⌘-click Show Only, dates in the person's language, and 10D's left checks | `mac/Calendar/CalendarGrid.swift`, `CalendarModel.swift`, `CalendarWindow.swift`; core `calendar_window` | none | M | Sonnet, high |
+| MH | **Calendar's grid, completed** (merged 2026-12-31, wire protocol 28: the zoom of the hours served by the core, `cera_wire::zoom`, ⌃⌘+, ⌃⌘− and ⌃⌘0 and pinch; Refresh on ⌥⌘R as GNOME's; tiles' heights and lines from the core; the Maybe, unanswered, declined, waiting and refused marks; ⌥⌘-click Show Only; dates in the person's language, `DateWords`, GNOME following its locale too) | | `mac/Calendar/` | none | yes | Sonnet |
 | MI | **Calendar's events and booking pages** | "From 10E3" in Found, to fix; booking pages (built on GNOME, 4C); the rest of Calendar's settings; Invitees named; Recent Mail and Upcoming Events on the contact card | `mac/Calendar/Event/`, `mac/Calendar/Sheets/`, `mac/Contacts/`; core `calendar_pane`, `booking` | MH | L | Sonnet, high |
 | MP | **The system's calendars and contacts, and the local DAV server** | EventKit and the Contacts framework into the Mac's local source only (mac-process-model.md, 6), the guards of GNOME's 5E and 6H, the local CalDAV and CardDAV server | `mac/Core/SystemCalendars/`, `mac/Core/SystemContacts/`, `mac/Core/Dav/`, `shared/cera-bridge/`; core `contacts::sync`, `dav` | MG1 | L | Opus, high; a spike on the VM first (permissions, the sandbox) |
 | MR | **The frame** | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
@@ -1805,7 +1806,7 @@ the beta.
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MC, MG1, MH, MP (MA merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
+Waves: **P1** MC, MG1, MP (MA and MH merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
 ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
@@ -1880,6 +1881,11 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
 
 - **Proton's web Meet showed "Reconnected" once after a native participant left** (MN1's try, 2026-12-31; cause not
   in its log): look again with MN2's and MN3's join.
+
+- **The Mac Calendar's marks and gestures not seen on the VM** (MH, 2026-12-31): the declined, Maybe, unanswered,
+  offline and refused tiles and ⌥⌘-click Show Only (on a lab account with a second calendar and invitations), pinch
+  zoom on a real trackpad, VoiceOver over the grid and a notification's click opening its event (VoiceOver needs a
+  setup the VM's rules forbid), and a secondary zone shown once MG2's picker exists.
 
 - **Show in Calendar and Join from Mail's invitation card on the Mac** (10G3, not checked on the VM).
 
