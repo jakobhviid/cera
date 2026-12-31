@@ -746,6 +746,18 @@ final class BodyText: NSTextView {
     /// What Paste may read: files too, which the menu would otherwise grey out for a pasteboard holding only a file.
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { super.readablePasteboardTypes + [.fileURL, .png, .tiff] }
 
+    /// Paste is on while the pasteboard holds files or a picture, which the text view alone would not count.
+    private var pasteboardHasFilesOrPicture: Bool {
+        let board = NSPasteboard.general
+        return board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || board.availableType(from: [.png, .tiff]) != nil
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)), isEditable, pasteboardHasFilesOrPicture { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func paste(_ sender: Any?) {
         let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
                                                     options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
