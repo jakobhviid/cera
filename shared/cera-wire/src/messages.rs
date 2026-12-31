@@ -1099,6 +1099,47 @@ pub enum CalendarRequest {
     Make { text: String, all_day: bool, start: String, end: String },
     /// Takes back the last change (⌘Z).
     Undo,
+    /// Opens one of the calendars' sheets (`cera_core::calendar_sheets`): `new-calendar`, `subscribe-calendar`,
+    /// `add-holidays`, `calendar-settings` or `import`; `calendar` the calendar it is for (Settings, Import) or the one
+    /// chosen in the sidebar, whose account a new calendar goes to; `text` an address to subscribe to (a `webcal:` link
+    /// opened); `languages` the platform's preferred languages, the first first (`en-DK`), which choose a holiday
+    /// calendar's language. Reads what the store and the core keep, and Proton only for what the sheet needs that is not
+    /// kept (the holidays' directory, a calendar's own settings), as GNOME's dialogs read them.
+    Sheet { sheet: String, calendar: Option<String>, text: Option<String>, languages: Vec<String> },
+    /// A field of the sheet `session` changed: answered with the sheet as it now is.
+    SheetEdit { session: u64, edit: SheetEdit },
+    /// The file chosen for the import sheet `session`, its bytes the frame's tail (none where `file.unreadable` says
+    /// why): answered with the sheet saying what it holds.
+    SheetFile { session: u64, file: ImportFile },
+    /// The sheet's action (Create, Subscribe, Add, Save, Import), `asked` the questions already answered yes: answered
+    /// with Done (the sheet closes), the sheet again with Proton's refusal, a question to ask first, or an import's job.
+    SheetDo { session: u64, asked: u32 },
+    /// The sheet `session` closed (Cancel, Escape, done): the core forgets it.
+    SheetClose { session: u64 },
+    /// Delete Calendar… for the calendar `calendar`: answered with the question before Proton's page opens.
+    DeleteCalendar { calendar: String },
+    /// Export… of the calendar `calendar`: started at once, answered with its job.
+    Export { calendar: String },
+    /// How the job `session` stands now (an export or an import on its way): asked while its sheet shows.
+    Job { session: u64 },
+    /// The file an export made, its text the answer's tail.
+    JobFile { session: u64 },
+    /// Stops the job `session`: nothing more is asked of Proton; what an import added stays.
+    JobStop { session: u64 },
+}
+
+/// What changed in a calendars' sheet, by the field's key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "edit", rename_all = "kebab-case")]
+pub enum SheetEdit {
+    /// A text typed, a choice or a colour chosen: the choice's `value`.
+    Set { field: String, value: String },
+    /// Add Notification in the reminders field `field`.
+    AddReminder { field: String },
+    /// The reminder `at` removed.
+    RemoveReminder { field: String, at: u32 },
+    /// The reminder `at` changed: when (`value`, one of its choices) and by email.
+    SetReminder { field: String, at: u32, value: String, email: bool },
 }
 
 /// What a field of an event's card or inspector changed to.
@@ -1135,4 +1176,22 @@ pub enum CalendarAnswer {
     Refused { words: String, retry: bool },
     /// Nothing to do: nothing was kept, or nothing changed.
     Nothing,
+    /// One of the calendars' sheets, as it now is.
+    Sheet { sheet: crate::calendar::CalendarSheet },
+    /// A question before it goes on, its yes asking again with one more question answered (an import of invitations,
+    /// a file with parts that cannot be imported) or opening `link` and saying `said` (Delete Calendar…, Proton's page);
+    /// `details` the lines a question shows under a disclosure (each part that cannot be imported).
+    Confirm {
+        question: Question,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        details: Vec<String>,
+    },
+    /// An export or an import, on its way or ended.
+    Job { job: crate::calendar::CalendarJob },
+    /// The file an export made (its text the frame's tail), what to call it, and what to say once it is saved.
+    File { name: String, said: String },
 }

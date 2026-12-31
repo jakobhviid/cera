@@ -309,15 +309,15 @@ impl ReminderRow {
         let choice = gtk::DropDown::from_strings(&words.iter().map(String::as_str).collect::<Vec<_>>());
         choice.set_valign(gtk::Align::Center);
         choice.set_selected(choices.iter().position(|minutes| *minutes == reminder.minutes_before).unwrap_or(0) as u32);
-        let kind = gtk::DropDown::from_strings(&["Notification", "Email"]);
+        let kind = gtk::DropDown::from_strings(&cera_core::calendar_sheets::REMINDER_KINDS);
         kind.set_valign(gtk::Align::Center);
         kind.set_selected(u32::from(reminder.by_email));
         // Tab goes to its three fields, not to the row, which does nothing of itself.
-        let row = adw::ActionRow::builder().title("Reminder").focusable(false).build();
+        let row = adw::ActionRow::builder().title(cera_core::calendar_sheets::REMINDER).focusable(false).build();
         row.add_suffix(&choice);
         row.add_suffix(&kind);
         let remove = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text("Remove").build();
-        remove.update_property(&[gtk::accessible::Property::Label("Remove Reminder")]);
+        remove.update_property(&[gtk::accessible::Property::Label(cera_core::calendar_sheets::REMOVE_REMINDER)]);
         {
             let row = row.clone();
             remove.connect_clicked(move |_| {

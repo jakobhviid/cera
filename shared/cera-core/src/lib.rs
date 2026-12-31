@@ -31,6 +31,7 @@ pub mod calendar_commands;
 pub mod calendar_sidebar;
 pub mod calendar_edits;
 pub mod calendar_pane;
+pub mod calendar_sheets;
 pub mod calendar_window;
 pub mod calendar_zoom;
 pub mod contacts_commands;

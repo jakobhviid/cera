@@ -365,6 +365,119 @@ pub struct NewCard {
     pub refused: Option<String>,
 }
 
+/// One of the calendars' sheets (DESIGN.md, "Calendars, Proton's extras", "Get Info / Calendar Settings", "Import and
+/// export, a basic"; `cera_core::calendar_sheets`): New Calendar, Subscribe to Calendar, Add Holidays, a calendar's
+/// Settings and Import, as a form the core fills, checks and does. The app draws its fields in order and sends what the
+/// person changes; every word, every choice and whether the action may be pressed are the core's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarSheet {
+    /// The core's session for this sheet, which every change and the action name.
+    pub session: u64,
+    pub title: String,
+    /// The line under the title, where the sheet has one (what Proton does with a subscription; what a file holds).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// The default button's words, and Cancel's.
+    pub action: String,
+    pub cancel: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<SheetField>,
+    /// What stops the action, in the core's words (the plan's limit, Proton's refusal), shown above the fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    /// The action may be pressed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
+}
+
+/// One field of a [`CalendarSheet`], by its kind:
+///
+/// - `section`: a group's heading (`title`) and the line under it (`detail`), above the fields after it.
+/// - `text`: one line, `value` as typed, at most `limit` characters where there is a limit; `detail` its hint.
+/// - `choice`: a popup of `choices` (`value` the chosen one's); `search` where the list is long enough to type into.
+/// - `colours`: Proton's colours as dots, `choices` each a colour (`value` `#rrggbb`, `words` what a screen reader
+///   says), `value` the chosen one.
+/// - `info`: a line that reads only, `title` and `value`.
+/// - `reminders`: the rows of reminders, each with its choices and kind (`kinds`), `add` the button that adds one and
+///   `remove` what a row's remove button says.
+/// - `file`: the file chosen (`value`, or `detail` while none is), and `title` the button that chooses one.
+///
+/// `enabled` is false where the kind of calendar keeps the field Proton's (shown, not changed).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetField {
+    pub key: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub limit: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<SheetChoice>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub search: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<SheetReminder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<SheetChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub add: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remove: String,
+}
+
+/// A choice of a sheet's field: what is sent when it is chosen, and its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetChoice {
+    pub value: String,
+    pub words: String,
+}
+
+/// A reminder's row of a sheet: when (`value`, one of `choices`), and whether by email (the second of the field's
+/// `kinds`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetReminder {
+    pub value: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub email: bool,
+    pub choices: Vec<SheetChoice>,
+    /// What a screen reader calls the row ("Reminder").
+    pub said: String,
+}
+
+/// An export or an import on its way, or ended (`cera_core::calendar_sheets`): its heading and words as the web
+/// calendar says them, how far it has come (`done` of `total`, none counted yet where `total` is 0), the lines under it
+/// (what could not be exported or imported), and its buttons: Cancel while it runs, Close once it ended, and an
+/// export's Save ICS File… (`save`) once its file is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarJob {
+    pub session: u64,
+    pub title: String,
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
+    pub close: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub save: String,
+    /// The file's name to offer, once an export's file is made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub file: String,
+    /// What the window says once it ended, where it says something (a toast).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

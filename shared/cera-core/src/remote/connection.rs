@@ -242,9 +242,16 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 // The request's kind alone: what it changes is the person's.
                 tracing::debug!("an app's change of events");
                 let (inner, out) = (Arc::clone(&inner), out.clone());
+                // A file's bytes (an import's) are the frame's tail, and an export's file the answer's.
+                let tail = std::mem::take(&mut frame.tail);
                 tokio::spawn(async move {
-                    let answer = super::calendar_edit::run(&inner, request).await;
-                    if let Ok(frame) = Frame::of(&FromCore::Calendar { ask, answer }) {
+                    // Each on the heap: the two together are a large future for a debug build's worker stack.
+                    let (answer, tail) = if super::calendar_sheet::is_sheets(&request) {
+                        Box::pin(super::calendar_sheet::answer(&inner, request, tail)).await
+                    } else {
+                        (Box::pin(super::calendar_edit::run(&inner, request)).await, Vec::new())
+                    };
+                    if let Ok(frame) = Frame::with_tail(&FromCore::Calendar { ask, answer }, tail) {
                         let _ = out.send(frame).await;
                     }
                 });

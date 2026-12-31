@@ -43,7 +43,7 @@ fn accounts(window: &CalendarWindow) -> Vec<(String, String, Arc<OpenAccount>)> 
 fn account_row(accounts: &[(String, String, Arc<OpenAccount>)]) -> Option<adw::ComboRow> {
     (accounts.len() > 1).then(|| {
         let names: Vec<&str> = accounts.iter().map(|(_, label, _)| label.as_str()).collect();
-        adw::ComboRow::builder().title("Account").model(&gtk::StringList::new(&names)).build()
+        adw::ComboRow::builder().title(cera_core::calendar_sheets::ACCOUNT).model(&gtk::StringList::new(&names)).build()
     })
 }
 
@@ -132,14 +132,11 @@ fn follow_limit(frame: &Rc<Frame>, accounts: &[(String, String, Arc<OpenAccount>
 
 /// The words of Proton's refusal, without the code the core keeps for itself.
 pub(super) fn said(problem: &cera_core::mail::MailError) -> String {
-    match problem {
-        cera_core::mail::MailError::Proton(cera_core::problem::Problem::Refused { message, .. }) if !message.is_empty() => message.clone(),
-        other => other.to_string(),
-    }
+    cera_core::calendar_sheets::refusal_words(problem)
 }
 
 fn colour_group(chosen: &Rc<RefCell<String>>) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Colour").build();
+    let group = adw::PreferencesGroup::builder().title(cera_core::calendar_sheets::COLOUR).build();
     let current = chosen.borrow().clone();
     group.add(&properties::swatches(&current, chosen));
     group
@@ -157,14 +154,14 @@ pub fn new_calendar(window: &CalendarWindow) {
     if let Some(row) = &account {
         own.add(row);
     }
-    let name = adw::EntryRow::builder().title("Name").activates_default(true).build();
-    let description = adw::EntryRow::builder().title("Description").activates_default(true).build();
+    let name = adw::EntryRow::builder().title(cera_core::calendar_sheets::NAME).activates_default(true).build();
+    let description = adw::EntryRow::builder().title(cera_core::calendar_sheets::DESCRIPTION).activates_default(true).build();
     own.add(&name);
     own.add(&description);
     page.add(&own);
     let chosen = Rc::new(RefCell::new(random_colour()));
     page.add(&colour_group(&chosen));
-    let frame = Rc::new(frame("New Calendar", "Create", &page, 460));
+    let frame = Rc::new(frame(cera_core::calendar_sheets::NEW_CALENDAR.title, cera_core::calendar_sheets::NEW_CALENDAR.action, &page, 460));
     follow_limit(&frame, &accounts, account.as_ref(), false);
     let focus = name.clone();
     {
@@ -172,25 +169,25 @@ pub fn new_calendar(window: &CalendarWindow) {
         frame.action.connect_clicked(move |_| {
             let words = name.text().trim().to_owned();
             if words.is_empty() {
-                frame_.refused("Create", "A calendar needs a name");
+                frame_.refused(cera_core::calendar_sheets::NEW_CALENDAR.action, cera_core::calendar_sheets::NEEDS_NAME);
                 name.grab_focus();
                 return;
             }
             if words.chars().count() > NAME_LONGEST {
-                frame_.refused("Create", &format!("A name is at most {NAME_LONGEST} characters"));
+                frame_.refused(cera_core::calendar_sheets::NEW_CALENDAR.action, &cera_core::calendar_sheets::name_too_long());
                 return;
             }
             let Some((_, open)) = chosen_account(&accounts, account.as_ref()) else { return };
-            frame_.working("Creating…");
+            frame_.working(cera_core::calendar_sheets::NEW_CALENDAR.working);
             let (colour, about) = (chosen.borrow().clone(), description.text().trim().to_owned());
             let (window, frame, title) = (window.clone(), Rc::clone(&frame_), words.clone());
             tasks::run(async move { open.new_calendar(&words, &colour, &about).await }, move |made| match made {
                 Ok(_) => {
                     frame.dialog.close();
-                    window.toast(&format!("Created “{title}”"));
+                    window.toast(&cera_core::calendar_sheets::created_said(&title));
                     window.relist();
                 }
-                Err(problem) => frame.refused("Create", &said(&problem)),
+                Err(problem) => frame.refused(cera_core::calendar_sheets::NEW_CALENDAR.action, &said(&problem)),
             });
         });
     }
@@ -208,16 +205,13 @@ pub fn subscribe(window: &CalendarWindow, url: Option<&str>) {
     }
     let page = adw::PreferencesPage::new();
     let own = adw::PreferencesGroup::builder()
-        .description(
-            "Proton fetches the calendar at this address and keeps it up to date, read-only, among your Subscribed calendars, \
-             named as the calendar names itself. Its events can take a few minutes to show.",
-        )
+        .description(cera_core::calendar_sheets::SUBSCRIBE_ABOUT)
         .build();
     let account = account_row(&accounts);
     if let Some(row) = &account {
         own.add(row);
     }
-    let address = adw::EntryRow::builder().title("Calendar URL").activates_default(true).input_purpose(gtk::InputPurpose::Url).build();
+    let address = adw::EntryRow::builder().title(cera_core::calendar_sheets::CALENDAR_URL).activates_default(true).input_purpose(gtk::InputPurpose::Url).build();
     if let Some(url) = url {
         address.set_text(url);
     }
@@ -225,7 +219,7 @@ pub fn subscribe(window: &CalendarWindow, url: Option<&str>) {
     page.add(&own);
     let chosen = Rc::new(RefCell::new(random_colour()));
     page.add(&colour_group(&chosen));
-    let frame = Rc::new(frame("Subscribe to Calendar", "Subscribe", &page, 480));
+    let frame = Rc::new(frame(cera_core::calendar_sheets::SUBSCRIBE.title, cera_core::calendar_sheets::SUBSCRIBE.action, &page, 480));
     follow_limit(&frame, &accounts, account.as_ref(), true);
     {
         // A refusal of the address goes once it is changed; the plan's limit stays.
@@ -242,21 +236,21 @@ pub fn subscribe(window: &CalendarWindow, url: Option<&str>) {
             // `webcal:` and `webcals:` are how a calendar's address is often given; Proton fetches it over https.
             let url = cera_core::outside::typed_calendar_address(address_row.text().as_str());
             if url.is_empty() {
-                frame_.refused("Subscribe", "Enter the calendar's address");
+                frame_.refused(cera_core::calendar_sheets::SUBSCRIBE.action, cera_core::calendar_sheets::ENTER_ADDRESS);
                 address_row.grab_focus();
                 return;
             }
             let Some((_, open)) = chosen_account(&accounts, account.as_ref()) else { return };
-            frame_.working("Subscribing…");
+            frame_.working(cera_core::calendar_sheets::SUBSCRIBE.working);
             let colour = chosen.borrow().clone();
             let (window, frame) = (window.clone(), Rc::clone(&frame_));
             tasks::run(async move { open.subscribe_calendar(&url, &colour).await }, move |made| match made {
                 Ok(_) => {
                     frame.dialog.close();
-                    window.toast("Calendar added. It might take a few minutes to sync.");
+                    window.toast(cera_core::calendar_sheets::SUBSCRIBED_SAID);
                     window.relist();
                 }
-                Err(problem) => frame.refused("Subscribe", &said(&problem)),
+                Err(problem) => frame.refused(cera_core::calendar_sheets::SUBSCRIBE.action, &said(&problem)),
             });
         });
     }
@@ -281,8 +275,8 @@ pub fn add_holidays(window: &CalendarWindow) {
     let (window, open) = (window.clone(), Arc::clone(open));
     tasks::run(async move { open.holidays_directory().await }, move |read| match read {
         Ok(directory) if !directory.is_empty() => build_holidays(&window, accounts, directory),
-        Ok(_) => window.toast("Proton lists no holiday calendars"),
-        Err(problem) => window.toast(&format!("Proton's holiday calendars could not be read: {problem}")),
+        Ok(_) => window.toast(cera_core::calendar_sheets::NO_HOLIDAYS),
+        Err(problem) => window.toast(&cera_core::calendar_sheets::holidays_unread(&problem.to_string())),
     });
 }
 
@@ -300,7 +294,7 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
     let suggested = cera_core::calendar::suggested_holidays(&directory, &zone, &languages).map(|calendar| calendar.country_code.clone());
 
     let page = adw::PreferencesPage::new();
-    let own = adw::PreferencesGroup::builder().description("A country's official public holidays, kept by Proton.").build();
+    let own = adw::PreferencesGroup::builder().description(cera_core::calendar_sheets::HOLIDAYS_ABOUT).build();
     let account = account_row(&accounts);
     if let Some(row) = &account {
         own.add(row);
@@ -309,24 +303,24 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
     // combo row always shows an item, so the first then says to choose).
     let at_suggested = suggested.as_ref().and_then(|code| countries.iter().position(|(kept, _)| kept == code));
     if at_suggested.is_none() {
-        countries.insert(0, (String::new(), "Choose a country".to_owned()));
+        countries.insert(0, (String::new(), cera_core::calendar_sheets::CHOOSE_COUNTRY.to_owned()));
     }
     let names: Vec<&str> = countries.iter().map(|(_, name)| name.as_str()).collect();
-    let country = adw::ComboRow::builder().title("Country").model(&gtk::StringList::new(&names)).enable_search(true).build();
+    let country = adw::ComboRow::builder().title(cera_core::calendar_sheets::COUNTRY).model(&gtk::StringList::new(&names)).enable_search(true).build();
     country.set_expression(Some(&gtk::PropertyExpression::new(gtk::StringObject::static_type(), None::<&gtk::Expression>, "string")));
     if let Some(at) = at_suggested {
         country.set_selected(at as u32);
-        country.set_subtitle("Based on your time zone");
+        country.set_subtitle(cera_core::calendar_sheets::BY_ZONE);
     }
-    let language = adw::ComboRow::builder().title("Language").build();
+    let language = adw::ComboRow::builder().title(cera_core::calendar_sheets::LANGUAGE).build();
     own.add(&country);
     own.add(&language);
     page.add(&own);
     let chosen = Rc::new(RefCell::new(random_colour()));
     page.add(&colour_group(&chosen));
-    let (reminders, rows) = properties::reminders("Notifications", &[], true);
+    let (reminders, rows) = properties::reminders(cera_core::calendar_sheets::NOTIFICATIONS, &[], true);
     page.add(&reminders);
-    let frame = Rc::new(frame("Add Holidays", "Add", &page, 620));
+    let frame = Rc::new(frame(cera_core::calendar_sheets::HOLIDAYS.title, cera_core::calendar_sheets::HOLIDAYS.action, &page, 620));
 
     // Whether the calendar chosen can be added: none chosen, one the account has already, or the plan's limit.
     let current: Rc<RefCell<Vec<HolidaysCalendar>>> = Rc::default();
@@ -344,7 +338,7 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
                     && calendars.calendars.iter().any(|calendar| calendar.kind == CalendarKind::Holidays && calendar.id == picked)
             });
             if joined {
-                frame.refused("Add", "You already added this holidays calendar");
+                frame.refused(cera_core::calendar_sheets::HOLIDAYS.action, cera_core::calendar_sheets::ALREADY_ADDED);
                 frame.action.set_sensitive(false);
             } else {
                 check_limit(&frame, open, true, true);
@@ -405,16 +399,16 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
         frame.action.connect_clicked(move |_| {
             let Some(holidays) = current.borrow().get(language.selected() as usize).cloned() else { return };
             let Some((_, open)) = chosen_account(&accounts, account.as_ref()) else { return };
-            frame_.working("Adding…");
+            frame_.working(cera_core::calendar_sheets::HOLIDAYS.working);
             let (colour, reminders) = (chosen.borrow().clone(), properties::shown(&rows));
             let (window, frame, title) = (window.clone(), Rc::clone(&frame_), holidays.country.clone());
             tasks::run(async move { open.add_holidays(&holidays, &colour, &reminders, false).await }, move |made| match made {
                 Ok(_) => {
                     frame.dialog.close();
-                    window.toast(&format!("Added the holidays of {title}"));
+                    window.toast(&cera_core::calendar_sheets::holidays_said(&title));
                     window.relist();
                 }
-                Err(problem) => frame.refused("Add", &said(&problem)),
+                Err(problem) => frame.refused(cera_core::calendar_sheets::HOLIDAYS.action, &said(&problem)),
             });
         });
     }
@@ -424,10 +418,8 @@ fn build_holidays(window: &CalendarWindow, accounts: Vec<(String, String, Arc<Op
 /// Delete Calendar…: says why it goes to Proton, then opens the calendar's settings there and says so ("Opened in
 /// your browser"), as every password-scoped action does (DESIGN.md, "Password-scoped actions").
 pub(super) fn delete_at_proton(window: &CalendarWindow, calendar: &cera_core::calendar::CalendarInfo) {
-    let dialog = adw::AlertDialog::new(
-        Some(&format!("Delete “{}” at Proton?", calendar.name)),
-        Some("Proton asks for your password to delete a calendar, and the password stays with Proton. This opens the calendar's settings in your browser."),
-    );
+    let (heading, body) = cera_core::calendar_sheets::delete_question(&calendar.name);
+    let dialog = adw::AlertDialog::new(Some(&heading), Some(body));
     dialog.add_responses(&[("cancel", "_Cancel"), ("open", "_Open in Browser")]);
     dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
     dialog.set_close_response("cancel");

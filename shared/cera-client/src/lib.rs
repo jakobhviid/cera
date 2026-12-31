@@ -102,7 +102,7 @@ struct State {
     asks: HashMap<Ask, oneshot::Sender<Outcome>>,
     goes: HashMap<Ask, oneshot::Sender<GoToAnswer>>,
     contacts: HashMap<Ask, oneshot::Sender<(ContactsAnswer, Vec<u8>)>>,
-    calendar: HashMap<Ask, oneshot::Sender<CalendarAnswer>>,
+    calendar: HashMap<Ask, oneshot::Sender<(CalendarAnswer, Vec<u8>)>>,
     readings: HashMap<Ask, oneshot::Sender<(cera_wire::messages::ReadingAnswer, Vec<u8>)>>,
     sign_ins: HashMap<Ask, mpsc::UnboundedSender<SignInHeard>>,
     composers: HashMap<Ask, oneshot::Sender<(ComposerAnswer, Option<ComposerEvents>)>>,
@@ -307,6 +307,12 @@ impl Client {
     /// Asks for a change of events (`cera_wire::messages::CalendarRequest`), and gives the core's answer; never sent
     /// again.
     pub async fn calendar(&self, request: CalendarRequest) -> Result<CalendarAnswer, Lost> {
+        Ok(self.calendar_with(request, Vec::new()).await?.0)
+    }
+
+    /// [`Client::calendar`] with a file's bytes as the request's tail (an import's), and the file the answer brings (an
+    /// export's) as its tail.
+    pub async fn calendar_with(&self, request: CalendarRequest, tail: Vec<u8>) -> Result<(CalendarAnswer, Vec<u8>), Lost> {
         let ask = self.shared.next.fetch_add(1, Ordering::SeqCst);
         let (answer, answered) = oneshot::channel();
         {
@@ -316,7 +322,11 @@ impl Client {
             }
             state.calendar.insert(ask, answer);
         }
-        self.shared.send(&ToCore::Calendar { ask, request }).await?;
+        let frame = Frame::with_tail(&ToCore::Calendar { ask, request }, tail).map_err(|_| Lost)?;
+        {
+            let mut writer = self.shared.writer.lock().await;
+            frame::write(&mut *writer, &frame).await.map_err(|_| Lost)?;
+        }
         answered.await.map_err(|_| Lost)
     }
 
@@ -529,7 +539,7 @@ async fn read(mut reading: tokio::net::unix::OwnedReadHalf, shared: Arc<Shared>,
             }
             FromCore::Calendar { ask, answer } => {
                 if let Some(answered) = shared.state().calendar.remove(&ask) {
-                    let _ = answered.send(answer);
+                    let _ = answered.send((answer, std::mem::take(&mut tail)));
                 }
             }
             FromCore::CalendarSaid { words, undo, retry } => {

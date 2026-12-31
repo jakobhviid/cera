@@ -27,12 +27,12 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
         return;
     };
     if !matches!(calendar.kind, CalendarKind::Mine | CalendarKind::Shared) {
-        window.toast("Proton keeps a subscription's and a holiday calendar's events; they are not exported");
+        window.toast(cera_core::calendar_sheets::EXPORT_NONE);
         return;
     }
     let progress = Arc::new(ExportProgress::default());
     let bar = gtk::ProgressBar::builder().show_text(false).build();
-    let dialog = adw::AlertDialog::new(Some("Export calendar"), Some("Loading events"));
+    let dialog = adw::AlertDialog::new(Some(cera_core::calendar_sheets::EXPORT_TITLE), Some(cera_core::calendar_sheets::EXPORT_LOADING));
     dialog.set_extra_child(Some(&bar));
     dialog.add_responses(&[("cancel", "_Cancel"), ("save", "_Save ICS File…")]);
     dialog.set_response_enabled("save", false);
@@ -68,26 +68,15 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
             match result {
                 Ok(exported) => {
                     bar.set_fraction(1.0);
-                    let mut body = format!("{}\n{}", exported.counted(), exported.summary());
-                    if !exported.failed.is_empty() {
-                        body.push_str("\n\nDetails about events that couldn't be exported:");
-                        for failure in exported.failed.iter().take(10) {
-                            body.push('\n');
-                            body.push_str(failure);
-                        }
-                        if exported.failed.len() > 10 {
-                            body.push_str(&format!("\nand {} more", exported.failed.len() - 10));
-                        }
-                    }
-                    dialog.set_body(&body);
+                    dialog.set_body(&cera_core::calendar_sheets::export_body(&exported));
                     dialog.set_response_enabled("save", true);
                     dialog.set_response_label("cancel", "_Close");
                     made.replace(Some(exported));
                 }
                 Err(problem) if problem.to_string().contains(cera_core::calendar::EXPORT_CANCELLED) => {}
                 Err(problem) => {
-                    window.toast(&format!("The calendar was not exported: {problem}"));
-                    dialog.set_body("The internet connection was interrupted, causing the export process to fail. Please try again.");
+                    window.toast(&cera_core::calendar_sheets::export_failed_said(&problem.to_string()));
+                    dialog.set_body(cera_core::calendar_sheets::EXPORT_FAILED);
                 }
             }
         });
@@ -140,7 +129,7 @@ fn save(window: &CalendarWindow, exported: Exported) {
             gio::FileCreateFlags::REPLACE_DESTINATION,
             gio::Cancellable::NONE,
             move |written| match written {
-                Ok(_) => told.toast("Calendar exported"),
+                Ok(_) => told.toast(cera_core::calendar_sheets::EXPORTED_SAID),
                 Err((_, error)) => told.toast(&format!("The file was not saved: {}", error.message())),
             },
         );

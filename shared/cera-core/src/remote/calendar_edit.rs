@@ -76,7 +76,7 @@ fn gone() -> CalendarAnswer {
 }
 
 /// The person's clock, as the core process says times (`Serving::clock`).
-fn clock_of(inner: &Inner, zone: &TimeZone) -> impl Fn(Time) -> String + use<> {
+pub(super) fn clock_of(inner: &Inner, zone: &TimeZone) -> impl Fn(Time) -> String + use<> {
     let (clock, zone) = (inner.serving.clock.clone(), zone.clone());
     let day = Zoned::now().with_time_zone(zone.clone()).date();
     move |time| day.to_datetime(time).to_zoned(zone.clone()).map(|at| clock(&at)).unwrap_or_default()
@@ -153,7 +153,7 @@ impl Edits {
         locked(&self.undos).push(Undoable { open: Arc::clone(open), what, taking });
     }
 
-    fn undoable(&self) -> bool {
+    pub(super) fn undoable(&self) -> bool {
         locked(&self.undos).holds_any()
     }
 
@@ -221,6 +221,17 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
         CalendarRequest::NewCard { text, all_day, start, end } => new_card(inner, &text, (all_day, &start, &end)).await,
         CalendarRequest::Make { text, all_day, start, end } => make(inner, &text, (all_day, &start, &end)).await,
         CalendarRequest::Undo => undo(inner).await,
+        // The calendars' sheets are `calendar_sheet`'s.
+        CalendarRequest::Sheet { .. }
+        | CalendarRequest::SheetEdit { .. }
+        | CalendarRequest::SheetFile { .. }
+        | CalendarRequest::SheetDo { .. }
+        | CalendarRequest::SheetClose { .. }
+        | CalendarRequest::DeleteCalendar { .. }
+        | CalendarRequest::Export { .. }
+        | CalendarRequest::Job { .. }
+        | CalendarRequest::JobFile { .. }
+        | CalendarRequest::JobStop { .. } => CalendarAnswer::Nothing,
     }
 }
 

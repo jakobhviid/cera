@@ -20,13 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cera_wire::calendar::{CalendarAct, CalendarRow, CalendarView, DayCell, EventPane, HeldBar, MonthRoom, NewCard, PaneAct, PaneGroup, PanePerson, PeriodRow, Tint};
+use cera_wire::calendar::{CalendarAct, CalendarJob, CalendarRow, CalendarSheet, CalendarView, DayCell, EventPane, HeldBar, MonthRoom, NewCard, PaneAct, PaneGroup, PanePerson, PeriodRow, SheetChoice, SheetField, SheetReminder, Tint};
 use cera_wire::composer::{
     ComposerAnswer, ComposerFile, ComposerOffer, ComposerOpening, ComposerRequest, ComposerState, FieldTokens, Flight, FlightOffer, RecipientField, RecipientRow,
     RecipientToken, SenderRow, TextLine, TextRun, TimePicking, Written,
 };
 use cera_wire::hello::{App, Refusal};
-use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
+use cera_wire::messages::{BodyOffer, BodyShowing, BodyShown, FileCard, LinkOpening, NoticeShown, ReadingAnswer, ReadingRequest, Change, Command, ContactsAccount, CalendarFacts, CalendarAnswer, CalendarRequest, ContactsAnswer, ContactsFacts, ContactsRequest, EventEdit, SheetEdit, Drawn, DuplicateSet, EncryptionAsk, GroupChoice, GroupColour, GoTo, GoToAnswer, GoToRow, GoToThen, ImportFile, KeyedPicture, Look, Note, Offer, Outcome, Page, Question, Route, Selection, SignInEnd, Value, Window, Windows};
 use cera_wire::tree::Placement;
 use cera_wire::views::{MessageCard, Person, ReadingRow, AccountRow, Chip, MailRow, MessageLine, NoteLine, RowAct, AddressForm, ContactForm, OrganizationForm, CardRow, Choice, Control, ContactRow, ListOrder, MenuItem, MenuRow, NameStyle, NoticeRow, PageRow, PlaceRow, Rows, SettingsRow, SidebarRow, Slot, Standing, View};
 use tokio::sync::Notify;
@@ -193,6 +193,82 @@ pub enum CalendarRequest {
     NewCard { text: String, all_day: bool, start: String, end: String },
     Make { text: String, all_day: bool, start: String, end: String },
     Undo,
+    Sheet { sheet: String, calendar: Option<String>, text: Option<String>, languages: Vec<String> },
+    SheetEdit { session: u64, edit: SheetEdit },
+    SheetFile { session: u64, file: ImportFile },
+    SheetDo { session: u64, asked: u32 },
+    SheetClose { session: u64 },
+    DeleteCalendar { calendar: String },
+    Export { calendar: String },
+    Job { session: u64 },
+    JobFile { session: u64 },
+    JobStop { session: u64 },
+}
+
+#[uniffi::remote(Enum)]
+pub enum SheetEdit {
+    Set { field: String, value: String },
+    AddReminder { field: String },
+    RemoveReminder { field: String, at: u32 },
+    SetReminder { field: String, at: u32, value: String, email: bool },
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarSheet {
+    pub session: u64,
+    pub title: String,
+    pub about: String,
+    pub action: String,
+    pub cancel: String,
+    pub fields: Vec<SheetField>,
+    pub banner: Option<String>,
+    pub ready: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct SheetField {
+    pub key: String,
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub value: String,
+    pub enabled: bool,
+    pub limit: u32,
+    pub choices: Vec<SheetChoice>,
+    pub search: bool,
+    pub reminders: Vec<SheetReminder>,
+    pub kinds: Vec<SheetChoice>,
+    pub add: String,
+    pub remove: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SheetChoice {
+    pub value: String,
+    pub words: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SheetReminder {
+    pub value: String,
+    pub email: bool,
+    pub choices: Vec<SheetChoice>,
+    pub said: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarJob {
+    pub session: u64,
+    pub title: String,
+    pub words: String,
+    pub lines: Vec<String>,
+    pub done: u64,
+    pub total: u64,
+    pub running: bool,
+    pub close: String,
+    pub save: String,
+    pub file: String,
+    pub said: Option<String>,
 }
 
 #[uniffi::remote(Enum)]
@@ -213,6 +289,10 @@ pub enum CalendarAnswer {
     Ask { heading: String, choices: Vec<PaneAct> },
     Refused { words: String, retry: bool },
     Nothing,
+    Sheet { sheet: CalendarSheet },
+    Confirm { question: Question, link: Option<String>, said: Option<String>, details: Vec<String> },
+    Job { job: CalendarJob },
+    File { name: String, said: String },
 }
 
 #[uniffi::remote(Record)]
@@ -1561,6 +1641,17 @@ impl AppClient {
         }
     }
 
+    /// [`AppClient::calendar`] with a file: `tail` is the request's file (an import's), and the answer's file (an
+    /// export's text) comes with it.
+    pub async fn calendar_file(&self, request: CalendarRequest, tail: Vec<u8>) -> CalendarFiled {
+        let lost = || CalendarFiled { answer: CalendarAnswer::Refused { words: words::LOST.to_owned(), retry: true }, file: Vec::new() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return lost() };
+        match self.runtime.spawn(async move { client.calendar_with(request, tail).await }).await {
+            Ok(Ok((answer, file))) => CalendarFiled { answer, file },
+            Ok(Err(Lost)) | Err(_) => lost(),
+        }
+    }
+
     /// Who says what the core says of the Calendar app's changes (its windows' foot line).
     pub fn listen_events(&self, listener: Arc<dyn EventsListener>) {
         locked(&self.inner.state).events_listener = Some(listener);
@@ -1855,6 +1946,13 @@ enum Asked {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ContactsFiled {
     pub answer: ContactsAnswer,
+    pub file: Vec<u8>,
+}
+
+/// The core's answer to a calendars' sheet request that may carry a file (an export's text).
+#[derive(uniffi::Record)]
+pub struct CalendarFiled {
+    pub answer: CalendarAnswer,
     pub file: Vec<u8>,
 }
 

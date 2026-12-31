@@ -10218,3 +10218,159 @@ async fn an_answer_from_the_calendar_app_asks_nothing_undone_and_what_gnome_asks
     within("an answer from the Calendar app sent", &ANSWERED_AT_ONCE, sent, 0);
     process.quit();
 }
+
+/// The calendars' sheets of the Calendar app over the wire (`remote::calendar_sheet`): each asks what GNOME's dialog
+/// asks for the same, then the windows list the calendars again as GNOME's `relist` does, the list and the person's
+/// calendar settings, which making a calendar forgot (`forget_calendars`). Opening New Calendar and Subscribe asks
+/// nothing (the plan's limit is read from what is kept); Add Holidays reads the directory, in its budget.
+const RELISTED: usize = 2;
+const MADE_FROM_THE_APP: Budget = Budget { first: CALENDAR_MADE.first + RELISTED, again: 0 };
+const SUBSCRIBED_FROM_THE_APP: Budget = Budget { first: SUBSCRIBED.first + RELISTED, again: 0 };
+const HOLIDAYS_FROM_THE_APP: Budget = Budget { first: HOLIDAYS_ADDED.first + RELISTED, again: 0 };
+/// A calendar's Settings from the Calendar app: its own settings read once (as Calendar Settings… reads them), one
+/// request for a new name, and the list read from what is kept after; a Save that changes nothing asks nothing.
+const SETTINGS_FROM_THE_APP: Budget = Budget { first: FORM_OPENED_ON_THE_CALENDARS_OWN.first + 1, again: 0 };
+
+/// The sidebar open in the Calendar app, its calendars listed.
+async fn the_calendars_listed(app: &cera_client::Client) -> cera_client::Subscription {
+    use cera_wire::views::{Rows, View};
+    let mut sidebar = app.open(View::CalendarSidebar).await.expect("open");
+    remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
+    sidebar
+}
+
+fn sheet_of(answer: cera_wire::messages::CalendarAnswer) -> cera_wire::calendar::CalendarSheet {
+    match answer {
+        cera_wire::messages::CalendarAnswer::Sheet { sheet } => sheet,
+        other => panic!("not a sheet: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_new_calendar_subscription_and_holidays_ask_what_gnomes_dialogs_ask() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, SheetEdit};
+    let fake = FakeProton::new().await;
+    crate::managing::making(&fake, "cal-new", crate::managing::listed(&[]), crate::managing::calendar_settings(Some("first"))).await;
+    Mock::given(method("POST"))
+        .and(path("/api/calendar/v1/subscription/validate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000, "ValidationResult": { "Result": 0 } })))
+        .mount(fake.server())
+        .await;
+    crate::managing::directory(&fake, &[3u8; 32]).await;
+    calendars_on(&fake).await;
+    // The account's session kept, as the core process starts with it.
+    drop(fake.sign_in().await);
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let _sidebar = the_calendars_listed(&app).await;
+    let sheet = |name: &str, text: Option<&str>| CalendarRequest::Sheet { sheet: name.into(), calendar: None, text: text.map(str::to_owned), languages: vec!["en-DK".into()] };
+
+    let before = settled_count(&fake).await;
+    let opened = sheet_of(app.calendar(sheet("new-calendar", None)).await.expect("answer"));
+    assert_eq!((opened.title.as_str(), opened.ready), ("New Calendar", false));
+    let set = SheetEdit::Set { field: "name".into(), value: "Cera test: lab".into() };
+    assert!(sheet_of(app.calendar(CalendarRequest::SheetEdit { session: opened.session, edit: set }).await.expect("answer")).ready);
+    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said == "Created “Cera test: lab”"), "{done:?}");
+    within("a calendar made from the Calendar app", &MADE_FROM_THE_APP, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    let opened = sheet_of(app.calendar(sheet("subscribe-calendar", Some("webcal://example.org/lab.ics"))).await.expect("answer"));
+    assert!(opened.ready, "the address filled in: {opened:?}");
+    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { .. }), "{done:?}");
+    let subscribed = fake.requests("POST", "/calendar/v1/subscription/validate").await;
+    let asked: Value = subscribed[0].body_json().expect("JSON");
+    assert_eq!(asked["URL"], "https://example.org/lab.ics", "a webcal: address fetched over https");
+    within("a subscription from the Calendar app", &SUBSCRIBED_FROM_THE_APP, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    let opened = sheet_of(app.calendar(sheet("add-holidays", None)).await.expect("answer"));
+    let country = opened.fields.iter().find(|field| field.key == "country").expect("the country");
+    let denmark = country.choices.iter().find(|choice| choice.words == "Denmark").expect("Denmark").value.clone();
+    let set = SheetEdit::Set { field: "country".into(), value: denmark };
+    let chosen = sheet_of(app.calendar(CalendarRequest::SheetEdit { session: opened.session, edit: set }).await.expect("answer"));
+    assert!(chosen.ready, "{chosen:?}");
+    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said == "Added the holidays of Denmark"), "{done:?}");
+    within("holidays added from the Calendar app", &HOLIDAYS_FROM_THE_APP, settled_count(&fake).await - before, 0);
+    process.quit();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_settings_export_and_import_ask_what_gnomes_dialogs_ask() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest, ImportFile, SheetEdit};
+    use mail_common::test_utils::message_body::TEST_USER_ID;
+    let (fake, _) = crate::sharing::sharing(json!([]), json!([]), json!([])).await;
+    crate::importing::taking(&fake).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/api/calendar/v1/{CALENDAR}/members/member1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Code": 1000 })))
+        .mount(fake.server())
+        .await;
+    {
+        let (_core, account) = fake.sign_in().await;
+        let event = crate::exporting::made(&fake, &account).await;
+        crate::exporting::holding(&fake, &[event]).await;
+    }
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let _sidebar = the_calendars_listed(&app).await;
+    let key = format!("{TEST_USER_ID}/{CALENDAR}");
+
+    let before = settled_count(&fake).await;
+    let request = CalendarRequest::Sheet { sheet: "calendar-settings".into(), calendar: Some(key.clone()), text: None, languages: Vec::new() };
+    let opened = sheet_of(app.calendar(request).await.expect("answer"));
+    assert!(opened.title.ends_with(" Settings") && opened.fields.iter().any(|field| field.key == "length"), "{opened:?}");
+    let unchanged = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&unchanged, CalendarAnswer::Done { said, .. } if said.is_empty()), "nothing changed, nothing said: {unchanged:?}");
+    let opened = sheet_of(app.calendar(CalendarRequest::Sheet { sheet: "calendar-settings".into(), calendar: Some(key.clone()), text: None, languages: Vec::new() }).await.expect("answer"));
+    let set = SheetEdit::Set { field: "name".into(), value: "Cera test: renamed".into() };
+    app.calendar(CalendarRequest::SheetEdit { session: opened.session, edit: set }).await.expect("answer");
+    let done = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    assert!(matches!(&done, CalendarAnswer::Done { said, .. } if said == "Saved “Cera test: renamed”"), "{done:?}");
+    within("a calendar's Settings from the Calendar app", &SETTINGS_FROM_THE_APP, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    let started = app.calendar(CalendarRequest::Export { calendar: key.clone() }).await.expect("answer");
+    let CalendarAnswer::Job { job } = started else { panic!("not a job: {started:?}") };
+    let session = job.session;
+    let ended = loop {
+        let CalendarAnswer::Job { job } = app.calendar(CalendarRequest::Job { session }).await.expect("answer") else { panic!("the job is gone") };
+        if !job.running {
+            break job;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert!(!ended.file.is_empty() && ended.words.contains("1/1 event exported"), "{ended:?}");
+    let (file, ics) = app.calendar_with(CalendarRequest::JobFile { session }, Vec::new()).await.expect("answer");
+    assert!(matches!(&file, CalendarAnswer::File { said, .. } if said == "Calendar exported"), "{file:?}");
+    assert!(String::from_utf8_lossy(&ics).contains("SUMMARY:Lab review"));
+    app.calendar(CalendarRequest::JobStop { session }).await.expect("answer");
+    within("an export from the Calendar app", &EXPORTED, settled_count(&fake).await - before, 0);
+
+    let before = settled_count(&fake).await;
+    let request = CalendarRequest::Sheet { sheet: "import".into(), calendar: Some(key.clone()), text: None, languages: Vec::new() };
+    let opened = sheet_of(app.calendar(request).await.expect("answer"));
+    let bytes = crate::importing::file("", &crate::importing::days(25));
+    let file = ImportFile { name: "lab.ics".into(), length: bytes.len() as u64, unreadable: None };
+    let (read, _) = app.calendar_with(CalendarRequest::SheetFile { session: opened.session, file }, bytes).await.expect("answer");
+    let read = sheet_of(read);
+    assert!(read.ready && read.about.contains("holds 25 events"), "{read:?}");
+    let started = app.calendar(CalendarRequest::SheetDo { session: opened.session, asked: 0 }).await.expect("answer");
+    let CalendarAnswer::Job { job } = started else { panic!("not a job: {started:?}") };
+    let session = job.session;
+    let ended = loop {
+        let CalendarAnswer::Job { job } = app.calendar(CalendarRequest::Job { session }).await.expect("answer") else { panic!("the job is gone") };
+        if !job.running {
+            break job;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert!(ended.said.is_none(), "{ended:?}");
+    app.calendar(CalendarRequest::JobStop { session }).await.expect("answer");
+    within("an import from the Calendar app", &IMPORTED, settled_count(&fake).await - before, 0);
+    process.quit();
+}

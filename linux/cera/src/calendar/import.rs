@@ -54,7 +54,7 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>, f
         })
         .collect();
     if targets.is_empty() {
-        window.toast("You need to have an active personal calendar to import your events from ICS.");
+        window.toast(cera_core::calendar_sheets::NO_WRITABLE);
         return;
     }
     let first = calendar_id
@@ -63,11 +63,11 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>, f
     let targets = Rc::new(targets);
     let chosen: Rc<RefCell<Option<Chosen>>> = Rc::default();
 
-    let dialog = adw::AlertDialog::new(Some("Import events"), Some(IMPORT_ABOUT));
+    let dialog = adw::AlertDialog::new(Some(cera_core::calendar_sheets::IMPORT_TITLE), Some(IMPORT_ABOUT));
     let fields = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let file_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let choose = gtk::Button::with_mnemonic("_Choose File…");
-    let file_label = gtk::Label::builder().label("No file chosen").ellipsize(gtk::pango::EllipsizeMode::Middle).xalign(0.0).hexpand(true).build();
+    let file_label = gtk::Label::builder().label(cera_core::calendar_sheets::NO_FILE).ellipsize(gtk::pango::EllipsizeMode::Middle).xalign(0.0).hexpand(true).build();
     file_label.add_css_class("dim-label");
     file_row.append(&choose);
     file_row.append(&file_label);
@@ -107,7 +107,7 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>, f
                 let Some(dialog) = weak.upgrade() else { return };
                 match result {
                     Ok(Ok(file)) => {
-                        dialog.set_body(&holds(&name, &file));
+                        dialog.set_body(&cera_core::calendar_sheets::holds(&name, &file));
                         dialog.set_response_enabled("import", true);
                         chosen.replace(Some(Chosen { name, bytes, read_for: target.user_id, file }));
                     }
@@ -115,11 +115,11 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: Option<&str>, f
                     Ok(Err(refused)) => {
                         dialog.set_body(&refused.to_string());
                         dialog.set_response_enabled("import", false);
-                        file_label.set_label("No file chosen");
+                        file_label.set_label(cera_core::calendar_sheets::NO_FILE);
                         chosen.replace(None);
                     }
                     Err(problem) => {
-                        dialog.set_body(&format!("The file could not be read: {problem}"));
+                        dialog.set_body(&cera_core::calendar_sheets::not_read(&problem.to_string()));
                         dialog.set_response_enabled("import", false);
                         chosen.replace(None);
                     }
@@ -186,7 +186,7 @@ fn load(file: gio::File, dialog: &adw::AlertDialog, read: Rc<dyn Fn(String, glib
         Ok((bytes, _)) => read(name, bytes),
         Err(error) => {
             if let Some(dialog) = weak.upgrade() {
-                dialog.set_body(&format!("An error occurred reading your file \"{name}\". {}", error.message()));
+                dialog.set_body(&cera_core::calendar_sheets::unreadable(&name, error.message()));
             }
         }
     });
@@ -207,18 +207,6 @@ pub(super) fn take_drops(widget: &impl IsA<gtk::Widget>, key: String) {
         }
         ics.is_some()
     });
-}
-
-/// What a file read holds, before anything is added (DESIGN.md: "shows how many events it holds").
-fn holds(name: &str, file: &ImportFile) -> String {
-    let count = file.to_import();
-    let events = if count == 1 { "1 event".to_owned() } else { format!("{count} events") };
-    let mut words = format!("\u{201c}{name}\u{201d} holds {events} to import.");
-    let discarded = file.discarded();
-    if discarded > 0 {
-        words.push_str(&format!(" {discarded} more cannot be imported."));
-    }
-    words
 }
 
 /// A file of invitations or answers to them first asks whether to import them as simple events, as the web calendar
@@ -250,10 +238,7 @@ fn partial(window: &CalendarWindow, target: Target, chosen: Chosen) {
         import(window, target, chosen.file);
         return;
     };
-    let body = format!(
-        "This file contains some data that we cannot import:\n\u{201c}{}\u{201d}\n\nProton Calendar currently does not support certain event types, details and formats.",
-        chosen.name
-    );
+    let body = cera_core::calendar_sheets::partial_body(&chosen.name);
     let dialog = adw::AlertDialog::new(Some(title), Some(&body));
     let rows: Vec<String> = chosen.file.problems.iter().map(cera_calendar::import::Problem::text).collect();
     dialog.set_extra_child(Some(&details("_Details", Some(&line), &rows)));
@@ -294,7 +279,7 @@ fn import(window: &CalendarWindow, target: Target, file: ImportFile) {
     let progress = Arc::new(ImportProgress::default());
     progress.total.store(file.to_import(), Ordering::Relaxed);
     let bar = gtk::ProgressBar::builder().show_text(false).build();
-    let dialog = adw::AlertDialog::new(Some("Import events"), Some("Please don't close the window before the importing process is finished."));
+    let dialog = adw::AlertDialog::new(Some(cera_core::calendar_sheets::IMPORT_TITLE), Some(cera_core::calendar_sheets::IMPORT_WAIT));
     let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let counted = gtk::Label::builder().label(progress.words()).wrap(true).xalign(0.0).build();
     column.append(&counted);
@@ -340,8 +325,8 @@ fn import(window: &CalendarWindow, target: Target, file: ImportFile) {
                     }
                 }
                 Err(problem) => {
-                    window_.toast(&format!("The events were not imported: {problem}"));
-                    dialog.set_body("An unexpected error occurred. Import must be restarted.");
+                    window_.toast(&cera_core::calendar_sheets::import_failed_said(&problem.to_string()));
+                    dialog.set_body(cera_core::calendar_sheets::IMPORT_FAILED);
                 }
             }
         });

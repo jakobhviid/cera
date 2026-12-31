@@ -181,6 +181,15 @@ impl Calendars {
     }
 }
 
+/// An open account as the calendars' sheets choose among them: its label and calendars as the sidebar lists them.
+#[derive(Clone)]
+pub(super) struct SheetAccount {
+    pub(super) user_id: String,
+    pub(super) label: String,
+    pub(super) open: Arc<OpenAccount>,
+    pub(super) calendars: Vec<CalendarInfo>,
+}
+
 /// An event a period open in an app lays out, as a change names it, with what its account has.
 pub(super) struct Found {
     pub(super) item: Item,
@@ -213,6 +222,26 @@ impl Calendars {
             let shown: Vec<CalendarInfo> = account.calendars.iter().flatten().filter(|calendar| lists.shows(&account.user_id, calendar)).cloned().collect();
             crate::calendar::default_calendar(&shown, account.settings.as_ref()).map(|calendar| (Arc::clone(&account.open), calendar.clone(), week_start))
         })
+    }
+
+    /// Every open account's calendars as the windows list them now (the sidebar's lists), in their order: what the
+    /// calendars' sheets choose among. None while no window lists them.
+    pub(super) fn listed(&self) -> Option<Vec<SheetAccount>> {
+        let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+        let lists = Arc::clone(&lists.current.borrow());
+        lists.accounts.as_ref()?;
+        Some(
+            lists
+                .accounts()
+                .iter()
+                .map(|account| SheetAccount {
+                    user_id: account.user_id.clone(),
+                    label: account.label.clone(),
+                    open: Arc::clone(&account.open),
+                    calendars: account.calendars.clone().unwrap_or_default(),
+                })
+                .collect(),
+        )
     }
 
     /// The day weeks start on, as the period's rows have it.

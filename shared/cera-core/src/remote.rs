@@ -17,6 +17,7 @@ pub mod agents;
 mod background;
 mod calendar;
 mod calendar_edit;
+mod calendar_sheet;
 mod commands;
 mod composer;
 mod connection;
@@ -213,6 +214,8 @@ pub(crate) struct Inner {
     calendars: calendar::Calendars,
     /// The Calendar app's changes to events: one at a time, their Undo, what each card keeps.
     calendar_edits: calendar_edit::Edits,
+    /// The calendars' sheets and the exports and imports open in the Calendar apps.
+    calendar_sheets: calendar_sheet::Sheets,
     /// Whether each connection has an event or a contact being edited, as it said: a restart for an update waits
     /// until none has.
     editing_said: Mutex<HashMap<u64, bool>>,
@@ -256,6 +259,7 @@ impl Inner {
             flying: composer::Flying::default(),
             calendars: calendar::Calendars::default(),
             calendar_edits: calendar_edit::Edits::default(),
+            calendar_sheets: calendar_sheet::Sheets::default(),
             editing_said: Mutex::default(),
             busy_changed: tokio::sync::Notify::new(),
             update: watch::channel(None).0,

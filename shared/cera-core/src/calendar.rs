@@ -581,6 +581,14 @@ impl OpenAccount {
         self.calendar_list().changed.get_or_init(|| tokio::sync::watch::channel(0).0).subscribe()
     }
 
+    /// Rings the list's watch, so the windows list the calendars again (from what is kept, or from Proton where the
+    /// kept list was forgotten): after the person made, changed or joined one through the core process.
+    pub fn calendars_changed(&self) {
+        if let Some(changed) = self.calendar_list().changed.get() {
+            changed.send_modify(|count| *count += 1);
+        }
+    }
+
     /// Forgets the kept list of calendars, so the next look asks Proton: after the person made one.
     pub(crate) async fn forget_calendars(&self) {
         *self.calendar_list().list.lock().await = None;

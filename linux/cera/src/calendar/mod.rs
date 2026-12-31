@@ -1259,7 +1259,7 @@ impl CalendarWindow {
             import_file.connect_activate(move |_, value| {
                 let Some((key, uri)) = value.and_then(|value| value.get::<(String, String)>()) else { return };
                 if uri.is_empty() {
-                    this.toast("Only an .ics file can be imported: Proton's events carry no attachments");
+                    this.toast(cera_core::calendar_sheets::ONLY_ICS);
                     return;
                 }
                 let file = gio::File::for_uri(&uri);

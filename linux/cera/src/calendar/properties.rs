@@ -39,7 +39,7 @@ pub fn show(window: &CalendarWindow, user_id: &str, calendar_id: &str) {
     tasks::run(async move { open.calendar_details(&id).await }, move |read| match read {
         Ok(details) => build(&window, &user, &listed, Some(details)),
         Err(_) if listed.kind != CalendarKind::Mine => build(&window, &user, &listed, None),
-        Err(problem) => window.toast(&format!("The settings of “{}” could not be read: {problem}", listed.name)),
+        Err(problem) => window.toast(&cera_core::calendar_sheets::settings_unread(&listed.name, &problem.to_string())),
     });
 }
 
@@ -52,12 +52,12 @@ pub(super) fn reminders(title: &str, current: &[Reminder], all_day: bool) -> (ad
         group.add(&row.row);
         rows.borrow_mut().push(row);
     }
-    let add = adw::ButtonRow::builder().title("Add Notification").start_icon_name("list-add-symbolic").build();
+    let add = adw::ButtonRow::builder().title(cera_core::calendar_sheets::ADD_NOTIFICATION).start_icon_name("list-add-symbolic").build();
     group.add(&add);
     {
         let (rows, group, add_row) = (Rc::clone(&rows), group.clone(), add.clone());
         add.connect_activated(move |_| {
-            let reminder = Reminder { minutes_before: if all_day { cera_calendar::editing::ALL_DAY_REMINDERS[1] } else { 10 }, by_email: false };
+            let reminder = cera_core::calendar_sheets::added_reminder(all_day);
             let row = ReminderRow::new(reminder, all_day);
             group.remove(&add_row);
             group.add(&row.row);
@@ -100,7 +100,7 @@ pub(super) fn swatches(current: &str, chosen: &Rc<RefCell<String>>) -> gtk::Flow
     for hex in colours {
         let dot = gtk::Label::new(None);
         let button = gtk::Button::builder().child(&dot).css_classes(["flat", "circular"]).tooltip_text(&hex).build();
-        button.update_property(&[gtk::accessible::Property::Label(&format!("Colour {hex}"))]);
+        button.update_property(&[gtk::accessible::Property::Label(&format!("{} {hex}", cera_core::calendar_sheets::COLOUR))]);
         {
             let (chosen, draw, hex) = (Rc::clone(chosen), Rc::clone(&draw), hex.clone());
             button.connect_clicked(move |_| {
@@ -117,7 +117,7 @@ pub(super) fn swatches(current: &str, chosen: &Rc<RefCell<String>>) -> gtk::Flow
 
 /// What a person may do with the calendar, in words (the member's write permission).
 fn access(calendar: &CalendarInfo) -> &'static str {
-    if calendar.writable { "Can see and change its events" } else { "Can see its events" }
+    cera_core::calendar_sheets::access_words(calendar.writable)
 }
 
 fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, details: Option<CalendarDetails>) {
@@ -125,37 +125,32 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
     let page = adw::PreferencesPage::new();
 
     let own = adw::PreferencesGroup::new();
-    let name = adw::EntryRow::builder().title("Name").text(&calendar.name).sensitive(may.name).build();
-    let description = adw::EntryRow::builder().title("Description").text(&calendar.description).sensitive(may.description).build();
+    let name = adw::EntryRow::builder().title(cera_core::calendar_sheets::NAME).text(&calendar.name).sensitive(may.name).build();
+    let description = adw::EntryRow::builder().title(cera_core::calendar_sheets::DESCRIPTION).text(&calendar.description).sensitive(may.description).build();
     own.add(&name);
     own.add(&description);
     page.add(&own);
 
     let chosen = Rc::new(RefCell::new(calendar.color.clone()));
-    let colour = adw::PreferencesGroup::builder().title("Colour").build();
+    let colour = adw::PreferencesGroup::builder().title(cera_core::calendar_sheets::COLOUR).build();
     colour.add(&swatches(&calendar.color, &chosen));
     colour.set_sensitive(may.color);
     page.add(&colour);
 
     if let Some(note) = calendar.settings_note() {
-        let about = adw::PreferencesGroup::builder().title("This Calendar").description(&note).build();
-        let kind = match calendar.kind {
-            CalendarKind::Mine => "Yours",
-            CalendarKind::Shared => "Shared with you",
-            CalendarKind::Subscribed => "A subscription",
-            CalendarKind::Holidays => "Holidays",
-        };
+        let about = adw::PreferencesGroup::builder().title(cera_core::calendar_sheets::THIS_CALENDAR).description(&note).build();
+        let kind = cera_core::calendar_sheets::kind_words(calendar.kind);
         let row = |title: &str, value: &str| {
             let row = adw::ActionRow::builder().title(title).subtitle(value).subtitle_selectable(true).build();
             row.add_css_class("property");
             row
         };
-        about.add(&row("Kind", kind));
+        about.add(&row(cera_core::calendar_sheets::KIND, kind));
         if let Some(owner) = calendar.owner_shown() {
-            about.add(&row("Owner", owner));
+            about.add(&row(cera_core::calendar_sheets::OWNER, owner));
         }
         if matches!(calendar.kind, CalendarKind::Shared) {
-            about.add(&row("Your Access", access(calendar)));
+            about.add(&row(cera_core::calendar_sheets::YOUR_ACCESS, access(calendar)));
         }
         page.add(&about);
     }
@@ -170,24 +165,24 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
                 lengths.push(details.event_minutes);
                 lengths.sort_unstable();
             }
-            let words: Vec<String> = lengths.iter().map(|minutes| format!("{minutes} minutes")).collect();
+            let words: Vec<String> = lengths.iter().map(|minutes| cera_core::calendar_sheets::length_words(*minutes)).collect();
             let model = gtk::StringList::new(&words.iter().map(String::as_str).collect::<Vec<_>>());
-            let combo = adw::ComboRow::builder().title("Length of New Events").model(&model).build();
+            let combo = adw::ComboRow::builder().title(cera_core::calendar_sheets::LENGTH).model(&model).build();
             combo.set_selected(lengths.iter().position(|minutes| *minutes == details.event_minutes).unwrap_or(0) as u32);
             let group =
-                adw::PreferencesGroup::builder().title("New Events").description("What an event made in this calendar starts with").build();
+                adw::PreferencesGroup::builder().title(cera_core::calendar_sheets::NEW_EVENTS).description(cera_core::calendar_sheets::NEW_EVENTS_ABOUT).build();
             group.add(&combo);
             page.add(&group);
             length = Some(combo);
         }
         if may.timed_reminders {
-            let (timed_group, timed_rows) = reminders("Notifications", &details.timed_reminders, false);
+            let (timed_group, timed_rows) = reminders(cera_core::calendar_sheets::NOTIFICATIONS, &details.timed_reminders, false);
             page.add(&timed_group);
             timed = Some(timed_rows);
         }
         if may.all_day_reminders {
             // A holiday calendar has only all-day events, so these are its only notifications, as the web calendar names them.
-            let title = if may.timed_reminders { "Notifications for All-Day Events" } else { "Notifications" };
+            let title = if may.timed_reminders { cera_core::calendar_sheets::ALL_DAY_NOTIFICATIONS } else { cera_core::calendar_sheets::NOTIFICATIONS };
             let (all_day_group, all_day_rows) = reminders(title, &details.all_day_reminders, true);
             page.add(&all_day_group);
             all_day = Some(all_day_rows);
@@ -197,13 +192,13 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
     let cancel = gtk::Button::with_mnemonic("_Cancel");
-    let save = gtk::Button::builder().label("Save").css_classes(["suggested-action"]).tooltip_text("Save (Ctrl+S)").build();
+    let save = gtk::Button::builder().label(cera_core::calendar_sheets::SAVE).css_classes(["suggested-action"]).tooltip_text("Save (Ctrl+S)").build();
     header.pack_start(&cancel);
     header.pack_end(&save);
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&page));
     let dialog = adw::Dialog::builder()
-        .title(format!("{} Settings", calendar.name))
+        .title(cera_core::calendar_sheets::settings_title(&calendar.name))
         .content_width(480)
         .content_height(if details.is_some() && may.any_defaults() { 700 } else { 520 })
         .child(&toolbar)
@@ -230,12 +225,12 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
         Rc::new(move || {
             let words = name.text().trim().to_owned();
             if words.is_empty() {
-                window.toast("A calendar needs a name");
+                window.toast(cera_core::calendar_sheets::NEEDS_NAME);
                 name.grab_focus();
                 return;
             }
             if words.chars().count() > NAME_LONGEST || description.text().trim().chars().count() > DESCRIPTION_LONGEST {
-                window.toast(&format!("A name is at most {NAME_LONGEST} characters and a description {DESCRIPTION_LONGEST}"));
+                window.toast(&cera_core::calendar_sheets::too_long());
                 return;
             }
             let mut change = read(&name, &description, &chosen);
@@ -254,8 +249,8 @@ fn build(window: &CalendarWindow, user_id: &str, calendar: &CalendarInfo, detail
             let (this, id, said) = (window.clone(), id.clone(), words);
             tasks::run(async move { open.change_calendar(&id, &change).await }, move |done| {
                 match done {
-                    Ok(_) => this.toast(&format!("Saved “{said}”")),
-                    Err(problem) => this.toast(&format!("“{said}” could not be saved: {problem}")),
+                    Ok(_) => this.toast(&cera_core::calendar_sheets::saved_said(&said)),
+                    Err(problem) => this.toast(&cera_core::calendar_sheets::not_saved_said(&said, &problem.to_string())),
                 }
                 // The core keeps the list as Proton now has it: read again, nothing is asked.
                 this.relist();
