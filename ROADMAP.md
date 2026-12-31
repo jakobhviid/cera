@@ -877,7 +877,20 @@ counting them):
   process's app or the app that opened it (decide by mac-process-model.md), permissions for `meet.proton.me` only,
   links out to the browser; Join on an event, a Meet link in a message and the invitation card opening it when on;
   `proton-meet:` in the Info.plist; DESIGN.md, ARCHITECTURE.md ("Using the SDK": the fork's traps), parity rows.
-- *MT2, GNOME's Meet helper* (Opus, after MT1): the Electron helper as an optional download, fetched on the opt-in
+- *MT-native, a spike before MT2* (Opus; maintainer, 2026-12-31; runs only when no package for the first release is
+  ready): could Cera join Meet natively in Rust on Vox Nubis's call engine (`../vox-nubis/shared/vox-call`: webrtc-rs,
+  Opus, VP8 and VP9, screen share, calls through a media server, its call windows on GTK and the Mac) instead of the
+  Electron helper? Read first, on its own branch, never merged, ending in `docs/design/meet-native-spike.md`:
+  (1) Proton's `@proton-meet/proton-meet-core`: what it is (Rust built to WebAssembly, or JavaScript), whether its
+  source and licence allow using it from Rust, and how Meet's keys are exchanged; (2) LiveKit's frame encryption, its
+  exact format, and whether Vox's engine can make it before packetizing; (3) LiveKit's signalling from Rust (its
+  protobuf over a WebSocket) and what the media server expects that Talk's calls do not (simulcast, layers);
+  (4) what Meet's own API asks for joining, the lobby, the participants and chat, and how often Proton's web client has
+  changed it; (5) what of Vox's engine and windows is taken as it is, what changes, and an estimate in packages
+  against MT2. Only if the reading says it can work: one lab account joins its own Personal meeting room from a small
+  Rust program on Vox's engine, seen from MT1's Mac window, every request counted, forks ended with `Child=1`. The
+  maintainer then chooses native or the helper for GNOME.
+- *MT2, GNOME's Meet helper* (Opus, after MT1 and the native spike's decision): the Electron helper as an optional download, fetched on the opt-in
   and verified (its checksum in Cera's release), updated with Cera's releases; the window with no menu bar and no
   Electron chrome, presenting itself as Chrome to Proton's page; the same switch, links and `proton-meet:` handler on
   GNOME; the Flatpak's zypak; the release skill's step for following Electron's security releases.
