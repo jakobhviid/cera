@@ -2210,6 +2210,13 @@ async fn the_trays_menu_with_several_accounts_asks_nothing() {
         let mut view = inbox_view(account).await;
         settled(&mut view, 5).await;
     }
+    // What listing goes on to ask (each message's body, one after another, and the event loops' first polls) is made by
+    // the SDK in the background, and a loaded machine makes it long after the rows are in the store: waited for, so the
+    // count below is of what the menu asks.
+    for fake in [&jane, &john] {
+        crate::views::bodies_asked(fake, 5).await;
+        fake.waits_for_first_polls().await;
+    }
     let before = (settled_count(&jane).await, settled_count(&john).await);
     let now = at(9);
     let clock = |time: &Zoned| format!("{:02}:{:02}", time.hour(), time.minute());
@@ -7999,8 +8006,19 @@ async fn a_bodys_remote_pictures_are_fetched_once_a_run() {
     let (_core, account) = fake.sign_in().await;
     let id = account.inbox(10, WAIT).await.expect("the inbox")[0].id;
     fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
+    let (mut privacy, mut changed) = account.watch_privacy(id).await.expect("watched");
     let showing = Showing { remote_content: Some(true), ..Showing::default() };
     account.open(id, showing).await.expect("opened");
+    // Opening the body has the SDK's tracker service ask Proton's proxy about each picture in the background, and then
+    // write that it did (`Privacy::checked`); a body shown again before it has, on a loaded machine, is looked at again
+    // by a pass of its own. So the pictures are not shown again until it has.
+    let until = std::time::Instant::now() + WAIT;
+    while !privacy.checked && std::time::Instant::now() < until {
+        let _ = tokio::time::timeout(Duration::from_millis(500), changed.next()).await;
+        privacy = account.privacy(id).await.expect("read");
+    }
+    assert!(privacy.checked, "the pictures were never checked for trackers");
+    fake.waits_for_first_polls().await;
     let before = settled_count(&fake).await;
     // As the web view asks, with Cera's scheme for a picture from the web.
     let asked = |at: usize| format!("proton-{}", PICTURES[at]);

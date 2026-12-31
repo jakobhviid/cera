@@ -130,6 +130,9 @@ async fn a_row_that_changed_is_read_alone_and_put_in_its_place() {
     fake.proton.mock_put_messages_read(vec![MessageId::from(format!("m-{}", 297 - 3 * 40))], vec![]).await;
     read(&account, inbox, &middle).await;
     until(&mut unread, 99).await;
+    // The list changes at once, and Proton is told from the queue: the fake expects that request, and checks it when it
+    // is dropped, which a loaded machine can reach first.
+    fake.waits_for("the read put to Proton", |request| request.method.as_str() == "PUT" && request.url.path().ends_with("/mail/v4/messages/read")).await;
     let (models_after, _) = unread.stored_cost().expect("a stored list");
     assert_eq!(models_after - models, 1, "one row changed: one row built");
     assert!(!unread.rows().iter().any(|row| row.id == middle.id), "the row read left the list");

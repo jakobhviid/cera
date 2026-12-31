@@ -343,6 +343,16 @@ impl FakeProton {
         }
     }
 
+    /// Waits until the account's three event loops (core, mail, contacts) have made their first poll, which opening the
+    /// account starts and which a loaded machine can make long after [`sign_in`](Self::sign_in) returns: a count of
+    /// requests taken before them would see them as requests a step made.
+    pub async fn waits_for_first_polls(&self) {
+        for loop_ in ["core", "mail", "contacts"] {
+            let tail = format!("/{loop_}/v6/events/0");
+            self.waits_for(&format!("the {loop_} event loop's first poll"), |request| request.url.path().ends_with(&tail)).await;
+        }
+    }
+
     /// How many requests the fake has had, once the SDK's own background work (its action queue's
     /// `prefetch_message` after a list) has settled: a count to compare with after a step that must ask nothing.
     pub async fn settled_count(&self) -> usize {

@@ -275,6 +275,11 @@ async fn a_chosen_account_that_is_not_open_leaves_the_photos_order_and_asks_noth
     let rows = w.inbox(10, WAIT).await.expect("the inbox");
     let (_core_p, p) = private.sign_in().await;
     p.fill_contact_cards(Duration::ZERO).await.expect("the cards filled");
+    // What the accounts' opening goes on to ask (the listing's prefetch of the body, the event loops' first polls) is
+    // part of opening them, not of what the lookups below ask, and a loaded machine makes it after the sign-in returns.
+    fake.waits_for("the body's prefetch", crate::files::body_fetched).await;
+    fake.waits_for_first_polls().await;
+    private.waits_for_first_polls().await;
     let (asked_w, asked_p) = (fake.server().received_requests().await.expect("recorded").len(), private.server().received_requests().await.expect("recorded").len());
 
     let today = w.sender_picture_among(&rows[0], false, &[&w, &p]).await.expect("a picture").expect("kept");
