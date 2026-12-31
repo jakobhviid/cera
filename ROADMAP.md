@@ -132,8 +132,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
 - **From EV3a (the pane, merged 2026-12-30):** a person sub-page, as E4a drew it, is left.
 
 **From 10F2 (the rest of the Mac's Contacts app, merged 2026-12-30):** Show Mail on the card (with Mail's search, MD, after
-the first release); drag and drop for Contacts, in 10G2 (a `.vcf` or text dropped on the list,
-a card dragged out) and the list rows' context menu; Stop, Merge All, Done and OK are still Swift's words, to come
+the first release); the list rows' context menu; Stop, Merge All, Done and OK are still Swift's words, to come
 from the core as the rest do; "Not Now" on an import's retry keeps the core's import session until a restart; Mail's
 and Calendar's `Window` scenes show no File menu (Contacts needed `CoreMenu(key: "file")`): check and fix with 10B
 and 10D; Login Items not read on VM 2 without sudo, so Open at Login being off after a check is unconfirmed: find a
@@ -1709,7 +1708,6 @@ package moves these into the core first, with tests and no behaviour change, bef
   Secondary Time Zone and Default Calendar pickers on `cera_core::zone_picker`; the
   zoom of the hours and Refresh (not served yet); the date names in the person's language (English now) and ⌥⌘-click for Show Only. To check on
   the VM: VoiceOver over the grid, a secondary zone shown, a notification's click opening its event.
-- *10G2:* drops' meanings, the names of files dragged out.
 
 ### Wave 8: the core process and the apps' frame (5 packages; 8A first, then 8B, 8C and 8E at once; 8D any time)
 
@@ -1755,7 +1753,8 @@ first plan had one.
 | 10E3 | **Calendar: the rest of making, part 3** (merged 2026-12-31, wire protocol 23: Share Calendar's sheet; the Invitations popover with its answers, Show Invitation, Show Message and Email Attendees…; the inspector's sub-pages (time zone, Repeat and Custom…, people and reminders); "Up next today" in Day; the keyboard's empty time with Return and Paste; drags from the top edge, in the all-day row and in Month; the card's More…; the move keys' ghost; ⌘I for Calendar Settings; the lists drawing `InviteName`; Go To's rows for the event in view; a held change drawn on the card; SDK patch 0030, a file the SDK writes in the Mac's sandbox keeping the system's quarantine) | | `mac/Calendar/` | none | yes | Opus |
 | 10F | **The Contacts app** (merged 2026-12-30 in two parts: 10F the window, the form, delete, groups and Undo, wire protocols 9 and 10; 10F2 import and export, duplicates and merge, Share, Encryption, the paste box, the list's pictures, Go To over Contacts, Save Contacts In, protocol 12) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
 | 10G | **Between the apps** (merged 2026-12-31 in part, wire protocol 24: the person popover as a Go To session at a person's level, `GoTo::OpenPerson`, on a sender, a recipient and an event's people; `person_card::read_across` and `said` and `calendar::invitees` moved into the core, GNOME reading them; New Event With… carrying the account met in; New Event from Message… as `CalendarRequest::FromMessage`; the contact card's New Message in Cera Mail, New Event With… in Cera Calendar, Add to Contacts… filled in; `mac_menus::CARD_ACTS`) | | `mac/Shared/Person/` | none | yes | Opus |
-| 10G2 | **Between the apps, the rest** | Drag and drop's rows (docs/design/drag-and-drop.md): the pasteboard type holding the account key and the item's id alone, drops' meanings and the names of files dragged out moved into the core first, Contacts' `.vcf` and text dropped on the list and a card dragged out; an invitation in Mail drawn as a calendar card; the person popover on the composer's tokens; Add to Existing Contact…; the Contacts list's rows overlapping with each row's second line hidden (seen on test VM 2 with 10G); on the VM, the popover on a person in an event's card and inspector (an event with attendees made for it) | `mac/Shared/Drag/`, `mac/Mail/Conversation/`, `mac/Contacts/`, a line in each app | none | yes | Opus, high |
+| 10G2 | **Between the apps, the rest** (merged 2026-12-31, wire protocol 25: drops' meanings, an event's file name and which files are pictures moved into `cera_core::drag`, GNOME reading them; the drag message (what a drag carries, a file's bytes when asked, what a drop would do, the drop); the pasteboard type `dev.hviid.cera.items` holding kind, account and key alone; messages out as `.eml` and events as `.ics` by file promise, drops on the composer, contacts onto the grid and the composer's fields, Contacts' `.vcf` and text both ways, the drop line at the window's foot; the popover on the composer's tokens; Add to Existing Contact…; Contacts' rows no longer overlapping) | | `mac/Shared/Drag/` | none | yes | Opus |
+| 10G3 | **Mail's invitation as a calendar card on the Mac** | The words of `linux/cera/src/invitation_card.rs` (when, where, the organiser, the day strip and what overlaps, Accept, Maybe, Decline, Reply with a Note, Remove) moved into the core first, GNOME reading them; a wire view (the next protocol) with a budget test; drawn in the conversation | `mac/Mail/Conversation/`; the core | none | yes | Sonnet, high |
 
 10G comes last in the wave, once the windows have the views it links. The Mac's window switcher in each sidebar
 (the review `docs/design/review-finding-the-windows.md`, change 5) waits on mac-process-model.md's decision 12.
@@ -1798,8 +1797,10 @@ the beta.
 | MR | **The frame** | Refresh and "Updating…" in all three apps, a window's place restored, Go To from anywhere (off by default), the menu bar icon's and the Dock's unread count, Cera in other apps' Share menu and Services, Calendar's Dock icon with today's date; the window switcher only once decision 12 is settled | `mac/Shared/Frame/`, `mac/Shared/Client/`, `mac/Core/`, each `*App.swift` | MC | M | Sonnet, high |
 | MK | **Areas, states and accessibility** | Moving between the areas by keyboard; empty, loading and one-failed states with Retry; the request guard's "Trying again at" in each window; reduced motion, focus rings, VoiceOver over Mail's list and cards (rows added to docs/parity.md first) | every window's views, `mac/Shared/States/` | all above | L | Sonnet, high |
 
+| MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MA, MB, ME | M | Sonnet, high |
+
 Waves: **P1** MA, MC, MG1, MH, MP; **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
-ME, MF; **P4** MK alone, since it touches every window.
+ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
 composer (out of 10G, 2026-12-31: the core's rule first), Favorites in the sidebar,
@@ -1814,7 +1815,7 @@ viewer and the contact card), the core's rules first so both draw the same.
 10E, 10F, and 10G last; then 11A to 11C.
 
 **Left before the first Mac beta** (2026-12-31; the first release comes before every extra, maintainer, 2026-12-31):
-10G2 (10G merged in part 2026-12-31); then the beta (`publish BUILD beta --mac`, on
+10G3 (10G2 merged 2026-12-31); then the beta (`publish BUILD beta --mac`, on
 the maintainer's word). Beside them, as slots allow: S3 (GNOME's Sync page), "Found, to fix" defects met in daily use,
 and a round on "Tests unsteady under load". Meet (MT1, the native spike) only in slots these leave free.
 
@@ -1867,6 +1868,9 @@ and `vm`; ARCHITECTURE.md "Releases"; AGENTS.md "Versioning"; its `release` skil
   overflow menu ("»": Privacy and Security, AI Agents). Find a way to drive them (another input tool, or the
   accessibility API) before the Mac's first beta. Later, with message zoom and Quote More served on the Mac, ⌘+, ⌘−
   and ⌘' on a Danish keyboard.
+
+- **After a drag from the Mac's Contacts list, the first click in another window brought Contacts forward** (10G2,
+  test VM 2, synthetic clicks only): check it with a real pointer.
 
 - **A Mac session's Keychain item stays after `brew uninstall --zap`** (11B): a cask cannot reach the Keychain; the
   cask's comment says Keychain Access removes it. Enough, or should Cera offer to remove it on Sign Out?
