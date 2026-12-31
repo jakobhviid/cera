@@ -751,6 +751,7 @@ pub struct GroupColour {
 #[uniffi::remote(Enum)]
 pub enum ContactsRequest {
     Form { key: Option<String>, account: Option<String> },
+    AddAddress { key: String, address: String },
     Save { account: String, id: Option<u64>, shown: ContactForm, typed: ContactForm },
     Delete { keys: Vec<String>, asked: bool, style: NameStyle },
     SetGroup { key: String, group: String, member: bool },
@@ -1190,6 +1191,7 @@ pub enum Route {
     AddToContacts { name: String, address: String, account: Option<String> },
     OpenDraft { account: String, id: u64 },
     ShowContact { card: String, edit: bool },
+    AddAddressTo { card: String, address: String },
     SignIn { account: String },
     Settings,
 }

@@ -88,6 +88,8 @@ enum About {
     Person(Known),
     Event(String),
     EventsWith,
+    /// Add to Existing Contact… for the address held: the contacts it may be added to.
+    Existing(String),
     /// Go To's date mode over the Calendar window.
     Dates,
     /// The time zone picker for the event open, for its start's zone or its end's (`start`, `end`).
@@ -508,6 +510,10 @@ impl Session {
                         Picked::Done(Some(GoToThen::Act { act: "copy".to_owned(), value: address, said: Some("Address copied".to_owned()) }))
                     }
                     "act:events-with" => Picked::Level(Box::new((people::events_with_level(&known.name, &address, self.events_with(&address)), About::EventsWith))),
+                    "act:add-existing-contact" => {
+                        let entries = self.people().contact_entries_in(self.save_in().as_deref());
+                        Picked::Level(Box::new((people::existing_contact_level(&known.name, &address, &entries), About::Existing(address))))
+                    }
                     "act:show-contact" | "act:edit-contact" => match &known.card {
                         Some(card) => show(App::Contacts, Route::ShowContact { card: card.clone(), edit: row.id == "act:edit-contact" }),
                         None => Picked::Gone,
@@ -546,6 +552,12 @@ impl Session {
                         value: if view.is_some() { format!("{date} week") } else { date.to_string() },
                         said: None,
                     })),
+                    None => Picked::Gone,
+                };
+            }
+            About::Existing(address) => {
+                return match one_list::existing_contact_key(&row.id) {
+                    Some(card) => show(App::Contacts, Route::AddAddressTo { card: card.to_owned(), address: address.clone() }),
                     None => Picked::Gone,
                 };
             }
@@ -606,7 +618,7 @@ impl Session {
         let served: Vec<Served> = self.inner.accounts.borrow().iter().cloned().collect();
         let open: Vec<Arc<crate::core::OpenAccount>> = served.iter().filter_map(|served| served.open.clone()).collect();
         let account_name = (open.len() > 1).then(|| user_id.and_then(|user_id| served.iter().find(|served| served.account.user_id == user_id)).map(|served| served.label.clone())).flatten();
-        let save_in = self.inner.serving.data.as_ref().and_then(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in);
+        let save_in = self.save_in();
         let names = crate::card_names::CardNames::read(&open).await.with_save_in(save_in.clone());
         let across = crate::person_card::read_across(open, user_id, save_in.as_deref(), address).await;
         let whom = crate::person_card::Whom { name: name.to_owned(), address: address.trim().to_owned(), user_id: user_id.map(str::to_owned), account_name };
@@ -633,6 +645,11 @@ impl Session {
     fn person(&self, known: Known) -> Picked {
         let list = person_level(&self.people(), &known, |address| self.events_with(address).len());
         Picked::Level(Box::new((list, About::Person(known))))
+    }
+
+    /// The account chosen in Save Contacts In, if any.
+    fn save_in(&self) -> Option<String> {
+        self.inner.serving.data.as_ref().and_then(|data| crate::preferences::Preferences::load(&data.join(crate::preferences::FILE)).save_contacts_in)
     }
 
     fn people(&self) -> Arc<People> {

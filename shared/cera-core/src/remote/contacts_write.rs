@@ -94,6 +94,7 @@ pub(super) async fn run(inner: &Inner, request: ContactsRequest, tail: Vec<u8>) 
 async fn run_changes(inner: &Inner, request: ContactsRequest) -> ContactsAnswer {
     match request {
         ContactsRequest::Form { key, account } => form_for(inner, key, account).await,
+        ContactsRequest::AddAddress { key, address } => form_adding(inner, &key, &address).await,
         ContactsRequest::Save { account, id, shown, typed } => save(inner, &account, id, &shown, &typed).await,
         ContactsRequest::Delete { keys, asked, style } => delete(inner, keys, asked, style).await,
         ContactsRequest::SetGroup { key, group, member } => set_group(inner, &key, &group, member).await,
@@ -139,6 +140,29 @@ async fn form_for(inner: &Inner, key: Option<String>, account: Option<String>) -
         return refused("No account is signed in, so a contact cannot be made", false);
     }
     ContactsAnswer::Form { account: accounts[0].user_id.clone(), id: None, title: "New Contact".to_owned(), form: form::of(&ContactFields::default()), accounts, note: None, paste: Some(super::contacts_files::paste_box()) }
+}
+
+/// Add to Existing Contact…: the contact `key`'s form with `address` as one more email, as GNOME's Contacts window
+/// opens it; refused, in the words GNOME's toast says, where the contact has it already. Reads the store only.
+async fn form_adding(inner: &Inner, key: &str, address: &str) -> ContactsAnswer {
+    let Some((user, id)) = contact_of(key) else { return refused("That contact is not in your contacts", false) };
+    let Some((open, label)) = open_of(inner, user) else { return refused(format!("{user} is not signed in"), false) };
+    let fields = match stored_fields(&open, id).await {
+        Ok(fields) => fields,
+        Err(words) => return refused(words, false),
+    };
+    let Some(added) = fields.with_email_added(address) else {
+        return refused(format!("{} has that address already", fields.display_name()), false);
+    };
+    ContactsAnswer::Form {
+        account: user.to_owned(),
+        id: Some(id),
+        title: "Edit Contact".to_owned(),
+        form: form::of(&added),
+        accounts: vec![ContactsAccount { user_id: user.to_owned(), label }],
+        note: None,
+        paste: None,
+    }
 }
 
 async fn save(inner: &Inner, user: &str, id: Option<u64>, shown: &form::ContactForm, typed: &form::ContactForm) -> ContactsAnswer {

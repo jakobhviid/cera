@@ -10933,7 +10933,7 @@ async fn drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_
     use cera_wire::messages::{CalendarAnswer, CalendarRequest};
     use cera_wire::views::{ListOrder, NameStyle, Rows, View};
 
-    // Contacts: a row dragged out, onto a composer's field, onto New Message and onto the grid.
+    // Contacts: a row dragged out, onto a composer's field, onto New Message and onto the grid; Add to Existing Contact….
     let fake = crate::contacts::duplicate_contacts().await;
     let (core, account) = fake.sign_in().await;
     fake.settled_count().await;
@@ -10971,6 +10971,27 @@ async fn drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_
         assert!(matches!(card, CalendarAnswer::NewCard { .. }), "the new event's card: {card:?}");
         let (over, _) = contacts.drag(DragRequest::Over { carried, onto: DropOnto::Composer }).await.expect("answered");
         assert!(matches!(over, DragAnswer::Over { refused: true, .. }), "contacts go on To, Cc or Bcc: {over:?}");
+        // Add to Existing Contact…'s form, from the store: the address one more email, refused where it is there.
+        let adding = cera_wire::messages::ContactsRequest::AddAddress { key: key.clone(), address: "cera-test@example.org".into() };
+        let (form, _) = contacts.contacts_with(adding, Vec::new()).await.expect("answered");
+        let cera_wire::messages::ContactsAnswer::Form { form, .. } = form else { panic!("the form: {form:?}") };
+        assert_eq!(form.emails.last().map(String::as_str), Some("cera-test@example.org"), "{form:?}");
+        let there = form.emails[0].clone();
+        let adding = cera_wire::messages::ContactsRequest::AddAddress { key: key.clone(), address: there };
+        let (refused, _) = contacts.contacts_with(adding, Vec::new()).await.expect("answered");
+        assert!(matches!(&refused, cera_wire::messages::ContactsAnswer::Refused { words, .. } if words.ends_with("has that address already")), "{refused:?}");
+        // From the person popover: the contacts listed, Enter on one opening its form in Contacts with the address.
+        use cera_wire::messages::{GoTo, GoToAnswer, GoToThen, Route};
+        let opening = GoTo::OpenPerson { here: "contacts".into(), name: "Cera test".into(), address: "cera-test@example.org".into(), account: None, event: None };
+        let person = contacts.go_to(opening).await.expect("answered");
+        let GoToAnswer::Listed { rows, .. } = &person else { panic!("{person:?}") };
+        let at = rows.iter().position(|row| row.id == "act:add-existing-contact").expect("Add to Existing Contact…") as u32;
+        let level = contacts.go_to(GoTo::Enter { text: String::new(), shown_for: String::new(), at }).await.expect("answered");
+        let GoToAnswer::Listed { rows, .. } = &level else { panic!("{level:?}") };
+        assert!(rows.iter().all(|row| row.id.starts_with("into:")) && !rows.is_empty(), "{rows:?}");
+        let done = contacts.go_to(GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await.expect("answered");
+        let GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Contacts, route: Route::AddAddressTo { address, .. } }) } = &done else { panic!("{done:?}") };
+        assert_eq!(address, "cera-test@example.org");
     };
     round().await;
     let first = settled_count(&fake).await - before;

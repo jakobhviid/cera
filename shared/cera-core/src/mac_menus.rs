@@ -176,7 +176,7 @@ pub fn contacts_go_to_serves(id: &str) -> bool {
 /// found with them in place, a meeting's link in the browser, their card shown, edited or made in the Contacts window,
 /// a new event with them in the Calendar's and a new message to them in a composer. Show Mail waits for Mail's search.
 const GO_TO_OWN: &[&str] =
-    &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact", "act:new-event-with", "act:new-message"];
+    &["act:copy-address", "act:events-with", "act:join", "act:show-contact", "act:edit-contact", "act:add-contact", "act:add-existing-contact", "act:new-event-with", "act:new-message"];
 
 /// The actions of the event in view the Mac's Calendar window does from Go To, on the event selected, as its menu
 /// does them (`calendar_pane::MAC_DOES`).

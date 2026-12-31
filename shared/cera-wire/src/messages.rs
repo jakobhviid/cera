@@ -778,6 +778,9 @@ pub enum Route {
     /// A contact's card in Contacts' window, by its list row's key (`cera_wire::views::ContactRow::key`), in its
     /// editor where `edit` (a person's Show Contact and Edit Contact in Go To).
     ShowContact { card: String, edit: bool },
+    /// Add to Existing Contact…: the contact `card` (a list row's key) in its editor in Contacts' window, `address` added
+    /// as one more email ([`ContactsRequest::AddAddress`]), for the person to save as any edit.
+    AddAddressTo { card: String, address: String },
     /// The account that must sign in again, `account` its user ID: the app brings its page forward.
     SignIn { account: String },
     /// Settings, in the app last in front.
@@ -972,6 +975,9 @@ pub enum ContactsRequest {
     /// The form to edit the contact `key`, or a new contact's, in `account` where the person is in one (the first
     /// account where none). Reads the store only.
     Form { key: Option<String>, account: Option<String> },
+    /// The form to edit the contact `key` with `address` as one more email (Add to Existing Contact…), refused where
+    /// the contact has it already. Reads the store only.
+    AddAddress { key: String, address: String },
     /// Saves a form: `shown` is the form as [`ContactsAnswer::Form`] gave it, `typed` as it is now. A new contact where
     /// `id` is none.
     Save { account: String, id: Option<u64>, shown: crate::views::ContactForm, typed: crate::views::ContactForm },

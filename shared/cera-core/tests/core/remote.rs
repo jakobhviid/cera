@@ -647,7 +647,11 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let GoToAnswer::Listed { level: head, rows, text, .. } = &level else { panic!("{level:?}") };
     assert_eq!((head.depth, head.header.clone(), text.as_str()), (1, Some(("A".to_owned(), "a@example.com".to_owned())), ""));
     let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
-    assert_eq!(actions, ["New Message", "Add to Contacts…", "New Event With…", "Copy Address"], "what the Mac does for a person now: Show Mail waits");
+    assert_eq!(
+        actions,
+        ["New Message", "Add to Contacts…", "Add to Existing Contact…", "New Event With…", "Copy Address"],
+        "what the Mac does for a person now: Show Mail waits"
+    );
     let back = go(&mail, GoTo::Back).await;
     assert_eq!(listed(&back).1, "a@example.com", "the level below, with its text");
     assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "at the top, Escape closes");
@@ -664,9 +668,16 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
         },
         "a new card in Contacts, filled with their name and address, in the account they were met in"
     );
+    // Add to Existing Contact…: the contacts the address may join, a level of its own (the fake's account has none).
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let with = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 2 }).await;
+    let existing = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 2 }).await;
+    let GoToAnswer::Listed { level: head, rows, .. } = &existing else { panic!("{existing:?}") };
+    assert_eq!((head.depth, rows.len()), (2, 0), "{existing:?}");
+    go(&mail, GoTo::Close).await;
+    go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
+    go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
+    let with = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 3 }).await;
     assert_eq!(
         with,
         GoToAnswer::Done { then: Some(GoToThen::Show { app: App::Calendar, route: Route::NewEventWith { name: "A".into(), address: "a@example.com".into(), account: Some(user.clone()) } }) },
@@ -674,7 +685,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     );
     go(&mail, GoTo::Open { here: "mail".into(), text: "a@example.com".into() }).await;
     go(&mail, GoTo::Enter { text: "a@example.com".into(), shown_for: "a@example.com".into(), at: 0 }).await;
-    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 3 }).await;
+    let copied = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 4 }).await;
     assert_eq!(
         copied,
         GoToAnswer::Done { then: Some(GoToThen::Act { act: "copy".into(), value: "a@example.com".into(), said: Some("Address copied".into()) }) }
@@ -688,7 +699,7 @@ async fn go_to_over_the_wire_is_the_one_list_of_every_app() {
     let card = head.card.clone().expect("the person's card");
     assert_eq!((card.name.as_str(), card.initials.as_str(), card.address.as_deref()), ("A", "A", Some("a@example.com")));
     let actions: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
-    assert_eq!((head.depth, actions), (0, vec!["New Message", "Add to Contacts…", "New Event With…", "Copy Address"]));
+    assert_eq!((head.depth, actions), (0, vec!["New Message", "Add to Contacts…", "Add to Existing Contact…", "New Event With…", "Copy Address"]));
     assert_eq!(go(&mail, GoTo::Back).await, GoToAnswer::Closed, "Escape at the popover's level closes it");
     go(&mail, opening).await;
     let writing = go(&mail, GoTo::Enter { text: String::new(), shown_for: String::new(), at: 0 }).await;
