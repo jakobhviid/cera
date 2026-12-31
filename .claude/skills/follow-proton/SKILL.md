@@ -57,8 +57,9 @@ into ROADMAP.md at the end).
 1. Read Proton's change to the files the patch touches, and the patch's row in `third_party/README.md`.
 2. Ask first whether Proton now does what the patch did (0003's associated data, 0005's several EXDATEs). If so, the
    patch goes: delete it, its row, and say so in the commit; keep or move its tests if Cera relies on them.
-3. Otherwise redo it on the new code in the copy, then `git diff --relative=third_party/proton-sdk --
-   third_party/proton-sdk/<files>` into the patch file. Check it applies to a fresh export in order (`cera-upstream
+3. Otherwise redo it on the new code in the copy, then `git diff --text --relative=third_party/proton-sdk --
+   third_party/proton-sdk/<files>` into the patch file (`--text`, since `.gitattributes` keeps the copies out of
+   plain diffs). Check it applies to a fresh export in order (`cera-upstream
    report sdk --to <revision>` shows every patch as applying once they all do).
 4. Run the touched crates' tests inside the copy (third_party/README.md, "Updating the SDK", step 4).
 

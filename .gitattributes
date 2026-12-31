@@ -1,0 +1,4 @@
+# Proton's code copied in (third_party/README.md, "How a copy is held"): kept out of diffs and line counts, so a
+# review reads Cera's own changes, which are the patch files in third_party/patches/. Use `git diff --text` to see
+# the copy itself (making a patch: the follow-proton skill).
+third_party/proton-*/** -diff linguist-vendored

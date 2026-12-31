@@ -4,6 +4,20 @@ What Cera takes from Proton, the SDK copied here and the web apps' code ported i
 `upstream.toml`: each source, the revision taken, and which part of Cera uses which of its files. The gate holds the
 record to the tree ("Following Proton's changes", below).
 
+## How a copy is held
+
+Proton's code is committed here, not fetched at build time (maintainer, 2026-12-31): a build is made from a clean
+worktree of one commit, which is then its whole input; Proton's public mirrors are not archives (Meet's leaves a
+submodule's pointer out, and a mirror can be rewritten or withdrawn); the licences ask that the source of what Cera
+ships be at hand; a Flatpak builds offline; and every agent's worktree has the code with its checkout, to build and
+to read, with no network. What keeps that from drowning a review:
+- **A copy comes in as its own commit, unchanged from Proton's revision,** and Cera's changes come after it as
+  numbered patches (`patches/`, one file each), so a review reads the patches alone.
+- **Only what Cera builds is copied:** the paths its crates need (`taken` in `upstream.toml`), never a whole
+  workspace with the mobile apps' bindings and tools beside it.
+- **The copies are kept out of diffs** (`.gitattributes`: `-diff linguist-vendored`), so `git diff`, `git show` and
+  the line counts of a change skip them; `git diff --text` shows them when wanted, as making a patch does.
+
 ## proton-sdk
 
 Proton's Rust Mail SDK, the core Cera is built on (ARCHITECTURE.md, "Proton's SDK").
