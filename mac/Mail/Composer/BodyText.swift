@@ -743,11 +743,31 @@ final class BodyText: NSTextView {
         return true
     }
 
+    /// What Paste may read: files too, which the menu would otherwise grey out for a pasteboard holding only a file.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { super.readablePasteboardTypes + [.fileURL, .png, .tiff] }
+
     override func paste(_ sender: Any?) {
         let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
                                                     options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard urls.isEmpty else {
             dropped?(urls, urls.count == 1 && Self.isPicture(urls[0]))
+            return
+        }
+        // A picture copied as an image (a screenshot): a file of its own, which goes in as a dropped picture does, named
+        // as GNOME names it; in plain text, which has no pictures, a file.
+        let board = NSPasteboard.general
+        if board.string(forType: .string) == nil, let image = NSImage(pasteboard: board),
+           let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            let stamp = DateFormatter()
+            stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let file = folder.appendingPathComponent("Pasted picture \(stamp.string(from: Date())).png")
+            if (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+               (try? png.write(to: file)) != nil {
+                // The model reads the bytes at once, so the file can go.
+                dropped?([file], isRichText)
+                try? FileManager.default.removeItem(at: folder)
+            }
             return
         }
         // Text pasted takes the line's look; another app's formatting stays out (⌥⇧⌘V's, made the paste's).
