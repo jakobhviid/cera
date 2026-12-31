@@ -9,7 +9,7 @@ use std::time::Duration;
 use mail_common::actions::draft::{AttachmentRemove, AttachmentUpload, Discard, Save};
 use mail_common::datatypes::Disposition;
 use mail_common::draft::attachments::{
-    DraftAttachmentDispositionSwapError, DraftAttachmentError, DraftAttachmentRemoveError, DraftAttachmentState,
+    DraftAttachment, DraftAttachmentDispositionSwapError, DraftAttachmentError, DraftAttachmentRemoveError, DraftAttachmentState,
     DraftAttachmentUploadError,
 };
 use mail_common::MailUserContext;
@@ -764,9 +764,27 @@ impl OpenDraft {
         Ok(Picture { data: loaded.data, mime: loaded.mime })
     }
 
+    /// The SDK's list of the draft's files, read until two reads in a row agree. It reads the files and then their
+    /// records (`DraftAttachment::build_list`), not at once, so a file whose removal ends between the two reads as
+    /// there, uploaded, though it was hidden before and is gone after: a key just taken off by a From change showed
+    /// again for one read, the composer's list flickering. Such a read has the file for one pass only, so the next two
+    /// agree. Local reads: nothing is asked of Proton.
+    async fn attachments_settled(&self) -> Result<Vec<DraftAttachment>, MailError> {
+        let ids = |files: &[DraftAttachment]| files.iter().map(|file| file.metadata.local_id.map(|id| id.as_u64())).collect::<Vec<_>>();
+        let mut last = self.draft.attachments().await.map_err(sdk)?;
+        for _ in 0..4 {
+            let next = self.draft.attachments().await.map_err(sdk)?;
+            if ids(&next) == ids(&last) {
+                return Ok(next);
+            }
+            last = next;
+        }
+        Ok(last)
+    }
+
     /// The files attached, in the order they were attached; pictures in the body among them.
     pub async fn files(&self) -> Result<Vec<DraftFile>, MailError> {
-        let files = self.draft.attachments().await.map_err(sdk)?;
+        let files = self.attachments_settled().await?;
         // The SDK's list leaves out a picture's content ID, which its own record of the file has.
         let pictures: Vec<_> = files
             .iter()
