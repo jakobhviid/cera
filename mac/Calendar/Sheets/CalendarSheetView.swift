@@ -54,8 +54,24 @@ struct CalendarSheetView: View {
             }
             .padding(20)
         }
-        .frame(width: 460)
-        .frame(minHeight: 260, idealHeight: 420)
+        .frame(width: 460, height: height)
+    }
+
+    /// Tall enough for its fields without the form scrolling (a sheet keeps the height it opens with), up to what a
+    /// small screen holds.
+    private var height: CGFloat {
+        var rows: CGFloat = 0
+        for field in sheet.fields {
+            switch field.kind {
+            case "section": rows += field.detail.isEmpty ? 40 : 60
+            case "colours": rows += 80
+            case "reminders": rows += 50 + CGFloat(field.reminders.count) * 36
+            case "choice": rows += field.detail.isEmpty ? 44 : 64
+            default: rows += 44
+            }
+        }
+        let head: CGFloat = 60 + (sheet.about.isEmpty ? 0 : 50) + (sheet.banner == nil ? 0 : 50)
+        return min(680, max(300, head + rows + 90))
     }
 
     /// The fields cut at each section's heading, the heading first in its group.
