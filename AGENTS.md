@@ -21,7 +21,9 @@ lab).
   Record every port and every SDK crate built on in `third_party/upstream.toml`, with the upstream files it follows,
   so `cera-upstream` can say what a change at Proton touches (`third_party/README.md`); the gate checks the record.
 - **Say that we are unofficial.** The non-affiliation notice appears in the README, the About window on every
-  platform, and every package description. Proton's logos are never our icon or branding.
+  platform, and every package description. Proton's logos are never our icon or branding. A service's mark may
+  identify that service where Cera links to it (Proton Meet beside a Proton Meet link, say), drawn simply to fit the
+  design; it is never Cera's icon or branding (maintainer, 2026-12-31).
 - **The shared logic lives in Rust** (PRINCIPLES.md, 6). Anything not specific to one platform goes in `shared/`.
   No GTK, D-Bus, AppKit or other OS-specific code there: platform specifics go in adapters, behind traits.
 - **Every account is a key.** No state in the core that assumes one account (ARCHITECTURE.md, "Accounts").

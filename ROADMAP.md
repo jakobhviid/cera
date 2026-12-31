@@ -90,17 +90,24 @@ read (a row whose event was not there yet is retried after 60 s); the answer not
 answer; Proton's subjects in other languages stay generic; the Mac's lists do not draw `InviteName` yet (the words are
 in the core).
 
-**From 10E2 (the Mac's calendars' sheets, merged 2026-12-31):** lab account A holds a calendar "Cera move check" that
-no running package claims, keeping the free plan at its three calendars (New Calendar, Subscribe and Add Holidays
-cannot be tried there): the agent that made it deletes it, or the next calendar package confirms from the logs who did;
-on test VM 2 the first keys typed into a sheet opened from the File menu once went to the window behind it (a Space
+**From 10E2 (the Mac's calendars' sheets, merged 2026-12-31):** on test VM 2 the first keys typed into a sheet opened from the File menu once went to the window behind it (a Space
 pressed "+"), not seen again; Delete Calendar…'s Open in Browser, followed by a sign-in on Proton's page, lands on the
 web calendar's view rather than the calendar's settings (to check with a web session already signed in).
 
 **Found 2026-12-31 (the orchestrator, answering the maintainer):** DESIGN.md's Join Meeting names Webex among the
 services, but `cera_calendar::links` recognises only Proton Meet, Zoom, Google Meet, Teams and Slack huddles, so an
-event with a Webex link shows no Join: recognise Webex's meeting links (and say each service's link form in a test),
-with the next package that touches the calendar's links.
+event with a Webex link shows no Join: built with *Meeting links* ("After the basics").
+
+**From 10E3 (the Mac's Calendar, part 3, merged 2026-12-31):** a drag or a move key on the Mac sets the event's zone to
+the Mac's own (the update mail says GMT-08:00); people added to one event of a series (This Event) are dropped without
+a word, since the core's `single_edit` keeps the series' people, and the Mac's card offers no This Event | All Events
+there (both platforms); a holiday calendar's Delete Calendar… sends the person to Proton's page on both platforms,
+though Proton asks no password for it and `remove_holidays` exists (only `cera-dev` uses it); Show Invitation in Mail
+does not select the message in conversation mode on the Mac (`MailModel.takePending` matches a message ID, the rows
+carry conversation IDs); an invitation's own reminders cannot be edited on the Mac; events found by search have no
+Open in their Go To level; GNOME's zone page does not call the core's `zone_moved`; the Mac has no end-zone choice
+when both ends share a zone; the zone picker's rows show a ⌘ icon; the Invitations popover's rows carry no note, the
+core giving none; minor: the inspector widens with a long repeat label, and the empty time stays drawn after a paste.
 
 **From 9C (the Mac's notifications, 2026-12-30), small:** a later run of the core does not withdraw an earlier run's
 mail notices once the mail is read elsewhere; the Dev build's notices show a blank square for the icon (8D's icon
@@ -1550,6 +1557,17 @@ Nubis's (the tarball, the Homebrew casks and the Flatpak), released as below ("R
 
 In this order, once Mail, Calendar and Contacts work on both apps (maintainer, 2026-12-26):
 
+- **Meeting links, every service, both platforms** (approved 2026-12-31: "all this is approved and should be scheduled
+  with the rest"; after the first release; Sonnet, medium, one package): every meeting link stays reachable: a link
+  to a service Cera does not know (in the event's place, or Proton's conference) gets a meeting line named by its host
+  ("Meeting on whereby.com"), never the whole link (it may hold a password), with Copy Link; how prominent its Join is
+  the agent decides from what Proton's web calendar, Outlook and Google Calendar do (most people know Outlook well);
+  links in the notes stay plain links. The known services are not limited to today's five: Webex, Jitsi, Whereby,
+  GoTo Meeting, Skype, Zoho and the like, each link form in a test (`cera_calendar::links`). Each known service shows
+  a small, simple mark beside its name (never instead of it) in the card, Mail's invitation card, notifications and
+  the tray, drawn as simple SVGs in Cera's own style for consistency (AGENTS.md: a service's mark may identify it);
+  an unknown service a generic video mark. Words and recognition in the core, both platforms drawing them.
+
 1. **Booking pages** (important): built on GNOME (4C, ported from WebClients and recorded in
    `third_party/upstream.toml`). Left: the Mac, and the live checks on a paid plan.
 2. **Contacts synced one way into Proton** (the maintainer would use it, 2026-12-26): built on GNOME (5E, 2026-12-28;
@@ -1742,7 +1760,7 @@ first plan had one.
 | 10D | **Calendar: seeing** (merged 2026-12-30: the sidebar, Day to Year, Search Events and Go To over wire protocol 15, `cera_core::calendar_window` with GNOME reading the same words; Month on `lay_out_month`, Soft's tints; the File menu) | The Calendar rows for the sidebar, the views, search and the secondary time zone (mac.md 3.3) | `mac/Calendar/` (sidebar, the grid as an `NSView` drawing the core's layout with accessibility elements, the View menu) | none | yes | Opus |
 | 10E | **Calendar: making, changing and invitations** (merged 2026-12-31 in part, wire protocol 18, `remote::calendar_edit`, `calendar_edits` and `calendar_pane` with GNOME reading them: the card and inspector, the new event's card, drags in Day and Week, Edit, Duplicate, Join, Delete and Undo, telling people with Undo, the series question, the invitee's copy on the card; the rest is 10E2) | The Calendar rows for events, Quick Event, invitations and the sheets (mac.md 3.3) | `mac/Calendar/Event/` (popover, inspector, drags, the Event menu, Share Calendar, subscriptions, holidays) | none | yes | Opus |
 | 10E2 | **Calendar: the rest of making** (merged 2026-12-31, wire protocol 21: `cera_core::calendar_sheets` and `remote::calendar_sheet` with GNOME's dialogs reading the same words: New Calendar, Subscribe, Add Holidays, Calendar Settings, Import, Export, Delete Calendar…; `.ics` and `webcal:` in Cera Calendar's Info.plist; the ⌃⌥-arrow moves held into one change, `calendar_edits::NUDGE_REST`; Copy and Paste of events, `calendar_edits::paste_when`; the event open in Go To's facts and the Event menu's answers; the week's heads on one line, ⌘, each time) | | `mac/Calendar/` | none | yes | Opus |
-| 10E3 | **Calendar: the rest of making, part 3** (after 10E2) | Share Calendar's sheet (the core has `calendar_sharing`; GNOME's `share.rs`); Go To's rows for the event in view (Open, the answers, Duplicate, Email Attendees, New Event With…) as its level; the Invitations toolbar popover, a note with an answer, Show Invitation, Show Message and Email Attendees…; the inspector's sub-pages (time zone, Repeat's choices and Custom…), people and reminders added and removed, "Up next today" in Day; the keyboard's empty-time choice (and Paste at it); drags from the top edge, in the all-day row and in Month; the card's More…; a ghost while the move keys move an event; ⌘I for Calendar Settings; the Mac's lists drawing `InviteName` (EV3d); to check with lab account B on test VM 2: invitations, answers, held changes and Join; Subscribe and Add Holidays live once lab A is under the free plan's three calendars | `mac/Calendar/Event/`, `mac/Calendar/` | none | yes | Opus |
+| 10E3 | **Calendar: the rest of making, part 3** (merged 2026-12-31, wire protocol 23: Share Calendar's sheet; the Invitations popover with its answers, Show Invitation, Show Message and Email Attendees…; the inspector's sub-pages (time zone, Repeat and Custom…, people and reminders); "Up next today" in Day; the keyboard's empty time with Return and Paste; drags from the top edge, in the all-day row and in Month; the card's More…; the move keys' ghost; ⌘I for Calendar Settings; the lists drawing `InviteName`; Go To's rows for the event in view; a held change drawn on the card; SDK patch 0030, a file the SDK writes in the Mac's sandbox keeping the system's quarantine) | | `mac/Calendar/` | none | yes | Opus |
 | 10F | **The Contacts app** (merged 2026-12-30 in two parts: 10F the window, the form, delete, groups and Undo, wire protocols 9 and 10; 10F2 import and export, duplicates and merge, Share, Encryption, the paste box, the list's pictures, Go To over Contacts, Save Contacts In, protocol 12) | The Contacts rows (mac.md 3.4) | `mac/Contacts/` (sidebar, list, card, Edit, groups, keys, photos, vCard) | none | yes | Sonnet |
 | 10G | **Between the apps** | One person popover; an invitation is a calendar card; Mail and events both ways; Insert Free Times; Drag and drop's rows (docs/design/drag-and-drop.md) | `mac/Shared/Person/`, `mac/Shared/Drag/` (the pasteboard type with the key), a line in each app | none | yes | Opus |
 
@@ -1768,7 +1786,7 @@ date.
 10E, 10F, and 10G last; then 11A to 11C.
 
 **Left before the first Mac beta** (2026-12-31; the first release comes before every extra, maintainer, 2026-12-31):
-10E3, then 10G (both in Cera Calendar's files, so one after the other); then the beta (`publish BUILD beta --mac`, on
+10G (10E3 merged 2026-12-31); then the beta (`publish BUILD beta --mac`, on
 the maintainer's word). Beside them, as slots allow: S3 (GNOME's Sync page), "Found, to fix" defects met in daily use,
 and a round on "Tests unsteady under load". Meet (MT1, the native spike) only in slots these leave free.
 
