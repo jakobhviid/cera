@@ -28,6 +28,11 @@ pub fn same_zone(first: &TimeZone, second: &TimeZone) -> bool {
     name(first) == name(second)
 }
 
+/// The pane's people are "Invitees", as Calendar.app names them (DESIGN.md, "Words"): the pane is the Mac's, drawn from
+/// the wire; GNOME's card says "Attendees" in its own words, as GNOME Calendar does.
+pub const INVITEES: &str = "Invitees";
+pub const ADD_INVITEES: &str = "Add Invitees";
+
 /// The event's own zone beside its times, where it differs from the person's: "09:00 to 10:00 in New York", its day
 /// first where that differs. `kept` is the occurrence as Proton keeps it (its zone), `when` the times shown.
 pub fn other_zone(kept: &When, when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String, names: &DateNames) -> Option<String> {
@@ -379,12 +384,12 @@ pub fn pane(making: &Making<'_>) -> EventPane {
                 let primary = if names.is_empty() { by.clone().unwrap_or_default() } else { crate::calendar::invitees_summary(&names) };
                 let secondary = [by.filter(|_| !names.is_empty()), Some(answers).filter(|answers| !answers.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 groups.push(PaneGroup {
-                    heading: words::PEOPLE.into(),
+                    heading: INVITEES.into(),
                     under: (!secondary.is_empty()).then_some(secondary),
                     people: rows,
                     card: true,
                     edit: if adds { "people".into() } else { String::new() },
-                    add: if adds { cera_calendar::new_card::ADD_PEOPLE.into() } else { String::new() },
+                    add: if adds { ADD_INVITEES.into() } else { String::new() },
                     remove: if adds { REMOVE_PERSON.into() } else { String::new() },
                     ..line(each, primary)
                 });
@@ -642,7 +647,7 @@ mod tests {
         assert_eq!(repeat.choices.first().map(|choice| (choice.act.as_str(), choice.on)), Some(("none", true)));
         assert_eq!(repeat.choices.last().map(|choice| choice.act.as_str()), Some("custom"));
         let people = group("people");
-        assert_eq!((people.edit.as_str(), people.add.as_str()), ("people", cera_calendar::new_card::ADD_PEOPLE));
+        assert_eq!((people.edit.as_str(), people.add.as_str(), people.heading.as_str()), ("people", ADD_INVITEES, INVITEES));
         let reminders = group("reminders");
         assert_eq!((reminders.edit.as_str(), reminders.reminders.len(), reminders.reset.as_str()), ("reminders", 1, words::USE_CALENDARS));
         let invitation = made_with_note(&item(true));
