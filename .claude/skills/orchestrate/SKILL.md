@@ -13,12 +13,28 @@ merged on this one machine, and what went wrong before. Where the two meet, this
 general rule there; a lesson that would hold for any project goes into the global skill (`ctmgr upload
 paseo-orchestrator`), not here. AGENTS.md's hard rules come first, always.
 
-## The work: packages in waves
+## Planning in Cera: where each stage lives
 
-ROADMAP.md, "GNOME: the work in packages", holds the GNOME work cut into packages of related rows (each a few files,
-one agent), in waves that can run side by side. Take the next package by "Order in one line"; within a wave pick
-packages that touch different files. Small items ride with the package nearest them (the maintainer: "pair it with
-some real work that's close instead of making tasks too small"); a check alone is never a task.
+The lifecycle (concept, spike, decision, the approved pool, packages, waves, built, merged or parked) and its rules
+are the global **paseo-wave-work-planning** skill: read it before planning. In Cera every stage is written in
+ROADMAP.md, which holds only what is left:
+- **Concepts and open questions:** "To decide with the maintainer", asked one at a time.
+- **Spikes:** in the feature's own section (as "Proton Meet inside Cera" does): the questions, the branch
+  (`spike/<topic>`), the note in `docs/design/`, and "Where ... unmerged work is kept" with the kept branches and
+  their commits.
+- **Decisions:** dated, in the maintainer's words, in DESIGN.md (how it looks and behaves) or ARCHITECTURE.md (how it
+  is built), and in the feature's section of ROADMAP.md while work on it is left.
+- **The approved pool:** the feature sections (each "approved" with its date and the maintainer's words), "Found, to
+  fix" for defects, and "The next batch" for the maintainer's own finds collected until worth an agent.
+- **Packages and waves:** the wave tables, one row per package (its items, files, model); "The found work in waves"
+  for the defects, "GNOME: the work in packages" (M2) and the waves under "M3: the Mac".
+- **The current goal and the order:** "Left before the first Mac beta" under M3, and each wave list's "Order in one
+  line". Approved extras (Meet, spikes) take only slots the goal leaves free.
+- **Live checks no lab can make:** "For the maintainer to check live, with the beta" (paid plans, mail from outside).
+- **Unsteady tests:** "Tests unsteady under load", fixed in rounds.
+
+Small items ride with the package nearest them (the maintainer: "pair it with some real work that's close instead of
+making tasks too small"); a check alone is never a task; within a wave, packages touch different files.
 
 ## Worktrees and their names
 
