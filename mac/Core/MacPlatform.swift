@@ -32,7 +32,9 @@ final class MacPlatform: Platform, @unchecked Sendable {
     /// the Calendar's titles and spoken dates are made of them (`cera_calendar::view::DateNames`).
     func dateWords() -> DateWords {
         let formatter = DateFormatter()
-        formatter.locale = .current
+        // The person's first language, not `Locale.current`: Cera's bundle is English alone, and the current locale
+        // resolves to the languages the bundle has, so a Danish Mac would be given English names.
+        formatter.locale = Locale.preferredLanguages.first.map { Locale(identifier: $0) } ?? .current
         // Foundation's weekdays start on Sunday; the core's on Monday.
         let monday = { (names: [String]) in Array(names.dropFirst()) + names.prefix(1) }
         return DateWords(

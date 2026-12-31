@@ -1604,6 +1604,21 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   like the message text size). The app draws each hour as a 24th of the grid's allocated height, so the day always
   ends at the grid's foot; a zoom or a resized window only sets the grid's height (`views::fit`) and asks Proton
   nothing. Flatpak: no impact (a field in the settings file, no portal).
+  *On the Mac* (MH; wire protocol 27) the math is `cera_wire::zoom` (`cera_core::calendar_zoom` re-exports it, so the
+  Mac's apps, which link the wire alone, share it through `cera-client`: `calendar_grid_height`,
+  `calendar_scroll_after_zoom`, `calendar_opening_scroll`, `calendar_pinch`), and the three commands are served as
+  `zoom-in`, `zoom-out` and `zoom-reset` over the wire (`remote::calendar::zoom`, writing the same preference under the
+  commands lock); the period view follows the settings too, so a zoom redraws every Calendar window. The head carries
+  the menu items' titles for the hours shown (`PeriodRow.lines`, empty where an item does nothing). A tile's height
+  comes from the core (`PeriodRow.height`, `event_height`, `tile_lines`) from the heights of one title line and one
+  time line the app measures and sends (`View::CalendarPeriod.font`, `TileFont`, tenths of a point). Refresh is the
+  `refresh` command (`remote::refresh::all`: every open account's `OpenAccount::refresh`, as GNOME's does, with the
+  same guard and a budget test). Flatpak: no impact (the Mac's only).
+- **The date names** (MH): the Calendar's titles, day names, spoken dates and search's day groups are written in
+  `cera_calendar::view::DateNames` (months, short months, weekdays and short weekdays), given to the core at start
+  (`Opening.names`, `Serving.names`): GNOME's from the locale's `nl_langinfo` names, the Mac's from `Platform::date_words`
+  (`DateWords`), a `DateFormatter` on the first preferred language, not `Locale.current`, which is the bundle's
+  English. A list of the wrong length keeps the English names. Flatpak: no impact.
 - **Kept current** (`calendar::Background`, one task per account, `calendar/background.rs`; maintainer, 2026-12-29):
   Proton's core event loop carries no calendar events (`calendar/v6/events` carries only calendars, members and
   calendar settings), so an event made elsewhere shows in no signal but the calendar's own change log

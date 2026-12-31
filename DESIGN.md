@@ -1747,8 +1747,10 @@ dragging mail in.
   with no blank band below 24:00 (an hour is never drawn shorter than 20 pixels, so a window too small for the day
   scrolls instead), and when the window is made taller or shorter the hour at the top stays at the top. **Short events
   keep their title:** an event is never drawn shorter than 20 pixels, so a 15 or 30 minute event shows its title on one
-  line at any zoom; below 36 pixels it shows the title and its start on one line ("Standup · 09:30"), taller the title and, under it, its time. Not built on the Mac
-  (Calendar.app's ⌘+ and ⌘− stay its text size there; ROADMAP). **Drawn once, in place (2026-12-27):** a view drawn again (a
+  line at any zoom; below 36 pixels it shows the title and its start on one line ("Standup · 09:30"), taller the title and, under it, its time. On the Mac
+  the keys are ⌃⌘+, ⌃⌘− and ⌃⌘0 and the View menu says what each does ("Zoom In to 10 Hours"); Calendar.app's ⌘+ and ⌘−
+  stay its text size, the trackpad's pinch zooms about the pinch point, and the wheel scrolls (no wheel zoom there;
+  the Danish-keyboard rule: no key needs ⌥). **Drawn once, in place (2026-12-27):** a view drawn again (a
   poll's change, a calendar shown or hidden, the next week) keeps its page, its scroll and the focus and changes only
   the events in it, never painting another place first; a step draws the new period at once from the events the window
   holds (the mini month's six weeks), and a period it holds nothing of shows its empty days, with a spinner beside the
