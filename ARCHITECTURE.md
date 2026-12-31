@@ -3531,6 +3531,28 @@ and drag and drop between the apps and out to others.
   AppKit asks for a drag's items as the drag begins, so the client's `drag_now` waits up to 1.5 s for the core
   (`DRAG_WAIT`), on the store alone. Every drag and drop asks Proton nothing but a message's body the store lacks
   (`guard.rs`, `drags_out_and_drops_between_the_apps_ask_proton_nothing_but_a_messages_body`).
+- **The sidebar's rows** (`ToCore::Place`, `FromCore::Place`; `cera_wire::places`, `remote::places`,
+  `cera_core::place_menus`, `cera_core::favorites`; protocol 27, MA): a row is named by its key (`all:inbox`,
+  `place:<account>:<id>`, `account:<account>`, a favorite's `favorite:<key>`, the place's own). `PlaceRequest::Menu`
+  answers its context menu as sections of entries, each saying what choosing it leads to (`PlaceThen`: do the act, ask
+  first, ask a name, ask a parent, or the Colour submenu with its note and swatches); `Prompt`, `Name`, `Parents`
+  and `Ask` give the dialogs, the live check of a name (`cera_core::place_menus`, which GNOME's sidebar now reads
+  too: its entries, its Colour offer, its words and its name rules were moved there unchanged) and the question a
+  Delete or an Empty asks first; `Do` does the act, answering at once with the words for the sidebar's foot and the
+  act that takes it back (`Done { said, undo }`), Proton's later refusal arriving as `FromCore::Failed` with the ask's
+  number. Mark All as Read is also pushed on the core's ⌘Z undos. A colour chosen on an account with folder colours
+  off turns them on and answers an Undo that turns them off (`PlaceAct::FolderColoursOff`), as GNOME's toast does.
+  Menu titles are spelled for the Mac (`place_menus::spelled`: "Color", "Favorites") where the core words them.
+  *Favorites* are a file of the person's on this computer (`favorites.json` in Cera's data folder, `cera_core::
+  favorites`: the places pinned, in order; no state of an account's, no Proton), served in `View::Places` as a
+  "favorites" section row and one `favorite:<key>` row per pinned place that still exists, each carrying its own
+  number (`PlaceRow::favorite`, 1 to 9) and the place it opens (`opens`); the first nine are on ⌘1 to ⌘9, the
+  commands `go-to-favorite-1` to `-9` (applying while that many are listed). The *Next event row* rides the same
+  view as its last row (`PlaceRow::route`, `detail`, `spoken`, `tip`), made from the menu bar item's store-only
+  summary, so it changes when that does. An account's problem mark needs no message: the Mac reads `AccountRow`'s
+  notice. Every read here is the store's and asks Proton nothing; each act asks what GNOME's choice asks, once
+  (`guard.rs`, `the_mac_sidebars_rows_and_menus_ask_nothing_and_each_act_asks_once`). Flatpak impact: the favorites
+  file is in Cera's own data folder; none otherwise.
 - **The core's page** (`FromCore::Holding`): while the core is not open, every app is sent one page as it connects,
   in its window's place: a title where it has one, the words and the offers. A held start's ("Cera stopped three times
   in ten minutes and is holding back.", Try Again and Copy Troubleshooting Information) and the Keychain's trouble

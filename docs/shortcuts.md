@@ -126,7 +126,7 @@ means no key on purpose.
 | Empty Spam… | Ctrl+Alt+J | ⌥⌘J | Mail's Erase Junk; GNOME the Mac's; asks first (Empty Trash… has no key, its menu item only) | Mac verified; GNOME built (the menu on the VM, 2026-12-27) |
 | Move to Trash | Delete, BackSpace | ⌫, ⌘⌫ | Geary; Finder's ⌘⌫ | GNOME verified |
 | Delete Forever… | Shift+Delete | ⌥⌘⌫ | Geary; Finder's Delete Immediately; asks first | GNOME verified |
-| Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | unverified |
+| Favorite 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 | Mail's Go to Favorite Mailbox | Mac verified (test VM 2, 2026-12-31: ⌘1 and ⌘2 opened the first and second Favorite); GNOME's key waits for its Favorites |
 | Move to Favorite 1 to 9 | none (Move to… lists them first) | ⌃⌘1 to ⌃⌘9 | Mail; on GNOME Ctrl+Shift+digit types a symbol on most layouts | unverified |
 | List filter on or off | Ctrl+L | ⌘L | Mail; GNOME the Mac's | verified (GNOME on the VM, 2026-12-26) |
 | New Folder… (New Label… has no key) | Ctrl+Shift+N | none | the container rule; Mail's ⇧⌘N gets mail | GNOME built (Go To and the header's button on the VM, 2026-12-27); key unverified |

@@ -417,7 +417,9 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   disclosure shows on hover and focus and while open, so the icons never shift (maintainer, 2026-12-26). Inbox ▸
   Work lists Work's Inbox, titled "Inbox" with "Work" under it. With one account, no disclosure.
 - **Favorites:** any place, folder or label pinned to the top; the first nine on keys (⌘1 to ⌘9, Ctrl+1 to Ctrl+9 in
-  the Mail window). A view kept on this computer, never state.
+  the Mail window). A view kept on this computer, never state. Which places, their order and the nine keys are the
+  core's (`cera_core::favorites`, the commands `go-to-favorite-1` to `-9`), so GNOME draws the same later; the Mac
+  draws them (MA). Flatpak impact: the file is in Cera's own data folder; none otherwise.
 - **Per account**, a section headed by its label, collapsible and remembered: **Folders** (nested; each folder's
   icon in its colour when Proton's Use Folder Colours is on, a subfolder in its top folder's colour with Inherit
   Colour from Parent Folder, as the web app draws them; 2026-12-28) and **Labels** (a dot in the label's colour). The heading is a section's
@@ -506,9 +508,15 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
 - **On GNOME:** a `GtkListView` over a tree model styled `.navigation-sidebar`; `AdwSidebar` (libadwaita 1.9) has no
   nesting or collapsible sections. The main menu sits above it. An account with a problem shows in the window's
   banner.
-- **On the Mac:** the system sidebar; an account with a problem shows a symbol at its section header (a key, a cloud
-  with a slash) with a popover. The sidebar's foot carries only Mail's passing lines ("Sending 1 Message… Undo",
-  "Offline").
+- **On the Mac:** the system sidebar; an account with a problem shows a symbol of its notice beside its name (the
+  short words as its help, the line in a popover; a signed-out account is a row with a key and Sign In…). Favorites
+  are a section above the places, open (a place's row stays where it is); Add to Favorites and Remove from Favorites
+  are in a row's menu, ⌘1 to ⌘9 in the Mailbox menu. Every row has the context menu the core words (Mark All as Read,
+  New Subfolder…, Rename…, Move to Folder…, Color, Delete…, Empty…), a name asked in a sheet that checks it as it is
+  typed, the parent in a picker, Delete… and Empty… asking first. The sidebar's foot carries the passing lines:
+  Mail's ("Sending 1 Message… Undo", "Offline"), what the last row act did ("4 messages marked as read", "Folder
+  colors turned on for Work", each with Undo, which ⌘Z also does) and, last, the Next event row. The colours of the
+  Color submenu are listed by name: SwiftUI's menus draw no coloured image (MA, 2026-12-31).
 
 ### The list
 
