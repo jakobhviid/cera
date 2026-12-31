@@ -193,6 +193,9 @@ pub enum CalendarRequest {
     NewCard { text: String, all_day: bool, start: String, end: String },
     Make { text: String, all_day: bool, start: String, end: String },
     Undo,
+    Nudge { key: String, by: String, scope: Option<String> },
+    Copy { key: String },
+    Paste { view: CalendarView, date: String, slot: Option<String> },
     Sheet { sheet: String, calendar: Option<String>, text: Option<String>, languages: Vec<String> },
     SheetEdit { session: u64, edit: SheetEdit },
     SheetFile { session: u64, file: ImportFile },
@@ -569,6 +572,7 @@ pub struct CalendarFacts {
     pub date: String,
     pub sidebar: bool,
     pub day_first: bool,
+    pub selected: Option<String>,
 }
 
 #[uniffi::remote(Record)]

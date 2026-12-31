@@ -970,7 +970,7 @@ pub fn copy(window: &CalendarWindow, item: &Item) {
     tasks::run(async move { open.read_target(&target).await }, move |read| match read {
         Err(problem) => window.toast(&calendar_edits::read_failed(&problem)),
         Ok(fields) => {
-            window.toast(&format!("Copied {}", quoted(&title)));
+            window.toast(&calendar_edits::copied_said(&title));
             window.copied().replace(Some(Copied { user_id, calendar_id, fields: copied(&fields), title }));
         }
     });
@@ -987,20 +987,7 @@ pub fn paste(window: &CalendarWindow) {
     };
     let zone = window.zone_of();
     let times: Times = fields.when.clone().into();
-    let period = window.period();
-    let first = super::views::first_day(&times, &zone);
-    let when = match window.slot().get().filter(|(start, _)| period.contains(editing::civil(*start).date())) {
-        // In Month the time chosen is a day: the event keeps its time of day there.
-        Some((start, _)) if period.view == View::Month => {
-            editing::by_days(&times, (editing::civil(start).date() - first).get_days().into(), &zone)
-        }
-        Some((start, _)) => editing::starting_at(&times, start, &zone),
-        None => {
-            let day = if period.view == View::Day || !period.contains(first) { period.anchor } else { first };
-            editing::by_days(&times, (day - first).get_days().into(), &zone)
-        }
-    };
-    let Ok(when) = when else { return };
+    let Some(when) = calendar_edits::paste_when(&times, window.slot().get().map(|(start, _)| start), &window.period(), &zone) else { return };
     let shown = window
         .accounts()
         .into_iter()
@@ -1015,7 +1002,7 @@ pub fn paste(window: &CalendarWindow) {
         chosen
     };
     let Some(open) = account(window, &user_id) else { return };
-    let said = format!("Pasted {}, {}", quoted(&title), day_and_time(&when, &zone));
+    let said = calendar_edits::pasted_said(&title, &when, &zone, &super::views::clock);
     let pasted = EventFields { when: when.into(), ..fields };
     let writing = Arc::clone(&open);
     let window = window.clone();
@@ -1115,8 +1102,8 @@ thread_local! {
     static NUDGING: RefCell<Option<Nudging>> = const { RefCell::new(None) };
 }
 
-/// How long the keys may rest before their moves go to Proton as one change.
-const NUDGE_REST: Duration = Duration::from_millis(700);
+/// How long the keys may rest before their moves go to Proton as one change (the core's, the Mac's too).
+const NUDGE_REST: Duration = calendar_edits::NUDGE_REST;
 
 /// Alt+Shift+arrows: moves `item`'s event 15 minutes or a day, shown at once where it goes and said by the screen
 /// reader; the presses of a burst go to Proton as one change once the keys rest.
@@ -1141,11 +1128,11 @@ pub fn nudge(window: &CalendarWindow, item: &Item, by: Nudge) {
         }
         None => item.occurrence.occurrence.when.clone(),
     };
-    let moved = match by {
-        Nudge::Minutes(minutes) => editing::by_minutes(&from, minutes, &zone),
-        Nudge::Days(days) => editing::by_days(&from, days, &zone),
+    let by = match by {
+        Nudge::Minutes(minutes) => (0, minutes),
+        Nudge::Days(days) => (days, 0),
     };
-    let Ok(when) = moved else { return };
+    let Some(when) = calendar_edits::nudged(&from, by, &zone) else { return };
     super::drag::show_ghost(window, item, &when);
     let words = format!("{}, {}", day_and_time(&when, &zone), when_text(&when, &zone));
     window.window().upcast_ref::<gtk::Widget>().announce(&words, gtk::AccessibleAnnouncementPriority::Medium);

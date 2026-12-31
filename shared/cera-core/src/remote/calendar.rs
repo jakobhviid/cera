@@ -224,6 +224,26 @@ impl Calendars {
         })
     }
 
+    /// The calendar Paste puts an event copied from `calendar_id` of `user_id` in: its own while it shows and takes
+    /// events, else the one a new event goes to, as GNOME's window pastes.
+    pub(super) fn paste_calendar(&self, user_id: &str, calendar_id: &str) -> Option<(Arc<OpenAccount>, CalendarInfo)> {
+        let lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner).upgrade()?;
+        let own = {
+            let lists = lists.current.borrow();
+            lists.accounts().iter().find(|account| account.user_id == user_id).and_then(|account| {
+                let calendar = account.calendars.iter().flatten().find(|calendar| calendar.id == calendar_id)?;
+                (calendar.writable && lists.shows(user_id, calendar)).then(|| (Arc::clone(&account.open), calendar.clone()))
+            })
+        };
+        own.or_else(|| self.new_event_calendar().map(|(open, calendar, _)| (open, calendar)))
+    }
+
+    /// The period of `view` holding `date`, weeks as the windows lay them out (Proton's first day, Cera's days a week).
+    pub(super) fn period_of(&self, inner: &super::Inner, view: CalendarView, date: Date) -> Period {
+        let preferences = inner.serving.data.as_deref().map(|data| Preferences::load(&data.join(crate::preferences::FILE))).unwrap_or_default();
+        Period::new(view_of(view), date, self.week_start(), i64::from(preferences.days_per_week))
+    }
+
     /// Every open account's calendars as the windows list them now (the sidebar's lists), in their order: what the
     /// calendars' sheets choose among. None while no window lists them.
     pub(super) fn listed(&self) -> Option<Vec<SheetAccount>> {
@@ -943,11 +963,23 @@ pub(super) async fn go_to(inner: &Arc<super::Inner>, facts: &cera_wire::messages
     let today = jiff::Timestamp::now().to_zoned(zone()).date();
     let date = facts.date.parse::<Date>().unwrap_or(today);
     let view = view_of(facts.view);
+    // The event open, as GNOME's window names its selected one: its commands where it can be changed, the answers where
+    // it is an invitation not cancelled.
+    let open_item = facts.selected.as_deref().and_then(|key| inner.calendars.found(crate::calendar_window::item_key(key))).map(|found| found.item);
+    let title = open_item.as_ref().map(super::calendar_edit::title_of);
+    let invited = open_item.as_ref().filter(|item| !item.occurrence.cancelled).and_then(|item| item.occurrence.invited.map(|invited| invited.answer));
+    let changeable = open_item.as_ref().filter(|item| crate::calendar_edits::editable(&item.calendar, &item.occurrence).is_ok());
+    let (undo, copied) = inner.calendar_edits.undo_and_copied();
     let context = crate::calendar_commands::Context {
         view,
         today_shown: Period::new(view, date, week_start, week_days).contains(today),
         sidebar: facts.sidebar,
         hidden: lists.hidden(),
+        selected: changeable.and(title.as_deref()),
+        selected_repeats: changeable.is_some_and(|item| item.occurrence.recurring || item.occurrence.changed_occurrence),
+        copied: copied.as_deref(),
+        undo,
+        invited: title.as_deref().zip(invited),
         ..crate::calendar_commands::Context::default()
     };
     let commands = crate::calendar_commands::rows(crate::commands::Platform::Mac, &context)

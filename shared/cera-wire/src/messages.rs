@@ -379,6 +379,9 @@ pub struct CalendarFacts {
     pub sidebar: bool,
     /// The locale writes numeric dates day first ("3/4" is 3 April).
     pub day_first: bool,
+    /// The event open in a card or the inspector (its occurrence's key), which the event's commands act on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
 }
 
 fn day_first() -> bool {
@@ -1099,6 +1102,17 @@ pub enum CalendarRequest {
     Make { text: String, all_day: bool, start: String, end: String },
     /// Takes back the last change (⌘Z).
     Undo,
+    /// A move key (`event-earlier`, `event-later`, `event-day-earlier`, `event-day-later`: ⌃⌥ and an arrow) on the event
+    /// `key`. The core keeps a burst of presses and makes them one change once the keys rest
+    /// (`cera_core::calendar_edits::NUDGE_REST`), as GNOME's window does: a press another comes after is answered with
+    /// Nothing, the last with the change's answer (a Drag's). Asked again with `scope` after the series' question, the
+    /// move kept is made at once.
+    Nudge { key: String, by: String, scope: Option<String> },
+    /// Copy (⌘C) of the event `key`: read once and kept in the core for Paste.
+    Copy { key: String },
+    /// Paste (⌘V) of the event copied, in the period of `view` holding `date` (`YYYY-MM-DD`): at the empty time chosen
+    /// (`slot`, `YYYY-MM-DDTHH:MM`) where there is one, else at its own time on the day shown, as GNOME's window pastes.
+    Paste { view: crate::calendar::CalendarView, date: String, slot: Option<String> },
     /// Opens one of the calendars' sheets (`cera_core::calendar_sheets`): `new-calendar`, `subscribe-calendar`,
     /// `add-holidays`, `calendar-settings` or `import`; `calendar` the calendar it is for (Settings, Import) or the one
     /// chosen in the sidebar, whose account a new calendar goes to; `text` an address to subscribe to (a `webcal:` link

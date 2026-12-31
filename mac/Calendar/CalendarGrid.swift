@@ -71,12 +71,20 @@ struct DaysView: View {
             ForEach(days, id: \.key) { day in
                 let today = day.states.contains("today")
                 Button { if let date = day.date { calendar.show(day: date, in: .day) } } label: {
-                    HStack(spacing: 4) {
-                        Text(day.title).foregroundStyle(today ? Color.red : Color.secondary)
-                        Text(day.detail ?? "")
-                            .foregroundStyle(today ? Color.white : Color.primary)
-                            .padding(.horizontal, today ? 5 : 0)
-                            .background { if today { Capsule().fill(Color.red) } }
+                    // A narrow column (the inspector showing) never wraps the heading ("We d 30"): the
+                    // weekday and the date on one line if they fit, else the date alone.
+                    let number = Text(day.detail ?? "")
+                        .foregroundStyle(today ? Color.white : Color.primary)
+                        .padding(.horizontal, today ? 5 : 0)
+                        .background { if today { Capsule().fill(Color.red) } }
+                        .lineLimit(1)
+                        .fixedSize()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            Text(day.title).foregroundStyle(today ? Color.red : Color.secondary).lineLimit(1).fixedSize()
+                            number
+                        }
+                        number
                     }
                     .font(.callout.weight(.medium))
                     .frame(maxWidth: .infinity)

@@ -122,6 +122,15 @@ pub const CALENDAR_IN_THE_MENUS: &[&str] = &[
     "subscribe-calendar",
     "add-holidays",
     "import-events",
+    "copy-event",
+    "paste-event",
+    "event-earlier",
+    "event-later",
+    "event-day-earlier",
+    "event-day-later",
+    "accept-invitation",
+    "maybe-invitation",
+    "decline-invitation",
 ];
 
 /// Whether Go To over the Calendar window offers the row `id`: one of the commands the Calendar app does itself, the

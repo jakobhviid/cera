@@ -49,8 +49,30 @@ final class ClientModel {
     /// Opens a scene's window by its id, or brings it forward: SwiftUI's `openWindow`, given by the first window.
     var openWindow: ((String) -> Void)?
     var dismissWindow: ((String) -> Void)?
-    /// Opens the Settings window: SwiftUI's `openSettings`, given by the first window.
+    /// Opens the Settings window: SwiftUI's `openSettings`, given by the first window. Called through `showSettings`.
     var openSettings: (() -> Void)?
+
+    /// The Settings window forward, each time it is asked: an open one is brought forward as it is, a closed one opened
+    /// by SwiftUI's action, and AppKit's own Settings action after it where SwiftUI's left none showing (Calendar's
+    /// ⌘, opened it once and not again).
+    func showSettings() {
+        NSApp.activate()
+        if let shown = Self.settingsWindow, shown.isVisible {
+            shown.makeKeyAndOrderFront(nil)
+            return
+        }
+        openSettings?()
+        DispatchQueue.main.async {
+            if Self.settingsWindow?.isVisible != true {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            }
+            Self.settingsWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private static var settingsWindow: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
+    }
 
     var kind: AppKind {
         switch tree.kind {
@@ -227,8 +249,7 @@ final class ClientModel {
             signIn.begin()
         case .settings:
             // The menu bar item's Settings…: this app comes forward and draws the one Settings window.
-            NSApp.activate()
-            openSettings?()
+            showSettings()
         default:
             // A place in a window (the menu bar item's rows, a notification's click, Go To's "Go to Inbox" in another
             // app): this app comes forward, and the window that draws the place (10A to 10F) takes it from `place`.
@@ -327,9 +348,7 @@ final class ClientModel {
             // does to another app, and the core shows the window.
             NSApp.yieldActivation(toApplicationWithBundleIdentifier: tree.identifier(of: .core))
             command("check-for-updates")
-        case "settings":
-            NSApp.activate()
-            openSettings?()
+        case "settings": showSettings()
         case "show-mail": show(.mail)
         case "show-calendar": show(.calendar)
         case "show-contacts": show(.contacts)

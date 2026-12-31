@@ -3288,7 +3288,12 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   the core with `cera_calendar::editing` to a quarter, the length kept unless only the end moved; nothing asked when
   it lands where it was), `Delete`, `Remove`, `Answer` (with a note), `Duplicate`, `NewCard` (the new event's card,
   `cera_calendar::new_card`, read as it is typed, over the empty time chosen or the quick reader's default), `Make`
-  and `Undo`. A row's key from the period (`e:grid:…`) is the occurrence's (`calendar_window::item_key`). A series
+  and `Undo`; (10E2, protocol 21) `Nudge { by }` (a move key: the core keeps a burst of presses on one event and makes
+  it one change once the keys rest, `calendar_edits::NUDGE_REST`, GNOME's own wait; a press another comes after is
+  answered with `Nothing`, the last with the change's answer, and after the series' question the move kept is made at
+  once), `Copy` (the event read once and kept in the core) and `Paste { view, date, slot }` (placed by
+  `calendar_edits::paste_when`, GNOME's rule, in its own calendar while that shows, else the default). Go To's facts
+  (`CalendarFacts::selected`) carry the event open, so its commands name it as GNOME's selected event's do. A row's key from the period (`e:grid:…`) is the occurrence's (`calendar_window::item_key`). A series
   asks first: the answer `Ask` carries the core's question (`series_question`) and the app sends the request again
   with the scope chosen. A change that tells people waits the account's Undo Send delay (`Held`), and Undo inside it
   sends nothing. What happened is said once in the core's words (`calendar_edits`, the words GNOME's toasts say),
@@ -3297,7 +3302,8 @@ window-level pages and menus; Go To; and the Settings window with its changes, U
   minutes), GNOME's window reading the same words and rules. Changes go one at a time. They ask Proton what GNOME's
   window asks (`the_calendar_apps_changes_ask_what_gnomes_window_asks`,
   `an_answer_from_the_calendar_app_asks_nothing_undone_and_what_gnome_asks_sent`): a card read nothing, a move one
-  request, its Undo one, a new card typed nothing, a new event one, an answer undone nothing. On the Mac the card is
+  request, its Undo one, a new card typed nothing, a new event one, an answer undone nothing, a burst of move keys
+  one move, a Copy nothing (the store's), a Paste one (`the_calendar_apps_move_keys_copy_and_paste_ask_what_gnomes_window_asks`). On the Mac the card is
   an `NSPopover` over the grid's event, the inspector SwiftUI's (⌥⌘I), the question a sheet, what is said a line at the
   window's foot with Undo; Swift draws them and decides nothing. Flatpak: no change.
 - **The calendars' sheets** (10E2; wire protocol 21; `remote::calendar_sheet`, `cera_core::calendar_sheets`). The same

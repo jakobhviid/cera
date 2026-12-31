@@ -45,6 +45,7 @@ struct CalendarWindow: View {
             model.openSettings = { settings() }
             model.start()
             calendar.start()
+            EventPasteboard.install()
             calendar.take(model.place)
         }
         .onChange(of: model.place) { _, route in calendar.take(route) }

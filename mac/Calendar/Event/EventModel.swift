@@ -127,6 +127,7 @@ final class EventModel {
         case .edit(let key, let edit, _): .edit(key: key, edit: edit, scope: scope)
         case .leave(let key, _): .leave(key: key, scope: scope)
         case .drag(let key, let days, let minutes, let endOnly, let copy, _): .drag(key: key, days: days, minutes: minutes, endOnly: endOnly, copy: copy, scope: scope)
+        case .nudge(let key, let by, _): .nudge(key: key, by: by, scope: scope)
         case .delete(let key, _): .delete(key: key, scope: scope)
         default: request
         }
@@ -236,6 +237,7 @@ final class EventModel {
         case "delete", "delete-asking": close(); ask(.delete(key: key, scope: nil))
         case "remove", "remove-cancelled": close(); ask(.remove(key: key))
         case "duplicate": close(); ask(.duplicate(key: key))
+        case "copy": ask(.copy(key: key))
         case "edit": inspectorShown = true
         case "open-event": break
         case "join": join()
@@ -261,6 +263,35 @@ final class EventModel {
     func drag(_ key: String, days: Int32, minutes: Int32, endOnly: Bool, copy: Bool) {
         CardPopover.close()
         ask(.drag(key: key, days: days, minutes: minutes, endOnly: endOnly, copy: copy, scope: nil))
+    }
+
+    // MARK: The move keys, Copy and Paste
+
+    /// The event a burst of move keys is on: the key it had when the burst began, which the core keeps the burst by.
+    private var nudging: String?
+
+    /// A move key (⌃⌥ and an arrow, the Event menu's) on the event open: the core keeps a burst and makes it one change
+    /// once the keys rest, answering the presses before the last with nothing.
+    func nudge(_ command: String) {
+        guard let key = nudging ?? paneKey else { return }
+        nudging = key
+        ask(.nudge(key: key, by: command, scope: nil)) { [weak self] answer in
+            if case .nothing = answer { return }
+            self?.nudging = nil
+        }
+    }
+
+    /// Copy (⌘C with no text field taking it): the event open, kept by the core for Paste.
+    func copyEvent() -> Bool {
+        guard let key = paneKey else { return false }
+        ask(.copy(key: key))
+        return true
+    }
+
+    /// Paste (⌘V with no text field taking it): the event copied, on the period shown, as the core places it.
+    func pasteEvent() {
+        let calendar = CalendarModel.shared
+        ask(.paste(view: calendar.view, date: calendar.date, slot: nil))
     }
 
     // MARK: The new event
@@ -326,9 +357,20 @@ final class EventModel {
         case "duplicate-event": act("duplicate")
         case "join-meeting": join()
         case "delete-event": if let delete = pane?.delete { act(delete.act) }
+        case "event-earlier", "event-later", "event-day-earlier", "event-day-later": nudge(name)
+        case "copy-event": _ = copyEvent()
+        case "paste-event": pasteEvent()
+        case "accept-invitation": act("accept")
+        case "maybe-invitation": act("maybe")
+        case "decline-invitation": act("decline")
         default: return false
         }
         return true
+    }
+
+    /// The event's menu, as the core made it for the event open, has the act `act` (an answer not given yet).
+    private func offers(_ act: String) -> Bool {
+        pane?.menu.contains { $0.contains { $0.act == act } } == true
     }
 
     /// Whether an Event menu item can be chosen now: the event's own commands need an event open.
@@ -338,6 +380,10 @@ final class EventModel {
         case "edit-event", "duplicate-event": return (true, pane?.canChange == true)
         case "delete-event": return (true, pane?.delete != nil)
         case "join-meeting": return (true, pane?.groups.contains { $0.group == "meeting" && !$0.join.isEmpty } == true)
+        case "event-earlier", "event-later", "event-day-earlier", "event-day-later": return (true, nudging != nil || pane?.canChange == true)
+        case "accept-invitation": return (true, offers("accept"))
+        case "maybe-invitation": return (true, offers("maybe"))
+        case "decline-invitation": return (true, offers("decline"))
         default: return nil
         }
     }

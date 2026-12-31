@@ -139,7 +139,7 @@ final class CalendarModel {
 
     /// What the window shows, for Go To's commands over it and how a date typed reads there.
     var facts: CalendarFacts {
-        CalendarFacts(view: view, date: date, sidebar: sidebarShown, dayFirst: Self.dayFirst)
+        CalendarFacts(view: view, date: date, sidebar: sidebarShown, dayFirst: Self.dayFirst, selected: EventModel.shared.paneKey)
     }
 
     /// The locale writes numeric dates day first.

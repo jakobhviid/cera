@@ -113,6 +113,54 @@ pub fn moved_said(copy: bool, title: &str, when: &When, zone: &TimeZone, clock: 
     format!("{} {}, {}", if copy { "Copied" } else { "Moved" }, quoted(title), day_and_time(when, zone, clock))
 }
 
+/// "Copied “Lunch”": an event put aside for Paste.
+pub fn copied_said(title: &str) -> String {
+    format!("Copied {}", quoted(title))
+}
+
+/// "Pasted “Lunch”, Friday 5 February, 14:15".
+pub fn pasted_said(title: &str, when: &When, zone: &TimeZone, clock: &dyn Fn(Time) -> String) -> String {
+    format!("Pasted {}, {}", quoted(title), day_and_time(when, zone, clock))
+}
+
+/// Where Paste puts an event copied with the times `times`: at the empty time chosen (`slot`, its length kept) where it
+/// is in `period`, in Month on the day chosen at its own time of day; else at its own time on the day shown (Day), or on
+/// its own day where the period shows it, else on the period's day.
+pub fn paste_when(times: &When, slot: Option<cera_calendar::layout::Minutes>, period: &cera_calendar::view::Period, zone: &TimeZone) -> Option<When> {
+    use cera_calendar::editing;
+    use cera_calendar::view::View;
+    let first = crate::calendar::found::first_day(times, zone);
+    let moved = match slot.filter(|start| period.contains(editing::civil(*start).date())) {
+        Some(start) if period.view == View::Month => editing::by_days(times, (editing::civil(start).date() - first).get_days().into(), zone),
+        Some(start) => editing::starting_at(times, start, zone),
+        None => {
+            let day = if period.view == View::Day || !period.contains(first) { period.anchor } else { first };
+            editing::by_days(times, (day - first).get_days().into(), zone)
+        }
+    };
+    moved.ok()
+}
+
+/// How long the move keys (⌃⌥ or Alt+Shift with the arrows) may rest before their moves go to Proton as one change.
+pub const NUDGE_REST: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// What a move key's command moves the event by: (days, minutes).
+pub fn nudge_of(command: &str) -> Option<(i64, i64)> {
+    match command {
+        "event-earlier" => Some((0, -15)),
+        "event-later" => Some((0, 15)),
+        "event-day-earlier" => Some((-1, 0)),
+        "event-day-later" => Some((1, 0)),
+        _ => None,
+    }
+}
+
+/// Where a move key puts an event at `when`: 15 minutes or a day on, its length kept.
+pub fn nudged(when: &When, (days, minutes): (i64, i64), zone: &TimeZone) -> Option<When> {
+    use cera_calendar::editing;
+    if days != 0 { editing::by_days(when, days, zone).ok() } else { editing::by_minutes(when, minutes, zone).ok() }
+}
+
 /// "Changed “Lunch”": what the card's changes say as it leaves the event.
 pub fn changed_said(title: &str) -> String {
     format!("Changed {}", quoted(title))

@@ -10159,6 +10159,58 @@ async fn the_calendar_apps_changes_ask_what_gnomes_window_asks() {
     process.quit();
 }
 
+/// The Calendar app's move keys, Copy and Paste over the wire (`remote::calendar_edit`), as GNOME's window makes them: a
+/// burst of two presses one move ([`MOVED_AT_ONCE`]), the first press answered with nothing; Copy read from the store
+/// ([`EVENT_COPIED`]); each Paste one event made ([`EVENT_PASTED`]).
+const EVENT_COPIED: Budget = Budget { first: 0, again: 0 };
+const EVENT_PASTED: Budget = Budget { first: 1, again: 1 };
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calendar_apps_move_keys_copy_and_paste_ask_what_gnomes_window_asks() {
+    use cera_wire::calendar::CalendarView;
+    use cera_wire::hello::App;
+    use cera_wire::messages::{CalendarAnswer, CalendarRequest};
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (app, _events) = remote::app(&process, App::Calendar).await;
+    let (_period, key) = the_event_row(&app, "Lab review").await;
+
+    let before = settled_count(&fake).await;
+    let app = std::sync::Arc::new(app);
+    let first = {
+        let (app, key) = (std::sync::Arc::clone(&app), key.clone());
+        tokio::spawn(async move { app.calendar(CalendarRequest::Nudge { key, by: "event-later".into(), scope: None }).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let last = app.calendar(CalendarRequest::Nudge { key: key.clone(), by: "event-day-later".into(), scope: None }).await.expect("answer");
+    let first = first.await.expect("joined").expect("answer");
+    assert!(matches!(first, CalendarAnswer::Nothing), "the press another came after: {first:?}");
+    let CalendarAnswer::Done { said, undo, .. } = last else { panic!("not moved: {last:?}") };
+    assert!(said.starts_with("Moved “Lab review”"), "{said}");
+    assert!(undo, "Undo offered");
+    let nudged = settled_count(&fake).await - before;
+    within("two move keys over the wire", &MOVED_AT_ONCE, nudged, 0);
+    let key = the_event_row(&app, "Lab review").await.1;
+
+    let mut copying = Vec::new();
+    let mut pasting = Vec::new();
+    for _ in 0..2 {
+        let before = settled_count(&fake).await;
+        let copied = app.calendar(CalendarRequest::Copy { key: key.clone() }).await.expect("answer");
+        assert!(matches!(&copied, CalendarAnswer::Done { said, .. } if said == "Copied “Lab review”"), "{copied:?}");
+        let between = settled_count(&fake).await;
+        let pasted = app.calendar(CalendarRequest::Paste { view: CalendarView::Week, date: "2026-12-28".into(), slot: Some("2026-12-31T15:00".into()) }).await.expect("answer");
+        let CalendarAnswer::Done { said, undo, .. } = pasted else { panic!("not pasted: {pasted:?}") };
+        assert!(said.starts_with("Pasted “Lab review”, "), "{said}");
+        assert!(undo, "Undo offered");
+        copying.push(between - before);
+        pasting.push(settled_count(&fake).await - between);
+    }
+    within("an event copied over the wire", &EVENT_COPIED, copying[0], copying[1]);
+    within("an event pasted over the wire", &EVENT_PASTED, pasting[0], pasting[1]);
+    process.quit();
+}
+
 /// An invitation answered from the Calendar app over the wire: undone inside the wait it asks Proton nothing
 /// ([`HELD_AND_UNDONE`]); sent after the wait, what the same answer shown at once asks ([`ANSWERED_AT_ONCE`]).
 #[tokio::test(flavor = "multi_thread")]

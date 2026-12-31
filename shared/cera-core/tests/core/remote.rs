@@ -1188,7 +1188,7 @@ async fn go_to_over_the_calendar_window_hides_a_calendar_shows_a_date_and_search
     let (calendar, _events) = app(&process, App::Calendar).await;
     let mut sidebar = calendar.open(View::CalendarSidebar).await.expect("open");
     until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
-    let facts = CalendarFacts { view: CalendarView::Week, date: "2026-12-28".into(), sidebar: true, day_first: true };
+    let facts = CalendarFacts { view: CalendarView::Week, date: "2026-12-28".into(), sidebar: true, day_first: true, selected: None };
     let go = async |go: GoTo| tokio::time::timeout(WAIT, calendar.go_to(go)).await.expect("in time").expect("answered");
     let open = |text: &str| GoTo::OpenCalendar { text: text.into(), facts: facts.clone(), dates: false };
     let titled = |answer: &GoToAnswer| -> Vec<(String, Option<String>)> {

@@ -61,6 +61,27 @@ pub(super) struct Edits {
     kept: Mutex<HashMap<String, Vec<EventEdit>>>,
     /// Which events of a series each inspector's changes are for, as its first control says, by the occurrence's key.
     scopes: Mutex<HashMap<String, Occurrences>>,
+    /// The move keys' presses kept until they rest, by the occurrence's key.
+    nudging: Mutex<HashMap<String, Nudging>>,
+    /// The event Copy put aside for Paste.
+    copied: Mutex<Option<CopiedEvent>>,
+}
+
+/// A burst of move keys on one event: where they put it so far, and which press was the last.
+struct Nudging {
+    when: Times,
+    press: u64,
+    /// Kept after the series' question, for the answer's request to make.
+    asked: bool,
+}
+
+/// An event copied: its account, calendar and fields as read, and its title as the words name it.
+#[derive(Clone)]
+struct CopiedEvent {
+    user_id: String,
+    calendar_id: String,
+    fields: EventFields,
+    title: String,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -107,7 +128,7 @@ fn scope_act(which: Occurrences) -> &'static str {
     }
 }
 
-fn title_of(item: &Item) -> String {
+pub(super) fn title_of(item: &Item) -> String {
     let title = item.occurrence.summary.trim();
     if title.is_empty() { crate::calendar::UNNAMED.to_owned() } else { title.to_owned() }
 }
@@ -157,6 +178,11 @@ impl Edits {
         locked(&self.undos).holds_any()
     }
 
+    /// What Undo would put back now ("Move"), and the title of the event Copy put aside: Go To's commands name them.
+    pub(super) fn undo_and_copied(&self) -> (Option<&'static str>, Option<String>) {
+        (locked(&self.undos).last().map(|undoable| undoable.what), locked(&self.copied).as_ref().map(|copied| copied.title.clone()))
+    }
+
     /// The change held as `id` has gone: Undo puts it back as any change made, or it leaves the stack.
     fn settled(&self, id: u64, undo: Option<Undo>) {
         let mut undos = locked(&self.undos);
@@ -204,23 +230,29 @@ pub(super) async fn run(inner: &Arc<Inner>, mut request: CalendarRequest) -> Cal
     | CalendarRequest::Delete { key, .. }
     | CalendarRequest::Remove { key }
     | CalendarRequest::Answer { key, .. }
-    | CalendarRequest::Duplicate { key } = &mut request
+    | CalendarRequest::Duplicate { key }
+    | CalendarRequest::Nudge { key, .. }
+    | CalendarRequest::Copy { key } = &mut request
     {
         *key = crate::calendar_window::item_key(key).to_owned();
     }
+    // Each on the heap: together they are a large future for a debug build's worker stack.
     match request {
-        CalendarRequest::Pane { key } => pane_of(inner, &key).await,
-        CalendarRequest::Edit { key, edit, scope } => edit_of(inner, &key, edit, scope.as_deref()).await,
-        CalendarRequest::Leave { key, scope } => leave(inner, &key, scope.as_deref()).await,
+        CalendarRequest::Pane { key } => Box::pin(pane_of(inner, &key)).await,
+        CalendarRequest::Edit { key, edit, scope } => Box::pin(edit_of(inner, &key, edit, scope.as_deref())).await,
+        CalendarRequest::Leave { key, scope } => Box::pin(leave(inner, &key, scope.as_deref())).await,
         CalendarRequest::Discard { key } => discard(inner, &key),
-        CalendarRequest::Drag { key, days, minutes, end_only, copy, scope } => dragged(inner, &key, (days, minutes, end_only), copy, scope.as_deref()).await,
-        CalendarRequest::Delete { key, scope } => delete(inner, &key, scope.as_deref()).await,
-        CalendarRequest::Remove { key } => remove(inner, &key).await,
-        CalendarRequest::Answer { key, answer: act, note } => answer(inner, &key, &act, note).await,
-        CalendarRequest::Duplicate { key } => duplicate(inner, &key).await,
-        CalendarRequest::NewCard { text, all_day, start, end } => new_card(inner, &text, (all_day, &start, &end)).await,
-        CalendarRequest::Make { text, all_day, start, end } => make(inner, &text, (all_day, &start, &end)).await,
-        CalendarRequest::Undo => undo(inner).await,
+        CalendarRequest::Drag { key, days, minutes, end_only, copy, scope } => Box::pin(dragged(inner, &key, (days, minutes, end_only), copy, scope.as_deref())).await,
+        CalendarRequest::Delete { key, scope } => Box::pin(delete(inner, &key, scope.as_deref())).await,
+        CalendarRequest::Remove { key } => Box::pin(remove(inner, &key)).await,
+        CalendarRequest::Answer { key, answer: act, note } => Box::pin(answer(inner, &key, &act, note)).await,
+        CalendarRequest::Duplicate { key } => Box::pin(duplicate(inner, &key)).await,
+        CalendarRequest::NewCard { text, all_day, start, end } => Box::pin(new_card(inner, &text, (all_day, &start, &end))).await,
+        CalendarRequest::Make { text, all_day, start, end } => Box::pin(make(inner, &text, (all_day, &start, &end))).await,
+        CalendarRequest::Undo => Box::pin(undo(inner)).await,
+        CalendarRequest::Nudge { key, by, scope } => Box::pin(nudge(inner, &key, &by, scope.as_deref())).await,
+        CalendarRequest::Copy { key } => Box::pin(copy(inner, &key)).await,
+        CalendarRequest::Paste { view, date, slot } => Box::pin(paste(inner, view, &date, slot.as_deref())).await,
         // The calendars' sheets are `calendar_sheet`'s.
         CalendarRequest::Sheet { .. }
         | CalendarRequest::SheetEdit { .. }
@@ -367,6 +399,96 @@ async fn dragged(inner: &Arc<Inner>, key: &str, by: (i32, i32, bool), copy: bool
     }
     let (all_day, start, end) = pane::wire_when(&when, &zone);
     change(inner, &found, vec![EventEdit::When { all_day, start, end }], ("Move", said), scope_of(scope)).await
+}
+
+/// A move key on the event `key`: kept with the presses before it until the keys rest
+/// ([`edits::NUDGE_REST`]), then made as one change, as GNOME's window makes a burst. A press another comes after is
+/// answered with Nothing; asked again with `scope` after the series' question, the move kept is made at once.
+async fn nudge(inner: &Arc<Inner>, key: &str, by: &str, scope: Option<&str>) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    if let Err(why) = edits::editable(&found.item.calendar, &found.item.occurrence) {
+        return refused(why, false);
+    }
+    let zone = zone_shown();
+    if scope.is_some() {
+        let kept = locked(&inner.calendar_edits.nudging).remove(key).filter(|kept| kept.asked);
+        if let Some(kept) = kept {
+            return nudge_made(inner, &found, kept.when, scope).await;
+        }
+    }
+    let Some(by) = edits::nudge_of(by) else { return CalendarAnswer::Nothing };
+    let press = {
+        let mut nudging = locked(&inner.calendar_edits.nudging);
+        let (from, press) = match nudging.get(key) {
+            Some(kept) if !kept.asked => (kept.when.clone(), kept.press + 1),
+            _ => (found.item.occurrence.occurrence.when.clone(), 0),
+        };
+        let Some(when) = edits::nudged(&from, by, &zone) else { return refused("That time does not read", false) };
+        nudging.insert(key.to_owned(), Nudging { when, press, asked: false });
+        press
+    };
+    tokio::time::sleep(edits::NUDGE_REST).await;
+    let when = {
+        let mut nudging = locked(&inner.calendar_edits.nudging);
+        match nudging.get(key) {
+            Some(kept) if kept.press == press && !kept.asked => nudging.remove(key).map(|kept| kept.when),
+            _ => None,
+        }
+    };
+    let Some(when) = when else { return CalendarAnswer::Nothing };
+    // Read again: the event as it stands once the keys rest.
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    nudge_made(inner, &found, when, scope).await
+}
+
+/// The keys' move of the event `found` to `when`, made as a drag's move is; kept where the series' question comes first.
+async fn nudge_made(inner: &Arc<Inner>, found: &Found, when: Times, scope: Option<&str>) -> CalendarAnswer {
+    if when == found.item.occurrence.occurrence.when {
+        return CalendarAnswer::Nothing;
+    }
+    let zone = zone_shown();
+    let clock = clock_of(inner, &zone);
+    let said = edits::moved_said(false, &title_of(&found.item), &when, &zone, &clock);
+    let (all_day, start, end) = pane::wire_when(&when, &zone);
+    let answer = change(inner, found, vec![EventEdit::When { all_day, start, end }], ("Move", said), scope_of(scope)).await;
+    if matches!(answer, CalendarAnswer::Ask { .. }) {
+        let key = found.item.key(&zone);
+        locked(&inner.calendar_edits.nudging).insert(key, Nudging { when, press: 0, asked: true });
+    }
+    answer
+}
+
+/// Copy of the event `key`: read once, as GNOME's window reads it, and kept for Paste.
+async fn copy(inner: &Arc<Inner>, key: &str) -> CalendarAnswer {
+    let Some(found) = inner.calendars.found(key) else { return gone() };
+    let target = edits::target(&found.item.occurrence);
+    let fields = match found.open.read_target(&target).await {
+        Ok(fields) => fields,
+        Err(problem) => return refused(edits::read_failed(&problem), true),
+    };
+    let title = title_of(&found.item);
+    let said = edits::copied_said(&title);
+    *locked(&inner.calendar_edits.copied) =
+        Some(CopiedEvent { user_id: found.item.user_id.clone(), calendar_id: found.item.calendar.id.clone(), fields: copied(&fields), title });
+    CalendarAnswer::Done { said, undo: inner.calendar_edits.undoable(), key: None, seconds: 0 }
+}
+
+/// Paste of the event copied in the period of `view` holding `date`: at the empty time chosen, else at its own time on
+/// the day shown; in its own calendar while that shows, else the default; one write, undone as any event made.
+async fn paste(inner: &Arc<Inner>, view: cera_wire::calendar::CalendarView, date: &str, slot: Option<&str>) -> CalendarAnswer {
+    let Some(copied) = locked(&inner.calendar_edits.copied).clone() else { return refused(edits::COPY_FIRST, false) };
+    let zone = zone_shown();
+    let Ok(date) = date.parse::<jiff::civil::Date>() else { return refused("That time does not read", false) };
+    let period = inner.calendars.period_of(inner, view, date);
+    let slot = slot.and_then(|slot| slot.parse::<jiff::civil::DateTime>().ok()).map(cera_calendar::view::minutes_of);
+    let times: Times = copied.fields.when.clone().into();
+    let Some(when) = edits::paste_when(&times, slot, &period, &zone) else { return refused("That time does not read", false) };
+    let Some((open, calendar)) = inner.calendars.paste_calendar(&copied.user_id, &copied.calendar_id) else { return refused(edits::NO_CALENDAR, false) };
+    let clock = clock_of(inner, &zone);
+    let said = edits::pasted_said(&copied.title, &when, &zone, &clock);
+    let pasted = EventFields { when: when.into(), ..copied.fields };
+    let _turn = inner.calendar_edits.turn.lock().await;
+    made(inner, &open, ("Paste", &copied.title), said, open.make(&calendar.id, &pasted).await)
 }
 
 /// A copy of the event `found` at `when`, in its calendar: a single event, no one invited.
