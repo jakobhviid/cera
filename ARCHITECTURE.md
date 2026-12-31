@@ -1398,6 +1398,19 @@ calendar (WebClients, GPL-3.0, compatible with Cera's AGPL).
   given its first invitees and has no video link (`shouldAutoAddMeetingLink`); Cera makes it as such a change is
   sent, after the question that asks before anyone is invited and says the link, never as a person is typed in, so a
   question cancelled leaves no meeting at Proton (maintainer, 2026-12-27).
+- **Where a Meet link goes** (`cera_core::meet`; DESIGN.md, "Proton Meet in Cera"): one route in the core decides for
+  every Meet link Cera opens (`meet::route`), so the window chosen after the native spike (ROADMAP.md, "MT-native")
+  is added in one place. Its inputs are the link and Cera's own settings alone (`Preferences::meet_in_cera`, the
+  opt-in marked Beta, off by default), so routing asks Proton nothing (`tests/core/guard.rs`,
+  `the_meet_switch_and_its_route_ask_proton_nothing`). Today every route is the browser; a `proton-meet:` link
+  (`proton-meet://meet.proton.me/join/…#pwd-…`) is read as the same meeting and opened as Meet's own `https` address.
+  The apps ask it over the wire for a link outside a message's body (`ToCore::Link`, an event's Join, Go To's Join
+  Meeting) and get `LinkOpening::Open` back; a link in a body that opens at once goes by it inside the core
+  (`remote::conversation`); the core process's own links (the menu bar item's Join, a reminder's Join, `proton-meet:`
+  from outside, which the core process's Info.plist registers) go by it in the bridge (`CoreProcess::link_address`);
+  GNOME's windows call it before `gtk::UriLauncher` (`linux/cera/src/meeting.rs`, `body_view`). A meeting's password
+  is in the link's fragment, so a `meet::Link` or a route is never logged with it. Flatpak impact: none (no new
+  permission; `proton-meet:` on GNOME comes with its window).
   Removing a link takes it out of the event and asks Proton nothing more, as the web calendar; Proton deletes the
   meeting itself (seen on the lab accounts, 2026-12-27). The password is never written to a log: a conference's
   `Debug` hides it, and the link shown leaves it out. Checked on a lab account with `cera-dev meet-check` (made, read

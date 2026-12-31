@@ -158,7 +158,7 @@ fn run(window: &CalendarWindow, item: &Item, name: &str, widget: Option<gtk::Wid
         }
         "join" => {
             if let Some(link) = &item.occurrence.link {
-                gtk::UriLauncher::new(link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {});
+                crate::meeting::join(Some(window.window()), link);
             }
         }
         "edit" => super::pane::open_at(window, item, None),

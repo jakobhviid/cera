@@ -826,7 +826,7 @@ fn add_tray_actions(app: &adw::Application, held: &Rc<Held>) {
     });
     with_text(app, "join", |app, link| {
         let parent = app.active_window();
-        gtk::UriLauncher::new(&link).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {});
+        crate::meeting::join(parent.as_ref(), &link);
     });
 }
 

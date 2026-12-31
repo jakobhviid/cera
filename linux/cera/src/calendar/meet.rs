@@ -71,7 +71,7 @@ fn show_link(window: &CalendarWindow, item: &Item, line: &Line, link: &str, remo
         let (link, window) = (link.to_owned(), window.clone());
         Rc::new(move |widget: &gtk::Widget| {
             super::popover::close_popover(widget);
-            gtk::UriLauncher::new(&link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {});
+            crate::meeting::join(Some(window.window()), &link);
         })
     };
     let join = gtk::Button::builder().label(&said.join).halign(gtk::Align::Start).build();
@@ -180,7 +180,7 @@ pub fn to_join(window: &CalendarWindow) -> Option<Item> {
 /// Join Meeting: opens the meeting's link, or says there is none to join now.
 pub fn join(window: &CalendarWindow) {
     match to_join(window).and_then(|item| item.occurrence.link) {
-        Some(link) => gtk::UriLauncher::new(&link).launch(Some(window.window()), gio::Cancellable::NONE, |_| {}),
+        Some(link) => crate::meeting::join(Some(window.window()), &link),
         None => window.toast("No meeting to join now"),
     }
 }

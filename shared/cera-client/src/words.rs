@@ -20,6 +20,9 @@ pub const LOST: &str = "Cera’s background part stopped before it answered. Wha
 /// The Keyboard Shortcuts window's search field, empty (Help ▸ Keyboard Shortcuts, read from the menus).
 pub const SEARCH_SHORTCUTS: &str = "Search Shortcuts";
 
+/// A link the platform could not open, where the core could not be asked (`cera_core::reading::link_not_opened`'s).
+pub const LINK_NOT_OPENED: &str = "The link could not be opened";
+
 /// The space bar, as a key in the Keyboard Shortcuts window.
 pub const SPACE: &str = "Space";
 

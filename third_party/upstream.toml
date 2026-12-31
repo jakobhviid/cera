@@ -809,6 +809,16 @@ paths = [
 ]
 
 [[uses]]
+cera = "shared/cera-core/src/meet.rs"
+source = "webclients"
+how = "follows"
+# Meet's own link from outside, which Cera's route takes: `proton-meet://meet.proton.me/join/…#pwd-…`, as Meet's
+# "Join from Proton Meet app" opens it.
+paths = [
+    "applications/meet/src/app/utils/desktopAppDetector.ts",
+]
+
+[[uses]]
 cera = "shared/cera-core/src/calendar/meet.rs"
 source = "webclients"
 how = "ported"

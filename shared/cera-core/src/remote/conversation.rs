@@ -537,7 +537,9 @@ pub(super) async fn answer(inner: &Inner, conversation: &Conversation, request: 
         }
         ReadingRequest::Link { href, .. } => {
             let (warnings, suspect) = locked(&conversation.links).get(&message).cloned().unwrap_or_default();
-            (ReadingAnswer::Link { opening: link_opening(&href, &warnings, suspect, preferences.ask_links) }, Vec::new())
+            // A link that opens at once goes by the core's route for Proton Meet links (`crate::meet::route`).
+            let opening = super::meet::in_body(inner, link_opening(&href, &warnings, suspect, preferences.ask_links));
+            (ReadingAnswer::Link { opening }, Vec::new())
         }
         ReadingRequest::Unsubscribe { .. } => {
             let done = match open.unsubscribe(message).await {

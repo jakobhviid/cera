@@ -867,6 +867,7 @@ pub struct SettingsRow {
     pub setting: String,
     pub meaning: String,
     pub proton: Option<String>,
+    pub mark: Option<String>,
     pub slots: Vec<Slot>,
 }
 
@@ -1632,6 +1633,19 @@ impl AppClient {
         self.runtime.spawn(async move {
             let _ = client.composer_typed(composer).await;
         });
+    }
+
+    /// Where the link `href` goes, asked of the core for `account` (none: the core's choice): an event's Join, Go To's
+    /// Join Meeting, each through the core's one route for Proton Meet links (`cera_core::meet::route`). Where the
+    /// connection ended, the browser at `href`, as before the core was asked.
+    pub async fn link(&self, account: Option<String>, href: String) -> LinkOpening {
+        let browser = |href: String| LinkOpening::Open { href, failed: words::LINK_NOT_OPENED.to_owned() };
+        let Some(client) = locked(&self.inner.state).client.clone() else { return browser(href) };
+        let asked = href.clone();
+        match self.runtime.spawn(async move { client.link(account, asked).await }).await {
+            Ok(Ok(opening)) => opening,
+            Ok(Err(Lost)) | Err(_) => browser(href),
+        }
     }
 
     /// Asks for a change of events (the Calendar app's), and gives the core's answer; never sent again. Where the

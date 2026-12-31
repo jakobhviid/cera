@@ -362,7 +362,7 @@ fn meet_line(link: &str, when: &When) -> gtk::Widget {
     let link = link.to_owned();
     join.connect_clicked(move |button| {
         let window = button.root().and_downcast::<gtk::Window>();
-        gtk::UriLauncher::new(&link).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+        crate::meeting::join(window.as_ref(), &link);
     });
     row.append(&join);
     if let Some(soon) = &said.when {

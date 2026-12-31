@@ -81,6 +81,10 @@ pub enum ToCore {
     /// form), each time that changes: a restart for an update waits until none is (`cera_core::update_restart`).
     /// Asks Proton nothing.
     Editing { editing: bool },
+    /// A link to open that is not in a message's body (an event's Join, Go To's Join Meeting), for `account` (none:
+    /// the core's choice): the core says where it goes ([`FromCore::Link`]), by the one route every Proton Meet link
+    /// takes (`cera_core::meet::route`). Asks Proton nothing.
+    Link { ask: Ask, account: Option<String>, href: String },
 }
 
 /// How a body is asked for: its quoted text, its remote content and pictures inside it (none: as the person's mail
@@ -286,6 +290,8 @@ pub enum FromCore {
     Look { ask: Ask, look: Look },
     /// The answer to [`ToCore::GoTo`] `ask`.
     GoTo { ask: Ask, answer: GoToAnswer },
+    /// The answer to [`ToCore::Link`] `ask`.
+    Link { ask: Ask, opening: LinkOpening },
     /// The answer to [`ToCore::Contacts`] `ask`.
     Contacts { ask: Ask, answer: ContactsAnswer },
     /// What the rows selected in the mailbox `view` can have done to them now (`cera_core::mail_window`).

@@ -661,7 +661,9 @@ impl CoreProcess {
             tracing::info!(key, "a notification's answer the core does not know");
             return Answering { open: None, link: None };
         };
-        let answering = Answering { open: target.app().and_then(AppKind::of), link: target.link().map(str::to_owned) };
+        // A reminder's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`).
+        let link = target.link().map(|link| cera_core::meet::browser_address(&Preferences::load(&self.settings), link));
+        let answering = Answering { open: target.app().and_then(AppKind::of), link };
         let _ = self.answers.send(target);
         answering
     }
@@ -698,7 +700,18 @@ impl CoreProcess {
         if let Some(route) = route {
             let _ = self.routes.send(route);
         }
-        chosen
+        match chosen {
+            // The next event's Join goes by the core's route for Proton Meet links (`cera_core::meet::route`).
+            Chosen::Link { url } => Chosen::Link { url: self.link_address(url) },
+            chosen => chosen,
+        }
+    }
+
+    /// Where a link the core process was given goes, by the core's route for Proton Meet links
+    /// (`cera_core::meet::route`): a `proton-meet:` link from outside (Meet's "Join from Proton Meet app") as Meet's own
+    /// address in the browser, anything else as it is. Asks nothing.
+    pub fn link_address(&self, href: String) -> String {
+        cera_core::meet::browser_address(&Preferences::load(&self.settings), &href)
     }
 
     /// The app that came to the front last, none when it is something else (the rows that go "to the app in front":

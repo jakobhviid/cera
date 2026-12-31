@@ -484,6 +484,12 @@ pub struct Preferences {
     /// apart, by account (`crate::mcp::accounts`).
     #[serde(default)]
     pub ai_agents: bool,
+    /// Proton Meet inside Cera (Settings, General: Open Proton Meet in Cera, marked Beta; `crate::meet`): off until
+    /// the person turns it on (maintainer, 2026-12-31). Off, a Meet link goes to the browser as any link does; on, to
+    /// Cera's Meet window once one is built (the native spike decides which, ROADMAP.md, "MT-native"), and to the
+    /// browser until then. The Mac's alone until GNOME's window.
+    #[serde(default)]
+    pub meet_in_cera: bool,
     /// Pictures from Gravatar and Libravatar (Preferences, Privacy and Security): off until the person turns them on
     /// (the maintainer's decision, 2026-12-29), since it sends a hash of each sender's address to Libravatar
     /// (`crate::avatars`).
@@ -575,6 +581,7 @@ impl Default for Preferences {
             seal_wax: Wax::default(),
             app_icon_frame: Frame::default(),
             ai_agents: false,
+            meet_in_cera: false,
             sender_avatars: false,
             website_icons: true,
             spotlight_contacts: false,
@@ -640,6 +647,7 @@ impl Preferences {
             seal_wax: field(&kept, "sealWax", defaults.seal_wax),
             app_icon_frame: field(&kept, "appIconFrame", defaults.app_icon_frame),
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
+            meet_in_cera: field(&kept, "meetInCera", defaults.meet_in_cera),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
             spotlight_contacts: field(&kept, "spotlightContacts", defaults.spotlight_contacts),
@@ -809,6 +817,7 @@ mod tests {
             seal_wax: Wax::Violet,
             app_icon_frame: Frame::Rounded,
             ai_agents: true,
+            meet_in_cera: true,
             sender_avatars: true,
             website_icons: false,
             spotlight_contacts: true,
@@ -835,6 +844,7 @@ mod tests {
     fn the_app_icon_is_ivory_until_chosen_and_an_old_or_bad_one_costs_itself_alone() {
         let defaults = Preferences::default();
         assert!(!defaults.ai_agents, "AI agents are off until switched on (ROADMAP.md, \"Cera for AI agents\")");
+        assert!(!defaults.meet_in_cera, "Meet in Cera is an opt-in, off until turned on (maintainer, 2026-12-31)");
         assert!(!defaults.sender_avatars, "pictures from Gravatar and Libravatar are off until turned on");
         assert!(defaults.website_icons, "website icons are on until turned off");
         assert_eq!(defaults.save_contacts_in, None, "contacts are saved by today's rule until an account is chosen");

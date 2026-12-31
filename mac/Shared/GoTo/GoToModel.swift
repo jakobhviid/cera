@@ -198,7 +198,8 @@ final class GoToModel {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(value, forType: .string)
         case "open-link":
-            if let url = URL(string: value) { NSWorkspace.shared.open(url) }
+            // Join Meeting among them: where a meeting's link goes is the core's route.
+            ClientModel.shared.openLink(value)
         case "command":
             // One of the window's own commands, as its menu does it.
             if ClientModel.shared.windowCommand?(value) != true {

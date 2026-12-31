@@ -404,6 +404,26 @@ final class ClientModel {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
+    /// A link that is not in a message's body (an event's Join, Go To's Join Meeting): where it goes is the core's, by
+    /// its one route for Proton Meet links (cera_core::meet::route), and the app opens what it says. Where the core
+    /// cannot be asked, the link as it is.
+    func openLink(_ href: String, account: String? = nil) {
+        guard let client else {
+            if let url = URL(string: href) { NSWorkspace.shared.open(url) }
+            return
+        }
+        Task {
+            switch await client.link(account: account, href: href) {
+            case .open(let href, let failed):
+                if let url = URL(string: href), !NSWorkspace.shared.open(url) { say(failed) }
+            case .refused(_, let words, _):
+                say(words)
+            case .ask:
+                note("a link the core asks about outside a message: not opened")
+            }
+        }
+    }
+
     /// The core's words where a command it was asked came to nothing.
     func say(_ words: String) {
         let alert = NSAlert()

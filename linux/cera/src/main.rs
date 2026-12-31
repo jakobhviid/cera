@@ -61,6 +61,7 @@ mod search_provider;
 mod row_hover;
 mod sender;
 mod sending;
+mod meeting;
 mod settings;
 mod site_icons;
 mod shortcuts;

@@ -122,7 +122,10 @@ struct SettingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if row.slots.count > 1 {
-                Text(row.title)
+                HStack {
+                    Text(row.title)
+                    if let mark = row.mark { SettingMark(words: mark) }
+                }
                 ForEach(Array(row.slots.enumerated()), id: \.offset) { _, slot in
                     SlotControl(model: model, row: row, slot: slot, title: slot.label ?? "")
                 }
@@ -140,6 +143,21 @@ struct SettingRow: View {
     }
 }
 
+/// The core's mark beside a setting's title ("Beta"), as a small capsule.
+struct SettingMark: View {
+    let words: String
+
+    var body: some View {
+        Text(words)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .foregroundStyle(.tint)
+            .background(Capsule().strokeBorder(.tint, lineWidth: 1))
+            .accessibilityLabel(words)
+    }
+}
+
 /// The control the core says, and nothing it does not.
 private struct SlotControl: View {
     let model: ClientModel
@@ -153,6 +171,7 @@ private struct SlotControl: View {
             Toggle(isOn: Binding(get: { on }, set: { model.change(row.setting, account: slot.account, to: .switch($0)) })) {
                 HStack {
                     Text(title)
+                    if let mark = row.mark, row.slots.count == 1 { SettingMark(words: mark) }
                     if let words { Text(words).foregroundStyle(.secondary) }
                 }
             }

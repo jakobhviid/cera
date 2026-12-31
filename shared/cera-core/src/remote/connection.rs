@@ -279,6 +279,12 @@ pub(super) async fn serve(stream: UnixStream, inner: Arc<Inner>) {
                 let delay = super::settings::preferences(&inner).mark_read.delay();
                 open.reads.showing(view, &state, message, shown, delay);
             }
+            ToCore::Link { ask, account, href } => {
+                let opening = super::meet::link(&inner, account.as_deref(), &href);
+                if let Ok(frame) = Frame::of(&FromCore::Link { ask, opening }) {
+                    let _ = out.send(frame).await;
+                }
+            }
             ToCore::Front { conversation } => inner.in_front(connection, conversation.as_deref()),
             ToCore::Editing { editing } => inner.editing_of(connection, editing),
             ToCore::GoTo { ask, go } => {

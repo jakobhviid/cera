@@ -424,6 +424,9 @@ pub struct SettingsRow {
     pub meaning: String,
     /// "Your setting in Proton, the same on every device", where the setting is Proton's.
     pub proton: Option<String>,
+    /// A mark drawn beside the title ("Beta"), for what is offered before it is finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     /// One control, or one for each account where the setting is Proton's and there are two or more.
     pub slots: Vec<Slot>,
 }

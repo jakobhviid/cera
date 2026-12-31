@@ -1392,7 +1392,7 @@ fn act(window: &CalendarWindow, item: &Item, name: &str) {
         "duplicate-event" => edit::duplicate(window, item),
         "copy-event" => edit::copy(window, item),
         "join-meeting" => match &item.occurrence.link {
-            Some(link) => gtk::UriLauncher::new(link).launch(Some(window.window()), gtk::gio::Cancellable::NONE, |_| {}),
+            Some(link) => crate::meeting::join(Some(window.window()), link),
             None => window.toast("This event has no meeting to join"),
         },
         "edit-event" => super::pane::open_at(window, item, None),

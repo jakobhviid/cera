@@ -29,6 +29,7 @@ mod goto;
 pub mod lock;
 mod looks;
 mod mailbox;
+mod meet;
 pub mod menu_bar;
 pub mod notices;
 mod restart;

@@ -231,6 +231,7 @@ setting_ids! {
     ContactsAddedOutside = "contacts-added-outside",
     CopyEncryptionKeys = "copy-encryption-keys",
     ServeToOtherApps = "serve-to-other-apps",
+    MeetInCera = "meet-in-cera",
 }
 
 /// A setting Go To finds.
@@ -250,6 +251,9 @@ pub struct SettingRow {
     pub platforms: &'static [Platform],
     /// Shown only outside a Flatpak, which cannot do what it asks (App Icon).
     pub unsandboxed_only: bool,
+    /// A mark beside its title, wherever it shows: "Beta" for what is offered before it is finished (Proton Meet in
+    /// Cera, maintainer, 2026-12-31), even in a stable release.
+    pub mark: Option<&'static str>,
 }
 
 /// The groups, as the window titles them.
@@ -287,9 +291,10 @@ pub const WITH_OTHER_APPS: &str = "With Other Apps on This Computer";
 pub const SERVE_TO_OTHER_APPS: &str = "Serve to Other Apps";
 pub const CONTACTS_FROM_THE_SYSTEM: &str = "Contacts from the System";
 pub const CALENDARS_FROM_THE_SYSTEM: &str = "Calendars from the System";
+pub const PROTON_MEET: &str = "Proton Meet";
 
 const fn row(id: SettingId, page: Page, group: &'static str, title: &'static str, owner: Owner) -> SettingRow {
-    SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH, unsandboxed_only: false }
+    SettingRow { id, page, group, title, meaning: "", keywords: "", owner, platforms: BOTH, unsandboxed_only: false, mark: None }
 }
 
 /// Every setting Go To finds, page by page in GNOME's order.
@@ -346,6 +351,13 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "color, symbolic, tint",
         platforms: LINUX,
         ..row(SettingId::TopBarColour, Page::General, TOP_BAR, "Colour Icon", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Meet links are to open in a window of Cera's, signed in already. Until that window comes, they open in your browser, on or off",
+        keywords: "meeting window, webcam, video meeting",
+        platforms: MAC,
+        mark: Some(crate::meet::words::BETA),
+        ..row(SettingId::MeetInCera, Page::General, PROTON_MEET, "Open Proton Meet in Cera", Owner::Cera)
     },
     SettingRow {
         meaning: "Off, a conversation reads oldest first, from its first unread message",
@@ -711,6 +723,10 @@ impl SettingRow {
         let detail = match self.owner {
             Owner::Cera => place,
             Owner::Proton => format!("{place} · Proton"),
+        };
+        let detail = match self.mark {
+            Some(mark) => format!("{detail} · {mark}"),
+            None => detail,
         };
         let id = match account {
             Some((user_id, _)) => format!("set:{}:{user_id}", self.id.key()),

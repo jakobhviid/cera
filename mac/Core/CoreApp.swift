@@ -225,6 +225,24 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         }
     }
 
+    // MARK: Proton Meet's links from outside
+
+    /// A `proton-meet:` link (Meet's "Join from Proton Meet app"), which this bundle registers: opened where the core's
+    /// route for Meet links says (cera_core::meet::route), the browser at Meet's own address until a Meet window is
+    /// built. Any other address the system hands the core is not its to open.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == "proton-meet" {
+            guard let core else {
+                tree.log.error("a Meet link came before the core was made: not opened")
+                continue
+            }
+            if let address = URL(string: core.linkAddress(href: url.absoluteString)) {
+                NSWorkspace.shared.open(address)
+                tree.log.notice("a proton-meet: link opened where the core's route says")
+            }
+        }
+    }
+
     // MARK: Spotlight (Spotlight/SpotlightIndex.swift writes the index)
 
     /// A click on a result of Spotlight's that the core wrote: the core says which app it opens and carries the place

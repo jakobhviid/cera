@@ -800,7 +800,8 @@ fn mail_window_of(owner: &gtk::Widget) -> Option<crate::mail_window::MailWindow>
 /// not open says so in a toast, with Copy Link. Closing the desktop's own app chooser says nothing.
 fn launch(owner: &gtk::Widget, uri: &str) {
     let parent = owner.root().and_downcast::<gtk::Window>();
-    let (owner, uri) = (owner.downgrade(), uri.to_owned());
+    // A Proton Meet link goes by the core's route (`cera_core::meet::route`), as every Join does (`crate::meeting`).
+    let (owner, uri) = (owner.downgrade(), cera_core::meet::browser_address(&crate::settings::get(), uri));
     gtk::UriLauncher::new(&uri).launch(parent.as_ref(), gio::Cancellable::NONE, move |launched| {
         let Err(error) = launched else { return };
         if error.matches(gtk::DialogError::Dismissed) || error.matches(gtk::DialogError::Cancelled) || error.matches(gio::IOErrorEnum::Cancelled) {

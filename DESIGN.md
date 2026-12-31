@@ -3773,6 +3773,31 @@ switch on GNOME, which a line points to); the default mail and calendar app on G
   page and for Delete Calendar… (2026-12-28), which keeps its question first; GTK's menus draw no icon beside a label,
   so Delete Calendar… is the menu's own item, its label and the icon at its end.
 
+## Proton Meet in Cera
+
+**Decided (maintainer, 2026-12-31):**
+- **Meet inside Cera is an explicit opt-in, marked Beta wherever it shows, even in a stable release.** It is off until
+  the person turns it on, and with it off a Meet link goes where it went before: the browser.
+- **A native Meet first.** A spike on joining Meet natively, on Vox Nubis's call engine (ROADMAP.md, "MT-native"),
+  runs before any web window is built; the maintainer then decides per platform between a native call and Proton's
+  own web client in a window of Cera's (the web route's findings: `docs/design/meet-spike.md`).
+- **GNOME's window is seamless:** no File, Edit or other menu bar and nothing of a helper's own chrome or menus, as
+  close to Cera's own windows as it allows (a header like Cera's, the meeting's name as its title, closing it ends the
+  meeting's session); it opens and closes as part of Cera, never as a second app in the dock or the app list.
+
+**The switch.** Settings, General, under Proton Meet on the Mac: **Open Proton Meet in Cera**, a switch, off, with a
+**Beta** capsule beside its title (the tint's outline and text, as a small mark, not a button), and its line: "Meet
+links are to open in a window of Cera's, signed in already. Until that window comes, they open in your browser, on or
+off". Go To finds it, its place saying "General · Proton Meet · Beta". GNOME's Preferences show the same row when
+GNOME's window comes. Every word is the core's (`settings_rows`), the mark too (`cera_core::meet::words::BETA`).
+
+**Every Meet link goes by one route.** Join on an event (the card, its menu, the pane, Go To, Ctrl+J or ⌘J), the
+menu bar item's or the tray's next event, a reminder's notification, the invitation card in Mail, a Meet link in a
+message's body, and `proton-meet:` from outside (Meet's own "Join from Proton Meet app") all go where the core's route
+says (`cera_core::meet::route`). Today that is the browser, with the switch on or off: a `proton-meet:` link opens as
+Meet's own `https` address. The window decided on after the spike is the route's second answer, taken with the switch
+on; nothing else changes where a link is clicked. A link in a message that asks first ("Open This Link?") still asks.
+
 ## Proton's features and where they live
 
 | Feature | Where (both) | On GNOME | On the Mac |

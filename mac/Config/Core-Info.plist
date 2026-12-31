@@ -21,6 +21,22 @@
 		     the app the result belongs to, through the core's routes. -->
 		<string>com.apple.corespotlightitem</string>
 	</array>
+	<!-- Proton Meet's "Join from Proton Meet app" opens proton-meet://meet.proton.me/join/…: the core process takes it
+	     (CoreDelegate.application(_:open:)) and sends it where the core's route for Meet links says
+	     (cera_core::meet::route; DESIGN.md, "Proton Meet in Cera"). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(CERA_ID).meet</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>proton-meet</string>
+			</array>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+		</dict>
+	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>
 	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>

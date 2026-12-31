@@ -141,6 +141,7 @@ fn head(page: Page) -> SettingsRow {
         setting: String::new(),
         meaning: String::new(),
         proton: None,
+        mark: None,
         slots: Vec::new(),
     }
 }
@@ -156,6 +157,7 @@ fn row_of(id: SettingId, slots: Vec<Slot>) -> SettingsRow {
         setting: id.key().to_owned(),
         meaning: row.meaning.to_owned(),
         proton: (row.owner == Owner::Proton).then(|| PROTON_NOTE.to_owned()),
+        mark: row.mark.map(str::to_owned),
         slots,
     }
 }
@@ -297,6 +299,7 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         DayStarts => hours(0, 23, now.day_starts, hour),
         DayEnds => hours(1, 24, now.day_ends, hour),
         AiAgents => switch(now.ai_agents),
+        MeetInCera => switch(now.meet_in_cera),
         RemindersNotify => switch(now.notify_reminders),
         InvitationsNotify => switch(now.notify_invitations),
         _ => return None,
@@ -337,6 +340,7 @@ fn account_row(account: &AccountInput, setting: &str, title: &str, meaning: &str
         setting: setting.to_owned(),
         meaning: meaning.to_owned(),
         proton: None,
+        mark: None,
         slots: vec![Slot { account: Some(account.key.clone()), label: None, control }],
     }
 }
@@ -358,6 +362,7 @@ fn accounts_page(accounts: &[AccountInput]) -> Vec<SettingsRow> {
         setting: String::new(),
         meaning: "Sign in to another Proton account; its mail, calendars and contacts join this one".to_owned(),
         proton: None,
+        mark: None,
         slots: alone(button("Add Account…", Some("add-account"), None, false, None)),
     }];
     for account in accounts {
@@ -444,6 +449,7 @@ fn agents_rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
         setting: String::new(),
         meaning: String::new(),
         proton: None,
+        mark: None,
         slots: alone(Control::Note { words }),
     });
     if inputs.preferences.ai_agents && inputs.proton {
@@ -457,6 +463,7 @@ fn agents_rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
                 setting: names::AGENT_SEES.to_owned(),
                 meaning: "An agent may read this account's mail, calendar and contacts, and act on them within its limits".to_owned(),
                 proton: None,
+                mark: None,
                 slots: vec![Slot { account: Some(account.key.clone()), label: None, control: switch(account.agents_see) }],
             });
         }
@@ -471,6 +478,7 @@ fn agents_rows(inputs: &Inputs<'_>) -> Vec<SettingsRow> {
             setting: String::new(),
             meaning: "What an AI agent runs to reach Cera, as its tool's command".to_owned(),
             proton: None,
+            mark: None,
             slots: alone(Control::Button {
                 title: "Copy Command".to_owned(),
                 act: Some("copy-command".to_owned()),
@@ -520,6 +528,7 @@ pub fn login_offer_row() -> SettingsRow {
         setting: names::LOGIN_OFFER.to_owned(),
         meaning: crate::login::OFFER_BODY.to_owned(),
         proton: None,
+        mark: None,
         slots: vec![button(crate::login::OFFER_DECLINE, "decline"), button(crate::login::OFFER_ACCEPT, "accept")],
     }
 }
@@ -692,6 +701,7 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
             after.day_starts = after.day_starts.min(after.day_ends - 1);
         }
         AiAgents => after.ai_agents = on(value)?,
+        MeetInCera => after.meet_in_cera = on(value)?,
         RemindersNotify => after.notify_reminders = on(value)?,
         InvitationsNotify => after.notify_invitations = on(value)?,
         _ => return Err("That setting is not one Cera keeps here.".to_owned()),

@@ -245,10 +245,10 @@ final class EventModel {
         }
     }
 
-    /// A meeting's link in the browser: the meeting line's own.
+    /// A meeting's link, the meeting line's own, opened where the core's route for Proton Meet links says.
     func join() {
-        guard let link = pane?.groups.first(where: { $0.group == "meeting" })?.link, let url = URL(string: link) else { return }
-        NSWorkspace.shared.open(url)
+        guard let link = pane?.groups.first(where: { $0.group == "meeting" })?.link else { return }
+        ClientModel.shared.openLink(link)
     }
 
     /// The card's popover closes (Delete, Duplicate and Remove close it first, as GNOME's card does).
