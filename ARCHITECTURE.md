@@ -3619,7 +3619,33 @@ and drag and drop between the apps and out to others.
   `pickers::move_one`, `snooze_one`), as GNOME's bar does, and a card's message is acted on alone, as GNOME's message
   menu does. What is picked is learned in `pickers.json`, as on GNOME. Opening, typing and
   the pickers ask Proton nothing; a label or a move is the one request GNOME's makes (`tests/core/guard.rs`,
-  `go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_or_label`). Flatpak: no change.
+  `go_to_over_the_mail_window_asks_nothing_to_open_and_one_request_a_move_or_label`). Flatpak: no change. Over a
+  conversation's own window `OpenMail`'s `rows` carry its message's key (MD, protocol 37), read in a list of the
+  connection's that shows it, so its actions, sender, verbs and pickers are the selection's. Where Snooze applies to
+  the selection (`commands::snoozable`), the top level reads `snooze fri 14` typed whole (`snoozing::command_rest`,
+  the rows of Snooze's level for `fri 14`, read first), as GNOME's `snooze::top_reads`; Enter snoozes as Snooze's
+  level does. The search row and Search Messages answer from every window: `Show(App::Mail, Route::Search)` with the
+  text, and the act `command` with `search-messages` or `search-field`, which each app does (Mail's field, message
+  mode elsewhere).
+- **Mail's search on the Mac** (MD, protocol 37; `remote::search`, `View::MailSearch`, `ToCore::Find`). One search
+  field per connection, a session as Go To's is: `Find::Open { query, place, narrow, here }`, `Type`, `Untoken`,
+  `Enter { words, shown_for, at }`, `List`, `Close`, answered in order (`FindAnswer::Suggested`, `Listing`, `Open`,
+  `Show`, `Refused`, `Closed`), and what comes later pushed as `FromCore::Suggested`. The session builds the rows as
+  GNOME's field does, on the same core: `finding::suggestions` (the search row first, the tokens, the messages on this
+  computer gathered once as the suggestions open, rule 7), the content index after `finding::CONTENT_REST`, Proton
+  paced by `finding::Pacer`, both merged once each through `searching::Merged` and only ever appended
+  (`Suggested::append`), each message row carrying where it was found (`GoToRow::found`), the line under them in
+  `finding::Said`'s words. The words GNOME's window decided (the placeholder, a chip's ×, a row's time, the line after
+  Proton, the results' title, subtitle and scope switch) moved into `finding` first, GNOME reading them unchanged;
+  those an app shows before the core answers are `cera_wire::search`'s. Return lists every result as a Mail list
+  (`View::MailSearch { query, scope }`), a `mailbox::State` whose rows are `open_search` merged by `MergedView::found`,
+  so the window draws, selects, triages and pages it as a place's, and Go To over it reads its selection; the
+  listing's words (`SearchListing`: title, subtitle, chips, the scope bar, the sidebar's highlight, and whether a
+  place clicked narrows or ends the search) come with the answer. A found message opens by the key `<user>/0/m<id>`,
+  which the conversation's view resolves to its place and conversation, opened at it (`threads::first_open_at`). From
+  Calendar and Contacts (`here`), Return and a message answer `Show` with `Route::Search` or `Route::Found` for Cera
+  Mail. Typing asks Proton once per pause, each token once, the content index nothing, and the list what GNOME's
+  asks (`tests/core/guard.rs`, `the_macs_search_field_asks_what_gnomes_asks`). Flatpak: no change.
 - **A message's calendar card** (10G3; wire protocol 26; `cera_core::invitation_card`, `cera_wire::invitation`,
   `remote::conversation`). The words of GNOME's invitation card (when, the organiser's zone, the state's reason, "Organised
   by Jane Doe · 3 attendees", the strip of the day and what overlaps, Remove from Calendar, an attendee's answer's line)

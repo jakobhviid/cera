@@ -1288,7 +1288,15 @@ or list.
   bar over the results; Calendar.app's and Contacts.app's fields in the same place. The Mac keeps search at the
   toolbar's trailing end, as Apple's three apps show it, and its sidebar button fixed where the system puts it; the
   GNOME pair of search and the sidebar's toggle in the window's top-left corner is not built there (maintainer,
-  2026-12-29).
+  2026-12-29). Built in Mail (MD, 2026-12-31): the field is a rounded field of its own in the toolbar's trailing end,
+  after the conversation's toolbar, its chips (the token's words and an × saying "Remove …") before the words, and
+  its suggestions in a glass panel under it at the window's trailing end, drawn by Go To's own row (the found tooltip
+  on message rows), the line under them in the core's words; the focus stays in the field, and the system's token
+  field and completion are not used, since they fill the field in on Return without saying so. Return's results
+  replace the list, titled "Search" with the question as the subtitle, Mail's scope bar (a segmented control, All
+  Mailboxes and the place) over them; the sidebar's highlight is the scope. ⇧⌘K and ⌥⌘F focus the field. From
+  Calendar and Contacts, Search Mail (⇧⌘K, in the View menu under Go To…) opens message mode as a card like Go To's,
+  titled "Search Mail", with the same field and suggestions; Return and a message go to Cera Mail.
 
 ## The composer
 
