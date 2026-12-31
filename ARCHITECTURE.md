@@ -3298,7 +3298,7 @@ and drag and drop between the apps and out to others.
   protocol 8): the pages of the catalog (`settings_rows`) in GNOME's order and by GNOME's names (Accounts, General,
   Appearance, Notifications, Mail, Calendar, Privacy and Security, AI Agents; Notifications holds Calendar Reminders
   and New Invitations, which tell the notifications running at once (`Asked::Notifications`, `Notes::want`), and, since
-  MG1 (wire protocol 29), New Mail for each account: a choice (Inbox Only, Inbox and Chosen Folders, None) and, while
+  MG1 (wire protocol 33), New Mail for each account: a choice (Inbox Only, Inbox and Chosen Folders, None) and, while
   it is Inbox and Chosen Folders, a switch for each folder and label (`notify::choosable`, which GNOME's window reads
   too), kept in the account's own store and followed by its notifications at once (`Asked::NewMail`, `Notes::choose`),
   the store's alone, so a change or a look asks Proton nothing (`new_mail_chosen_in_settings_asks_proton_nothing`);
