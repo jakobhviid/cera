@@ -3,7 +3,7 @@ resolver = "3"
 members = ["shared/cera-core", "shared/quickpick", "shared/cera-calendar", "shared/cera-wire", "shared/cera-client", "shared/cera-bridge", "shared/cera-meet", "tools/cera-dev", "tools/upstream", "linux/cera-linux", "linux/cera"]
 # Proton's SDK and Meet core keep their own workspaces; Cera depends on their crates by path (ARCHITECTURE.md, "Proton's
 # SDK"; third_party/README.md, "proton-meet").
-exclude = ["third_party/proton-sdk", "third_party/proton-meet"]
+exclude = ["third_party/proton-sdk", "third_party/proton-meet", "tools/meet-try"]
 
 [workspace.package]
 version = "0.0.0"
@@ -41,9 +41,8 @@ linkify = "0.11"
 # Reads third_party/upstream.toml; parsing only, as the lock already has it.
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 cera-calendar = { path = "shared/cera-calendar" }
-# Proton Meet in Cera (shared/cera-meet), on Proton's Meet core, vendored (third_party/README.md, "proton-meet").
-cera-meet = { path = "shared/cera-meet" }
-# Its default feature, as Proton's apps build it: muon's `unsealed`, which a test needs to point it at a fake Proton.
+# Proton Meet's core, vendored, for shared/cera-meet (third_party/README.md, "proton-meet"). Its default feature, as
+# Proton's apps build it: muon's `unsealed`, which a test needs to point it at a fake Proton.
 proton-meet-core = { path = "third_party/proton-meet/rust/crates/meet-core" }
 cera-linux = { path = "linux/cera-linux" }
 # GNOME (ARCHITECTURE.md, "Linux"), as Vox Nubis's: GTK 4.18 and libadwaita 1.8 at least.

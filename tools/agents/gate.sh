@@ -56,6 +56,9 @@ python3 tools/parity-count.py --check >/dev/null
 python3 tools/shortcuts-check.py --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace -- -D warnings
+# The core of Proton Meet, built once behind the feature meet of cera-meet: no window links it yet, so only this compiles it
+# (third_party/README.md, "proton-meet").
+cargo clippy -p cera-meet --features meet --all-targets -- -D warnings
 # Six test threads at most: the toolbox allows 2048 tasks and 8 MiB of locked memory a process, and the core tests at
 # fourteen threads with builds beside them run out of both (EAGAIN, SQLCipher mlock errno 12).
 RUST_TEST_THREADS=6 cargo test --workspace 2>&1 | tee "/tmp/cera-gate-'"$NAME"'.log" | grep -E "^test result|FAILED|panicked|error" ; test ${PIPESTATUS[0]} -eq 0

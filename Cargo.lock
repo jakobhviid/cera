@@ -993,8 +993,13 @@ dependencies = [
 name = "cera-meet"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "cera-core",
+ "muon",
  "proton-meet-core",
+ "rustls",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
