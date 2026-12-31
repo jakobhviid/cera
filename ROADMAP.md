@@ -121,8 +121,7 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   close it as it closed the new event's card. If so, place it over the tile's right part as the new event's card is.
 - **From MN2 (native Meet, merged 2026-12-31):** Proton's Meet core (1.3.11, `fetch_access_token`) sends the joining
   name in the clear (`DisplayName`) beside `EncryptedDisplayName` when it asks for the call's token: Proton's, to
-  report or patch with MN4; `cera-call`'s room test (`a_room_joins_publishes_receives_and_leaves`, 40 video frames or
-  more in about 3 s) fails under load with 39: make its count independent of timing.
+  report or patch with MN4.
 - **From MH (the Mac's Calendar grid, merged 2026-12-31), with MI:** the English dates left in `cera_calendar::card`
   and the refused change's "Dismiss" line; plain ⌃⌘= does not zoom in on a US keyboard, only ⌃⌘⇧= (`+` is
   unshifted on a Danish one).
@@ -131,6 +130,16 @@ not found); the menu bar's "Post a Test Notification" row is to go.
   and reordering Favorites; Move to Favorite 1 to 9; Go To's New Folder… left out on the Mac; the Next event row can
   come up to a minute after the core starts (it follows the menu bar summary's tick); the account's problem mark is
   built but not seen live (the VM could not be taken offline).
+- **From MC (Go To on the Mac's selection, merged 2026-12-31, wire protocol 31):** a list row showed no label chip
+  after Label As though the core had the label (seen once on test VM 2; with MB); Reply All from Go To on a message
+  with no one else on it is refused as "not served" rather than left out or dimmed; `snooze fri 14` typed whole in Go
+  To, and a viewer window's selection in Go To, are not built (with MD).
+- **The Mac build's warnings** (the maintainer, 2026-12-31: warnings mean something is wrong; Linux has none, clippy
+  runs with `-D warnings`): in 2.5.0's build, `mac/Calendar/CalendarGrid.swift:750` calls the main actor's `press` and
+  `grid` from VoiceOver's non-isolated `accessibilityPerformPress` (twice; an error in Swift 6: `@MainActor`); a `var`
+  never changed in each of the three Intents files; the linker's `__eh_frame section too large` for the core, to look
+  at. With the next Mac package; once clean, `SWIFT_TREAT_WARNINGS_AS_ERRORS` in the Mac's build, as `-D warnings` is
+  Linux's (to propose to the maintainer).
 - **From 10G3 (the Mac's invitation card, merged 2026-12-31):** the card does not keep its place while an answer's
   reply joins the thread above it (it moves down a row; with ME); Reply with a Note is on neither platform's Mail
   card, only in Calendar's pane (with E6 or a later events package).
@@ -1674,10 +1683,7 @@ package moves these into the core first, with tests and no behaviour change, bef
 - *9A* (from 9D): Settings' rows and Settings… join Go To once `SERVED` holds "preferences" (Go To's `settings` act
   opening Settings at the row's id; it calls `showSettingsWindow:` until then); Forget What Go To Has Learned on
   Privacy, asking first, then sending `forget-go-to`.
-- *10A, left* (from 9D): Go To's commands on the selection (the session knowing the connection's selection;
-  `mac_menus` leaves them out until then), message mode (⇧⌘K), and Move to… and Label As… on Go To's card
-  (`cera_core::commands`, `pickers`; the levels and `pickers.json` are ready); New Message, Search Mail… and a
-  message's actions joining Go To through `mac_menus::go_to_serves`.
+- *10A, left* (from 9D): message mode (⇧⌘K) and Search Mail… joining Go To (MD).
 - *10A, left:* the search field with Go To's list under it (search over the wire, `search-messages` served); the
   Move to…, Label As… and Snooze… pickers (dimmed now); Mark All as Read and Empty; the chips drawn as chips; account
   sections as text headings; the merged places' disclosure only on hover and focus; Mail's `Looking.classify` for the
@@ -1695,8 +1701,7 @@ package moves these into the core first, with tests and no behaviour change, bef
   Page) are left out until their window comes. *10B, 10C:* the notices as list rows.
 - *10D* (from 8C): the Calendar window says what it shows through `Looking.shows` (only the accounts the agent
   sees) and classifies itself through `Looking.classify` (Mail's and Contacts' do).
-- *10A, left:* search scope, opening a list or a selection, reply rules, New Message's account; the pickers'
-  destinations; Snooze's choices and the
+- *10A, left:* search scope, opening a list or a selection, reply rules, New Message's account; Snooze's choices and the
   sender dialogs' words.
 - *The Mac's composer, left from 10C* (merged 2026-12-30, wire protocol 13): an inserted picture drawn (a placeholder
   mark now), addresses made links as they are typed, Insert (booking links), the person popover and dragging on
@@ -1797,7 +1802,6 @@ the beta.
 |---|---|---|---|---|---|---|
 | MA | **Mail's sidebar, completed** (merged 2026-12-31, wire protocol 27: `cera_core::place_menus` holding the sidebar's menus and words, GNOME reading them; `cera_core::favorites`, the rule and its file, with `go-to-favorite-1` to `9` on ⌘1 to ⌘9; the Next event row from the core; the Mac's row menus and sheets, Colour as GNOME's, the account's problem mark, foot lines with Undo; docs/parity.md's Mac column checked against the code, 273 rows) | | `mac/Mail/Viewer/` | none | yes | Sonnet |
 | MB | **Mail's list, completed** | Filter and sort, density, the list header, avatars from the core's `senders`, card names, "3 Messages Selected" with its actions, Back to the List and stepping | `mac/Mail/Viewer/MailList.swift`, `MailModel.swift`; core `list_views`, `senders` | MA | L | Sonnet, high |
-| MC | **Go To on the selection, and the pickers** | Go To's commands on the selection's rest, Move to and Snooze on hover, the pickers' rows left from 9D | `mac/Shared/GoTo/`; core `goto`, `pickers`, `commands` | none | L | Opus, high |
 | MD | **Mail's search** | Message mode (⇧⌘K), tokens and scope, the local index and Proton's results merged once each, Search Message Content | `mac/Mail/Viewer/Search*.swift`; core `finding`, `searching`, wire | MC | L | Opus, high |
 | ME | **The conversation, completed** | New Viewer Window and tabs, the trackers shield, text zoom, the lock's words and popover, the Proton badge, a link's address on hover, the person pane beside the conversation, attachments' thumbnails, print, and the 10B and 10B2 left lines | `mac/Mail/Conversation/` | MC | L | Sonnet, high |
 | MF | **The composer, completed** | Recipient tokens' menus, signatures, inline pictures, spelling, and the 10C left lines | `mac/Mail/Composer/` | none | M | Sonnet, medium |
@@ -1811,7 +1815,7 @@ the beta.
 
 | MM | **Drag and drop, the rest** (left by 10G2, 2026-12-31) | An event dragged onto a calendar row (`drag::event_onto`, `EventDragged.own_copy`); Mail's rows onto the sidebar's places; the inspector's Add People; a ghost on the grid while contacts hover; a count on Contacts' drags; a message's head and an attachment card dragged out; the refusal's words while files hover over Contacts and Calendar; tokens dragged between fields; spring-loading; the copy and move modifiers; New Message as a drop target once the Mail window has that button | `mac/Shared/Drag/` and each window's drop targets | MB, ME | M | Sonnet, high |
 
-Waves: **P1** MC, MG1, MP (MA and MH merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
+Waves: **P1** MG1, MP (MA, MH and MC merged); **P2** MB, MD, MG2, MI, MR (each after the P1 package that owns its files); **P3**
 ME, MF; **P4** MM; **P5** MK alone, since it touches every window.
 
 **Designed on both platforms, built on neither** (planned 2026-12-31 by the same pass): Insert Free Times in the
@@ -1987,6 +1991,8 @@ Each passes alone and has failed in a gate while other agents built on the machi
   the event loops' first polls and the bodies' prefetch have come; under load those land late and count against
   the test (round 2, 2026-12-31, fixed four this way). A test that fails so is fixed with
   `FakeProton::waits_for_first_polls` and `views::bodies_asked` before its baseline.
+- `at_once::a_meeting_changed_shows_at_once_and_goes_back_if_refused` (`at_once.rs:155`) failed once in a merge gate
+  (2026-12-31, the room test's fix, a tree that did not touch it).
 - `guard::the_settings_window_asks_proton_only_for_a_setting_of_protons_it_writes` failed its count once in a merge
   gate (2026-12-31, round 2's merge, on a tree that did not touch it; guard.rs:413); likely the baseline race above.
 - The GTK test of the new event's card (`calendar/new_event_tests.rs`, batch 5): in one broadway window a second
