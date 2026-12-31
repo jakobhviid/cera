@@ -911,10 +911,16 @@ the first release keep their place ahead of all of it, and Meet takes only slots
      (`livekit-signaling`), one subscriber connection for every remote track, LiveKit's data packets; the frame
      encryption hooks (AES-GCM-128, the key per MLS epoch); the VP9 payloader taking keyframe and size from the
      encoder.
-   - *MN4, GNOME's Meet window* (Opus, medium): from Vox's GTK call window, seamless (no menu bar, Cera's header, the
-     meeting's name as title), the lobby, the grid, chat, mute, camera; the route opening it when Meet is on;
-     `proton-meet:` registered on GNOME.
-   - *MN5, the Mac's Meet window* (Sonnet, medium, after MN4): from Vox's SwiftUI call window, through the wire.
+   - *MN4, GNOME's Meet window, and where Meet links open* (Opus, medium): from Vox's GTK call window, drawn as Cera's
+     other windows are (DESIGN.md; a native window needs no extra work to be seamless), the meeting's name as title,
+     the lobby, the grid, chat, mute, camera; `proton-meet:` registered on GNOME. With it, on both platforms, MT1's
+     switch becomes the person's choice **"Open Meet links in"** (maintainer, 2026-12-31: "Let's have it on both
+     platforms. Approved."): the default browser (the default), Cera (marked Beta, offered once Cera's window exists on
+     that platform), or the Proton Meet app (offered only where it is installed: it handles `proton-meet:` on Linux
+     and the Mac; it signs in on its own). One setting in the core, its words and what is offered decided there, the
+     route following it; Settings on the Mac and Preferences on GNOME draw it.
+   - *MN5, the Mac's Meet window* (Sonnet, medium, after MN4): from Vox's SwiftUI call window, through the wire; "Cera"
+     offered in the Mac's "Open Meet links in" once it is built.
    - *MN6, screen share and devices* (Sonnet, medium): screen share through the portal and the Mac's picker, device
      choice, the camera and microphone permissions, the Flatpak's portals.
    - *MN7, following Meet's core* (Sonnet, medium): `cera-upstream` and the `follow-proton` skill taught the Meet core
