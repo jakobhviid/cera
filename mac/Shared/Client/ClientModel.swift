@@ -78,7 +78,10 @@ final class ClientModel {
 
     // MARK: What the Rust says
 
-    func told(_ now: Connection) { connection = now }
+    func told(_ now: Connection) {
+        connection = now
+        Outside.shared.flush()
+    }
 
     func told(_ rows: ViewRows) {
         switch rows {

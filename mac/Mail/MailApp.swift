@@ -9,6 +9,7 @@ struct MailApp: App {
 
     init() {
         ClientModel.shared.start()
+        IntentCheck.launch()
         MenuServing.stands = { Composers.shared.stands($0) ?? MailModel.shared.stands($0) }
         ClientModel.shared.windowCommand = { Composers.shared.choose($0) || MailModel.shared.choose($0) }
         Looking.shows = { _, seen in MailModel.shared.shows(seen: seen) }

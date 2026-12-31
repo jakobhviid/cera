@@ -10,6 +10,14 @@ struct ContactsApp: App {
     init() {
         ClientModel.shared.start()
         Looking.sayContacts()
+        IntentCheck.launch()
+        // vCard files opened with this app: Import Contacts on them, which asks which account before anything is added.
+        Outside.shared.handler = { urls in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return }
+            ClientModel.shared.present()
+            ContactsModel.shared.importFiles(files)
+        }
     }
 
     var body: some Scene {

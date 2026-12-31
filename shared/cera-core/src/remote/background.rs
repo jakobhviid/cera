@@ -44,6 +44,9 @@ pub struct Pacing {
     pub auto_reply_after: Duration,
     pub fill_after: Duration,
     pub pictures_every: Duration,
+    /// How often the settings' file is read for a Spotlight switch, and how often the index is made again.
+    pub spotlight_look: Duration,
+    pub spotlight_every: Duration,
 }
 
 impl Pacing {
@@ -52,11 +55,16 @@ impl Pacing {
         auto_reply_after: crate::running::after(Step::AutoReplies),
         fill_after: crate::running::after(Step::ContactCards),
         pictures_every: crate::running::PICTURES_EVERY,
+        spotlight_look: super::spotlight::LOOK,
+        spotlight_every: super::spotlight::EVERY,
     };
 }
 
 /// The platform's notifications, and the person's clock for their words.
 pub type Posting = (Arc<dyn super::notices::Notices>, super::Clock);
+
+/// Spotlight's index, where the platform has one, and the person's clock for the words of its rows.
+pub type Indexing = (Arc<dyn super::spotlight::Index>, super::Clock);
 
 /// The core process's background work while it runs: dropped, every step stops.
 pub struct Background {
@@ -159,7 +167,7 @@ impl Background {
         mut served: watch::Receiver<Arc<Vec<Served>>>,
         mut windows: watch::Receiver<Windows>,
         conditions: Arc<dyn Conditions>,
-        (data, notices): (PathBuf, Option<Posting>),
+        (data, notices, spotlight): (PathBuf, Option<Posting>, Option<Indexing>),
         pacing: Pacing,
         front: watch::Receiver<Option<(String, u64)>>,
     ) -> Self {
@@ -175,6 +183,12 @@ impl Background {
             tasks.push(task.abort_handle());
             notes
         });
+        // Spotlight's index, where the platform has one: kept as the switches say, off until the person turns a kind on.
+        if let Some((index, clock)) = spotlight {
+            tasks.push(
+                super::spotlight::start(index, served.clone(), data.clone(), clock, pacing.spotlight_look, pacing.spotlight_every).abort_handle(),
+            );
+        }
         let shared = Shared {
             core: Arc::clone(&core),
             data,

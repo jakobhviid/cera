@@ -395,4 +395,22 @@ mod tests {
             }
         }
     }
+
+    /// Every Mac key of every command table is one a Danish Mac keyboard reaches without ⌥, so the Mac needs no map of
+    /// Cera's (docs/shortcuts.md, 7): AppKit matches a key equivalent by the character the key types.
+    #[test]
+    fn every_mac_key_is_reached_on_a_danish_mac_keyboard() {
+        let keys = commands::COMMANDS
+            .iter()
+            .filter_map(|command| command.mac.map(|key| (command.name, key)))
+            .chain(calendar_commands::COMMANDS.iter().filter_map(|command| command.mac.map(|key| (command.name, key))))
+            .chain(contacts_commands::COMMANDS.iter().filter_map(|command| command.mac.map(|key| (command.name, key))))
+            .chain(composer_commands::COMMANDS.iter().filter_map(|command| command.mac.map(|key| (command.name, key))));
+        let mut counted = 0;
+        for (name, key) in keys {
+            counted += 1;
+            assert!(crate::keymap::danish_mac_reaches(key), "{name}: {key} needs ⌥ on a Danish Mac keyboard");
+        }
+        assert!(counted > 60, "the tables' Mac keys were read ({counted})");
+    }
 }

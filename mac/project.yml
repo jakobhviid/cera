@@ -253,6 +253,7 @@ targets:
       - sdk: SystemConfiguration.framework
       - sdk: ServiceManagement.framework
       - sdk: UserNotifications.framework
+      - sdk: CoreSpotlight.framework
       - package: Sparkle
 
 schemes:

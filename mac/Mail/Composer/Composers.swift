@@ -10,6 +10,8 @@ import SwiftUI
 struct ComposerKey: Codable, Hashable {
     enum How: Codable, Hashable {
         case new(to: [String], subject: String)
+        /// A `mailto:` link opened from outside, as the system gave it: the core reads it.
+        case link(String)
         case reply(account: String, id: UInt64, how: String)
         case draft(account: String, id: UInt64)
     }
@@ -25,6 +27,7 @@ struct ComposerKey: Codable, Hashable {
     var opening: ComposerOpening {
         switch how {
         case .new(let to, let subject): .new(account: nil, to: to, subject: subject)
+        case .link(let link): .link(link: link)
         case .reply(let account, let id, let how): .reply(account: account, id: id, how: how)
         case .draft(let account, let id): .draft(account: account, id: id)
         }
@@ -317,6 +320,12 @@ struct ComposerOpener: ViewModifier {
             let open = openWindow
             Composers.shared.openWindow = { open(id: "composer", value: $0) }
             Composers.shared.follow()
+            // A `mailto:` link opened with this app: a composer filled in by the core's reading of it, for the person
+            // to send or throw away. One a launch, as GNOME's: the first.
+            Outside.shared.handler = { urls in
+                guard let link = urls.first(where: { $0.scheme?.lowercased() == "mailto" }) else { return }
+                Composers.shared.open(.link(link.absoluteString))
+            }
         }
     }
 }

@@ -461,8 +461,13 @@ Ctrl+? opens the dialog, which lists Zoom In with Ctrl+plus alone; in the compos
 levels deep and Ctrl+< and Ctrl+Alt+' take both off. A test holds every key every window names to the rule that a
 Danish keyboard reaches it without AltGr (`cera_core::shortcuts`).
 
-**The Mac** needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source itself
-(unverified on the macOS VM; open point 2's check).
+**The Mac** needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source itself,
+and every key the Mac tables name is one a Danish Apple keyboard reaches with no ⌥ (`cera_core::keymap::danish_mac_reaches`;
+a test, `every_mac_key_is_reached_on_a_danish_mac_keyboard`, holds the Mail, Calendar, Contacts and composer tables to
+it: letters and digits, `'` (the key by Return), `+` (right of 0), `−` and `,`, the arrows and the named keys; `[`, `]`
+and `=` are the ones a Danish keyboard does not reach, and no Mac key uses them). Seen on the macOS VM with the Danish
+input source selected (2026-12-30): ⌘, opens Settings. ⌘+, ⌘− and ⌘' name commands the Mac does not serve yet
+(message text zoom and Quote More, M3), so they were not pressed; they are checked when those are built.
 
 **Another layout** (Norwegian, Swedish, German, which put the brackets behind AltGr too) gets a map the same way: a
 list in `cera_core::keymap` and the layout's XKB name.

@@ -4,7 +4,8 @@
 //! the keymap the compositor sends, GDK's `layout-names` and `active-layout-index`) and sets it here; the keys bound,
 //! the menus, the tooltips, Go To's rows and the shortcuts dialog then all read the same keys through [`linux`].
 //!
-//! The Mac needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source by itself.
+//! The Mac needs no map of Cera's: AppKit localises a menu's key equivalents for the keyboard's input source by itself,
+//! and [`danish_mac_reaches`] holds every Mac key to the ones a Danish Apple keyboard reaches without ⌥.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -130,6 +131,24 @@ pub fn danish_reaches(accelerator: &str) -> bool {
     plain || NAMED.contains(&key) || DANISH_REACHED.contains(&key)
 }
 
+/// The Mac's keys are written as a Mac menu writes them ("⇧⌘7", "⌘'", "⌥⌘↑"): modifiers, then a key.
+const MAC_MODIFIERS: &[char] = &['⌃', '⌥', '⇧', '⌘'];
+
+/// Keys a Mac menu names with a word or a symbol, which every keyboard has.
+const MAC_NAMED: &[&str] = &["Return", "Escape", "Delete", "Tab", "Space", "⌫", "⌦", "↑", "↓", "←", "→", "↩", "⎋"];
+
+/// Whether a Danish Mac keyboard (Apple's Danish layout, "Danish" and its variants) reaches the Mac key `key` with the
+/// key it names, none behind ⌥: a letter or a digit, `'` (the key left of Return), `+` (right of 0), `-` and `,` and `.`
+/// on their own keys, or a named key. `[`, `]` and `=` are not reached: `[` and `]` are ⌥8 and ⌥9, `=` is ⇧0.
+/// AppKit matches a menu's key equivalent by the character the key types, so a key reached here fires as written
+/// (docs/shortcuts.md, 7).
+pub fn danish_mac_reaches(key: &str) -> bool {
+    let key = key.trim_start_matches(MAC_MODIFIERS);
+    let single = key.chars().count() == 1;
+    let plain = single && key.chars().all(|character| character.is_ascii_alphanumeric());
+    plain || MAC_NAMED.contains(&key) || ["'", "+", "-", "−", ",", "."].contains(&key)
+}
+
 /// Whether `accelerator` is a bare letter, which no command takes (DESIGN.md, "Keyboard shortcuts": no single-letter
 /// keys); Shift alone with a letter types a capital, so it counts as bare.
 pub fn is_single_letter(accelerator: &str) -> bool {
@@ -181,6 +200,16 @@ mod tests {
             for key in mapped.keys {
                 assert!(danish_reaches(key), "{}: {key} needs AltGr on a Danish keyboard", mapped.name);
             }
+        }
+    }
+
+    #[test]
+    fn a_danish_mac_keyboard_reaches_what_a_mac_key_names() {
+        for key in ["⌘N", "⇧⌘7", "⌘'", "⌥⌘'", "⌘+", "⌘−", "⌘,", "⌥⌘↑", "⌃⌥→", "⌘⌫", "⌘Return", "Escape", "⌘4"] {
+            assert!(danish_mac_reaches(key), "{key}");
+        }
+        for key in ["⌘[", "⇧⌘]", "⌘=", "⌘{", "⌘\\"] {
+            assert!(!danish_mac_reaches(key), "{key}");
         }
     }
 

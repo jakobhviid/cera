@@ -633,6 +633,22 @@ async fn open(inner: &Arc<Inner>, sessions: &Arc<Sessions>, out: &mpsc::Sender<F
             }
             (user_id, open, Some(draft))
         }
+        ComposerOpening::Link { link } => {
+            // A link from outside is read strictly, once, here (`outside::mailto`), and acts on nothing by itself: the
+            // message opens for the person to send or throw away.
+            let link = match crate::outside::mailto(link) {
+                Ok(link) => link,
+                Err(why) => return refused(why.words()),
+            };
+            let (user_id, open) = match open_account(inner, None) {
+                Ok(found) => found,
+                Err(words) => return refused(words),
+            };
+            match open.new_draft_from_link(&link).await {
+                Ok(draft) => (user_id, open, Some(draft)),
+                Err(error) => return refused(SaveState::CannotOpen(error.to_string()).words()),
+            }
+        }
         ComposerOpening::Reply { account, id, how } => {
             let (user_id, open) = match open_account(inner, Some(account)) {
                 Ok(found) => found,

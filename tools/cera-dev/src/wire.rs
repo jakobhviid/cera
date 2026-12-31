@@ -30,6 +30,7 @@ pub async fn serve(socket: &str) -> Result<(), String> {
         background: None,
         agents: None,
         notices: None,
+        spotlight: None,
         login: None,
         agent_command: None,
     };

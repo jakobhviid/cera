@@ -155,5 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { dockMenu(ClientModel.shared) }
+
+    /// A link or a file opened with this app (Finder, a web page, Open With): taken to what the app does with it.
+    func application(_ application: NSApplication, open urls: [URL]) { Outside.shared.take(urls) }
 }
 #endif

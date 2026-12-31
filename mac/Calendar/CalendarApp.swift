@@ -11,6 +11,7 @@ struct CalendarApp: App {
     init() {
         ClientModel.shared.start()
         Looking.sayCalendar()
+        IntentCheck.launch()
     }
 
     var body: some Scene {

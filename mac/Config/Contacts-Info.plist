@@ -8,6 +8,24 @@
 	<string>Cera Contacts$(CERA_NAME_SUFFIX)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<!-- vCard files, offered in Finder's Open With and as a default the person may choose in Get Info; Cera never sets
+	     itself as the default (DESIGN.md, "The desktop's integration"). Opening one is Import Contacts: the core reads
+	     the file and asks which account before anything is added. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>vCard</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.vcard</string>
+			</array>
+		</dict>
+	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>
 	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>

@@ -494,6 +494,15 @@ pub struct Preferences {
     /// DuckDuckGo through Proton's image proxy when the site refuses (`crate::site_icons`).
     #[serde(default = "on")]
     pub website_icons: bool,
+    /// What goes into the Mac's search index (Preferences, Privacy and Security: Show in Spotlight), a switch for each
+    /// kind, all off until the person turns one on: the index lives outside Cera's encrypted store, so nothing is
+    /// written to it unasked, and never a message's text (`crate::remote::spotlight`).
+    #[serde(default)]
+    pub spotlight_contacts: bool,
+    #[serde(default)]
+    pub spotlight_events: bool,
+    #[serde(default)]
+    pub spotlight_messages: bool,
     /// The account new contacts are saved in, by Proton user ID (Preferences, Contacts: Save Contacts In), and the first
     /// whose card is read; none is "The Account in Use", the rule before the choice (`crate::save_in`). Kept for an
     /// account whatever its state: one signed out is passed over until it is back, never forgotten.
@@ -568,6 +577,9 @@ impl Default for Preferences {
             ai_agents: false,
             sender_avatars: false,
             website_icons: true,
+            spotlight_contacts: false,
+            spotlight_events: false,
+            spotlight_messages: false,
             save_contacts_in: None,
             signature_in_replies: true,
             copy_encryption_keys: false,
@@ -630,6 +642,9 @@ impl Preferences {
             ai_agents: field(&kept, "aiAgents", defaults.ai_agents),
             sender_avatars: field(&kept, "senderAvatars", defaults.sender_avatars),
             website_icons: field(&kept, "websiteIcons", defaults.website_icons),
+            spotlight_contacts: field(&kept, "spotlightContacts", defaults.spotlight_contacts),
+            spotlight_events: field(&kept, "spotlightEvents", defaults.spotlight_events),
+            spotlight_messages: field(&kept, "spotlightMessages", defaults.spotlight_messages),
             save_contacts_in: field(&kept, "saveContactsIn", defaults.save_contacts_in).filter(|user_id| !user_id.is_empty()),
             signature_in_replies: field(&kept, "signatureInReplies", defaults.signature_in_replies),
             copy_encryption_keys: field(&kept, "copyEncryptionKeys", defaults.copy_encryption_keys),
@@ -796,6 +811,9 @@ mod tests {
             ai_agents: true,
             sender_avatars: true,
             website_icons: false,
+            spotlight_contacts: true,
+            spotlight_events: false,
+            spotlight_messages: true,
             save_contacts_in: Some("user-work".to_owned()),
             signature_in_replies: false,
             copy_encryption_keys: true,

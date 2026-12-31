@@ -56,6 +56,7 @@ pub mod hover;
 pub mod core;
 pub mod identity;
 pub mod initials;
+pub mod intents;
 pub mod invitations;
 pub mod keymap;
 pub mod keyring;

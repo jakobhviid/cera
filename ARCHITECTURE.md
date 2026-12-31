@@ -3449,8 +3449,29 @@ Flatpak impact: none (Linux's app does not serve the wire; nothing in the Flatpa
   build); the core is a release's one bundle with a provisioning profile; **Cera runs from `/Applications` alone**,
   the one place the processes can check each other's code (Security reads a peer's bundle from disk, which the sandbox
   allows nowhere else; the kernel's own record of a peer is not vouched for: mac-process-model.md, 3); notifications through `UNUserNotificationCenter`, posted by the core
-  process; Spotlight later, opt-in
+  process; Spotlight (11C), opt-in
   per kind and off by default, since its index lives outside Cera's encrypted store, with subjects and names only.
+- **The Mac's own integration** (11C; the wire is at `PROTOCOL` 20). *Outside opens:* an app's `application(_:open:)`
+  hands the URLs to `Outside.shared`, which holds them until the connection is up and gives them to the window that
+  handles them: Cera Mail declares `mailto:` (`CFBundleURLTypes`) and sends `ComposerOpening::Link { link }`, the raw
+  URI, which the core reads with the strict `outside::mailto` GNOME uses (a bad one opens nothing and says why; an
+  attachment, a sender or another header of a link is never taken); Cera Contacts declares `public.vcard` (document
+  type, rank Alternate) and passes the files to its import, whose question is the core's. Cera Calendar declares no
+  `.ics` or `webcal:` until the Import and Subscribe sheets exist (10E2). Cera never sets itself as the default nor
+  offers to: the same rule as GNOME's. *Intents:* each app has its App Intents (`mac/<App>/Intents/`), each acting
+  through the core as the menu does (the composer, the new event, the new contact, the contact search); their titles
+  and descriptions are Swift literals the core's table (`cera_wire::intents::INTENTS`) holds them to in a test, and the
+  dialogs' words come from the core (`cera_client::intent_words`). A Focus filter (`SetFocusFilterIntent`) in Calendar
+  sends the `focus-accounts` command with the account keys; the core holds them as an overlay on the calendars shown,
+  in memory for the run, and an empty list clears it. *Spotlight:* `remote::spotlight` gathers entries per kind from
+  the store alone (`desktop_search`'s gathering, the contact list; no request to Proton), every 5 minutes and when the
+  choice (three `Preferences` switches, Mac-only rows in the settings catalog, off) or an account changes, and hands
+  them to the foreign trait `Spotlight` (`replace`, `remove`); `SpotlightIndex` writes a Core Spotlight domain per kind
+  (`<core id>.spotlight.<kind>`), the first write of a kind clearing its domain, and a kind that is off is removed
+  at the start and when it goes off. A result continues in the core process (`application(_:continue:)`), whose
+  `spotlight_opened(id)` routes the id to the app it belongs to. *Flatpak:* none; the Mac's alone. *Budget:* tests on
+  the fake Proton show the index (`the_spotlight_index_is_made_from_the_store_alone`) and a focus filter
+  (`a_focus_filter_asks_proton_nothing`) ask nothing.
 - Signed and notarized, updated with Sparkle, as Vox Nubis. The identifiers a person's Mac keeps (the four bundle
   identifiers, the App Group, the Keychain's group, Sparkle's feed and key) are fixed before the first beta
   (docs/design/mac-process-model.md, 7).

@@ -32,6 +32,7 @@ pub mod menu_bar;
 pub mod notices;
 mod restart;
 mod settings;
+pub mod spotlight;
 mod sign_in;
 pub mod starts;
 mod views;
@@ -535,6 +536,8 @@ pub struct Opening {
     pub agents: Option<agents::Socket>,
     /// The platform's notifications, followed with the background ([`notices`]); none posts none.
     pub notices: Option<Arc<dyn notices::Notices>>,
+    /// The platform's search index, kept as Settings, Privacy and Security says ([`spotlight`]); none keeps none.
+    pub spotlight: Option<Arc<dyn spotlight::Index>>,
     /// Open at Login as the platform keeps it; none shows no row for it.
     pub login: Option<Arc<dyn LoginItem>>,
     /// The command an AI agent's tool runs, for the AI Agents page to copy.
@@ -715,7 +718,11 @@ impl Process {
                 self.service.inner.accounts.subscribe(),
                 self.service.windows(),
                 Arc::clone(conditions),
-                (opening.paths.data.clone(), opening.notices.clone().map(|notices| (notices, Arc::clone(&opening.clock)))),
+                (
+                    opening.paths.data.clone(),
+                    opening.notices.clone().map(|notices| (notices, Arc::clone(&opening.clock))),
+                    opening.spotlight.clone().map(|index| (index, Arc::clone(&opening.clock))),
+                ),
                 *pacing,
                 self.service.inner.front.subscribe(),
             ));

@@ -858,6 +858,7 @@ pub enum Route {
 #[uniffi::remote(Enum)]
 pub enum ComposerOpening {
     New { account: Option<String>, to: Vec<String>, subject: String },
+    Link { link: String },
     Reply { account: String, id: u64, how: String },
     Draft { account: String, id: u64 },
 }
@@ -1741,6 +1742,34 @@ impl AppClient {
 pub struct ShortcutsWords {
     pub search: String,
     pub space: String,
+}
+
+/// What an App Intent says when it has run, in the core's words (`cera_wire::intents`): the intents' titles and
+/// descriptions are literals the build reads, held to the same table by a test.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct IntentWords {
+    pub title: String,
+    pub description: String,
+    pub done: String,
+}
+
+/// The words of the intent called `name` (`new-message`, `new-event`, `show-accounts`, `new-contact`, `find-contact`).
+#[uniffi::export]
+pub fn intent_words(name: String) -> Option<IntentWords> {
+    let intent = cera_wire::intents::find(&name)?;
+    Some(IntentWords { title: intent.title.to_owned(), description: intent.description.to_owned(), done: intent.done.to_owned() })
+}
+
+/// What an intent says when the app did not reach Cera's background part in time.
+#[uniffi::export]
+pub fn intent_not_ready_words() -> String {
+    cera_wire::intents::NOT_READY.to_owned()
+}
+
+/// The name of the command a Focus filter sends the Calendar app's core with the accounts to show.
+#[uniffi::export]
+pub fn focus_accounts_command() -> String {
+    cera_wire::intents::FOCUS_ACCOUNTS.to_owned()
 }
 
 #[uniffi::export]

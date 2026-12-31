@@ -24,6 +24,10 @@ pub enum ComposerOpening {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         subject: String,
     },
+    /// A new message from the `mailto:` link `link`, as the system handed it to the app (`cera_core::outside::mailto`
+    /// reads it strictly in the core: its people, subject and text, never its sender, attachments or other headers),
+    /// from the account New Message uses.
+    Link { link: String },
     /// A reply, Reply All or Forward (`how`: `reply`, `reply-all`, `forward`) of the message `id` of `account`.
     Reply { account: String, id: u64, how: String },
     /// The draft `id` of `account`, as it was saved.

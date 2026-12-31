@@ -8,6 +8,23 @@
 	<string>Cera Mail$(CERA_NAME_SUFFIX)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<!-- A `mailto:` link, so Cera Mail is one of the apps Mail's Settings offers as the default email reader. Cera never
+	     sets itself as the default and never asks (DESIGN.md, "The desktop's integration"); the person chooses it in
+	     Mail's settings. What a link opens is read by the core (`cera_core::outside::mailto`): a composer for the person
+	     to send or throw away, nothing sent by itself. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Email address</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mailto</string>
+			</array>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+		</dict>
+	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>
 	<string>Cera is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Proton AG.</string>

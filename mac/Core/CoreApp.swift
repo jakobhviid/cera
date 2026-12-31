@@ -14,6 +14,7 @@
 //   -probeLongPaths YES            sockets bound at the lengths a 31-character account name and longer give
 import AppKit
 import CeraCoreBridge
+import CoreSpotlight
 import Observation
 import OSLog
 import ServiceManagement
@@ -119,7 +120,7 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         do {
             let core = try CoreProcess(
                 folders: folders, tree: tree.root.path, keychain: CoreKeychain(tree: tree), platform: platform,
-                notifications: notifications,
+                notifications: notifications, spotlight: SpotlightIndex(tree: tree),
                 agentCommand: agentCommand)
             self.core = core
             listenForMenuBar(core)
@@ -222,6 +223,22 @@ final class CoreDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             }
             tree.log.notice("opening \(identifier, privacy: .public) again after the update")
         }
+    }
+
+    // MARK: Spotlight (Spotlight/SpotlightIndex.swift writes the index)
+
+    /// A click on a result of Spotlight's that the core wrote: the core says which app it opens and carries the place
+    /// (the message, the event, the card) to it; the app is opened, as a notification's click opens one. Nothing is
+    /// read from anywhere: the item's identifier says what it opens.
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let id = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String, let core else { return false }
+        guard let app = core.spotlightOpened(id: id) else {
+            tree.log.notice("a Spotlight result the core does not know: nothing opened")
+            return true
+        }
+        open(Kind(app), why: "a Spotlight result", presenting: false)
+        return true
     }
 
     // MARK: Notifications (section 6; Notifications/CoreNotifications.swift posts them)

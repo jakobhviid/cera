@@ -285,6 +285,9 @@ fn cera_control(id: SettingId, now: &Preferences, hour: &dyn Fn(u8) -> String) -
         AskLinks => choice_of(&pref::AskLinks::ALL, pref::AskLinks::title, now.ask_links),
         SenderAvatars => switch(now.sender_avatars),
         WebsiteIcons => switch(now.website_icons),
+        SpotlightContacts => switch(now.spotlight_contacts),
+        SpotlightEvents => switch(now.spotlight_events),
+        SpotlightMessages => switch(now.spotlight_messages),
         ShowDeclined => switch(now.show_declined),
         CalendarsOnEveryDevice => switch(now.calendars_on_every_device),
         DaysPerWeek => Control::Choice {
@@ -660,6 +663,9 @@ pub fn set(now: &Preferences, id: SettingId, value: &Value) -> Result<Preference
         AskLinks => after.ask_links = parse(&chosen(value)?)?,
         SenderAvatars => after.sender_avatars = on(value)?,
         WebsiteIcons => after.website_icons = on(value)?,
+        SpotlightContacts => after.spotlight_contacts = on(value)?,
+        SpotlightEvents => after.spotlight_events = on(value)?,
+        SpotlightMessages => after.spotlight_messages = on(value)?,
         ShowDeclined => after.show_declined = on(value)?,
         CalendarsOnEveryDevice => after.calendars_on_every_device = on(value)?,
         DaysPerWeek => {

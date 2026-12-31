@@ -2482,7 +2482,11 @@ invitation card in Mail and the notification. Answering one from outside Proton 
   file is refused, "Only an .ics file can be imported: Proton's events carry no attachments". Cera's own drag out
   (an event's `.ics`) is not taken back. An `.ics` opened from Files or dropped on Cera's icon (the default app for
   it) opens Import… the same way as one dropped on the grid (built on GNOME, 2026-12-28; "The desktop's integration").
-- **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter. **Built on GNOME
+- **One account only:** a filter to show all accounts or one. On the Mac, also a Focus filter, **built (11C, seen on test
+  VM 2, 2026-12-30):** Calendar's Show Accounts, in System Settings, Focus, Focus Filters, names the accounts a Focus
+  shows; the core holds that choice for the run as an overlay on the calendars the person shows (the core's
+  `focus-accounts` command), never writing it to Proton or to that choice, and the end of the Focus, or no accounts
+  named, shows them all again; it asks Proton nothing (`a_focus_filter_asks_proton_nothing`). **Built on GNOME
   (2026-12-28):** with two accounts or more, the main menu's Show One Account lists them, and a right click on an
   account's heading in the sidebar offers Show Only This Account and Show All Calendars; either shows that account's
   calendars and hides the others' as Show Only This Calendar does (kept on this computer, or with Show and Hide
@@ -3265,6 +3269,16 @@ buttons. A click opens the right window at the message, event or account.
   Flatpak's comes to GNOME switched off (Flatpak exports a provider so), and a sandbox cannot switch it on, so
   Preferences, General ends with a word in a Flatpak only: "GNOME's search shows Cera's messages, events and contacts
   once Cera is turned on in Settings, Search." Seen in the Flatpak (2026-12-28) once switched on.
+  **Built on the Mac (11C, seen on test VM 2, 2026-12-30):** Settings, Privacy and Security, "Show in Spotlight" has a
+  switch each for Contacts, Events and Messages, all off until chosen (Mac only: `Platform::Mac` rows in the settings
+  catalog). The core process, which owns the stores, writes a Core Spotlight index per kind from the stores alone,
+  never a body and never a request to Proton (a budget test, `the_spotlight_index_is_made_from_the_store_alone`): a
+  message by its subject and sender, an event by its title and time, a contact by name and addresses, the same
+  gathering and second lines as GNOME's (`cera_core::desktop_search`). It reads the choice every ten seconds, makes
+  the index again every five minutes and whenever a switch or an account changes, and removes a kind whole when its
+  switch goes off, as at every start for a kind that is off. A result opens its message, event or contact in the
+  app it belongs to, through the core. The index lives outside Cera's encrypted store, which each switch's meaning
+  says. Flatpak: none, the Mac's alone.
   **Built on KDE Plasma (2026-12-28):** KRunner lists the same rows under the heading "Cera", five at most, each with
   Breeze's icon for its kind (a person, a calendar, an envelope) and, selected, its second line (the contact's address,
   the event's day and time in Plasma's clock format, the message's sender and day, the account's label with two or
@@ -3288,7 +3302,13 @@ buttons. A click opens the right window at the message, event or account.
   Contacts' Import with its count and account; neither adds anything before Import. A link or file Cera does not open,
   or cannot read, is said in a notice and opens nothing; several of one kind open the first (the `.vcf` files together).
   With no account signed in, each says to sign in. A `mailto:` link clicked in a message is read the same way and opens
-  Cera's own composer, whatever the desktop's default mail app is. **Not yet:** the Mac.
+  Cera's own composer, whatever the desktop's default mail app is. **Built on the Mac (11C, seen on test VM 2,
+  2026-12-30), and the same rule as GNOME's:** Cera Mail declares `mailto:` and Cera Contacts `.vcf` in their
+  Info.plists (each opens in its own app, read by the core as above: a `mailto:` link's attachments and sender are
+  never taken, and the composer opens with no account asked), and neither offers to be, nor sets itself as, the
+  default. **Not yet on the Mac:** `.ics` and `webcal:`, which Cera Calendar declares once its Import… and Subscribe
+  sheets are built (10E2), since a file handed to an app that cannot read it would only be refused; the words of a
+  refused link or file (the core's reading refuses it and nothing opens).
 - **Events in the system calendar** (opt-in, off by default): Settings, Calendar, "Show Events in the System
   Calendar", per account and then per calendar, mirrors those events one way into the system's calendar store, so
   the desktop's own clock and widgets show them. Turning it on says plainly, before it starts: "This copies your
@@ -4097,7 +4117,10 @@ The full table, with each key's source, status and the clashes it was checked ag
   the keymap GNOME and KDE Plasma both send (GDK's keyboard device), and a Danish keyboard has a map of its own: Quote
   More and Quote Less on Ctrl+> and Ctrl+< in the brackets' place (AltGr+8 and AltGr+9 there), Zoom In on Ctrl+plus
   alone (`docs/shortcuts.md`, section 7). A switch of layout binds the keys again at once; Go To, the menus, the
-  tooltips and the shortcuts dialog say the keys of the layout in use. The Mac's menus are localised by AppKit.
+  tooltips and the shortcuts dialog say the keys of the layout in use. The Mac's menus are localised by AppKit: every
+  key a Mac menu holds is one a Danish Apple keyboard reaches without ⌥, which a test holds to
+  (`keymap::danish_mac_reaches`), so the core keeps no map for the Mac (seen with the Danish input source on test VM 2,
+  2026-12-30: ⌘, opens Settings).
 - Listed in the shortcuts dialog (GNOME, Ctrl+?) and Help ▸ Keyboard Shortcuts (Mac, read from the menus). GNOME's
   dialog is made from the command tables for the layout in use: each window's keyed commands once, then General (the
   windows, Go To (Ctrl+K, in the composer too, where Add Link… is Ctrl+L), Preferences…, the dialog itself, Close and Quit);

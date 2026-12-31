@@ -17,6 +17,9 @@
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>
+		<!-- A click on a Spotlight result the core wrote (Core/Spotlight/): `CoreDelegate.application(_:continue:)` opens
+		     the app the result belongs to, through the core's routes. -->
+		<string>com.apple.corespotlightitem</string>
 	</array>
 	<!-- The non-affiliation notice (AGENTS.md, "Say that we are unofficial"), as the About panel's copyright line. -->
 	<key>NSHumanReadableCopyright</key>

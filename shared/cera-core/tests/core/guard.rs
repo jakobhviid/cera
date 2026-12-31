@@ -5376,6 +5376,109 @@ async fn the_core_process_notifies_asking_nothing_of_its_own() {
     drop(notes);
 }
 
+/// A Focus filter (`focus-accounts`, the Mac's Calendar app) leaves out the calendars of the accounts not chosen from
+/// every window and gives them back at its end, asking Proton nothing: it is kept in the core process, not written
+/// to Proton and not to the person's choice of calendars.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_focus_filter_asks_proton_nothing() {
+    use cera_wire::hello::App;
+    use cera_wire::messages::{Command, Outcome};
+    use cera_wire::views::{Rows, View};
+    let fake = remote::kept_calendars().await;
+    let process = remote::process(&fake).await;
+    let (calendar, _events) = remote::app(&process, App::Calendar).await;
+    let mut sidebar = calendar.open(View::CalendarSidebar).await.expect("open");
+    remote::until(&mut sidebar, |rows| matches!(rows, Rows::CalendarSidebar(rows) if rows.iter().any(|row| row.kind == "calendar"))).await;
+    let asked = || async {
+        settled_count(&fake).await;
+        fake.server().received_requests().await.expect("recorded").iter().filter(|request| !request.url.path().contains("/v6/events/")).count()
+    };
+    let before = asked().await;
+    for accounts in [vec!["someone-else".to_owned()], Vec::new(), vec!["someone-else".to_owned()], Vec::new()] {
+        let command = Command { name: cera_core::intents::FOCUS_ACCOUNTS.into(), rows: accounts, ..Command::default() };
+        let (_, outcome) = calendar.command(command).await.expect("answered");
+        assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    }
+    let all = asked().await - before;
+    assert_eq!(all, 0, "a Focus filter asked Proton {all} times");
+}
+
+/// What Spotlight's index was told, as the Mac's would be.
+#[derive(Default)]
+struct Indexed {
+    told: std::sync::Mutex<Vec<(cera_core::desktop_search::Kind, Option<Vec<cera_core::remote::spotlight::Entry>>)>>,
+}
+
+impl cera_core::remote::spotlight::Index for Indexed {
+    fn replace(&self, kind: cera_core::desktop_search::Kind, entries: Vec<cera_core::remote::spotlight::Entry>) {
+        self.told.lock().expect("told").push((kind, Some(entries)));
+    }
+    fn remove(&self, kind: cera_core::desktop_search::Kind) {
+        self.told.lock().expect("told").push((kind, None));
+    }
+}
+
+/// Spotlight's index (`remote::spotlight`) is made from the store alone: nothing is written while every switch is off
+/// (but a kind off is taken out whole), a switch on writes that kind's subjects and senders and nothing of the text,
+/// turning it off takes them out, and none of it asks Proton.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_spotlight_index_is_made_from_the_store_alone() {
+    use cera_core::desktop_search::Kind as Found;
+    let soon = jiff::Timestamp::now().as_second().unsigned_abs() + 3600;
+    // As Proton labels every message: its place, All Mail and Almost All Mail.
+    let mut message = inbox_message("m-spot", "Cera test: a subject", soon, false);
+    message.label_ids = vec![LabelId::inbox(), LabelId::all_mail(), LabelId::almost_all_mail()];
+    let fake = inbox_with(vec![message]).await;
+    let (core, account) = fake.sign_in().await;
+    let mut view = inbox_view(&account).await;
+    settled(&mut view, 1).await;
+    let served = cera_core::remote::Served {
+        account: core.accounts().await.expect("the accounts").remove(0),
+        label: "Lab".to_owned(),
+        tint: None,
+        open: Some(std::sync::Arc::new(account)),
+    };
+    let data = fake.paths().data;
+    std::fs::create_dir_all(&data).expect("the data folder");
+    let file = data.join(cera_core::preferences::FILE);
+    let before = settled_count(&fake).await;
+
+    let index = std::sync::Arc::new(Indexed::default());
+    let (_accounts, watched) = tokio::sync::watch::channel(std::sync::Arc::new(vec![served]));
+    let clock: cera_core::remote::Clock = std::sync::Arc::new(|time: &Zoned| time.strftime("%H:%M").to_string());
+    let task = cera_core::remote::spotlight::start(index.clone(), watched, data, clock, Duration::from_millis(40), Duration::from_secs(3600));
+    let told = |index: &Indexed| index.told.lock().expect("told").clone();
+    let wait_for = async |what: &str, done: &dyn Fn(&Indexed) -> bool| {
+        tokio::time::timeout(WAIT, async {
+            while !done(&index) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{what}: {:?}", told(&index)));
+    };
+
+    // Everything off: each kind is taken out, once, and nothing is written.
+    wait_for("the kinds off are taken out", &|index| told(index).len() == 3).await;
+    assert!(told(&index).iter().all(|(_, entries)| entries.is_none()), "{:?}", told(&index));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(told(&index).len(), 3, "nothing more while nothing changes");
+
+    // Messages on: their subjects and senders, no text.
+    cera_core::preferences::Preferences { spotlight_messages: true, ..Default::default() }.save(&file).expect("kept");
+    wait_for("the messages are written", &|index| told(index).iter().any(|(kind, entries)| *kind == Found::Message && entries.is_some())).await;
+    let written = told(&index).into_iter().find_map(|(kind, entries)| (kind == Found::Message).then_some(entries).flatten()).expect("written");
+    assert!(written.iter().any(|entry| entry.title == "Cera test: a subject"), "{written:?}");
+    assert!(told(&index).iter().all(|(kind, entries)| *kind == Found::Message || entries.is_none()), "no other kind written: {:?}", told(&index));
+
+    // Turned off again: taken out whole.
+    cera_core::preferences::Preferences::default().save(&file).expect("kept");
+    wait_for("the messages are taken out", &|index| told(index).last().is_some_and(|(kind, entries)| *kind == Found::Message && entries.is_none())).await;
+    let all = settled_count(&fake).await - before;
+    assert_eq!(all, 0, "making Spotlight's index asked Proton {all} times");
+    task.abort();
+}
+
 /// The system's calendar (`cera_core::calendar::mirror`) reads Cera's store only: choosing a calendar, its passes as
 /// the store rings (the event's change brought in by the poll, whose own requests are counted apart), the event's
 /// removal, turning it off, and an account's copies taken away at sign-out ask Proton nothing at all.
@@ -8551,6 +8654,8 @@ const QUICK: cera_core::remote::Pacing = cera_core::remote::Pacing {
     auto_reply_after: Duration::from_millis(200),
     fill_after: Duration::from_millis(300),
     pictures_every: Duration::from_secs(3600),
+    spotlight_look: Duration::from_secs(3600),
+    spotlight_every: Duration::from_secs(3600),
 };
 
 /// An account with five messages in All Mail on the fake, signed in once and Cera quit.

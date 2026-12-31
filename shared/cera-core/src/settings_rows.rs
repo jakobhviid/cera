@@ -198,6 +198,9 @@ setting_ids! {
     AiAgents = "ai-agents",
     ForgetGoTo = "forget-go-to",
     SearchContent = "search-content",
+    SpotlightContacts = "spotlight-contacts",
+    SpotlightEvents = "spotlight-events",
+    SpotlightMessages = "spotlight-messages",
     SenderAvatars = "sender-avatars",
     WebsiteIcons = "website-icons",
     WeekNumbers = "week-numbers",
@@ -252,6 +255,7 @@ pub const LINKS: &str = "Links";
 pub const PROTON: &str = "Proton";
 pub const GO_TO: &str = "Go To";
 pub const MESSAGE_CONTENT: &str = "Message Content";
+pub const SPOTLIGHT: &str = "Show in Spotlight";
 pub const SENDER_PICTURES: &str = "Sender Pictures";
 pub const UPDATES: &str = "Updates";
 pub const VIEW: &str = "View";
@@ -556,6 +560,25 @@ pub const ROWS: &[SettingRow] = &[
         keywords: "body, full text, index",
         platforms: LINUX,
         ..row(SettingId::SearchContent, Page::Privacy, MESSAGE_CONTENT, "Search Message Content", Owner::Cera)
+    },
+    SettingRow {
+        // Off until turned on, the index's cost said plainly: it lives outside Cera's encrypted store (maintainer, 2026-12-26).
+        meaning: "Your contacts' names and addresses, searched from Spotlight. The index lives outside Cera's encrypted store, where other apps on this Mac can read it. Turn this off to remove them",
+        keywords: "spotlight, contact index",
+        platforms: MAC,
+        ..row(SettingId::SpotlightContacts, Page::Privacy, SPOTLIGHT, "Contacts", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Your events' titles, days and places, searched from Spotlight. The index lives outside Cera's encrypted store, where other apps on this Mac can read it. Turn this off to remove them",
+        keywords: "event index, calendar index",
+        platforms: MAC,
+        ..row(SettingId::SpotlightEvents, Page::Privacy, SPOTLIGHT, "Events", Owner::Cera)
+    },
+    SettingRow {
+        meaning: "Your messages' subjects and senders, never what they say, searched from Spotlight. The index lives outside Cera's encrypted store, where other apps on this Mac can read it. Turn this off to remove them",
+        keywords: "mail index, message index",
+        platforms: MAC,
+        ..row(SettingId::SpotlightMessages, Page::Privacy, SPOTLIGHT, "Messages", Owner::Cera)
     },
     SettingRow {
         // Off until turned on (the maintainer's decision, 2026-12-29), its cost said plainly (`crate::avatars`).

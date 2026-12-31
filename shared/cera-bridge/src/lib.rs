@@ -255,6 +255,63 @@ impl cera_core::remote::notices::Notices for Poster {
     }
 }
 
+/// A kind of thing Spotlight's index holds (Settings, Privacy and Security: Show in Spotlight).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum IndexKind {
+    Contact,
+    Event,
+    Message,
+}
+
+impl From<cera_core::desktop_search::Kind> for IndexKind {
+    fn from(kind: cera_core::desktop_search::Kind) -> Self {
+        match kind {
+            cera_core::desktop_search::Kind::Contact => Self::Contact,
+            cera_core::desktop_search::Kind::Event => Self::Event,
+            cera_core::desktop_search::Kind::Message => Self::Message,
+        }
+    }
+}
+
+/// One thing in Spotlight's index, in the core's words: a click on it gives its `id` back
+/// ([`CoreProcess::spotlight_opened`]). A message's text is never in it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Indexed {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    /// An event's start or a message's time, in Unix seconds.
+    pub at: Option<i64>,
+    pub all_day: bool,
+}
+
+/// The Mac's search index, Core Spotlight (Swift's `CoreSpotlight`), written by the core process alone and only of the
+/// kinds the person turned on. Called on the bridge's threads, which may wait.
+#[uniffi::export(with_foreign)]
+pub trait Spotlight: Send + Sync {
+    /// Everything indexed of `kind` becomes `items`.
+    fn replace(&self, kind: IndexKind, items: Vec<Indexed>);
+    /// Everything indexed of `kind` goes, whole.
+    fn remove(&self, kind: IndexKind);
+}
+
+/// The core's index for the platform's.
+struct Indexer(Arc<dyn Spotlight>);
+
+impl cera_core::remote::spotlight::Index for Indexer {
+    fn replace(&self, kind: cera_core::desktop_search::Kind, entries: Vec<cera_core::remote::spotlight::Entry>) {
+        let items = entries
+            .into_iter()
+            .map(|entry| Indexed { id: entry.id, title: entry.title, detail: entry.detail, at: entry.at, all_day: entry.all_day })
+            .collect();
+        self.0.replace(kind.into(), items);
+    }
+
+    fn remove(&self, kind: cera_core::desktop_search::Kind) {
+        self.0.remove(kind.into());
+    }
+}
+
 /// A peer's check, as the platform answers it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PeerAnswer {
@@ -495,6 +552,7 @@ impl CoreProcess {
         keychain: Arc<dyn Keychain>,
         platform: Arc<dyn Platform>,
         notifications: Arc<dyn Notifications>,
+        spotlight: Arc<dyn Spotlight>,
         agent_command: Option<String>,
     ) -> Result<Arc<Self>, BridgeError> {
         let paths = Paths { data: PathBuf::from(&folders.data), cache: PathBuf::from(&folders.cache) };
@@ -545,6 +603,7 @@ impl CoreProcess {
                 peer: Some(Arc::new(AgentPeers(Arc::clone(&platform)))),
             }),
             notices: Some(Arc::new(Poster(notifications))),
+            spotlight: Some(Arc::new(Indexer(spotlight))),
             login: Some(Arc::new(Login(Arc::clone(&platform)))),
             agent_command,
         };
@@ -605,6 +664,15 @@ impl CoreProcess {
         let answering = Answering { open: target.app().and_then(AppKind::of), link: target.link().map(str::to_owned) };
         let _ = self.answers.send(target);
         answering
+    }
+
+    /// A click on a Spotlight result, `id` its item's identifier ([`Indexed::id`]): its place is carried to the app it
+    /// opens (held for the app's hello while it is not running), and that app is given back for the platform to open;
+    /// none for an identifier Cera did not give. Reads nothing and asks nothing.
+    pub fn spotlight_opened(&self, id: String) -> Option<AppKind> {
+        let (app, route) = cera_core::remote::spotlight::route_of(&id)?;
+        let _ = self.routes.send((app, route));
+        AppKind::of(app)
     }
 
     /// Present to `app`: its window brought forward (the menu bar item's rows, a notification's click), held for its
@@ -910,6 +978,13 @@ mod tests {
         fn reopen(&self, _apps: Vec<AppKind>) {}
     }
 
+    struct Unindexed;
+
+    impl Spotlight for Unindexed {
+        fn replace(&self, _kind: IndexKind, _items: Vec<Indexed>) {}
+        fn remove(&self, _kind: IndexKind) {}
+    }
+
     struct Unposted;
 
     impl Notifications for Unposted {
@@ -931,7 +1006,7 @@ mod tests {
         assert!(message.buttons.iter().find(|button| button.key == "reply").is_some_and(|reply| reply.opens), "Reply opens");
         assert_eq!(message.hidden_words, "New Mail");
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).expect("a core");
         let answers = r#"{"click":{"do":"event","account":"u1","calendar":"c","event":"e","start":5,"all_day":false},"join":{"do":"join","link":"https://meet.proton.me/x"}}"#;
         assert_eq!(core.answer(answers.into(), click_key()), Answering { open: Some(AppKind::Calendar), link: None });
         assert_eq!(core.answer(answers.into(), "join".into()), Answering { open: None, link: Some("https://meet.proton.me/x".into()) });
@@ -956,7 +1031,7 @@ mod tests {
     #[test]
     fn get_beta_versions_is_decided_once_by_the_feeds_first_reading() {
         let folder = tempfile::tempdir().expect("a folder");
-        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).expect("a core");
+        let core = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).expect("a core");
         assert_eq!(core.get_beta_versions(), None, "undecided");
         assert!(core.update_channels().is_empty(), "the releases alone until then");
         let feed = vec![
@@ -972,11 +1047,11 @@ mod tests {
     #[test]
     fn one_core_at_a_time() {
         let folder = tempfile::tempdir().expect("a folder");
-        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).expect("the first");
-        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None);
+        let first = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).expect("the first");
+        let second = CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None);
         assert_eq!(second.err(), Some(BridgeError::AnotherCore));
         drop(first);
-        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), None).is_ok(), "taken again");
+        assert!(CoreProcess::new(folders(&folder), None, Arc::new(NoKeychain), Arc::new(Quiet), Arc::new(Unposted), Arc::new(Unindexed), None).is_ok(), "taken again");
     }
 
     #[test]

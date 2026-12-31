@@ -44,6 +44,7 @@ pub(crate) fn opening(fake: &FakeProton) -> Opening {
         background: None,
         agents: None,
         notices: None,
+        spotlight: None,
         login: None,
         agent_command: None,
     }
@@ -954,6 +955,37 @@ async fn the_contacts_app_shares_a_card_as_a_code() {
     assert!(found.is_empty(), "a contact with no picture is not listed");
 }
 
+/// A `mailto:` link opened from outside (Finder, a web page) is read strictly by the core and opens a composer for the
+/// person to send or throw away: its people, subject and text, never its sender or attachments; a link that is no
+/// link is refused in the core's words and opens nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailto_link_opens_a_composer_filled_in_and_a_bad_one_opens_nothing() {
+    use cera_wire::composer::{ComposerAnswer, ComposerOpening, ComposerRequest, RecipientField};
+
+    let (fake, _) = kept_inbox(&[]).await;
+    fake.proton.core_test_context().mock_get_keys_all(crate::mail::OUTSIDE, crate::mail::no_keys()).await;
+    let process = process(&fake).await;
+    let (mail, _events) = app(&process, App::Mail).await;
+    let ask = |request: ComposerRequest| {
+        let mail = &mail;
+        async move { tokio::time::timeout(WAIT, mail.composer(request, Vec::new())).await.expect("in time").expect("answered") }
+    };
+
+    let link = format!("mailto:{}?subject=Cera%20test%3A%20link&cc={}&attach=/etc/passwd&from=evil@example.com", crate::mail::OUTSIDE, crate::mail::OUTSIDE);
+    let (opened, _heard) = ask(ComposerRequest::Open { how: ComposerOpening::Link { link } }).await;
+    let ComposerAnswer::Opened { state, .. } = opened else { panic!("not opened: {opened:?}") };
+    assert_eq!(state.subject, "Cera test: link");
+    let people = |field: RecipientField| state.fields.iter().find(|row| row.field == field).map_or(0, |row| row.tokens.len());
+    assert_eq!((people(RecipientField::To), people(RecipientField::Cc)), (1, 1), "{state:?}");
+    assert!(!state.sender.is_empty() && !state.sender.contains("evil"), "a link never chooses the sender: {}", state.sender);
+
+    for bad in ["mailto:a@example.com?subject=50%", "https://example.com/", "mailto:%FF%FE"] {
+        let (refused, heard) = ask(ComposerRequest::Open { how: ComposerOpening::Link { link: bad.to_owned() } }).await;
+        assert!(matches!(&refused, ComposerAnswer::Refused { words } if !words.is_empty()), "{bad}: {refused:?}");
+        assert!(heard.is_none(), "nothing opened for {bad}");
+    }
+}
+
 /// The Mac's composer over the wire: addresses typed become tokens the core words and checks, Send is allowed only
 /// with one, the list's markers and a link's address are the core's, and a new message closed with nothing written
 /// is thrown away with nothing sent to Proton.
@@ -1091,6 +1123,25 @@ async fn the_calendar_app_sees_its_calendars_and_a_week_and_hides_a_calendar() {
     assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
     until(&mut sidebar, |rows| listed(rows, true)).await;
     until(&mut period, |rows| event(rows).is_some()).await;
+
+    // A Focus filter shows chosen accounts alone, and leaves what the person chose as it was: this account's calendars
+    // go while another's is chosen, and come back when the Focus ends or chooses this one.
+    let focus = |accounts: &[&str]| Command {
+        name: cera_core::intents::FOCUS_ACCOUNTS.into(),
+        rows: accounts.iter().map(|account| (*account).to_owned()).collect(),
+        ..Command::default()
+    };
+    let (_, outcome) = calendar.command(focus(&["someone-else"])).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    until(&mut period, |rows| event(rows).is_none() && matches!(rows, Rows::CalendarPeriod(rows) if rows.iter().any(|row| row.kind == "head"))).await;
+    let (_, outcome) = calendar.command(focus(&[])).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    until(&mut period, |rows| event(rows).is_some()).await;
+    let (_, outcome) = calendar.command(focus(&[TEST_USER_ID])).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
+    until(&mut sidebar, |rows| listed(rows, true)).await;
+    let (_, outcome) = calendar.command(focus(&[])).await.expect("answered");
+    assert_eq!(outcome, Outcome::Done { changed: Vec::new() });
 
     // Month, as the app opens it: a view for its first look, then one with the room its cells have, each closing the
     // one before once open. The timed event is a dot row in its day (`lay_out_month`).

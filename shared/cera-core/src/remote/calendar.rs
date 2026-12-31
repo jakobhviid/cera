@@ -59,6 +59,10 @@ pub(super) struct Lists {
     shown: Shown,
     /// Show and Hide Calendars on Every Device.
     everywhere: bool,
+    /// The accounts a Focus filter shows (`crate::intents::FOCUS_ACCOUNTS`), none while no Focus asks for any: the
+    /// other accounts' calendars are left out of every window without being hidden, so ending the Focus gives back
+    /// what the person had chosen, and nothing is written to Proton for it.
+    focus: Option<Vec<String>>,
 }
 
 impl Lists {
@@ -67,7 +71,7 @@ impl Lists {
     }
 
     fn shows(&self, user_id: &str, calendar: &CalendarInfo) -> bool {
-        self.shown.shows(user_id, calendar, self.everywhere)
+        self.shown.shows(user_id, calendar, self.everywhere) && self.focus.as_ref().is_none_or(|accounts| accounts.iter().any(|account| account == user_id))
     }
 
     /// Every calendar of every account, with its account's user ID.
@@ -136,6 +140,9 @@ pub(super) struct Calendars {
     shown: std::sync::OnceLock<watch::Sender<Shown>>,
     /// Calendars shown or hidden at Proton through the wire, until the list Proton gives says so too.
     at_proton: Mutex<HashMap<(String, String), bool>>,
+    /// The accounts a Focus filter shows, in memory only: a Focus that ended while the core did not run must never
+    /// leave calendars left out.
+    focus: Mutex<Option<Vec<String>>>,
     /// A window's steps from period to period, for the settle before a read asks Proton.
     steps: Steps,
     /// What the store holds of the shown calendars, for Search, while a search is open.
@@ -258,7 +265,8 @@ async fn keep_lists(
             }
         }
         let everywhere = everywhere(&inner);
-        sender.send_replace(Arc::new(Lists { accounts: Some(accounts_now), shown: shown.borrow_and_update().clone(), everywhere }));
+        let focus = inner.upgrade().and_then(|strong| strong.calendars.focus.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        sender.send_replace(Arc::new(Lists { accounts: Some(accounts_now), shown: shown.borrow_and_update().clone(), everywhere, focus }));
         let gone_at_proton = async {
             if gone.is_empty() {
                 return std::future::pending::<()>().await;
@@ -739,11 +747,20 @@ pub(super) async fn search(inner: Arc<super::Inner>, view: ViewId, find: String,
 /// The commands of the sidebar and Go To that show and hide calendars: `calendar-show`, `calendar-hide`,
 /// `calendar-only` (the calendar `<user>/<calendar>` in `rows`), `show-all-calendars`, `show-account-only` (the account
 /// in `account`).
-pub(super) const COMMANDS: &[&str] = &["calendar-show", "calendar-hide", "calendar-only", "show-all-calendars", "show-account-only"];
+pub(super) const COMMANDS: &[&str] =
+    &["calendar-show", "calendar-hide", "calendar-only", "show-all-calendars", "show-account-only", crate::intents::FOCUS_ACCOUNTS];
 
 /// Shows and hides calendars as `command` says: kept on this computer, or with Show and Hide Calendars on Every
 /// Device each change written to Proton (only those Proton shows otherwise), put back if Proton refuses it.
 pub(super) async fn command(inner: &Arc<super::Inner>, command: &Command) -> Outcome {
+    if command.name == crate::intents::FOCUS_ACCOUNTS {
+        // A Focus filter's accounts (`rows`, their user IDs): kept here, not in what the person chose, and not at Proton.
+        let accounts = Some(command.rows.clone()).filter(|rows| !rows.is_empty());
+        *inner.calendars.focus.lock().unwrap_or_else(PoisonError::into_inner) = accounts;
+        let sender = inner.calendars.shown(inner.serving.data.as_deref());
+        sender.send_modify(|_| {});
+        return Outcome::Done { changed: Vec::new() };
+    }
     let open = inner.calendars.lists(inner);
     let mut current = open.current.clone();
     while current.borrow_and_update().accounts.is_none() {

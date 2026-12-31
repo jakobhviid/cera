@@ -173,7 +173,7 @@ Contacts window Cera Contacts'; each app has its own Settings scene; the menu ba
 | Sharing | `ShareLink` | An event as `.ics`, a card as `.vcf`, never a message's plaintext unasked |
 | Notifications | `UNUserNotificationCenter` with categories and actions | Section 3.8 |
 | Login item | `SMAppService`, the core process as its own login item (mac-process-model.md, 5) | Offered once, never on unasked |
-| Shortcuts and Focus | App Intents; `SetFocusFilterIntent` | New Message, New Event, Find Contact; a Focus shows chosen accounts |
+| Shortcuts and Focus | App Intents; `SetFocusFilterIntent` | New Message, New Event, New Contact, Find Contact; a Focus shows chosen accounts (Calendar's) |
 | Spotlight | Core Spotlight, opt-in per kind (maintainer, 2026-12-26), written by the core process | Names and titles only; never bodies |
 | Default apps | `NSWorkspace.setDefaultApplication(at:toOpenURLsWithScheme:)` for `mailto:`; `webcal:` | Mail's "Default email reader" setting. ARCHITECTURE.md needs a line: these are not the sign-in scheme it rules out |
 
