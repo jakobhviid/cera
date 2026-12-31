@@ -16,6 +16,17 @@
 #   ci/mac.sh get PATH DIRECTORY      a file of the Mac's checkout, copied into DIRECTORY here
 #   ci/mac.sh put FILE DIRECTORY      a file from here into DIRECTORY of the Mac's checkout
 #   ci/mac.sh sh COMMAND              a command in the Mac's checkout, in a login shell
+#   ci/mac.sh drop WORKTREE           a worktree's checkout gone from the Mac: every app under it unregistered from
+#                                     Launch Services (lsregister -u), then the folder deleted. WORKTREE is its path,
+#                                     its folder's name (claude-four) or the Mac folder's (cera-claude-four); never the
+#                                     everyday checkout. `tools/agents/worktree.sh release` runs it
+#   ci/mac.sh trim                    this checkout's builds cut down to the release's disk image: the apps under
+#                                     mac/build.noindex unregistered, everything there but release/*.dmg deleted
+#                                     (`ci/release.sh build` runs it in the release checkout)
+#   ci/mac.sh audit                   what of Cera's the Mac shows beyond checkouts' sources: apps Spotlight finds (by
+#                                     bundle id dev.hviid.Cera* and by name), Cera bundles in Launch Services, a
+#                                     running Cera app, a cera-* checkout with no worktree here. Prints each, exits 1
+#                                     on any; read-only. Run it before a Mac package's report and clean what it finds
 #
 # Reads from the environment, else from the git-ignored ci/.env.local (KEY=value lines): MAC_HOST, user@address of the
 # Mac; MAC_SSH_OPTIONS, the ssh options that reach it (-i KEY -o IdentitiesOnly=yes); MAC_CHECKOUT, the checkout there
@@ -36,10 +47,15 @@ for argument in "$@"; do
 done
 set -- ${arguments[@]+"${arguments[@]}"}
 
-if [ -f ci/.env.local ]; then
+# This checkout's ci/.env.local, else the main checkout's (a worktree that never had it copied).
+env_file=ci/.env.local
+if [ ! -f "$env_file" ] && common=$(git rev-parse --git-common-dir 2>/dev/null) && [ -f "$common/../ci/.env.local" ]; then
+  env_file=$common/../ci/.env.local
+fi
+if [ -f "$env_file" ]; then
   set -a
   # shellcheck source=/dev/null
-  . ci/.env.local
+  . "$env_file"
   set +a
 fi
 : "${MAC_HOST:?MAC_HOST (user@address of the Mac) is not set: put it in ci/.env.local}"
@@ -146,6 +162,124 @@ release_app() {
   return "$status"
 }
 
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+# mac_script ARGS...: the script on stdin runs in bash 3.2 on the Mac, with ARGS as $1...; no checkout needed there.
+mac_script() {
+  local words=""
+  local word
+  for word in "$@"; do words+=" $(printf '%q' "$word")"; done
+  # shellcheck disable=SC2029
+  ssh "${ssh_options[@]}" "$MAC_HOST" "bash -s --$words"
+}
+
+# The Mac folder of a worktree given as a path, its folder's name or the Mac folder's name.
+mac_folder_of() {
+  local name
+  name=$(basename "$1")
+  case $name in cera-*) ;; *) name=cera-$name ;; esac
+  case $name in
+    cera- | *[!A-Za-z0-9._-]* | -* | .*) die "not a worktree's name: $1" ;;
+  esac
+  printf '%s\n' "$name"
+}
+
+drop_checkout() {
+  local usage="usage: ci/mac.sh drop WORKTREE" name
+  [ $# -eq 1 ] || die "$usage"
+  name=$(mac_folder_of "$1")
+  if [ "$dry_run" = yes ]; then
+    echo "dry run, would unregister every app under ~/Developer/Private/$name on the Mac and delete the folder"
+    return
+  fi
+  mac_script "$name" "$lsregister" <<'SCRIPT'
+dir=$HOME/Developer/Private/$1
+lsregister=$2
+if [ ! -d "$dir" ]; then echo "no checkout $dir on the Mac: nothing to drop"; exit 0; fi
+count=0
+# Every app, nested ones too: each is a record of its own. -P keeps find from following links out of the folder.
+while IFS= read -r app; do
+  "$lsregister" -u "$app" </dev/null >/dev/null 2>&1 || true
+  count=$((count + 1))
+done < <(find -P "$dir" -name '*.app' -type d)
+rm -rf "$dir"
+echo "dropped ~/Developer/Private/$1 on the Mac ($count apps unregistered)"
+SCRIPT
+}
+
+trim_checkout() {
+  [ $# -eq 0 ] || die "usage: ci/mac.sh trim"
+  if [ "$dry_run" = yes ]; then
+    echo "dry run, would unregister the apps under mac/build.noindex and delete all but release/*.dmg"
+    return
+  fi
+  mac_script "$checkout" "$lsregister" <<'SCRIPT'
+kept=$HOME/$1/mac/build.noindex
+[ -d "$kept" ] || { echo "no builds to trim"; exit 0; }
+while IFS= read -r app; do "$2" -u "$app" </dev/null >/dev/null 2>&1 || true; done < <(find -P "$kept" -name '*.app' -type d)
+for entry in "$kept"/* "$kept"/.[!.]*; do
+  [ -e "$entry" ] || continue
+  [ "$entry" = "$kept/release" ] || rm -rf "$entry"
+done
+for entry in "$kept"/release/* "$kept"/release/.[!.]*; do
+  [ -e "$entry" ] || continue
+  case $entry in *.dmg) ;; *) rm -rf "$entry" ;; esac
+done
+echo "kept only: $(ls "$kept/release" 2>/dev/null | tr '\n' ' ')"
+SCRIPT
+}
+
+audit_mac() {
+  [ $# -eq 0 ] || die "usage: ci/mac.sh audit"
+  local worktrees="" path
+  # Worktrees here, as the Mac folders their checkouts would have.
+  while IFS= read -r path; do
+    case $path in worktree\ *) worktrees+=" $(basename "${path#worktree }")" ;; esac
+  done < <(git worktree list --porcelain)
+  ssh "${ssh_options[@]}" "$MAC_HOST" true </dev/null || die "the Mac does not answer"
+  mac_script "$lsregister" $worktrees <<'SCRIPT'
+lsregister=$1; shift
+found=0
+say() { found=1; echo "$1"; }
+
+echo "Spotlight, by bundle id and by name:"
+spot=$( { mdfind "kMDItemCFBundleIdentifier == 'dev.hviid.Cera*'"; mdfind "kMDItemFSName == 'Cera*.app'"; } | sort -u)
+if [ -n "$spot" ]; then printf '%s\n' "$spot" | while IFS= read -r line; do echo "  $line"; done; found=1; else echo "  none"; fi
+
+echo "Launch Services, bundles of Cera's:"
+# A record's path line and its identifier line; the paths of those naming Cera.
+records=$("$lsregister" -dump </dev/null 2>/dev/null | awk '
+  /^path:/ { path = $0; sub(/^path: +/, "", path); sub(/ \(0x[0-9a-f]+\)$/, "", path) }
+  /^identifier:/ && $2 ~ /^dev\.hviid\.Cera/ { print path " (" $2 ")" }' | sort -u)
+if [ -n "$records" ]; then
+  printf '%s\n' "$records" | while IFS= read -r line; do
+    app=${line% \(dev.hviid*}
+    if [ -e "$app" ]; then echo "  $line"; else echo "  $line [gone from disk: a stale record]"; fi
+  done
+  found=1
+else echo "  none"; fi
+
+echo "Running Cera apps:"
+running=$(pgrep -fl '/Cera[^/]*\.app/Contents/MacOS/' || true)
+if [ -n "$running" ]; then printf '%s\n' "$running" | while IFS= read -r line; do echo "  $line"; done; found=1; else echo "  none"; fi
+
+echo "Checkouts with no worktree (kept: the release's, the everyday one):"
+orphans=0
+for dir in "$HOME"/Developer/Private/cera-*; do
+  [ -d "$dir" ] || continue
+  name=$(basename "$dir")
+  [ "$name" = cera-release ] && continue
+  known=no
+  for tree in "$@"; do [ "cera-$tree" = "$name" ] && known=yes; done
+  if [ "$known" = no ]; then echo "  ~/Developer/Private/$name"; orphans=1; found=1; fi
+done
+[ "$orphans" = 1 ] || echo "  none"
+
+if [ "$found" = 0 ]; then echo "clean"; else echo "NOT CLEAN: clean what is listed (ci/mac.sh drop WORKTREE for a checkout, mac/dev-app.sh --remove for a Dev app)"; fi
+exit "$found"
+SCRIPT
+}
+
 get_file() {
   local path=${1:?usage: ci/mac.sh get PATH DIRECTORY} directory=${2:?usage: ci/mac.sh get PATH DIRECTORY}
   mkdir -p "$directory"
@@ -170,5 +304,8 @@ case ${1:-} in
   reach) ssh "${ssh_options[@]}" "$MAC_HOST" true </dev/null ;;
   release) shift; release_app "$@" ;;
   sh) shift; remote "$*" ;;
+  drop) shift; drop_checkout "$@" ;;
+  trim) shift; trim_checkout "$@" ;;
+  audit) shift; audit_mac "$@" ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac

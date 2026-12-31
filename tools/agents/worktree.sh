@@ -7,7 +7,9 @@
 #                                                       # a spare one, on a new branch from develop, renamed; prints
 #                                                       # the path, the workspace id and the gate's command
 #   tools/agents/worktree.sh release <worktree>         # after its merge: develop detached, its build removed,
-#                                                       # renamed spare
+#                                                       # renamed spare, its checkout on the build Mac dropped
+#                                                       # (ci/mac.sh drop: apps unregistered, folder deleted; an
+#                                                       # unreachable Mac is said and the release goes on)
 #
 # A worktree is spare only when its workspace's title says so AND it is clean and detached; `take` never touches
 # another. New worktrees are made with Paseo (create_workspace, isolation worktree), not here.
@@ -64,11 +66,16 @@ release)
     fi
     git -C "$w" checkout -q --detach develop || exit 1
     rm -rf "$w/target"
+    # The Mac's checkout of this worktree goes too; the Mac away is no reason to keep the release back.
+    macsh=$(cd "$(dirname "$0")/../.." && pwd)/ci/mac.sh
+    if ! timeout 120 "$macsh" drop "$w"; then
+        echo "warning: the build Mac's checkout of $(basename "$w") was not dropped (Mac unreachable or unset); run: ci/mac.sh drop $(basename "$w")" >&2
+    fi
     paseo workspace rename "$(id_of "$w")" "$PROJECT [spare] worktree $(short "$w")" >/dev/null || echo "warning: the rename failed" >&2
     echo "released $(basename "$w")"
     ;;
 *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

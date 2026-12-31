@@ -4,10 +4,14 @@
 # (Config/Local.xcconfig). Its identities are dev.hviid.Cera.Dev.*, with containers, an App Group and Keychain items of
 # their own, so it lives beside a release. From Vox Nubis's.
 #
-#   mac/dev-app.sh [--mail-without-network]                build, install as /Applications/Cera Mail Dev.app, start
-#   mac/dev-app.sh --build-only [--mail-without-network]   build and sign only: the tree stays in build/DevData (for
-#                                    the test VMs), nothing installed or started on this Mac
+#   mac/dev-app.sh [--mail-without-network]                build and sign only: the tree stays in build/DevData (for
+#                                    the test VMs), unregistered from Launch Services, nothing installed or started
+#   mac/dev-app.sh --install-here [--mail-without-network]  build, install as /Applications/Cera Mail Dev.app, start:
+#                                    only on a Mac of one's own, and only when the maintainer gives the flag. Never on
+#                                    the build Mac, the maintainer's work computer, which compiles and signs only
 #   mac/dev-app.sh --remove          quit it, unregister it and delete it
+#
+# --build-only is accepted, and is what no flag means.
 #
 # --mail-without-network signs Cera Mail without network.client (Config/Mail-NoNetwork.entitlements), in
 # build/DevDataNoNetwork: a measurement of mac-process-model.md, section 11, row 8, never a release's.
@@ -25,15 +29,16 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 installed="/Applications/Cera Mail Dev.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-mode=install
+mode=build
 data=build/DevData
 settings=()
 for argument in "$@"; do
   case $argument in
     --build-only) mode=build ;;
+    --install-here) mode=install ;;
     --remove) mode=remove ;;
     --mail-without-network) data=build/DevDataNoNetwork; settings+=(MAIL_ENTITLEMENTS=Config/Mail-NoNetwork.entitlements) ;;
-    *) echo "usage: mac/dev-app.sh [--build-only] [--mail-without-network] | --remove" >&2; exit 2 ;;
+    *) echo "usage: mac/dev-app.sh [--install-here] [--mail-without-network] | --remove" >&2; exit 2 ;;
   esac
 done
 built="$data/Build/Products/Debug/Cera Mail Dev.app"

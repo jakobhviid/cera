@@ -50,7 +50,7 @@ waiting is `Cera [spare] worktree <name>`.
 ```sh
 tools/agents/worktree.sh list                              # titles, branches, build sizes, clean or not
 tools/agents/worktree.sh take feat/x "Sonnet" "3D open from outside"   # a spare one, on a new branch, renamed
-tools/agents/worktree.sh release <worktree>                # after its merge: detached, build removed, spare
+tools/agents/worktree.sh release <worktree>                # after its merge: detached, build removed, its build Mac checkout dropped, spare
 ```
 
 None spare: make one with Paseo's `create_workspace` (isolation worktree, branch-off from `refs/heads/develop`).

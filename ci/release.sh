@@ -135,6 +135,8 @@ mac_disk_image() {
     echo "failed: see logs/mac.log" > "$out/logs/mac.status"
     rm -f "$out/$image"
   fi
+  # The release's checkout keeps only the disk image: its app trees are unregistered and deleted (logs are copied).
+  "$root/ci/mac.sh" trim >> "$out/logs/mac.log" 2>&1 || echo "the Mac's checkout was not trimmed (ci/mac.sh trim)" >> "$out/logs/mac.log"
   return 0
 }
 
