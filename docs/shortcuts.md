@@ -79,7 +79,7 @@ means no key on purpose.
 | Undo | Ctrl+Z | ⌘Z | both HIGs; Mail's Unsend is ⌘Z | verified |
 | Redo | Ctrl+Shift+Z | ⇧⌘Z | both HIGs. On GNOME a text view's own (its text's redo); the windows' Undo has no Redo | Mac verified; GNOME not built outside text |
 | Sidebar | F9 | ⌃⌘S (Contacts also ⌘1) | GNOME HIG utility pane, GNOME Calendar; Mail, Contacts (Calendar.app's not listed). On GNOME built in Mail, Calendar and Contacts (Go To's row says Hide Sidebar or Show Sidebar in each); Mail's and Contacts' choice is kept across runs, per window (`windows.json`); F9 is free in Mail (Plasma's global F9 is the Present Windows effect, row below) | verified |
-| Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar | Mac verified |
+| Inspector or person pane | Ctrl+Alt+I | ⌥⌘I | Apple HIG; GNOME the Mac's, as F9 is the sidebar. On GNOME Mail's person pane (Go To's Show Person Pane or Hide Person Pane), beside the conversation from 1400sp wide, remembered per window; no key in a narrower window or a viewer | Mac verified; GNOME built (2026-12-31) |
 | Find in what is shown | Ctrl+F | ⌘F | both HIGs; Geary, Mail, Calendar, Contacts. On GNOME Calendar's Search Events and Contacts' Find Contacts, each showing the window's search field and focusing it; Mail's Find in Message is not built (Reading), so Mail's search keys are Ctrl+Shift+K and Ctrl+Alt+F | verified |
 | Find next, previous | Ctrl+G, Ctrl+Shift+G | ⌘G, ⇧⌘G | both HIGs; they step through what Find in Message finds, which is not built | Mac verified; GNOME not built |
 | Keyboard areas 1 to 4 | Alt+1 to Alt+4 | ⌃1 to ⌃4 | Vox Nubis (section 4) | unverified |

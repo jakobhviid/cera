@@ -527,7 +527,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   its own in a merged mailbox; one account) and **Sort
   By** (Date, Sender, Subject, Size, Unread First; ascending or descending), shown as active while either differs
   from Date, newest first, nothing hidden: the button highlighted and the subtitle saying so ("Inbox · Unread"),
-  with Clear. Both remembered per mailbox, as Apple Mail does.
+  with Clear. Both remembered per mailbox, as Apple Mail does. **The subtitle** (`cera_core::mail_window::list_subtitle`,
+  built on GNOME 2026-12-31) says whose and how many are unread, then the filter and the order: "All Accounts, 21
+  unread", "21 unread · Unread", the count dropped at none, and following the sidebar's own counts as they change (the
+  store's, so it asks Proton nothing); Drafts and Scheduled count all ("2 drafts", "1 scheduled").
 - **Sorting is Cera's** (maintainer, 2026-12-26): a view, so Cera's to keep ("What Cera may keep itself"). Date
   follows Proton's pages; every other order is read from the account's mail on this computer, whose metadata the
   SDK keeps whole (its backward sync of All Mail), so the order is right for the whole mailbox, not for the pages
@@ -611,7 +614,10 @@ Apple Mail's structure on both (GNOME's Geary lists accounts apart; merged place
   could still bring one above them, but an account that has brought nothing after 1.5 s holds the others back no
   more: their rows show, a line under the list names the late account ("Still loading the mail of …"), and its rows
   come in where they belong when they come, never taking a row shown away.
-- **Several selected:** the conversation pane says "3 Messages Selected" with the actions for all.
+- **Several selected:** the conversation pane says "3 Messages Selected" ("3 Conversations Selected" for conversations)
+  with the actions for all (`cera_core::mail_window::several_selected`; built on GNOME 2026-12-31): Mark as Read or
+  Unread, Star or Unstar, Move To…, Label As…, Snooze or Unsnooze, Move to Spam or Not Spam, Archive, Move to Trash and
+  Delete Forever, each the row context menu's entry of the same name and key, a button in a column under the words.
 - **Context menu:** rows have the selection's commands in sections, in the message's one order, ordered for a menu
   (maintainer, 2026-12-29: a menu opens at the pointer, so its top costs least; the frequent first, the destructive
   last in a group of its own, as GNOME's and Apple's guidelines and Files, Finder and Thunderbird have it): **Open in
@@ -908,8 +914,11 @@ address.
     signed by the sender", "Encrypted with PGP", "Stored with zero-access encryption" (sent to Proton unencrypted),
     "Signature could not be verified". Its popover shows the sender's key fingerprint and Trust This Key for PGP
     senders, as Proton's web app does. Proton's colours kept so a Proton user recognises them; shape and words
-    carry the meaning;
-  - **the Proton badge** for verified mail from Proton; **the shield** with trackers removed and links cleaned, its
+    carry the meaning (`cera_core::lock`; built on GNOME 2026-12-31: the lock sits with the shield and the background's
+    switch, read once the body shows, as the SDK builds it from the body, so a folded message fetches nothing; Trust This
+    Key pins the key a lookup finds in the sender's contact, or in a contact it makes, with an Undo toast that takes it
+    back; offered only for a sender of PGP whose key is not pinned, never for the person's own address);
+  - **the Proton badge** (beside the sender's name on GNOME) for verified mail from Proton; **the shield** with trackers removed and links cleaned, its
     popover listing them. On GNOME (built 2026-12-29) it sits beside the background's switch once the body shows, as
     Proton's web app shows it: filled with the number of trackers blocked and links cleaned beside it while Block Email
     Trackers is on, empty while it is off. Its popover has Proton's words ("We protected you from 3 trackers", "No
@@ -1140,8 +1149,15 @@ address.
 The sender of the selected message beside the conversation, at full height (Superhuman's panel, Mail's person
 inspector): the card's summary, addresses with their key state, Recent Mail, Upcoming Events, actions. Closed by
 default, remembered per window.
-- **On GNOME:** an end-side `AdwOverlaySplitView`, toggled from the message menu and Ctrl+Alt+I (**unverified** as
-  free); shown only when the window is wide enough for four panes, else the popover serves.
+- **On GNOME** (built 2026-12-31; `cera_core::person_pane`): an end-side `AdwOverlaySplitView`, 320 wide at full
+  height, around the list and the conversation, toggled by Ctrl+Alt+I and Go To's Show and Hide Person Pane (free: the
+  Calendar's event pane has the same key in its own window); it has a place only at 1400sp and wider, where four panes fit,
+  else the popover serves, and a window narrowing closes it without forgetting that the person left it open. Its
+  header carries the window's buttons while it shows. It holds the sender of the conversation shown: the card
+  (picture, name, title, organisation, address with its lock and badge), under "Encryption" the lock's words and the
+  key's fingerprint where the message's lock has been read, and the actions of `cera_core::one_list::person_actions`
+  (the popover's rows, acting as they do). It reads the store only and asks Proton nothing. Recent Mail and Upcoming
+  Events wait for the contact card (MI).
 - **On the Mac:** an `.inspector` on ⌥⌘I and the toolbar.
 
 ### Search
