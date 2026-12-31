@@ -37,7 +37,7 @@ struct MailApp: App {
         .defaultSize(width: 720, height: 620)
         // A conversation in a window of its own, by its mailbox row's key (Open in New Window).
         WindowGroup(id: "conversation", for: String.self) { $key in
-            if let key { ConversationWindow(key: key).goToCard() }
+            if let key { ConversationWindow(key: key).goToCard(viewer: key) }
         }
         SignInWindow(model: model)
         KeyboardShortcutsWindow(model: model)

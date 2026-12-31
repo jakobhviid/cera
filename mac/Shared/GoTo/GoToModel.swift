@@ -42,6 +42,8 @@ final class GoToModel {
     /// from it, for the commands on the selection, Move to… and Label As… (cera_core::remote, Go To over the Mail
     /// window). None before the list is open.
     static var mailView: (@MainActor () -> UInt64?)?
+    /// Each conversation's own window and the row it shows (`goToCard(viewer:)`), for Go To over it.
+    static var viewerKeys: [ObjectIdentifier: String] = [:]
     /// The window and the view that had the focus before the card showed, given it back when it closes.
     private weak var window: NSWindow?
     private weak var responder: NSResponder?
@@ -73,6 +75,9 @@ final class GoToModel {
             card?.openCalendar(text: text, facts: facts, dates: dates)
         } else if here == "mail", !overViewer, let view = Self.mailView?() {
             card?.openMail(text: text, view: view, dayFirst: Self.dayFirst)
+        } else if here == "mail", overViewer, let window, let key = Self.viewerKeys[ObjectIdentifier(window)] {
+            // A conversation's own window: its message stands for the selection, read in a list that shows it.
+            card?.openViewer(text: text, view: 0, key: key, dayFirst: Self.dayFirst)
         } else {
             card?.open(here: here, text: text)
         }
@@ -216,7 +221,8 @@ final class GoToModel {
         }
     }
 
-    /// The card shows over a conversation's own window (Open in New Window), which has no selection of the list's.
+    /// The card shows over a conversation's own window (Open in New Window), which has no selection of the list's: its
+    /// message stands for one.
     private var overViewer: Bool {
         window?.identifier?.rawValue.hasPrefix("conversation") == true
     }
@@ -249,7 +255,8 @@ final class GoToModel {
             // Join Meeting among them: where a meeting's link goes is the core's route.
             ClientModel.shared.openLink(value)
         case "command":
-            // One of the window's own commands, as its menu does it.
+            // One of the window's own commands, as its menu does it; Search Messages and the field, the search's.
+            if FindModel.shared.command(value) { break }
             if ClientModel.shared.windowCommand?(value) != true {
                 ClientModel.shared.note("Go To: a command this window does not do: \(value)")
             }

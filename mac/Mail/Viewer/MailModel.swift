@@ -39,6 +39,9 @@ final class MailModel {
     var popFilter: (() -> Void)?
     /// The pictures of the rows' senders, as the core's rules give them (mac/Mail/Viewer/SenderPictures.swift).
     let senders = SenderPictures()
+    /// Every result of a search, listed in place of the place's (mac/Mail/Viewer/SearchField.swift); none while a
+    /// place shows. `place` stays the place the results replaced.
+    private(set) var searching: SearchListing?
 
     private var placesView: OpenView?
     private var list: OpenView?
@@ -87,7 +90,12 @@ final class MailModel {
     /// The list of the sidebar row `key`, its selection empty.
     func show(_ key: String) {
         guard let client = ClientModel.shared.client, let listening else { return }
-        if key == place, list != nil { return }
+        if key == place, list != nil, searching == nil { return }
+        // A place chosen ends a search (Go To's "Go to Inbox", a place a token named).
+        if searching != nil {
+            searching = nil
+            FindModel.shared.ended()
+        }
         list?.close()
         place = key
         rows = []
@@ -105,6 +113,10 @@ final class MailModel {
             show(key)
         case .inbox:
             show("all:inbox")
+        case .search(let query):
+            FindModel.shared.search(query)
+        case .found(let key):
+            openFound(key)
         case .message(let account, let id):
             show("all:inbox")
             follow = nil
@@ -187,6 +199,38 @@ final class MailModel {
             return false
         }
         return true
+    }
+
+    // MARK: Search (mac/Mail/Viewer/SearchField.swift)
+
+    /// Every result of the search `listing` in place of the list, as a place's list is: selected, triaged, scrolled.
+    func showSearch(_ listing: SearchListing) {
+        guard let client = ClientModel.shared.client, let listening else { return }
+        list?.close()
+        rows = []
+        selected = []
+        selection = nil
+        read([])
+        searching = listing
+        list = client.openSearch(query: listing.query, scope: listing.scope, listener: listening)
+    }
+
+    /// The search ended: the last place chosen (`key`), else the one the results replaced.
+    func endSearch(at key: String?) {
+        guard searching != nil else { return }
+        searching = nil
+        list?.close()
+        list = nil
+        show(key ?? place)
+    }
+
+    /// A message the search found, opened in the pane in its conversation at it, the list's selection let go.
+    func openFound(_ key: String) {
+        select([])
+        paneDraft = nil
+        conversation?.stop()
+        conversation = ConversationModel(key: key, viewer: false)
+        conversation?.start()
     }
 
     /// The list was scrolled to its end: the core's next page, where there is one.

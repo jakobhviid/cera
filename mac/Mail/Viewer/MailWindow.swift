@@ -33,6 +33,7 @@ struct MailWindow: View {
             let settings = openSettings
             model.openSettings = { settings() }
             mail.openViewer = { open(id: "conversation", value: $0) }
+            SearchField.register(mail)
             model.start()
         }
         .onDisappear { mail.close() }
@@ -45,12 +46,14 @@ struct MailWindow: View {
         } content: {
             VStack(spacing: 0) {
                 if let said = model.said { SaidLine(model: model, words: said) }
+                if let bar = mail.searching?.bar { SearchScopeBar(bar: bar) }
                 MailList(mail: mail)
             }
             .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 520)
-            .navigationTitle(mail.head?.title ?? "")
-            .navigationSubtitle(mail.head?.words ?? "")
-            .toolbar { ToolbarItem(placement: .automatic) { FilterButton(mail: mail) } }
+            .navigationTitle(mail.searching?.title ?? mail.head?.title ?? "")
+            .navigationSubtitle(mail.searching?.subtitle ?? mail.head?.words ?? "")
+            // A search's results keep the search's order: the filter and sort menu is the places' (`remote::search`).
+            .toolbar { if mail.searching == nil { ToolbarItem(placement: .automatic) { FilterButton(mail: mail) } } }
         } detail: {
             Group {
                 if let draft = mail.paneDraft {
@@ -64,8 +67,13 @@ struct MailWindow: View {
             }
             // What a drag of Cera's items over an inline reply would do, or why not.
             .overlay(alignment: .bottom) { DragHintLine() }
-            .toolbar { ConversationToolbar(model: model) }
+            .toolbar {
+                ConversationToolbar(model: model)
+                SearchToolbarItem()
+            }
         }
+        // The search field's suggestions, under it at the window's trailing end.
+        .overlay(alignment: .topTrailing) { SearchSuggestions(model: FindModel.shared) }
         .onAppear { mail.open() }
         .onChange(of: model.place, initial: true) { _, place in
             guard let place, mail.take(place) else { return }
@@ -83,7 +91,8 @@ private struct Sidebar: View {
     @State private var actions = PlaceActions.shared
 
     var body: some View {
-        List(selection: Binding(get: { mail.place }, set: { open($0) })) {
+        // While results show, the highlight is the search's scope: none for All Mailboxes.
+        List(selection: Binding<String?>(get: { mail.searching.map(\.highlight) ?? mail.place }, set: { open($0) })) {
             // Favorites, a section of its own that shows open; the places and the accounts' folders under them.
             if let heading = mail.places.first(where: { $0.kind == favorites }) {
                 Section(heading.name) {
@@ -117,9 +126,14 @@ private struct Sidebar: View {
         .sheet(item: $actions.picking) { sheet in ParentSheetView(sheet: sheet, actions: actions) }
     }
 
-    /// The row chosen: its list, or the one a favorite opens; the Favorites heading is no place.
+    /// The row chosen: its list, or the one a favorite opens; the Favorites heading is no place. While results show, a
+    /// place narrows the search to it, unless a token names the place (then it ends the search).
     private func open(_ key: String?) {
         guard let key, let row = mail.places.first(where: { $0.key == key }), row.kind != favorites else { return }
+        if mail.searching?.narrows == true {
+            FindModel.shared.scope(place: row.opens ?? key, narrow: true)
+            return
+        }
         mail.show(row.opens ?? key)
     }
 

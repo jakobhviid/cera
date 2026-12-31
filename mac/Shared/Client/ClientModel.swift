@@ -343,6 +343,8 @@ final class ClientModel {
     /// A menu item: the core's command where it is served, else the app's own act.
     func choose(_ item: MenuItem) {
         if let command = item.command {
+            // Search Messages and the search field: Mail's field, or message mode (mac/Shared/GoTo/FindModel.swift).
+            if FindModel.shared.command(command) { return }
             // The window's own first: it may do a command the core does not serve over the wire (Mail's New Message).
             if windowCommand?(command) == true { return }
             if item.served { self.command(command, account: item.account) }

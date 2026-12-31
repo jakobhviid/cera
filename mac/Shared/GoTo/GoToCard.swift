@@ -11,9 +11,14 @@ import CeraClientBridge
 import SwiftUI
 
 extension View {
-    /// Go To's card over this window while it shows.
-    func goToCard() -> some View {
-        overlay { GoToOverlay(model: GoToModel.shared) }
+    /// Go To's card over this window while it shows, and message mode's (Search Mail from Calendar and Contacts).
+    /// `viewer`, a conversation's own window's row: Go To over it acts on that message, as over the list's selection.
+    func goToCard(viewer key: String? = nil) -> some View {
+        overlay {
+            GoToOverlay(model: GoToModel.shared)
+            FindOverlay(model: FindModel.shared)
+        }
+        .background { if let key { ViewerKey(key: key) } }
     }
 }
 
@@ -22,6 +27,34 @@ private struct GoToOverlay: View {
 
     var body: some View {
         if model.shown { GoToCardView(model: model) }
+    }
+}
+
+/// Records the conversation's own window a viewer's row is shown in, for Go To over it (`GoToModel.viewerKeys`).
+private struct ViewerKey: NSViewRepresentable {
+    let key: String
+
+    func makeNSView(context: Context) -> Recorder { Recorder(key: key) }
+    func updateNSView(_ view: Recorder, context: Context) { view.key = key }
+
+    final class Recorder: NSView {
+        var key: String
+
+        init(key: String) {
+            self.key = key
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            let key = key
+            MainActor.assumeIsolated { GoToModel.viewerKeys[ObjectIdentifier(window)] = key }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -161,9 +194,9 @@ struct GoToCardView: View {
 }
 
 /// Delete (backspace) in the field, which never reaches `onKeyPress` (the field's editor takes it first), watched for
-/// in the app's events while the card shows: in the empty field of a level above the top it goes back a level.
-/// Anywhere else Delete edits the text as it always does.
-private struct DeleteAtStart: ViewModifier {
+/// in the app's events while the card shows: in the empty field of a level above the top it goes back a level (in
+/// Mail's search field, the last chip taken off). Anywhere else Delete edits the text as it always does.
+struct DeleteAtStart: ViewModifier {
     let armed: Bool
     let back: () -> Bool
     @State private var watch = Watch()
@@ -296,6 +329,9 @@ struct GoToRowView: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(chosen ? Color.primary.opacity(0.1) : .clear))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)
+        // Where a search found the message (rule 2: never a mark on the row): its tooltip, and to a screen reader.
+        .accessibilityHint(row.found ?? "")
+        .help(row.found ?? "")
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : (row.held ? [] : .isButton))
     }
 
@@ -322,6 +358,9 @@ struct GoToRowView: View {
         case "set": return "gearshape"
         case "search": return "text.magnifyingglass"
         case "act": return "arrow.right.circle"
+        // The search field's: a token's row, and a message on this computer or at Proton.
+        case "token": return "line.3.horizontal.decrease.circle"
+        case "message", "remote": return "envelope"
         default: return "command"
         }
     }
